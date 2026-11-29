@@ -10315,6 +10315,30 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a showing popover whose type changes is hidden, with its beforetoggle, and keeps the type that handler set', async () => {
+  // WPT popover-attribute-basic, popover-focus: HTML's popover attribute
+  // change steps hide it, even where the change takes the attribute away
+  const doc = await hosted(
+    '<div id="p" popover></div><p id="out"></p><script>' +
+      'const seen = [];' +
+      'const open = () => p.matches(":popover-open");' +
+      'p.showPopover(); p.setAttribute("popover", "invalid"); seen.push(open());' +
+      'p.showPopover(); p.popover = "manual"; seen.push(open());' +
+      'p.popover = "auto"; seen.push(open());' +
+      'p.showPopover(); p.removeAttribute("popover"); seen.push(open());' +
+      'p.popover = "auto"; p.showPopover();' +
+      'p.addEventListener("beforetoggle", (e) => { seen.push(e.newState); p.popover = "hint"; }, { once: true });' +
+      'p.popover = "manual"; seen.push(open(), p.popover);' +
+      'p.popover = undefined; seen.push(p.hasAttribute("popover"));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,true,false,false,closed,false,hint,false',
+  );
+});
+
 test('an anchor inside a popover anchors a popover inside it, and a box in the top layer has no offsetParent', async () => {
   // WPT anchor-in-popover: each popover's `offsetLeft` is from the initial
   // containing block, where Blink hangs a top layer box's layout object
