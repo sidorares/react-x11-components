@@ -4395,6 +4395,23 @@ things are load-bearing:
   Ctrl+C on the focused node only, so a stop forwards them to the root's
   `selectAll()` and `selectedText()`.
 
+**What an assistive technology is told of an element is one answer**
+(`accessibility.ts`): its computed role and its accessible name, which a
+stop hands core as `role` and `aria-label`, a form widget as its
+`aria-label`, and the handle's `accessibility()` answers — and that is what
+WPT's `test_driver.get_computed_role` and `get_computed_label` read, the
+runner naming the element by its path from the document. Three things are
+load-bearing. **Anything new mounted for an element that core's tree sees
+takes its role and its name from `accessibleNow`**, or a screen reader hears
+one thing and the tests read another. **A role that needs a name asks
+`authorName`, never `accessibleName`**: a `region`, a named `<section>` or
+`<aside>`, a drawing's `<g>` — the whole computation asks the element's role,
+which would ask its name again. And **a name reads the text as it is drawn**
+(`drawnTextOf`, `BoxTree.textNodes`), white space collapsed and
+`text-transform` applied, and only what is not drawn from the markup: what a
+reference names hidden, and what something around it draws, a `<select>`'s
+options and a drawing's elements, which have no boxes of their own.
+
 Two things it changed elsewhere, both extractions rather than copies:
 
 - **`src/richtext/runs.ts`** is new: the per-run decoration painter and the
