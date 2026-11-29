@@ -4363,6 +4363,69 @@ each styled all of the page again. Six things are load-bearing:
   after the script. An `async` script queued behind one of them waits for
   that pass, as it always did.
 
+**While the parse waits, what it has yet to read is read ahead of it**
+(`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
+preload scanner. From each script the parse waits at, and on into what a
+stream adds while it waits, htmlparser2's tokenizer reads the input
+(`HtmlSource.unread`), builds no tree, and finds stand-ins for the
+elements the parse will make — an `<img>` (in a stand-in `<picture>` with
+the sources before it), a `<video poster>`, an image `<input>`, a `<link>`
+and a `<script>` — each with the `<base href>`, the `<meta name=referrer>`
+and the `<meta http-equiv=Content-Security-Policy>` it met before it. WPT
+writes its cases after a script it holds and a `document.write('<plaintext>')`,
+so only the scan ever sees them. Five things are load-bearing.
+
+- **A stand-in is asked for by the rules the real element is**
+  (`_speculatedAsk`): `_sweep`'s for an image and a sheet — `imageUrlOf`,
+  `linkApplies`, `isStylePreload`, `ImageSources.speculate`, which chooses
+  as `choose` does and keeps nothing — and the runner's for a script, its
+  type, its `nomodule` and its CORS mode. So **anything new the parse asks
+  for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
+  fetches what the document never will, in words it never would. What would
+  wait for the viewport (`loading=lazy`), what a template holds as inert
+  content, and what a drawing or a formula holds, a `<script href>` among
+  it, are asked for by nobody here, since the parse reads a drawing's
+  `<script>` by its `src` and asks for no drawing's `<image>`.
+- **What the scan keeps of what is open is the tree builder's, in short**:
+  the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
+  with a `color`, a `face` or a `size`, which `isInForeignContext` tells
+  the tokenizer), templates, inert and declarative, a `<noscript>`'s text
+  where scripts run, a `<picture>`, and whether it is still the `<head>`'s.
+  It starts inside what the parse has open around the script (`contextOf`).
+  Anything new that changes how the parser reads a tag's text, or what a
+  tag means where it stands, changes the scan the same way.
+- **A request says it is `speculative`**, and the store's entry for it is
+  `quiet` until an element asks for it too: its arrival restyles and
+  repaints nothing, since nothing reads it, and the element finds it there.
+  A script is the runner's to keep, so it is asked for through `onResource`
+  and asked again by the runner's `load`, which a host's cache answers —
+  `HtmlNetwork`'s memory while it is on its way, and after where it may be
+  kept — and an uncacheable one done by then is fetched twice. So the
+  speculative fetch of a script is untimed (`scripted.ts`), since the
+  engine's is the one a page's resource timing tells of, and is not made
+  where a service worker controls the document (`ScriptProps.controlled`),
+  which would hear of it twice.
+- **Nothing is read ahead where the document is under a policy of its
+  own**, its response's or a `<meta>` the parse has met (`documentPolicies`
+  in the node, `speculationRefused` in the scripts layer, which knows the
+  realm's and refuses all of it until the realm is up). What a policy
+  refuses is told of, at the request and at each hop a redirect makes, and
+  the element a speculative request stood in for finds its answer in the
+  store and makes no request of its own: a speculative one would have to
+  report for the element once it is claimed, and quietly until then, and
+  this does neither. The policies of the `<meta>`s the scan meets itself,
+  which are nobody's yet, hold what follows them (`speculationAllowed`),
+  as refusing where one only reports, and stop it under
+  `upgrade-insecure-requests`, `block-all-mixed-content`, or past a
+  `<base>` under `base-uri`. **An entry that comes to nothing is
+  forgotten** (`ResourceStore._fail`), so the element asks again. Nor is
+  anything read ahead where the response says `Document-Policy:
+expect-no-linked-resources`.
+- **The referrer policy a stand-in goes by is its own, else the scan's**
+  (`ResourceRequest.referrerPolicy`, which `index.ts` takes for a
+  speculative request before the document's): a stand-in stands in no
+  document, whose head `documentReferrerPolicy` would read.
+
 **What the document draws takes the focus through a box mounted over it.**
 A link, a `<button>`, a summary or a `tabindex` element is a drawing, and
 a drawing takes no focus, so `stops.ts` mounts a **stop** over it — a

@@ -1309,13 +1309,16 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     return (resource: ResourceRequest) => {
-      // under its element's referrer policy, or its document's
+      // under its element's referrer policy, or its document's — which a
+      // speculative parse says itself, its element standing in no document
       const policy =
         referrerPolicyOf(
           REFERRING.has(tagOf(resource.element))
             ? attr(resource.element, 'referrerpolicy')
             : null,
-        ) || documentReferrerPolicy(resource.element, headers);
+        ) ||
+        (resource.speculative ? resource.referrerPolicy : '') ||
+        documentReferrerPolicy(resource.element, headers);
       const request = policy
         ? { ...resource, referrerPolicy: policy }
         : resource;

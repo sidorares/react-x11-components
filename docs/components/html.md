@@ -5841,6 +5841,31 @@ prepared, so a type one of them sets is the type it is prepared with.
 module, a timer — is ignored with a warning, as Chrome ignores one from an
 `async` script.
 
+**What the parse has yet to read is read ahead of it while it waits** (HTML
+13.2.7), as a browser's preload scanner reads it.
+The images, sheets and scripts it names are asked for of `onResource` then,
+marked `speculative`, and the parse finds them in the store when it gets there.
+It asks only for what the parse would, and as it would:
+
+- an `<img>`, the candidate its `srcset` or its `<picture>` chooses, and not
+  one that loads lazily;
+- a `<video poster>` and an image `<input>`;
+- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`;
+- a `<script src>` of a type that runs, and no `nomodule` one.
+
+Each goes by the first `<base href>` before it, and the `<meta name=referrer>`
+and the `<meta http-equiv=Content-Security-Policy>` in the head before it.
+Nothing in a `<template>`'s inert content is asked for, nor in a `<noscript>`,
+nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula: the
+parse reads a drawing's `<script>` by its `src`, where browsers read `href`,
+and asks for no drawing's `<image>`, so the scan asks for neither.
+Nothing is read ahead where the document is under a Content Security Policy
+of its own, from its response or a `<meta>` the parse has met, nor where it
+says `Document-Policy: expect-no-linked-resources`; a `<meta>` policy the scan
+meets itself holds what follows it, and tells nobody what it refused.
+A script is asked for again by the engine as the parse gets to it, which a
+cache answers: `HtmlNetwork`'s memory while it is on its way.
+
 The parse yields only where `scripts` is on and the document has a script
 that blocks it. A document without one is parsed whole at once, as one with
 scripts off is, and so is the document a frame shows, which the page's realm
