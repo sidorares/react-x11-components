@@ -9162,6 +9162,9 @@ export class DomHost {
       case 'fetch':
         this._fetch(Number(a), text(b));
         return null;
+      case 'ping':
+        this._ping(text(a), text(b), text(c));
+        return null;
       case 'syncRequests':
         return this._seams.fetchSync
           ? 'worker'
@@ -13829,6 +13832,50 @@ export class DomHost {
     return !this.originless && /^file:/i.test(url) && /^file:/i.test(this.url);
   }
 
+  /**
+   * The POSTs a followed link's `ping` asks for (HTML 4.6.6, hyperlink
+   * auditing), made by the user agent and not the page: `text/ping` with a
+   * body of `PING`, no `Referer`, the document's cookies, and `Ping-From`
+   * and `Ping-To` saying where the link was and where it went, but for
+   * `Ping-From` to another origin from a secure document. Nothing is told of
+   * what comes of it. The headers are the user agent's, so `no-cors` asks
+   * nothing of them (`uaHeaders`).
+   */
+  private _ping(urls: string, target: string, from: string): void {
+    let list: unknown;
+    try {
+      list = JSON.parse(urls);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    const document = from || this.url;
+    for (const url of list) {
+      if (typeof url !== 'string' || !/^https?:/i.test(url)) continue;
+      const headers: [string, string][] = [['content-type', 'text/ping']];
+      if (originOf(url) === originOf(document) || !/^https:/i.test(document)) {
+        headers.push(['ping-from', document]);
+      }
+      headers.push(['ping-to', target]);
+      this._fetchFor(
+        {
+          url,
+          method: 'POST',
+          headers,
+          body: 'PING',
+          mode: 'no-cors',
+          credentials: 'include',
+          redirect: 'follow',
+          uaHeaders: headers.map(([k]) => k),
+          referrerSource: 'no-referrer',
+          destination: '',
+          initiator: 'ping',
+        },
+        new AbortController().signal,
+      ).then(release, () => {});
+    }
+  }
+
   /** A page's `fetch`: its own origin's, or another's where CORS lets it
    *  (`_fetchFor`), and its answer handed back through `__fetched`. */
   private _fetch(id: number, json: string): void {
@@ -14481,7 +14528,10 @@ export class DomHost {
         if (
           !tainting &&
           (!SIMPLE_METHODS.has(hop.method) ||
-            !hop.headers.every(([k, v]) => noCorsSafelisted(k, v)))
+            !hop.headers.every(
+              ([k, v]) =>
+                request.uaHeaders?.includes(k) || noCorsSafelisted(k, v),
+            ))
         ) {
           throw new TypeError(
             `'${hop.method}' or a header is not allowed in 'no-cors' mode.`,
