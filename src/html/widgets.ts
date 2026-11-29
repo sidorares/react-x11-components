@@ -311,8 +311,10 @@ export function useForms(options: FormsOptions): Forms {
           ) {
             pickerChanged(el, false);
           }
-          const kept = forms.selection(el);
-          const field = kept && selectingField(widgets.fieldOf(el));
+          // a field nothing selected in has its caret at its start, as a
+          // browser's has, where core's widget would mount it at the end
+          const kept = forms.selection(el) ?? AT_START;
+          const field = selectingField(widgets.fieldOf(el));
           if (!field) return;
           field.setSelectionRange(kept.start, kept.end, kept.direction);
           seen.current.set(el, selectionOf(field));
@@ -1016,12 +1018,24 @@ export function useForms(options: FormsOptions): Forms {
       if (!isTextField(el)) return false;
       const text = String(value);
       const was = answers(el);
+      const before = forms.value(el);
       forms.setTyped(el, text, true);
+      // a value that changes moves the caret to its end, unselected (HTML
+      // 4.10.5.4, `value`'s setter); one set again leaves it where it was
+      const moves = forms.value(el) !== before;
+      if (moves) {
+        const end = forms.value(el).length;
+        forms.keepSelection(el, { start: end, end, direction: 'none' });
+      }
       // a value set is no change the user made: what the field held when
       // it took the focus is this now, as a browser's is
       if (values.current.has(el)) values.current.set(el, text);
       const field = widgets.fieldOf(el);
       if (field) field.value = text;
+      if (moves) {
+        const end = forms.value(el).length;
+        selectingField(field)?.setSelectionRange(end, end, 'none');
+      }
       const moved = answersMoved(el, was);
       if (moved) touch(moved);
       return true;
@@ -1030,8 +1044,7 @@ export function useForms(options: FormsOptions): Forms {
       if (!isTextField(el)) return null;
       const field = selectingField(widgets.fieldOf(el));
       if (field) return selectionOf(field);
-      const end = forms.value(el).length;
-      return forms.selection(el) ?? { start: end, end, direction: 'none' };
+      return forms.selection(el) ?? AT_START;
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;
@@ -2127,6 +2140,8 @@ function ariaHidden(el: Element): boolean {
 
 /** How far past its box a widget's focus ring is drawn, and then some. */
 const RING_REACH = 8;
+/** Where a text field nothing has selected in has its caret. */
+const AT_START: FieldSelection = { start: 0, end: 0, direction: 'none' };
 
 /**
  * A text field's box: all of its frame, and no focus ring of its own. Its
