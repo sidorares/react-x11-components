@@ -516,6 +516,31 @@ test('what is drawn in the viewport is asked for first, whatever its order in th
   assert.deepEqual(await asked(page, 2), ['seen.png', 'plain-far.png']);
 });
 
+test("a lazy iframe waits to be near the viewport, holds the page's load only while that is not known, and goes where it was sent once near or eager", async () => {
+  const page = await show(
+    '<iframe id="near" loading="lazy" srcdoc="near"></iframe>' +
+      FAR +
+      '<iframe id="far" loading="lazy" srcdoc="far"></iframe>' +
+      FAR +
+      '<iframe id="eager" loading="lazy" srcdoc="eager"></iframe>' +
+      '<script>[near, far, eager].forEach(function (f) {' +
+      '  f.onload = function () { log("load", f.id, f.contentDocument.body.textContent); };' +
+      '});' +
+      'addEventListener("load", function () {' +
+      '  log("window", "[" + far.contentDocument.body.textContent + "]");' +
+      '  setTimeout(function () { eager.loading = "eager"; }, 20);' +
+      '});</script>',
+  );
+  assert.deepEqual(await logged(page, 3), [
+    'load near near',
+    'window []',
+    'load eager eager',
+  ]);
+  // 1,250 short of it once the page has loaded
+  await page.scroll(4500);
+  assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
+});
+
 test('a lazy image holds no load: not one in the viewport, whatever it comes to', async () => {
   const bytes = held<Uint8Array | null>();
   const page = await show(

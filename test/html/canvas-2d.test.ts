@@ -37,6 +37,30 @@ async function inPage(code: string, markup = ''): Promise<unknown> {
   return out;
 }
 
+test("a context's filter takes a filter list or none, as written, and ignores anything else", async () => {
+  // WPT's 2d.filter.value: what is no filter, a CSS-wide keyword among
+  // them, was kept as the filter
+  const out = await inPage(
+    `var seen = [x.filter];
+     x.filter = 'blur(5px)'; seen.push(x.filter);
+     x.save(); x.filter = 'none'; seen.push(x.filter); x.restore(); seen.push(x.filter);
+     ['blur(10)', 'blur 10px', 'inherit', 'initial', 'unset', '', null, undefined]
+       .forEach(function (v) { x.filter = v; seen.push(x.filter); });
+     x.filter = 'blur(  5px)'; seen.push(x.filter);
+     x.filter = 'grayscale(50%) drop-shadow(2px 2px 0 red)'; seen.push(x.filter);
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    'none',
+    'blur(5px)',
+    'none',
+    'blur(5px)',
+    ...Array(8).fill('blur(5px)'),
+    'blur(  5px)',
+    'grayscale(50%) drop-shadow(2px 2px 0 red)',
+  ]);
+});
+
 test('drawImage composites a canvas under the operator, as a fill does', async () => {
   const out = (await inPage(
     `var d = document.createElement('canvas'); d.width = 100; d.height = 50;
@@ -64,6 +88,49 @@ test('drawImage composites a canvas under the operator, as a fill does', async (
   out.forEach((got, i) =>
     got.forEach((v, k) =>
       assert.ok(Math.abs(v - want[i][k]) <= 5, `${i}: ${got} for ${want[i]}`),
+    ),
+  );
+});
+
+test('hue, saturation, color and luminosity mix a colour whole, as Chrome does', async () => {
+  // they fell to source-over, and WPT's 2d.composite.grid.* drew the last
+  // four of their cells so
+  const out = (await inPage(
+    `var ops = ['hue', 'saturation', 'color', 'luminosity'];
+     var cases = [['rgb(0,102,240)', 'rgb(52,255,52)'],
+       ['rgba(0,102,240,0.8)', 'rgba(52,255,52,0.5)'],
+       ['rgb(200,30,90)', 'rgb(10,120,250)']];
+     var out = [];
+     ops.forEach(function (op) {
+       cases.forEach(function (c) {
+         x.globalCompositeOperation = 'source-over';
+         x.clearRect(0, 0, 100, 50);
+         x.fillStyle = c[0]; x.fillRect(0, 0, 100, 50);
+         x.globalCompositeOperation = op;
+         x.fillStyle = c[1]; x.fillRect(0, 0, 100, 50);
+         out.push(at(50, 25));
+       });
+     });
+     return out;`,
+  )) as number[][];
+  // headless Chrome 158's pixels for the same draws
+  const want = [
+    [0, 147, 0, 255],
+    [6, 140, 112, 230],
+    [23, 101, 193, 255],
+    [13, 100, 216, 255],
+    [12, 119, 208, 230],
+    [246, 6, 91, 255],
+    [0, 147, 0, 255],
+    [6, 140, 112, 230],
+    [0, 106, 230, 255],
+    [125, 180, 255, 255],
+    [61, 154, 225, 230],
+    [214, 44, 104, 255],
+  ];
+  out.forEach((got, i) =>
+    got.forEach((v, k) =>
+      assert.ok(Math.abs(v - want[i][k]) <= 1, `${i}: ${got} for ${want[i]}`),
     ),
   );
 });
@@ -122,6 +189,34 @@ test('drawImage is clipped, casts a shadow, takes the transform and reads itself
     ],
     [0, 255, 0, 255],
   ]);
+});
+
+test('drawFocusIfNeeded rings the path where its fallback element has the focus, and leaves the state as it was', async () => {
+  // WPT's drawFocusIfNeeded_001, 004 and 005: it drew nothing
+  const out = await inPage(
+    `var c2 = document.getElementById('c2'), y = c2.getContext('2d');
+     var inside = document.getElementById('inside'), outside = document.getElementById('outside');
+     var ink = function () {
+       var d = y.getImageData(0, 0, 40, 40).data, n = 0;
+       for (var i = 3; i < d.length; i += 4) if (d[i]) n += 1;
+       return n;
+     };
+     y.rect(5, 5, 30, 30);
+     y.drawFocusIfNeeded(inside);
+     var unfocused = ink();
+     outside.focus(); y.drawFocusIfNeeded(outside);
+     var notInCanvas = ink();
+     inside.focus(); y.drawFocusIfNeeded(inside);
+     var ringed = ink();
+     y.clearRect(0, 0, 40, 40);
+     var p = new Path2D(); p.rect(10, 10, 10, 10);
+     y.drawFocusIfNeeded(p, inside);
+     var path = ink();
+     return [unfocused, notInCanvas, ringed > 100, path > 30 && path < ringed,
+       y.strokeStyle, y.lineWidth, thrown(function () { y.drawFocusIfNeeded({}); })];`,
+    '<canvas id="c2" width="40" height="40"><button id="inside">in</button></canvas><button id="outside">out</button>',
+  );
+  assert.deepEqual(out, [0, 0, true, true, '#000000', 1, 'TypeError']);
 });
 
 test("drawImage's arguments are Web IDL's", async () => {
@@ -322,6 +417,27 @@ test("roundRect's radii are points or numbers, and a negative side winds it back
     'TypeError',
     'RangeError',
     'none',
+  ]);
+});
+
+test('a path made under a scale as large as a number can be still holds its points, and one under a scale of nothing holds none', async () => {
+  // WPT's 2d.path.isPointInPath.basic: the path reached infinity, which the
+  // identity matrix made NaN, and held nothing
+  const out = await inPage(
+    `x.save(); x.scale(Number.MAX_VALUE, Number.MAX_VALUE);
+     x.beginPath(); x.rect(-10, -10, 20, 20);
+     var huge = [x.isPointInPath(0, 0, 'nonzero'), x.isPointInPath(0, 0, 'evenodd'),
+       x.isPointInPath(-1, 0)];
+     x.restore();
+     x.save(); x.scale(0, 0);
+     x.beginPath(); x.rect(-10, -10, 20, 20);
+     var none = [x.isPointInPath(0, 0, 'nonzero'), x.isPointInPath(0, 0, 'evenodd')];
+     x.restore();
+     return [huge, none];`,
+  );
+  assert.deepEqual(out, [
+    [true, true, true],
+    [false, false],
   ]);
 });
 

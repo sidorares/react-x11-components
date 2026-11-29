@@ -42,6 +42,7 @@ import { controlAnswers } from './control-state.js';
 import { hx } from './hx.js';
 import {
   attr,
+  autofocusProcessed,
   isDropDown,
   isElement,
   isCheckable,
@@ -96,6 +97,7 @@ import {
   rangeValue,
   selectOf,
   setIndeterminate,
+  setSelectedness,
   setUserValidity,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
@@ -768,23 +770,22 @@ export function useForms(options: FormsOptions): Forms {
         : null;
     const toggle = several && !span && (ev.ctrlKey || ev.metaKey);
     if (!span) anchors.set(select, option);
+    // each option's content attribute kept apart, and what the user
+    // chose dirty (`setSelectedness`)
     const changes: HtmlChange[] = [];
-    options.forEach((o, i) => {
-      const was = attr(o, 'selected') ?? null;
-      const on = span
+    const wanted = options.map((o, i) => {
+      const was = attr(o, 'selected') !== undefined;
+      return span
         ? i >= span[0] && i <= span[1]
         : o === option
-          ? !toggle || was === null
-          : toggle && was !== null;
-      if (on === (was !== null)) return;
-      if (on) o.attribs.selected = '';
-      else delete o.attribs.selected;
-      changes.push({
-        type: 'attributes',
-        target: o,
-        attributeName: 'selected',
-        oldValue: was,
-      });
+          ? !toggle || !was
+          : toggle && was;
+    });
+    options.forEach((o, i) => {
+      if (!wanted[i]) changes.push(...setSelectedness(o, false, false));
+    });
+    options.forEach((o, i) => {
+      if (wanted[i]) changes.push(...setSelectedness(o, true, o === option));
     });
     if (!changes.length) return;
     changed(select, optionValue(option), changes);
@@ -907,6 +908,8 @@ export function useForms(options: FormsOptions): Forms {
     // what happens by itself, which a sandbox with no `allow-scripts` has
     // none of (HTML 6.6.5, "flush autofocus candidates")
     if (sandboxed & SB_AUTOMATIC) return;
+    // nor where a dialog's focusing steps have done with it
+    if (autofocusProcessed(document)) return;
     const wants = rects.find((r) => attr(r.element, 'autofocus') !== undefined);
     if (!wants) return;
     autofocused.current = document;
@@ -1418,6 +1421,11 @@ function renderControl(
       : null;
   const field = rect.bare ? bareField(rect.bare) : fieldChrome(look, browser);
   const order = tabOrder(el);
+  // what an assistive technology is told the control is called: its
+  // accessible name, a `<label>`'s or an `aria-label`'s, which core's own
+  // widget would take from its caption or its hint alone
+  const name = ctx.view.current?.accessibleNow(el)?.name;
+  const named = name ? { 'aria-label': name } : null;
   // A button or a select whose font the page set is the drawn control: a
   // native bezel sets its title at AppKit's size, whatever it is handed,
   // in a bezel only as tall as that title, where the box was measured for
@@ -1453,6 +1461,7 @@ function renderControl(
         checked: attr(el, 'checked') !== undefined,
         disabled,
         ...order,
+        ...named,
         // the element's whole box takes the press, as it does in a browser:
         // a page that sizes one over its label, invisible, means the label
         style: { width: '100%', height: '100%', cursor },
@@ -1479,6 +1488,7 @@ function renderControl(
         label: buttonLabel(el),
         disabled,
         ...order,
+        ...named,
         ...(ownFont && { native: false }),
         style: { width: '100%', height: '100%', cursor },
         // a key that presses it is a click of no count, and no pointer's
@@ -1608,6 +1618,8 @@ function renderControl(
         } as object),
         disabled,
         ...order,
+        // not named: core's combo box has no value but its name, which is
+        // the option chosen, and a label in its place would hide the choice
         style: rect.bare
           ? [BARE_TRIGGER, { width: '100%', height: '100%', cursor }]
           : { width: '100%', height: '100%', cursor },
@@ -1653,6 +1665,7 @@ function renderControl(
         placeholderColor: rect.placeholderColor,
         maxLength: maxLength(el),
         ...order,
+        ...named,
         // its caret is the field's text colour, as a text input's is
         ...(rect.bare && { caretColor: rect.bare.color }),
         // no thumb where the page hides its bars: core's prop, which its
@@ -1711,6 +1724,7 @@ function renderControl(
         placeholderColor: rect.placeholderColor,
         maxLength: maxLength(el),
         ...order,
+        ...named,
         // Core's word for a password field: nothing in it reaches a
         // selection, PRIMARY included.
         sensitive: type === 'password',
@@ -2264,28 +2278,20 @@ const BARE_TRIGGER: Style = {
 /** A meter's bar outside its optimum: Chrome's amber and red. */
 const METER_INK = { suboptimum: '#e3a21a', 'even-less-good': '#d93025' };
 
-/** Select the option of a drop-down `<select>` whose value is `value`, and
- *  no other: what that did to them. */
+/** Select the option of a `<select>` whose value is `value`, and no other
+ *  (HTML 4.10.7, the `value` setter, and what the user picks): what that
+ *  did to them. The one chosen is dirty from then on, and each option's
+ *  content attribute is kept apart from its selectedness
+ *  (`setSelectedness`). */
 function setSelectedOption(el: Element, value: string): HtmlChange[] {
-  let found = false;
+  const options = optionElements(el);
+  const found = options.find((option) => optionValue(option) === value);
   const changes: HtmlChange[] = [];
-  for (const option of optionElements(el)) {
-    const oldValue = attr(option, 'selected') ?? null;
-    if (!found && optionValue(option) === value) {
-      option.attribs.selected = '';
-      found = true;
-    } else {
-      delete option.attribs.selected;
-    }
-    if ((attr(option, 'selected') ?? null) !== oldValue) {
-      changes.push({
-        type: 'attributes',
-        target: option,
-        attributeName: 'selected',
-        oldValue,
-      });
-    }
+  for (const option of options) {
+    if (option !== found)
+      changes.push(...setSelectedness(option, false, false));
   }
+  if (found) changes.push(...setSelectedness(found, true, true));
   return changes;
 }
 

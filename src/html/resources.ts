@@ -82,6 +82,10 @@ export interface ResourceRequest {
   /** The address of the document that asked, where that is a frame's
    *  rather than the one the host was handed: what its `Referer` says. */
   client?: string;
+  /** The address its `Referer` is made from, where that is not its
+   *  client's: a module's import is referred to by the module that imports
+   *  it, by that module's URL (HTML's "fetch a single module script"). */
+  referrer?: string;
   /** The document that asked has an origin of none, whatever its address
    *  says: a sandbox's, with no `allow-same-origin`. A host asks for it as
    *  such a document's: same-site with nothing, so with no cookie that is
@@ -112,6 +116,11 @@ export interface ResourceRequest {
   /** Named by a stylesheet of another origin than the document's, which a
    *  page sees nothing of: no resource timing entry is made of it. */
   opaqueSheet?: boolean;
+  /** Asked for by a speculative parse (`speculate.ts`), for an element the
+   *  parse has yet to make, `element` standing in for it: its arrival
+   *  changes nothing until the element asks for it too, and a policy that
+   *  refuses it tells nobody, since the element will be refused again. */
+  speculative?: boolean;
 }
 
 /** Who asked for a resource, where that is not the document the host was
@@ -119,7 +128,12 @@ export interface ResourceRequest {
  *  (`referrerPolicy`), and where it may be redirected to (`nextHop`). */
 export type ResourceAsker = Pick<
   ResourceRequest,
-  'client' | 'opaqueOrigin' | 'referrerPolicy' | 'nextHop' | 'timing'
+  | 'client'
+  | 'referrer'
+  | 'opaqueOrigin'
+  | 'referrerPolicy'
+  | 'nextHop'
+  | 'timing'
 >;
 
 /** A CORS request for a resource (HTML 2.5.4, a CORS settings attribute):
@@ -280,6 +294,10 @@ interface Entry {
   cors?: ResourceCors;
   /** Where an image's response came from, and its type where known. */
   response?: ImageResponse;
+  /** Whether only a speculative parse has asked for it, for an element the
+   *  parse has yet to make: what it comes to is told to nobody, since
+   *  nothing reads it. The element finds it here when it asks. */
+  quiet?: boolean;
 }
 
 /** The ntk `Image` slice this uses. Structural, as everywhere else here. */
@@ -398,12 +416,14 @@ export class ResourceStore {
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
+      if (!request.speculative) known.quiet = false;
       return;
     }
     const entry: Entry = {
       state: 'pending',
       layout: !paintOnly || this._expected.has(url),
       lazily,
+      quiet: !!request.speculative,
     };
     this._entries.set(url, entry);
     // the host is asked for the URL, by CORS where the key says so
@@ -417,12 +437,12 @@ export class ResourceStore {
           : { ...request, url: asked, ...(entry.cors && { cors: entry.cors }) },
       );
     } catch {
-      entry.state = 'failed';
+      this._fail(url, entry);
       if (late) this._done(url);
       return;
     }
     if (!answer) {
-      entry.state = 'failed';
+      this._fail(url, entry);
       if (late) this._done(url);
       return;
     }
@@ -466,21 +486,21 @@ export class ResourceStore {
       result.kind === 'audio' ||
       result.kind === 'script'
     ) {
-      entry.state = 'failed';
+      this._fail(url, entry);
       // A sheet that will not come holds nothing back, and what was held
       // for it has to hear so: a first rendering waits on the sheets the
       // head links to and the ones they import (`_renderBlocked`), and
       // nothing else was going to ask again. Zen Garden 215 imports two
       // `http:` sheets, which a secure page's host refuses.
       if (!synchronous && asked === 'stylesheet') {
-        this._changed('declined', false);
+        this._tell(entry, 'declined', false);
       }
       return;
     }
     if (result.kind === 'document') {
       entry.document = true;
       entry.state = 'ready';
-      if (!synchronous) this._changed('image', entry.layout !== false);
+      if (!synchronous) this._tell(entry, 'image', entry.layout !== false);
       return;
     }
     if (result.kind === 'stylesheet') {
@@ -494,13 +514,15 @@ export class ResourceStore {
       entry.state = 'ready';
       // a sheet nothing reads yet — a `<link rel=preload>`'s — changes no
       // style, until a sheet's link asks for it and finds it here
-      if (!synchronous) this._changed('stylesheet', entry.layout !== false);
+      if (!synchronous) {
+        this._tell(entry, 'stylesheet', entry.layout !== false);
+      }
       return;
     }
     const response = responseOf(url, entry.cors, result);
     if (!response) {
       // a CORS request another origin did not let through is no image
-      entry.state = 'failed';
+      this._fail(url, entry);
       return;
     }
     entry.response = response;
@@ -556,7 +578,7 @@ export class ResourceStore {
       return;
     }
     if (!decoded) {
-      entry.state = 'failed';
+      this._fail(url, entry);
       return;
     }
     const turned = turnedBy(decoded, unturned);
@@ -568,7 +590,33 @@ export class ResourceStore {
 
   /** An image's pixels are in. */
   private _arrived(url: string, entry: Entry, what: ResourceChange = 'image') {
-    this._changed(what, entry.layout !== false, entry.lazily ? url : undefined);
+    this._tell(
+      entry,
+      what,
+      entry.layout !== false,
+      entry.lazily ? url : undefined,
+    );
+  }
+
+  /** A resource that came to nothing. One only a speculative parse asked
+   *  for is forgotten: the element it stood in for asks for it itself, and
+   *  hears, and tells, why it came to nothing. */
+  private _fail(url: string, entry: Entry): void {
+    entry.state = 'failed';
+    if (entry.quiet && this._entries.get(url) === entry) {
+      this._entries.delete(url);
+    }
+  }
+
+  /** What a resource came to, told where something has asked for it that
+   *  reads it: nothing has, of one only a speculative parse asked for. */
+  private _tell(
+    entry: Entry,
+    what: ResourceChange,
+    layout: boolean,
+    lazily?: string,
+  ): void {
+    if (!entry.quiet) this._changed(what, layout, lazily);
   }
 
   /**
@@ -611,9 +659,9 @@ export class ResourceStore {
       },
       () => {
         if (this._destroyed) return;
-        entry.state = 'failed';
+        this._fail(key, entry);
         entry.size = undefined;
-        if (header) this._changed('resized', entry.layout !== false);
+        if (header) this._tell(entry, 'resized', entry.layout !== false);
         this._done(key);
       },
     );

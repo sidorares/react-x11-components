@@ -165,17 +165,26 @@ h4 { font-size: 1em;    font-weight: bold; margin-block: 1.33em; }
 h5 { font-size: 0.83em; font-weight: bold; margin-block: 1.67em; }
 h6 { font-size: 0.67em; font-weight: bold; margin-block: 2.33em; }
 
-ul, ol { margin-block: 1em; padding-inline-start: 40px; }
-ul { list-style-type: disc; }
-ol { list-style-type: decimal; }
-ol, ul, menu, dir { counter-reset: list-item; }
+/* HTML's lists (15.3.7), a dir and a menu as a ul: an ol, a ul and a menu
+   count their items, and a dir none, so what is in a dir counts in the list
+   around it; and an item is aligned as its list is, its \`start\` and \`end\`
+   the list's. Each subject is a type, which the rule index files it under. */
+dir, dl, menu, ol, ul { margin-block: 1em; }
+:is(dir, dl, menu, ol, ul) dir, :is(dir, dl, menu, ol, ul) dl,
+:is(dir, dl, menu, ol, ul) menu, :is(dir, dl, menu, ol, ul) ol,
+:is(dir, dl, menu, ol, ul) ul { margin-block: 0; }
+dir, menu, ol, ul { padding-inline-start: 40px; }
+ol, ul, menu { counter-reset: list-item; }
 ol[reversed] { counter-reset: reversed(list-item); }
-li { display: list-item; }
-ul ul, ol ul { list-style-type: circle; }
-ul ul ul, ol ol ul, ul ol ul, ol ul ul { list-style-type: square; }
-ul ul, ul ol, ol ul, ol ol { margin-block: 0; }
+ol { list-style-type: decimal; }
+dir, menu, ul { list-style-type: disc; }
+:is(dir, menu, ol, ul) dir, :is(dir, menu, ol, ul) menu,
+:is(dir, menu, ol, ul) ul { list-style-type: circle; }
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) dir,
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) menu,
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) ul { list-style-type: square; }
+li { display: list-item; text-align: match-parent; }
 
-dl { margin-block: 1em; }
 dd { margin-inline-start: 40px; }
 dt { font-weight: bold; }
 
@@ -230,13 +239,18 @@ q::after { content: close-quote; }
    'href' is an anchor, not a link, and is drawn as the text around it. */
 a[href] { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
 
+/* HTML's rendering of a rule (15.3.11): a grey box an inset border's
+   height, of no content, beside the floats around it as anything that hides
+   its overflow is; a colour or \`noshade\` draws it solid */
 hr {
+  color: gray;
+  border-style: inset;
+  border-width: 1px;
   margin-block: 0.5em;
   margin-inline: auto;
-  border: none;
-  border-top: 1px solid ${look.borderColor};
-  height: 0;
+  overflow: hidden;
 }
+hr[color], hr[noshade] { border-style: solid; }
 
 img { display: inline-block; }
 /* an image whose sizes is its laid-out width is laid out as though it had
@@ -260,7 +274,11 @@ svg:not(:root) { overflow: hidden; }
 svg:root { width: 100%; height: 100%; }
 figure { margin-block: 1em; margin-inline: 40px; }
 
-table { display: table; border-collapse: separate; border-spacing: 2px; box-sizing: border-box; }
+table { display: table; border-collapse: separate; border-spacing: 2px; box-sizing: border-box; text-indent: initial; }
+/* HTML's rendering rules (15.3.8): what border a table's attributes give it
+   and its cells is grey, and its rows' and groups' their table's */
+table, td, th { border-color: gray; }
+thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: center; }
 thead { display: table-header-group; }
 tbody { display: table-row-group; }

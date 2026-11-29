@@ -23,6 +23,7 @@ import type { AnyNode, Element } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
 import {
+  ATTRIBUTE_SPACES,
   NON_RENDERED,
   attr,
   childrenOf,
@@ -401,6 +402,14 @@ export function optionLabel(option: Element): string {
   return text.replace(/[\t\n\f\r ]+/g, ' ').trim();
 }
 
+/** What an option shows (HTML 4.10.10, its label): its `label` attribute
+ *  where it has one that is not empty, and its text otherwise. */
+export function optionShown(option: Element): string {
+  const label = attr(option, 'label');
+  if (label && !ATTRIBUTE_SPACES.get(option)?.get('label')) return label;
+  return optionLabel(option);
+}
+
 /** An option's value: its `value`, or else its text. */
 export function optionValue(option: Element): string {
   return attr(option, 'value') ?? optionLabel(option);
@@ -462,6 +471,142 @@ export function selectedOptions(select: Element): Element[] {
   if (!isDropDown(select)) return [];
   const first = options.find((o) => !optionDisabled(o));
   return first ? [first] : [];
+}
+
+/**
+ * Each option whose `selected` attribute holds its selectedness, with the
+ * attribute a page set kept apart: its default (HTML 4.10.10). An option is
+ * kept so once anything but its content attribute decided its selectedness —
+ * a script's `selected`, a `<select>`'s `value` or `selectedIndex`, the user,
+ * another option of a drop-down chosen — so that `:checked`, the widget and
+ * the entry list, which read the attribute, read its selectedness, and a
+ * page's `getAttribute` its default. By element at module scope, as `TYPED`
+ * is: a cascade has no `FormState`.
+ */
+const SELECTED_DEFAULTS = new WeakMap<Element, string | null>();
+/** The options whose dirtiness is true (HTML 4.10.10): their content
+ *  attribute sets their default alone, and their selectedness stays. */
+const SELECTED_DIRTY = new WeakSet<Element>();
+
+/** An option's `selected` attribute as the page set it, where it is kept
+ *  apart from its selectedness, and undefined where the attribute is both. */
+export function selectedDefault(option: Element): string | null | undefined {
+  return SELECTED_DEFAULTS.get(option);
+}
+
+/** Whether an option's dirtiness is true. */
+export function selectednessDirty(option: Element): boolean {
+  return SELECTED_DIRTY.has(option);
+}
+
+/** Keep an option's content attribute apart from its selectedness, from
+ *  now on. */
+function keepSelectedDefault(option: Element): void {
+  if (!SELECTED_DEFAULTS.has(option)) {
+    SELECTED_DEFAULTS.set(option, attr(option, 'selected') ?? null);
+  }
+}
+
+/** A copy's options as their originals are (HTML 4.10.10, the cloning
+ *  steps): its selectedness, its dirtiness and its kept default. */
+export function copySelectedness(from: Element, to: Element): void {
+  const kept = SELECTED_DEFAULTS.get(from);
+  if (kept !== undefined) SELECTED_DEFAULTS.set(to, kept);
+  if (SELECTED_DIRTY.has(from)) SELECTED_DIRTY.add(to);
+}
+
+/** Set an option's selectedness, its default kept apart, and in a
+ *  `<select>` that takes one option every other one's off (HTML 4.10.7):
+ *  what that did to them. `dirty` sets its dirtiness. */
+export function setSelectedness(
+  option: Element,
+  on: boolean,
+  dirty: boolean,
+): HtmlChange[] {
+  const changes: HtmlChange[] = [];
+  const set = (el: Element, value: boolean): void => {
+    const was = attr(el, 'selected') ?? null;
+    if ((was !== null) === value) return;
+    keepSelectedDefault(el);
+    if (value) el.attribs.selected = '';
+    else delete el.attribs.selected;
+    changes.push({
+      type: 'attributes',
+      target: el,
+      attributeName: 'selected',
+      oldValue: was,
+    });
+  };
+  if (dirty) SELECTED_DIRTY.add(option);
+  const select = selectOf(option);
+  if (on && select && !isMultiple(select)) {
+    for (const other of optionElements(select)) {
+      if (other !== option) set(other, false);
+    }
+  }
+  set(option, on);
+  return changes;
+}
+
+/** An option's `selected` content attribute set or taken away by a page
+ *  (HTML 4.10.10): its default, and its selectedness where its dirtiness
+ *  is false — what that did to the options. */
+export function setSelectedAttribute(
+  option: Element,
+  value: string | null,
+): HtmlChange[] {
+  const kept = SELECTED_DEFAULTS.has(option);
+  if (!kept) {
+    // an option whose attribute is its selectedness, and stays so where
+    // nothing else is to change
+    const select = selectOf(option);
+    const others =
+      value !== null && select && !isMultiple(select)
+        ? optionElements(select).filter(
+            (o) => o !== option && attr(o, 'selected') !== undefined,
+          )
+        : [];
+    if (!others.length) {
+      const was = attr(option, 'selected') ?? null;
+      if (value === null) delete option.attribs.selected;
+      else option.attribs.selected = value;
+      return was === value
+        ? []
+        : [
+            {
+              type: 'attributes',
+              target: option,
+              attributeName: 'selected',
+              oldValue: was,
+            },
+          ];
+    }
+  }
+  keepSelectedDefault(option);
+  SELECTED_DEFAULTS.set(option, value);
+  if (SELECTED_DIRTY.has(option)) return [];
+  return setSelectedness(option, value !== null, false);
+}
+
+/** The selectedness setting algorithm's materialized half, at a reset
+ *  (HTML 4.10.7): each option back to its default and clean. Whether
+ *  anything changed. */
+function resetSelectedness(select: Element): boolean {
+  let changed = false;
+  for (const option of optionElements(select)) {
+    SELECTED_DIRTY.delete(option);
+    const kept = SELECTED_DEFAULTS.get(option);
+    if (kept === undefined) continue;
+    SELECTED_DEFAULTS.delete(option);
+    if (kept === null) {
+      if ('selected' in option.attribs) changed = true;
+      delete option.attribs.selected;
+    } else {
+      if (option.attribs.selected !== kept) changed = true;
+      option.attribs.selected = kept;
+    }
+  }
+  return changed;
 }
 
 /** A `<textarea>`'s text as its markup has it, which the parser took the
@@ -1706,19 +1851,23 @@ export class FormState {
       SET_BY_SCRIPT.delete(el);
       this._edited.delete(el);
       const snapshot = MARKUP.get(el);
-      if (!snapshot) continue;
-      MARKUP.delete(el);
-      changed = true;
-      for (const [name, value] of Object.entries(snapshot.attribs)) {
-        if (value === undefined) delete el.attribs[name];
-        else el.attribs[name] = value;
-      }
-      if (snapshot.selected) {
-        for (const option of optionElements(el)) {
-          if (snapshot.selected.includes(option)) option.attribs.selected = '';
-          else delete option.attribs.selected;
+      if (snapshot) {
+        MARKUP.delete(el);
+        changed = true;
+        for (const [name, value] of Object.entries(snapshot.attribs)) {
+          if (value === undefined) delete el.attribs[name];
+          else el.attribs[name] = value;
+        }
+        if (snapshot.selected) {
+          for (const option of optionElements(el)) {
+            if (snapshot.selected.includes(option)) {
+              option.attribs.selected = '';
+            } else delete option.attribs.selected;
+          }
         }
       }
+      // and each option its default, which a script may have set since
+      if (tagOf(el) === 'select') changed = resetSelectedness(el) || changed;
     }
     return changed;
   }

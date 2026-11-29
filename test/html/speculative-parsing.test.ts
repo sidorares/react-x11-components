@@ -1,0 +1,532 @@
+// A speculative parse (HTML 13.2.7, `src/html/speculate.ts`): while the parse
+// waits at a script, what it has yet to read is read for what it names, and
+// asked for as the parse would ask for it. WPT's
+// html/syntax/speculative-parsing/ is the check, and its generator's cases
+// (tools/generate.py) are what these hold the scan to, positive and negative;
+// the second half holds `<Html scripts>` to asking for what the scan found,
+// in the words the real element would.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html, useHtmlHandle } from '../../src/html/index.js';
+import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
+import { HtmlSource, tagOf } from '../../src/html/dom.js';
+import type { Element } from '../../src/html/dom.js';
+import { Speculation } from '../../src/html/speculate.js';
+import type { Speculated } from '../../src/html/speculate.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { findById, FONTS, h, RED_PNG } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+// --- the scan -------------------------------------------------------------
+
+/** What a speculative parse finds after a script the parse waits at in the
+ *  `<head>`, `before` it, and `after` it, written in `chunks` cut where they
+ *  say. */
+function scan(
+  after: string,
+  options: {
+    before?: string;
+    scripting?: boolean;
+    hasBase?: boolean;
+    chunks?: number[];
+  } = {},
+): Speculated[] {
+  const source = new HtmlSource();
+  source.setScripting(options.scripting ?? true);
+  source.setYields(true);
+  source.setSource(
+    '<!doctype html><html><head>' +
+      (options.before ?? '') +
+      '<script src="blocking.js"></script>' +
+      after,
+    true,
+  );
+  const held = source.held;
+  assert.ok(held, 'the parse waits at the script');
+  const unread = source.unread();
+  assert.ok(unread);
+  const text = unread.ahead + unread.input.slice(unread.from);
+  const speculation = new Speculation(held, {
+    scripting: options.scripting ?? true,
+    hasBase: options.hasBase ?? false,
+  });
+  const found: Speculated[] = [];
+  let at = 0;
+  for (const cut of [...(options.chunks ?? []), text.length]) {
+    found.push(...speculation.write(text.slice(at, cut)));
+    at = cut;
+  }
+  return found;
+}
+
+/** Each found element as its name and what it names. */
+function named(found: Speculated[]): string[] {
+  return found.map(({ element: el }) => {
+    const a = el.attribs;
+    const what = a.src ?? a.href ?? a.srcset ?? a.poster ?? '';
+    return `${el.name}:${what}`;
+  });
+}
+
+nodeTest(
+  'what follows the script is found, in order, its attributes read as the parser reads them',
+  () => {
+    assert.deepEqual(
+      named(
+        scan(
+          '<link rel=stylesheet href="s.css"><script src="a.js?x=1&amp;y=&Gbreve;"></script>' +
+            '<body><img src=i.png><video poster="p.png"></video><input type=image src=b.png>' +
+            '<image src="image.png">',
+        ),
+      ),
+      [
+        'link:s.css',
+        'script:a.js?x=1&y=Ğ',
+        'img:i.png',
+        'video:p.png',
+        'input:b.png',
+        // `<image>` is the tree builder's `<img>`
+        'img:image.png',
+      ],
+    );
+  },
+);
+
+nodeTest('what an element reads as text names nothing', () => {
+  assert.deepEqual(
+    named(
+      scan(
+        "<script>document.write('<img src=w.png>')</script>" +
+          '<style>@import "x.css"; /* <img src=s.png> */</style>' +
+          '<title><img src=t.png></title><body><xmp><script src=x.js></script></xmp>' +
+          '<textarea><img src=ta.png></textarea><iframe><img src=if.png></iframe>' +
+          '<noembed><img src=ne.png></noembed><noframes><img src=nf.png></noframes>' +
+          '<img src=after.png><plaintext><img src=plain.png>',
+      ),
+    ),
+    ['img:after.png'],
+  );
+});
+
+nodeTest(
+  'a <noscript> holds text where scripts run, and markup where they do not',
+  () => {
+    const markup =
+      '<body><noscript><img src=n.png></noscript><img src=after.png>';
+    assert.deepEqual(named(scan(markup)), ['img:after.png']);
+    assert.deepEqual(named(scan(markup, { scripting: false })), [
+      'img:n.png',
+      'img:after.png',
+    ]);
+  },
+);
+
+nodeTest(
+  'a template holds inert content, and a declarative shadow root the document’s',
+  () => {
+    assert.deepEqual(
+      named(
+        scan(
+          '<template><script src=t.js></script><link rel=stylesheet href=t.css><img src=t.png></template>' +
+            '<body><div><template shadowrootmode="closed"><script src=d.js></script>' +
+            '<link rel=stylesheet href=d.css><img src=d.png></template></div>' +
+            // a root in inert content, and inert content in a root
+            '<template><div><template shadowrootmode="closed"><script src=n1.js></script></template></div></template>' +
+            '<div><template shadowrootmode="closed"><template><script src=n2.js></script></template></template></div>' +
+            '<img src=after.png>',
+        ),
+      ),
+      ['script:d.js', 'link:d.css', 'img:d.png', 'img:after.png'],
+    );
+  },
+);
+
+nodeTest(
+  'in a drawing and a formula only what breaks out of them is HTML’s',
+  () => {
+    assert.deepEqual(
+      named(
+        scan(
+          '<body><svg><script href=sh.js></script><script xlink:href=sx.js></script>' +
+            '<script src=ss.js></script><image href=ih.png></image><image src=is.png></image>' +
+            '<foreignObject><img src=fo.png></foreignObject></svg>' +
+            '<math><script src=m.js></script></math>' +
+            '<math><font><script src=mf.js></script></font></math>' +
+            '<math><font face><script src=mff.js></script></font></math>' +
+            '<img src=after.png>',
+        ),
+      ),
+      ['img:fo.png', 'script:mff.js', 'img:after.png'],
+    );
+  },
+);
+
+nodeTest(
+  'the scan goes on in the drawing the script it starts at is in',
+  () => {
+    const source = new HtmlSource();
+    source.setScripting(true);
+    source.setYields(true);
+    source.setSource(
+      '<!doctype html><body><svg><script>void 0</script><image href=in.png></image>' +
+        '<script src=in.js></script></svg><img src=out.png>',
+      true,
+    );
+    const held = source.held;
+    assert.ok(held && tagOf(held) === 'script');
+    const unread = source.unread()!;
+    const found = new Speculation(held, {
+      scripting: true,
+      hasBase: false,
+    }).write(unread.ahead + unread.input.slice(unread.from));
+    assert.deepEqual(named(found), ['img:out.png']);
+  },
+);
+
+nodeTest(
+  'the first <base href> counts for what comes after it, outside a template',
+  () => {
+    const found = scan(
+      '<template shadowrootmode="open"><base href="//nonexistent.test/"></template>' +
+        '<script src=a.js></script><base href="//www1.test/"><script src=b.js></script>' +
+        '<base href="//www2.test/"><img src=c.png>',
+    );
+    assert.deepEqual(
+      found.map((f) => `${f.element.name}@${f.base}`),
+      ['script@null', 'script@//www1.test/', 'img@//www1.test/'],
+    );
+    // one the document had already stands
+    assert.deepEqual(
+      scan('<base href="//www1.test/"><img src=c.png>', { hasBase: true }).map(
+        (f) => f.base,
+      ),
+      [null],
+    );
+  },
+);
+
+nodeTest(
+  'a <meta> in the head says how what comes after it is fetched, and one in a template or the body nothing',
+  () => {
+    const found = scan(
+      '<img src=a.png><meta name=referrer content=no-referrer><img src=b.png>' +
+        '<meta http-equiv="Content-Security-Policy" content="img-src \'none\'"><img src=c.png>',
+    );
+    // the first `<img>` ends the head, so what is after it says nothing
+    assert.deepEqual(
+      found.map((f) => `${f.referrerPolicy}/${f.policies.length}`),
+      ['/0', '/0', '/0'],
+    );
+    const inHead = scan(
+      '<meta name=referrer content=no-referrer>' +
+        '<template shadowrootmode="open"><meta http-equiv="Content-Security-Policy" content="img-src \'none\'"></template>' +
+        '<script src=a.js></script>' +
+        '<meta http-equiv="Content-Security-Policy" content="script-src \'self\'; img-src *">' +
+        '<img src=b.png>',
+    );
+    assert.deepEqual(
+      inHead.map((f) => `${f.referrerPolicy}/${f.policies.length}`),
+      ['no-referrer/0', 'no-referrer/1'],
+    );
+    assert.deepEqual(inHead[1].policies[0].directives.get('img-src'), ['*']);
+  },
+);
+
+nodeTest(
+  'an <img> in a <picture> is found in a stand-in for it, after the sources before it',
+  () => {
+    const found = scan(
+      '<body><picture><source srcset=s1.png type=text/plain><source srcset=s2.png media="not all">' +
+        '<br><img src=i.png></picture><picture><source srcset=lone.png></picture>',
+    );
+    assert.equal(found.length, 1);
+    const img = found[0].element;
+    const picture = img.parent as Element;
+    assert.equal(picture.name, 'picture');
+    assert.deepEqual(
+      picture.children.map((c) => (c as Element).attribs.srcset ?? 'img'),
+      ['s1.png', 's2.png', 'img'],
+    );
+  },
+);
+
+nodeTest('a stream cut anywhere finds what the whole does', () => {
+  const after =
+    '<link rel=stylesheet href="s.css"><template><img src=t.png></template>' +
+    '<body><svg><image href=x.png></image></svg><img srcset="a.png 1x, b.png 2x"><script src="z.js"></script>';
+  const whole = named(scan(after));
+  const length = after.length + 40;
+  for (let cut = 1; cut < length; cut += 7) {
+    assert.deepEqual(
+      named(scan(after, { chunks: [cut] })),
+      whole,
+      `cut at ${cut}`,
+    );
+  }
+});
+
+// --- asked for --------------------------------------------------------------
+//
+// Through `<Html scripts>` itself, as a host has it: the scripts layer holds
+// a speculative request to the realm's policies, and its engine asks for a
+// script by `onResource`, which answers `slow.js` when the test lets it go.
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+const PAGE = 'https://example.test/dir/page.html';
+const SLOW = 'https://example.test/dir/slow.js';
+
+/** A script's source the test lets go when it says. */
+class Held {
+  private _go = new Map<string, (code: string) => void>();
+  source(url: string): Promise<string> {
+    return new Promise((ok) => this._go.set(url, ok));
+  }
+  async release(url: string, code = 'void 0'): Promise<void> {
+    const go = this._go.get(url);
+    assert.ok(go, `${url} was asked for`);
+    await act(async () => go(code));
+    await settle();
+  }
+}
+
+/** Let the scripts' turns run. */
+async function settle(ms = 40) {
+  for (let i = 0; i < 4; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, ms / 4)));
+  }
+}
+
+/** A page whose scripts run, `slow.js` held until the test lets it go, and
+ *  every request `onResource` is asked recorded. `headers` are the
+ *  response's, which the host hands its scripts alone, as WPT's runner
+ *  does. */
+async function hosted(
+  source: string,
+  options: { held: Held; headers?: [string, string][] },
+) {
+  const asked: ResourceRequest[] = [];
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  function Page() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      baseUrl: PAGE,
+      scripts: options.headers ? { headers: options.headers } : true,
+      onResource: (
+        request: ResourceRequest,
+      ): ResourceResult | Promise<ResourceResult> | null => {
+        asked.push(request);
+        // an image and a sheet as they are, which the store keeps
+        if (request.kind === 'image') return { kind: 'image', bytes: RED_PNG };
+        if (request.kind === 'stylesheet') {
+          return { kind: 'stylesheet', text: '' };
+        }
+        if (request.kind !== 'script' || request.speculative) return null;
+        if (request.url === SLOW) {
+          return options.held
+            .source(SLOW)
+            .then((text): ResourceResult => ({ kind: 'script', text }));
+        }
+        return { kind: 'script', text: 'void 0' };
+      },
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 400, flexDirection: 'column' } }, h(Page)),
+    FONTS ? { width: 440, height: 400, fonts: FONTS } : { backend: 'mock' },
+  );
+  await settle();
+  return {
+    asked,
+    /** What was asked for speculatively, as kind and URL. */
+    speculated: () =>
+      asked
+        .filter((r) => r.speculative)
+        .map(
+          (r) =>
+            `${r.kind} ${r.url.replace(/^https:\/\/example\.test\/dir\//, '')}`,
+        ),
+    byId: (id: string) =>
+      handle?.document ? findById(handle.document, id) : null,
+    /** What the page noted on its root element. */
+    log: () =>
+      (handle?.document ? findById(handle.document, 'root') : null)?.attribs[
+        'data-log'
+      ] ?? '',
+  };
+}
+
+const HEAD =
+  '<!doctype html><html id=root><head><script src="slow.js"></script>';
+
+/** A log kept on `<html id="root">`, which a script in the head can reach. */
+const NOTE =
+  "function note(s) { var r = document.documentElement; var was = r.getAttribute('data-log'); r.setAttribute('data-log', (was ? was + ' ' : '') + s) }";
+
+test('what follows a script the parse waits at is asked for while it waits, and the parse asks for none of it again', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=stylesheet href=s.css><script src=later.js></script>' +
+      '<body><img id=i src=i.png><img srcset="d1.png 1x, d2.png 2x">',
+    { held },
+  );
+  // in the order the host is asked, which the layers between make no
+  // promise of
+  assert.deepEqual(doc.speculated().sort(), [
+    'image d1.png',
+    'image i.png',
+    'script later.js',
+    'stylesheet s.css',
+  ]);
+  const script = doc.asked.find((r) => r.url.endsWith('later.js'))!;
+  assert.equal(script.client, PAGE, 'asked as the document');
+  assert.equal(doc.byId('i'), null, 'the parse has not got there yet');
+  const before = doc.asked.length;
+  await held.release(SLOW);
+  assert.ok(doc.byId('i'), 'the parse has gone on');
+  assert.deepEqual(
+    doc.asked
+      .slice(before)
+      .filter((r) => r.kind !== 'script')
+      .map((r) => r.url),
+    [],
+    'the image and the sheet are the store’s already',
+  );
+  assert.ok(
+    doc.asked.slice(before).some((r) => r.url.endsWith('later.js')),
+    'the engine asks for the script itself',
+  );
+});
+
+test('what a script writes after the one it waits at is read ahead, though a <plaintext> it writes makes it text', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    '<!doctype html><html><head><script>' +
+      'document.write(\'<script src="slow.js"><\\/script><script>document.write("<plaintext>")<\\/script>' +
+      '<!-- speculative --><img src="w.png"><link rel=stylesheet href="w.css">\');' +
+      '</script></head><body></body></html>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated(), ['image w.png', 'stylesheet w.css']);
+  await held.release(SLOW);
+  assert.deepEqual(doc.speculated(), ['image w.png', 'stylesheet w.css']);
+});
+
+test('nothing the parse would not ask for is asked for speculatively', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<script src=plain.js type=text/plain></script><script src=nm.js nomodule></script>' +
+      '<link href=norel.css><link rel="stylesheet" href=disabled.css disabled>' +
+      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
+      '<link rel=preload as=style href=ps.css>' +
+      '<body><img src=lazy.png loading=lazy><img data-src=data.png>' +
+      '<picture><source srcset=plain.png type=text/plain><img></picture>' +
+      '<picture><source srcset=nomatch.png media="not all"><img></picture>' +
+      '<svg><script href=svg.js></script><image href=svg.png></image></svg>' +
+      '<template><img src=template.png></template>',
+    { held },
+  );
+  // a preload is asked for where it is a sheet's, as the parse asks for it
+  assert.deepEqual(doc.speculated(), ['stylesheet ps.css']);
+});
+
+test('a speculative request goes by the <base> and the <meta name=referrer> before it, and by CORS where its element says', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<meta name=referrer content=no-referrer>' +
+      '<base href="https://cdn.example.test/assets/">' +
+      '<script src=m.js type=module></script>' +
+      '<script src=c.js crossorigin=use-credentials referrerpolicy=origin></script>' +
+      '<body><img src=a.png crossorigin>',
+    { held },
+  );
+  const by = (end: string) =>
+    doc.asked.find((r) => r.speculative && r.url.endsWith(end))!;
+  assert.equal(by('m.js').url, 'https://cdn.example.test/assets/m.js');
+  assert.equal(by('m.js').cors?.mode, 'anonymous');
+  assert.equal(by('m.js').cors?.origin, 'https://example.test');
+  assert.equal(by('m.js').referrerPolicy, 'no-referrer');
+  assert.equal(by('c.js').cors?.mode, 'use-credentials');
+  assert.equal(by('c.js').referrerPolicy, 'origin', 'its own policy first');
+  assert.equal(by('a.png').url, 'https://cdn.example.test/assets/a.png');
+  assert.equal(by('a.png').cors?.mode, 'anonymous');
+  assert.equal(by('a.png').referrerPolicy, 'no-referrer');
+});
+
+test('a speculative request is held to the policies the scan met, which tell nobody of it', async () => {
+  const held = new Held();
+  const met = await hosted(
+    HEAD +
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'unsafe-inline'; img-src 'none'\">" +
+      '<script src=ok.js></script><script src="https://elsewhere.test/no.js"></script>' +
+      '<body><img src=no.png>',
+    { held },
+  );
+  assert.deepEqual(met.speculated(), ['script ok.js']);
+  cleanup();
+  const star = await hosted(
+    HEAD +
+      '<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'unsafe-inline\'; img-src *">' +
+      '<body><img src=yes.png>',
+    { held: new Held() },
+  );
+  assert.deepEqual(star.speculated(), ['image yes.png']);
+});
+
+test('nothing is read ahead where the document is under a policy of its own, and the element’s request is refused and told once', async () => {
+  // the response's, which the host hands its scripts alone
+  const held = new Held();
+  const doc = await hosted(
+    '<!doctype html><html id=root><head><script>' +
+      NOTE +
+      "document.addEventListener('securitypolicyviolation', function (e) { note('violated:' + e.blockedURI.split('/').pop()) });" +
+      '</script><script src="slow.js"></script><body><img id=i src=no.png>',
+    {
+      held,
+      headers: [
+        [
+          'Content-Security-Policy',
+          "img-src 'none'; script-src 'self' 'unsafe-inline'",
+        ],
+      ],
+    },
+  );
+  assert.deepEqual(doc.speculated(), []);
+  assert.equal(doc.log(), '', 'nothing told of a request never made');
+  await held.release(SLOW);
+  assert.ok(doc.byId('i'));
+  await settle(100);
+  assert.equal(doc.log(), 'violated:no.png');
+  cleanup();
+  // and the document's `<meta>`, once the parse has met it
+  const meta = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="Content-Security-Policy" content="img-src *">' +
+      '<script src="slow.js"></script><body><img src=yes.png>',
+    { held: new Held() },
+  );
+  assert.deepEqual(meta.speculated(), []);
+});
+
+test('nothing is read ahead where the response says no linked resource is worth it', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD + '<body><img src=i.png><script src=s.js></script>',
+    {
+      held,
+      headers: [['Document-Policy', 'expect-no-linked-resources']],
+    },
+  );
+  assert.deepEqual(doc.speculated(), []);
+});

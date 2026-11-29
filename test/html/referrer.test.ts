@@ -11,6 +11,7 @@ import type { HtmlTransport } from '../../src/html/network.js';
 import React from 'react';
 import { act, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
+import type { FetchRequest, FetchResponse } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { render } from './harness.js';
 
@@ -153,6 +154,172 @@ test("a page's request sends the Referer its host worked out, and none where it 
     [page, 'https://a.example/', undefined],
   );
 });
+
+test("a request that says the policy its Referer is made under has it worked out again at each redirect the network follows, and one that says none carries the first hop's", async () => {
+  const seen = new Map<string, string | undefined>();
+  const routes: Record<string, [string, string?]> = {
+    'https://a.example/one': ['https://b.example/one'],
+    'https://b.example/one': ['https://a.example/back'],
+    'https://a.example/says': ['https://a.example/after', 'no-referrer'],
+    'https://a.example/plain': ['https://b.example/plain'],
+  };
+  const fetch: HtmlTransport = async (url, init) => {
+    seen.set(url, init.headers.referer);
+    const to = routes[url];
+    if (to) {
+      const headers: Record<string, string> = { location: to[0] };
+      if (to[1]) headers['referrer-policy'] = to[1];
+      return new Response(null, { status: 302, headers });
+    }
+    return new Response('x');
+  };
+  const network = new HtmlNetwork({ fetch });
+  const signal = new AbortController().signal;
+  const page = 'https://a.example/dir/page';
+  const ask = (url: string, more: { referrerPolicy?: string } = {}) =>
+    network.request(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        referrer: page,
+        mode: 'no-cors',
+        ...more,
+      },
+      page,
+      signal,
+    );
+  await ask('https://a.example/one', {
+    referrerPolicy: 'origin-when-cross-origin',
+  });
+  assert.deepEqual(
+    [
+      seen.get('https://a.example/one'),
+      seen.get('https://b.example/one'),
+      // the origin still: what the hop before came to
+      seen.get('https://a.example/back'),
+    ],
+    [page, 'https://a.example/', 'https://a.example/'],
+  );
+  // a redirect's own policy over the request's
+  await ask('https://a.example/says', { referrerPolicy: 'unsafe-url' });
+  assert.deepEqual(
+    [seen.get('https://a.example/says'), seen.get('https://a.example/after')],
+    [page, undefined],
+  );
+  // a request that names no policy carries what it was handed throughout
+  await ask('https://a.example/plain');
+  assert.deepEqual(
+    [seen.get('https://a.example/plain'), seen.get('https://b.example/plain')],
+    [page, page],
+  );
+  // and one that names a policy and no referrer has its client's under it
+  await network.request(
+    {
+      url: 'https://a.example/bare',
+      method: 'GET',
+      headers: [],
+      body: null,
+      referrerPolicy: 'origin',
+    },
+    page,
+    signal,
+  );
+  assert.equal(seen.get('https://a.example/bare'), 'https://a.example/');
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "a worker's own script is asked for with its owner's Referer, under the policy its owner had as it made the worker: a shared worker's as a dedicated one's",
+  { timeout: 60_000 },
+  async () => {
+    /** What each worker's script was asked for with, of a document whose
+     *  head is `head` and whose script runs `script` first. */
+    const run = async (head: string, script = '') => {
+      const asked = new Map<string, FetchRequest>();
+      const result = await renderX11(
+        React.createElement(Html, {
+          source:
+            `<!doctype html><html><head>${head}</head><body><script>` +
+            script +
+            // from the root, since a moved address is what a relative URL
+            // resolves against
+            "new Worker('/dir/w.js'); new SharedWorker('/dir/s.js');" +
+            // a policy the document says later, under which a second
+            // connection to the shared worker asks for nothing again
+            "document.head.insertAdjacentHTML('beforeend', '<meta name=referrer content=unsafe-url>');" +
+            "new SharedWorker('/dir/s.js');" +
+            '</script></body></html>',
+          partial: false,
+          baseUrl: 'https://a.example/dir/page.html?q=1#f',
+          scripts: {
+            fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+              const path = new URL(request.url).pathname;
+              if (!asked.has(path)) asked.set(path, request);
+              else asked.set(`${path} again`, request);
+              return {
+                url: request.url,
+                status: 200,
+                statusText: 'OK',
+                redirected: false,
+                headers: [['content-type', 'text/javascript']],
+                body: '',
+                type: 'basic',
+              };
+            },
+          },
+        }),
+        { backend: 'mock' },
+      );
+      const end = Date.now() + 20_000;
+      while (
+        !(asked.has('/dir/w.js') && asked.has('/dir/s.js')) &&
+        Date.now() < end
+      ) {
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      result.unmount();
+      const of = (path: string) => {
+        const request = asked.get(path);
+        return request && [request.referrer, request.referrerPolicy];
+      };
+      assert.equal(asked.has('/dir/s.js again'), false);
+      return [of('/dir/w.js'), of('/dir/s.js')];
+    };
+    // the document's <meta>
+    assert.deepEqual(await run('<meta name="referrer" content="origin">'), [
+      ['https://a.example/', 'origin'],
+      ['https://a.example/', 'origin'],
+    ]);
+    assert.deepEqual(
+      await run('<meta name="referrer" content="no-referrer">'),
+      [
+        [null, 'no-referrer'],
+        [null, 'no-referrer'],
+      ],
+    );
+    // and its address as its script left it, under the default policy
+    const moved = 'https://a.example/' + 'A'.repeat(4100);
+    assert.deepEqual(
+      await run('', `history.replaceState(null, '', '/moved?x#y');`),
+      [
+        ['https://a.example/moved?x', ''],
+        ['https://a.example/moved?x', ''],
+      ],
+    );
+    // past 4096 characters, its origin
+    assert.deepEqual(
+      await run(
+        '',
+        `history.replaceState(null, '', ${JSON.stringify(moved)});`,
+      ),
+      [
+        ['https://a.example/', ''],
+        ['https://a.example/', ''],
+      ],
+    );
+  },
+);
 
 test("<Html> asks for what an element loads under its referrerpolicy, else the document's: its <meta>, then its response's", async () => {
   const run = async (head: string, headers?: [string, string][]) => {

@@ -41,6 +41,7 @@ import {
   isMathMLElement,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
+import { optionShown } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -653,7 +654,6 @@ export type ReplacedKind =
   /** An `<input type=color>`: a well with its colour in it, which the
    *  document draws whether or not the page styles it. */
   | 'color'
-  | 'hr'
   /** An `<iframe>`, `<video>`, `<embed>` or `<canvas>`: what it would
    *  show is never loaded or drawn, so it is a box of its size with nothing
    *  in it. */
@@ -4381,6 +4381,12 @@ class Builder {
     const role = this._mathml ? MATH_ROLES.get(into) : undefined;
     const mathOnly = holdsMathBoxes(role);
     if (role === 'space') return;
+    // an option of a list box shows its label, its `label` or else its text,
+    // as one line whatever elements it holds (HTML 15.5.15)
+    if (owner !== null && tagOf(owner) === 'option' && inSelect(owner)) {
+      this._textNode(optionShown(owner), into, parentStyle, owner);
+      return;
+    }
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
@@ -5023,7 +5029,7 @@ class Builder {
 
     // sized by the UA sheet as Blink's is, and drawn by the document
     // (`paintColorWell`), which has no widget to put over it
-    if (replaced === 'hr' || replaced === 'color') return;
+    if (replaced === 'color') return;
     if (replaced === 'svg') {
       // its `em` is its own font size, in CSS pixels like the rest of it
       const scale = (this._options.scale ?? 1) * style.effectiveZoom;
@@ -7137,6 +7143,14 @@ function isImageButton(el: Element, tag: string): boolean {
   );
 }
 
+/** Whether an option is one of a `<select>`'s, in it or in an optgroup in
+ *  it, where it is a row of a list box. */
+function inSelect(option: Element): boolean {
+  let up = option.parent;
+  if (up && isElement(up) && tagOf(up) === 'optgroup') up = up.parent;
+  return !!up && isElement(up) && tagOf(up) === 'select';
+}
+
 function replacedKind(el: Element, tag: string): ReplacedKind {
   switch (tag) {
     case 'img':
@@ -7144,8 +7158,6 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'svg':
       // XHTML's `<svg:svg>` too, which `tagOf` names `svg`
       return 'svg';
-    case 'hr':
-      return 'hr';
     case 'iframe':
     case 'video':
     case 'embed':

@@ -75,6 +75,11 @@ import { arriveAt, forgetKept, liveSession, seedSession } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
+import {
+  agentClusterOf,
+  markIsolated,
+  requestsOriginKeying,
+} from './agent-cluster.js';
 import type {
   HtmlSessionHistory,
   SessionArrival,
@@ -181,6 +186,19 @@ interface Queued {
   /** Its base URL, the document's as it was prepared (HTML 8.1.3.3):
    *  what an inline one's imports resolve against when it runs. */
   base: string;
+  /** What its response's `Referrer-Policy` says, where it came by one: a
+   *  module's imports are fetched under it. */
+  policy?: string;
+}
+
+/** A module's fetch options as this runner hands them to the engine, which
+ *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
+ *  whose CORS setting and nonce its imports are fetched with, and the
+ *  referrer policy they are fetched under — the root's `referrerpolicy`, or
+ *  what a module's response set in its place. */
+interface ModuleOptions {
+  element: Element | null;
+  policy: string;
 }
 
 /** A script in the in-order list, and its source once it is here. */
@@ -320,6 +338,8 @@ export class ScriptRunner {
     this.host.arrival = arrival;
     const modified = headers.find(([k]) => k.toLowerCase() === 'last-modified');
     if (modified) this.host.lastModified = Date.parse(modified[1]);
+    const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
+    if (refresh) this.host.refresh = refresh[1];
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
@@ -336,6 +356,18 @@ export class ScriptRunner {
     // document's own response said of itself
     const sandbox = (slot?.sandbox ?? 0) | sandboxOfPolicy(headers);
     if (sandbox) this.host.shared.sandboxes.set(document, sandbox);
+    // and its agent cluster, as it is made: what it is placed in is what the
+    // next document of its origin in the group is placed in, whatever that
+    // one asks (HTML 7.1.2.2)
+    if (!_link && this.openerPolicy === 'same-origin-plus-coep') {
+      markIsolated(this.host.shared);
+    }
+    this.host.agentCluster = agentClusterOf(
+      this.host.shared,
+      this.host.origin,
+      this.host.opaqueOrigin,
+      requestsOriginKeying(headers, trustworthy(url)),
+    );
     // and the policy its requests' referrers are made under, which a
     // document with no response of its own has from the one around it
     // (HTML 7.4.2.3, a local scheme's policy container is its creator's)
@@ -400,10 +432,25 @@ export class ScriptRunner {
       // what a module imports is another origin's only by its leave
       // an `import()` a classic script makes as it runs is made under its
       // element's referrer policy (HTML 8.1.5.1, its fetch options)
-      load: (url, type) =>
-        this._scriptFrom(url, null, true, type, this._executing).then(
-          (s) => s && s.text,
-        ),
+      // and one a module imports under its fetch options, the module as its
+      // referrer (HTML's "fetch a single module script")
+      load: (url, type, _dynamic, from) => {
+        const held = from?.options as ModuleOptions | null | undefined;
+        const element = held ? held.element : this._executing;
+        return this._scriptFrom(url, null, true, type, element, null, {
+          referrer: from?.url,
+          policy: held?.policy ?? '',
+        }).then(
+          (s) =>
+            s && {
+              text: s.text,
+              options: {
+                element,
+                policy: s.policy || held?.policy || '',
+              } satisfies ModuleOptions,
+            },
+        );
+      },
       base: () => this.host.url,
       entered: holdAnimationClock,
       left: releaseAnimationClock,
@@ -1034,7 +1081,11 @@ export class ScriptRunner {
     // step 33.2), so what it imports is resolved before an import map that
     // comes after it, which then cannot change it
     if (module && request.src === null) {
-      this.engine.prepareInline(request.text, queued.base);
+      this.engine.prepareInline(
+        request.text,
+        queued.base,
+        inlineAt(request.element),
+      );
     }
     if (request.src) {
       queued.source = request.src.startsWith('blob:')
@@ -1042,6 +1093,7 @@ export class ScriptRunner {
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
+              queued.policy = judged?.policy;
               return judged && judged.text;
             },
           );
@@ -1306,6 +1358,7 @@ export class ScriptRunner {
       this._paintSeen = null;
       if (this._disposed) return;
       this.host.embedsPainted();
+      this.host.lazyFramesPainted();
       this.host.renderingMoved();
       this.host.othersPainted();
       // and the other windows of its group, whose observers may watch what
@@ -1631,20 +1684,31 @@ export class ScriptRunner {
       // linked before it runs, its imports fetched; an inline one is at the
       // document's base URL as it was prepared (HTML 8.1.3.3, "script's
       // base URL"), which `import.meta.url` and its imports read
-      const ran = await this.engine.module(
+      await this.engine.module(
         code,
         request.src ?? queued.base,
         !!request.src,
+        false,
+        request.src ? null : inlineAt(request.element),
+        // as soon as it is known, before an `async` script's turn comes
+        // between what this one threw and its element's `load`
+        (ran) => {
+          if (this._disposed) return;
+          // a graph that did not all come is its element's `error`, inline
+          // or not; one that ran, or whose error was reported, an external
+          // one's `load`
+          if (ran === 'unfetched') {
+            this.engine.call('__fire', [element, 'error']);
+          } else if (request.src) this.engine.call('__fire', [element, 'load']);
+          // an inline one, which hears neither, holds the document's
+          // rendering until its graph has run (HTML 3.1.6)
+          else this.host.renderUnblock(request.element);
+        },
+        {
+          element: request.element,
+          policy: queued.policy ?? '',
+        } satisfies ModuleOptions,
       );
-      if (this._disposed) return;
-      // a graph that did not all come is its element's `error`, inline or
-      // not; one that ran, or whose error was reported, an external one's
-      // `load`
-      if (ran === 'unfetched') this.engine.call('__fire', [element, 'error']);
-      else if (request.src) this.engine.call('__fire', [element, 'load']);
-      // an inline one, which hears neither, holds the document's rendering
-      // until its graph has run (HTML 3.1.6)
-      else this.host.renderUnblock(request.element);
       return;
     }
     // an inline script's file is its document, as a browser names it in a
@@ -1672,13 +1736,12 @@ export class ScriptRunner {
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns
-      const at = request.src ? null : sourcePositionOf(request.element);
       this.engine.exec(
         code,
         url,
         element,
         queued.muted,
-        at && { line: at.contentLine, column: at.contentColumn },
+        request.src ? null : inlineAt(request.element),
       );
     } finally {
       this.host.writing = null;
@@ -1702,9 +1765,15 @@ export class ScriptRunner {
     /** A worklet's module's: its destination, and what its credentials mode
      *  makes of its CORS request (HTML, "fetch a worklet script graph"). */
     worklet: { destination: string; credentials: string } | null = null,
-  ): Promise<{ text: string; muted: boolean } | null> {
+    /** A module another imports: the importer's URL, its referrer, and the
+     *  referrer policy the importer's response set, if any, which its own
+     *  `referrerpolicy` gives way to. */
+    imported: { referrer?: string; policy: string } | null = null,
+  ): Promise<{ text: string; muted: boolean; policy: string } | null> {
     const origin = this.host.origin;
-    const set = corsSetting(element?.attribs.crossorigin);
+    // a module imported is fetched with its graph's root's CORS setting
+    // (HTML's "descendant script fetch options")
+    const set = corsSetting((element ?? referring)?.attribs.crossorigin);
     const mode = worklet
       ? worklet.credentials === 'include'
         ? 'use-credentials'
@@ -1718,10 +1787,13 @@ export class ScriptRunner {
     const asker = {
       client: this.host.url,
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
-      // under its element's referrer policy, or its document's
+      // under what its importer's response said, its element's referrer
+      // policy, or its document's
       referrerPolicy:
+        imported?.policy ||
         referrerPolicyOf(referring?.attribs.referrerpolicy) ||
         this.host.documentReferrerPolicy(),
+      ...(imported?.referrer && { referrer: imported.referrer }),
     };
     // sent securely where the document's policies upgrade its insecure
     // requests (Upgrade Insecure Requests, 4.1)
@@ -1763,7 +1835,14 @@ export class ScriptRunner {
     if (through.length && !this.host.csp.request(csp, element, through)) {
       return null;
     }
-    return judgeScript(loaded, sent, origin, mode, module, type);
+    const judged = judgeScript(loaded, sent, origin, mode, module, type);
+    if (!judged) return null;
+    // a module's response may set what its own imports are fetched under
+    // (HTML's "create a JavaScript module script")
+    const headers =
+      loaded && typeof loaded !== 'string' ? loaded.headers : undefined;
+    const policy = module && headers ? referrerPolicyOfHeaders(headers) : '';
+    return { ...judged, policy };
   }
 
   private _advance(state: 'interactive' | 'complete'): void {
@@ -1778,6 +1857,13 @@ export class ScriptRunner {
       if (!this._disposed) this.engine.call('__shown', null);
     }
   }
+}
+
+/** Where an inline script's text starts in its document, which the parser
+ *  noted as it met it, or null for one a script made. */
+function inlineAt(element: Element): { line: number; column: number } | null {
+  const at = sourcePositionOf(element);
+  return at && { line: at.contentLine, column: at.contentColumn };
 }
 
 /** An address that matches `about:blank` (HTML 2.4.2): with a query or a

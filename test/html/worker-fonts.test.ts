@@ -89,3 +89,50 @@ test('text drawn on an OffscreenCanvas in a worker is set in the page’s fonts,
   assert.equal(inWorker, onPage);
   if (FONTS) assert.ok(Number(inWorker.split(',')[0]) > 0, 'it inked');
 });
+
+test('a worker’s canvas sets its text in the faces of its own fonts, and in none of the document’s', async () => {
+  // WPT's offscreen/text/*.worker: a worker's FontFace loaded, and its
+  // text was set in the page's fallback, which no CanvasTest square is
+  if (!FONTS) return;
+  const { readFileSync } = await import('node:fs');
+  const mono = readFileSync(FONTS.monospace);
+  const bytes = JSON.stringify([
+    ...new Uint8Array(mono.buffer, mono.byteOffset, mono.length),
+  ]);
+  const p = await scriptedPage(
+    '<script>' +
+      `var bytes = new Uint8Array(${bytes});` +
+      `var w = ${worker(
+        'onmessage = function (e) {' +
+          '  var x = new OffscreenCanvas(10, 10).getContext("2d");' +
+          '  var width = function (font) { x.font = font; return x.measureText("iiii").width; };' +
+          '  var before = width("30px Landed, sans-serif");' +
+          '  var face = new FontFace("Landed", e.data); face.load(); self.fonts.add(face);' +
+          '  self.fonts.ready.then(function () {' +
+          '    var after = width("30px Landed, sans-serif");' +
+          '    self.fonts.delete(face);' +
+          '    postMessage([before, after, width("30px Landed, sans-serif"),' +
+          '      width("30px PageOnly, sans-serif"), width("30px sans-serif")].join(","));' +
+          '  });' +
+          '};',
+      )};` +
+      'w.onmessage = function (e) { console.log("w|" + e.data); };' +
+      'var page = new FontFace("PageOnly", bytes.buffer.slice(0)); document.fonts.add(page);' +
+      'page.load().then(function () {' +
+      '  var x = new OffscreenCanvas(10, 10).getContext("2d");' +
+      '  x.font = "30px PageOnly, sans-serif"; console.log("page|" + x.measureText("iiii").width);' +
+      '  w.postMessage(bytes.buffer.slice(0));' +
+      '});' +
+      '</script>',
+    20000,
+  );
+  const [before, after, deleted, pageOnly, sans] = (await p.until('w|'))
+    .split(',')
+    .map(Number);
+  const onPage = Number(await p.until('page|'));
+  // a monospace i is wider than a sans-serif one
+  assert.ok(after > before * 1.2, `set in the face: ${after}, ${before}`);
+  assert.equal(after, onPage, 'as the page sets it in the same face');
+  assert.equal(deleted, before, 'and not once it is taken out');
+  assert.equal(pageOnly, sans, 'and a document’s face is not the worker’s');
+});
