@@ -1180,6 +1180,13 @@ test(':active is what a press holds down, all around it and a label’s control,
   await act();
   assert.strictEqual(color('i'), field);
   assert.ok(!el.isActive(findById(el.document, 'l')!));
+  // a key's activation is the element's alone
+  el.setActive(findById(el.document, 's')!, true);
+  await act();
+  assert.ok(!el.isActive(findById(el.document, 'd')!));
+  assert.strictEqual(color('s'), 'rgb(1, 2, 3)');
+  el.setActive(null);
+  await act();
   // and a hover leaves it as it is
   el.setHover(...pointIn(el, 'away'));
   await act();

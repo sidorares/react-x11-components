@@ -2474,10 +2474,15 @@ function useDocumentEvents(
       }
       return;
     }
-    const target = keyedAt(ev.target as DrawnNode);
+    // what has the focus: a widget's or a stop's element, or the one a
+    // focus is owed to, which a key a script's `focus()` was just followed
+    // by reaches through the stand-in
+    const target =
+      forms.owed() ?? node.focusedElement ?? keyedAt(ev.target as DrawnNode);
     if (!target || !activatedBySpace(target)) return;
     keyActive.current = true;
-    node.setActive(target);
+    // the element alone, as Chromium and Gecko have a key's activation
+    node.setActive(target, true);
   };
   /** What a composition is at, told as a key is: where the focus is. */
   const composition =

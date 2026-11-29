@@ -10457,15 +10457,16 @@ export class HtmlViewNode extends Node {
 
   /**
    * What is `:active` now (Selectors 4, 9.3; HTML 4.16.3): the element a
-   * press of the primary button or a held Space is activating, every
-   * element around it in the flat tree, and the labeled control of a label
-   * among them, with what is around that; nothing, given null. Restyled as
-   * a move of the hovered chain is (`_restyleHover`). True where it moved.
+   * press of the primary button is activating, every element around it in
+   * the flat tree, and the labeled control of a label among them, with what
+   * is around that; with `alone`, a held Space's, the element and no more;
+   * nothing, given null. Restyled as a move of the hovered chain is
+   * (`_restyleHover`). True where it moved.
    */
-  setActive(el: Element | null): boolean {
+  setActive(el: Element | null, alone = false): boolean {
     const chain: Element[] = [];
     const add = (from: Element | null): void => {
-      for (let at = from; at; at = flatParentOf(at)) {
+      for (let at = from; at; at = alone ? null : flatParentOf(at)) {
         if (!chain.includes(at)) chain.push(at);
       }
     };
