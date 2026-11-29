@@ -610,6 +610,30 @@ test('a fixed box in a modal dialog is placed against the viewport, whatever con
   }
 });
 
+test('a modal dialog and its ::backdrop at display: contents are blocks in the top layer', async () => {
+  // WPT modal-dialog-display-contents
+  const { node } = await render(
+    '<style>dialog{display:contents;background-color:rgb(0,128,0)}' +
+      'dialog::backdrop{display:contents;background-color:rgb(9,9,9)}</style>' +
+      '<dialog id="d">x</dialog>',
+  );
+  const el = view(node);
+  await modal(el, 'd', true);
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'd')!)?.display,
+    'block',
+  );
+  const fills = await fillsOf(el);
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(0,128,0)')),
+    'the dialog has a box',
+  );
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(9,9,9)')),
+    'and its backdrop',
+  );
+});
+
 test("a modal dialog's ::backdrop is the page's to style, and inherits from its dialog", async () => {
   // Primer's search dialog sets its own
   const { node } = await render(
