@@ -12066,6 +12066,11 @@ const ANIMATION_NAMES = new Set([
  *  tree-scoped names, for anchor positioning and view transitions
  *  (`noteTree`). */
 const TREE_SCOPED = new Set([
+  'scroll-timeline-name',
+  'scroll-timeline',
+  'view-timeline-name',
+  'view-timeline',
+  'animation-timeline',
   'view-transition-name',
   'view-transition-class',
   'anchor-name',
@@ -12107,6 +12112,17 @@ function noteTree(
   tree: ShadowRoot | null,
 ): void {
   switch (d.prop) {
+    case 'scroll-timeline-name':
+    case 'scroll-timeline':
+      style.scrollTimelineNameTree = tree;
+      return;
+    case 'view-timeline-name':
+    case 'view-timeline':
+      style.viewTimelineNameTree = tree;
+      return;
+    case 'animation-timeline':
+      style.animationTimelineTree = tree;
+      return;
     case 'view-transition-name':
       style.viewTransitionNameTree = tree;
       return;

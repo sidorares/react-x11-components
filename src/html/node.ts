@@ -21065,18 +21065,38 @@ function namedTimeline(
   pseudoOf?: PseudoStyleOf,
   memo?: TimelineMemo,
 ): NamedTimeline | null {
+  // the tree the reference was written in, whose names and those of the
+  // trees around it it sees; what is found for one in a shadow tree is
+  // not kept
+  const from = tree.styles.get(el)?.style.animationTimelineTree ?? null;
+  if (from) memo = undefined;
   for (let at: Element | null = el; at;) {
     const style = tree.styles.get(at)?.style;
     if (style) {
-      const own = declaredTimeline(at, style, name);
+      const own = declaredTimeline(at, style, name, from);
       if (own) return own;
       if (scopes(style, name))
-        return scopedTimeline(tree, at, name, doc, pseudoOf, memo);
+        return scopedTimeline(tree, at, name, doc, pseudoOf, memo, from);
     }
     const parent = flatParentOf(at);
     at = parent && isElement(parent) ? parent : null;
   }
-  return scopedTimeline(tree, null, name, doc, pseudoOf, memo);
+  return scopedTimeline(tree, null, name, doc, pseudoOf, memo, from);
+}
+
+/** Whether a name a rule of `named` declared is seen by a reference written
+ *  in `from`: the same tree, or one `from` is inside (CSS Scoping 1, 3.5);
+ *  the document's, null, is seen from every tree. */
+function seesTree(named: object | null, from: object | null): boolean {
+  if (!named) return true;
+  for (let t: object | null = from; t;) {
+    if (t === named) return true;
+    // the tree the host is in: the top of what holds it
+    let above: AnyNode | null = (t as ShadowRoot).host ?? null;
+    while (above?.parent) above = above.parent;
+    t = above instanceof ShadowRoot ? above : null;
+  }
+  return false;
 }
 
 /** What `scopedTimeline` found, by the scope it was asked for and the name,
@@ -21119,6 +21139,7 @@ function declaredIn(
   style: ComputedStyle | null,
   name: string,
   pseudo?: 'before' | 'after',
+  from: object | null = null,
 ): NamedTimeline | null {
   if (
     !style ||
@@ -21126,7 +21147,7 @@ function declaredIn(
   ) {
     return null;
   }
-  const timeline = declaredTimeline(el, style, name);
+  const timeline = declaredTimeline(el, style, name, from);
   return timeline && pseudo ? { ...timeline, pseudo } : timeline;
 }
 
@@ -21134,8 +21155,11 @@ function declaredTimeline(
   at: Element,
   style: ComputedStyle,
   name: string,
+  from: object | null = null,
 ): NamedTimeline | null {
-  const scroll = style.scrollTimelineName.split(', ').lastIndexOf(name);
+  const scroll = seesTree(style.scrollTimelineNameTree, from)
+    ? style.scrollTimelineName.split(', ').lastIndexOf(name)
+    : -1;
   if (scroll >= 0) {
     const axes = style.scrollTimelineAxis.split(', ');
     return {
@@ -21145,7 +21169,9 @@ function declaredTimeline(
       inset: ['auto', 'auto'],
     };
   }
-  const view = style.viewTimelineName.split(', ').lastIndexOf(name);
+  const view = seesTree(style.viewTimelineNameTree, from)
+    ? style.viewTimelineName.split(', ').lastIndexOf(name)
+    : -1;
   if (view >= 0) {
     const axes = style.viewTimelineAxis.split(', ');
     const insets = style.viewTimelineInset;
@@ -21170,13 +21196,14 @@ function scopedTimeline(
   doc: Document,
   pseudoOf?: PseudoStyleOf,
   memo?: TimelineMemo,
+  from: object | null = null,
 ): NamedTimeline | null {
   const kept = memo?.get(scope)?.get(name);
   // an element a page's script took out since the scan is no timeline now
   if (kept !== undefined && (kept === null || inDocument(kept.el, doc))) {
     return kept;
   }
-  const scanned = scanTimelines(tree, scope, name, doc, pseudoOf);
+  const scanned = scanTimelines(tree, scope, name, doc, pseudoOf, from);
   if (memo) {
     let byName = memo.get(scope);
     if (!byName) memo.set(scope, (byName = new Map()));
@@ -21191,16 +21218,17 @@ function scanTimelines(
   name: string,
   doc: Document,
   pseudoOf?: PseudoStyleOf,
+  from: object | null = null,
 ): NamedTimeline | null {
   let found: NamedTimeline | null = null;
   for (const [el, entry] of tree.styles) {
     if (el === scope) continue;
     // the element's own, and its `::before`'s and `::after`'s after it
     const timeline =
-      declaredIn(el, entry.style, name) ??
+      declaredIn(el, entry.style, name, undefined, from) ??
       (pseudoOf && GENERATED_ON.has(el)
-        ? (declaredIn(el, pseudoOf(el, 'after'), name, 'after') ??
-          declaredIn(el, pseudoOf(el, 'before'), name, 'before'))
+        ? (declaredIn(el, pseudoOf(el, 'after'), name, 'after', from) ??
+          declaredIn(el, pseudoOf(el, 'before'), name, 'before', from))
         : null);
     if (!timeline) continue;
     // the tree is the last build's, and may hold an element a page's script

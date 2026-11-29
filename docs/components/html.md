@@ -7866,6 +7866,10 @@ declare it, as though the root took every name, and never one a page's script
 has taken out of the document since the boxes were last built; an element
 whose own `timeline-scope` takes a name keeps what it and its subtree declare
 by it from outside; and `none`, no timeline and no effect.
+A timeline's name is tree-scoped (CSS Scoping 1, 3.5): one a shadow tree's
+rule declares, by `:host` or `::slotted()`, is seen by a reference written in
+that tree or one inside it, and not by the document's, where the document's
+names are seen from every tree.
 What the document's scan of every style comes to for a name is kept while the
 styles are as they were (`_stylesMoved` is told wherever they are replaced),
 since a page whose elements all run on one named timeline asked it for each of
