@@ -20953,16 +20953,19 @@ test("a frame's document answered with a Refresh header is sent where it says, a
   // `<meta http-equiv=refresh>` is, ahead of any the document has, and one
   // that is no directive leaves the `<meta>` to say; the document a refresh
   // sends the frame to was referred by the one it left, and the first by
-  // the page (WPT's attr-meta-http-equiv-refresh/parsing)
+  // the page (WPT's attr-meta-http-equiv-refresh/parsing); a `<meta>` taken
+  // out in the frame's `load` refreshes all the same (remove-from-document)
   const { text, logs } = await hostedFrames(
-    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="c.html"></iframe><p id="out"></p><script>' +
+    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="c.html"></iframe>' +
+      '<iframe id="k" src="d.html"></iframe><p id="out"></p><script>' +
       'var r = [];' +
-      '["f", "g"].forEach(function (id) {' +
+      '["f", "g", "k"].forEach(function (id) {' +
       '  var f = document.getElementById(id);' +
       '  f.onload = function () {' +
-      '    var d = f.contentDocument;' +
+      '    var d = f.contentDocument, m = d.querySelector("meta");' +
+      '    if (m) m.remove();' +
       '    r.push(id + " " + d.body.textContent + " " + d.referrer.replace(/^.*\\//, ""));' +
-      '    if (r.length === 4) document.getElementById("out").textContent = r.sort().join("|");' +
+      '    if (r.length === 6) document.getElementById("out").textContent = r.sort().join("|");' +
       '  };' +
       '});' +
       '</script>',
@@ -20971,6 +20974,8 @@ test("a frame's document answered with a Refresh header is sent where it says, a
       'b.html': '<!doctype html><p>b</p>',
       'c.html':
         '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>c</p>',
+      'd.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>d</p>',
     },
     false,
     {},
@@ -20982,7 +20987,7 @@ test("a frame's document answered with a Refresh header is sent where it says, a
       (t) => t !== '',
       6000,
     ),
-    'f a page.html|f b a.html|g b c.html|g c page.html',
+    'f a page.html|f b a.html|g b c.html|g c page.html|k b d.html|k d page.html',
     logs.join('\n'),
   );
 });

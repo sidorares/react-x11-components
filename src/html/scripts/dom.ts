@@ -52025,11 +52025,14 @@ export function installDom(
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {
+      // a refresh the document declares runs from now: one its markup has,
+      // which its `load` taking the `<meta>` out does not undo, and one
+      // its `load` put in
+      declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatch(windowTarget, ev);
       completelyLoaded = true;
-      // a refresh the document declares runs from now
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`)
@@ -52866,24 +52869,32 @@ export function installDom(
         doc._ready = 'complete';
       }
     }
+    // a frame's document of this realm's loaded: a refresh it declares runs
+    // from now (`declarativeRefresh`), one its markup has before the frame's
+    // `load`, which taking the `<meta>` out does not undo, and one the
+    // `load` put in after it
+    const refresh = (): void => {
+      if (
+        type !== 'load' ||
+        !(
+          target instanceof HTMLIFrameElement ||
+          target instanceof HTMLFrameElement
+        ) ||
+        linkedFrames.get(target._id)
+      ) {
+        return;
+      }
+      const doc = frameDocumentOf(target);
+      if (!doc) return;
+      void frameWindowOf(doc, target).navigation;
+      const made = frameSessions.get(doc);
+      if (made) declarativeRefresh(doc, made.session, made.navigation);
+    };
+    refresh();
     const ev = new Event(String(type), { bubbles: bubbles === true });
     ev.isTrusted = true;
     const told = dispatch(target, ev);
-    // a frame's document of this realm's loaded: a refresh it declares runs
-    // from now (`declarativeRefresh`)
-    if (
-      type === 'load' &&
-      (target instanceof HTMLIFrameElement ||
-        target instanceof HTMLFrameElement) &&
-      !linkedFrames.get(target._id)
-    ) {
-      const doc = frameDocumentOf(target);
-      if (doc) {
-        void frameWindowOf(doc, target).navigation;
-        const made = frameSessions.get(doc);
-        if (made) declarativeRefresh(doc, made.session, made.navigation);
-      }
-    }
+    refresh();
     return told;
   });
 
