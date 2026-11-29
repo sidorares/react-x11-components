@@ -68,6 +68,49 @@ test('drawImage composites a canvas under the operator, as a fill does', async (
   );
 });
 
+test('hue, saturation, color and luminosity mix a colour whole, as Chrome does', async () => {
+  // they fell to source-over, and WPT's 2d.composite.grid.* drew the last
+  // four of their cells so
+  const out = (await inPage(
+    `var ops = ['hue', 'saturation', 'color', 'luminosity'];
+     var cases = [['rgb(0,102,240)', 'rgb(52,255,52)'],
+       ['rgba(0,102,240,0.8)', 'rgba(52,255,52,0.5)'],
+       ['rgb(200,30,90)', 'rgb(10,120,250)']];
+     var out = [];
+     ops.forEach(function (op) {
+       cases.forEach(function (c) {
+         x.globalCompositeOperation = 'source-over';
+         x.clearRect(0, 0, 100, 50);
+         x.fillStyle = c[0]; x.fillRect(0, 0, 100, 50);
+         x.globalCompositeOperation = op;
+         x.fillStyle = c[1]; x.fillRect(0, 0, 100, 50);
+         out.push(at(50, 25));
+       });
+     });
+     return out;`,
+  )) as number[][];
+  // headless Chrome 158's pixels for the same draws
+  const want = [
+    [0, 147, 0, 255],
+    [6, 140, 112, 230],
+    [23, 101, 193, 255],
+    [13, 100, 216, 255],
+    [12, 119, 208, 230],
+    [246, 6, 91, 255],
+    [0, 147, 0, 255],
+    [6, 140, 112, 230],
+    [0, 106, 230, 255],
+    [125, 180, 255, 255],
+    [61, 154, 225, 230],
+    [214, 44, 104, 255],
+  ];
+  out.forEach((got, i) =>
+    got.forEach((v, k) =>
+      assert.ok(Math.abs(v - want[i][k]) <= 1, `${i}: ${got} for ${want[i]}`),
+    ),
+  );
+});
+
 test("an operator that reaches past drawImage's rectangle clears what it leaves", async () => {
   const out = await inPage(
     `var d = document.createElement('canvas'); d.width = 10; d.height = 10;
