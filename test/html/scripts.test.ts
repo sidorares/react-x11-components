@@ -10341,7 +10341,7 @@ test('an anchor inside a popover anchors a popover inside it, and a box in the t
   assert.equal(doc.text('out'), '76,,152,,p1');
 });
 
-test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel, and gives the focus back', async () => {
+test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel where the user’s activation since let it, and gives the focus back', async () => {
   const doc = await hosted(
     '<input type="button" id="opener" value="open">' +
       '<dialog id="a"><button id="in-a">a</button></dialog>' +
@@ -10363,21 +10363,27 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
   await settle();
+  // a key typed since b opened, an activation (HTML 6.4.1): the one its
+  // group may cancel a close request on (HTML 6.10.2), where the click that
+  // opened both made each a group of its own and no more
+  await userEvent.key(0x61);
+  await settle();
   const escape = async () => {
     await userEvent.key(XK_ESCAPE);
     await settle();
   };
-  // the first Escape is cancelled, the second closes b, the third a
+  // the first Escape is cancelled, which spends the press: the second
+  // closes b, uncancelably, the third a
   await escape();
-  assert.equal(doc.byId('b').attribs.open, '', 'cancelled, b stays open');
+  assert.equal(doc.byId('b').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('b').attribs.open, undefined);
-  assert.equal(doc.byId('a').attribs.open, '');
+  assert.equal(doc.byId('b').attribs.open, undefined, doc.text('out'));
+  assert.equal(doc.byId('a').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('a').attribs.open, undefined);
+  assert.equal(doc.byId('a').attribs.open, undefined, doc.text('out'));
   assert.equal(
     doc.text('out'),
-    'in-b|cancel:b:true|cancel:b:true|close:b:1:in-a|cancel:a|close:a:0:opener',
+    'in-b|cancel:b:true|cancel:b:false|close:b:1:in-a|cancel:a|close:a:0:opener',
   );
 });
 
@@ -10726,9 +10732,12 @@ test('a modal dialog with nothing in it to focus keeps the keys in the document,
   assert.equal(doc.text('out'), 'closed');
 });
 
-test('a dialog open by its attribute is one of the open dialogs, last where a script set it, so Escape closes it where its closedby lets it and stops at one it does not', async () => {
+test('a dialog open by its attribute is one of the open dialogs, and of its window close watchers, so Escape closes it where its closedby lets it and passes over one it does not', async () => {
   // HTML 4.11.4, the dialog's attribute change steps: parsed open, it is
-  // there from the start; `open` set by a script makes it the last opened
+  // there from the start; `open` set by a script makes it the last opened.
+  // All three opened with no activation between them, so they are one
+  // group of close watchers (HTML 6.10.2), which one Escape closes from
+  // its last back, `c`'s `closedby` keeping it out
   const doc = await hosted(
     '<dialog id="a" closedby="any" open>a</dialog><dialog id="b" closedby="any">b</dialog>' +
       '<dialog id="c" closedby="none" open>c</dialog><p id="out"></p><script>' +
@@ -10742,13 +10751,12 @@ test('a dialog open by its attribute is one of the open dialogs, last where a sc
   await act(async () => void (doc.view.parent as unknown as DrawnNode).focus());
   await userEvent.key(XK_ESCAPE);
   await settle();
-  assert.equal(doc.text('out'), 'b');
+  assert.equal(doc.text('out'), 'b|a');
   await userEvent.key(XK_ESCAPE);
   await settle();
-  // `c` is no dialog Escape closes, and it takes the request all the same:
-  // `a`, open before it, stays open
-  assert.equal(doc.text('out'), 'b');
-  assert.equal(doc.byId('a').attribs.open, '');
+  // `c` is no dialog Escape closes, and it stays open
+  assert.equal(doc.text('out'), 'b|a');
+  assert.equal(doc.byId('a').attribs.open, undefined);
   assert.equal(doc.byId('c').attribs.open, '');
 });
 
@@ -23542,6 +23550,49 @@ test('a frame the parser has only just put in takes the focus into its first abo
     'IFRAME,true,BODY',
     logs.join('\n'),
   );
+});
+
+test('a key typed while the focus is in a frame a script focused is the frame document’s, and its Escape a close request there', async () => {
+  // WPT's close-watcher/iframes: `iframe.focus()` takes the page's view no
+  // further than the frame, so the key core hears there is the frame's
+  // document's (HTML 6.6.2), told in the realm that runs it, and the
+  // page's hears nothing of it
+  const { text, logs } = await hostedFrames(
+    '<iframe id="own" src="own.html"></iframe><p id="out"></p><script>' +
+      'addEventListener("keydown", function (e) { document.getElementById("out").textContent = "page heard " + e.key; });' +
+      'onload = function () {' +
+      '  document.getElementById("own").focus();' +
+      '  document.getElementById("out").textContent = "ready";' +
+      '};' +
+      '</script>',
+    {
+      'own.html':
+        '<!doctype html><dialog id="d">d</dialog><p id="log"></p><script>' +
+        'var d = document.getElementById("d"), r = [];' +
+        'function push(x) { r.push(x); document.getElementById("log").textContent = r.join("|"); }' +
+        'addEventListener("keydown", function (e) { push("keydown:" + e.key); });' +
+        'd.addEventListener("cancel", function (e) { push("cancel:" + e.cancelable); });' +
+        'd.addEventListener("close", function () { push("close"); });' +
+        'd.showModal();' +
+        '</script>',
+    },
+  );
+  await until(
+    () => text('page', 'out'),
+    (t) => t === 'ready',
+    6000,
+  );
+  await act(() => fireEvent.key(XK_ESCAPE));
+  assert.equal(
+    await until(
+      () => text('own', 'log'),
+      (t) => t.includes('close'),
+      6000,
+    ),
+    'keydown:Escape|cancel:false|close',
+    logs.join('\n'),
+  );
+  assert.equal(text('page', 'out'), 'ready');
 });
 
 test('a press on what takes no focus takes the focus out of a frame, to the document pressed in', async () => {

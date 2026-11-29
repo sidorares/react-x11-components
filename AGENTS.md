@@ -2108,7 +2108,15 @@ its own window's focus will be. A press the page lets go on takes the focus to
 the document it is in, whatever it lands on, a microtask after it is told, once
 core's own focus has moved for it (`dispatch`): a press beside a frame's editor
 takes the focus out of the frame. **Anything new that moves the focus between
-documents goes through `focusCameTo`.**
+documents goes through `focusCameTo`.** A key goes where that says, whatever
+view core's focus is in: a script's `iframe.focus()` takes core's focus no
+further than the page's view, and a frame's modal dialog takes it into the
+frame's view and keeps it there as the focus moves on to a sibling. So a key
+a view hears while the focused document is another of its page's is
+dispatched in the realm that runs that document, at what it has focused, else
+its body, and the document whose view heard it hears nothing (`_keyedFrame`).
+Esc is a close request in the focused document's window so, where it was the
+window of whichever view held core's focus.
 
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
@@ -4207,6 +4215,32 @@ style says so**: its `::backdrop`'s transitions and animations are dropped
 as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
+
+**What Escape closes is one stack, the window's close watchers**
+(HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
+`CloseWatcher`, an open dialog and a showing auto or hint popover each take a
+place on it as they open, by their attribute as much as by a method
+(`syncOpenDialogs`), and lose it as they close; a close request processes the
+last group, from its last back. A watcher made with no user activation since
+the last joins the last group, so one Escape closes all a page opened without
+the user, and only one whose group the user's activation made, with that
+activation unspent, may cancel the request. Where scripts run, the old
+"close the last dialog or popover opened" is gone, and that is the point: two
+answers to one Escape fight. Four things are load-bearing. **Anything new a
+close request closes goes on the stack**, with a `held` where the host can
+close it unseen, as it closes a popover or a dialog taken out of the
+document, and is destroyed where it closes, never asked from the key.
+**A manager is a document's**, and a frame's window in the page's realm has
+a `CloseWatcher` of its own (`closeWatcherInterface`), refused once its
+document is not fully active. **The activation that grows the groups is the
+host's to tell** (`_notifyActivation`, before `__event`): the window of the
+document pressed in, those of the documents around it and those of its
+origin's frames under it, each in the realm that runs it (`__activated`),
+since a same-origin frame has a realm of its own; and a cancel spends the
+history-action activation in every realm of the page (`historyConsumed`).
+And **Esc is a close request only after a trusted `keydown` the page let
+be**: a `keypress` or a `keyup`, and a script's `dispatchEvent`, change
+nothing.
 
 **The mouse is a pointer to a page, and one object says what it is over**
 (`scripts/pointers.ts`, over the interfaces in `scripts/ui-events.ts`). A

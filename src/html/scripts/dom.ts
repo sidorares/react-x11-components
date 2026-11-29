@@ -13512,12 +13512,269 @@ export function installDom(
   }
 
   class HTMLDetailsElement extends HTMLElement {}
+
+  // --- close requests and close watchers (HTML 6.10) -------------------------
+  //
+  // What a close request — Escape, which nothing cancelled — closes is one
+  // stack a window keeps, its close watcher manager's groups: a page's
+  // `CloseWatcher`, an open dialog and a showing auto or hint popover each
+  // take a place on it as they are made, opened or shown, and lose it as they
+  // are destroyed, closed or hidden. A watcher made with no user activation
+  // since the last joins the last group (`establishCloseWatcher`), so one
+  // Escape closes all a page opened without the user (`processCloseWatchers`);
+  // and a watcher may cancel a request only where the user's activation let
+  // its group be one of its own and is still unspent (`requestToClose`, HTML's
+  // history-action activation). A manager is a document's — the window of
+  // each document this realm runs — and what the user activates is told by
+  // the host to every window it activates, in whichever realm runs it
+  // (`__activated`), before the event is.
+
+  interface CloseWatcherRecord {
+    doc: Any;
+    /** HTML's cancel action: `cancel` fired where there is one; whether
+     *  the request goes on. */
+    cancel: (canPreventClose: boolean) => boolean;
+    close: () => void;
+    /** HTML's get enabled state: a dialog's `closedby`. */
+    enabled: () => boolean;
+    running: boolean;
+    /** Whether a dialog's or a popover's element is still open: the host
+     *  ends one taken out of the document without the realm hearing, and
+     *  its watcher is destroyed where the stack is next read
+     *  (`closeWatcherActive`), as HTML's removing steps destroy it. */
+    held: (() => boolean) | null;
+  }
+  interface CloseWatcherManager {
+    groups: CloseWatcherRecord[][];
+    /** HTML's allowed number of groups, and whether the next activation
+     *  allows another. */
+    allowed: number;
+    nextAllowsGroup: boolean;
+  }
+  const closeWatcherManagers = new WeakMap<object, CloseWatcherManager>();
+  const closeWatcherManager = (doc: Any): CloseWatcherManager => {
+    let manager = closeWatcherManagers.get(doc);
+    if (!manager) {
+      manager = { groups: [], allowed: 1, nextAllowsGroup: true };
+      closeWatcherManagers.set(doc, manager);
+    }
+    return manager;
+  };
+  /** Whether a document of this realm's is fully active (HTML 7.3.3): its
+   *  own while the host says so, a frame's while its frame shows it. */
+  const documentFullyActive = (doc: Any): boolean =>
+    doc === document
+      ? !doc._unloaded && call('fullyActive') !== false
+      : !!doc && frameFullyActive(doc);
+  /** Whether a user's activation is behind what may cancel a close request
+   *  (HTML 6.4.1, "history-action activation"): set by each, with no time
+   *  limit, and spent by a cancel — in every window of the page, which the
+   *  host tells the other realms of (`historyConsumed`). */
+  let historyActionActivation = false;
+  const consumeHistoryActionActivation = (): void => {
+    historyActionActivation = false;
+    call('historyConsumed');
+  };
+  /** HTML 6.10.2, "notify the close watcher manager about user
+   *  activation". */
+  const notifyCloseWatcherManager = (doc: Any): void => {
+    const manager = closeWatcherManager(doc);
+    if (manager.nextAllowsGroup) manager.allowed += 1;
+    manager.nextAllowsGroup = false;
+  };
+  /** HTML 6.10.2, "destroy". */
+  const destroyCloseWatcher = (watcher: CloseWatcherRecord): void => {
+    const manager = closeWatcherManager(watcher.doc);
+    for (const group of manager.groups) {
+      const at = group.indexOf(watcher);
+      if (at >= 0) group.splice(at, 1);
+    }
+    manager.groups = manager.groups.filter((group) => group.length);
+  };
+  /** Whether a watcher is on its manager's stack ("is active"): one whose
+   *  element the host closed is destroyed here. */
+  const closeWatcherActive = (watcher: CloseWatcherRecord): boolean => {
+    const { groups } = closeWatcherManager(watcher.doc);
+    if (!groups.some((group) => group.includes(watcher))) return false;
+    if (watcher.held && !watcher.held()) {
+      destroyCloseWatcher(watcher);
+      return false;
+    }
+    return true;
+  };
+  /** The watchers of elements the host closed, destroyed. */
+  const pruneCloseWatchers = (manager: CloseWatcherManager): void => {
+    for (const watcher of manager.groups.flat()) closeWatcherActive(watcher);
+  };
+  /** HTML 6.10.2, "establish a close watcher", in the window of `doc`. */
+  const establishCloseWatcher = (
+    doc: Any,
+    cancel: CloseWatcherRecord['cancel'],
+    close: CloseWatcherRecord['close'],
+    enabled: CloseWatcherRecord['enabled'],
+    held: CloseWatcherRecord['held'] = null,
+  ): CloseWatcherRecord => {
+    // the dialogs open by their attribute first, which took their places
+    // as they opened (HTML 4.11.4, the dialog setup steps)
+    if (doc === document) syncOpenDialogs();
+    const manager = closeWatcherManager(doc);
+    pruneCloseWatchers(manager);
+    const watcher: CloseWatcherRecord = {
+      doc,
+      cancel,
+      close,
+      enabled,
+      running: false,
+      held,
+    };
+    if (manager.groups.length < manager.allowed) manager.groups.push([watcher]);
+    else manager.groups[manager.groups.length - 1].push(watcher);
+    manager.nextAllowsGroup = true;
+    return watcher;
+  };
+  /** HTML 6.10.2, "close": destroyed, and its close action run. */
+  const closeCloseWatcher = (watcher: CloseWatcherRecord): void => {
+    if (!closeWatcherActive(watcher) || !watcher.enabled()) return;
+    if (!documentFullyActive(watcher.doc)) return;
+    destroyCloseWatcher(watcher);
+    watcher.close();
+  };
+  /** HTML 6.10.2, "request to close": its cancel action, which may cancel
+   *  the request where a script asks (`requireHistoryActionActivation`
+   *  false), or where the user's activation allowed its group and is
+   *  still unspent; then closed. Whether it closed, or was let be. */
+  const requestToClose = (
+    watcher: CloseWatcherRecord,
+    requireHistoryActionActivation: boolean,
+  ): boolean => {
+    if (!closeWatcherActive(watcher) || !watcher.enabled()) return true;
+    if (watcher.running || !documentFullyActive(watcher.doc)) return true;
+    const manager = closeWatcherManager(watcher.doc);
+    const canPreventClose =
+      !requireHistoryActionActivation ||
+      (manager.groups.length < manager.allowed && historyActionActivation);
+    watcher.running = true;
+    const go = watcher.cancel(canPreventClose);
+    watcher.running = false;
+    if (!go) {
+      consumeHistoryActionActivation();
+      return false;
+    }
+    closeCloseWatcher(watcher);
+    return true;
+  };
+  /** HTML 6.10.2, "process close watchers": the last group asked to close,
+   *  from its last watcher back, until one cancels. Whether one of them was
+   *  enabled. */
+  const processCloseWatchers = (doc: Any): boolean => {
+    const manager = closeWatcherManager(doc);
+    pruneCloseWatchers(manager);
+    let processed = false;
+    const group = manager.groups[manager.groups.length - 1];
+    if (group) {
+      for (const watcher of [...group].reverse()) {
+        if (watcher.enabled()) processed = true;
+        if (!requestToClose(watcher, true)) break;
+      }
+    }
+    if (manager.allowed > 1) manager.allowed -= 1;
+    return processed;
+  };
+  /** HTML 6.10.1, the close request steps for an Escape the page let be, in
+   *  the document it was typed in: the close watchers of its window. */
+  const closeRequest = (doc: Any): void => {
+    if (!documentFullyActive(doc)) return;
+    if (doc === document) syncOpenDialogs();
+    processCloseWatchers(doc);
+  };
+  /** The watchers a page makes (HTML 6.10.3), one interface for each window
+   *  this realm runs, made in the document `docOf` answers as each is
+   *  constructed. What each holds is the realm's (`closeWatcherOf`). */
+  const closeWatcherOf = new WeakMap<object, CloseWatcherRecord>();
+  const closeWatcherInterface = (docOf: () => Any): Any => {
+    const watcherOf = (self: Any, method: string): CloseWatcherRecord => {
+      const watcher = closeWatcherOf.get(self);
+      if (!watcher) {
+        throw new TypeError(
+          `Failed to execute '${method}' on 'CloseWatcher': Illegal invocation`,
+        );
+      }
+      return watcher;
+    };
+    class CloseWatcher extends EventTarget {
+      constructor(options?: Any) {
+        super();
+        const doc = docOf();
+        if (!documentFullyActive(doc)) {
+          throw new DOMException(
+            "Failed to construct 'CloseWatcher': The document is not fully active.",
+            'InvalidStateError',
+          );
+        }
+        let signal: Any = undefined;
+        if (options !== undefined && options !== null) {
+          if (typeof options !== 'object' && typeof options !== 'function') {
+            throw new TypeError(
+              "Failed to construct 'CloseWatcher': The provided value is not of type 'CloseWatcherOptions'.",
+            );
+          }
+          signal = options.signal;
+          if (signal !== undefined && !(signal instanceof AbortSignal)) {
+            throw new TypeError(
+              "Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.",
+            );
+          }
+        }
+        const fire = (type: string, cancelable: boolean): boolean => {
+          const ev = new Event(type, { cancelable });
+          ev.isTrusted = true;
+          return dispatch(this, ev);
+        };
+        const watcher = establishCloseWatcher(
+          doc,
+          (canPreventClose) => fire('cancel', canPreventClose),
+          () => void fire('close', false),
+          () => true,
+        );
+        closeWatcherOf.set(this, watcher);
+        if (signal) {
+          if (signal.aborted) destroyCloseWatcher(watcher);
+          else signal._algorithms.push(() => destroyCloseWatcher(watcher));
+        }
+      }
+      requestClose(): void {
+        requestToClose(watcherOf(this, 'requestClose'), false);
+      }
+      close(): void {
+        closeCloseWatcher(watcherOf(this, 'close'));
+      }
+      destroy(): void {
+        destroyCloseWatcher(watcherOf(this, 'destroy'));
+      }
+    }
+    for (const name of ['requestClose', 'close', 'destroy']) {
+      Object.defineProperty(CloseWatcher.prototype, name, {
+        enumerable: true,
+      });
+    }
+    handlerProperty(CloseWatcher.prototype, 'cancel');
+    handlerProperty(CloseWatcher.prototype, 'close');
+    // its one argument is optional (Web IDL 3.7.1)
+    Object.defineProperty(CloseWatcher, 'length', { value: 0 });
+    Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {
+      value: 'CloseWatcher',
+      configurable: true,
+    });
+    return CloseWatcher;
+  };
+  const CloseWatcher = closeWatcherInterface(() => document);
+
   // A dialog (HTML 4.11.4). Whether one is modal is the host's (`modal`):
   // `:modal` reads it, the cascade puts the dialog in the top layer for it,
   // and taking the dialog out of the document ends it there. What is the
   // page's is here — its return value, what had the focus before it was
-  // shown, its events, and the order the modal ones were opened in, which
-  // Escape closes the last of (`closeRequest`).
+  // shown, its events, the order the modal ones were opened in, and its
+  // close watcher, which a close request closes it through.
   interface DialogState {
     returnValue: string;
     /** What had the focus as it was shown, given it back as it closes. */
@@ -13527,9 +13784,16 @@ export function installDom(
     /** What the last change before that `toggle` was made by (HTML
      *  4.11.4.1, "queue a dialog toggle event task"'s source). */
     toggleSource: Any;
-    /** When it was opened, counted with the popovers shown (`opened`):
-     *  Escape is a close request at the last of either. */
-    openedAt: number;
+    /** Its place on its window's close watchers, while it is open (HTML's
+     *  dialog close watcher). */
+    watcher: CloseWatcherRecord | null;
+    /** Whether a `requestClose()` is asking, which closes it whatever its
+     *  `closedby` says, and with what and by which button (HTML's enable
+     *  close watcher for request close, request close return value and
+     *  request close source element). */
+    requestCloseEnabled: boolean;
+    requestCloseValue: string | null;
+    requestCloseSource: Any;
   }
   const dialogStates = new WeakMap<Any, DialogState>();
   const dialogState = (el: Any): DialogState => {
@@ -13540,15 +13804,42 @@ export function installDom(
         previous: null,
         toggleFrom: null,
         toggleSource: null,
-        openedAt: 0,
+        watcher: null,
+        requestCloseEnabled: false,
+        requestCloseValue: null,
+        requestCloseSource: null,
       };
       dialogStates.set(el, state);
     }
     return state;
   };
-  /** How many dialogs have been opened and popovers shown: the order of
-   *  their close watchers (HTML 7.7.1). */
-  let opened = 0;
+  /** HTML 4.11.4.2, "set the dialog close watcher", for an open dialog
+   *  that has none: a close request fires `cancel` at it, and closes it
+   *  where its `closedby` lets one or a `requestClose()` is asking. */
+  const setDialogCloseWatcher = (el: Any): void => {
+    const state = dialogState(el);
+    if (state.watcher && closeWatcherActive(state.watcher)) return;
+    state.watcher = null;
+    const doc = el.ownerDocument;
+    if (!el.isConnected || !documentFullyActive(doc)) return;
+    state.watcher = establishCloseWatcher(
+      doc,
+      (canPreventClose) => {
+        const ev = new Event('cancel', { cancelable: canPreventClose });
+        ev.isTrusted = true;
+        return dispatch(el, ev);
+      },
+      () => closeDialog(el, state.requestCloseValue, state.requestCloseSource),
+      () => state.requestCloseEnabled || closedByOf(el) !== 'none',
+      () => el.hasAttribute('open') && el.isConnected,
+    );
+  };
+  /** HTML 4.11.4, the dialog cleanup steps' close watcher: destroyed. */
+  const dropDialogCloseWatcher = (el: Any): void => {
+    const state = dialogState(el);
+    if (state.watcher) destroyCloseWatcher(state.watcher);
+    state.watcher = null;
+  };
   /** The modal dialogs, in the order they were opened: the last one the
    *  host still says is modal is the top layer's top. */
   const modalDialogs: Any[] = [];
@@ -13638,6 +13929,7 @@ export function installDom(
     el.removeAttribute('open');
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
+    dropDialogCloseWatcher(el);
     const wasModal = isModalDialog(el);
     if (wasModal) {
       call('modal', el._id, false);
@@ -13646,6 +13938,7 @@ export function installDom(
     }
     const state = dialogState(el);
     if (result !== null) state.returnValue = result;
+    state.requestCloseValue = null;
     const previous = state.previous;
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
@@ -13663,60 +13956,62 @@ export function installDom(
       false,
     );
   };
-  /** A close request (HTML 7.7.2) — Escape, not cancelled — at the last
-   *  of the open dialogs and the showing auto and hint popovers to have
-   *  opened: a popover hidden, or a dialog's `cancel`, which a page may
-   *  cancel, and then the dialog closed, where its `closedby` lets a close
-   *  request close it. A browser groups the dialogs opened with no press
-   *  between them, and one Escape closes them all; this closes one at a
-   *  time. */
-  const closeRequest = (): void => {
-    syncOpenDialogs();
-    const dialog: Any = openDialogs[openDialogs.length - 1] ?? null;
-    const popover = topPopover();
-    if (
-      popover &&
-      (!dialog || popoverState(popover).openedAt > dialogState(dialog).openedAt)
-    ) {
-      hidePopoverOf(popover, true, true, false);
-      return;
-    }
-    // one `closedby` says nothing closes takes the request all the same,
-    // and closes no dialog under it
-    if (dialog && closedByOf(dialog) !== 'none') requestClose(dialog, null);
-  };
   /** The open dialogs list as the `open` attributes have it: a dialog
    *  open by its attribute — parsed open, or set by `setAttribute` — that
    *  `show()` did not open is in it too (HTML 4.11.4, the dialog's
    *  attribute change steps), ahead of those opened since, in tree order;
    *  and one that is closed, or out of the document, is in it no more. */
+  let syncingDialogs = false;
   const syncOpenDialogs = (): void => {
-    for (let i = openDialogs.length - 1; i >= 0; i -= 1) {
-      const d = openDialogs[i];
-      if (!d.hasAttribute('open') || !d.isConnected) openDialogs.splice(i, 1);
+    if (syncingDialogs) return;
+    syncingDialogs = true;
+    try {
+      for (let i = openDialogs.length - 1; i >= 0; i -= 1) {
+        const d = openDialogs[i];
+        if (!d.hasAttribute('open') || !d.isConnected) {
+          openDialogs.splice(i, 1);
+        }
+      }
+      const missing = Array.from(
+        document.querySelectorAll('dialog[open]'),
+      ).filter((d: Any) => !openDialogs.includes(d));
+      if (missing.length) openDialogs.unshift(...missing);
+      // and each has a close watcher from here, which its attribute's
+      // change steps would have set as it opened
+      for (const d of missing) setDialogCloseWatcher(d);
+    } finally {
+      syncingDialogs = false;
     }
-    const missing = Array.from(
-      document.querySelectorAll('dialog[open]'),
-    ).filter((d: Any) => !openDialogs.includes(d));
-    if (missing.length) openDialogs.unshift(...missing);
   };
   /** A dialog opened: last of the open dialogs, and of the close watchers. */
   const dialogOpened = (el: Any): void => {
     const was = openDialogs.indexOf(el);
     if (was >= 0) openDialogs.splice(was, 1);
     openDialogs.push(el);
-    dialogState(el).openedAt = opened += 1;
+    setDialogCloseWatcher(el);
   };
+  /** HTML 4.11.4.2, "request close the dialog": its close watcher asked to
+   *  close as a script asks, so `cancel` may cancel it, and with its
+   *  `closedby` held off while it does; `source` is the button that asked,
+   *  for its toggle events. */
   const requestClose = (
     el: Any,
     result: string | null,
     source: Any = null,
   ): void => {
     if (!el.hasAttribute('open')) return;
-    const ev = new Event('cancel', { cancelable: true });
-    ev.isTrusted = true;
-    if (!dispatch(el, ev)) return;
-    closeDialog(el, result, source);
+    if (!el.isConnected || !documentFullyActive(el.ownerDocument)) return;
+    // one its attribute opened, which nothing has read since
+    setDialogCloseWatcher(el);
+    const state = dialogState(el);
+    if (!state.watcher) return;
+    state.requestCloseEnabled = true;
+    state.requestCloseValue = result;
+    state.requestCloseSource = source;
+    requestToClose(state.watcher, false);
+    state.requestCloseEnabled = false;
+    state.requestCloseValue = null;
+    state.requestCloseSource = null;
   };
   /** HTML 4.11.4.2, "show a modal dialog", with the button that showed
    *  it, for its toggle events, or null. */
@@ -13803,6 +14098,7 @@ export function installDom(
       else if (was && !v) {
         const i = openDialogs.indexOf(this);
         if (i >= 0) openDialogs.splice(i, 1);
+        dropDialogCloseWatcher(this);
       }
     },
   });
@@ -15171,8 +15467,9 @@ export function installDom(
     /** What the last change before that `toggle` was made by: the
      *  invoker that showed or hid it, or null. */
     toggleSource: Any;
-    /** When it was shown, counted with the dialogs opened (`opened`). */
-    openedAt: number;
+    /** Its place on its window's close watchers, while it is showing as
+     *  an auto or hint popover (HTML's popover close watcher). */
+    watcher: CloseWatcherRecord | null;
   }
   const popoverStates = new WeakMap<Any, PopoverState>();
   const popoverState = (el: Any): PopoverState => {
@@ -15185,7 +15482,7 @@ export function installDom(
         previous: null,
         toggleFrom: null,
         toggleSource: null,
-        openedAt: 0,
+        watcher: null,
       };
       popoverStates.set(el, state);
     }
@@ -15475,9 +15772,23 @@ export function installDom(
         }
       }
       state.trigger = source ?? null;
-      state.openedAt = opened += 1;
-      // HTML's "popover focusing steps": a dialog's own, or its autofocus
-      // delegate, and nothing where it has none
+      // a close request hides it (HTML 6.12, "show popover" step 15.10)
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
+      if (
+        (original === 'auto' || original === 'hint') &&
+        documentFullyActive(el.ownerDocument)
+      ) {
+        state.watcher = establishCloseWatcher(
+          el.ownerDocument,
+          () => true,
+          () => hidePopoverOf(el, true, true, false),
+          () => true,
+          () => popoverShowing(el),
+        );
+      }
+      // HTML's "popover focusing steps": a dialog's own, or what in it is
+      // `autofocus`, and nothing where nothing is
       if (el instanceof HTMLDialogElement) focusDialog(el);
       else {
         const control = el.hasAttribute('autofocus')
@@ -15523,6 +15834,8 @@ export function installDom(
         if (!popoverValid(el, true, raise)) return;
       }
       call('popoverOpen', el._id, false);
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
       for (const stack of [autoPopovers, hintPopovers]) {
         const i = stack.indexOf(el);
         if (i >= 0) stack.splice(i, 1);
@@ -16130,6 +16443,8 @@ export function installDom(
     'customElements',
     // its own `CSS.highlights`, its document's (`registryFor`)
     'CSS',
+    // its watchers are its own window's (`closeWatcherInterface`)
+    'CloseWatcher',
     // what is answered for its own viewport (`viewportFor`)
     'matchMedia',
     'requestAnimationFrame',
@@ -16727,6 +17042,13 @@ export function installDom(
     // highlights are its document's and drawn there
     Object.defineProperty(win, 'CSS', {
       value: { ...cssNamespace, highlights: registryFor(() => current) },
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // a window's own close watchers (HTML 6.10.3), on its document's stack
+    Object.defineProperty(win, 'CloseWatcher', {
+      value: closeWatcherInterface(() => current),
       writable: true,
       configurable: true,
       enumerable: false,
@@ -36637,6 +36959,8 @@ export function installDom(
     'PageTransitionEvent',
     // and a form's, which a worker has none of
     'FormDataEvent',
+    // nor a close request (HTML 6.10.3)
+    'CloseWatcher',
     'Location',
     'Navigator',
     'Audio',
@@ -50392,6 +50716,7 @@ export function installDom(
     DecompressionStream,
     EventSource,
     BroadcastChannel,
+    CloseWatcher,
     TransformStreamDefaultController,
     TextDecoderStream,
     TextEncoderStream,
@@ -52267,13 +52592,27 @@ export function installDom(
     return `=${stringify(previewOf(value))}`;
   });
 
+  /** The windows of these documents of this realm's activated by a user's
+   *  press or key (HTML 6.4.2, "activation notification"), 0 for its own:
+   *  its activation set, and each one's close watcher manager told. */
+  const activatedWindows = (ids: number[]): void => {
+    stickyActivation = true;
+    lastActivation = now();
+    historyActionActivation = true;
+    for (const id of ids) {
+      const doc = id ? wrap(id) : document;
+      if (doc) notifyCloseWatcherManager(doc);
+    }
+  };
   // an event `<Html>` was told of, dispatched as the browser would, and
   // whether its default goes on
   entry('__event', () => {
     const e = input();
     // a user's press or key has used the page (HTML 6.4.1, "activation
-    // triggering input event")
-    if (
+    // triggering input event"), and the windows it activated here are told
+    // before it is dispatched: the host's `activated`, where it says
+    if (e.activated) activatedWindows(e.activated);
+    else if (
       e.type === 'mousedown' ||
       (e.type === 'keydown' && e.key !== 'Escape')
     ) {
@@ -52427,9 +52766,11 @@ export function installDom(
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
         if (e.type === 'keyup') return go;
-        // Escape the page let be is a close request, at the last popover or
-        // dialog to have opened (HTML 7.7.2)
-        if (go && key === 'Escape') closeRequest();
+        // Escape the page let be is a close request, at the close watchers
+        // of the window it was typed in (HTML 6.10.1)
+        if (go && key === 'Escape') {
+          closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
+        }
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
         if (go && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -53509,6 +53850,19 @@ export function installDom(
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
   // its window hears `focus` or `blur`, the page's own or a frame's of this
   // realm's, where anything made its window
+  // a user's press or key activated the windows of these documents (HTML
+  // 6.4.2, "activation notification"): those of the document it was in, of
+  // the documents around it and of those of its origin in its frames, each
+  // told by the host in the realm that runs it, before the event is
+  entry('__activated', () => {
+    activatedWindows(input() ?? []);
+  });
+  // a close request was cancelled in another window of the page, which
+  // spends the user's activation it stood on in every one of them (HTML
+  // 6.4.2, "consume history-action user activation")
+  entry('__historyConsumed', () => {
+    historyActionActivation = false;
+  });
   entry('__windowFocus', () => {
     const [id, focused, elementId] = input();
     const doc = id ? wrap(id) : document;
