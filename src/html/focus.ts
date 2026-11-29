@@ -15,12 +15,15 @@ import {
   attr,
   flatChildrenOf,
   flatParentOf,
+  implicitAnchorOf,
   isElement,
+  isPopoverOpen,
   modalBlockerOf,
   tagOf,
+  topLayerOf,
 } from './dom.js';
-import type { ChildNode, Element, ParentNode } from './dom.js';
-import { isDisabled } from './form.js';
+import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
+import { formOwner, isDisabled, rootOf } from './form.js';
 
 /** One of a document's focusable areas, in the order Tab reaches them. */
 export interface FocusStop {
@@ -205,37 +208,186 @@ export function stepFrom(
   from: Element | null,
   backwards: boolean,
 ): FocusStop | null {
-  if (!from) return walk(stops, backwards ? stops.length : -1, backwards);
+  const order = popoverOrder(stops);
+  const passed = radiosPassed(stops);
+  if (!from) {
+    return walk(order, backwards ? order.length : -1, backwards, passed);
+  }
   // the nearest stop around the place, itself included
   const index = new Map<Element, number>();
-  stops.forEach((s, i) => index.set(s.element, i));
+  order.forEach((s, i) => index.set(s.element, i));
   for (let at: Element | null = from; at; at = flatParentOf(at)) {
     const i = index.get(at);
-    if (i !== undefined) return walk(stops, i, backwards);
+    if (i !== undefined) return walk(order, i, backwards, passed);
   }
   // and else the first stop after it, by a binary search over the stops,
-  // which are in the document's order
+  // which are in the document's order, and from there in Tab's
+  const lo = firstAfter(stops, (el) => precedes(el, from));
+  if (lo === stops.length) {
+    const end = backwards ? order.length : order.length - 1;
+    return walk(order, end, backwards, passed);
+  }
+  const at = index.get(stops[lo].element)!;
+  return walk(order, backwards ? at : at - 1, backwards, passed);
+}
+
+/** The index of the first stop `before` is false of, `before` holding of
+ *  a run of them from the first, as the document's order has it. */
+function firstAfter(
+  stops: readonly FocusStop[],
+  before: (el: Element) => boolean,
+): number {
   let lo = 0;
   let hi = stops.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (precedes(stops[mid].element, from)) lo = mid + 1;
+    if (before(stops[mid].element)) lo = mid + 1;
     else hi = mid;
   }
-  return walk(stops, backwards ? lo : lo - 1, backwards);
+  return lo;
 }
 
-/** The next tabbable stop after index `at`, or before it. */
+/**
+ * The stops in Tab's order (HTML 6.6.3): the document's, but for what a
+ * showing popover with a popover invoker holds, which is a focus navigation
+ * scope of its own, the popover first, and comes straight after its invoker
+ * and what that holds, wherever the popover is in the document — an open
+ * menu is the next stop after the button that opened it. The stops as they
+ * are where no popover is so shown.
+ */
+function popoverOrder(stops: readonly FocusStop[]): readonly FocusStop[] {
+  if (!stops.length) return stops;
+  const owners = new Map<Element, Element>();
+  for (const el of topLayerOf(stops[0].element)) {
+    if (!isPopoverOpen(el)) continue;
+    const invoker = implicitAnchorOf(el);
+    if (!invoker || holds(el, invoker)) continue;
+    owners.set(el, invoker);
+  }
+  if (!owners.size) return stops;
+  /** The scope a node is in: the nearest owner around it, or the
+   *  document's, null. */
+  const scopeOf = (el: Element): Element | null => {
+    for (let at: Element | null = el; at; at = flatParentOf(at)) {
+      if (owners.has(at)) return at;
+    }
+    return null;
+  };
+  const own = new Map<Element | null, FocusStop[]>();
+  for (const stop of stops) {
+    const scope = scopeOf(stop.element);
+    const list = own.get(scope);
+    if (list) list.push(stop);
+    else own.set(scope, [stop]);
+  }
+  // each owner is placed in the scope its invoker is in, before the first
+  // stop that comes after the invoker and what it holds
+  const placed = new Map<Element | null, { owner: Element; at: number }[]>();
+  const rank = new Map<FocusStop, number>();
+  stops.forEach((s, i) => rank.set(s, i));
+  for (const [owner, invoker] of owners) {
+    let parent = scopeOf(invoker);
+    // a cycle of popovers that invoke one another has no place to be in
+    for (let up = parent, n = 0; up; up = scopeOf(owners.get(up)!), n += 1) {
+      if (up === owner || n > owners.size) {
+        parent = null;
+        break;
+      }
+    }
+    const at = firstAfter(
+      stops,
+      (el) => el === invoker || precedes(el, invoker) || holds(invoker, el),
+    );
+    const list = placed.get(parent);
+    if (list) list.push({ owner, at });
+    else placed.set(parent, [{ owner, at }]);
+  }
+  for (const list of placed.values()) {
+    list.sort((a, b) => a.at - b.at || (precedes(a.owner, b.owner) ? -1 : 1));
+  }
+  const out: FocusStop[] = [];
+  const seen = new Set<Element | null>();
+  const emit = (scope: Element | null): void => {
+    if (seen.has(scope)) return;
+    seen.add(scope);
+    const mine = own.get(scope) ?? [];
+    const children = placed.get(scope) ?? [];
+    let c = 0;
+    for (const stop of mine) {
+      while (c < children.length && children[c].at <= rank.get(stop)!) {
+        emit(children[c++].owner);
+      }
+      out.push(stop);
+    }
+    while (c < children.length) emit(children[c++].owner);
+  };
+  emit(null);
+  // and any scope nothing reached, where it was
+  if (out.length < stops.length) {
+    const kept = new Set(out);
+    for (const stop of stops) if (!kept.has(stop)) out.push(stop);
+  }
+  return out;
+}
+
+/** Whether `outer` is `inner` or holds it in the flat tree. */
+function holds(outer: Element, inner: Element): boolean {
+  for (let at: Element | null = inner; at; at = flatParentOf(at)) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** The next tabbable stop after index `at`, or before it, but for those
+ *  `passed` has. */
 function walk(
   stops: readonly FocusStop[],
   at: number,
   backwards: boolean,
+  passed: ReadonlySet<FocusStop> | null = null,
 ): FocusStop | null {
   const step = backwards ? -1 : 1;
   for (let i = at + step; i >= 0 && i < stops.length; i += step) {
-    if (stops[i].tabbable) return stops[i];
+    if (stops[i].tabbable && !passed?.has(stops[i])) return stops[i];
   }
   return null;
+}
+
+/**
+ * The radio buttons Tab passes over: a radio button group is one stop
+ * (HTML 4.10.5.1.18), its checked button where that is a focusable area,
+ * and else its first in tree order whichever way Tab goes, as Chromium
+ * and Gecko have it. The arrow keys move in it. Null where no group has
+ * more than one stop.
+ */
+function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
+  let groups: Map<AnyNode, Map<string, FocusStop[]>> | null = null;
+  for (const stop of stops) {
+    const el = stop.element;
+    if (tagOf(el) !== 'input' || !stop.tabbable) continue;
+    if ((attr(el, 'type') ?? '').trim().toLowerCase() !== 'radio') continue;
+    const name = attr(el, 'name');
+    if (!name) continue;
+    const owner: AnyNode = formOwner(el) ?? rootOf(el);
+    groups ??= new Map();
+    let byName = groups.get(owner);
+    if (!byName) groups.set(owner, (byName = new Map()));
+    const group = byName.get(name);
+    if (group) group.push(stop);
+    else byName.set(name, [stop]);
+  }
+  if (!groups) return null;
+  let passed: Set<FocusStop> | null = null;
+  for (const byName of groups.values()) {
+    for (const group of byName.values()) {
+      if (group.length < 2) continue;
+      const chosen =
+        group.find((s) => attr(s.element, 'checked') !== undefined) ?? group[0];
+      passed ??= new Set();
+      for (const stop of group) if (stop !== chosen) passed.add(stop);
+    }
+  }
+  return passed;
 }
 
 /** Whether `a` comes before `b` in the flat tree's order, which is the

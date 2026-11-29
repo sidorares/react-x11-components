@@ -649,6 +649,114 @@ metric("a caption is outside the table's border, above or below", async () => {
   assert.ok(d.y + d.height <= u.y + u.height, 'the box holds its caption');
 });
 
+test("a table's border, frame and rules give it and its cells HTML's borders", async () => {
+  // HTML 15.3.8: `border` is the table's width, 1px where it parses to no
+  // non-negative integer, outset with its cells inset where it is not zero;
+  // `rules` collapses the borders, hides the table's, and draws its lines
+  // on the cells, the rows or the groups; `frame` says which sides show
+  const { node } = await render(
+    '<table id="a" border><tr><td id="ac">x</td></tr></table>' +
+      '<table id="b" border="0foo"><tr><td id="bc">x</td></tr></table>' +
+      '<table id="c" border="-1"><tr><td id="cc">x</td></tr></table>' +
+      '<table id="d" rules="NONE" border="2"><tr><td id="dc">x</td></tr></table>' +
+      '<table id="e" rules="cols"><tr><td id="ec">x</td></tr></table>' +
+      '<table id="f" rules="rows" border="1"><tr id="fr"><td id="fc">x</td></tr></table>' +
+      '<table id="g" frame="lhs" border="3"><tr><td>x</td></tr></table>',
+  );
+  const el = view(node);
+  type Sides = {
+    borderTopWidth: number;
+    borderLeftWidth: number;
+    borderTopStyle: string;
+    borderLeftStyle: string;
+    borderCollapse: string;
+  };
+  const s = (id: string) =>
+    (boxOf(el, id) as unknown as { style: Sides }).style;
+  // a side's width as it is used, none where its style draws none
+  const used = (width: number, style: string) =>
+    style === 'none' || style === 'hidden' ? 0 : width;
+  const look = (id: string) => {
+    const st = s(id);
+    return `${used(st.borderTopWidth, st.borderTopStyle)} ${st.borderTopStyle} ${used(st.borderLeftWidth, st.borderLeftStyle)} ${st.borderLeftStyle}`;
+  };
+  assert.strictEqual(look('a'), '1 outset 1 outset', 'a bare border is 1px');
+  assert.strictEqual(look('ac'), '1 inset 1 inset', 'and its cells inset');
+  assert.strictEqual(
+    look('b'),
+    '0 none 0 none',
+    'one that parses to zero is none',
+  );
+  assert.strictEqual(look('bc'), '0 none 0 none', 'and its cells have none');
+  assert.strictEqual(look('c'), '1 outset 1 outset', 'a negative one is 1px');
+  assert.strictEqual(
+    look('d'),
+    '2 outset 2 outset',
+    'rules leave a border outset',
+  );
+  assert.strictEqual(s('d').borderCollapse, 'collapse', 'and collapse it');
+  assert.strictEqual(look('dc'), '0 none 0 none', 'rules=none draws no lines');
+  assert.strictEqual(
+    look('e'),
+    '0 hidden 0 hidden',
+    'and with no border hide it',
+  );
+  assert.strictEqual(look('ec'), '0 none 1 solid', 'cols are the inline sides');
+  assert.strictEqual(look('fr'), '1 solid 0 none', 'rows are the rows');
+  assert.strictEqual(look('fc'), '0 none 0 none', 'and none of the cells');
+  assert.strictEqual(look('g'), '0 hidden 3 outset', 'lhs shows the left');
+});
+
+test("a collapsed table's parts read the border widths they compute to, not their share of the grid's", async () => {
+  // what layout gives a cell of a collapsing table is half the border its
+  // grid draws, none at a hidden edge, and a row or a group none at all
+  // (CSS 2.1 17.6.2); `getComputedStyle` reads the computed widths, as
+  // browsers do
+  const { node } = await render(
+    '<table id="t" rules="all"><tbody id="g"><tr id="r"><td id="c">x</td></tr>' +
+      '</tbody></table>' +
+      '<table rules="rows"><tr id="w"><td>x</td></tr></table>',
+  );
+  const el = view(node);
+  const read = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)![prop];
+  assert.strictEqual(read('c', 'border-top-width'), '1px', 'a cell');
+  assert.strictEqual(read('c', 'border-left-width'), '1px', 'at a hidden edge');
+  assert.strictEqual(read('t', 'border-top-style'), 'hidden');
+  assert.strictEqual(read('t', 'border-top-width'), '0px');
+  assert.strictEqual(read('w', 'border-top-width'), '1px', 'a row its rule');
+  assert.strictEqual(read('w', 'border-left-width'), '0px');
+});
+
+test('a dimension attribute is digits, a fraction and a percent, and a table and a cell take no zero', async () => {
+  // HTML 2.3.4.4, "rules for parsing dimension values", and 15.3.8's
+  // "maps to the dimension property (ignoring zero)"
+  const { node } = await render(
+    '<style>td{padding:0}table{border-spacing:0}</style>' +
+      '<table id="t" width="0"><tr><td id="w">wide words</td></tr></table>' +
+      '<table><tr><td id="a" width="50 %">x</td><td id="b" width="+80">x</td>' +
+      '<td id="c" width="20.5e3">x</td></tr></table>' +
+      '<table><tr id="r" height="40"><td>x</td></tr></table>' +
+      '<div style="width:200px"><table width="50%"><tr><td id="p">x</td>' +
+      '</tr></table></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(
+    boxOf(el, 't').width,
+    boxOf(el, 'w').width,
+    'width=0 is auto, as wide as its words',
+  );
+  assert.strictEqual(boxOf(el, 'a').width, 50, 'a space ends the number');
+  assert.ok(boxOf(el, 'b').width < 80, 'a sign is no number');
+  assert.strictEqual(
+    boxOf(el, 'c').width,
+    20.5,
+    'nor is an exponent part of one',
+  );
+  assert.strictEqual(boxOf(el, 'r').height, 40, "a row's height is its own");
+  assert.strictEqual(boxOf(el, 'p').width, 100, 'a percent is one');
+});
+
 metric("a table's width includes its borders", async () => {
   // HTML's rendering rules give tables `box-sizing: border-box`, so mail's
   // `<table width="600" border="1">` is 600 pixels wide, borders and all

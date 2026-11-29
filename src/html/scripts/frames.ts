@@ -283,9 +283,23 @@ function FrameDocument({
         return;
       }
       // the document it leaves loads no further, and tells no `load` (HTML
-      // 7.4.2.2, "navigate")
+      // 7.4.2.2, "navigate"); it is referred from the frame's document, as
+      // it stands, under its policy
       scripts.runner?.()?.abortLoad();
-      host.navigateFrame(frame, to, post ?? null);
+      const own = scripts.runner?.()?.host;
+      host.navigateFrame(
+        frame,
+        to,
+        post ?? null,
+        '',
+        '',
+        own
+          ? {
+              url: own.referrerSourceUrl(),
+              policy: own.documentReferrerPolicy(),
+            }
+          : null,
+      );
     },
     reload: () => {
       session.reload();
@@ -420,9 +434,23 @@ function FrameDocument({
         });
       } else outer.navigate(to, 'tab');
     } else if (where === 'here') {
-      // a link or a form of the document's own goes on as `navigate` does
+      // a link or a form of the document's own goes on as `navigate` does,
+      // and is referred from the frame's document
       if (realm) scripts.runner?.()?.abortLoad();
-      host.navigateFrame(frame, to, post, referrerPolicy);
+      const own = scripts.runner?.()?.host;
+      host.navigateFrame(
+        frame,
+        to,
+        post,
+        referrerPolicy,
+        '',
+        own
+          ? {
+              url: own.referrerSourceUrl(),
+              policy: own.documentReferrerPolicy(),
+            }
+          : document,
+      );
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
     } else if (!realm) host.navigateFrameFrom(where, to, post, referrerPolicy);

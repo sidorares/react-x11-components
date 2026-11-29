@@ -1340,41 +1340,74 @@ export function installDom(
       this.state = init.state ?? null;
     }
   }
+  /** A `ToggleEventInit`'s or a `CommandEventInit`'s `source`: an element,
+   *  or null. */
+  const sourceInit = (init: Any, name: string): Any => {
+    const source = init?.source ?? null;
+    if (source !== null && !(source instanceof Element)) {
+      throw new TypeError(
+        `Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`,
+      );
+    }
+    return source;
+  };
   /** A dialog's or a popover's `beforetoggle` and `toggle` (HTML 6.12.1):
    *  the state it was in and the one it is going to. */
   class ToggleEvent extends Event {
-    readonly oldState: string;
-    readonly newState: string;
+    declare _oldState: string;
+    declare _newState: string;
     /** What made it toggle, where an invoker did (HTML 4.13.3), and null
-     *  for anything else. */
-    readonly source: Any;
+     *  for anything else: read retargeted (`source`). */
+    declare _sourceElement: Any;
     constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'ToggleEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      // a dictionary from null is the empty one, and a string member's
+      // null is "null"
+      init ??= {};
       super(type, init);
-      this.oldState = String(init.oldState ?? '');
-      this.newState = String(init.newState ?? '');
-      this.source = init.source ?? null;
+      this._oldState = init.oldState === undefined ? '' : String(init.oldState);
+      this._newState = init.newState === undefined ? '' : String(init.newState);
+      this._sourceElement = sourceInit(init, 'ToggleEvent');
+    }
+    get oldState(): string {
+      return this._oldState;
+    }
+    get newState(): string {
+      return this._newState;
+    }
+    /** HTML 6.12.1: retargeted against the current target, so a listener
+     *  outside a shadow tree, and anyone once the event is over, reads its
+     *  host and never what is in it. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
   /** A button's `command` at the element its `commandfor` names (HTML
    *  4.10.6, `CommandEvent`): the command, and the button that ran it. */
   class CommandEvent extends Event {
-    readonly command: string;
-    readonly source: Any;
+    declare _command: string;
+    declare _sourceElement: Any;
     constructor(type: Any, init: Any = {}) {
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to construct 'CommandEvent': 1 argument required, but only 0 present.",
         );
       }
+      init ??= {};
       super(type, init);
-      const source = init?.source ?? null;
-      if (source !== null && !(source instanceof Element)) {
-        throw new TypeError(
-          "Failed to construct 'CommandEvent': Failed to read the 'source' property from 'CommandEventInit': Failed to convert value to 'Element'.",
-        );
-      }
-      this.command = String(init?.command ?? '');
-      this.source = source;
+      this._sourceElement = sourceInit(init, 'CommandEvent');
+      this._command = init.command === undefined ? '' : String(init.command);
+    }
+    get command(): string {
+      return this._command;
+    }
+    /** Retargeted as a `ToggleEvent`'s is. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
   /** A snap container's `scrollsnapchange` and `scrollsnapchanging` (CSS
@@ -2027,8 +2060,21 @@ export function installDom(
       ];
     }
     const given = related instanceof Node;
+    // a toggle's or a command's source ends the path where it retargets to
+    // the node the path would go on to, as a relatedTarget does, and is
+    // otherwise no relatedTarget (`event-path.ts`)
+    const source =
+      event instanceof CommandEvent || event instanceof ToggleEvent
+        ? event._sourceElement
+        : null;
     const packed = String(
-      call('eventPath', target._id, event._composed, given ? related._id : 0),
+      call(
+        'eventPath',
+        target._id,
+        event._composed,
+        given ? related._id : 0,
+        source instanceof Node ? source._id : 0,
+      ),
     );
     if (!packed) return [[], false];
     const n = packed.split(',').map(Number);
@@ -10134,42 +10180,76 @@ export function installDom(
   const focusedIn = (doc: Any): Any =>
     wrap(Number(call('active', doc === document ? undefined : doc._id))) ??
     doc.body;
+  /** The shadow root of a host, closed or open, or null. */
+  const shadowRootOf = (el: Any): Any => {
+    const id = Number(call('shadowRoot', el._id, true));
+    return id ? wrap(id) : null;
+  };
   /** The shadow root of a host whose focus it delegates, or null. */
   const delegatesFocusOf = (el: Any): Any => {
-    const id = Number(call('shadowRoot', el._id, true));
-    if (!id) return null;
-    const root = wrap(id);
+    const root = shadowRootOf(el);
     return root && call('shadowDelegates', root._id) === true ? root : null;
   };
-  /** HTML 6.6.3, "focus delegate": what is in a host's shadow tree that
-   *  takes its focus — an autofocus one first, then the first focusable
-   *  area in tree order, a host in it that delegates its own standing for
-   *  what it delegates to. Its slotted children are the host's, not its
-   *  tree's. */
-  const focusDelegate = (host: Any): Any => {
-    const root = delegatesFocusOf(host);
-    if (!root) return null;
-    const descendants: Any[] = [];
-    const walk = (node: Any): void => {
-      for (let c = node.firstChild; c; c = c.nextSibling) {
+  /** Whether an element is a focusable area (HTML 6.6.2), the host says,
+   *  rendered and not inert: 2 where Tab reaches it, 1 where it does not,
+   *  0 where it is none. */
+  const focusAreaKind = (el: Any): number => Number(call('focusable', el._id));
+  /** The element descendants of a node in tree order, its shadow trees
+   *  not among them. */
+  const elementDescendants = (node: Any): Any[] => {
+    const out: Any[] = [];
+    const walk = (at: Any): void => {
+      for (let c = at.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1) continue;
-        descendants.push(c);
+        out.push(c);
         walk(c);
       }
     };
-    walk(root);
-    const areaOf = (el: Any): Any => {
-      if (call('focusable', el._id) === true) return el;
-      return delegatesFocusOf(el) ? focusDelegate(el) : null;
-    };
-    for (const el of descendants) {
-      if (el.hasAttribute('autofocus')) {
-        const area = areaOf(el);
-        if (area) return area;
-      }
+    walk(node);
+    return out;
+  };
+  /** HTML 6.6.3, "get the focusable area" of what is not a focusable area
+   *  itself: for a host that delegates its focus, what in it has the focus
+   *  already, else its focus delegate. */
+  const focusableAreaOf = (el: Any): Any => {
+    if (!delegatesFocusOf(el)) return null;
+    const active = focusedIn(el.ownerDocument ?? document);
+    for (let at = active; at;) {
+      if (at === el) return active;
+      const parent = at.parentNode;
+      at = parent instanceof ShadowRoot ? parent.host : parent;
     }
+    return focusDelegate(el);
+  };
+  /** HTML 6.6.3, "autofocus delegate": the first of a node's descendants
+   *  with `autofocus` that is a focusable area, or has one. */
+  const autofocusDelegate = (where: Any, descendants?: Any[]): Any => {
+    for (const el of descendants ?? elementDescendants(where)) {
+      if (!el.hasAttribute('autofocus')) continue;
+      const area = focusAreaKind(el) ? el : focusableAreaOf(el);
+      if (area) return area;
+    }
+    return null;
+  };
+  /** HTML 6.6.3, "focus delegate": what takes the focus of a host whose
+   *  shadow root delegates it, or of a dialog — what in it is `autofocus`
+   *  first, then the first focusable area in tree order, which for a
+   *  dialog has to be one Tab reaches, a host in it that delegates its
+   *  own standing for what it delegates to. A host's slotted children are
+   *  the host's, not its tree's. Null for anything else, and for a host
+   *  whose root keeps its focus. */
+  const focusDelegate = (target: Any): Any => {
+    const root = shadowRootOf(target);
+    if (root && call('shadowDelegates', root._id) !== true) return null;
+    const dialog = target instanceof HTMLDialogElement;
+    if (!root && !dialog) return null;
+    const descendants = elementDescendants(root ?? target);
+    const auto = autofocusDelegate(null, descendants);
+    if (auto) return auto;
     for (const el of descendants) {
-      const area = areaOf(el);
+      const kind = focusAreaKind(el);
+      if (dialog ? kind === 2 : kind > 0) return el;
+      const area = focusableAreaOf(el);
       if (area) return area;
     }
     return null;
@@ -13344,6 +13424,9 @@ export function installDom(
     previous: Any;
     /** The state its pending `toggle` started from, while one is. */
     toggleFrom: string | null;
+    /** What the last change before that `toggle` was made by (HTML
+     *  4.11.4.1, "queue a dialog toggle event task"'s source). */
+    toggleSource: Any;
     /** When it was opened, counted with the popovers shown (`opened`):
      *  Escape is a close request at the last of either. */
     openedAt: number;
@@ -13356,6 +13439,7 @@ export function installDom(
         returnValue: '',
         previous: null,
         toggleFrom: null,
+        toggleSource: null,
         openedAt: 0,
       };
       dialogStates.set(el, state);
@@ -13380,30 +13464,43 @@ export function installDom(
     return isModalDialog(el) ? 'closerequest' : 'none';
   };
   const isModalDialog = (el: Any): boolean => call('modal', el._id) === true;
-  /** `beforetoggle`, as it opens (cancelable) or closes (not). Whether it
-   *  was not cancelled. */
-  const beforeToggle = (el: Any, from: string, to: string): boolean => {
+  /** `beforetoggle`, as it opens (cancelable) or closes (not), with what
+   *  made it. Whether it was not cancelled. */
+  const beforeToggle = (
+    el: Any,
+    from: string,
+    to: string,
+    source: Any = null,
+  ): boolean => {
     const ev = new ToggleEvent('beforetoggle', {
       cancelable: to === 'open',
       oldState: from,
       newState: to,
+      source,
     });
     ev.isTrusted = true;
     return dispatch(el, ev);
   };
   /** `toggle`, in a task of its own, one for any number of changes before
-   *  it runs, from the state the first started from (HTML 4.11.4.1,
-   *  "queue a dialog toggle event task"). */
-  const queueToggle = (el: Any, from: string): void => {
+   *  it runs, from the state the first started from and with what made the
+   *  last (HTML 4.11.4.1, "queue a dialog toggle event task"). */
+  const queueToggle = (el: Any, from: string, source: Any = null): void => {
     const state = dialogState(el);
+    state.toggleSource = source;
     if (state.toggleFrom !== null) return;
     state.toggleFrom = from;
     setTimer(
       () => {
         const old = state.toggleFrom ?? from;
+        const by = state.toggleSource;
         state.toggleFrom = null;
+        state.toggleSource = null;
         const now = el.hasAttribute('open') ? 'open' : 'closed';
-        const ev = new ToggleEvent('toggle', { oldState: old, newState: now });
+        const ev = new ToggleEvent('toggle', {
+          oldState: old,
+          newState: now,
+          source: by,
+        });
         ev.isTrusted = true;
         dispatch(el, ev);
       },
@@ -13412,28 +13509,32 @@ export function installDom(
       false,
     );
   };
-  /** What can take the focus in a dialog that has nothing `autofocus`. */
-  const FOCUSABLE_IN_DIALOG =
-    'a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),iframe,summary,[tabindex],[contenteditable]:not([contenteditable=false])';
   /** HTML 4.11.4.2, "dialog focusing steps": the dialog where it is
-   *  `autofocus`, else the first focusable area in it with `autofocus`,
-   *  else the first, else the dialog. */
+   *  `autofocus`, else its focus delegate — what in it is `autofocus` and
+   *  a focusable area, else the first Tab reaches — else the dialog. What
+   *  is hidden, disabled, inert or in a closed dialog in it is none. And
+   *  then the top-level document's autofocus is done with, so that an
+   *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
-    let control: Any = el.hasAttribute('autofocus') ? el : null;
-    if (!control) {
-      const found = Array.from(el.querySelectorAll(FOCUSABLE_IN_DIALOG));
-      control =
-        found.find((c: Any) => c.hasAttribute('autofocus')) ?? found[0] ?? el;
-    }
+    const control = el.hasAttribute('autofocus')
+      ? el
+      : (focusDelegate(el) ?? el);
     control.focus();
+    call('autofocusProcessed');
+    autofocusDone = true;
   };
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
-   *  given back, and `close` told in a task of its own. */
-  const closeDialog = (el: Any, result: string | null): void => {
+   *  given back, and `close` told in a task of its own; `source` is the
+   *  button that closed it, for its toggle events. */
+  const closeDialog = (
+    el: Any,
+    result: string | null,
+    source: Any = null,
+  ): void => {
     if (!el.hasAttribute('open')) return;
-    beforeToggle(el, 'open', 'closed');
+    beforeToggle(el, 'open', 'closed', source);
     if (!el.hasAttribute('open')) return;
-    queueToggle(el, 'open');
+    queueToggle(el, 'open', source);
     el.removeAttribute('open');
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
@@ -13506,12 +13607,56 @@ export function installDom(
     openDialogs.push(el);
     dialogState(el).openedAt = opened += 1;
   };
-  const requestClose = (el: Any, result: string | null): void => {
+  const requestClose = (
+    el: Any,
+    result: string | null,
+    source: Any = null,
+  ): void => {
     if (!el.hasAttribute('open')) return;
     const ev = new Event('cancel', { cancelable: true });
     ev.isTrusted = true;
     if (!dispatch(el, ev)) return;
-    closeDialog(el, result);
+    closeDialog(el, result, source);
+  };
+  /** HTML 4.11.4.2, "show a modal dialog", with the button that showed
+   *  it, for its toggle events, or null. */
+  const showModalDialog = (el: Any, source: Any): void => {
+    if (el.hasAttribute('open')) {
+      if (isModalDialog(el)) return;
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog.",
+        'InvalidStateError',
+      );
+    }
+    if (!el.isConnected) {
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.",
+        'InvalidStateError',
+      );
+    }
+    // a dialog showing as a popover is in the top layer as one already
+    if (popoverShowing(el)) {
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.",
+        'InvalidStateError',
+      );
+    }
+    if (!beforeToggle(el, 'closed', 'open', source)) return;
+    if (el.hasAttribute('open') || !el.isConnected) return;
+    if (popoverShowing(el)) return;
+    queueToggle(el, 'closed', source);
+    el.setAttribute('open', '');
+    call('modal', el._id, true);
+    // last, where one taken out of the document and put back was before
+    const was = modalDialogs.indexOf(el);
+    if (was >= 0) modalDialogs.splice(was, 1);
+    modalDialogs.push(el);
+    dialogOpened(el);
+    dialogState(el).previous = focusedIn(document);
+    // the popovers it is not in close, as it goes over them (HTML
+    // 4.11.4.2, "hide all popovers until" its topmost popover ancestor)
+    hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
+    focusDialog(el);
   };
   class HTMLDialogElement extends HTMLElement {
     get returnValue(): string {
@@ -13537,42 +13682,7 @@ export function installDom(
       focusDialog(this);
     }
     showModal(): void {
-      if (this.hasAttribute('open')) {
-        if (isModalDialog(this)) return;
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog.",
-          'InvalidStateError',
-        );
-      }
-      if (!this.isConnected) {
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.",
-          'InvalidStateError',
-        );
-      }
-      // a dialog showing as a popover is in the top layer as one already
-      if (popoverShowing(this)) {
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.",
-          'InvalidStateError',
-        );
-      }
-      if (!beforeToggle(this, 'closed', 'open')) return;
-      if (this.hasAttribute('open') || !this.isConnected) return;
-      if (popoverShowing(this)) return;
-      queueToggle(this, 'closed');
-      this.setAttribute('open', '');
-      call('modal', this._id, true);
-      // last, where one taken out of the document and put back was before
-      const was = modalDialogs.indexOf(this);
-      if (was >= 0) modalDialogs.splice(was, 1);
-      modalDialogs.push(this);
-      dialogOpened(this);
-      dialogState(this).previous = focusedIn(document);
-      // the popovers it is not in close, as it goes over them (HTML
-      // 4.11.4.2, "hide all popovers until" its topmost popover ancestor)
-      hidePopoversUntil(topmostPopoverAncestor(this, null), false, true);
-      focusDialog(this);
+      showModalDialog(this, null);
     }
     close(result?: Any): void {
       closeDialog(this, result === undefined ? null : String(result));
@@ -14729,16 +14839,16 @@ export function installDom(
     set text(v: Any) {
       this.textContent = v;
     }
+    // its selectedness, which its `selected` attribute is only the default
+    // of once anything else has set it (HTML 4.10.10): the host's
     get selected(): boolean {
       const select = this.closest('select');
       return select
         ? chosenOptions(select).includes(this)
-        : this.hasAttribute('selected');
+        : call('selectedness', this._id) === true;
     }
     set selected(v: Any) {
-      const select = this.closest('select');
-      if (v && select) select.value = this.value;
-      else this.toggleAttribute('selected', !!v);
+      call('optionSelect', this._id, !!v, true);
     }
     get index(): number {
       const select = this.closest('select');
@@ -14779,7 +14889,9 @@ export function installDom(
    *  4.10.7, "selectedness setting algorithm"). */
   const chosenOptions = (select: Any): Any[] => {
     const options = optionsIn(select);
-    const marked = options.filter((o) => o.hasAttribute('selected'));
+    const ids = str(call('selectedness', select._id) ?? '');
+    const on = new Set(ids ? ids.split(',').map(Number) : []);
+    const marked = options.filter((o) => on.has(o._id));
     if (select.multiple) return marked;
     const chosen =
       marked[marked.length - 1] ??
@@ -14899,10 +15011,14 @@ export function installDom(
       return optionsIn(this).indexOf(chosenOptions(this)[0]);
     }
     set selectedIndex(i: number) {
-      const options = optionsIn(this);
-      const option = options[i];
-      if (option) this.value = option.value;
-      else for (const o of options) o.removeAttribute('selected');
+      // every option off, and the one at the index on and dirty (HTML
+      // 4.10.7): the option itself, where another has its value
+      const option = optionsIn(this)[i];
+      call(
+        'selectIndex',
+        this._id,
+        option ? optionsIn(this).indexOf(option) : -1,
+      );
     }
     item(i: number): Any {
       return this.options.item(i);
@@ -14952,6 +15068,9 @@ export function installDom(
     previous: Any;
     /** The state its pending `toggle` started from, while one is. */
     toggleFrom: string | null;
+    /** What the last change before that `toggle` was made by: the
+     *  invoker that showed or hid it, or null. */
+    toggleSource: Any;
     /** When it was shown, counted with the dialogs opened (`opened`). */
     openedAt: number;
   }
@@ -14965,6 +15084,7 @@ export function installDom(
         trigger: null,
         previous: null,
         toggleFrom: null,
+        toggleSource: null,
         openedAt: 0,
       };
       popoverStates.set(el, state);
@@ -15067,11 +15187,36 @@ export function installDom(
     }
     return null;
   };
+  /** HTML's "get the target popover": what a button's `commandfor` names
+   *  where its command is a popover's and the button is not its form's,
+   *  and else the popover its `popovertarget` names. */
+  const targetPopoverOf = (node: Any): Any => {
+    if (!(node instanceof HTMLButtonElement)) return popoverTargetOf(node);
+    if (isDisabled(node)) return null;
+    const target = commandForAttribute(node);
+    if (!target) return popoverTargetOf(node);
+    // a form's buttons, and one in the Auto state in a form, are the form's
+    if (
+      node.form &&
+      (node.getAttribute('type') ?? '').trim().toLowerCase() !== 'button'
+    ) {
+      return null;
+    }
+    const command = commandStateOf(node);
+    if (
+      command !== 'toggle-popover' &&
+      command !== 'hide-popover' &&
+      command !== 'show-popover'
+    ) {
+      return null;
+    }
+    return popoverType(target) === null ? null : target;
+  };
   /** HTML's "nearest inclusive target popover": the showing auto or hint
    *  popover a button around a node targets. */
   const nearestTargetPopover = (node: Any): Any => {
     for (let at = node; at; at = flatParentNode(at)) {
-      const target = at instanceof Element ? popoverTargetOf(at) : null;
+      const target = at instanceof Element ? targetPopoverOf(at) : null;
       const type = popoverType(target);
       if ((type === 'auto' || type === 'hint') && popoverShowing(target)) {
         return target;
@@ -15138,17 +15283,25 @@ export function installDom(
     );
   };
   /** `toggle`, in a task of its own, one for any number of changes before
-   *  it runs, from the state the first started from. */
-  const queuePopoverToggle = (el: Any, from: string): void => {
+   *  it runs, from the state the first started from and with what made the
+   *  last (HTML's "queue a popover toggle event task"). */
+  const queuePopoverToggle = (el: Any, from: string, source: Any): void => {
     const state = popoverState(el);
+    state.toggleSource = source;
     if (state.toggleFrom !== null) return;
     state.toggleFrom = from;
     setTimer(
       () => {
         const old = state.toggleFrom ?? from;
+        const by = state.toggleSource;
         state.toggleFrom = null;
+        state.toggleSource = null;
         const now = popoverShowing(el) ? 'open' : 'closed';
-        const ev = new ToggleEvent('toggle', { oldState: old, newState: now });
+        const ev = new ToggleEvent('toggle', {
+          oldState: old,
+          newState: now,
+          source: by,
+        });
         ev.isTrusted = true;
         dispatch(el, ev);
       },
@@ -15173,7 +15326,7 @@ export function installDom(
     if (!popoverValid(el, false, raise)) return;
     showingPopover = true;
     try {
-      if (!beforeToggle(el, 'closed', 'open')) return;
+      if (!beforeToggle(el, 'closed', 'open', source)) return;
       if (!popoverValid(el, false, raise)) return;
       const original = popoverType(el);
       let effective = original;
@@ -15223,17 +15376,17 @@ export function installDom(
       }
       state.trigger = source ?? null;
       state.openedAt = opened += 1;
-      // HTML's "popover focusing steps": a dialog's own, or what in it is
-      // `autofocus`, and nothing where nothing is
+      // HTML's "popover focusing steps": a dialog's own, or its autofocus
+      // delegate, and nothing where it has none
       if (el instanceof HTMLDialogElement) focusDialog(el);
       else {
         const control = el.hasAttribute('autofocus')
           ? el
-          : el.querySelector('[autofocus]');
+          : autofocusDelegate(el);
         control?.focus();
       }
       state.previous = restore ? focused : null;
-      queuePopoverToggle(el, 'closed');
+      queuePopoverToggle(el, 'closed', source);
     } finally {
       showingPopover = false;
     }
@@ -15246,6 +15399,7 @@ export function installDom(
     focusPrevious: boolean,
     fireEvents: boolean,
     raise: boolean,
+    source: Any = null,
   ): void => {
     if (!popoverValid(el, true, raise)) return;
     const state = popoverState(el);
@@ -15265,7 +15419,7 @@ export function installDom(
         if (!popoverValid(el, true, raise)) return;
       }
       if (fireEvents) {
-        beforeToggle(el, 'open', 'closed');
+        beforeToggle(el, 'open', 'closed', source);
         if (!popoverValid(el, true, raise)) return;
       }
       call('popoverOpen', el._id, false);
@@ -15278,7 +15432,7 @@ export function installDom(
       if (el === hintStackParent || !prune(hintPopovers).length) {
         hintStackParent = null;
       }
-      if (fireEvents) queuePopoverToggle(el, 'open');
+      if (fireEvents) queuePopoverToggle(el, 'open', source);
       const previous = state.previous;
       if (previous) {
         state.previous = null;
@@ -15290,16 +15444,27 @@ export function installDom(
       hidingPopovers -= 1;
     }
   };
+  /** Whether an element a script set as `el`'s reflected element still
+   *  counts (HTML 2.6.1, "get the attr-associated element"): it is a
+   *  descendant of one of `el`'s shadow-including ancestors, so in `el`'s
+   *  tree or one around it, and never in a tree inside `el`'s. */
+  const reflectedInScope = (el: Any, set: Any): boolean => {
+    const root = set.getRootNode();
+    for (let at = el.getRootNode(); at;) {
+      if (at === root) return true;
+      at = at instanceof ShadowRoot ? at.host.getRootNode() : null;
+    }
+    return false;
+  };
   /** The element a button's `popovertarget` names: the one a script set,
-   *  while it is in the button's tree, or the one with the id there. */
+   *  while it is in the button's tree or one around it, or the one with
+   *  the id there. */
   const explicitPopoverTargets = new WeakMap<Any, Any>();
   const popoverTargetAttribute = (el: Any): Any => {
     const id = el.getAttribute('popovertarget');
     if (id === null) return null;
     const set = explicitPopoverTargets.get(el);
-    if (set && id === '') {
-      return set.getRootNode() === el.getRootNode() ? set : null;
-    }
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
     if (!id) return null;
     const root = el.getRootNode();
     return root.getElementById
@@ -15339,21 +15504,20 @@ export function installDom(
     const showing = popoverShowing(popover);
     if (action === 'show' && showing) return;
     if (action === 'hide' && !showing) return;
-    if (showing) hidePopoverOf(popover, true, true, false);
+    if (showing) hidePopoverOf(popover, true, true, false, button);
     else if (popoverValid(popover, false, false)) {
       showPopoverOf(popover, false, button);
     }
   };
   /** The element a button's `commandfor` names: the one a script set,
-   *  while it is in the button's tree, or the one with the id there. */
+   *  while it is in the button's tree or one around it — its own host
+   *  among them — or the one with the id there. */
   const explicitCommandTargets = new WeakMap<Any, Any>();
   const commandForAttribute = (el: Any): Any => {
     const id = el.getAttribute('commandfor');
     if (id === null) return null;
     const set = explicitCommandTargets.get(el);
-    if (set && id === '') {
-      return set.getRootNode() === el.getRootNode() ? set : null;
-    }
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
     if (!id) return null;
     const root = el.getRootNode();
     return root.getElementById
@@ -15379,9 +15543,6 @@ export function installDom(
     const lower = v.toLowerCase();
     return BUTTON_COMMANDS.has(lower) ? lower : null;
   };
-  /** A dialog's `showModal()` as HTML's own steps run it, whatever a page
-   *  put on the prototype since. */
-  const showModalOf = HTMLDialogElement.prototype.showModal;
   /**
    * A button's activation behaviour past its form's (HTML 4.10.6, steps 3
    * to 5): where its `commandfor` names an element, its command, told
@@ -15406,15 +15567,23 @@ export function installDom(
     }
     const command = commandStateOf(button);
     if (command === null) return true;
+    // valid for its target (step 5.2): a custom command at anything, a
+    // popover's at any HTML element, the popover's steps doing nothing
+    // where it is no popover, and a dialog's at a dialog alone
     const custom = command.startsWith('--');
-    if (popoverType(target) === null && !custom) {
-      if (!(target instanceof HTMLDialogElement)) return true;
-      if (!['close', 'request-close', 'show-modal'].includes(command)) {
-        return true;
-      }
+    if (
+      !custom &&
+      !(command.endsWith('-popover') && target instanceof HTMLElement) &&
+      !(target instanceof HTMLDialogElement)
+    ) {
+      return true;
     }
+    // composed, as Chromium has it: a button in a shadow tree reaches a
+    // target outside it, and its event the document (the path stops where
+    // the button retargets to the target, `pathOf`)
     const ev = new CommandEvent('command', {
       cancelable: true,
+      composed: true,
       command,
       source: button,
     });
@@ -15423,11 +15592,12 @@ export function installDom(
     if (!target.isConnected || custom) return true;
     if (command === 'hide-popover') {
       if (popoverValid(target, true, false)) {
-        hidePopoverOf(target, true, true, false);
+        hidePopoverOf(target, true, true, false, button);
       }
     } else if (command === 'toggle-popover') {
-      if (popoverShowing(target)) hidePopoverOf(target, true, true, false);
-      else if (popoverValid(target, false, false)) {
+      if (popoverShowing(target)) {
+        hidePopoverOf(target, true, true, false, button);
+      } else if (popoverValid(target, false, false)) {
         showPopoverOf(target, false, button);
       }
     } else if (command === 'show-popover') {
@@ -15439,14 +15609,14 @@ export function installDom(
       if (popoverShowing(target)) return true;
       const open = target.hasAttribute('open');
       const value = button.getAttribute('value');
-      if (command === 'close' && open) closeDialog(target, value);
+      if (command === 'close' && open) closeDialog(target, value, button);
       else if (command === 'request-close' && open) {
-        requestClose(target, value);
+        requestClose(target, value, button);
       } else if (command === 'show-modal' && !open) {
         // what the method would throw for — not in a document, a popover —
         // a command does nothing with
         try {
-          showModalOf.call(target);
+          showModalDialog(target, button);
         } catch {
           // nothing
         }
@@ -16656,6 +16826,7 @@ export function installDom(
           tracks,
           outs.map((out) => out.data),
           trackWires,
+          (module: Any) => wasmBytes.get(module) ?? null,
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -17439,6 +17610,9 @@ export function installDom(
      *  thing reaches this realm, which draws an image as nothing
      *  (`drawnPixels`): this is what a page is told of it. */
     tainted?: boolean;
+    /** Whether its 2d context was made with `alpha: false` (HTML
+     *  4.12.5.1.1): every pixel is opaque, black where nothing is drawn. */
+    opaque?: boolean;
     /** SPIKE: commands for the host's native context, where there is one. */
     rec?: Any[][] | null;
     nid?: number;
@@ -17468,6 +17642,39 @@ export function installDom(
   /** The `<canvas>`es that handed their control to an `OffscreenCanvas`
    *  (`transferControlToOffscreen`), whose bitmap they show from then on. */
   const placeholders = new WeakSet<object>();
+  /** What a placeholder shows, which is what a page reads of it: the
+   *  `OffscreenCanvas` it handed its control to, where that is this
+   *  realm's, or the frames one across a thread sent it (`canvasFrame`). */
+  const PLACEHOLDER_OF = new WeakMap<object, Any>();
+  const PLACEHOLDER_FRAMES = new WeakMap<
+    object,
+    { width: number; height: number; data: Uint8ClampedArray }
+  >();
+  /** A frame's rectangle, `width,height,x,y,w,h`, put into what a
+   *  placeholder shows; a frame of another size makes it anew. */
+  const placeholderFrame = (
+    canvas: Any,
+    size: string,
+    pixels: Uint8Array,
+  ): void => {
+    const [width, height, x0, y0, w, h] = size.split(',').map(Number);
+    let shown = PLACEHOLDER_FRAMES.get(canvas);
+    if (!shown || shown.width !== width || shown.height !== height) {
+      shown = {
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      };
+      PLACEHOLDER_FRAMES.set(canvas, shown);
+    }
+    for (let y = 0; y < h && y0 + y < height; y += 1) {
+      const row = pixels.subarray(y * w * 4, (y + 1) * w * 4);
+      shown.data.set(
+        row.subarray(0, Math.max(0, width - x0) * 4),
+        ((y0 + y) * width + x0) * 4,
+      );
+    }
+  };
   /** A canvas's `width` or `height` attribute (HTML 4.12.5): a valid
    *  non-negative integer, or its default. */
   /** A canvas's `width` or `height`, an `unsigned long` that reflects its
@@ -17521,6 +17728,12 @@ export function installDom(
    *  canvas, so one the document does not show held none: jspaint draws its
    *  shapes on such a canvas and copies them, and a pencil left no mark. */
   const canvasBitmap = (canvas: Any): Any => {
+    if (placeholders.has(canvas)) {
+      const source = PLACEHOLDER_OF.get(canvas);
+      if (source && !source._detached) return canvasBitmap(source);
+      const shown = PLACEHOLDER_FRAMES.get(canvas);
+      if (shown) return shown;
+    }
     const state = canvasState(canvas);
     if (state.rec) nativeSync(canvas, state, 0, 0, state.width, state.height);
     const gl = state.kind === 'webgl' || state.kind === 'webgl2';
@@ -17691,6 +17904,36 @@ export function installDom(
     'destination-in',
     'destination-atop',
   ]);
+  /** An opaque bitmap's pixels in a rectangle each over opaque black, as
+   *  an opaque surface keeps what is drawn on it: a draw composited there
+   *  over black is as it was, and what an operator cleared is black. */
+  const opaqueWithin = (
+    state: CanvasState,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void => {
+    const data = state.data;
+    const l = Math.max(0, Math.floor(x0));
+    const r = Math.min(state.width, Math.ceil(x1));
+    const t = Math.max(0, Math.floor(y0));
+    const b = Math.min(state.height, Math.ceil(y1));
+    for (let y = t; y < b; y += 1) {
+      for (
+        let o = (y * state.width + l) * 4, end = o + (r - l) * 4;
+        o < end;
+        o += 4
+      ) {
+        const a = data[o + 3];
+        if (a === 255) continue;
+        data[o] = (data[o] * a) / 255;
+        data[o + 1] = (data[o + 1] * a) / 255;
+        data[o + 2] = (data[o + 2] * a) / 255;
+        data[o + 3] = 255;
+      }
+    }
+  };
   const markCanvas = (
     canvas: Any,
     state: CanvasState,
@@ -17699,6 +17942,7 @@ export function installDom(
     x1: number,
     y1: number,
   ): void => {
+    if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
     y0 = Math.max(0, Math.floor(y0));
@@ -18096,13 +18340,20 @@ export function installDom(
       case 'middle':
         return (lengths.emAscent - lengths.emDescent) / 2;
       case 'hanging':
-        return lengths.ascent * 0.8;
+        return hangingOf(lengths);
       case 'ideographic':
-        return -lengths.descent;
+        return ideographicOf(lengths);
       default:
         return 0;
     }
   };
+  /** A font's hanging and ideographic baselines above its alphabetic one:
+   *  its BASE table's where it has one, and otherwise browsers' guesses, a
+   *  fifth below its ascent and its descent (`canvas-text.ts`). */
+  const hangingOf = (lengths: Any): number =>
+    lengths.hanging ?? lengths.ascent * 0.8;
+  const ideographicOf = (lengths: Any): number =>
+    lengths.ideographic ?? -lengths.descent;
 
   /** How far left of its anchor a line of a width starts. */
   const alignOffset = (
@@ -18139,6 +18390,8 @@ export function installDom(
     _clip: Float32Array | null = null;
     /** SPIKE: the ids of the clips in force, for a native canvas. */
     _nclip: number[] = [];
+    /** What it was made with (`contextSettings`). */
+    _settings: Any = DEFAULT_SETTINGS;
     constructor(canvas: Any) {
       this._canvas = canvas;
     }
@@ -18155,11 +18408,14 @@ export function installDom(
       this._nclip = [];
     }
     getContextAttributes(): Any {
+      const s = this._settings;
       return {
-        alpha: true,
-        colorSpace: 'srgb',
-        desynchronized: false,
-        willReadFrequently: false,
+        alpha: s.alpha,
+        colorSpace: s.colorSpace,
+        colorType: s.colorType,
+        desynchronized: s.desynchronized,
+        toneMapping: { mode: s.toneMapping },
+        willReadFrequently: s.willReadFrequently,
       };
     }
     save(): void {
@@ -19328,9 +19584,9 @@ export function installDom(
       metrics._font = [lengths.ascent - down, lengths.descent + down];
       metrics._em = [lengths.emAscent - down, lengths.emDescent + down];
       metrics._baselines = [
-        lengths.ascent * 0.8 - down,
+        hangingOf(lengths) - down,
         -down,
-        -lengths.descent - down,
+        ideographicOf(lengths) - down,
       ];
       // read off a raster only if a page asks: a page measures far more
       // strings than it reads the ink of
@@ -19425,8 +19681,50 @@ export function installDom(
       if (!originClean(source)) TAINTED_PATTERNS.add(pattern);
       return pattern;
     }
-    drawFocusIfNeeded(): void {}
+    /**
+     * A focus ring along the path, the current one or one given, where an
+     * element of the canvas's fallback content has the focus (HTML
+     * 4.12.5.1.15); nothing otherwise. It is drawn as the document draws
+     * one, over what is there and under no shadow, alpha or filter, and
+     * leaves the context's state as it was.
+     */
+    drawFocusIfNeeded(a: Any, b?: Any): void {
+      const given = RASTER.pathOf(a);
+      const element = given ? b : a;
+      if (!(element instanceof Element)) {
+        throw new TypeError(
+          `Failed to execute 'drawFocusIfNeeded' on 'CanvasRenderingContext2D': parameter ${given ? 2 : 1} is not of type 'Element'.`,
+        );
+      }
+      const doc = (element as Any).ownerDocument;
+      if (!doc || doc.activeElement !== element) return;
+      if (!this._canvas.contains(element) || element === this._canvas) return;
+      const state = this._state;
+      const was = { ...state };
+      const dash = this._dash;
+      Object.assign(state, {
+        strokeStyle: FOCUS_RING,
+        lineWidth: 2,
+        lineCap: 'butt',
+        lineJoin: 'miter',
+        globalAlpha: 1,
+        globalCompositeOperation: 'source-over',
+        shadowColor: 'rgba(0, 0, 0, 0)',
+        filter: 'none',
+      });
+      this._dash = [];
+      try {
+        if (given) this.stroke(a);
+        else this.stroke();
+      } finally {
+        Object.assign(state, was);
+        this._dash = dash;
+      }
+    }
   }
+  /** What a focus ring is drawn in: Chrome's, a dark one, which shows on a
+   *  light canvas as the document's own shows on a light page. */
+  const FOCUS_RING = '#101010';
   /** A `CanvasFillRule`: what is neither of its two is a `TypeError`. */
   const fillRuleOf = (v: Any): string => {
     if (v === undefined) return 'nonzero';
@@ -19569,6 +19867,13 @@ export function installDom(
         }
         if (name in TEXT_KEYWORDS) {
           if (TEXT_KEYWORDS[name].includes(str(v))) this._state[name] = str(v);
+          return;
+        }
+        // a filter list or `none`, kept as it was written; anything else,
+        // a CSS-wide keyword among them, is ignored
+        if (name === 'filter') {
+          if (call('canvasFilter', str(v)) === true)
+            this._state.filter = str(v);
           return;
         }
         if (name === 'letterSpacing' || name === 'wordSpacing') {
@@ -20087,12 +20392,75 @@ export function installDom(
     );
   }
 
+  /** What a 2d context is made with where it is told nothing. */
+  const DEFAULT_SETTINGS = Object.freeze({
+    alpha: true,
+    colorSpace: 'srgb',
+    colorType: 'unorm8',
+    desynchronized: false,
+    toneMapping: 'standard',
+    willReadFrequently: false,
+  });
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
+  /** An enum member of a settings dictionary, as Web IDL converts it: the
+   *  value's string, and a `TypeError` for one that is none of them. */
+  const enumOf = (v: Any, values: string[], type: string): string => {
+    const value = str(v);
+    if (!values.includes(value)) {
+      throw new TypeError(
+        `Failed to read the '${type}' property: The provided value '${value}' is not a valid enum value.`,
+      );
+    }
+    return value;
+  };
+  /**
+   * A `CanvasRenderingContext2DSettings` (HTML 4.12.5.1), read as Web IDL
+   * reads a dictionary: its members in the order of their names, each
+   * converted as it is read, so a getter and a `toString` run in that order.
+   */
+  const contextSettings = (options: Any): Any => {
+    if (options === undefined || options === null) return DEFAULT_SETTINGS;
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(
+        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
+      );
+    }
+    const out: Any = { ...DEFAULT_SETTINGS };
+    const alpha = options.alpha;
+    if (alpha !== undefined) out.alpha = !!alpha;
+    const space = options.colorSpace;
+    if (space !== undefined) {
+      out.colorSpace = enumOf(space, COLOR_SPACES, 'colorSpace');
+    }
+    const type = options.colorType;
+    if (type !== undefined) {
+      out.colorType = enumOf(type, ['unorm8', 'float16'], 'colorType');
+    }
+    const desynchronized = options.desynchronized;
+    if (desynchronized !== undefined) out.desynchronized = !!desynchronized;
+    const tone = options.toneMapping;
+    if (tone !== undefined && tone !== null) {
+      const mode = tone.mode;
+      if (mode !== undefined) {
+        out.toneMapping = enumOf(mode, ['standard', 'extended'], 'mode');
+      }
+    }
+    const reads = options.willReadFrequently;
+    if (reads !== undefined) out.willReadFrequently = !!reads;
+    return Object.freeze(out);
+  };
   /** A canvas's context of a kind, the same each time, and none of another
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
+    const settings = kind === '2d' ? contextSettings(options) : null;
     state.kind = kind;
     state.context =
       kind === '2d'
@@ -20102,7 +20470,16 @@ export function installDom(
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
-    if (kind === '2d' && call('nativeCanvas') === true) {
+    if (settings) {
+      state.context._settings = settings;
+      // an opaque canvas is black where nothing is drawn, which the host's
+      // context does not keep to
+      if (!settings.alpha) {
+        state.opaque = true;
+        markCanvas(canvas, state, 0, 0, state.width, state.height);
+      }
+    }
+    if (kind === '2d' && !state.opaque && call('nativeCanvas') === true) {
       state.rec = [];
       nativeIds += 1;
       state.nid = nativeIds;
@@ -20767,6 +21144,7 @@ export function installDom(
       const offscreen = new OffscreenCanvas(this.width, this.height);
       offscreen._placeholder = this;
       placeholders.add(this);
+      PLACEHOLDER_OF.set(this, offscreen);
       dirtyCanvases.delete(this);
       return offscreen;
     }
@@ -26307,13 +26685,31 @@ export function installDom(
 
   /**
    * A worker's `fonts` (CSS Font Loading 3, 2.6): a set of the faces the
-   * worker made and added, with a `ready` and the loading events. Nothing a
-   * worker draws is set in them yet, since a worker has no text engine of
-   * its own: a face here is a status and the bytes it holds, which is what
-   * a script that draws a document's text in a worker waits on.
+   * worker made and added, with a `ready` and the loading events. A worker
+   * has no text engine of its own, and its canvases set text in the page's:
+   * a face here that has loaded is handed to it, bytes and all, before the
+   * set is ready (`_tell`), and is what the worker's text is set in.
    */
   class WorkerFontFaceSet extends FontFaceSet {
     _faceSet = new Set<Any>();
+    /** The faces the page's engine has, by their `FontFace`. */
+    _told = new Set<Any>();
+    /** A loaded face in the set reaches the page's engine, and one taken
+     *  out leaves it. The host sleeps until the page has it. */
+    _tell(face: Any, there: boolean): void {
+      if (there === this._told.has(face)) return;
+      if (there && !(face._status === 'loaded' && face._bytes)) return;
+      if (there) this._told.add(face);
+      else this._told.delete(face);
+      const { style, weight, stretch, unicodeRange } = face._desc;
+      call(
+        'canvasFace',
+        face._script,
+        face.family,
+        JSON.stringify({ style, weight, stretch, unicodeRange }),
+        there ? base64OfBytes(face._bytes) : null,
+      );
+    }
     _pending = 0;
     _readyPromise: Any = Promise.resolve(this);
     _readyResolve: (() => void) | null = null;
@@ -26349,12 +26745,14 @@ export function installDom(
       this._faceSet.add(face);
       face._set = this;
       if (face._status === 'loading') this._faceLoading(face);
+      else this._tell(face, true);
       return this;
     }
     override delete(face: Any): boolean {
       this._checked(face, 'delete');
       if (!this._faceSet.delete(face)) return false;
       face._set = null;
+      this._tell(face, false);
       return true;
     }
     override clear(): void {
@@ -26374,6 +26772,7 @@ export function installDom(
       this._pending += 1;
     }
     override _faceDone(face: Any, ok: boolean): void {
+      if (ok && this._faceSet.has(face)) this._tell(face, true);
       (ok ? this._came : this._failed).push(face);
       this._pending -= 1;
       if (this._pending > 0) return;
@@ -34486,6 +34885,29 @@ export function installDom(
    * of it then, so a cycle is a cycle. A function, a node, a symbol and the
    * rest are a `DataCloneError`.
    */
+  /** The bytes each `WebAssembly.Module` this realm compiled was made of,
+   *  which it crosses to another realm as (`structuredCopy`, `serializeClone`).
+   *  A module made with the constructor has none, and is no clone's. */
+  const wasmBytes = new WeakMap<object, Uint8Array>();
+  /** Where another realm of this agent cluster keeps the bytes of the
+   *  modules a message from it holds, while it is copied (`__message`). */
+  let foreignWasm: ((module: Any) => Uint8Array | null) | null = null;
+  /** The most of a page's own buffer a module keeps a copy of (`compiled`):
+   *  one larger is posted nowhere, rather than held twice. */
+  const WASM_KEPT = 16 * 1024 * 1024;
+  const NativeWasmModule: Any = G.WebAssembly?.Module;
+  /** A module made again here of the bytes another was. */
+  const moduleOf = (bytes: Uint8Array | null): Any => {
+    if (!bytes || typeof NativeWasmModule !== 'function') {
+      throw new DOMException(
+        'A WebAssembly.Module could not be cloned.',
+        'DataCloneError',
+      );
+    }
+    const module = new NativeWasmModule(bytes);
+    wasmBytes.set(module, bytes);
+    return module;
+  };
   const structuredCopy = (value: Any, seen: Map<Any, Any>): Any => {
     if (value === null || typeof value !== 'object') {
       if (typeof value === 'function' || typeof value === 'symbol') {
@@ -34591,6 +35013,14 @@ export function installDom(
         `${value.constructor?.name ?? 'The object'} object could not be cloned.`,
         'DataCloneError',
       );
+    }
+    // a compiled module, made again of its bytes (WebAssembly JS API,
+    // serialization steps): a copy within one agent cluster, which a realm
+    // of one origin-domain with this one is
+    if (tag === 'WebAssembly.Module') {
+      out = moduleOf(wasmBytes.get(value) ?? foreignWasm?.(value) ?? null);
+      seen.set(value, out);
+      return out;
     }
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
@@ -34929,6 +35359,13 @@ export function installDom(
     }
     if (to.placeholder) {
       call('canvasPut', idOf(to.placeholder), str(frame.s), str(frame.d));
+      // and is what the page reads of it: a page that draws its placeholder
+      // waits for the worker's first frame so, and read nothing for good
+      placeholderFrame(
+        to.placeholder,
+        str(frame.s),
+        bytesOfBase64(str(frame.d)),
+      );
     } else if (to.route) {
       to.route.across.send(
         JSON.stringify({ k: to.route.token, s: frame.s, d: frame.d }),
@@ -34977,6 +35414,9 @@ export function installDom(
   const agentCluster = (): string => {
     if (sharedRealm || SW.inWorker()) return 'x';
     if (workerLocation) return 'd';
+    // a window's, which its group and its origin-keying say (HTML 7.1.2.2)
+    const key = call('agentCluster');
+    if (typeof key === 'string' && key) return key;
     try {
       const at = new URL(str(location.href));
       const host = at.hostname.toLowerCase();
@@ -35184,6 +35624,19 @@ export function installDom(
           `${v.constructor?.name ?? 'The object'} object could not be cloned.`,
           'DataCloneError',
         );
+      }
+      // a compiled module: its bytes, and the agent cluster it was posted
+      // from, which only one of that cluster makes it again in. No store
+      // keeps one (WebAssembly JS API, serialization steps)
+      if (tag === 'WebAssembly.Module') {
+        const bytes = transfer ? wasmBytes.get(v) : undefined;
+        if (!bytes) {
+          throw new DOMException(
+            'A WebAssembly.Module could not be cloned.',
+            'DataCloneError',
+          );
+        }
+        return { i: index, t: 'J', b: bytesOf(bytes), c: agentCluster() };
       }
       if (tag === 'Date') return { i: index, t: 'D', v: v.getTime() };
       if (tag === 'RegExp') {
@@ -35420,6 +35873,25 @@ export function installDom(
             );
           }
           out = mediaTransfer.adopt(v.d, port);
+          break;
+        }
+        case 'J': {
+          // a module made again in its agent cluster, and elsewhere a
+          // `DataCloneError`, a `messageerror` to whoever listens (WebAssembly
+          // JS API, deserialization steps): a dedicated worker's cluster is
+          // its owner's, as a track's is (`T`)
+          const mine = agentCluster();
+          const ours =
+            !!across &&
+            mine !== 'x' &&
+            (across.key.startsWith('r') ? str(v.c) === mine : str(v.c) !== 'x');
+          if (!ours) {
+            throw new DOMException(
+              'A WebAssembly.Module cannot be received outside its agent cluster.',
+              'DataCloneError',
+            );
+          }
+          out = moduleOf(bytesOfBase64(str(v.b)));
           break;
         }
         case 'H':
@@ -35923,6 +36395,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
+    'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
     'TextTrack',
     'TextTrackCue',
@@ -36780,14 +37254,54 @@ export function installDom(
   /** The forms firing `invalid` and `submit` for a submission (HTML
    *  4.10.21.3, "firing submission events"), which submit nothing more. */
   const firingSubmission = new WeakSet<object>();
+  /** The `<input>` types that are buttons, which an entry list takes only
+   *  as its submitter. */
+  const BUTTON_TYPES = new Set(['submit', 'reset', 'button', 'image']);
+  /** The `<input>` types `dirname` applies to (HTML 4.10.18.2: the
+   *  auto-directionality form-associated elements), a `<textarea>`
+   *  besides. */
+  const DIRNAME_TYPES = new Set([
+    'hidden',
+    'text',
+    'search',
+    'tel',
+    'url',
+    'email',
+    'password',
+    'submit',
+    'reset',
+    'button',
+  ]);
+  /** Whether an element is a submit button (HTML 4.10.2). */
+  const isSubmitButton = (el: Any): boolean =>
+    (el instanceof HTMLButtonElement && el.type === 'submit') ||
+    (el instanceof HTMLInputElement &&
+      ((el as Any).type === 'submit' || (el as Any).type === 'image'));
   class FormData {
     _entries: [string, Any][] = [];
-    constructor(form?: Any) {
+    constructor(form?: Any, submitter?: Any) {
       if (form === undefined || form === null) return;
       if (!(form instanceof HTMLFormElement)) {
         throw new TypeError(
           "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
         );
+      }
+      // the button that submits it, which is in the entry list where it
+      // stands (XHR's `FormData(form, submitter)`): one of the form's
+      // submit buttons, or none
+      submitter ??= null;
+      if (submitter !== null) {
+        if (!isSubmitButton(submitter)) {
+          throw new TypeError(
+            "Failed to construct 'FormData': The specified element is not a submit button.",
+          );
+        }
+        if (submitter.form !== form) {
+          throw new DOMException(
+            "Failed to construct 'FormData': The specified element is not owned by this form element.",
+            'NotFoundError',
+          );
+        }
       }
       // HTML 4.10.21.4, "constructing the entry list": not again while a
       // `formdata` listener of the same form's runs
@@ -36798,6 +37312,25 @@ export function installDom(
         );
       }
       for (const el of Array.from((form as Any).elements) as Any[]) {
+        const button =
+          el instanceof HTMLButtonElement ||
+          (el instanceof HTMLInputElement &&
+            BUTTON_TYPES.has((el as Any).type));
+        // a button is in it only where it submits the form
+        if (button && el !== submitter) continue;
+        if (
+          el === submitter &&
+          el instanceof HTMLInputElement &&
+          (el as Any).type === 'image'
+        ) {
+          // an image button is a point, which no script has: none
+          if (isDisabled(el)) continue;
+          const named = el.getAttribute('name');
+          const prefix = named ? `${named}.` : '';
+          this.append(`${prefix}x`, '0');
+          this.append(`${prefix}y`, '0');
+          continue;
+        }
         // a form-associated custom element's submission value (HTML
         // 4.10.21.4, step 5.12): a `FormData`'s entries, or one entry
         const custom = customOf.get(el);
@@ -36833,11 +37366,22 @@ export function installDom(
               new File([], '', { type: 'application/octet-stream' }),
             );
           }
-        } else if (
-          !['submit', 'reset', 'button', 'image', 'file'].includes(type) &&
-          !(el instanceof HTMLButtonElement)
-        ) {
+        } else if (button) {
+          this.append(name, el.getAttribute('value') ?? '');
+        } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
+          // a script's entry list is UTF-8's, whatever the form's encoding
+          this.append(name, 'UTF-8');
+        } else {
           this.append(name, (el as Any).value);
+        }
+        // and its directionality, where it says to send it (HTML
+        // 4.10.18.2, `dirname`), for what has a direction of its own
+        const dirname = el.getAttribute('dirname');
+        if (
+          dirname &&
+          (el instanceof HTMLTextAreaElement || DIRNAME_TYPES.has(type))
+        ) {
+          this.append(dirname, el.matches(':dir(rtl)') ? 'rtl' : 'ltr');
         }
       }
       constructingEntryList.add(form);
@@ -43787,6 +44331,7 @@ export function installDom(
     // a document that is unloading, or gone, goes nowhere, and tells no
     // `navigate` of it (HTML 7.4.2.2, "navigate")
     if (s.ctx.owner()._unloadCounter > 0 || !s.ctx.active()) return 'canceled';
+    if (rateLimited(s)) return 'canceled';
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
@@ -44143,8 +44688,20 @@ export function installDom(
       submit();
       return;
     }
-    const formData = new FormData(form);
-    if (submitter?.name && /^(submit|image)$/.test(submitter.type)) {
+    // the submitter where it stands among the controls, its `dirname` with
+    // it; an image button's point is the host's, as before
+    const image =
+      submitter instanceof HTMLInputElement && submitter.type === 'image';
+    const formData = new FormData(
+      form,
+      submitter &&
+        !image &&
+        isSubmitButton(submitter) &&
+        submitter.form === form
+        ? submitter
+        : null,
+    );
+    if (image && submitter.name) {
       formData.append(submitter.name, submitter.value ?? '');
     }
     const post = method === 'post';
@@ -44406,6 +44963,26 @@ export function installDom(
     s.ctx.traverseAway?.(delta);
     return 'other';
   };
+  /**
+   * Whether a navigable has navigated, traversed or changed its history too
+   * often to do it again for now (HTML 7.4.2.2 and 7.4.3, "optionally
+   * return"): more than Chrome's and Firefox's 200 times in 10 seconds,
+   * past which each is ignored, as theirs are, with nothing thrown. A page
+   * that loops on `pushState` would otherwise grow its history without end.
+   */
+  const RATE_CALLS = 200;
+  const RATE_MS = 10_000;
+  const rates = new WeakMap<Session, { from: number; count: number }>();
+  const rateLimited = (s: Session): boolean => {
+    const now = Date.now();
+    let rate = rates.get(s);
+    if (!rate || now - rate.from > RATE_MS) {
+      rates.set(s, (rate = { from: now, count: 0 }));
+    }
+    rate.count += 1;
+    return rate.count > RATE_CALLS;
+  };
+
   /** History's step by a delta (HTML 7.4.1, "traverse the history by a
    *  delta"): in a joint history that many of its steps, from whichever
    *  window of the tree asks; else past the window's own entries the
@@ -44466,6 +45043,8 @@ export function installDom(
         );
       }
     }
+    // once the state and the URL are found good, and not before
+    if (rateLimited(s)) return;
     // the new entry has no Navigation API state, whichever of the two
     // made it (HTML 7.4.4, "URL and history update steps")
     navigateWith(
@@ -44809,14 +45388,17 @@ export function installDom(
       if (v === 'auto' || v === 'manual') s.restoration = v;
     }
     back(): void {
-      traverseBy(historyOf(this), -1);
+      const s = historyOf(this);
+      if (!rateLimited(s)) traverseBy(s, -1);
     }
     forward(): void {
-      traverseBy(historyOf(this), 1);
+      const s = historyOf(this);
+      if (!rateLimited(s)) traverseBy(s, 1);
     }
     go(n: Any = 0): void {
       const s = historyOf(this);
       const delta = Number(n) || 0;
+      if (rateLimited(s)) return;
       if (delta) traverseBy(s, delta);
       // `go(0)` is a reload: `navigate` fires, as `location.reload` does
       else void s.navigation!.reload();
@@ -50096,17 +50678,31 @@ export function installDom(
       });
     // where the document's policies let WebAssembly be compiled
     // (`'wasm-unsafe-eval'`): a refusal rejects with a `CompileError`
-    const compile = (bytes: Any): Promise<Any> =>
+    // each module kept with what it was made of (`wasmBytes`), a copy where
+    // the page holds the buffer and may change it after, up to what a
+    // message ever carries; the streaming forms' bytes are no page's
+    const compiled = (bytes: Any, own = false): Any => {
+      const module = new Module(bytes);
+      const view = ArrayBuffer.isView(bytes)
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes);
+      if (own) wasmBytes.set(module, view);
+      else if (view.byteLength <= WASM_KEPT) {
+        wasmBytes.set(module, view.slice());
+      }
+      return module;
+    };
+    const compile = (bytes: Any, own = false): Promise<Any> =>
       new Promise((ok) => {
         cspOf?.ensureWasm();
-        ok(new Module(bytes));
+        ok(compiled(bytes, own));
       });
     const instantiate = (source: Any, imports?: Any): Promise<Any> =>
       new Promise((ok) => {
         if (source instanceof Module) ok(new Instance(source, imports));
         else {
           cspOf?.ensureWasm();
-          const module = new Module(source);
+          const module = compiled(source);
           ok({ module, instance: new Instance(module, imports) });
         }
       });
@@ -50140,13 +50736,14 @@ export function installDom(
       return instantiate(source, imports);
     });
     method('compileStreaming', async function compileStreaming(source: Any) {
-      return compile(await bytesOf(source, 'compileStreaming'));
+      return compile(await bytesOf(source, 'compileStreaming'), true);
     });
     method(
       'instantiateStreaming',
       async function instantiateStreaming(source: Any, imports?: Any) {
         const module = await compile(
           await bytesOf(source, 'instantiateStreaming'),
+          true,
         );
         return { module, instance: new Instance(module, imports) };
       },
@@ -50356,6 +50953,12 @@ export function installDom(
   // every realm here shares a process, which is the "logical" cross-origin
   // isolation mode HTML keeps for a user agent that cannot give the capability
   getter('crossOriginIsolated', () => false);
+  // whether this window's agent cluster is its origin's (HTML 7.1.2.2),
+  // which its group and its response's `Origin-Agent-Cluster` decided
+  readonlyAttribute(
+    'originAgentCluster',
+    () => call('originAgentCluster') === true,
+  );
   getter('event', () => currentEvent);
   getter('origin', () => documentOrigin());
   // The window's own strings, made strings as they are set, as a
@@ -50432,7 +51035,9 @@ export function installDom(
     if (text !== undefined) option.textContent = str(text);
     if (value !== undefined) option.setAttribute('value', str(value));
     if (defaultSelected) option.setAttribute('selected', '');
-    if (selected) option.selected = true;
+    // its selectedness is the fourth argument's, whatever its default, and
+    // leaves it clean (HTML 4.10.10, `Option()`)
+    call('optionSelect', option._id, !!selected, false);
     return option;
   } as Any;
   Option.prototype = HTMLOptionElement.prototype;
@@ -53343,6 +53948,7 @@ export function installDom(
       tracks?: Any,
       trackData?: Any,
       trackWires?: Any,
+      wasmOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -53371,7 +53977,17 @@ export function installDom(
           seen.set(foreign, mediaTransfer.adopt(trackData[i], port));
         });
       }
-      tellMessage(structuredCopy(message, seen), str(origin), from, ports);
+      // a module's bytes are the sending realm's to say, and that realm is
+      // of this one's agent cluster
+      const before = foreignWasm;
+      foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
+      let data: Any;
+      try {
+        data = structuredCopy(message, seen);
+      } finally {
+        foreignWasm = before;
+      }
+      tellMessage(data, str(origin), from, ports);
     },
     writable: false,
     configurable: false,

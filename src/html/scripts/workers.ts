@@ -48,6 +48,7 @@ import type { SocketAsk, SocketTell } from './socket-relay.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlGLContext, HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { CanvasText, TextSetting } from '../canvas-text.js';
+import type { FontFaceInit } from '../css/parse.js';
 import type {
   HtmlNotification,
   HtmlNotifications,
@@ -285,12 +286,18 @@ type SyncAsk =
    *  worker has no text engine, and sets its text in the page's. */
   | { id: number; text: TextAsk };
 
-/** What a worker's canvas asks of the fonts, as `CanvasText` has them. */
+/** What a worker's canvas asks of the fonts, as `CanvasText` has them; and
+ *  `face`, a face of its `fonts` that loaded, or with no bytes one taken
+ *  out. */
 export type TextAsk =
   | ['now']
   | ['font', string]
   | ['measure', string, string, TextSetting]
-  | ['raster', string, string, number, TextSetting, number];
+  | ['raster', string, string, number, TextSetting, number]
+  | ['face', number, string, FontFaceInit, Uint8Array | null];
+
+/** What a text ask comes to, for the thread asleep on it. */
+type TextAnswer = { value?: unknown; none?: true; error?: string };
 
 /** What a worker asks of its WebGL contexts: its own number for each. */
 export type GLAsk =
@@ -322,6 +329,9 @@ interface Running {
   shown: Map<number, HtmlShownNotification | null>;
   /** Its WebGL contexts, made on the page's GPU as it opens them. */
   gl: Map<number, HtmlGLContext>;
+  /** What its canvases set text in: the page's engine and its own faces,
+   *  made the first time it asks. */
+  text: CanvasText | null;
   /** The workers it started itself, run from here, made the first time it
    *  starts one: what each is known by there, and here. */
   nested: {
@@ -454,6 +464,7 @@ export class PageWorkers implements PageWorkersLike {
       fetches: new Map(),
       shown: new Map(),
       gl: new Map(),
+      text: null,
       transports: null,
       sockets: null,
       nested: null,
@@ -473,6 +484,8 @@ export class PageWorkers implements PageWorkersLike {
       releaseOwner(owner);
       for (const context of running.gl.values()) context.dispose();
       running.gl.clear();
+      running.text?.destroy();
+      running.text = null;
       this._seams.exited?.(id);
       this._running.delete(id);
       this._ending.delete(running);
@@ -498,7 +511,10 @@ export class PageWorkers implements PageWorkersLike {
         return;
       }
       if ('text' in m) {
-        answer({ id: m.id, ...this._text(m.text) });
+        const done = this._text(running, m.text);
+        if (done instanceof Promise) {
+          void done.then((value) => answer({ id: m.id, ...value }));
+        } else answer({ id: m.id, ...done });
         return;
       }
       if ('opfs' in m) {
@@ -960,16 +976,25 @@ export class PageWorkers implements PageWorkersLike {
 
   /** One of a worker's asks of the page's fonts: what they came to, or
    *  `none` where the page has no text engine, which leaves the worker's
-   *  text as it was, drawn as nothing. */
-  private _text(ask: TextAsk): {
-    value?: unknown;
-    none?: true;
-    error?: string;
-  } {
+   *  text as it was, drawn as nothing. A face is answered once it is
+   *  registered, and the thread sleeps until then, so text drawn after
+   *  its `fonts.ready` is set in it. */
+  private _text(
+    running: Running,
+    ask: TextAsk,
+  ): TextAnswer | Promise<TextAnswer> {
     try {
-      const fonts = this._seams.canvasText?.() ?? null;
+      running.text ??= this._seams.canvasText?.()?.forWorker() ?? null;
+      const fonts = running.text;
       if (!fonts) return { none: true };
       switch (ask[0]) {
+        case 'face':
+          return fonts
+            .face(ask[1], ask[2], ask[3], ask[4])
+            .then((value) => ({ value }))
+            .catch((error: unknown) => ({
+              error: String((error as Error)?.message ?? error),
+            }));
         case 'now':
           return { value: [fonts.generation, fonts.direction(null)] };
         case 'font':

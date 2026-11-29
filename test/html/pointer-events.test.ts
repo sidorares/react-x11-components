@@ -646,3 +646,31 @@ test('a frame with no realm of its own has its pointer’s events heard in the p
     'frame click s',
   ]);
 });
+
+test('a press on a button whose commandfor shows a popover is a press on that popover’s invoker, which light dismiss leaves showing', async () => {
+  // HTML 6.12, "get the target popover": a button with a popover command
+  // counts as its popover's invoker, as one with `popovertarget` does, so
+  // a press on it hides none of the popovers up to that one, and the
+  // toggle it then runs hides it once
+  const p = await page(
+    `<style>body{margin:0}button{display:block;width:100px;height:40px;margin:0;padding:0;border:0}
+    #p{inset:auto;left:0;top:200px;margin:0;width:100px;height:40px}</style>
+    <button id="t" commandfor="p" command="toggle-popover">t</button>
+    <button id="s" commandfor="p" command="show-popover">s</button>
+    <div id="p" popover>p</div>
+    <script>
+    document.getElementById('p').addEventListener('beforetoggle', (e) => console.log(e.newState));
+    </script>`,
+  );
+  await p.move(50, 60);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['open']);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['open'], 'a second press on the invoker keeps it');
+  await p.move(50, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['open', 'closed']);
+});

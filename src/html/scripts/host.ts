@@ -21,6 +21,7 @@
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
+import { parseFilter } from '../css/filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
@@ -102,6 +103,7 @@ import {
   setCustomStates,
   parsedNullRegistries,
   parsedWithNullRegistry,
+  setAutofocusProcessed,
   setModal,
   setPopoverOpen,
   shadowRootAround,
@@ -216,10 +218,12 @@ import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
-import { focusableElement, isInert } from '../focus.js';
+import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { RenderBlocking } from './render-blocking.js';
+import { agentClusterOf, originSite } from './agent-cluster.js';
+import type { AgentCluster } from './agent-cluster.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
@@ -238,6 +242,11 @@ import {
   setIndeterminate,
   validated,
   constraintErrors,
+  copySelectedness,
+  optionElements,
+  selectedDefault,
+  setSelectedAttribute,
+  setSelectedness,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -980,6 +989,9 @@ export interface HandleInternals {
     element: Element,
     asks: { opacity: boolean; visibility: boolean },
   ): boolean;
+  /** Whether `:active` matches an element: a press or a held Space is
+   *  activating it or what it holds (`HtmlViewNode.setActive`). */
+  isActive?(element: Element): boolean;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -2652,30 +2664,6 @@ const OPAQUE_KEYS = new WeakMap<object, string>();
 let opaqueKeyCount = 0;
 
 /**
- * A tuple origin's site, as `Origin.isSameSite` compares them (HTML 7.1.1.2,
- * "obtain a site"): its scheme and its host's registrable domain, or the
- * host itself where it has none — an IP address, or a public suffix.
- */
-function originSite(serialized: string): string {
-  let host: string;
-  let scheme: string;
-  try {
-    ({ hostname: host, protocol: scheme } = new URL(serialized));
-  } catch {
-    return serialized;
-  }
-  let site = host;
-  if (!isAddress(host)) {
-    const suffix = publicSuffixOf(host);
-    if (suffix && suffix !== host && host.endsWith(`.${suffix}`)) {
-      const above = host.slice(0, host.length - suffix.length - 1);
-      site = `${above.slice(above.lastIndexOf('.') + 1)}.${suffix}`;
-    }
-  }
-  return `${scheme}//${site}`;
-}
-
-/**
  * What `document.domain` may be set to from a document whose effective
  * domain is `host` (HTML 7.1.1, "is a registrable domain suffix of or is
  * equal to"): `value` parsed as a host, where it is `host` itself, or a
@@ -2703,7 +2691,18 @@ function registrableSuffix(value: string, host: string): string | null {
   return parsed;
 }
 
+/** What a frame's navigation is referred from, where the frame's own
+ *  document sent it there (`navigateFrame`): that document's address — null
+ *  for one of an opaque origin — and its referrer policy. */
+export interface FrameSource {
+  url: string | null;
+  policy: ReferrerPolicy;
+}
+
 export class DomShared {
+  /** What each frame's document reads as `document.referrer`: the
+   *  referrer its request was made with, or none (`_frameLoaded`). */
+  readonly referrers = new WeakMap<Document, string>();
   readonly inert = new WeakSet<Element>();
   /** The domain `document.domain` was set to (HTML 7.5.2), by the document
    *  whose origin it is (`DomHost._originRoot`): two documents are of one
@@ -3417,6 +3416,19 @@ export class DomHost {
   /** This document's origin. */
   get origin(): string {
     return this._origin();
+  }
+
+  /** This document's agent cluster (`./agent-cluster.ts`), which its runner
+   *  works out as the document is made, from what its response asked and
+   *  what its group has had of its origin. */
+  agentCluster: AgentCluster | null = null;
+  private get _cluster(): AgentCluster {
+    return (this.agentCluster ??= agentClusterOf(
+      this.shared,
+      this._origin(),
+      this.opaqueOrigin,
+      false,
+    ));
   }
 
   /**
@@ -4767,7 +4779,7 @@ export class DomHost {
           if (this._checkedDefaults.has(a)) {
             this._checkedDefaults.set(b, this._checkedDefaults.get(a)!);
           }
-        }
+        } else if (tag === 'option') copySelectedness(a, b);
       }
       if (!deep) return;
       const from = (a as { children?: AnyNode[] }).children ?? [];
@@ -4916,6 +4928,25 @@ export class DomHost {
     if (kept === undefined) return false;
     this._checkedDefaults.set(el, kept);
     return true;
+  }
+
+  /** An option's `selected` attribute set or taken away by a page (HTML
+   *  4.10.10): its default, and its selectedness where its dirtiness is
+   *  false, and the options of its `<select>` that took another one's
+   *  place told (`setSelectedAttribute`). */
+  private _selectedAttribute(el: Element, value: string | null): void {
+    const kept = selectedDefault(el);
+    const oldValue = kept !== undefined ? kept : (el.attribs.selected ?? null);
+    for (const change of setSelectedAttribute(el, value)) {
+      if (change.target !== el) this._tell(change.target, change);
+    }
+    this._changed(el, 'attributes', 'selected', oldValue);
+  }
+
+  /** What selectedness changes made: each told, as a change of the
+   *  attribute `:checked` reads. */
+  private _toldSelectedness(changes: readonly HtmlChange[]): void {
+    for (const change of changes) this._tell(change.target, change);
   }
 
   /** A dirty box's `checked` attribute set or taken away: its default
@@ -5324,6 +5355,7 @@ export class DomHost {
           b === true,
           c ? this._node(c) : null,
           (node) => this.idOf(node),
+          d ? this._node(d) : null,
         );
       // what a pointer is over and around it (`pointers.ts`), and how far
       // up that a removal has moved it since it was last asked
@@ -5758,11 +5790,23 @@ export class DomHost {
         if (name === 'checked' && this._isDirtyBox(el)) {
           return this._checkedDefaults.get(el)!;
         }
+        // an option's content attribute, where its selectedness is kept in
+        // the attribute (`setSelectedness`)
+        if (name === 'selected' && el.name === 'option') {
+          const kept = selectedDefault(el);
+          if (kept !== undefined) return kept;
+        }
         return el.attribs[name] ?? null;
       }
       case 'attrs': {
         const el = this._element(a);
         const names = Object.keys(el.attribs);
+        const kept = el.name === 'option' ? selectedDefault(el) : undefined;
+        if (kept !== undefined) {
+          const listed = names.filter((n) => n !== 'selected');
+          if (kept !== null) listed.push('selected');
+          return listed.join('\u0000');
+        }
         if (!this._isDirtyBox(el)) return names.join('\u0000');
         // the default a dirty box's `checked` is, and not its state
         const listed = names.filter((n) => n !== 'checked');
@@ -5774,6 +5818,10 @@ export class DomHost {
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
           this._defaultChecked(el, text(c));
+          return null;
+        }
+        if (name === 'selected' && el.name === 'option') {
+          this._selectedAttribute(el, text(c));
           return null;
         }
         const oldValue = el.attribs[name] ?? null;
@@ -5833,6 +5881,10 @@ export class DomHost {
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
           this._defaultChecked(el, null);
+          return null;
+        }
+        if (name === 'selected' && el.name === 'option') {
+          this._selectedAttribute(el, null);
           return null;
         }
         if (name in el.attribs) {
@@ -6035,10 +6087,34 @@ export class DomHost {
       case 'shadowDelegates':
         return (this._node(a) as ShadowRoot).delegatesFocus;
       // whether an element is a focusable area of itself (HTML 6.6.2):
-      // what a host that delegates its focus hands it to
+      // what a host that delegates its focus hands it to, and what a
+      // dialog's focusing steps look for in it. One that is not rendered is
+      // none, as `hidden` makes it, or a closed dialog around it: 2 for one
+      // Tab reaches too, which is all a dialog's steps take, 1 for one it
+      // does not, 0 for none
       case 'focusable': {
         const el = this._element(a);
-        return focusableElement(el) && !isInert(el);
+        if (!focusableElement(el) || isInert(el)) return 0;
+        this.flush();
+        const shown =
+          this._handle.checkVisibility?.(el, {
+            opacity: false,
+            visibility: true,
+          }) ?? !!this._handle.elementRect(el);
+        if (!shown) return 0;
+        return isTabbable(el) ? 2 : 1;
+      }
+      // a dialog's focusing steps put an end to autofocus in the top-level
+      // document of their own origin (HTML 4.11.4.2): its candidates go,
+      // and its autofocus processed flag is set
+      case 'autofocusProcessed': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        if (top !== this && top.origin !== this.origin) return null;
+        top._autofocused = true;
+        top._autofocus = [];
+        setAutofocusProcessed(top.document);
+        return null;
       }
       // a declarative root whose registry is null, which the page's
       // registries are kept by
@@ -6888,6 +6964,13 @@ export class DomHost {
       // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
       // a color"): a legacy sRGB colour as `#rrggbb` where it is opaque and
       // `rgba()` where it is not, any other as CSS serializes it
+      // whether a value is one a context's `filter` takes (HTML 4.12.5.1.21):
+      // a `<filter-value-list>` or `none`, and no CSS-wide keyword
+      case 'canvasFilter':
+        return (
+          parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
+          undefined
+        );
       case 'canvasColor': {
         const value = canvasColorValue(text(a));
         const rgba = rgbaOf(value);
@@ -8101,6 +8184,23 @@ export class DomHost {
         return null;
       // what a canvas's context asks of the fonts (`canvas-text.ts`): each
       // is null where there is no text engine, and the context makes do
+      //
+      // a face of a worker's `fonts` that loaded, its bytes base64, or with
+      // none one taken out: the page's engine sets the worker's text, in the
+      // worker's faces alone (`CanvasText.forWorker`)
+      case 'canvasFace': {
+        void this._seams.handle
+          ?.canvasText?.()
+          ?.face(
+            Number(a),
+            text(b),
+            JSON.parse(text(c) || '{}') as FontFaceInit,
+            typeof d === 'string'
+              ? new Uint8Array(Buffer.from(d, 'base64'))
+              : null,
+          );
+        return null;
+      }
       case 'canvasFont': {
         this.flush();
         const fonts = this._canvasFonts(a);
@@ -8432,6 +8532,35 @@ export class DomHost {
           typeof b === 'boolean' ? b : text(b),
         );
       }
+      // an option's selectedness as a script sets it (HTML 4.10.10, the
+      // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
+      // index (its `selectedIndex` setter), and what is selected: an
+      // option's own, or the ids of a select's options that are
+      case 'optionSelect':
+        this._toldSelectedness(
+          setSelectedness(this._element(a), b === true, c === true),
+        );
+        return null;
+      case 'selectIndex': {
+        const options = optionElements(this._element(a));
+        const index = Number(b);
+        const changes: HtmlChange[] = [];
+        options.forEach((o, i) => {
+          if (i !== index) changes.push(...setSelectedness(o, false, false));
+        });
+        const chosen = options[index];
+        if (chosen) changes.push(...setSelectedness(chosen, true, true));
+        this._toldSelectedness(changes);
+        return null;
+      }
+      case 'selectedness': {
+        const el = this._element(a);
+        if (el.name === 'option') return el.attribs.selected !== undefined;
+        return optionElements(el)
+          .filter((o) => o.attribs.selected !== undefined)
+          .map((o) => this.idOf(o))
+          .join(',');
+      }
       // what is wrong with a control, as every flag that holds, a space
       // between, then NUL and the first one's words, or '' for nothing;
       // whether it is validated at all; and a script's own reason, from
@@ -8499,8 +8628,9 @@ export class DomHost {
       case 'focus': {
         this.flush();
         const el = this._element(a);
-        // an inert element is no focusable area, and the focusing steps
-        // leave the focus where it was (HTML 6.6.3, 6.3)
+        // one in no document, and an inert one, is no focusable area, and
+        // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
+        if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
@@ -8931,6 +9061,13 @@ export class DomHost {
         }
         return null;
       }
+      // which agent cluster this document is in, and whether by its origin
+      // (HTML 7.1.2.2): what a `WebAssembly.Module` or a track a message
+      // carries is held to, and what `originAgentCluster` reads
+      case 'agentCluster':
+        return this._cluster.key;
+      case 'originAgentCluster':
+        return this._cluster.originKeyed;
       case 'opaqueKey':
         return this.opaqueKey;
       case 'originSite':
@@ -8947,18 +9084,15 @@ export class DomHost {
           !!(this.sandbox & SB_ORIGIN)
         );
       }
+      // a frame's document reads what its request was referred from (HTML,
+      // `document.referrer`), a frame's realm its own document's, and the
+      // page its own (`DomShared.referrers`)
       case 'referrer': {
-        // a frame's document of this realm's has the referrer its request
-        // was made with (HTML, `document.referrer`), and the page its own
-        if (a) {
-          const doc = this._node(a);
-          if (doc !== this.document) {
-            return doc instanceof Document
-              ? (this._docReferrers.get(doc) ?? '')
-              : '';
-          }
-        }
-        return this.referrer;
+        const doc = a ? this._node(a) : this.document;
+        if (doc === this.document && this.referrer) return this.referrer;
+        return doc instanceof Document
+          ? (this._s.referrers.get(doc) ?? '')
+          : '';
       }
       // any sandbox, whatever its tokens: none lifts `document.domain`'s flag
       // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
@@ -10219,12 +10353,16 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER;
+    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
       relativeSelector: false,
-      adapter: QUERY_ADAPTER,
+      adapter: {
+        ...QUERY_ADAPTER,
+        // what a press is activating, as the document styles it
+        isActive: (el: Element) => this._handle.isActive?.(el) === true,
+      },
     });
   }
   private _queryOpts: ReturnType<DomHost['_queryOptions']> | null = null;
@@ -10881,9 +11019,12 @@ export class DomHost {
      *  (HTML 7.4.2.2, "navigate to a fragment" is neither's). '' for a
      *  navigation to an address. */
     how: '' | 'reload' | 'traverse' = '',
-    /** The frame's own document, where it is what sent it: the referrer is
-     *  made from its address, under its policy (`_frameReferrer`). */
-    source: Document | null = null,
+    /** What sent it there, where that is the frame's own document and not
+     *  this one, which its referrer is made from (`_frameReferrer`): the
+     *  document, whose address and policy are read here, or what a document
+     *  that runs in a realm of its own says of itself, its address as it
+     *  stands — after a `pushState` — and its policy. */
+    source: Document | FrameSource | null = null,
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -10914,7 +11055,7 @@ export class DomHost {
     this._frameNavigated.set(frame, referrerPolicyOf(referrerPolicy));
     // what the referrer is made from, read before the frame lets the
     // document go
-    if (source) {
+    if (source instanceof Document) {
       this._frameSources.set(frame, {
         url:
           this._originOfDocument(source) === 'null'
@@ -10922,7 +11063,8 @@ export class DomHost {
             : this._documentUrl(source) || null,
         policy: this.referrerPolicyOfDocument(source),
       });
-    } else this._frameSources.delete(frame);
+    } else if (source) this._frameSources.set(frame, source);
+    else this._frameSources.delete(frame);
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     this._loadFrame(frame, true, post);
@@ -11055,6 +11197,9 @@ export class DomHost {
     if (publicSuffixNow() === undefined) void publicSuffixList();
     const domain = registrableSuffix(value, host);
     if (domain === null) return 'suffix';
+    // an origin-keyed agent cluster's documents keep their origin's domain
+    // whatever they set (HTML 7.5.2, the setter's step 6)
+    if (this._cluster.originKeyed) return '';
     this._s.domains.set(this._originRoot(doc), domain);
     this.windows?.domainChanged();
     return '';
@@ -11531,7 +11676,12 @@ export class DomHost {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         this._unloadFrameDocument(frame);
         if (src) this._frameAt.set(frame, src);
-        else this._blankFrame(frame);
+        else {
+          // an `about:blank` sent to is referred as a fetched one is, its
+          // opaque URL another origin to the policy (HTML 7.4.2.2)
+          const referrer = this._frameReferrer(frame, 'about:blank');
+          this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+        }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing
         if (!src && this.entries && this._loadsFrame(frame)) {
@@ -11697,7 +11847,7 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
-        this._docReferrers.set(doc, referrer ?? '');
+        this._s.referrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
         this._responseReferrers.set(
@@ -13479,15 +13629,14 @@ export class DomHost {
       own || (from ? from.policy : this.documentReferrerPolicy()),
     );
   }
+  /** The address a request this document makes is referred from (Referrer
+   *  Policy, 8.3): none for an opaque origin's. */
+  referrerSourceUrl(): string | null {
+    return this._referrerSource(undefined);
+  }
   /** The frame's own document, where it sent the frame where it is going
    *  (`navigateFrame`). */
-  private _frameSources = new WeakMap<
-    Element,
-    { url: string | null; policy: ReferrerPolicy }
-  >();
-  /** The referrer each frame's document this realm loaded was asked for
-   *  with, which its `document.referrer` says: '' for none. */
-  private _docReferrers = new WeakMap<Document, string>();
+  private _frameSources = new WeakMap<Element, FrameSource>();
   /** The URL a request's referrer is made from (Referrer Policy, 8.3,
    *  steps 2 and 3): its client's for `client`, a document with an opaque
    *  origin having none, and nothing for `no-referrer`. */

@@ -1146,6 +1146,53 @@ test('a hover reaches what it did after a sheet came, and what the sheet adds', 
   assert.strictEqual(colourOf(el, 'j'), '#0000ff');
 });
 
+test(':active is what a press holds down, all around it and a label’s control, restyled in place and taken back as it comes up', async () => {
+  const { node } = await render(
+    '<style>p{margin:0}span:active{color:rgb(1,2,3)}' +
+      'div:active>span{color:rgb(4,5,6)}input:active{color:rgb(7,8,9)}' +
+      '.lab:active{color:rgb(10,11,12)}</style>' +
+      '<div id="d"><span id="s">press</span></div>' +
+      '<label class="lab" id="l">label <input id="i"></label><p id="away">away</p>',
+    300,
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.color;
+  const tree = treeOf(el);
+  // the text's own colour, which none of the rules gives
+  const plain = color('s');
+  const field = color('i');
+  assert.ok(plain && plain !== 'rgb(4, 5, 6)');
+  // the element and every element around it: `div:active > span` is the
+  // more specific of the two rules that hold
+  el.setActive(findById(el.document, 's')!);
+  await act();
+  assert.ok(el.isActive(findById(el.document, 'd')!));
+  assert.strictEqual(color('s'), 'rgb(4, 5, 6)');
+  assert.ok(treeOf(el) === tree, 'restyled in place');
+  // a label's control with it
+  el.setActive(findById(el.document, 'l')!);
+  await act();
+  assert.strictEqual(color('s'), plain);
+  assert.strictEqual(color('l'), 'rgb(10, 11, 12)');
+  assert.strictEqual(color('i'), 'rgb(7, 8, 9)');
+  el.setActive(null);
+  await act();
+  assert.strictEqual(color('i'), field);
+  assert.ok(!el.isActive(findById(el.document, 'l')!));
+  // a key's activation is the element's alone
+  el.setActive(findById(el.document, 's')!, true);
+  await act();
+  assert.ok(!el.isActive(findById(el.document, 'd')!));
+  assert.strictEqual(color('s'), 'rgb(1, 2, 3)');
+  el.setActive(null);
+  await act();
+  // and a hover leaves it as it is
+  el.setHover(...pointIn(el, 'away'));
+  await act();
+  assert.strictEqual(color('l'), plain);
+});
+
 test('the focus names the elements it can restyle the way the pointer does', async () => {
   const { FOCUS_STATE, pointerCompounds } =
     await import('../../src/html/css/cascade.js');
