@@ -33,9 +33,19 @@ test('only the boolean true asks for an origin-keyed cluster, and only of a secu
   const asks = (value: string, secure = true) =>
     requestsOriginKeying([['origin-agent-cluster', value]], secure);
   assert.deepEqual(
-    ['?1', ' ?1 ', '?1;a;b=c', '', '?0', 'true', '"?1"', '1', '?2', '(?1)', '?1, ?1'].map(
-      (v) => asks(v),
-    ),
+    [
+      '?1',
+      ' ?1 ',
+      '?1;a;b=c',
+      '',
+      '?0',
+      'true',
+      '"?1"',
+      '1',
+      '?2',
+      '(?1)',
+      '?1, ?1',
+    ].map((v) => asks(v)),
     [true, true, true, false, false, false, false, false, false, false, false],
   );
   assert.equal(asks('?1', false), false);
@@ -56,9 +66,15 @@ test('a group places an origin once, by its origin or its site, whatever the nex
   const keyed = agentClusterOf(group, 'https://x.a.test', null, true);
   assert.equal(keyed.originKeyed, true);
   assert.notEqual(keyed.key, parent.key);
-  assert.equal(agentClusterOf(group, 'https://x.a.test', null, false).key, keyed.key);
+  assert.equal(
+    agentClusterOf(group, 'https://x.a.test', null, false).key,
+    keyed.key,
+  );
   // another group's same site is another cluster
-  assert.notEqual(agentClusterOf({}, 'https://a.test', null, false).key, parent.key);
+  assert.notEqual(
+    agentClusterOf({}, 'https://a.test', null, false).key,
+    parent.key,
+  );
   // and an opaque origin is a cluster of its own, keyed by its origin
   const opaque = {};
   const one = agentClusterOf(group, 'null', opaque, false);
