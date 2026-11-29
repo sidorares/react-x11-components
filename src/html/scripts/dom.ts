@@ -26037,13 +26037,31 @@ export function installDom(
 
   /**
    * A worker's `fonts` (CSS Font Loading 3, 2.6): a set of the faces the
-   * worker made and added, with a `ready` and the loading events. Nothing a
-   * worker draws is set in them yet, since a worker has no text engine of
-   * its own: a face here is a status and the bytes it holds, which is what
-   * a script that draws a document's text in a worker waits on.
+   * worker made and added, with a `ready` and the loading events. A worker
+   * has no text engine of its own, and its canvases set text in the page's:
+   * a face here that has loaded is handed to it, bytes and all, before the
+   * set is ready (`_tell`), and is what the worker's text is set in.
    */
   class WorkerFontFaceSet extends FontFaceSet {
     _faceSet = new Set<Any>();
+    /** The faces the page's engine has, by their `FontFace`. */
+    _told = new Set<Any>();
+    /** A loaded face in the set reaches the page's engine, and one taken
+     *  out leaves it. The host sleeps until the page has it. */
+    _tell(face: Any, there: boolean): void {
+      if (there === this._told.has(face)) return;
+      if (there && !(face._status === 'loaded' && face._bytes)) return;
+      if (there) this._told.add(face);
+      else this._told.delete(face);
+      const { style, weight, stretch, unicodeRange } = face._desc;
+      call(
+        'canvasFace',
+        face._script,
+        face.family,
+        JSON.stringify({ style, weight, stretch, unicodeRange }),
+        there ? base64OfBytes(face._bytes) : null,
+      );
+    }
     _pending = 0;
     _readyPromise: Any = Promise.resolve(this);
     _readyResolve: (() => void) | null = null;
@@ -26079,12 +26097,14 @@ export function installDom(
       this._faceSet.add(face);
       face._set = this;
       if (face._status === 'loading') this._faceLoading(face);
+      else this._tell(face, true);
       return this;
     }
     override delete(face: Any): boolean {
       this._checked(face, 'delete');
       if (!this._faceSet.delete(face)) return false;
       face._set = null;
+      this._tell(face, false);
       return true;
     }
     override clear(): void {
@@ -26104,6 +26124,7 @@ export function installDom(
       this._pending += 1;
     }
     override _faceDone(face: Any, ok: boolean): void {
+      if (ok && this._faceSet.has(face)) this._tell(face, true);
       (ok ? this._came : this._failed).push(face);
       this._pending -= 1;
       if (this._pending > 0) return;

@@ -5122,8 +5122,15 @@ closes a way out a DOM binding opens by accident:
   of the same font is the same raster at 2x. **A face a page's `load()`
   answered for is one it draws in at once**, which a build otherwise reads
   at the next layout, so `canvasText()` brings the sheets up to date first.
-  A worker has no fonts to ask: its text is drawn as nothing and its
-  measures are a guess, as all of a canvas's were. `strokeText` is a band of
+  A worker has no engine of its own, and sets its text in the page's, in
+  the faces of its own `fonts` alone (CSS Font Loading 3, 2.6): a face that
+  loads there is handed across, bytes and all, before the set is ready
+  (`WorkerFontFaceSet._tell`), to a set the page process keeps for that
+  worker (`CanvasText.forWorker`, `WebFonts.apart`), which its families are
+  read through. Set in the page's fallback, every CanvasTest square of
+  WPT's worker text tests was another glyph. **Anything new a worker's text
+  is set from crosses the same way**, and a document's faces are no
+  worker's. `strokeText` is a band of
   the coverage's distance field, since no engine hands over outlines on
   every backend, so its joins are round and it draws no dash.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),

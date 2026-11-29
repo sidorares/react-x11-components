@@ -7964,6 +7964,19 @@ export class DomHost {
         return null;
       // what a canvas's context asks of the fonts (`canvas-text.ts`): each
       // is null where there is no text engine, and the context makes do
+      //
+      // a face of a worker's `fonts` that loaded, its bytes base64, or with
+      // none one taken out: the page's engine sets the worker's text, in the
+      // worker's faces alone (`CanvasText.forWorker`)
+      case 'canvasFace': {
+        void this._seams.handle?.canvasText?.()?.face(
+          Number(a),
+          text(b),
+          JSON.parse(text(c) || '{}') as FontFaceInit,
+          typeof d === 'string' ? new Uint8Array(Buffer.from(d, 'base64')) : null,
+        );
+        return null;
+      }
       case 'canvasFont': {
         this.flush();
         const fonts = this._canvasFonts(a);
