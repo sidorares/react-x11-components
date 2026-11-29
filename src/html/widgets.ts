@@ -1421,6 +1421,11 @@ function renderControl(
       : null;
   const field = rect.bare ? bareField(rect.bare) : fieldChrome(look, browser);
   const order = tabOrder(el);
+  // what an assistive technology is told the control is called: its
+  // accessible name, a `<label>`'s or an `aria-label`'s, which core's own
+  // widget would take from its caption or its hint alone
+  const name = ctx.view.current?.accessibleNow(el)?.name;
+  const named = name ? { 'aria-label': name } : null;
   // A button or a select whose font the page set is the drawn control: a
   // native bezel sets its title at AppKit's size, whatever it is handed,
   // in a bezel only as tall as that title, where the box was measured for
@@ -1456,6 +1461,7 @@ function renderControl(
         checked: attr(el, 'checked') !== undefined,
         disabled,
         ...order,
+        ...named,
         // the element's whole box takes the press, as it does in a browser:
         // a page that sizes one over its label, invisible, means the label
         style: { width: '100%', height: '100%', cursor },
@@ -1482,6 +1488,7 @@ function renderControl(
         label: buttonLabel(el),
         disabled,
         ...order,
+        ...named,
         ...(ownFont && { native: false }),
         style: { width: '100%', height: '100%', cursor },
         // a key that presses it is a click of no count, and no pointer's
@@ -1611,6 +1618,8 @@ function renderControl(
         } as object),
         disabled,
         ...order,
+        // not named: core's combo box has no value but its name, which is
+        // the option chosen, and a label in its place would hide the choice
         style: rect.bare
           ? [BARE_TRIGGER, { width: '100%', height: '100%', cursor }]
           : { width: '100%', height: '100%', cursor },
@@ -1656,6 +1665,7 @@ function renderControl(
         placeholderColor: rect.placeholderColor,
         maxLength: maxLength(el),
         ...order,
+        ...named,
         // its caret is the field's text colour, as a text input's is
         ...(rect.bare && { caretColor: rect.bare.color }),
         // no thumb where the page hides its bars: core's prop, which its
@@ -1714,6 +1724,7 @@ function renderControl(
         placeholderColor: rect.placeholderColor,
         maxLength: maxLength(el),
         ...order,
+        ...named,
         // Core's word for a password field: nothing in it reaches a
         // selection, PRIMARY included.
         sensitive: type === 'password',

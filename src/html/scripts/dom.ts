@@ -812,37 +812,69 @@ export function installDom(
     }
     return false;
   };
+  /** What an event keeps is its own and unenumerable (`keptBy`), so its
+   *  own enumerable keys are a browser's, `isTrusted` alone: a page's
+   *  `JSON.stringify(event)` is `{"isTrusted":true}`. Kept as fields, the
+   *  target was one of them, and an event at a window was the window's
+   *  `window` round again: WPT's dispatcher sends what a function it runs
+   *  comes to as JSON, and `await window.pageShowPromise`, the `pageshow`
+   *  event, threw for every back-forward cache test. Defined so as it is
+   *  made, since one made enumerable and then hidden is a reconfiguration
+   *  V8 takes the slow path for, some fifteen times the cost (through
+   *  what was taken before page code ran, with a descriptor that inherits
+   *  nothing a page put on `Object.prototype`). */
+  const KEPT: PropertyDescriptor = Object.assign(Object.create(null), {
+    value: undefined,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  const defineKept = Reflect.defineProperty;
+  const keptBy = (event: Any, key: string, value: Any): void => {
+    KEPT.value = value;
+    defineKept(event, key, KEPT);
+    KEPT.value = undefined;
+  };
   class Event {
     /** Whether the user agent made it, which `isTrusted` reads: an
      *  accessor of the event's own, not the prototype's, one getter for
      *  every event (`[LegacyUnforgeable]`), as a page reads it with
      *  `getOwnPropertyDescriptor`. */
-    _trusted = false;
+    declare _trusted: boolean;
     declare isTrusted: boolean;
-    _type: string;
-    _bubbles: boolean;
-    _cancelable: boolean;
-    _composed: boolean;
-    _timeStamp: number;
-    _target: Any = null;
-    _currentTarget: Any = null;
-    _phase = NONE;
+    declare _type: string;
+    declare _bubbles: boolean;
+    declare _cancelable: boolean;
+    declare _composed: boolean;
+    declare _timeStamp: number;
+    declare _target: Any;
+    declare _currentTarget: Any;
+    declare _phase: number;
     /** DOM's canceled flag, which `defaultPrevented` reads. */
-    _canceled = false;
-    _stop = false;
-    _stopNow = false;
-    _passive = false;
-    _path: Any[] = [];
+    declare _canceled: boolean;
+    declare _stop: boolean;
+    declare _stopNow: boolean;
+    declare _passive: boolean;
+    declare _path: Any[];
     constructor(type: string, init: Any = {}) {
       if (arguments.length === 0) {
         throw new TypeError("Failed to construct 'Event': 1 argument required");
       }
       Object.defineProperty(this, 'isTrusted', TRUSTED_ACCESSOR);
-      this._type = String(type);
-      this._bubbles = !!init.bubbles;
-      this._cancelable = !!init.cancelable;
-      this._composed = !!init.composed;
-      this._timeStamp = now();
+      keptBy(this, '_trusted', false);
+      keptBy(this, '_type', String(type));
+      keptBy(this, '_bubbles', !!init.bubbles);
+      keptBy(this, '_cancelable', !!init.cancelable);
+      keptBy(this, '_composed', !!init.composed);
+      keptBy(this, '_timeStamp', now());
+      keptBy(this, '_target', null);
+      keptBy(this, '_currentTarget', null);
+      keptBy(this, '_phase', NONE);
+      keptBy(this, '_canceled', false);
+      keptBy(this, '_stop', false);
+      keptBy(this, '_stopNow', false);
+      keptBy(this, '_passive', false);
+      keptBy(this, '_path', []);
     }
     get type(): string {
       return this._type;
@@ -1172,10 +1204,10 @@ export function installDom(
   /** `pageshow` and `pagehide` (HTML 7.4.6.5): whether the document is
    *  kept to be shown again, which none is here. */
   class PageTransitionEvent extends Event {
-    _persisted: boolean;
+    declare _persisted: boolean;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this._persisted = !!init?.persisted;
+      keptBy(this, '_persisted', !!init?.persisted);
     }
     get persisted(): boolean {
       return this._persisted;
@@ -1292,6 +1324,15 @@ export function installDom(
       this.ports = Array.from(init.ports ?? []);
     }
   }
+  /** A message as a port, a window, a worker or a channel delivers it: its
+   *  `data` what was posted, `undefined` as much as anything, where a page's
+   *  `new MessageEvent` reads an `undefined` member as none and makes it
+   *  `null` (WebIDL's dictionary, `any data = null`). */
+  const deliveredMessage = (type: string, init: Any): Any => {
+    const ev: Any = new MessageEvent(type, init);
+    ev.data = init.data;
+    return ev;
+  };
   class PopStateEvent extends Event {
     readonly state: Any;
     constructor(type: string, init: Any = {}) {
@@ -13599,18 +13640,52 @@ export function installDom(
     configurable: true,
   });
 
+  /** What a label can label (HTML 4.10.2, "labelable"): a form-associated
+   *  custom element as well. */
+  const LABELABLE =
+    'button,input:not([type=hidden]),meter,output,progress,select,textarea';
+  const isLabelable = (el: Any): boolean =>
+    !!el &&
+    el.nodeType === 1 &&
+    (el.matches(LABELABLE) || !!customOf.get(el)?.def?.formAssociated);
   class HTMLLabelElement extends HTMLElement {
+    /** Its labeled control (HTML 4.10.4): the element its `for` names in
+     *  its own tree, where that is labelable, else the first labelable
+     *  element in it. */
     get control(): Any {
       const id = this.getAttribute('for');
-      if (id !== null) return document.getElementById(id);
-      return this.querySelector(
-        'button,input:not([type=hidden]),select,textarea',
-      );
+      if (id !== null) {
+        if (!id) return null;
+        const root = this.getRootNode();
+        const named = root.getElementById
+          ? root.getElementById(id)
+          : root.id === id
+            ? root
+            : root.querySelector(`[id="${cssEscape(id)}"]`);
+        return isLabelable(named) ? named : null;
+      }
+      for (const el of Array.from(this.querySelectorAll('*') as Any[])) {
+        if (isLabelable(el)) return el;
+      }
+      return null;
     }
     get form(): Any {
       return this.control?.form ?? null;
     }
   }
+  /** A labelable element's `labels` (HTML 4.10.2): the labels in its tree
+   *  whose control it is, in tree order, one list for good. */
+  const labelsOf = (el: Any): Any =>
+    heldList(el, 'labels', () =>
+      liveList(() => {
+        const root = el.getRootNode();
+        const labels: Any[] = root.querySelectorAll
+          ? Array.from(root.querySelectorAll('label'))
+          : [];
+        if (root.localName === 'label') labels.unshift(root);
+        return labels.filter((label) => label.control === el);
+      }, true),
+    );
 
   /** What every form control has: its form, its name, whether it is
    *  disabled, and HTML's validity, a little of it. */
@@ -13623,24 +13698,12 @@ export function installDom(
       return formOf(this);
     }
     get labels(): Any {
-      return heldList(this, 'labels', () =>
-        liveList(() => {
-          const id = this.id;
-          const out: Any[] = id
-            ? wrapAll(
-                call(
-                  'query',
-                  document._id,
-                  `label[for="${cssEscape(id)}"]`,
-                  true,
-                ),
-              )
-            : [];
-          const around = this.closest('label');
-          if (around && !out.includes(around)) out.push(around);
-          return out;
-        }, true),
-      );
+      // a hidden input labels nothing, and keeps its list for when it is
+      // something else again
+      if (this.localName === 'input' && (this as Any).type === 'hidden') {
+        return null;
+      }
+      return labelsOf(this);
     }
     get willValidate(): boolean {
       return call('willValidate', this._id) === true;
@@ -15719,7 +15782,13 @@ export function installDom(
     reset(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
       ev.isTrusted = true;
-      if (dispatch(this, ev)) call('reset', this._id);
+      if (!dispatch(this, ev)) return;
+      call('reset', this._id);
+      // an `<output>`'s default value is the page's, which the host has no
+      // part in (HTML 4.10.12, its reset algorithm)
+      for (const el of Array.from(this.elements as Any[])) {
+        if (el instanceof HTMLOutputElement) el._reset();
+      }
     }
     checkValidity(): boolean {
       // every control told, the invalid ones each an `invalid`
@@ -15828,6 +15897,8 @@ export function installDom(
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
+    // its document's selection (`selectionOf`)
+    'getSelection',
   ]);
   const crossOrigin = (): Any =>
     new DOMException(
@@ -15892,9 +15963,15 @@ export function installDom(
         // `about:blank` keeps its session too (`frameWindowOf`)
         doc: () => frameDocumentOf(frame) ?? doc,
         target,
-        away: (url, replace, referrerPolicy) => {
+        away: (url, replace, referrerPolicy, initiator) => {
           slot.pending = replace ? 'replace' : 'push';
-          call('frameNavigate', frame._id, url, referrerPolicy ?? '');
+          call(
+            'frameNavigate',
+            frame._id,
+            url,
+            referrerPolicy ?? '',
+            initiator?._id ?? 0,
+          );
         },
         tellsFragments: false,
         reload: (navState) => {
@@ -15903,8 +15980,15 @@ export function installDom(
           slot.to = undefined;
           slot.navState = navState;
           // the document again, whatever fragment it is at: no fragment
-          // navigation of the one it replaces
-          call('frameNavigate', frame._id, at(), '', 'reload');
+          // navigation of the one it replaces — referred by the document
+          // itself where its refresh is what reloads it
+          call(
+            'frameNavigate',
+            frame._id,
+            at(),
+            '',
+            refreshing === owner.doc ? -refreshing._id : 'reload',
+          );
         },
         // past this frame's own entries there is nowhere: a frame is not
         // joint with its tab's history yet
@@ -16083,6 +16167,9 @@ export function installDom(
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
   const proxiedFrames = new WeakMap<object, Any>();
+  /** Every window proxy this realm made (`windowProxy`), which `Origin`
+   *  extracts an origin from as it does from the global. */
+  const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
   const windowOfDocument = (doc: Any): Any => {
@@ -16465,6 +16552,9 @@ export function installDom(
       cancelAnimationFrame: (id: Any) => {
         view.callbacks.delete(Number(id));
       },
+      // its document's selection (`selectionOf`), not the page's: a range
+      // in the frame's document is none of the page's to hold
+      getSelection: () => selectionOf(current),
     };
     for (const [key, value] of Object.entries(methods)) {
       Object.defineProperty(win, key, {
@@ -16867,12 +16957,106 @@ export function installDom(
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
     });
+    windowProxies.add(proxy);
     return proxy;
   };
   /** Each frame's `location`: where its document is from, and a way to
    *  send it elsewhere, which the page may do of any frame (HTML 7.10.1) —
    *  only reading it is its origin's. */
   const frameLocations = new WeakMap<object, Any>();
+  /** The keys a `Location` of another origin answers undefined to, rather
+   *  than throwing (HTML 7.2.3.3, "CrossOriginPropertyFallback"). */
+  const SILENT_ACROSS: PropertyKey[] = [
+    'then',
+    Symbol.toStringTag,
+    Symbol.hasInstance,
+    Symbol.isConcatSpreadable,
+  ];
+  /**
+   * A frame's `Location` as its document's origin has it (HTML 7.2.4.1):
+   * the object itself while that is the page's, and of another origin's
+   * `replace()` and a setter of `href` and nothing else, every other read,
+   * write, look at a descriptor or definition a `SecurityError` (HTML
+   * 7.2.3.4, "CrossOriginGetOwnPropertyHelper"). Its own properties are
+   * configurable, since a property another origin is told of is.
+   */
+  const locationAcross = (own: Any, sameOrigin: () => boolean): Any => {
+    const replace = own.replace;
+    const setHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    const allowed = (key: PropertyKey): PropertyDescriptor | undefined =>
+      key === 'href'
+        ? {
+            get: undefined,
+            set: setHref,
+            enumerable: false,
+            configurable: true,
+          }
+        : key === 'replace'
+          ? {
+              value: replace,
+              writable: false,
+              enumerable: false,
+              configurable: true,
+            }
+          : SILENT_ACROSS.includes(key)
+            ? {
+                value: undefined,
+                writable: false,
+                enumerable: false,
+                configurable: true,
+              }
+            : undefined;
+    const across = (key: PropertyKey): PropertyDescriptor => {
+      const d = allowed(key);
+      if (!d) throw crossOrigin();
+      return d;
+    };
+    return new Proxy(own, {
+      get(t, key) {
+        if (sameOrigin()) return Reflect.get(t, key);
+        const d = across(key);
+        // `href` has a setter and no getter there (CrossOriginGet)
+        if ('get' in d) throw crossOrigin();
+        return d.value;
+      },
+      // through this proxy, so that `__proto__` meets the prototype's rule
+      set(t, key, value, receiver) {
+        if (sameOrigin()) return Reflect.set(t, key, value, receiver);
+        if (key !== 'href') throw crossOrigin();
+        setHref!.call(t, value);
+        return true;
+      },
+      has(t, key) {
+        if (sameOrigin()) return Reflect.has(t, key);
+        return !!across(key);
+      },
+      getOwnPropertyDescriptor(t, key) {
+        if (sameOrigin()) return Reflect.getOwnPropertyDescriptor(t, key);
+        return across(key);
+      },
+      defineProperty(t, key, d) {
+        if (sameOrigin()) return Reflect.defineProperty(t, key, d);
+        throw crossOrigin();
+      },
+      deleteProperty(t, key) {
+        if (sameOrigin()) return Reflect.deleteProperty(t, key);
+        throw crossOrigin();
+      },
+      ownKeys(t) {
+        if (sameOrigin()) return Reflect.ownKeys(t);
+        return ['href', 'replace', ...SILENT_ACROSS] as (string | symbol)[];
+      },
+      getPrototypeOf(t) {
+        return sameOrigin() ? Reflect.getPrototypeOf(t) : null;
+      },
+      // an immutable prototype (HTML 7.2.4.4, [[SetPrototypeOf]]), and no
+      // `Location` stops taking properties ([[PreventExtensions]])
+      setPrototypeOf(t, proto) {
+        return proto === (sameOrigin() ? Reflect.getPrototypeOf(t) : null);
+      },
+      preventExtensions: () => false,
+    });
+  };
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -16925,19 +17109,23 @@ export function installDom(
         get: at,
         set: go,
         enumerable: true,
+        configurable: true,
       },
       assign: {
         value(url: Any) {
           at();
           go(url);
         },
+        configurable: true,
       },
       replace: {
         value(url: Any) {
           go(url, true);
         },
+        configurable: true,
       },
       reload: {
+        configurable: true,
         // a reload, not a replace: `navigate` fires with `navigationType`
         // "reload" and no formData (WPT navigate-form-reload)
         value() {
@@ -16952,6 +17140,7 @@ export function installDom(
         value(): string {
           return at();
         },
+        configurable: true,
       },
     });
     for (const part of URL_PARTS) {
@@ -16971,8 +17160,14 @@ export function installDom(
           go(url.href);
         },
         enumerable: true,
+        configurable: true,
       });
     }
+    // of another origin-domain as its window is (`crossLinked`)
+    loc = locationAcross(
+      loc,
+      () => !crossLinked.has(frame._id) && !!frameDocumentOf(frame),
+    );
     frameLocations.set(frame, loc);
     return loc;
   };
@@ -19349,6 +19544,11 @@ export function installDom(
             v instanceof (RASTER.classes.CanvasPattern as Any)
           ) {
             this._state[name] = v;
+            // a pattern of what is not this origin's taints the canvas as
+            // it is set, whether or not anything is drawn with it (HTML
+            // 4.12.5.1.10, the `fillStyle` setter's step 3)
+            if (TAINTED_PATTERNS.has(v))
+              canvasState(this._canvas).tainted = true;
             return;
           }
           const colour = canvasColour(str(v), this._canvas);
@@ -22550,14 +22750,35 @@ export function installDom(
   class HTMLPreElement extends HTMLElement {}
   class HTMLBRElement extends HTMLElement {}
   class HTMLHRElement extends HTMLElement {}
-  class HTMLTitleElement extends HTMLElement {}
+  class HTMLTitleElement extends HTMLElement {
+    /** Its child text content (HTML 4.2.2): the data of its text children,
+     *  and none of what an element or a comment in it holds. */
+    get text(): string {
+      let text = '';
+      for (const node of Array.from(this.childNodes as ArrayLike<Any>)) {
+        if (node.nodeType === 3) text += node.data;
+      }
+      return text;
+    }
+    // all it holds replaced with the text, as `textContent` replaces it
+    set text(v: Any) {
+      this.textContent = str(v);
+    }
+  }
   class HTMLBaseElement extends HTMLElement {}
   class HTMLTimeElement extends HTMLElement {}
   class HTMLQuoteElement extends HTMLElement {}
   class HTMLDListElement extends HTMLElement {}
   class HTMLTableCaptionElement extends HTMLElement {}
   class HTMLTableColElement extends HTMLElement {}
-  class HTMLLegendElement extends HTMLElement {}
+  class HTMLLegendElement extends HTMLElement {
+    /** The form of the fieldset it is the child of, or null (HTML
+     *  4.10.16). */
+    get form(): Any {
+      const parent = this.parentNode;
+      return parent instanceof HTMLFieldSetElement ? parent.form : null;
+    }
+  }
   class HTMLOptGroupElement extends HTMLElement {}
   class HTMLDataListElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
@@ -22567,6 +22788,9 @@ export function installDom(
     get position(): number {
       return attrValue(this, 'value') !== null ? this.value / this.max : -1;
     }
+    get labels(): Any {
+      return labelsOf(this);
+    }
   }
   /** A `<progress>`'s current value (HTML 4.10.13): its attribute, none
    *  under 0 and none past its maximum, and 0 where it has none. */
@@ -22574,7 +22798,11 @@ export function installDom(
     const n = parseHtmlFloat(attrValue(el, 'value') ?? '');
     return n === null || n < 0 ? 0 : Math.min(n, el.max);
   };
-  class HTMLMeterElement extends HTMLElement {}
+  class HTMLMeterElement extends HTMLElement {
+    get labels(): Any {
+      return labelsOf(this);
+    }
+  }
   /** A `<meter>`'s numbers (HTML 4.10.14): each its attribute where it is
    *  a number, else a default, then held between the others. */
   const meterNumber = (el: Any, which: string): number => {
@@ -22592,7 +22820,39 @@ export function installDom(
     if (which === 'high') return between(read('high') ?? max, low, max);
     return between(read('optimum') ?? (min + max) / 2, min, max);
   };
-  class HTMLOutputElement extends HTMLElement {}
+  /** Each `<output>`'s default value override (HTML 4.10.12): what its
+   *  `defaultValue` is once a script set its `value`, and null until then
+   *  and after a reset. */
+  const outputDefaults = new WeakMap<object, string | null>();
+  /** HTML 4.10.12: a listed, labelable, resettable control whose value is
+   *  the text it holds, and which no constraint validates. */
+  class HTMLOutputElement extends FormControl {
+    get type(): string {
+      return 'output';
+    }
+    get value(): string {
+      return str(this.textContent);
+    }
+    set value(v: Any) {
+      const value = str(v);
+      outputDefaults.set(this, this.defaultValue);
+      this.textContent = value;
+    }
+    get defaultValue(): string {
+      return outputDefaults.get(this) ?? str(this.textContent);
+    }
+    set defaultValue(v: Any) {
+      const value = str(v);
+      if ((outputDefaults.get(this) ?? null) === null) this.textContent = value;
+      else outputDefaults.set(this, value);
+    }
+    /** Its reset algorithm: its text put back to its default value, and
+     *  the override gone. */
+    _reset(): void {
+      this.textContent = this.defaultValue;
+      outputDefaults.set(this, null);
+    }
+  }
   class HTMLObjectElement extends HTMLElement {
     get contentDocument(): Any {
       return this.hasAttribute('data') && this.isConnected
@@ -26356,7 +26616,9 @@ export function installDom(
       if (at) at.href = v;
     }
     get referrer(): string {
-      return this === document ? str(call('referrer')) : '';
+      return str(
+        this === document ? call('referrer') : call('referrer', this._id),
+      );
     }
     // the domain it was set to, else its origin's host (HTML 7.5.2)
     get domain(): string {
@@ -26820,6 +27082,10 @@ export function installDom(
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
+      // a frame's document has its own, which its window answers too
+      if (this !== document && windowOfDocument(this)) {
+        return selectionOf(this);
+      }
       return G.getSelection();
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
@@ -27954,6 +28220,9 @@ export function installDom(
       }
       holder.innerHTML = html;
       if (pinned) for (const el of holder.querySelectorAll('*')) registryOf(el);
+      // and its scripts run as they are put in a document, as `innerHTML`'s
+      // never do
+      call('scriptsUnstarted', holder._id);
       while (holder.firstChild) fragment.appendChild(holder.firstChild);
       return fragment;
     }
@@ -35320,7 +35589,7 @@ export function installDom(
         return;
       }
       const ports = moved.filter((item) => item instanceof MessagePort);
-      const ev = new MessageEvent('message', { data, ports });
+      const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
       dispatch(this, ev);
     }
@@ -36246,6 +36515,8 @@ export function installDom(
     transferListOf,
     giveUp,
     wireMessage: wireMessage as Any,
+    messageOrigin: (ev: Any, origin: string) =>
+      noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
     NOTE: () => NOTE,
@@ -41626,7 +41897,7 @@ export function installDom(
         return;
       }
       const origin = str(location.origin);
-      dispatch(this, trusted(new MessageEvent('message', { data, origin })));
+      dispatch(this, trusted(deliveredMessage('message', { data, origin })));
     }
   }
   idlAttributes(BroadcastChannel);
@@ -41871,7 +42142,14 @@ export function installDom(
     target: Any;
     /** A navigation to another document, the host's, under the referrer
      *  policy of the link that started it, where one did. */
-    away(url: string, replace: boolean, referrerPolicy?: string): void;
+    away(
+      url: string,
+      replace: boolean,
+      referrerPolicy?: string,
+      /** The document that asked, where the caller knows it
+       *  (`navigateTo`'s `initiator`). */
+      initiator?: Any,
+    ): void;
     /** Whether the host hears of a fragment navigation too: the page's
      *  does, which a browser keeps an entry of its own for and scrolls. */
     tellsFragments: boolean;
@@ -43368,14 +43646,49 @@ export function installDom(
   };
   /**
    * HTML, "shared declarative refresh steps", for a document as it
-   * finishes loading: its first `<meta http-equiv=refresh>` that is a
+   * finishes loading: its response's `Refresh` header, else its first
+   * `<meta http-equiv=refresh>`, that is a
    * directive, once its seconds are up and the document is still the one
    * shown, sends its window to the address it names — a reload where that is
    * the document's own, which `navigate` is told of, and else a replace. One
    * a document; a `javascript:` one goes nowhere.
    */
+  /** The document whose refresh is reloading it, while it does: what the
+   *  reload is referred by. */
+  let refreshing: Any = null;
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
+    const refresh = (found: { seconds: number; url: string }): void => {
+      doc._refreshing = true;
+      if (JAVASCRIPT_URL.test(found.url)) return;
+      setTimer(
+        () => {
+          if (!s.ctx.active() || s.ctx.owner() !== doc) return;
+          if (found.url === s.ctx.url()) {
+            refreshing = doc;
+            try {
+              void nav.reload();
+            } finally {
+              refreshing = null;
+            }
+          } else navigateTo(s, found.url, 'replace', { initiator: doc });
+        },
+        Math.min(found.seconds, 2 ** 31 / 1000 - 1) * 1000,
+        [],
+        false,
+      );
+    };
+    // a `Refresh` header the document's response came with, which is read
+    // as the document is made and so comes before any `<meta>` of its
+    // (HTML 7.4.6.1, "create and initialize a `Document` object")
+    const header = call('refreshHeader', doc._id);
+    if (typeof header === 'string' && header) {
+      const found = parseRefresh(header, s.ctx.url(), str(doc.baseURI));
+      if (found) {
+        refresh(found);
+        return;
+      }
+    }
     for (const meta of Array.from(doc.getElementsByTagName('meta')) as Any[]) {
       if (str(meta.getAttribute('http-equiv')).toLowerCase() !== 'refresh') {
         continue;
@@ -43385,18 +43698,7 @@ export function installDom(
       const at = s.ctx.url();
       const found = parseRefresh(str(content), at, str(doc.baseURI));
       if (!found) continue;
-      doc._refreshing = true;
-      if (JAVASCRIPT_URL.test(found.url)) return;
-      setTimer(
-        () => {
-          if (!s.ctx.active() || s.ctx.owner() !== doc) return;
-          if (found.url === s.ctx.url()) void nav.reload();
-          else navigateTo(s, found.url, 'replace');
-        },
-        Math.min(found.seconds, 2 ** 31 / 1000 - 1) * 1000,
-        [],
-        false,
-      );
+      refresh(found);
       return;
     }
   };
@@ -43568,7 +43870,12 @@ export function installDom(
     // the host hears of another document where nothing kept the navigation
     // in this one
     if (went === 'other' && !options.hostFollows) {
-      s.ctx.away(url, type === 'replace', linkReferrerPolicy(options));
+      s.ctx.away(
+        url,
+        type === 'replace',
+        linkReferrerPolicy(options),
+        options.initiator,
+      );
     }
     return went;
   };
@@ -43661,6 +43968,7 @@ export function installDom(
       }
       return false;
     }
+    auditLink(anchor);
     const target = anchor.getAttribute('target') ?? '';
     if (!/^(|_self)$/i.test(target)) {
       // a frame of this document's that the target names hears it as its
@@ -43712,6 +44020,38 @@ export function installDom(
       initiator: anchor.ownerDocument,
     });
     return went === 'other';
+  };
+
+  /** What a followed link's `ping` names hears of it (HTML 4.6.6,
+   *  hyperlink auditing): each URL, parsed against the link's document, is
+   *  handed to the host, which makes the POST alongside the navigation. */
+  const auditLink = (link: Any): void => {
+    if (!(
+      link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement
+    )) {
+      return;
+    }
+    const ping = str(link.getAttribute('ping') ?? '');
+    if (!/[^\t\n\f\r ]/.test(ping)) return;
+    const doc = link.ownerDocument ?? document;
+    const urls: string[] = [];
+    for (const token of ping.split(/[\t\n\f\r ]+/)) {
+      if (!token) continue;
+      try {
+        urls.push(new URL(token, str(doc.baseURI)).href);
+      } catch {
+        // a token that is no URL is skipped
+      }
+    }
+    // where it was: its document's address, a frame's own where the link
+    // is in a frame's document of this realm's
+    const from =
+      doc === document
+        ? str(document.URL)
+        : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
+    if (urls.length) {
+      call('ping', JSON.stringify(urls), str((link as Any).href), from);
+    }
   };
 
   /** A link that says to save what it names (HTML 4.6.5, "download the
@@ -44106,7 +44446,9 @@ export function installDom(
     const serialized = serializeClone(state);
     const from = currentOf(s);
     let to = from.url;
-    if (url !== undefined && url !== null) {
+    // the empty string is the document's URL as it is, fragment and all,
+    // and not one parsed against the base (whatwg/html#9343)
+    if (url !== undefined && url !== null && str(url) !== '') {
       try {
         to = new URL(str(url), s.ctx.base()).href;
       } catch {
@@ -46391,16 +46733,62 @@ export function installDom(
     return -range.comparePoint(b, bo);
   };
 
+  /** A `Range` as this realm holds it: the one handed in, or, for one a
+   *  same-origin frame's realm made — a `Range` of no class here, whose
+   *  getters answer that realm's nodes and whose id is that realm's host's
+   *  — a range of this realm's at its points, each node handed across
+   *  (`idOf`). WPT's editing helpers make their ranges with the page's
+   *  `document.createRange()` and add them to a frame's selection. */
+  const rangeHere = (range: Any): Any => {
+    if (range instanceof Range) return range;
+    if (
+      typeof range === 'object' &&
+      range !== null &&
+      typeof range._id === 'number' &&
+      typeof range.setStart === 'function' &&
+      typeof range.cloneRange === 'function'
+    ) {
+      const here = document.createRange();
+      const [sc, so, ec, eo] = [
+        range.startContainer,
+        range.startOffset,
+        range.endContainer,
+        range.endOffset,
+      ];
+      here.setStart(sc, so);
+      here.setEnd(ec, eo);
+      return here;
+    }
+    throw new TypeError(
+      "Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.",
+    );
+  };
+
   class Selection {
+    /** The document this is the selection of (Selection API 2, "the
+     *  document associated with this"): the realm's, or a document a frame
+     *  of the page shows that has no realm of its own (`selectionOf`), whose
+     *  selection is no reader's and is drawn by no host here. */
+    _doc: Any;
     /** The range, as this realm last had it; `_range` reads it current. */
     _kept: Any = null;
     _backward = false;
     _told = false;
+    constructor(doc: Any) {
+      this._doc = doc;
+    }
+    /** Whether a node is in the document, or in a shadow tree of it
+     *  (Selection API 2: "It could be in a shadow tree of the same
+     *  document"): the document is its shadow-including root. */
+    _holds(node: Any): boolean {
+      return node.getRootNode({ composed: true }) === this._doc;
+    }
     /** The range, with the reader's selection taken in first where they
      *  selected something since this realm last heard of it or set it: a
      *  press and a drag in the document select, and the page's selection
      *  is that one (Selection API 2). */
     get _range(): Any {
+      if (this._doc !== document) return this._kept;
       const told = call('documentSelection');
       // none is no news: core lets its highlight go at a press or a key,
       // where the page's selection, a caret an edit is made at, stands
@@ -46427,7 +46815,7 @@ export function installDom(
       setTimer(
         () => {
           this._told = false;
-          dispatch(document, trusted(new Event('selectionchange')));
+          dispatch(this._doc, trusted(new Event('selectionchange')));
         },
         0,
         [],
@@ -46450,6 +46838,8 @@ export function installDom(
       this._kept = range;
       this._backward = backward;
       if (!same) this._changed();
+      // a frame's document's is the realm's to keep, and no host's to draw
+      if (this._doc !== document) return;
       // and drawn as the reader's is, where it is the document's; a caret
       // is no selection of the reader's, and leaves theirs none
       const drawn =
@@ -46518,10 +46908,14 @@ export function installDom(
       return [r.cloneRange()];
     }
     addRange(range: Any): void {
-      if (!(range instanceof Range) || this._range) return;
-      const root = range.startContainer?.getRootNode?.();
-      if (root !== document) return;
-      this._set(range, false);
+      const here = rangeHere(range);
+      if (this._range) return;
+      // the range's boundary points share a root, which is the document
+      // or a shadow tree of it: the text says its root, and the engines
+      // take a range in a shadow tree, which an editing host in one is
+      // selected by (WPT's editing/other/*-shadow-*)
+      if (!this._holds(here.startContainer)) return;
+      this._set(here, false);
     }
     removeRange(range: Any): void {
       if (range !== this._range) {
@@ -46543,7 +46937,8 @@ export function installDom(
       }
       const at = Number(offset) >>> 0;
       checkPoint(node, at);
-      if (node.getRootNode() !== document) return;
+      // the document a shadow-including inclusive ancestor of it
+      if (!this._holds(node)) return;
       const range = document.createRange();
       range.setStart(node, at);
       this._set(range, false);
@@ -46567,7 +46962,7 @@ export function installDom(
       if (!this._range) {
         throw new DOMException('There is no selection.', 'InvalidStateError');
       }
-      if (node.getRootNode() !== document) return;
+      if (!this._holds(node)) return;
       this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
     }
     setBaseAndExtent(
@@ -46580,9 +46975,11 @@ export function installDom(
       const fo = Number(focusOffset) >>> 0;
       checkPoint(anchor, ao);
       checkPoint(focus, fo);
+      // both in the document or a shadow tree of it, and in one tree: a
+      // range has one root, and which point is first is asked of it
       if (
-        anchor.getRootNode() !== document ||
-        focus.getRootNode() !== document
+        !this._holds(anchor) ||
+        anchor.getRootNode() !== focus.getRootNode()
       ) {
         return;
       }
@@ -46604,7 +47001,7 @@ export function installDom(
           'InvalidNodeTypeError',
         );
       }
-      if (node.getRootNode() !== document) return;
+      if (node.getRootNode() !== this._doc) return;
       // from its start to its child count, which a text's is 0 (Selection
       // API 3, `selectAllChildren`)
       const range = document.createRange();
@@ -46617,7 +47014,7 @@ export function installDom(
     }
     containsNode(node: Any, partly: Any = false): boolean {
       const r = this._range;
-      if (!r || node.getRootNode() !== document) return false;
+      if (!r || node.getRootNode() !== this._doc) return false;
       if (partly) return r.intersectsNode(node);
       const parent = node.parentNode;
       if (!parent) return false;
@@ -46736,8 +47133,25 @@ export function installDom(
       configurable: true,
     });
   }
-  const selection = new Selection();
+  const selection = new Selection(document);
   selections.add(selection);
+  /** The selections of the documents a frame of the page shows that have
+   *  no realm of their own, which a window of this realm stands for
+   *  (`frameWindowOf`): each document has one (Selection API 2), and a
+   *  range in a frame's document is no range of the page's. */
+  const frameSelections = new WeakMap<object, Any>();
+  /** The selection of a document a window of this realm shows: the realm's
+   *  own, or a frame's, made the first time it is asked for. */
+  const selectionOf = (doc: Any): Any => {
+    if (doc === document) return selection;
+    let held = frameSelections.get(doc);
+    if (!held) {
+      held = new Selection(doc);
+      selections.add(held);
+      frameSelections.set(doc, held);
+    }
+    return held;
+  };
   /** Not a page's to make (WebIDL: an interface with no constructor). */
   const SelectionInterface = function Selection(): never {
     throw new TypeError('Illegal constructor');
@@ -48687,7 +49101,186 @@ export function installDom(
     );
     if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
   }
+
+  // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
+
+  /** An origin as an `Origin` holds it: a tuple origin by its serialization,
+   *  or an opaque one by a key nothing else has (`opaqueKey`), the host's for
+   *  a document's and made here for every other. */
+  type OriginRecord =
+    { tuple: string; site?: string } | { opaque: string; site?: undefined };
+  const ORIGINS = new WeakMap<object, OriginRecord>();
+  let opaqueOrigins = 0;
+  const newOpaqueKey = (): string => `r${++opaqueOrigins}`;
+  const newOpaque = (): OriginRecord => ({ opaque: newOpaqueKey() });
+  /** This realm's own opaque origin where the host has none to say. */
+  let ownOpaque: string | null = null;
+  /** This global's origin (its document's, or its worker's), as `Origin`
+   *  holds it: the same opaque origin each time it is asked. */
+  const ownOriginRecord = (): OriginRecord => {
+    const serialized = documentOrigin();
+    if (serialized !== 'null') return { tuple: serialized };
+    const key = call('opaqueKey');
+    return {
+      opaque:
+        typeof key === 'string' && key ? key : (ownOpaque ??= newOpaqueKey()),
+    };
+  };
+  /** A URL's origin (URL Standard, 4.6): a blob URL this realm made is of
+   *  this realm, and an origin no tuple says is a new opaque one. */
+  const urlOriginRecord = (href: string): OriginRecord => {
+    if (blobUrls.has(href) || mediaSourceUrls.has(href)) {
+      return ownOriginRecord();
+    }
+    const serialized = urlParts(href)?.origin;
+    return typeof serialized === 'string' && serialized !== 'null'
+      ? { tuple: serialized }
+      : newOpaque();
+  };
+  /** The origins trusted messages came from, by their events (HTML 9.2,
+   *  MessageEvent's "extract an origin"): an event a page constructs has
+   *  none, whatever its `origin` says. */
+  const messageOrigins = new WeakMap<object, OriginRecord>();
+  /** What a message from another realm says of its sender: `key` is the
+   *  host's for an opaque one, and a realm this one is linked to is of one
+   *  origin-domain with it. */
+  const noteMessageOrigin = (ev: Any, origin: string, key?: string): void => {
+    if (origin === '') return;
+    messageOrigins.set(
+      ev,
+      origin !== 'null'
+        ? { tuple: origin }
+        : key
+          ? { opaque: key }
+          : key === undefined
+            ? ownOriginRecord()
+            : newOpaque(),
+    );
+  };
+  /** The origin a platform object has to give (HTML 7.1.1.3, "extract an
+   *  origin"), or null where it has none, or none that this realm may see.
+   *  `Location` is no such object. */
+  const extractOrigin = (value: Any): OriginRecord | null => {
+    const held = ORIGINS.get(value);
+    if (held) return held;
+    if (value === G) return ownOriginRecord();
+    if (windowProxies.has(value) || proxiedFrames.has(value)) {
+      // a window of another origin-domain throws on what this asks it, and
+      // one this realm can reach of no address's origin is of its own. A
+      // frame's window with no realm of its own has its document's, which
+      // its location says
+      try {
+        const own = Reflect.get(value, '__origin', value);
+        const serialized =
+          typeof own === 'function'
+            ? str(own())
+            : str(Reflect.get(value, 'location', value).origin);
+        return serialized === 'null'
+          ? ownOriginRecord()
+          : { tuple: serialized };
+      } catch {
+        return null;
+      }
+    }
+    const said = messageOrigins.get(value);
+    if (said) return said;
+    if (value instanceof URL) return urlOriginRecord(value.href);
+    // a hyperlink: its URL's origin, or none where it has no URL (HTML
+    // 4.6.6). Chrome and Safari take an SVG `<a>` as one too.
+    if (value instanceof SVGAElement) {
+      const linked =
+        attrValue(value, 'href') !== null ||
+        value.getAttributeNS('http://www.w3.org/1999/xlink', 'href') !== null;
+      const address = linked ? svgLinkAddress(value) : null;
+      return address === null ? null : urlOriginRecord(address);
+    }
+    if (
+      value instanceof HTMLAnchorElement ||
+      value instanceof HTMLAreaElement ||
+      value instanceof MathMLAnchorElement
+    ) {
+      const raw = attrValue(value, 'href');
+      if (raw === null) return null;
+      const base = value.ownerDocument?.baseURI ?? document.baseURI;
+      const parsed = URL.parse(raw, str(base));
+      return parsed ? urlOriginRecord(parsed.href) : null;
+    }
+    return null;
+  };
+  const originRecordOf = (self: Any): OriginRecord => {
+    const record = ORIGINS.get(self);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  const otherOrigin = (other: Any, method: string): OriginRecord => {
+    const record = ORIGINS.get(other);
+    if (!record) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'Origin': parameter 1 is not of type 'Origin'.`,
+      );
+    }
+    return record;
+  };
+  /** A tuple origin's site (HTML 7.1.1.2, "obtain a site"), its scheme and
+   *  registrable domain, which only the host's Public Suffix List says. */
+  const siteOf = (record: OriginRecord): string | null => {
+    if (!('tuple' in record)) return null;
+    return (record.site ??= str(call('originSite', record.tuple)));
+  };
+  const madeOrigin = (record: OriginRecord): Any => {
+    const origin = Object.create(Origin.prototype);
+    ORIGINS.set(origin, record);
+    return origin;
+  };
+  class Origin {
+    constructor() {
+      ORIGINS.set(this, newOpaque());
+    }
+    static from(value: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'from' on 'Origin': 1 argument required, but only 0 present.",
+        );
+      }
+      if (typeof value === 'string') {
+        const parsed = URL.parse(value);
+        if (parsed) return madeOrigin(urlOriginRecord(parsed.href));
+      } else if (value !== null && typeof value === 'object') {
+        const record = extractOrigin(value);
+        if (record) return madeOrigin(record);
+      }
+      throw new TypeError(
+        "Failed to execute 'from' on 'Origin': The value has no origin.",
+      );
+    }
+    get opaque(): boolean {
+      return 'opaque' in originRecordOf(this);
+    }
+    isSameOrigin(other: Any): boolean {
+      const a = originRecordOf(this);
+      const b = otherOrigin(other, 'isSameOrigin');
+      return 'tuple' in a
+        ? 'tuple' in b && a.tuple === b.tuple
+        : 'opaque' in b && a.opaque === b.opaque;
+    }
+    isSameSite(other: Any): boolean {
+      const a = originRecordOf(this);
+      const b = otherOrigin(other, 'isSameSite');
+      if ('opaque' in a) return 'opaque' in b && a.opaque === b.opaque;
+      return 'tuple' in b && siteOf(a) === siteOf(b);
+    }
+  }
+  for (const key of ['opaque', 'isSameOrigin', 'isSameSite']) {
+    Object.defineProperty(Origin.prototype, key, { enumerable: true });
+  }
+  Object.defineProperty(Origin, 'from', { enumerable: true });
+  Object.defineProperty(Origin.prototype, Symbol.toStringTag, {
+    value: 'Origin',
+    configurable: true,
+  });
+
   const classes: Record<string, Any> = {
+    Origin,
     DOMException,
     QuotaExceededError,
     ...SVG.interfaces,
@@ -50085,7 +50678,7 @@ export function installDom(
     if (!allowed) return;
     setTimer(
       () => {
-        const ev = new MessageEvent('message', {
+        const ev = deliveredMessage('message', {
           data,
           origin: location.origin,
           source: G,
@@ -51311,7 +51904,7 @@ export function installDom(
       dispatch(target, ev);
       return true;
     }
-    const ev = new MessageEvent('message', {
+    const ev = deliveredMessage('message', {
       data: made.data,
       origin: '',
       ports: made.ports,
@@ -52007,11 +52600,14 @@ export function installDom(
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {
+      // a refresh the document declares runs from now: one its markup has,
+      // which its `load` taking the `<meta>` out does not undo, and one
+      // its `load` put in
+      declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatch(windowTarget, ev);
       completelyLoaded = true;
-      // a refresh the document declares runs from now
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`)
@@ -52630,6 +53226,7 @@ export function installDom(
     from: number,
     ports: Any[],
     type = 'message',
+    key?: string,
   ): void => {
     const source =
       from < 0
@@ -52639,8 +53236,9 @@ export function installDom(
           : frameProxyOf(wrap(from));
     setTimer(
       () => {
-        const ev = new MessageEvent(type, { data, origin, source, ports });
+        const ev = deliveredMessage(type, { data, origin, source, ports });
         ev.isTrusted = true;
+        noteMessageOrigin(ev, origin, key);
         dispatch(windowTarget, ev);
       },
       0,
@@ -52652,17 +53250,26 @@ export function installDom(
   // says the origin and the source of (`postAcross`): a string made again
   // here, the ports in it each at the end of a wire back to that realm
   entry('__messageAcross', () => {
-    const [text, origin, from] = input();
+    // `key` is the host's for a sender of an opaque origin (`opaqueKey`)
+    const [text, origin, from, key] = input();
+    const sender = typeof key === 'string' ? key : '';
     let made: Any;
     try {
       made = deserializeWith(str(text), realmAcross(Number(from)));
     } catch {
       // HTML 9.3.3, "window post message steps": what could not be made
       // again here is the window's `messageerror`, from where it came
-      tellMessage(null, str(origin), Number(from), [], 'messageerror');
+      tellMessage(null, str(origin), Number(from), [], 'messageerror', sender);
       return true;
     }
-    tellMessage(made.data, str(origin), Number(from), made.ports);
+    tellMessage(
+      made.data,
+      str(origin),
+      Number(from),
+      made.ports,
+      'message',
+      sender,
+    );
     return true;
   });
   // and a port's along a wire from one, or a frame of a canvas it shows
@@ -52848,24 +53455,32 @@ export function installDom(
         doc._ready = 'complete';
       }
     }
+    // a frame's document of this realm's loaded: a refresh it declares runs
+    // from now (`declarativeRefresh`), one its markup has before the frame's
+    // `load`, which taking the `<meta>` out does not undo, and one the
+    // `load` put in after it
+    const refresh = (): void => {
+      if (
+        type !== 'load' ||
+        !(
+          target instanceof HTMLIFrameElement ||
+          target instanceof HTMLFrameElement
+        ) ||
+        linkedFrames.get(target._id)
+      ) {
+        return;
+      }
+      const doc = frameDocumentOf(target);
+      if (!doc) return;
+      void frameWindowOf(doc, target).navigation;
+      const made = frameSessions.get(doc);
+      if (made) declarativeRefresh(doc, made.session, made.navigation);
+    };
+    refresh();
     const ev = new Event(String(type), { bubbles: bubbles === true });
     ev.isTrusted = true;
     const told = dispatch(target, ev);
-    // a frame's document of this realm's loaded: a refresh it declares runs
-    // from now (`declarativeRefresh`)
-    if (
-      type === 'load' &&
-      (target instanceof HTMLIFrameElement ||
-        target instanceof HTMLFrameElement) &&
-      !linkedFrames.get(target._id)
-    ) {
-      const doc = frameDocumentOf(target);
-      if (doc) {
-        void frameWindowOf(doc, target).navigation;
-        const made = frameSessions.get(doc);
-        if (made) declarativeRefresh(doc, made.session, made.navigation);
-      }
-    }
+    refresh();
     return told;
   });
 
