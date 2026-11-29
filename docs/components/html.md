@@ -689,15 +689,26 @@ element's `charset` and then its document's.
 A host that has a document's bytes finds its encoding with `sniffEncoding`,
 which is HTML's sniffing algorithm: a byte order mark, then the label the
 transport gave, then a `<meta>` in the first kilobyte, then the parent's
-encoding and windows-1252, as a browser falls back. It adds one step of its
-own, before the parent: a document with no label that is valid UTF-8 and is not
-ASCII is UTF-8, where Chrome shows its bytes as windows-1252. `HtmlNetwork.html`
-does all of this and answers with the name it found. A host streaming a
-document asks `sniffEncoding` of its first kilobyte, and `htmlTextDecoder` for
-a decoder that takes the rest a chunk at a time:
+encoding, then what the bytes read best in, and windows-1252, as a browser
+falls back.
+A document that names nothing and has bytes past ASCII is decoded in every
+legacy encoding a browser detects, and the text each comes to is scored for how
+much it reads like a language that encoding is written in, as Firefox's
+chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, ISO-2022-JP, KOI8-U,
+IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
+windows-1252 wins every tie, so a page of English with a © in it stays there.
+UTF-8 is never detected: the standard says a user agent should not, and a
+browser shows a network page that names no encoding and is in UTF-8 as
+windows-1252, which this does too.
+`HtmlNetwork.html` does all of this and answers with the name it found.
+The detection needs the codecs loaded, so a host that has a document's bytes
+asks `sniffDocumentEncoding`, which loads them only for a page that names no
+encoding and is not ASCII.
+A host streaming a document asks it of its first kilobyte, and
+`htmlTextDecoder` for a decoder that takes the rest a chunk at a time:
 
 ```tsx
-const charset = sniffEncoding(head, response.charset);
+const charset = await sniffDocumentEncoding(head, response.charset);
 const decoder = await htmlTextDecoder(charset);
 let source = decoder.decode(head, { stream: true });
 ```

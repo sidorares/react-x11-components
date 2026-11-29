@@ -112,15 +112,115 @@ test('a document is in what its byte order mark says, then its transport, then a
   assert.equal(sniffEncoding(latin('plain'), null, 'EUC-JP'), 'EUC-JP');
   assert.equal(sniffEncoding(latin('plain')), 'windows-1252');
   assert.equal(sniffEncoding(latin('caf\xe9')), 'windows-1252');
-  // what no label says and only UTF-8 could be, where a browser would show
-  // its bytes as windows-1252
-  assert.equal(sniffEncoding(latin('caf\xc3\xa9')), 'UTF-8');
+  // no label and nothing but UTF-8 could be is no reason to be UTF-8: a
+  // browser shows its bytes as windows-1252
+  assert.equal(sniffEncoding(latin('caf\xc3\xa9')), 'windows-1252');
   assert.equal(
     xmlEncoding(latin('<?xml version="1.0" encoding="koi8-r"?>')),
     'KOI8-R',
   );
   assert.equal(xmlEncoding(latin('<?xml version="1.0"?>')), null);
   assert.equal(bomEncoding(latin('plain')), null);
+});
+
+test('a document that names no encoding is in what its bytes read best in, early or late, and never UTF-8', () => {
+  const page = (encoding: string, text: string, late = false): Uint8Array => {
+    const head = latin(
+      `<!doctype html><title>t</title>${late ? `<!-- ${'x'.repeat(2048)} -->` : ''}<p>`,
+    );
+    return Uint8Array.from([
+      ...head,
+      ...encodeForForm(encoding, text),
+      ...latin('</p>'),
+    ]);
+  };
+  const cases: [string, string][] = [
+    ['GBK', '今天天气很好。我们去公园散步，然后和朋友一起喝咖啡。'],
+    ['Big5', '今天天氣很好。我們去公園散步，然後和朋友一起喝咖啡。'],
+    ['Shift_JIS', '今日はとても良い天気です。公園を散歩します。'],
+    ['EUC-JP', '今日はとても良い天気です。公園を散歩します。'],
+    ['EUC-KR', '오늘 날씨가 정말 좋습니다. 감사합니다.'],
+    ['windows-1251', 'Сегодня хорошая погода. Мы пойдём гулять в парк.'],
+    ['KOI8-U', 'Сьогодні гарна погода. Ми підемо гуляти в парк.'],
+    ['ISO-8859-5', 'Сегодня хорошая погода. Мы пойдём гулять в парк.'],
+    ['IBM866', 'Сегодня хорошая погода. Мы пойдём гулять в парк.'],
+    ['ISO-8859-7', 'Σήμερα ο καιρός είναι πολύ ωραίος.'],
+    ['windows-1255', 'היום מזג האוויר יפה מאוד. אנחנו הולכים לטייל.'],
+    // visual Hebrew: its final letters start its words
+    ['ISO-8859-8', '.דואמ הפי ריוואה גזמ םויה'],
+    ['windows-1256', 'الطقس جميل جدا اليوم. سنذهب إلى الحديقة.'],
+    ['windows-874', 'วันนี้อากาศดีมาก เราจะไปเดินเล่นที่สวนสาธารณะ'],
+    ['windows-1250', 'Wczoraj poszliśmy do sklepu, żeby kupić chleb i masło.'],
+    ['ISO-8859-2', 'Wczoraj poszliśmy do sklepu, żeby kupić chleb i masło.'],
+    [
+      'windows-1257',
+      'Šiandien labai graži diena. Mes einame į parką pasivaikščioti.',
+    ],
+    [
+      'windows-1254',
+      'Akşam arkadaşlarımla buluşup şehir merkezinde yemek yiyeceğiz.',
+    ],
+    [
+      'windows-1252',
+      'Le château est situé près de la forêt, et l’été était très chaud.',
+    ],
+    [
+      'windows-1252',
+      'Die Straße führt über die Brücke. Schöne Grüße aus München.',
+    ],
+    [
+      'windows-1252',
+      'Þetta er einföld prófun á íslensku. Við förum í ferðalag.',
+    ],
+  ];
+  for (const [encoding, text] of cases) {
+    for (const late of [false, true]) {
+      assert.equal(
+        sniffEncoding(page(encoding, text, late)),
+        encoding,
+        `${encoding}: ${text}${late ? ', late' : ''}`,
+      );
+    }
+  }
+  // English with what a page in it writes past ASCII is in the fallback: a
+  // symbol, an ordinal, a run of no-break spaces are no language's letters
+  for (const text of [
+    'Copyright © 2021',
+    'It costs €9.',
+    'Nº1 and 42.º',
+    'No-break\xa0\xa0\xa0\xa0spaces',
+    'A café near the station, and it’s “fine”.',
+  ]) {
+    assert.equal(
+      sniffEncoding(page('windows-1252', text)),
+      'windows-1252',
+      text,
+    );
+  }
+  assert.equal(
+    sniffEncoding(latin('<p>All of it plain English.</p>')),
+    'windows-1252',
+  );
+  // UTF-8 is never detected, Japanese in it least of all
+  const utf8 = new TextEncoder().encode('<p>これは文字実験です。</p>');
+  assert.notEqual(sniffEncoding(utf8), 'UTF-8');
+  assert.equal(
+    sniffEncoding(
+      Uint8Array.from([
+        ...latin('<p>'),
+        ...encodeForForm('ISO-2022-JP', 'これは文字です'),
+        ...latin('</p>'),
+      ]),
+    ),
+    'ISO-2022-JP',
+  );
+  // and what was declared, and a parent's encoding, come before it
+  const koi8 = page(
+    'KOI8-U',
+    'Сьогодні гарна погода. Ми підемо гуляти в парк.',
+  );
+  assert.equal(sniffEncoding(koi8, 'iso-8859-2'), 'ISO-8859-2');
+  assert.equal(sniffEncoding(koi8, null, 'windows-1252'), 'windows-1252');
 });
 
 test('a decoder reads what a runtime’s does not: UHC, HKSCS, gb18030’s ranges', () => {
@@ -360,6 +460,10 @@ test('HtmlNetwork decodes a document in what it finds, and says what it found', 
       Uint8Array.from([...latin('<meta charset=big5>'), 0x88, 0x62]),
     ],
     'https://example.test/none': ['text/html', latin('caf\xe9')],
+    'https://example.test/detected': [
+      'text/html',
+      encodeForForm('GBK', '今天天气很好。我们去公园散步。'),
+    ],
   };
   const fetched = t.mock.method(globalThis, 'fetch', async (url: string) => {
     const [type, bytes] = answers[url];
@@ -375,7 +479,10 @@ test('HtmlNetwork decodes a document in what it finds, and says what it found', 
   const none = await network.html('https://example.test/none');
   assert.equal(none.charset, 'windows-1252');
   assert.equal(none.source, 'café');
-  assert.equal(fetched.mock.callCount(), 3);
+  const detected = await network.html('https://example.test/detected');
+  assert.equal(detected.charset, 'GBK');
+  assert.equal(detected.source, '今天天气很好。我们去公园散步。');
+  assert.equal(fetched.mock.callCount(), 4);
 });
 
 /** A page whose scripts run, in `charset`, and what it logged. */
