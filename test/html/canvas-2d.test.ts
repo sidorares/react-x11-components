@@ -124,6 +124,34 @@ test('drawImage is clipped, casts a shadow, takes the transform and reads itself
   ]);
 });
 
+test('drawFocusIfNeeded rings the path where its fallback element has the focus, and leaves the state as it was', async () => {
+  // WPT's drawFocusIfNeeded_001, 004 and 005: it drew nothing
+  const out = await inPage(
+    `var c2 = document.getElementById('c2'), y = c2.getContext('2d');
+     var inside = document.getElementById('inside'), outside = document.getElementById('outside');
+     var ink = function () {
+       var d = y.getImageData(0, 0, 40, 40).data, n = 0;
+       for (var i = 3; i < d.length; i += 4) if (d[i]) n += 1;
+       return n;
+     };
+     y.rect(5, 5, 30, 30);
+     y.drawFocusIfNeeded(inside);
+     var unfocused = ink();
+     outside.focus(); y.drawFocusIfNeeded(outside);
+     var notInCanvas = ink();
+     inside.focus(); y.drawFocusIfNeeded(inside);
+     var ringed = ink();
+     y.clearRect(0, 0, 40, 40);
+     var p = new Path2D(); p.rect(10, 10, 10, 10);
+     y.drawFocusIfNeeded(p, inside);
+     var path = ink();
+     return [unfocused, notInCanvas, ringed > 100, path > 30 && path < ringed,
+       y.strokeStyle, y.lineWidth, thrown(function () { y.drawFocusIfNeeded({}); })];`,
+    '<canvas id="c2" width="40" height="40"><button id="inside">in</button></canvas><button id="outside">out</button>',
+  );
+  assert.deepEqual(out, [0, 0, true, true, '#000000', 1, 'TypeError']);
+});
+
 test("drawImage's arguments are Web IDL's", async () => {
   const out = await inPage(
     `return [
