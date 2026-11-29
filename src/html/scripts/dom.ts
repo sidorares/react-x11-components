@@ -19422,8 +19422,50 @@ export function installDom(
       if (!originClean(source)) TAINTED_PATTERNS.add(pattern);
       return pattern;
     }
-    drawFocusIfNeeded(): void {}
+    /**
+     * A focus ring along the path, the current one or one given, where an
+     * element of the canvas's fallback content has the focus (HTML
+     * 4.12.5.1.15); nothing otherwise. It is drawn as the document draws
+     * one, over what is there and under no shadow, alpha or filter, and
+     * leaves the context's state as it was.
+     */
+    drawFocusIfNeeded(a: Any, b?: Any): void {
+      const given = RASTER.pathOf(a);
+      const element = given ? b : a;
+      if (!(element instanceof Element)) {
+        throw new TypeError(
+          `Failed to execute 'drawFocusIfNeeded' on 'CanvasRenderingContext2D': parameter ${given ? 2 : 1} is not of type 'Element'.`,
+        );
+      }
+      const doc = (element as Any).ownerDocument;
+      if (!doc || doc.activeElement !== element) return;
+      if (!this._canvas.contains(element) || element === this._canvas) return;
+      const state = this._state;
+      const was = { ...state };
+      const dash = this._dash;
+      Object.assign(state, {
+        strokeStyle: FOCUS_RING,
+        lineWidth: 2,
+        lineCap: 'butt',
+        lineJoin: 'miter',
+        globalAlpha: 1,
+        globalCompositeOperation: 'source-over',
+        shadowColor: 'rgba(0, 0, 0, 0)',
+        filter: 'none',
+      });
+      this._dash = [];
+      try {
+        if (given) this.stroke(a);
+        else this.stroke();
+      } finally {
+        Object.assign(state, was);
+        this._dash = dash;
+      }
+    }
   }
+  /** What a focus ring is drawn in: Chrome's, a dark one, which shows on a
+   *  light canvas as the document's own shows on a light page. */
+  const FOCUS_RING = '#101010';
   /** A `CanvasFillRule`: what is neither of its two is a `TypeError`. */
   const fillRuleOf = (v: Any): string => {
     if (v === undefined) return 'nonzero';
