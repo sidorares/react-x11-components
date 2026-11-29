@@ -8057,9 +8057,9 @@ after the name say: `play`, `play-once`, `play-forwards`, `play-backwards`,
 where there is one, on deactivation.
 While it waits for its trigger's first action a page reads it as paused, and
 it tells no `animationstart` until that action plays it.
-An entry may hear several triggers, `--a play --b pause`, and the list repeats
-as the other animation lists do; the `animation` shorthand sets it back to
-`none`.
+An entry hears one trigger, with one action or two (csswg-drafts#12399), and
+the list repeats as the other animation lists do; the `animation` shorthand
+sets it back to `none`.
 A trigger is defined by `timeline-trigger` — a name, a source, an activation
 range and after a `/` an active range — or its longhands
 (`timeline-trigger-name`, `-source`, `-activation-range` and its `-start` and
@@ -8077,7 +8077,10 @@ A range is `normal`, a length or a percentage, or one of `cover`, `contain`,
 percentage into it.
 A trigger activates when its timeline is inside its activation range and
 deactivates when it leaves its active range, which is the activation range
-where none is given.
+where none is given, and either end of which may be `auto`, the activation
+range's; a name of `none` in a list defines no trigger at its place.
+`getComputedStyle` reads each of them back as Chromium writes them, lengths
+resolved and a source in its canonical form.
 It is asked after each layout and each scroll, an element's or the pane's.
 An animation hears the last element in the document's order to define the
 name, but one defined inside an element whose `trigger-scope` names it, or is

@@ -69,7 +69,10 @@ export function parseAnimationTrigger(
       return undefined;
     }
   }
-  if (!out.length || out.some((t) => !t.actions.length)) return undefined;
+  // one trigger an animation, with one action or two (csswg-drafts#12399)
+  if (out.length !== 1 || !out[0].actions.length || out[0].actions.length > 2) {
+    return undefined;
+  }
   return out;
 }
 
@@ -121,14 +124,17 @@ const END = RANGE_END;
 
 /**
  * An element's timeline triggers, each longhand's list as computed: as many
- * as `names` has, the other lists repeating. `active` null is `auto`, the
- * activation range.
+ * as `names` has, the other lists repeating, a name of `''` an item of
+ * `none`, which defines none. An end of `active` that is null is `auto`,
+ * the activation range's. `sourceText` is each source as written, which
+ * `getComputedStyle` reads back.
  */
 export interface TimelineTriggers {
   readonly names: readonly string[];
   readonly sources: readonly TriggerSource[];
+  readonly sourceText: readonly string[];
   readonly activation: readonly (readonly [RangeEdge, RangeEdge])[];
-  readonly active: readonly (readonly [RangeEdge, RangeEdge] | null)[];
+  readonly active: readonly (readonly [RangeEdge | null, RangeEdge | null])[];
 }
 
 const VIEW: TriggerSource = { kind: 'view', axis: 'block', inset: [0, 0] };
@@ -137,8 +143,9 @@ const VIEW: TriggerSource = { kind: 'view', axis: 'block', inset: [0, 0] };
 export const NO_TIMELINE_TRIGGERS: TimelineTriggers = {
   names: [],
   sources: [VIEW],
+  sourceText: ['auto'],
   activation: [[START, END]],
-  active: [null],
+  active: [[null, null]],
 };
 
 /** One timeline trigger, its lists read at its index. */
@@ -154,13 +161,15 @@ export interface TimelineTrigger {
 export function timelineTriggersOf(t: TimelineTriggers): TimelineTrigger[] {
   const out = new Map<string, TimelineTrigger>();
   t.names.forEach((name, i) => {
+    if (!name) return;
     const activation = t.activation[i % t.activation.length];
+    const [from, to] = t.active[i % t.active.length];
     out.delete(name);
     out.set(name, {
       name,
       source: t.sources[i % t.sources.length],
       activation,
-      active: t.active[i % t.active.length] ?? activation,
+      active: [from ?? activation[0], to ?? activation[1]],
     });
   });
   return [...out.values()];
@@ -172,6 +181,11 @@ function parseNames(value: string): string[] | undefined {
   const names: string[] = [];
   for (const item of splitCommas(value)) {
     const name = item.trim();
+    // `none` among them defines none at its place
+    if (/^none$/i.test(name)) {
+      names.push('');
+      continue;
+    }
     if (!name.startsWith('--') || name.length < 3 || /\s/.test(name)) {
       return undefined;
     }
@@ -218,9 +232,10 @@ function parseSource(
   }
   let axis: TimelineAxis | null = null;
   const inset: Len[] = [];
-  for (const part of parts) {
+  for (const [k, part] of parts.entries()) {
     const a = axisOf(part);
-    if (a && !axis && !inset.length) {
+    // first, or last after its insets
+    if (a && !axis && (!inset.length || k === parts.length - 1)) {
       axis = a;
       continue;
     }
@@ -240,14 +255,47 @@ function parseSource(
 function parseSources(
   value: string,
   ctx: UnitContext,
-): TriggerSource[] | undefined {
-  const out: TriggerSource[] = [];
+): { sources: TriggerSource[]; sourceText: string[] } | undefined {
+  const sources: TriggerSource[] = [];
+  const sourceText: string[] = [];
   for (const item of splitCommas(value)) {
     const source = parseSource(item, ctx);
     if (!source) return undefined;
-    out.push(source);
+    sources.push(source);
+    sourceText.push(item.trim());
   }
-  return out;
+  return { sources, sourceText };
+}
+
+/** An active range, `auto` at either end the activation range's: as
+ *  `animation-range` has one, but that where a start that is no range's
+ *  name has no end, the end is `auto` (CSS Animation Triggers 1). */
+function parseActiveRange(
+  value: string,
+  ctx: UnitContext,
+): [RangeEdge | null, RangeEdge | null] | undefined {
+  const tokens = splitValue(value.trim());
+  const isAuto = (t: string | undefined) => !!t && /^auto$/i.test(t);
+  let at = 0;
+  let start: RangeEdge | null = null;
+  let named = false;
+  if (isAuto(tokens[0])) at = 1;
+  else {
+    const read = readEdge(tokens, 0, false, ctx);
+    if (!read) return undefined;
+    start = read.edge;
+    named = read.named;
+    at = read.next;
+  }
+  if (at === tokens.length) {
+    return [start, named ? { name: start!.name, offset: { pct: 100 } } : null];
+  }
+  if (isAuto(tokens[at])) {
+    return at + 1 === tokens.length ? [start, null] : undefined;
+  }
+  const end = readEdge(tokens, at, true, ctx);
+  if (!end || end.next !== tokens.length) return undefined;
+  return [start, end.edge];
 }
 
 /**
@@ -362,35 +410,33 @@ export function applyTimelineTrigger(
       return names && { ...t, names };
     }
     case 'timeline-trigger-source': {
-      const sources = parseSources(value, ctx);
-      return sources && { ...t, sources };
+      const read = parseSources(value, ctx);
+      return read && { ...t, ...read };
     }
     case 'timeline-trigger-activation-range':
     case 'timeline-trigger-active-range':
     case 'timeline-trigger-range': {
       const activation: [RangeEdge, RangeEdge][] = [];
-      const active: ([RangeEdge, RangeEdge] | null)[] = [];
+      const active: [RangeEdge | null, RangeEdge | null][] = [];
       for (const item of splitCommas(value)) {
         const halves = item.split('/');
         if (halves.length > (property === 'timeline-trigger-range' ? 2 : 1)) {
           return undefined;
         }
-        const first =
-          property === 'timeline-trigger-active-range' &&
-          /^\s*auto\s*$/i.test(halves[0])
-            ? null
-            : parseRange(halves[0], ctx);
-        if (first === undefined) return undefined;
         if (property === 'timeline-trigger-active-range') {
-          active.push(first);
+          const range = parseActiveRange(halves[0], ctx);
+          if (!range) return undefined;
+          active.push(range);
           continue;
         }
-        activation.push(first!);
+        const first = parseRange(halves[0], ctx);
+        if (!first) return undefined;
+        activation.push(first);
         if (halves[1] !== undefined) {
-          const second = parseRange(halves[1], ctx);
+          const second = parseActiveRange(halves[1], ctx);
           if (!second) return undefined;
           active.push(second);
-        } else active.push(null);
+        } else active.push([null, null]);
       }
       if (property === 'timeline-trigger-active-range') return { ...t, active };
       if (property === 'timeline-trigger-activation-range') {
@@ -404,35 +450,52 @@ export function applyTimelineTrigger(
     case 'timeline-trigger-active-range-end': {
       const end = property.endsWith('-end');
       const activeRange = property.startsWith('timeline-trigger-active-');
-      const auto = activeRange && /^\s*auto\s*$/i.test(value);
-      const edges = auto ? [] : parseEdges(value, end, ctx);
-      if (!edges) return undefined;
-      const was = activeRange ? t.active : t.activation;
-      const n = Math.max(edges.length, 1);
-      const ranges = Array.from({ length: n }, (_, i) => {
-        const range =
-          was[i % was.length] ?? t.activation[i % t.activation.length];
-        const edge = edges[i] ?? (end ? END : START);
-        return (end ? [range[0], edge] : [edge, range[1]]) as [
+      // each item an edge, or for an active range's `auto`
+      const edges: (RangeEdge | null)[] = [];
+      for (const item of splitCommas(value)) {
+        if (activeRange && /^\s*auto\s*$/i.test(item)) {
+          edges.push(null);
+          continue;
+        }
+        const one = parseEdges(item, end, ctx);
+        if (!one) return undefined;
+        edges.push(one[0]);
+      }
+      if (activeRange) {
+        const was = t.active;
+        const active = edges.map((edge, i) => {
+          const range = was[i % was.length];
+          return (end ? [range[0], edge] : [edge, range[1]]) as [
+            RangeEdge | null,
+            RangeEdge | null,
+          ];
+        });
+        return { ...t, active };
+      }
+      const was = t.activation;
+      const activation = edges.map((edge, i) => {
+        const range = was[i % was.length];
+        return (end ? [range[0], edge!] : [edge!, range[1]]) as [
           RangeEdge,
           RangeEdge,
         ];
       });
-      if (activeRange) return { ...t, active: auto ? [null] : ranges };
-      return { ...t, activation: ranges };
+      return { ...t, activation };
     }
     case 'timeline-trigger': {
       if (/^\s*none\s*$/i.test(value)) return NO_TIMELINE_TRIGGERS;
       const names: string[] = [];
       const sources: TriggerSource[] = [];
+      const sourceText: string[] = [];
       const activation: [RangeEdge, RangeEdge][] = [];
-      const active: ([RangeEdge, RangeEdge] | null)[] = [];
+      const active: [RangeEdge | null, RangeEdge | null][] = [];
       for (const item of splitCommas(value)) {
         const [head, after] = splitRangeHalf(item);
         if (head === null) return undefined;
         const tokens = splitValue(head.trim());
         let name: string | null = null;
         let source: TriggerSource | null = null;
+        let sourceWord: string | null = null;
         let at = 0;
         while (at < tokens.length && (name === null || source === null)) {
           const token = tokens[at];
@@ -443,6 +506,7 @@ export function applyTimelineTrigger(
             const s = parseSource(token, ctx);
             if (!s) break;
             source = s;
+            sourceWord = token;
           } else break;
           at += 1;
         }
@@ -450,18 +514,19 @@ export function applyTimelineTrigger(
         const rest = tokens.slice(at).join(' ');
         const range = rest ? parseRange(rest, ctx) : ([START, END] as const);
         if (!range) return undefined;
-        let second: [RangeEdge, RangeEdge] | null = null;
+        let second: [RangeEdge | null, RangeEdge | null] = [null, null];
         if (after !== null) {
-          const read = parseRange(after, ctx);
+          const read = parseActiveRange(after, ctx);
           if (!read) return undefined;
           second = read;
         }
         names.push(name);
         sources.push(source ?? VIEW);
+        sourceText.push(sourceWord ?? 'auto');
         activation.push([range[0], range[1]]);
         active.push(second);
       }
-      return { names, sources, activation, active };
+      return { names, sources, sourceText, activation, active };
     }
   }
   return undefined;
