@@ -3233,21 +3233,42 @@ of the viewport over a black `::backdrop`. `document.fullscreenElement`,
 are the spec's. The window itself does not go fullscreen: the host is not
 asked. Like `showModal()`, a request hides the popovers the element is not
 in, and refuses a showing popover or a modal dialog.
-Escape, where the page lets the key be, fires `cancel` at the last one
-opened and closes it unless that is cancelled; `close()` and
-`requestClose()` close one, `toggle` and `close` come in tasks of their
-own, and the focus goes back to what had it. Taking a modal dialog out of
-the document takes it out of the top layer. Two things are not as a
-browser has them: a browser groups the dialogs opened with no press
-between them and one Escape closes them all, where here each takes an
-Escape of its own and each `cancel` may be cancelled; and a
-`::backdrop`'s animations are drawn at rest.
+Escape, where the page lets the key be, is a close request at the
+window's close watchers (below): it fires `cancel` at an open dialog and
+closes it unless that is cancelled.
+`close()` and `requestClose()` close one, `toggle` and `close` come in tasks
+of their own, and the focus goes back to what had it.
+Taking a modal dialog out of the document takes it out of the top layer.
+One thing is not as a browser has it: a `::backdrop`'s animations are drawn
+at rest.
+
+**A close request closes the last group of the window's close watchers**
+(HTML 6.10).
+A page's `CloseWatcher`, an open dialog and a showing `auto` or `hint`
+popover each take a place on one stack as they open, and Escape processes
+its last group, from its last watcher back: a dialog's `cancel`, then its
+closing, a popover hidden, a watcher's `cancel` and `close`.
+What a page opens with no press or key of the user's since the last joins
+the last group, so one Escape closes all of it, and a `cancel` is cancelable
+only where the user's activation made its group and has not been spent by a
+`cancel` already cancelled, in any window of the page.
+`requestClose()`, a script's, is always cancelable.
+- `CloseWatcher` has `requestClose()`, `close()`, `destroy()`, `oncancel`,
+  `onclose` and a `signal` that destroys it.
+- A frame's window has a `CloseWatcher` of its own, on its own document's
+  stack, refused once the frame is gone.
+- The user's press or key in a frame gives the documents around it, and
+  those of its origin in its frames, their activation, across realms.
+- Escape a script dispatches, and a `keydown` it cancels, is no close request.
+- A key typed while a script has given the focus to a frame is the frame's
+  document's, and its Escape a close request at the frame's window.
 
 **`closedby` says what closes a dialog** (HTML 4.11.4), and `closedBy`
 reads it: `any` is closed by a press outside it, as well as by Escape;
 `closerequest`, the default for a modal dialog, by Escape alone; `none`,
-the default for a dialog `show()` opened, by neither. Escape goes to
-whichever dialog or popover opened last.
+the default for a dialog `show()` opened, by neither.
+A dialog Escape does not close is passed over in its group, which goes on
+to the watchers before it.
 
 **An `<img>` says what its image came to** (HTML 4.8.4.3). A page hears
 `load` once its pixels are in and `error` where the image failed or the
@@ -3333,7 +3354,8 @@ it is nested in, in the tree or through the button that showed it; a
 `hint` popover hides only other hints, and an `auto` popover nested in a
 hint becomes one; a `manual` popover hides nothing and is hidden by
 nothing but the page. A press and release outside the `auto` and `hint`
-popovers hides those it is not in, and Escape hides the last one.
+popovers hides those it is not in, and Escape hides the last group of
+them with the dialogs and the page's `CloseWatcher`s in it.
 `beforetoggle`, which can cancel a show, comes first, and one `toggle`
 comes in a task of its own for any number of changes before it runs.
 Taking a popover out of the document hides it.
