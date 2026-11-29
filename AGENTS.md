@@ -2549,7 +2549,14 @@ is; where the network follows the redirects, `FetchMetadata.referrer` and
 `referrerPolicy` have `_exchange` do the same. So **anything new that makes
 a request for a document says its referrer and its policy** — the
 element's `referrerpolicy`, else `documentReferrerPolicy()` — or it goes
-under the default whatever the page said.
+under the default whatever the page said. A request handed to the host's
+`fetch` that the network follows the redirects of says both too
+(`FetchRequest.referrerPolicy`), as a worker's own script does, from the
+address and the policy its owner had as it made the worker
+(`WorkerInit.referrer`): asked for without them, every worker's script,
+a dedicated one's and a shared one's, went with the page's address as it
+was loaded and the default policy, whatever a `<meta>`, a header or
+`replaceState` said since.
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
@@ -2794,8 +2801,27 @@ names where they differ. Eight things are load-bearing.
 
 A `<base>` changed after an image started to wait resolves it against the new
 one, where HTML has it resolved as it starts (WPT's
-`image-loading-lazy-base-url`), and `<iframe loading="lazy">` is not read:
-what a frame shows is the host's (`renderEmbedded`).
+`image-loading-lazy-base-url`).
+
+**A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
+view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
+`HtmlViewNode.lazyNear`). One with `loading="lazy"`, in its realm's own
+document, where scripts run, sent to its `srcdoc` or to what its `src` names
+but for the `about:blank` it is put in at, keeps its first `about:blank` and
+what it would have gone to — the address its `src` resolved to against the
+base then, its referrer policy then, the blob a blob URL held then — and
+goes there after a paint that finds it near, by the lazy image's distances
+(`_lazyAway`), or as its `loading` turns eager. Three things are
+load-bearing. **It goes at a paint, never in the change that sent it**, as
+HTML's lazy load observer is told at a rendering update, and it holds the
+page's `load` until a paint finds it far (`lazyNear` false): one in view loads
+before the page does, as in every browser, and one below holds nothing; sent
+on while in view, it was loaded at once, and a frame scrolled away in the same
+task went where it was sent eagerly. **Anything new that sends a frame
+somewhere goes through `_loadFrame`**, which asks first, and what a
+`location` sends it to is no attribute's and does not wait. And a frame's
+document with no realm of its own has a view of its own, which the page's
+cannot speak for, so its frames load as they did.
 
 **A cache kept by an element is dropped by what can make it stale.** A
 `refresh()` is an application saying it changed the tree — anything in it,
@@ -4232,6 +4258,24 @@ typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
 
+**A selection is its document's, and a range in a shadow tree of that
+document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
+`rangeHere`). The engines add a range an editing host in a shadow root is
+selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
+whether the document is the node's shadow-including root, where they asked
+for its root. A frame's
+document that has no realm of its own has a selection of its own, which its
+window and its document answer, and no host draws: the frame's window had
+the page's, which took no range of the frame's document. And a `Range` a
+same-origin frame's realm made is of no class here, its nodes that realm's,
+so `addRange` takes it at its points into one of this realm's. Three things
+are load-bearing. **Anything new that hands out a document's selection goes
+through `selectionOf`**. **Anything that asks whether a selection can hold a
+node asks `_holds`**, never `getRootNode() === document`. And **a range
+copied from another realm is not the object handed in**, so `getRangeAt(0)`
+answers this realm's copy, where a browser, whose nodes are one object
+whatever realm reads them, answers the same range.
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the
@@ -4390,6 +4434,23 @@ things are load-bearing:
 - **A focused stop is not the selection's surface.** Core runs Ctrl+A and
   Ctrl+C on the focused node only, so a stop forwards them to the root's
   `selectAll()` and `selectedText()`.
+
+**What an assistive technology is told of an element is one answer**
+(`accessibility.ts`): its computed role and its accessible name, which a
+stop hands core as `role` and `aria-label`, a form widget as its
+`aria-label`, and the handle's `accessibility()` answers — and that is what
+WPT's `test_driver.get_computed_role` and `get_computed_label` read, the
+runner naming the element by its path from the document. Three things are
+load-bearing. **Anything new mounted for an element that core's tree sees
+takes its role and its name from `accessibleNow`**, or a screen reader hears
+one thing and the tests read another. **A role that needs a name asks
+`authorName`, never `accessibleName`**: a `region`, a named `<section>` or
+`<aside>`, a drawing's `<g>` — the whole computation asks the element's role,
+which would ask its name again. And **a name reads the text as it is drawn**
+(`drawnTextOf`, `BoxTree.textNodes`), white space collapsed and
+`text-transform` applied, and only what is not drawn from the markup: what a
+reference names hidden, and what something around it draws, a `<select>`'s
+options and a drawing's elements, which have no boxes of their own.
 
 Two things it changed elsewhere, both extractions rather than copies:
 
@@ -4792,6 +4853,14 @@ closes a way out a DOM binding opens by accident:
   an `import()` drains the context once it settles (`_drainLater`). And
   **the host never reads what a page threw**: a module's error goes to the
   page through `__thrown` to be reported there, under the timeout.
+  **What a module imports is fetched under its importer's fetch options**
+  (`_optionsOf`, `ModuleReferrer`): the host makes them for a graph's root,
+  from its `<script>` and its response's `Referrer-Policy`, and the engine
+  keeps them by module without reading them and hands them to `load` with
+  the importer's URL, which is the request's `referrer`. Without them a
+  descendant went anonymous, referred from the document, under the
+  document's policy. **Anything new that fetches a module for a graph hands
+  `_fetch` the importer.**
   **A module is its URL and its type** (`_fetch`'s key): a JSON or a text
   module, which an import's `type` attribute names, is a `SyntheticModule`
   beside the script at the same URL, its value made in the page's realm (the
@@ -4819,7 +4888,19 @@ closes a way out a DOM binding opens by accident:
   page builds on it: `cssText +=` needs the trailing `;`. An attribute is
   an accessor on its interface's prototype, never a field of the
   instance: GitHub's delegated-events takes `currentTarget`'s descriptor
-  off `Event.prototype` to shadow it on the event, and found none. The
+  off `Event.prototype` to shadow it on the event, and found none. What the
+  facade keeps of an instance is no enumerable key of it either, since a
+  browser's own enumerable keys are its `[LegacyUnforgeable]` attributes
+  alone: a node's are hidden as its wrapper is made, and an event's are
+  defined unenumerable as it is made (`keptBy`), as hiding them after is a
+  reconfiguration V8 takes its slow path for, some fifteen times the cost.
+  WPT's dispatcher sends what a remote context's function comes to as JSON,
+  and with an event's target one of its fields, the `pageshow` event every
+  back-forward cache test awaits came round to the window's `window` and
+  threw. **Anything new an event keeps goes through `keptBy`**: what `Event`
+  and `PageTransitionEvent` keep does, and the other events' fields do not
+  yet, so a `MouseEvent`'s view and a `MessageEvent`'s source still come
+  round to a circle. The
   global's methods are its interfaces' as well: Shady DOM, which YouTube
   forces, copies `addEventListener` off `EventTarget.prototype` and calls
   the copy on the window, which had its own and inherited none, so the
@@ -5247,7 +5328,10 @@ closes a way out a DOM binding opens by accident:
   before the port does. A port's `_deliver` is handed all of what a
   message moved, not its ports alone, so a canvas a port's message moves
   crosses a wire with it; **anything that makes a message event of it
-  takes the ports out first**. A thread is terminated only once it has said
+  takes the ports out first**, and makes it with `deliveredMessage`, whose
+  `data` is what was posted: `new MessageEvent` reads an `undefined` member
+  as none and makes it `null`, which is right for a page's event and was
+  every posted `undefined`'s. A thread is terminated only once it has said
   its modules are in (`up`, `PageWorkers.end`): in Node 24.14 to 24.18, 25.7
   to 25.9 and 26.0 to 26.3 a thread terminated in the middle of the native
   CommonJS lexer aborts the process (nodejs/node#63323, fixed in 24.19 and
@@ -5297,6 +5381,17 @@ closes a way out a DOM binding opens by accident:
   another realm is an op on its number, refused on the host**, and a window
   moving between origins links or unlinks in `adopt`, so nothing keeps a global
   past it.
+- **A frame's `Location` answers by origin-domain at each reach**
+  (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
+  object, which forwards everything while the frame's document is of this
+  realm's origin-domain, and of another's has `replace()` and a setter of
+  `href` and nothing else, every other read, write, `in`, descriptor or
+  definition a `SecurityError`, and `null` for its prototype. So **anything
+  new a frame's location has goes on the object under it, configurable**,
+  since what another origin is told of is configurable and a proxy may say so
+  only of what its target holds; and **anything new that decides whether the
+  frame is of this origin-domain asks what its window asks** (`crossLinked`),
+  or the location reaches a frame whose window does not.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a
@@ -5342,6 +5437,15 @@ closes a way out a DOM binding opens by accident:
   of these. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in.
+- **A request the user agent makes for a page is the host's to make, never
+  the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
+  `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
+  (HTML 4.6.6), none of which a page's `fetch` may send that way, so the host
+  builds it and names the headers it set in `uaHeaders`, which neither a
+  preflight nor the `no-cors` check asks about. **A page's `uaHeaders` never
+  reach that check as the facade said them** (`agentHeaders`): what the facade
+  says is a page's to change, and taken as it came, any page could send any
+  header with no preflight.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's
@@ -5356,6 +5460,17 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+- **An opaque origin a page holds is a key the host made, wherever it came
+  from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
+  origin by its serialization and an opaque one by a key: the host's for a
+  document's, one key for each `opaqueOrigin` it compares, and one made in the
+  realm for a URL's, which is a new opaque origin each time it is asked for. So
+  **anything new that hands a page an origin it can compare carries the host's
+  key**, as a message across realms does (`__messageAcross`'s fourth input):
+  without it, two messages of one sandbox come from two origins. What has an
+  origin to give is `extractOrigin`'s list, and nothing else is: a `Location`
+  has none, and a `MessageEvent` a page made has none whatever it says, since
+  only a dispatched one is in `messageOrigins`.
 - **A sandbox is flags on the host, by the document** (`sandbox.ts`,
   `DomShared.sandboxes`), and `_origin()` answers from them first, so whatever
   goes by a document's origin holds. Six things are load-bearing. **`'null'` is
@@ -5413,7 +5528,10 @@ closes a way out a DOM binding opens by accident:
   hands on the `asker`**, or a sandbox's `<img>` carries the site's cookies.
 - **A CORS resource is judged by the way it came** (`wayOf`, `cameOwn`,
   `fontAllowed`, `judgeScript`). `HtmlNetwork` holds each redirect of a CORS
-  request to CORS and asks the next in nobody's name (`_exchange`'s `cors`),
+  request to CORS once its way has left the origin, as Fetch's response
+  tainting turns `cors` only then — a redirect within the page's own origin,
+  WPT's `/common/redirect.py` among them, says nothing of CORS and is
+  followed — and asks the next in nobody's name (`_exchange`'s `cors`),
   and says the addresses before the last (`Fetched.through`, the result's
   `redirects`), so a script that came home through another origin is muted and
   a tainted way is read as `null`'s. **Anything new a host says of where a
@@ -5435,6 +5553,15 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+- **A frame's document this realm loaded says what referred it, and a
+  navigation of its own is referred by it** (`_docReferrers`, `_frameSources`).
+  Its `referrer` is what its request was made with; and where the frame's own
+  document sends it on — its refresh, a `Refresh` header's or a `<meta>`'s, a
+  link in it — the realm hands the document over as `navigateTo`'s
+  `initiator`, through `away` to `frameNavigate`, and the next request's
+  referrer is made from that document's address under its policy. **Anything
+  new that sends a frame on from its own document passes `initiator`**, or the
+  page is its referrer.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
@@ -8663,6 +8790,18 @@ fades the box its dialog is in. And **what a modal dialog blocks gets no
 widget** (`blockedByModal`): a widget is a node over the document, which
 the backdrop is drawn under, so the page's fields would be drawn over the
 backdrop and over the dialog where the two meet.
+
+**Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
+`isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An
+inert element is as though absent for what the pointer is on, and the walk
+goes on through it to what is under it, as through `pointer-events: none`; so
+outside the modal dialog that blocks a document a point is the root's, and a
+press there is told at the document. The dialog escapes the `inert` of what
+is around it, and only its own makes it inert. **Anything new that finds what
+the pointer is on goes through `deepestAt`**, and anything that asks it of
+many elements at once asks `inertTest` once, which keeps what it worked out:
+a hit test is a box around the last, and a walk up from each was a walk of
+the document's depth a box.
 
 **A box that spans columns from inside a block breaks the blocks it is
 in, and skips them on the way up** (CSS Multi-column 1, 6; `spannedRows`,

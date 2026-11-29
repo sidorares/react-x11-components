@@ -873,6 +873,30 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
 });
 
+test("setting a style to another origin's pattern taints the canvas, with nothing drawn", async () => {
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const c = document.createElement('canvas');
+    const x = c.getContext('2d');
+    x.fillStyle = x.createPattern(image, 'repeat');
+    x.fillStyle = 'red';
+    read('fill', () => c.toDataURL());
+    const d = document.createElement('canvas');
+    const y = d.getContext('2d');
+    y.strokeStyle = y.createPattern(c, 'repeat');
+    read('stroke', () => y.getImageData(0, 0, 1, 1));
+    const e = document.createElement('canvas');
+    const z = e.getContext('2d');
+    z.fillStyle = z.createPattern(document.createElement('canvas'), 'repeat');
+    read('own', () => e.toDataURL());
+    `,
+  );
+  assert.equal(await seen(logs, 'fill'), 'SecurityError');
+  assert.equal(await seen(logs, 'stroke'), 'SecurityError');
+  assert.equal(await seen(logs, 'own'), 'read');
+});
+
 test('a pattern is of a picture there is: none of an image on its way, of no size or with no address, and a broken one or no image at all throws', async () => {
   const logs: string[] = [];
   const flat =
@@ -1171,6 +1195,38 @@ nodeTest(
     // and the engine reads the end in that name, by the way it came
     const way = (got as { redirects?: string[] }).redirects;
     assert.deepEqual(way, [`${middle.url}allowed`]);
+  },
+);
+
+nodeTest(
+  'a CORS request its own origin redirects within it holds no redirect to CORS, and lands where it went',
+  async (t) => {
+    // WPT's `/common/redirect.py`, which says nothing of CORS: a CSS module
+    // the page imports through it is the page's own all the way
+    const site = await server((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: '/sheet.css' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('p { color: green }');
+    });
+    t.after(() => site.close());
+    const page = `${site.url}page.html`;
+    const load = new HtmlNetwork().resources(page);
+    const got = await load({
+      url: `${site.url}redirect`,
+      kind: 'script',
+      type: 'css',
+      element: new Element('script', {}),
+      cors: { origin: new URL(site.url).origin, mode: 'anonymous' },
+    });
+    assert.equal(got?.kind, 'script');
+    assert.equal((got as { url?: string }).url, `${site.url}sheet.css`);
+    assert.deepEqual((got as { redirects?: string[] }).redirects, [
+      `${site.url}redirect`,
+    ]);
   },
 );
 

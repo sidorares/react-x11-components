@@ -83,6 +83,18 @@ test('two tests added after the same test are both kept', () => {
   assert.ok(got.text.indexOf("'b'") < got.text.indexOf("test('two'"));
 });
 
+test('changes in different places on the two sides are both kept', () => {
+  // a merge with nothing in conflict: master changed one test, the branch
+  // added another, and neither may be lost
+  const got = merge(
+    BASE,
+    BASE.replace('ok(1)', 'ok(10)'),
+    `${BASE}\n${named('b')}`,
+  );
+  assert.ok(got.clean);
+  assert.equal(got.text, `${BASE.replace('ok(1)', 'ok(10)')}\n${named('b')}`);
+});
+
 test('the same lines added on both sides are kept once', () => {
   const both = `import { x } from './x.ts';\n${BASE}`;
   const got = merge(BASE, both, both);
