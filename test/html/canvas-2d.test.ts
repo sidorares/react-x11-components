@@ -338,6 +338,50 @@ test('a colour is read as CSS reads one, and read back as the canvas serializes 
   ]);
 });
 
+test('a canvas stores its own colour space, and its pixels are read, put and drawn into another', async () => {
+  // WPT's wide-gamut-canvas and color-type tests: every canvas and every
+  // ImageData was sRGB, whatever it was made in or asked for
+  const out = (await inPage(
+    `x.fillStyle = 'color(srgb 0.8 0.2 0.8)'; x.fillRect(0, 0, 1, 1);
+     var read = ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear'].map(function (space) {
+       var d = x.getImageData(0, 0, 1, 1, { colorSpace: space });
+       return [d.colorSpace].concat(Array.from(d.data));
+     });
+     x.putImageData(new ImageData(new Uint8ClampedArray([5, 250, 128, 255]), 1, 1, { colorSpace: 'display-p3' }), 1, 0);
+     var back = Array.from(x.getImageData(1, 0, 1, 1, { colorSpace: 'display-p3' }).data);
+     var p3 = document.createElement('canvas'); p3.width = p3.height = 2;
+     var y = p3.getContext('2d', { colorSpace: 'display-p3' });
+     y.fillStyle = 'color(display-p3 0.918 0.2 0.137)'; y.fillRect(0, 0, 2, 2);
+     var own = y.getImageData(0, 0, 1, 1);
+     x.drawImage(p3, 2, 0);
+     var lin = document.createElement('canvas').getContext('2d', { colorSpace: 'srgb-linear' });
+     lin.fillStyle = 'color(srgb 0.8 0.2 0.8)'; lin.fillRect(0, 0, 1, 1);
+     var linear = Array.from(lin.getImageData(0, 0, 1, 1, { colorSpace: 'srgb' }).data);
+     return [read, back, own.colorSpace, Array.from(own.data), at(2, 0), linear];`,
+  )) as unknown[];
+  const near = (got: number[], want: number[], what: string) =>
+    want.forEach((v, k) =>
+      assert.ok(Math.abs(got[k] - v) <= 2, `${what}: ${got} for ${want}`),
+    );
+  const read = out[0] as [string, ...number[]][];
+  assert.deepEqual(
+    read.map((r) => r[0]),
+    ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear'],
+  );
+  near(read[0].slice(1) as number[], [204, 51, 204, 255], 'srgb');
+  near(read[1].slice(1) as number[], [154, 8, 154, 255], 'srgb-linear');
+  near(read[2].slice(1) as number[], [188, 64, 198, 255], 'display-p3');
+  near(read[3].slice(1) as number[], [128, 13, 143, 255], 'display-p3-linear');
+  // put as sRGB, which has no (5, 250, 128) in Display P3, and read back
+  near(out[1] as number[], [116, 251, 129, 255], 'put and read back');
+  assert.equal(out[2], 'display-p3');
+  near(out[3] as number[], [234, 51, 35, 255], 'a P3 colour in a P3 canvas');
+  // and drawn into an sRGB canvas, as close as sRGB comes
+  near(out[4] as number[], [255, 0, 0, 255], 'drawn into sRGB');
+  // a rectangle of a colour is filled in the canvas's space as a path is
+  near(out[5] as number[], [204, 51, 204, 255], 'filled in linear light');
+});
+
 test("roundRect's radii are points or numbers, and a negative side winds it back", async () => {
   const out = await inPage(
     `x.fillStyle = '#f00'; x.fillRect(0, 0, 100, 50);

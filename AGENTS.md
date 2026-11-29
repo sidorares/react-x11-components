@@ -5374,7 +5374,12 @@ closes a way out a DOM binding opens by accident:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
   control to. A bitmap as a file is a PNG the host makes (`encodeImage`,
-  `png.ts`, over node's zlib), whatever type was asked for.
+  `png.ts`, over node's zlib), whatever type was asked for. **A bitmap is in
+  its context's colour space** (`colorSpace`, HTML 4.12.5.1.1), a colour
+  set on it converted there before it is clipped (`colourIn`, the host's
+  `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
+  converts them with `convertPixels`**, as `getImageData`, `putImageData`,
+  `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a

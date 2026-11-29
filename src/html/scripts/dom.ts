@@ -17371,7 +17371,7 @@ export function installDom(
     }
     const space = settings?.colorSpace;
     const format = settings?.pixelFormat;
-    if (space !== undefined && !['srgb', 'display-p3'].includes(str(space))) {
+    if (space !== undefined && !COLOR_SPACES.includes(str(space))) {
       throw new TypeError(
         `${where}: Failed to read the 'colorSpace' property from 'ImageDataSettings': The provided value '${str(space)}' is not a valid enum value of type PredefinedColorSpace.`,
       );
@@ -17388,6 +17388,86 @@ export function installDom(
       format: format === undefined ? null : str(format),
       space: space === undefined ? 'srgb' : str(space),
     };
+  };
+  /** The colour spaces a canvas and an `ImageData` may be in
+   *  (`PredefinedColorSpace`). */
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
+  /** Linear sRGB to linear Display P3 and back (CSS Color 4, 18), each a
+   *  3x3 a row at a time. */
+  const SRGB_TO_P3 = [
+    0.8224621209, 0.177537879, 0, 0.0331941989, 0.9668058011, 0, 0.0170826307,
+    0.0723974407, 0.9105199286,
+  ];
+  const P3_TO_SRGB = [
+    1.2249401763, -0.2249401763, 0, -0.0420569547, 1.0420569547, 0,
+    -0.0196375546, -0.0786360456, 1.0982736002,
+  ];
+  /** A byte of a gamma-encoded channel as a linear one, 0 to 1. sRGB and
+   *  Display P3 encode alike. */
+  let LINEAR_OF: Float64Array | null = null;
+  const linearOf = (): Float64Array =>
+    (LINEAR_OF ??= Float64Array.from({ length: 256 }, (_, i) => {
+      const c = i / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }));
+  const encoded = (x: number): number =>
+    (x <= 0
+      ? 0
+      : x >= 1
+        ? 1
+        : x <= 0.0031308
+          ? 12.92 * x
+          : 1.055 * x ** (1 / 2.4) - 0.055) * 255;
+  /**
+   * Straight RGBA bytes from one predefined colour space into another, in
+   * place: through linear light, and the gamut's matrix where the two are
+   * of different primaries; alpha is as it was. What a canvas stores is in
+   * its own space (HTML 4.12.5.1.1), and `getImageData`, `putImageData`
+   * and `drawImage` convert to and from it.
+   */
+  const convertPixels = (
+    data: Uint8ClampedArray,
+    from: string,
+    to: string,
+  ): void => {
+    if (from === to) return;
+    const lin = linearOf();
+    const fromLinear = from.endsWith('-linear');
+    const toLinear = to.endsWith('-linear');
+    const p3 = (space: string) => space.startsWith('display-p3');
+    const m = p3(from) === p3(to) ? null : p3(from) ? P3_TO_SRGB : SRGB_TO_P3;
+    for (let o = 0; o < data.length; o += 4) {
+      let r = fromLinear ? data[o] / 255 : lin[data[o]];
+      let g = fromLinear ? data[o + 1] / 255 : lin[data[o + 1]];
+      let b = fromLinear ? data[o + 2] / 255 : lin[data[o + 2]];
+      if (m) {
+        const r2 = m[0] * r + m[1] * g + m[2] * b;
+        const g2 = m[3] * r + m[4] * g + m[5] * b;
+        b = m[6] * r + m[7] * g + m[8] * b;
+        r = r2;
+        g = g2;
+      }
+      data[o] = toLinear ? r * 255 : encoded(r);
+      data[o + 1] = toLinear ? g * 255 : encoded(g);
+      data[o + 2] = toLinear ? b * 255 : encoded(b);
+    }
+  };
+  /** The colour space a source of pixels is in: a canvas's context's, and
+   *  sRGB for an image, a video and an `ImageBitmap`. */
+  const spaceOf = (source: Any): string => {
+    if (
+      source instanceof HTMLCanvasElement ||
+      source instanceof OffscreenCanvas
+    ) {
+      const context = canvases.get(source)?.context;
+      return context?._settings?.colorSpace ?? 'srgb';
+    }
+    return 'srgb';
   };
   /** The most pixels an `ImageData` holds: a gigabyte of them. */
   const IMAGE_DATA_MOST = 2 ** 28;
@@ -17980,6 +18060,11 @@ export function installDom(
         const from = ((y0 + y) * state.width + x0) * 4;
         rows.set(state.data.subarray(from, from + w * 4), y * w * 4);
       }
+      // the host shows sRGB, which a canvas of another space is drawn as
+      const space = state.context?._settings?.colorSpace ?? 'srgb';
+      if (space !== 'srgb') {
+        convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
+      }
       const size = [state.width, state.height, x0, y0, w, h].join(',');
       const pixels = base64OfBytes(rows);
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
@@ -18044,6 +18129,24 @@ export function installDom(
           ? answer.split(',').map(Number)
           : null;
       colours.set(value, rgba);
+    }
+    return rgba;
+  };
+
+  /** A colour as a canvas of another space stores it, by the space. */
+  const coloursIn = new Map<string, number[] | null>();
+  const colourIn = (value: string, space: string): number[] | null => {
+    if (space === 'srgb') return colourOf(value);
+    const key = `${space} ${value}`;
+    let rgba = coloursIn.get(key);
+    if (rgba === undefined) {
+      const answer = call('colorIn', value, space);
+      rgba =
+        typeof answer === 'string' && answer
+          ? answer.split(',').map(Number)
+          : null;
+      if (coloursIn.size > 4096) coloursIn.clear();
+      coloursIn.set(key, rgba);
     }
     return rgba;
   };
@@ -18618,7 +18721,10 @@ export function installDom(
         return;
       }
       const style = this._state.fillStyle;
-      const rgba = typeof style === 'string' ? colourOf(style) : null;
+      const rgba =
+        typeof style === 'string'
+          ? colourIn(style, this._settings.colorSpace)
+          : null;
       const r = this._rect(x, y, w, h);
       const op = this._state.globalCompositeOperation;
       // a shadow is the rasterizer's to cast
@@ -18707,7 +18813,7 @@ export function installDom(
         ...(settings.format ? { pixelFormat: settings.format } : {}),
       });
     }
-    getImageData(sx: Any, sy: Any, sw: Any, sh: Any): Any {
+    getImageData(sx: Any, sy: Any, sw: Any, sh: Any, settings?: Any): Any {
       const where = this._where('getImageData');
       if (arguments.length < 4) {
         throw new TypeError(
@@ -18742,7 +18848,11 @@ export function installDom(
       }
       const state = canvasState(this._canvas);
       if (state.rec) nativeSync(this._canvas, state, x, y, w, h);
-      const out = new ImageData(w, h);
+      // in the space asked for, or the canvas's
+      const space = this._settings.colorSpace;
+      const asked = imageDataSettings(settings, where).space;
+      const into = settings?.colorSpace === undefined ? space : asked;
+      const out = new ImageData(w, h, { colorSpace: into });
       const fromX = Math.max(0, x);
       const toX = Math.min(state.width, x + w);
       for (let row = 0; row < h; row += 1) {
@@ -18756,6 +18866,7 @@ export function installDom(
           (row * w + (fromX - x)) * 4,
         );
       }
+      convertPixels(out.data, space, into);
       return out;
     }
     putImageData(
@@ -18812,6 +18923,12 @@ export function installDom(
       const x1 = Math.min(x + w, state.width - ox);
       const y1 = Math.min(y + h, state.height - oy);
       if (x1 <= x0 || y1 <= y0) return;
+      // an image of another colour space is put as the canvas stores it
+      if (image.colorSpace !== this._settings.colorSpace) {
+        const data = new Uint8ClampedArray(image.data);
+        convertPixels(data, image.colorSpace, this._settings.colorSpace);
+        image = { width: image.width, height: image.height, data };
+      }
       // a premultiplied bitmap cannot hold what is put in it and read back
       if (state.rec) {
         let opaque = true;
@@ -19124,7 +19241,7 @@ export function installDom(
       const paint =
         typeof style === 'string'
           ? (() => {
-              const rgba = colourOf(style);
+              const rgba = colourIn(style, this._settings.colorSpace);
               return rgba ? RASTER.solid(rgba) : null;
             })()
           : RASTER.paintOf(style, this._matrix);
@@ -19196,7 +19313,9 @@ export function installDom(
         state.shadowBlur > 0 ||
         state.shadowOffsetX !== 0 ||
         state.shadowOffsetY !== 0;
-      const rgba = shadowed ? colourOf(state.shadowColor) : null;
+      const rgba = shadowed
+        ? colourIn(state.shadowColor, this._settings.colorSpace)
+        : null;
       return {
         alpha: state.globalAlpha,
         op: state.globalCompositeOperation,
@@ -20214,6 +20333,14 @@ export function installDom(
         'InvalidStateError',
       );
     }
+    // drawn in the space the context's canvas stores, where it is another
+    const into = context?._settings?.colorSpace ?? 'srgb';
+    const space = spaceOf(source);
+    if (space !== into) {
+      const data = new Uint8ClampedArray(from.data);
+      convertPixels(data, space, into);
+      from = { data, width: from.width, height: from.height };
+    }
     return from;
   };
 
@@ -20391,12 +20518,6 @@ export function installDom(
     toneMapping: 'standard',
     willReadFrequently: false,
   });
-  const COLOR_SPACES = [
-    'srgb',
-    'display-p3',
-    'srgb-linear',
-    'display-p3-linear',
-  ];
   /** An enum member of a settings dictionary, as Web IDL converts it: the
    *  value's string, and a `TypeError` for one that is none of them. */
   const enumOf = (v: Any, values: string[], type: string): string => {
@@ -20469,7 +20590,12 @@ export function installDom(
         markCanvas(canvas, state, 0, 0, state.width, state.height);
       }
     }
-    if (kind === '2d' && !state.opaque && call('nativeCanvas') === true) {
+    if (
+      kind === '2d' &&
+      !state.opaque &&
+      settings?.colorSpace === 'srgb' &&
+      call('nativeCanvas') === true
+    ) {
       state.rec = [];
       nativeIds += 1;
       state.nid = nativeIds;
