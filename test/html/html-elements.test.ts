@@ -726,8 +726,9 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.strictEqual(box('m').style.verticalAlign, 'middle');
   const h = box('h');
   assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');
-  // a coloured rule's borders are each half its size (HTML 15.3.11)
-  assert.strictEqual(h.style.borderTopWidth, 1.5);
+  // a coloured rule's borders are each half its size (HTML 15.3.11), a
+  // width snapped down to the device pixel, as a border's is
+  assert.strictEqual(h.style.borderTopWidth, 1);
   assert.strictEqual(h.style.color, parseColor('#ff0000'));
   assert.strictEqual(box('l').x, 0);
 });
