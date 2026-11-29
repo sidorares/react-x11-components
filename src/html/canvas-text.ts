@@ -17,7 +17,7 @@ import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
 import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
-import { fontOf } from './layout/inline.js';
+import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
 import type { FontsLike } from './layout/inline.js';
 import { SDF_CUTOFF, distanceField } from '../internal/sdf.js';
 
@@ -290,7 +290,23 @@ export class CanvasText {
     const face = { ...fontOf(style), size };
     const features: Record<string, number> = {};
     if (setting.kerning === 'none') features.kern = 0;
-    if (setting.caps) features[setting.caps] = 1;
+    // the context's `fontVariantCaps`, else the capitals its `font` names
+    const caps = setting.caps
+      ? [setting.caps]
+      : style.fontVariantCaps
+          .split(',')
+          .map((tag) => tag.split('=')[0])
+          .filter(Boolean);
+    for (const tag of caps) features[tag] = 1;
+    // small capitals the face does not have are its capitals set smaller
+    // (CSS Fonts 4, 6.2), as a document's text has them
+    const small = caps.includes('smcp') || caps.includes('c2sc');
+    const all = caps.includes('c2sc');
+    const synthesize = small && !hasSmallCaps(fonts, face, all);
+    if (synthesize) {
+      delete features.smcp;
+      delete features.c2sc;
+    }
     const shared = {
       ...face,
       ...(Object.keys(features).length ? { features } : {}),
@@ -300,13 +316,14 @@ export class CanvasText {
     // word spacing is no property of a run, so each space is a run of its
     // own with the difference added to it
     const pieces = word ? text.split(/( )/).filter(Boolean) : [text];
-    const runs = pieces.map((piece) => {
+    const runs = pieces.flatMap((piece) => {
       const spacing = letter + (word && piece === ' ' ? word : 0);
-      return {
+      const run = {
         ...shared,
         text: piece,
         ...(spacing ? { letterSpacing: spacing } : {}),
       };
+      return synthesize ? smallCapsRuns(run, all) : [run];
     });
     return fonts.layout(runs, face, {
       wrap: false,
@@ -448,6 +465,39 @@ export class CanvasText {
       advance,
     };
   }
+}
+
+/** A run cut where its letters turn to synthesized small capitals and
+ *  back: each that would be one is its capital at a share of the size, and
+ *  for `all-small-caps` the rest of the text too (`synthesizeSmallCaps` in
+ *  the inline layout, which a document's text is set by). */
+function smallCapsRuns<R extends { text: string; size?: number }>(
+  run: R,
+  all: boolean,
+): R[] {
+  const out: R[] = [];
+  let text = '';
+  let small = false;
+  const cut = (): void => {
+    if (!text) return;
+    out.push(
+      small
+        ? { ...run, text, size: Math.round((run.size ?? 16) * SMALL_CAPS_SCALE) }
+        : { ...run, text },
+    );
+    text = '';
+  };
+  for (const ch of run.text) {
+    const upper = ch.toUpperCase();
+    const becomes = (all || upper !== ch) && upper.length === ch.length;
+    if (becomes !== small) {
+      cut();
+      small = becomes;
+    }
+    text += becomes ? upper : ch;
+  }
+  cut();
+  return out;
 }
 
 /** Whether any of a coverage's edge pixels is covered. */
