@@ -21022,6 +21022,50 @@ test("a frame's document that declares a refresh is sent where it says once its 
   );
 });
 
+test("a frame's document answered with a Refresh header is sent where it says, and each document says what referred it", async () => {
+  // HTML 7.4.6.1: a `Refresh` header is a declarative refresh as a
+  // `<meta http-equiv=refresh>` is, ahead of any the document has, and one
+  // that is no directive leaves the `<meta>` to say; the document a refresh
+  // sends the frame to was referred by the one it left, and the first by
+  // the page (WPT's attr-meta-http-equiv-refresh/parsing); a `<meta>` taken
+  // out in the frame's `load` refreshes all the same (remove-from-document)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="c.html"></iframe>' +
+      '<iframe id="k" src="d.html"></iframe><p id="out"></p><script>' +
+      'var r = [];' +
+      '["f", "g", "k"].forEach(function (id) {' +
+      '  var f = document.getElementById(id);' +
+      '  f.onload = function () {' +
+      '    var d = f.contentDocument, m = d.querySelector("meta");' +
+      '    if (m) m.remove();' +
+      '    r.push(id + " " + d.body.textContent + " " + d.referrer.replace(/^.*\\//, ""));' +
+      '    if (r.length === 6) document.getElementById("out").textContent = r.sort().join("|");' +
+      '  };' +
+      '});' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>c</p>',
+      'd.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>d</p>',
+    },
+    false,
+    {},
+    { 'a.html': [['refresh', '0; url=b.html']], 'c.html': [['refresh', 'x']] },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'f a page.html|f b a.html|g b c.html|g c page.html|k b d.html|k d page.html',
+    logs.join('\n'),
+  );
+});
+
 test('a frame whose document runs in a realm of its own has its entries from before it, and a sandbox keeps its back() from moving the page', async () => {
   // HTML 7.4.1: the frame's history is one across the documents it shows,
   // those the page's realm ran among them; and a step that would move a

@@ -2395,6 +2395,11 @@ where that is all the address changes. A document that declares a refresh,
 its seconds are up after its `load` (HTML, "shared declarative refresh
 steps"), the page's and a frame's of this realm's alike: a reload, which
 `navigate` is told of, where that is its own address, and else a replace.
+A `Refresh` header on the response the document came in is a refresh
+directive as the `<meta>` is, and comes before it.
+A frame's document of this realm's says in `referrer` what referred it, and
+where its own refresh or link sends the frame on, that document is the next
+one's referrer.
 A page's navigation of a frame whose document runs in a realm of its own
 — a frame of another origin's, or one with a script — is told to that
 realm a task later, as one of its own window's from the page's origin: a
