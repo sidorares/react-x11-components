@@ -8825,6 +8825,27 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
 });
 
+test("a field's selection a script changes tells selectionchange at the field, once a task", async () => {
+  const doc = await hosted(
+    '<input id="i" value="abcdef"><p id="out"></p><script>' +
+      'var i = document.getElementById("i"), n = 0, bubbled = 0;' +
+      'i.setSelectionRange(0, 0);' +
+      'setTimeout(function () {' +
+      '  i.addEventListener("selectionchange", function () { n += 1 });' +
+      '  document.addEventListener("selectionchange", function (e) { if (e.target === i) bubbled += 1 });' +
+      '  i.selectionStart = 2; i.selectionEnd = 4; i.setSelectionRange(2, 4);' +
+      '  setTimeout(function () {' +
+      '    i.setSelectionRange(2, 4);' +
+      '    setTimeout(function () {' +
+      '      document.getElementById("out").textContent = n + "|" + bubbled;' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
+});
+
 test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
   const doc = await hosted(
     '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +
@@ -22265,6 +22286,49 @@ metric(
         (t) => t.includes('contextmenu'),
       ),
       'pointerover,mouseenter,mousemove:50,wheel:true:true,contextmenu',
+      logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'a wheel transaction keeps the target its first wheel went to, until the pointer moves',
+  async () => {
+    const { text, logs } = await hostedFrames(
+      '<style>body{margin:0} div{position:absolute;left:0;top:0;width:100px;height:50px}' +
+        ' #b{display:none}</style>' +
+        '<div id="a"></div><div id="b"></div>' +
+        '<p id="out" style="margin:60px 0 0;height:20px;overflow:hidden"></p><script>' +
+        'var r = [];' +
+        'addEventListener("wheel", function (e) {' +
+        '  r.push(e.target.id);' +
+        '  document.getElementById("b").style.display = "block";' +
+        '  document.getElementById("out").textContent = r.join(",");' +
+        '});' +
+        '</script>',
+      {},
+    );
+    const root = screen.getByTestName('page') as unknown as {
+      children: DrawnNode[];
+    };
+    const node = root.children[0];
+    const dx = 20 - node.abs.width / 2;
+    const dy = 20 - node.abs.height / 2;
+    await act(async () => fireEvent.wheel(node, { dx, dy, deltaY: 1 }));
+    await act(async () => fireEvent.wheel(node, { dx, dy, deltaY: 1 }));
+    await until(
+      () => text('page', 'out'),
+      (t) => t.split(',').length === 2,
+    );
+    await act(async () =>
+      fireEvent.wheel(node, { dx: dx + 10, dy, deltaY: 1 }),
+    );
+    assert.equal(
+      await until(
+        () => text('page', 'out'),
+        (t) => t.split(',').length === 3,
+      ),
+      'a,a,b',
       logs.join('\n'),
     );
   },
