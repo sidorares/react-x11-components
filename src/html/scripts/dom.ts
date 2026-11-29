@@ -406,6 +406,7 @@ export function installDom(
     'computedSvg',
     'customProperty',
     'at',
+    'atAll',
     'viewport',
     'scrollState',
     'clientBox',
@@ -9940,6 +9941,22 @@ export function installDom(
   const elementsFromPointIn = (scope: Any, x: number, y: number): Any[] => {
     const out: Any[] = [];
     const hit = hitAt(x, y);
+    // what the host finds under the point, the topmost first, where it can
+    // say: every box there, painted over or not (CSSOM View 6)
+    const all = String(call('atAll', Number(x), Number(y)) ?? '');
+    if (all) {
+      const ids = all.split(',').map(Number);
+      const els = [hit, ...ids.map((id) => wrap(id))];
+      for (const el of els) {
+        if (!el || el.nodeType !== 1) continue;
+        const seen =
+          el instanceof HTMLSlotElement && el !== hit
+            ? null
+            : retargetTo(el, scope);
+        if (seen && out[out.length - 1] !== seen) out.push(seen);
+      }
+      return out;
+    }
     for (let at = hit; at;) {
       // a slot on the way up draws no box of its own, and is no element a
       // point is on: one hit shows its fallback content
