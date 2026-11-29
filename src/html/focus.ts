@@ -13,10 +13,10 @@
 // the rest of the window, and nothing of core's focus model is rebuilt here.
 import {
   attr,
-  blockedByModal,
   flatChildrenOf,
   flatParentOf,
   isElement,
+  modalBlockerOf,
   tagOf,
 } from './dom.js';
 import type { ChildNode, Element, ParentNode } from './dom.js';
@@ -156,12 +156,36 @@ export function isSummaryOf(el: Element): boolean {
 
 /** Whether an element is `inert`, or inside one that is in the flat tree,
  *  or a modal dialog blocks it (`blockedByModal`): none of it is a
- *  focusable area (HTML 6.3). */
+ *  focusable area, and nothing the pointer is on (HTML 6.3). The modal
+ *  dialog that blocks the document escapes the `inert` of what is around
+ *  it, and only its own and what is in it make it inert. */
 export function isInert(el: Element): boolean {
-  for (let at: Element | null = el; at; at = flatParentOf(at)) {
-    if (attr(at, 'inert') !== undefined) return true;
-  }
-  return blockedByModal(el);
+  return inertTest()(el);
+}
+
+/**
+ * `isInert`, as one function for the elements of one document that keeps
+ * what it worked out: a hit test asks it of every box the point is in, and
+ * each is the box around the last.
+ */
+export function inertTest(): (el: Element) => boolean {
+  const memo = new Map<Element, boolean>();
+  let blocker: Element | null | undefined;
+  const of = (el: Element): boolean => {
+    const known = memo.get(el);
+    if (known !== undefined) return known;
+    if (blocker === undefined) blocker = modalBlockerOf(el);
+    let inert: boolean;
+    if (attr(el, 'inert') !== undefined) inert = true;
+    else if (el === blocker) inert = false;
+    else {
+      const up = flatParentOf(el);
+      inert = up ? of(up) : blocker !== null;
+    }
+    memo.set(el, inert);
+    return inert;
+  };
+  return of;
 }
 
 /**

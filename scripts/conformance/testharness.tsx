@@ -23,7 +23,9 @@
 //   sends each command to a path the page's `fetch` reaches the host
 //   through, and the host injects the input into the in-process X server.
 //   `set_permission` for a camera, a microphone or a display sets what the
-//   test's fake devices answer.
+//   test's fake devices answer. `get_computed_role` and `get_computed_label`
+//   name the element by its path from the document and are answered by the
+//   handle's `accessibility()`, what `<Html>` tells an assistive technology.
 // - **Media devices are fake**, as wptrunner runs a browser with fake
 //   devices: a camera drawing a test pattern, a microphone playing a tone
 //   and a screen (`fakeMediaDevices`), a fresh set a test. Their permission
@@ -62,6 +64,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ThemeProvider } from 'react-x11';
 import { act, renderX11 } from 'react-x11/test';
 import type { RenderX11Result } from 'react-x11/test';
+import type { Element } from 'domhandler';
 
 import {
   CookieJar,
@@ -74,6 +77,7 @@ import {
   isXmlType,
   memoryClipboard,
   memoryNotifications,
+  shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
 import type {
@@ -261,6 +265,31 @@ const DRIVER = `(function () {
   internal.set_permission = function (params) {
     return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
   };
+  // where an element is, for the host to find it in the document it
+  // holds: each child's index from the document down, -1 into a shadow
+  // root, open or closed
+  function pathOf(el) {
+    var steps = [];
+    var n = el;
+    while (n && n.parentNode) {
+      var p = n.parentNode;
+      steps.push(Array.prototype.indexOf.call(p.childNodes, n));
+      if (p.nodeType === 11 && p.host) {
+        steps.push(-1);
+        n = p.host;
+      } else n = p;
+    }
+    return n === document ? steps.reverse() : null;
+  }
+  // what an assistive technology is told of the element: <Html>'s answer,
+  // which its focus stops and widgets hand the platform's tree
+  function told(el) {
+    var path = pathOf(el);
+    if (!path) return Promise.reject(new Error('not an element of the document'));
+    return post('accessibility', { path: path });
+  }
+  internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
+  internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   internal.minimize_window = function () { return Promise.resolve({}); };
   internal.set_window_rect = function () { return Promise.resolve(); };
@@ -1050,6 +1079,13 @@ async function driver(what: string, body: string | null): Promise<string> {
     for (const listener of current.watchers) listener(name);
     return '{}';
   }
+  if (what === 'accessibility') {
+    const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
+    const el = elementAtPath(handle?.document ?? null, path ?? []);
+    const told = el && handle?.accessibility(el);
+    if (!told) throw new Error('no such element');
+    return JSON.stringify(told);
+  }
   // the first page of a run starts its scripts while the window it is in
   // is still being made, before `show` has its harness
   for (let i = 0; !harness && i < 200; i++) await wait(10);
@@ -1065,6 +1101,24 @@ async function driver(what: string, body: string | null): Promise<string> {
   const turn = sequences.then(() => perform(server, actions));
   sequences = turn.catch(() => {});
   return turn;
+}
+
+/** The element a path from the vendor script's `pathOf` leads to in the
+ *  document the host holds: child indices down, -1 into a shadow root. */
+function elementAtPath(
+  doc: HtmlHandle['document'],
+  path: readonly number[],
+): Element | null {
+  type Parent = { type?: string; children?: Parent[] };
+  let at: Parent | null = doc as Parent | null;
+  for (const step of path) {
+    if (!at) return null;
+    at =
+      step === -1
+        ? (shadowRootOf(at as unknown as Element) as Parent | null)
+        : (at.children?.[step] ?? null);
+  }
+  return at?.type === 'tag' ? (at as unknown as Element) : null;
 }
 
 /** Where the last action sequence is. */
