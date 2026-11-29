@@ -10,7 +10,7 @@
 // Float coordinates are absolute for the same reason, which is what lets the
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
-import type { Element } from 'domhandler';
+import type { AnyNode, Document, Element } from 'domhandler';
 import {
   implicitAnchorOf,
   isInputButton,
@@ -235,6 +235,12 @@ import type {
 } from './inline.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
+import {
+  offsetMatrix,
+  offsetMatrixOf,
+  setOffsetMatrix,
+  svgShapeSubpaths,
+} from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
 import { forgetGridItem } from './css-grid.js';
 import {
@@ -2212,6 +2218,7 @@ function layoutDocumentPass(
   // Where the layout keeps blocks, only down what holds a box any of the
   // passes after the flow move (`Blockers.moved`).
   const moved = ctx.blockers?.moved;
+  motionScale = ctx.scale ?? 1;
   if (tree.relative) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts, moved);
   }
@@ -2423,6 +2430,7 @@ export function layoutApart(
     layoutPositioned(box, cb, ctx);
   }
   const done = new Set<Box>();
+  motionScale = ctx.scale ?? 1;
   for (const root of roots) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts);
     applyScrollOffsetsIn(tree, root, translate);
@@ -10637,8 +10645,8 @@ function transformProjection(b: Box, at: CbRect) {
   const oy = at.y + resolve(origin[1], at.height, 0);
   const oz = style.transformOriginZ;
   const m =
-    matrix4Of(style, at.width, at.height) ??
-    lift(matrixOf(style, at.width, at.height));
+    matrix4Of(style, at.width, at.height, offsetMatrixOf(b)) ??
+    lift(matrixOf(style, at.width, at.height, offsetMatrixOf(b)));
   let placed = multiply4(
     translate4(ox, oy, oz),
     multiply4(m, translate4(-ox, -oy, -oz)),
@@ -13582,6 +13590,10 @@ export function applyRelativeOffsets(
   if (box.kind === 'text' || box.kind === 'break') return;
   const style = box.style;
   if (transformed(style) && box.kind !== 'inline') {
+    // a motion path places the box from where layout put it, which is
+    // all of its transforms' to move it from (`css/motion.ts`)
+    if (style.motion) placeOnPath(box, viewportWidth, viewportHeight);
+    else setOffsetMatrix(box, null);
     // a transform moves the box it is on, and an inline box is none —
     // and what it holds but for what is in the top layer, which nothing
     // around it moves
@@ -13737,8 +13749,107 @@ export { transformed };
  *  paint's (`placedMatrix`). */
 export function translationOf(box: Box, style = box.style): [number, number] {
   if (!transformed(style)) return [0, 0];
-  const m = matrixOf(style, box.width, box.height);
+  const m = matrixOf(style, box.width, box.height, offsetMatrixOf(box));
   return [m[4], m[5]];
+}
+
+/**
+ * Work out a box's offset transform (`offsetMatrix`) where layout has put
+ * it, its relative offset with it, and keep it by the box: its paths are
+ * laid down in its containing block's reference box, the initial
+ * containing block's for one with no box (CSS Motion Path 1, 2.1), moved
+ * into the box's own coordinates.
+ */
+/** Device pixels per CSS pixel, of the layout that is placing boxes on
+ *  their paths, which a `url()`'s user units are. */
+let motionScale = 1;
+
+/** The element of an id in the document `from` is in, for a `url()`. */
+function elementById(from: Element, id: string): Element | null {
+  let root: Element | Document | null = from;
+  while (root.parent) root = root.parent as Element;
+  const stack: AnyNode[] = [...(root as Element).children];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (
+      node.type !== 'tag' &&
+      node.type !== 'script' &&
+      node.type !== 'style'
+    ) {
+      continue;
+    }
+    const el = node as Element;
+    if (el.attribs.id === id) return el;
+    for (let i = el.children.length - 1; i >= 0; i -= 1)
+      stack.push(el.children[i]);
+  }
+  return null;
+}
+
+function placeOnPath(
+  box: Box,
+  viewportWidth: number,
+  viewportHeight: number,
+): void {
+  const style = box.style;
+  const motion = style.motion!;
+  let bx = box.x;
+  let by = box.y;
+  if (style.position === 'relative') {
+    const [dx, dy] = relativeOffset(box);
+    bx += dx;
+    by += dy;
+  }
+  const outOfFlow = style.position === 'absolute' || style.position === 'fixed';
+  let cb: Box | null = null;
+  if (outOfFlow) cb = containingBlockFor(box);
+  else {
+    for (let at = box.parent; at; at = at.parent) {
+      if (at.kind !== 'inline' && at.kind !== 'text') {
+        cb = at;
+        break;
+      }
+    }
+  }
+  let ref: { x: number; y: number; w: number; h: number };
+  if (!cb || (outOfFlow && style.position === 'fixed' && !cb.parent)) {
+    ref = { x: 0, y: 0, w: viewportWidth, h: viewportHeight };
+  } else {
+    ref = { x: cb.x, y: cb.y, w: cb.width, h: cb.height };
+    const inset = (t: number, r: number, b: number, l: number) => {
+      ref = { x: ref.x + l, y: ref.y + t, w: ref.w - l - r, h: ref.h - t - b };
+    };
+    if (motion.box === 'padding-box' || motion.box === 'content-box') {
+      inset(cb.borderTop, cb.borderRight, cb.borderBottom, cb.borderLeft);
+    }
+    if (motion.box === 'content-box') {
+      inset(cb.padTop, cb.padRight, cb.padBottom, cb.padLeft);
+    }
+    if (motion.box === 'margin-box') {
+      inset(-cb.marginTop, -cb.marginRight, -cb.marginBottom, -cb.marginLeft);
+    }
+  }
+  const cbStyle = cb?.style;
+  const refRect = { x: ref.x - bx, y: ref.y - by, w: ref.w, h: ref.h };
+  setOffsetMatrix(
+    box,
+    offsetMatrix(motion, {
+      width: box.width,
+      height: box.height,
+      origin: [
+        resolve(style.transformOrigin[0], box.width, 0),
+        resolve(style.transformOrigin[1], box.height, 0),
+      ],
+      ref: refRect,
+      radii: cbStyle?.borderRadius ?? [0, 0, 0, 0],
+      radiiY: cbStyle?.borderRadiusY ?? null,
+      scale: motionScale,
+      url: (id) => {
+        const el = box.el && elementById(box.el, id);
+        return el ? svgShapeSubpaths(el, refRect, motionScale) : null;
+      },
+    }),
+  );
 }
 
 /**
@@ -13759,7 +13870,7 @@ export function placedMatrix(box: Box): Placed | null {
     return null;
   }
   const solid = outOfPlane(style);
-  const linear = solid ? null : linearOf(style);
+  const linear = solid ? null : linearOf(style, offsetMatrixOf(box));
   if (!solid && !linear) return null;
   const origin = style.transformOrigin;
   const ox = box.x + resolve(origin[0], box.width, 0);
@@ -13781,7 +13892,7 @@ export function fragmentMatrix(
 ): Matrix | null {
   const style = box.style;
   if (!drawnThrough(style) || outOfPlane(style)) return null;
-  const linear = linearOf(style);
+  const linear = linearOf(style, offsetMatrixOf(box));
   if (!linear) return null;
   const origin = style.transformOrigin;
   return about(
@@ -13813,7 +13924,7 @@ const NOWHERE: Placed = [0, 0, 0, 0, 0, 0];
  */
 function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
   const style = box.style;
-  const m = matrix4Of(style, box.width, box.height)!;
+  const m = matrix4Of(style, box.width, box.height, offsetMatrixOf(box))!;
   if (Math.abs(determinant4(m)) < 1e-20) return NOWHERE;
   const [tx, ty] = translation4(m);
   const oz = style.transformOriginZ;

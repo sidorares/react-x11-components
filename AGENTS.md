@@ -7506,6 +7506,25 @@ left of itself on macOS, where every box is drawn through its matrix.
 `PaintOptions.matrix` is the matrix the context draws through, and a box
 painted on a surface as it was laid out (`onSurface`) has none.
 
+**A motion path is one of a box's transforms, and only layout can say what
+it is** (`css/motion.ts`, CSS Motion Path 1). `offset-path` and the
+properties with it place the box's anchor point on a path and turn it the
+way the path goes there, after `translate`, `rotate` and `scale` and before
+`transform`, about the same origin. Where that is turns on where the box is
+in its containing block, so the cascade only reads the properties
+(`style.motion`), and layout works the transform out as it moves each box by
+its transforms (`placeOnPath`, in `applyRelativeOffsets`) and keeps it by the
+box (`setOffsetMatrix`): a matrix of the plane in the coordinates centred on
+the origin, the form `matrixOf` multiplies the rest in. So **anything that
+reads a box's transform hands `matrixOf`, `matrix4Of` and `linearOf` the
+box's `offsetMatrixOf`**, or it reads the box as though it had no path: a
+style alone cannot say, and `linearOf` keeps nothing by a style that has one.
+A `path()` is laid down from the box's own corner, as all three engines lay
+it down, and every other path in the containing block's reference box,
+moved into the box's coordinates; each is lines and cubic curves, an arc a
+quarter turn at most, whose direction is the curve's own and not a chord's,
+since a turn a tenth of a degree out moves a box's far corner a pixel.
+
 **Out of the plane, `placedMatrix` is a projection, and only one context
 draws through one.** A style out of the plane — by a function of its list,
 `translate`'s or `scale`'s depth, or `rotate` about an axis in the page —

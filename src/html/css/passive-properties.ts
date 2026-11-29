@@ -14,6 +14,13 @@
 /** A value of a property in its canonical form, or null for none. */
 type Take = (value: string) => string | null;
 
+/** `offset-path`: a path, a `<coord-box>`, or both in either order. */
+const COORD_BOX = '(?:content|padding|border|margin|fill|stroke|view)-box';
+const OFFSET_PATH = new RegExp(
+  `^(?:${COORD_BOX}|[a-z-]+\\(.*\\)(?:\\s+${COORD_BOX})?|${COORD_BOX}\\s+[a-z-]+\\(.*\\))$`,
+  'is',
+);
+
 /** One keyword of a list, in lower case. */
 const keyword =
   (...words: string[]): Take =>
@@ -208,7 +215,7 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'offset-path': own('none', (v) => {
       const w = v.trim();
       if (/^none$/i.test(w)) return 'none';
-      return /^[a-z-]+\(.*\)(?:\s+[a-z-]+)?$/is.test(w) ? w : null;
+      return OFFSET_PATH.test(w) ? w : null;
     }),
     'offset-position': own('normal', (v) =>
       /^(?:normal|auto)$/i.test(v.trim())
