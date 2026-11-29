@@ -189,7 +189,8 @@ test('an hr with no width set is as wide as its line', async () => {
   );
   const el = view(node);
   assert.strictEqual(boxOf(el, 'a').width, 400);
-  assert.strictEqual(boxOf(el, 'b').width, 200);
+  // a percentage of its content box, its two 1px borders outside it
+  assert.strictEqual(boxOf(el, 'b').width, 202);
 });
 
 test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
@@ -724,7 +725,7 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.ok(box('after').y >= f.y + f.height, 'below the float');
   assert.strictEqual(box('m').style.verticalAlign, 'middle');
   const h = box('h');
-  assert.strictEqual(h.x, 100, 'centred, as a browser centres a rule');
+  assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');
   // a coloured rule's borders are each half its size (HTML 15.3.11)
   assert.strictEqual(h.style.borderTopWidth, 1.5);
   assert.strictEqual(h.style.color, parseColor('#ff0000'));
