@@ -2302,6 +2302,16 @@ function useDocumentEvents(
   movesHeard?: () => boolean,
 ) {
   const pressed = React.useRef<Element | null>(null);
+  /** The wheel transaction under way (UI Events 5.4.1): the element its
+   *  first wheel was over, and when the last of its wheels was. */
+  const wheeling = React.useRef<{
+    el: Element;
+    at: number;
+    x: number;
+    y: number;
+    parent: unknown;
+    prev: unknown;
+  } | null>(null);
   /** Where that press was, on what the document draws. */
   const pressPoint = React.useRef<{ x: number; y: number } | null>(null);
   const released = React.useRef<Element | null>(null);
@@ -2645,8 +2655,37 @@ function useDocumentEvents(
         ev.target === (view.current as unknown) ? { x: ev.x, y: ev.y } : null,
       );
       if (!onDomEvent) return;
-      const target = pointedAt(ev as unknown as X11MouseEvent<DrawnNode>);
-      if (!target) return;
+      // a wheel soon after the last is of its transaction, and goes to the
+      // element the transaction's first went to, whatever has come under
+      // the pointer since, as long as that is still in the document
+      // and a pointer that moved ends it
+      const now = Date.now();
+      const was = wheeling.current;
+      const target =
+        was &&
+        now - was.at < WHEEL_TRANSACTION_MS &&
+        Math.abs(ev.x - was.x) < 2 &&
+        Math.abs(ev.y - was.y) < 2 &&
+        // nor is it the same transaction once its target was moved, or
+        // is no longer drawn
+        was.el.parent === was.parent &&
+        was.el.prev === was.prev &&
+        inDocument(was.el) &&
+        view.current?.elementRect(was.el)
+          ? was.el
+          : pointedAt(ev as unknown as X11MouseEvent<DrawnNode>);
+      if (!target) {
+        wheeling.current = null;
+        return;
+      }
+      wheeling.current = {
+        el: target,
+        at: now,
+        x: ev.x,
+        y: ev.y,
+        parent: target.parent,
+        prev: target.prev,
+      };
       // a page that takes the wheel for itself keeps the pane from
       // scrolling with it, as a canvas does
       const go = fire('wheel', target, {
@@ -2801,4 +2840,16 @@ declare module 'react-x11/jsx-runtime' {
       };
     }
   }
+}
+
+/** How long a wheel transaction outlasts its last wheel (UI Events 5.4.1
+ *  leaves it to the user agent; Blink keeps a gesture's target about this
+ *  long). */
+const WHEEL_TRANSACTION_MS = 500;
+
+/** Whether an element is still in the tree it was found in. */
+function inDocument(el: Element): boolean {
+  let at: { parent: unknown; type?: unknown } = el;
+  while (at.parent) at = at.parent as typeof at;
+  return at.type === 'root';
 }
