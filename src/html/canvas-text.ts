@@ -45,6 +45,78 @@ interface FontLengths {
   descent: number;
   emAscent: number;
   emDescent: number;
+  /** The hanging and ideographic baselines above the alphabetic one, where
+   *  the font's BASE table says. */
+  hanging?: number;
+  ideographic?: number;
+}
+
+/** The slice of a face's font file this reads, where the engine's face
+ *  holds one (ntk's fontkit font): structural, and absent elsewhere. */
+interface FileFace {
+  fk?: {
+    unitsPerEm?: number;
+    'OS/2'?: {
+      typoAscender?: number;
+      typoDescender?: number;
+      fsSelection?: { useTypoMetrics?: boolean };
+    };
+    BASE?: {
+      horizAxis?: {
+        baseTagList?: readonly string[];
+        baseScriptList?: readonly {
+          tag?: string;
+          script?: {
+            baseValues?: {
+              baseCoords?: readonly { coordinate?: number }[];
+            } | null;
+          };
+        }[];
+      } | null;
+    } | null;
+  };
+}
+
+/**
+ * What a font's file says of its lengths that its engine's metrics do not:
+ * its typographic ascent and descent where it asks for them
+ * (`USE_TYPO_METRICS`, which every browser honours and ntk's metrics, the
+ * `hhea` table's, do not), and its hanging and ideographic baselines from
+ * its BASE table, in em. Null where the face reads out no file.
+ */
+function fileLengths(face: FileFace): {
+  ascent?: number;
+  descent?: number;
+  hanging?: number;
+  ideographic?: number;
+} | null {
+  const file = face.fk;
+  const em = file?.unitsPerEm;
+  if (!file || !(typeof em === 'number' && em > 0)) return null;
+  const out: ReturnType<typeof fileLengths> = {};
+  const os2 = file['OS/2'];
+  if (
+    os2?.fsSelection?.useTypoMetrics &&
+    typeof os2.typoAscender === 'number' &&
+    typeof os2.typoDescender === 'number'
+  ) {
+    out!.ascent = os2.typoAscender / em;
+    out!.descent = -os2.typoDescender / em;
+  }
+  const axis = file.BASE?.horizAxis;
+  const tags = axis?.baseTagList ?? [];
+  const scripts = axis?.baseScriptList ?? [];
+  const script = (scripts.find((s) => s.tag === 'DFLT') ?? scripts[0])?.script;
+  const coords = script?.baseValues?.baseCoords ?? [];
+  const at = (tag: string): number | undefined => {
+    const v = coords[tags.indexOf(tag)]?.coordinate;
+    return typeof v === 'number' ? v / em : undefined;
+  };
+  const hanging = at('hang');
+  const ideographic = at('ideo');
+  if (hanging !== undefined) out!.hanging = hanging;
+  if (ideographic !== undefined) out!.ideographic = ideographic;
+  return out;
 }
 
 /** A string's coverage (`layout.coverage`), a byte a pixel. */
@@ -189,12 +261,25 @@ export class CanvasText {
     size: number,
   ): FontLengths {
     const face = { ...fontOf(style), size };
-    const { ascent, descent } = fonts
-      .match(face.family ?? '', face)
-      .metrics(size);
+    const matched = fonts.match(face.family ?? '', face);
+    let { ascent, descent } = matched.metrics(size);
+    const file = fileLengths(matched as FileFace);
+    if (file?.ascent !== undefined && file.descent !== undefined) {
+      ascent = file.ascent * size;
+      descent = file.descent * size;
+    }
     const both = ascent + descent;
     const emAscent = both > 0 ? (size * ascent) / both : size * 0.8;
-    return { ascent, descent, emAscent, emDescent: size - emAscent };
+    return {
+      ascent,
+      descent,
+      emAscent,
+      emDescent: size - emAscent,
+      ...(file?.hanging !== undefined && { hanging: file.hanging * size }),
+      ...(file?.ideographic !== undefined && {
+        ideographic: file.ideographic * size,
+      }),
+    };
   }
 
   /** How far a string runs, its width kept beyond what an engine counts of

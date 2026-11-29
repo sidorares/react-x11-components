@@ -17891,13 +17891,20 @@ export function installDom(
       case 'middle':
         return (lengths.emAscent - lengths.emDescent) / 2;
       case 'hanging':
-        return lengths.ascent * 0.8;
+        return hangingOf(lengths);
       case 'ideographic':
-        return -lengths.descent;
+        return ideographicOf(lengths);
       default:
         return 0;
     }
   };
+  /** A font's hanging and ideographic baselines above its alphabetic one:
+   *  its BASE table's where it has one, and otherwise browsers' guesses, a
+   *  fifth below its ascent and its descent (`canvas-text.ts`). */
+  const hangingOf = (lengths: Any): number =>
+    lengths.hanging ?? lengths.ascent * 0.8;
+  const ideographicOf = (lengths: Any): number =>
+    lengths.ideographic ?? -lengths.descent;
 
   /** How far left of its anchor a line of a width starts. */
   const alignOffset = (
@@ -19123,9 +19130,9 @@ export function installDom(
       metrics._font = [lengths.ascent - down, lengths.descent + down];
       metrics._em = [lengths.emAscent - down, lengths.emDescent + down];
       metrics._baselines = [
-        lengths.ascent * 0.8 - down,
+        hangingOf(lengths) - down,
         -down,
-        -lengths.descent - down,
+        ideographicOf(lengths) - down,
       ];
       // read off a raster only if a page asks: a page measures far more
       // strings than it reads the ink of
