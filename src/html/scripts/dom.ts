@@ -16967,7 +16967,9 @@ export function installDom(
           // an empty fragment is still one, so the address keeps its `#`
           // and stays in the document, as the page's `location` has it
           if (part === 'hash') {
-            go(at().split('#')[0] + str(v).replace(/^#?/, '#'));
+            const hash = str(v).replace(/^#?/, '#');
+            if (hash === '#' && !at().includes('#')) return;
+            go(at().split('#')[0] + hash);
             return;
           }
           const url = new URL(at());
@@ -30252,6 +30254,9 @@ export function installDom(
       set(v: Any) {
         if (part === 'hash') {
           const hash = str(v).replace(/^#?/, '#');
+          // an empty fragment set on an address with none is no change,
+          // and no navigation, as browsers have it (WPT's hash-empty-string)
+          if (hash === '#' && !this.href.includes('#')) return;
           navigateDocument(this.href.split('#')[0] + hash, false);
         } else {
           const url = new URL(this.href);
@@ -43547,8 +43552,20 @@ export function installDom(
       const how = params.type as 'push' | 'replace';
       commitEntry(s, to, how, null, params.navState, how);
       // a page's handler has it, which scrolls where it ends, and an
-      // intercepted navigation is no fragment's to tell `hashchange` of
+      // intercepted navigation is no fragment's to tell `hashchange` of.
+      // Any other tells `popstate` at once, with the entry's state, before
+      // the scroll and the `hashchange` a task on, a same-URL one too (HTML
+      // 7.4.2.3.3, "navigate to a fragment", and "update document for
+      // history step application")
       if (fragment && !downloading && !intercepted) {
+        dispatch(
+          s.ctx.target,
+          asTrusted(
+            new PopStateEvent('popstate', {
+              state: historyStateOf(currentOf(s)),
+            }),
+          ),
+        );
         scrollToFragment(s.ctx.doc(), to);
         queueHashChange(s, from, to);
       }

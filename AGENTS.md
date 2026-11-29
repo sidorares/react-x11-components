@@ -5460,6 +5460,12 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+- **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
+  HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
+  scroll and before the `hashchange` a task on, which only a changed fragment
+  tells. A navigation a handler intercepted is no fragment navigation and
+  tells neither. Anything new that commits a fragment navigation keeps that
+  order.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
