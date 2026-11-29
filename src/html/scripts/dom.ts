@@ -16050,6 +16050,9 @@ export function installDom(
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
   const proxiedFrames = new WeakMap<object, Any>();
+  /** Every window proxy this realm made (`windowProxy`), which `Origin`
+   *  extracts an origin from as it does from the global. */
+  const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
   const windowOfDocument = (doc: Any): Any => {
@@ -16834,6 +16837,7 @@ export function installDom(
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
     });
+    windowProxies.add(proxy);
     return proxy;
   };
   /** Each frame's `location`: where its document is from, and a way to
@@ -36213,6 +36217,8 @@ export function installDom(
     transferListOf,
     giveUp,
     wireMessage: wireMessage as Any,
+    messageOrigin: (ev: Any, origin: string) =>
+      noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
     NOTE: () => NOTE,
@@ -48654,7 +48660,185 @@ export function installDom(
     );
     if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
   }
+
+  // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
+
+  /** An origin as an `Origin` holds it: a tuple origin by its serialization,
+   *  or an opaque one by a key nothing else has (`opaqueKey`), the host's for
+   *  a document's and made here for every other. */
+  type OriginRecord =
+    | { tuple: string; site?: string }
+    | { opaque: string; site?: undefined };
+  const ORIGINS = new WeakMap<object, OriginRecord>();
+  let opaqueOrigins = 0;
+  const newOpaqueKey = (): string => `r${++opaqueOrigins}`;
+  const newOpaque = (): OriginRecord => ({ opaque: newOpaqueKey() });
+  /** This realm's own opaque origin where the host has none to say. */
+  let ownOpaque: string | null = null;
+  /** This global's origin (its document's, or its worker's), as `Origin`
+   *  holds it: the same opaque origin each time it is asked. */
+  const ownOriginRecord = (): OriginRecord => {
+    const serialized = documentOrigin();
+    if (serialized !== 'null') return { tuple: serialized };
+    const key = call('opaqueKey');
+    return {
+      opaque:
+        typeof key === 'string' && key ? key : (ownOpaque ??= newOpaqueKey()),
+    };
+  };
+  /** A URL's origin (URL Standard, 4.6): a blob URL this realm made is of
+   *  this realm, and an origin no tuple says is a new opaque one. */
+  const urlOriginRecord = (href: string): OriginRecord => {
+    if (blobUrls.has(href) || mediaSourceUrls.has(href)) {
+      return ownOriginRecord();
+    }
+    const serialized = urlParts(href)?.origin;
+    return typeof serialized === 'string' && serialized !== 'null'
+      ? { tuple: serialized }
+      : newOpaque();
+  };
+  /** The origins trusted messages came from, by their events (HTML 9.2,
+   *  MessageEvent's "extract an origin"): an event a page constructs has
+   *  none, whatever its `origin` says. */
+  const messageOrigins = new WeakMap<object, OriginRecord>();
+  /** What a message from another realm says of its sender: `key` is the
+   *  host's for an opaque one, and a realm this one is linked to is of one
+   *  origin-domain with it. */
+  const noteMessageOrigin = (ev: Any, origin: string, key?: string): void => {
+    if (origin === '') return;
+    messageOrigins.set(
+      ev,
+      origin !== 'null'
+        ? { tuple: origin }
+        : key
+          ? { opaque: key }
+          : key === undefined
+            ? ownOriginRecord()
+            : newOpaque(),
+    );
+  };
+  /** The origin a platform object has to give (HTML 7.1.1.3, "extract an
+   *  origin"), or null where it has none, or none that this realm may see.
+   *  `Location` is no such object. */
+  const extractOrigin = (value: Any): OriginRecord | null => {
+    const held = ORIGINS.get(value);
+    if (held) return held;
+    if (value === G) return ownOriginRecord();
+    if (windowProxies.has(value) || proxiedFrames.has(value)) {
+      // a window of another origin-domain throws on what this asks it, and
+      // one this realm can reach of no address's origin is of its own. A
+      // frame's window with no realm of its own has its document's, which
+      // its location says
+      try {
+        const own = Reflect.get(value, '__origin', value);
+        const serialized =
+          typeof own === 'function'
+            ? str(own())
+            : str(Reflect.get(value, 'location', value).origin);
+        return serialized === 'null' ? ownOriginRecord() : { tuple: serialized };
+      } catch {
+        return null;
+      }
+    }
+    const said = messageOrigins.get(value);
+    if (said) return said;
+    if (value instanceof URL) return urlOriginRecord(value.href);
+    // a hyperlink: its URL's origin, or none where it has no URL (HTML
+    // 4.6.6). Chrome and Safari take an SVG `<a>` as one too.
+    if (value instanceof SVGAElement) {
+      const linked =
+        attrValue(value, 'href') !== null ||
+        value.getAttributeNS('http://www.w3.org/1999/xlink', 'href') !== null;
+      const address = linked ? svgLinkAddress(value) : null;
+      return address === null ? null : urlOriginRecord(address);
+    }
+    if (
+      value instanceof HTMLAnchorElement ||
+      value instanceof HTMLAreaElement ||
+      value instanceof MathMLAnchorElement
+    ) {
+      const raw = attrValue(value, 'href');
+      if (raw === null) return null;
+      const base = value.ownerDocument?.baseURI ?? document.baseURI;
+      const parsed = URL.parse(raw, str(base));
+      return parsed ? urlOriginRecord(parsed.href) : null;
+    }
+    return null;
+  };
+  const originRecordOf = (self: Any): OriginRecord => {
+    const record = ORIGINS.get(self);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  const otherOrigin = (other: Any, method: string): OriginRecord => {
+    const record = ORIGINS.get(other);
+    if (!record) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'Origin': parameter 1 is not of type 'Origin'.`,
+      );
+    }
+    return record;
+  };
+  /** A tuple origin's site (HTML 7.1.1.2, "obtain a site"), its scheme and
+   *  registrable domain, which only the host's Public Suffix List says. */
+  const siteOf = (record: OriginRecord): string | null => {
+    if (!('tuple' in record)) return null;
+    return (record.site ??= str(call('originSite', record.tuple)));
+  };
+  const madeOrigin = (record: OriginRecord): Any => {
+    const origin = Object.create(Origin.prototype);
+    ORIGINS.set(origin, record);
+    return origin;
+  };
+  class Origin {
+    constructor() {
+      ORIGINS.set(this, newOpaque());
+    }
+    static from(value: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'from' on 'Origin': 1 argument required, but only 0 present.",
+        );
+      }
+      if (typeof value === 'string') {
+        const parsed = URL.parse(value);
+        if (parsed) return madeOrigin(urlOriginRecord(parsed.href));
+      } else if (value !== null && typeof value === 'object') {
+        const record = extractOrigin(value);
+        if (record) return madeOrigin(record);
+      }
+      throw new TypeError(
+        "Failed to execute 'from' on 'Origin': The value has no origin.",
+      );
+    }
+    get opaque(): boolean {
+      return 'opaque' in originRecordOf(this);
+    }
+    isSameOrigin(other: Any): boolean {
+      const a = originRecordOf(this);
+      const b = otherOrigin(other, 'isSameOrigin');
+      return 'tuple' in a
+        ? 'tuple' in b && a.tuple === b.tuple
+        : 'opaque' in b && a.opaque === b.opaque;
+    }
+    isSameSite(other: Any): boolean {
+      const a = originRecordOf(this);
+      const b = otherOrigin(other, 'isSameSite');
+      if ('opaque' in a) return 'opaque' in b && a.opaque === b.opaque;
+      return 'tuple' in b && siteOf(a) === siteOf(b);
+    }
+  }
+  for (const key of ['opaque', 'isSameOrigin', 'isSameSite']) {
+    Object.defineProperty(Origin.prototype, key, { enumerable: true });
+  }
+  Object.defineProperty(Origin, 'from', { enumerable: true });
+  Object.defineProperty(Origin.prototype, Symbol.toStringTag, {
+    value: 'Origin',
+    configurable: true,
+  });
+
   const classes: Record<string, Any> = {
+    Origin,
     DOMException,
     QuotaExceededError,
     ...SVG.interfaces,
@@ -52597,6 +52781,7 @@ export function installDom(
     from: number,
     ports: Any[],
     type = 'message',
+    key?: string,
   ): void => {
     const source =
       from < 0
@@ -52608,6 +52793,7 @@ export function installDom(
       () => {
         const ev = new MessageEvent(type, { data, origin, source, ports });
         ev.isTrusted = true;
+        noteMessageOrigin(ev, origin, key);
         dispatch(windowTarget, ev);
       },
       0,
@@ -52619,17 +52805,26 @@ export function installDom(
   // says the origin and the source of (`postAcross`): a string made again
   // here, the ports in it each at the end of a wire back to that realm
   entry('__messageAcross', () => {
-    const [text, origin, from] = input();
+    // `key` is the host's for a sender of an opaque origin (`opaqueKey`)
+    const [text, origin, from, key] = input();
+    const sender = typeof key === 'string' ? key : '';
     let made: Any;
     try {
       made = deserializeWith(str(text), realmAcross(Number(from)));
     } catch {
       // HTML 9.3.3, "window post message steps": what could not be made
       // again here is the window's `messageerror`, from where it came
-      tellMessage(null, str(origin), Number(from), [], 'messageerror');
+      tellMessage(null, str(origin), Number(from), [], 'messageerror', sender);
       return true;
     }
-    tellMessage(made.data, str(origin), Number(from), made.ports);
+    tellMessage(
+      made.data,
+      str(origin),
+      Number(from),
+      made.ports,
+      'message',
+      sender,
+    );
     return true;
   });
   // and a port's along a wire from one, or a frame of a canvas it shows
