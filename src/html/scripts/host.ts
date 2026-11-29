@@ -5226,6 +5226,7 @@ export class DomHost {
           b === true,
           c ? this._node(c) : null,
           (node) => this.idOf(node),
+          d ? this._node(d) : null,
         );
       // what a pointer is over and around it (`pointers.ts`), and how far
       // up that a removal has moved it since it was last asked

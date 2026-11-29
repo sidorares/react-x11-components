@@ -10230,6 +10230,81 @@ test('a button runs its command at what its commandfor names, after a command ev
   );
 });
 
+test('a command’s and a toggle’s source is the invoker, read retargeted out of a shadow tree, and a button in one can command its own host', async () => {
+  // HTML 4.10.6 and 6.12: the button's command composed, as Chromium has it,
+  // its source ending the path where it retargets to the next node; a
+  // reflected element in a tree around the button counts; and the show and
+  // hide a button makes, of a popover or a dialog, say it made them
+  const doc = await hosted(
+    '<div id="host"><template shadowrootmode="open">' +
+      '<button id="sb" type="button" command="--x">s</button>' +
+      '<div id="inner"><template shadowrootmode="open">' +
+      '<button id="nb" type="button" command="--y">n</button></template></div>' +
+      '</template></div>' +
+      '<div id="p" popover>p</div><button id="pb" popovertarget="p">pb</button>' +
+      '<button id="open" commandfor="d" command="show-modal">o</button>' +
+      '<dialog id="d"><button id="close" type="button" commandfor="d" command="close">c</button></dialog>' +
+      '<p id="out"></p><script>' +
+      'var r = [], heard = [];' +
+      'function $(id) { return document.getElementById(id); }' +
+      'var host = $("host"), sb = host.shadowRoot.getElementById("sb"), inner = host.shadowRoot.getElementById("inner");' +
+      'var nb = inner.shadowRoot.getElementById("nb");' +
+      'document.addEventListener("command", function (e) { heard.push("doc:" + e.target.id); }, true);' +
+      'host.addEventListener("command", function (e) {' +
+      '  heard.push("host:" + (e.source === host) + ":" + e.composed + ":" + e.bubbles);' +
+      '}, true);' +
+      'host.shadowRoot.addEventListener("command", function (e) { heard.push("root:" + e.target.id); }, true);' +
+      'sb.commandForElement = host; r.push(sb.commandForElement === host); sb.click();' +
+      // one tree in from what it commands: heard up to that tree's root
+      'nb.commandForElement = inner; r.push(nb.commandForElement === inner); nb.click();' +
+      'r.push(heard.join(","));' +
+      // an element inside the button's tree's own shadow trees is none
+      'var deep = document.createElement("div"); inner.shadowRoot.appendChild(deep);' +
+      'sb.commandForElement = deep; r.push(sb.commandForElement);' +
+      // readonly, on the prototype, and retargeted once the event is over
+      'var made = new CommandEvent("command", { command: "--a", source: nb });' +
+      'r.push(Object.getOwnPropertyDescriptor(made, "command") === undefined,' +
+      '  typeof Object.getOwnPropertyDescriptor(CommandEvent.prototype, "source").get,' +
+      '  typeof Object.getOwnPropertyDescriptor(ToggleEvent.prototype, "newState").get,' +
+      '  made.source === host);' +
+      'try { new ToggleEvent("toggle", { source: 1 }); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'var toggles = [];' +
+      'for (const t of [$("p"), $("d")]) for (const n of ["beforetoggle", "toggle"])' +
+      '  t.addEventListener(n, function (e) { toggles.push(t.id + ":" + n + ":" + e.newState + ":" + (e.source ? e.source.id : null)); });' +
+      '$("pb").click();' +
+      'setTimeout(function () {' +
+      '  $("p").hidePopover();' +
+      '  setTimeout(function () {' +
+      '    $("open").click(); $("close").click();' +
+      '    setTimeout(function () {' +
+      '      r.push(toggles.join(","));' +
+      '      $("out").textContent = JSON.stringify(r);' +
+      '    }, 0);' +
+      '  }, 0);' +
+      '}, 0);' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.deepStrictEqual(
+    JSON.parse(await settled(doc, 'out', (t) => t !== '')),
+    [
+      true,
+      true,
+      'doc:host,host:true:true:false,root:inner',
+      null,
+      true,
+      'function',
+      'function',
+      true,
+      'TypeError',
+      'p:beforetoggle:open:pb,p:toggle:open:pb,p:beforetoggle:closed:null,' +
+        'p:toggle:closed:null,d:beforetoggle:open:open,d:beforetoggle:closed:close,' +
+        'd:toggle:closed:close',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a slotted node knows its slot, a slot what it is assigned, and a popover in a slot is in the popover around the slot', async () => {
   // DOM 4.2.2.3: `assignedSlot` where the tree is open, `assignedNodes()`
   // and its fallback with `flatten`; and HTML's popover ancestry is the

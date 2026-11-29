@@ -1331,26 +1331,49 @@ export function installDom(
       this.state = init.state ?? null;
     }
   }
+  /** A `ToggleEventInit`'s or a `CommandEventInit`'s `source`: an element,
+   *  or null. */
+  const sourceInit = (init: Any, name: string): Any => {
+    const source = init?.source ?? null;
+    if (source !== null && !(source instanceof Element)) {
+      throw new TypeError(
+        `Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`,
+      );
+    }
+    return source;
+  };
   /** A dialog's or a popover's `beforetoggle` and `toggle` (HTML 6.12.1):
    *  the state it was in and the one it is going to. */
   class ToggleEvent extends Event {
-    readonly oldState: string;
-    readonly newState: string;
+    declare _oldState: string;
+    declare _newState: string;
     /** What made it toggle, where an invoker did (HTML 4.13.3), and null
-     *  for anything else. */
-    readonly source: Any;
+     *  for anything else: read retargeted (`source`). */
+    declare _sourceElement: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.oldState = String(init.oldState ?? '');
-      this.newState = String(init.newState ?? '');
-      this.source = init.source ?? null;
+      this._oldState = String(init.oldState ?? '');
+      this._newState = String(init.newState ?? '');
+      this._sourceElement = sourceInit(init, 'ToggleEvent');
+    }
+    get oldState(): string {
+      return this._oldState;
+    }
+    get newState(): string {
+      return this._newState;
+    }
+    /** HTML 6.12.1: retargeted against the current target, so a listener
+     *  outside a shadow tree, and anyone once the event is over, reads its
+     *  host and never what is in it. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
   /** A button's `command` at the element its `commandfor` names (HTML
    *  4.10.6, `CommandEvent`): the command, and the button that ran it. */
   class CommandEvent extends Event {
-    readonly command: string;
-    readonly source: Any;
+    declare _command: string;
+    declare _sourceElement: Any;
     constructor(type: Any, init: Any = {}) {
       if (arguments.length < 1) {
         throw new TypeError(
@@ -1358,14 +1381,15 @@ export function installDom(
         );
       }
       super(type, init);
-      const source = init?.source ?? null;
-      if (source !== null && !(source instanceof Element)) {
-        throw new TypeError(
-          "Failed to construct 'CommandEvent': Failed to read the 'source' property from 'CommandEventInit': Failed to convert value to 'Element'.",
-        );
-      }
-      this.command = String(init?.command ?? '');
-      this.source = source;
+      this._sourceElement = sourceInit(init, 'CommandEvent');
+      this._command = String(init?.command ?? '');
+    }
+    get command(): string {
+      return this._command;
+    }
+    /** Retargeted as a `ToggleEvent`'s is. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
   /** A snap container's `scrollsnapchange` and `scrollsnapchanging` (CSS
@@ -2018,8 +2042,21 @@ export function installDom(
       ];
     }
     const given = related instanceof Node;
+    // a toggle's or a command's source ends the path where it retargets to
+    // the node the path would go on to, as a relatedTarget does, and is
+    // otherwise no relatedTarget (`event-path.ts`)
+    const source =
+      event instanceof CommandEvent || event instanceof ToggleEvent
+        ? event._sourceElement
+        : null;
     const packed = String(
-      call('eventPath', target._id, event._composed, given ? related._id : 0),
+      call(
+        'eventPath',
+        target._id,
+        event._composed,
+        given ? related._id : 0,
+        source instanceof Node ? source._id : 0,
+      ),
     );
     if (!packed) return [[], false];
     const n = packed.split(',').map(Number);
@@ -13335,6 +13372,9 @@ export function installDom(
     previous: Any;
     /** The state its pending `toggle` started from, while one is. */
     toggleFrom: string | null;
+    /** What the last change before that `toggle` was made by (HTML
+     *  4.11.4.1, "queue a dialog toggle event task"'s source). */
+    toggleSource: Any;
     /** When it was opened, counted with the popovers shown (`opened`):
      *  Escape is a close request at the last of either. */
     openedAt: number;
@@ -13347,6 +13387,7 @@ export function installDom(
         returnValue: '',
         previous: null,
         toggleFrom: null,
+        toggleSource: null,
         openedAt: 0,
       };
       dialogStates.set(el, state);
@@ -13371,30 +13412,43 @@ export function installDom(
     return isModalDialog(el) ? 'closerequest' : 'none';
   };
   const isModalDialog = (el: Any): boolean => call('modal', el._id) === true;
-  /** `beforetoggle`, as it opens (cancelable) or closes (not). Whether it
-   *  was not cancelled. */
-  const beforeToggle = (el: Any, from: string, to: string): boolean => {
+  /** `beforetoggle`, as it opens (cancelable) or closes (not), with what
+   *  made it. Whether it was not cancelled. */
+  const beforeToggle = (
+    el: Any,
+    from: string,
+    to: string,
+    source: Any = null,
+  ): boolean => {
     const ev = new ToggleEvent('beforetoggle', {
       cancelable: to === 'open',
       oldState: from,
       newState: to,
+      source,
     });
     ev.isTrusted = true;
     return dispatch(el, ev);
   };
   /** `toggle`, in a task of its own, one for any number of changes before
-   *  it runs, from the state the first started from (HTML 4.11.4.1,
-   *  "queue a dialog toggle event task"). */
-  const queueToggle = (el: Any, from: string): void => {
+   *  it runs, from the state the first started from and with what made the
+   *  last (HTML 4.11.4.1, "queue a dialog toggle event task"). */
+  const queueToggle = (el: Any, from: string, source: Any = null): void => {
     const state = dialogState(el);
+    state.toggleSource = source;
     if (state.toggleFrom !== null) return;
     state.toggleFrom = from;
     setTimer(
       () => {
         const old = state.toggleFrom ?? from;
+        const by = state.toggleSource;
         state.toggleFrom = null;
+        state.toggleSource = null;
         const now = el.hasAttribute('open') ? 'open' : 'closed';
-        const ev = new ToggleEvent('toggle', { oldState: old, newState: now });
+        const ev = new ToggleEvent('toggle', {
+          oldState: old,
+          newState: now,
+          source: by,
+        });
         ev.isTrusted = true;
         dispatch(el, ev);
       },
@@ -13419,12 +13473,17 @@ export function installDom(
     control.focus();
   };
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
-   *  given back, and `close` told in a task of its own. */
-  const closeDialog = (el: Any, result: string | null): void => {
+   *  given back, and `close` told in a task of its own; `source` is the
+   *  button that closed it, for its toggle events. */
+  const closeDialog = (
+    el: Any,
+    result: string | null,
+    source: Any = null,
+  ): void => {
     if (!el.hasAttribute('open')) return;
-    beforeToggle(el, 'open', 'closed');
+    beforeToggle(el, 'open', 'closed', source);
     if (!el.hasAttribute('open')) return;
-    queueToggle(el, 'open');
+    queueToggle(el, 'open', source);
     el.removeAttribute('open');
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
@@ -13497,12 +13556,56 @@ export function installDom(
     openDialogs.push(el);
     dialogState(el).openedAt = opened += 1;
   };
-  const requestClose = (el: Any, result: string | null): void => {
+  const requestClose = (
+    el: Any,
+    result: string | null,
+    source: Any = null,
+  ): void => {
     if (!el.hasAttribute('open')) return;
     const ev = new Event('cancel', { cancelable: true });
     ev.isTrusted = true;
     if (!dispatch(el, ev)) return;
-    closeDialog(el, result);
+    closeDialog(el, result, source);
+  };
+  /** HTML 4.11.4.2, "show a modal dialog", with the button that showed
+   *  it, for its toggle events, or null. */
+  const showModalDialog = (el: Any, source: Any): void => {
+    if (el.hasAttribute('open')) {
+      if (isModalDialog(el)) return;
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog.",
+        'InvalidStateError',
+      );
+    }
+    if (!el.isConnected) {
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.",
+        'InvalidStateError',
+      );
+    }
+    // a dialog showing as a popover is in the top layer as one already
+    if (popoverShowing(el)) {
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.",
+        'InvalidStateError',
+      );
+    }
+    if (!beforeToggle(el, 'closed', 'open', source)) return;
+    if (el.hasAttribute('open') || !el.isConnected) return;
+    if (popoverShowing(el)) return;
+    queueToggle(el, 'closed', source);
+    el.setAttribute('open', '');
+    call('modal', el._id, true);
+    // last, where one taken out of the document and put back was before
+    const was = modalDialogs.indexOf(el);
+    if (was >= 0) modalDialogs.splice(was, 1);
+    modalDialogs.push(el);
+    dialogOpened(el);
+    dialogState(el).previous = focusedIn(document);
+    // the popovers it is not in close, as it goes over them (HTML
+    // 4.11.4.2, "hide all popovers until" its topmost popover ancestor)
+    hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
+    focusDialog(el);
   };
   class HTMLDialogElement extends HTMLElement {
     get returnValue(): string {
@@ -13528,42 +13631,7 @@ export function installDom(
       focusDialog(this);
     }
     showModal(): void {
-      if (this.hasAttribute('open')) {
-        if (isModalDialog(this)) return;
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog.",
-          'InvalidStateError',
-        );
-      }
-      if (!this.isConnected) {
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.",
-          'InvalidStateError',
-        );
-      }
-      // a dialog showing as a popover is in the top layer as one already
-      if (popoverShowing(this)) {
-        throw new DOMException(
-          "Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog.",
-          'InvalidStateError',
-        );
-      }
-      if (!beforeToggle(this, 'closed', 'open')) return;
-      if (this.hasAttribute('open') || !this.isConnected) return;
-      if (popoverShowing(this)) return;
-      queueToggle(this, 'closed');
-      this.setAttribute('open', '');
-      call('modal', this._id, true);
-      // last, where one taken out of the document and put back was before
-      const was = modalDialogs.indexOf(this);
-      if (was >= 0) modalDialogs.splice(was, 1);
-      modalDialogs.push(this);
-      dialogOpened(this);
-      dialogState(this).previous = focusedIn(document);
-      // the popovers it is not in close, as it goes over them (HTML
-      // 4.11.4.2, "hide all popovers until" its topmost popover ancestor)
-      hidePopoversUntil(topmostPopoverAncestor(this, null), false, true);
-      focusDialog(this);
+      showModalDialog(this, null);
     }
     close(result?: Any): void {
       closeDialog(this, result === undefined ? null : String(result));
@@ -14921,6 +14989,9 @@ export function installDom(
     previous: Any;
     /** The state its pending `toggle` started from, while one is. */
     toggleFrom: string | null;
+    /** What the last change before that `toggle` was made by: the
+     *  invoker that showed or hid it, or null. */
+    toggleSource: Any;
     /** When it was shown, counted with the dialogs opened (`opened`). */
     openedAt: number;
   }
@@ -14934,6 +15005,7 @@ export function installDom(
         trigger: null,
         previous: null,
         toggleFrom: null,
+        toggleSource: null,
         openedAt: 0,
       };
       popoverStates.set(el, state);
@@ -15036,11 +15108,36 @@ export function installDom(
     }
     return null;
   };
+  /** HTML's "get the target popover": what a button's `commandfor` names
+   *  where its command is a popover's and the button is not its form's,
+   *  and else the popover its `popovertarget` names. */
+  const targetPopoverOf = (node: Any): Any => {
+    if (!(node instanceof HTMLButtonElement)) return popoverTargetOf(node);
+    if (isDisabled(node)) return null;
+    const target = commandForAttribute(node);
+    if (!target) return popoverTargetOf(node);
+    // a form's buttons, and one in the Auto state in a form, are the form's
+    if (
+      node.form &&
+      (node.getAttribute('type') ?? '').trim().toLowerCase() !== 'button'
+    ) {
+      return null;
+    }
+    const command = commandStateOf(node);
+    if (
+      command !== 'toggle-popover' &&
+      command !== 'hide-popover' &&
+      command !== 'show-popover'
+    ) {
+      return null;
+    }
+    return popoverType(target) === null ? null : target;
+  };
   /** HTML's "nearest inclusive target popover": the showing auto or hint
    *  popover a button around a node targets. */
   const nearestTargetPopover = (node: Any): Any => {
     for (let at = node; at; at = flatParentNode(at)) {
-      const target = at instanceof Element ? popoverTargetOf(at) : null;
+      const target = at instanceof Element ? targetPopoverOf(at) : null;
       const type = popoverType(target);
       if ((type === 'auto' || type === 'hint') && popoverShowing(target)) {
         return target;
@@ -15107,17 +15204,25 @@ export function installDom(
     );
   };
   /** `toggle`, in a task of its own, one for any number of changes before
-   *  it runs, from the state the first started from. */
-  const queuePopoverToggle = (el: Any, from: string): void => {
+   *  it runs, from the state the first started from and with what made the
+   *  last (HTML's "queue a popover toggle event task"). */
+  const queuePopoverToggle = (el: Any, from: string, source: Any): void => {
     const state = popoverState(el);
+    state.toggleSource = source;
     if (state.toggleFrom !== null) return;
     state.toggleFrom = from;
     setTimer(
       () => {
         const old = state.toggleFrom ?? from;
+        const by = state.toggleSource;
         state.toggleFrom = null;
+        state.toggleSource = null;
         const now = popoverShowing(el) ? 'open' : 'closed';
-        const ev = new ToggleEvent('toggle', { oldState: old, newState: now });
+        const ev = new ToggleEvent('toggle', {
+          oldState: old,
+          newState: now,
+          source: by,
+        });
         ev.isTrusted = true;
         dispatch(el, ev);
       },
@@ -15142,7 +15247,7 @@ export function installDom(
     if (!popoverValid(el, false, raise)) return;
     showingPopover = true;
     try {
-      if (!beforeToggle(el, 'closed', 'open')) return;
+      if (!beforeToggle(el, 'closed', 'open', source)) return;
       if (!popoverValid(el, false, raise)) return;
       const original = popoverType(el);
       let effective = original;
@@ -15202,7 +15307,7 @@ export function installDom(
         control?.focus();
       }
       state.previous = restore ? focused : null;
-      queuePopoverToggle(el, 'closed');
+      queuePopoverToggle(el, 'closed', source);
     } finally {
       showingPopover = false;
     }
@@ -15215,6 +15320,7 @@ export function installDom(
     focusPrevious: boolean,
     fireEvents: boolean,
     raise: boolean,
+    source: Any = null,
   ): void => {
     if (!popoverValid(el, true, raise)) return;
     const state = popoverState(el);
@@ -15234,7 +15340,7 @@ export function installDom(
         if (!popoverValid(el, true, raise)) return;
       }
       if (fireEvents) {
-        beforeToggle(el, 'open', 'closed');
+        beforeToggle(el, 'open', 'closed', source);
         if (!popoverValid(el, true, raise)) return;
       }
       call('popoverOpen', el._id, false);
@@ -15247,7 +15353,7 @@ export function installDom(
       if (el === hintStackParent || !prune(hintPopovers).length) {
         hintStackParent = null;
       }
-      if (fireEvents) queuePopoverToggle(el, 'open');
+      if (fireEvents) queuePopoverToggle(el, 'open', source);
       const previous = state.previous;
       if (previous) {
         state.previous = null;
@@ -15259,16 +15365,27 @@ export function installDom(
       hidingPopovers -= 1;
     }
   };
+  /** Whether an element a script set as `el`'s reflected element still
+   *  counts (HTML 2.6.1, "get the attr-associated element"): it is a
+   *  descendant of one of `el`'s shadow-including ancestors, so in `el`'s
+   *  tree or one around it, and never in a tree inside `el`'s. */
+  const reflectedInScope = (el: Any, set: Any): boolean => {
+    const root = set.getRootNode();
+    for (let at = el.getRootNode(); at;) {
+      if (at === root) return true;
+      at = at instanceof ShadowRoot ? at.host.getRootNode() : null;
+    }
+    return false;
+  };
   /** The element a button's `popovertarget` names: the one a script set,
-   *  while it is in the button's tree, or the one with the id there. */
+   *  while it is in the button's tree or one around it, or the one with
+   *  the id there. */
   const explicitPopoverTargets = new WeakMap<Any, Any>();
   const popoverTargetAttribute = (el: Any): Any => {
     const id = el.getAttribute('popovertarget');
     if (id === null) return null;
     const set = explicitPopoverTargets.get(el);
-    if (set && id === '') {
-      return set.getRootNode() === el.getRootNode() ? set : null;
-    }
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
     if (!id) return null;
     const root = el.getRootNode();
     return root.getElementById
@@ -15308,21 +15425,20 @@ export function installDom(
     const showing = popoverShowing(popover);
     if (action === 'show' && showing) return;
     if (action === 'hide' && !showing) return;
-    if (showing) hidePopoverOf(popover, true, true, false);
+    if (showing) hidePopoverOf(popover, true, true, false, button);
     else if (popoverValid(popover, false, false)) {
       showPopoverOf(popover, false, button);
     }
   };
   /** The element a button's `commandfor` names: the one a script set,
-   *  while it is in the button's tree, or the one with the id there. */
+   *  while it is in the button's tree or one around it — its own host
+   *  among them — or the one with the id there. */
   const explicitCommandTargets = new WeakMap<Any, Any>();
   const commandForAttribute = (el: Any): Any => {
     const id = el.getAttribute('commandfor');
     if (id === null) return null;
     const set = explicitCommandTargets.get(el);
-    if (set && id === '') {
-      return set.getRootNode() === el.getRootNode() ? set : null;
-    }
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
     if (!id) return null;
     const root = el.getRootNode();
     return root.getElementById
@@ -15348,9 +15464,6 @@ export function installDom(
     const lower = v.toLowerCase();
     return BUTTON_COMMANDS.has(lower) ? lower : null;
   };
-  /** A dialog's `showModal()` as HTML's own steps run it, whatever a page
-   *  put on the prototype since. */
-  const showModalOf = HTMLDialogElement.prototype.showModal;
   /**
    * A button's activation behaviour past its form's (HTML 4.10.6, steps 3
    * to 5): where its `commandfor` names an element, its command, told
@@ -15382,8 +15495,12 @@ export function installDom(
         return true;
       }
     }
+    // composed, as Chromium has it: a button in a shadow tree reaches a
+    // target outside it, and its event the document (the path stops where
+    // the button retargets to the target, `pathOf`)
     const ev = new CommandEvent('command', {
       cancelable: true,
+      composed: true,
       command,
       source: button,
     });
@@ -15392,11 +15509,12 @@ export function installDom(
     if (!target.isConnected || custom) return true;
     if (command === 'hide-popover') {
       if (popoverValid(target, true, false)) {
-        hidePopoverOf(target, true, true, false);
+        hidePopoverOf(target, true, true, false, button);
       }
     } else if (command === 'toggle-popover') {
-      if (popoverShowing(target)) hidePopoverOf(target, true, true, false);
-      else if (popoverValid(target, false, false)) {
+      if (popoverShowing(target)) {
+        hidePopoverOf(target, true, true, false, button);
+      } else if (popoverValid(target, false, false)) {
         showPopoverOf(target, false, button);
       }
     } else if (command === 'show-popover') {
@@ -15408,14 +15526,14 @@ export function installDom(
       if (popoverShowing(target)) return true;
       const open = target.hasAttribute('open');
       const value = button.getAttribute('value');
-      if (command === 'close' && open) closeDialog(target, value);
+      if (command === 'close' && open) closeDialog(target, value, button);
       else if (command === 'request-close' && open) {
-        requestClose(target, value);
+        requestClose(target, value, button);
       } else if (command === 'show-modal' && !open) {
         // what the method would throw for — not in a document, a popover —
         // a command does nothing with
         try {
-          showModalOf.call(target);
+          showModalDialog(target, button);
         } catch {
           // nothing
         }
