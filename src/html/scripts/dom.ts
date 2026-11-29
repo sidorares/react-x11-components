@@ -22517,7 +22517,21 @@ export function installDom(
   class HTMLPreElement extends HTMLElement {}
   class HTMLBRElement extends HTMLElement {}
   class HTMLHRElement extends HTMLElement {}
-  class HTMLTitleElement extends HTMLElement {}
+  class HTMLTitleElement extends HTMLElement {
+    /** Its child text content (HTML 4.2.2): the data of its text children,
+     *  and none of what an element or a comment in it holds. */
+    get text(): string {
+      let text = '';
+      for (const node of Array.from(this.childNodes as ArrayLike<Any>)) {
+        if (node.nodeType === 3) text += node.data;
+      }
+      return text;
+    }
+    // all it holds replaced with the text, as `textContent` replaces it
+    set text(v: Any) {
+      this.textContent = str(v);
+    }
+  }
   class HTMLBaseElement extends HTMLElement {}
   class HTMLTimeElement extends HTMLElement {}
   class HTMLQuoteElement extends HTMLElement {}
