@@ -43463,6 +43463,7 @@ export function installDom(
     // a document that is unloading, or gone, goes nowhere, and tells no
     // `navigate` of it (HTML 7.4.2.2, "navigate")
     if (s.ctx.owner()._unloadCounter > 0 || !s.ctx.active()) return 'canceled';
+    if (rateLimited(s)) return 'canceled';
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
@@ -44031,6 +44032,26 @@ export function installDom(
     s.ctx.traverseAway?.(delta);
     return 'other';
   };
+  /**
+   * Whether a navigable has navigated, traversed or changed its history too
+   * often to do it again for now (HTML 7.4.2.2 and 7.4.3, "optionally
+   * return"): more than Chrome's and Firefox's 200 times in 10 seconds,
+   * past which each is ignored, as theirs are, with nothing thrown. A page
+   * that loops on `pushState` would otherwise grow its history without end.
+   */
+  const RATE_CALLS = 200;
+  const RATE_MS = 10_000;
+  const rates = new WeakMap<Session, { from: number; count: number }>();
+  const rateLimited = (s: Session): boolean => {
+    const now = Date.now();
+    let rate = rates.get(s);
+    if (!rate || now - rate.from > RATE_MS) {
+      rates.set(s, (rate = { from: now, count: 0 }));
+    }
+    rate.count += 1;
+    return rate.count > RATE_CALLS;
+  };
+
   /** History's step by a delta (HTML 7.4.1, "traverse the history by a
    *  delta"): in a joint history that many of its steps, from whichever
    *  window of the tree asks; else past the window's own entries the
@@ -44089,6 +44110,8 @@ export function installDom(
         );
       }
     }
+    // once the state and the URL are found good, and not before
+    if (rateLimited(s)) return;
     // the new entry has no Navigation API state, whichever of the two
     // made it (HTML 7.4.4, "URL and history update steps")
     navigateWith(
@@ -44432,14 +44455,17 @@ export function installDom(
       if (v === 'auto' || v === 'manual') s.restoration = v;
     }
     back(): void {
-      traverseBy(historyOf(this), -1);
+      const s = historyOf(this);
+      if (!rateLimited(s)) traverseBy(s, -1);
     }
     forward(): void {
-      traverseBy(historyOf(this), 1);
+      const s = historyOf(this);
+      if (!rateLimited(s)) traverseBy(s, 1);
     }
     go(n: Any = 0): void {
       const s = historyOf(this);
       const delta = Number(n) || 0;
+      if (rateLimited(s)) return;
       if (delta) traverseBy(s, delta);
       // `go(0)` is a reload: `navigate` fires, as `location.reload` does
       else void s.navigation!.reload();

@@ -10408,6 +10408,31 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
 });
 
+test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
+  // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
+  // WPT's *_too_many_calls tests look for
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], kept = 0;' +
+      'for (var i = 0; i < 300; i++) {' +
+      '  var before = location.hash;' +
+      '  history.pushState(null, "", "#p" + i);' +
+      '  if (location.hash !== before) kept++;' +
+      '}' +
+      'r.push(kept, history.length);' +
+      'history.replaceState(1, ""); r.push(String(history.state));' +
+      'location.hash = "after"; r.push(location.hash);' +
+      // a state that cannot be cloned is still told, before the limit
+      'try { history.pushState(function () {}, ""); } catch (e) { r.push(e.name); }' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
+  );
+});
+
 test("a form's submission is planned: navigate fires in a task after it, with the form's entries for a POST, and the host submits only what the page lets go", async () => {
   // HTML 4.10.21.3: the navigation is planned, so a listener a page adds
   // after `requestSubmit()` hears it; a GET's URL is the action with the

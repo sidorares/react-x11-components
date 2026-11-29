@@ -5463,6 +5463,14 @@ closes a way out a DOM binding opens by accident:
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
   stepped by the browser alone, was the bug.
+- **A navigable navigates, traverses and changes its history 200 times in 10
+  seconds at most** (`rateLimited`), as Chrome and Firefox take HTML's
+  "optionally return" in 7.4.2.2 and 7.4.3: past that, each is ignored with
+  nothing thrown. Every check HTML puts first still throws first, a state that
+  cannot be cloned and a URL that cannot be had among them. So **anything new
+  that navigates a session, steps it or writes an entry counts against
+  `rateLimited` once its own checks pass**, or a page looping on it grows the
+  history without end.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
