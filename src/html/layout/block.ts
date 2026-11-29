@@ -9297,7 +9297,6 @@ function sizeReplaced(
     const usedHeight = height === null ? null : clamp(height, minH, maxH);
     if (width !== null) w = width;
     else if (usedHeight !== null && ratio > 0) w = widthOf(usedHeight);
-    else if (box.replaced === 'hr') w = room();
     else w = own.width;
     w = clamp(w, minW, maxW);
     if (usedHeight !== null) h = usedHeight;

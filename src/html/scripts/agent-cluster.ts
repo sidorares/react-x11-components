@@ -103,10 +103,20 @@ export function agentClusterOf(
     } else byOrigin = placed;
   }
   if (byOrigin) return { key: `${prefix}${origin}`, originKeyed: true };
-  let site = origin;
+  return { key: `${prefix}site ${originSite(origin)}`, originKeyed: false };
+}
+
+/**
+ * A tuple origin's site, as `Origin.isSameSite` compares them and an agent
+ * cluster is keyed by (HTML 7.1.1.2, "obtain a site"): its scheme and its
+ * host's registrable domain. What does not parse is its own site.
+ */
+export function originSite(serialized: string): string {
+  let url: { protocol: string; hostname: string };
   try {
-    const url = new URL(origin);
-    site = `${url.protocol}//${registrableSite(url.hostname)}`;
-  } catch {}
-  return { key: `${prefix}site ${site}`, originKeyed: false };
+    url = new URL(serialized);
+  } catch {
+    return serialized;
+  }
+  return `${url.protocol}//${registrableSite(url.hostname)}`;
 }

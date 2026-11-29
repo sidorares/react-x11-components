@@ -100,7 +100,12 @@ if (
     ['merge-file', '-p', '--diff3', '--marker-size', size, ours, base, theirs],
     { encoding: 'utf8', maxBuffer: 1 << 30 },
   );
-  if (merged.status === 0) process.exit(0);
+  // `-p` writes the merge to stdout and leaves <ours> as it was, so a clean
+  // merge has to be written too, or git keeps ours and drops theirs
+  if (merged.status === 0) {
+    writeFileSync(ours, merged.stdout);
+    process.exit(0);
+  }
   if (merged.status === null || merged.status < 0 || merged.stdout === '') {
     process.exit(1);
   }

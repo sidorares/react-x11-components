@@ -286,3 +286,69 @@ test('a node has no own enumerable property, so copying a node’s keys makes no
   );
   assert.deepEqual(out, [[], true, true, 'VIDEO']);
 });
+
+test('an event’s own enumerable key is isTrusted alone, so one at the window comes to JSON', async () => {
+  // a browser's event keeps what it is told as nothing of its own: WPT's
+  // dispatcher sends the `pageshow` event a remote context awaited as
+  // JSON, and with the target a field of it, the window's `window` threw
+  // "Converting circular structure to JSON" for each back-forward cache test
+  const out = await inPage(
+    `var r = [];
+     var e = new Event('x', { bubbles: true });
+     r.push(Object.keys(e), JSON.stringify(e));
+     var seen;
+     addEventListener('x', function (ev) { seen = ev; });
+     dispatchEvent(e);
+     r.push(seen === e, JSON.stringify(seen), e.target === window,
+       e.eventPhase);
+     var mine = new Event('y');
+     mine.mine = 1;
+     function Sub() {
+       var made = Reflect.construct(Event, ['z'], Sub);
+       made.extra = 2;
+       return made;
+     }
+     Object.setPrototypeOf(Sub.prototype, Event.prototype);
+     r.push(JSON.stringify(mine), JSON.stringify(new Sub()));
+     var c = new Event('c', { cancelable: true });
+     c.preventDefault();
+     r.push(c.defaultPrevented, c.cancelable, c.type);
+     var p = new PageTransitionEvent('pageshow', { persisted: true });
+     r.push(JSON.stringify(p), p.persisted);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['isTrusted'],
+    '{"isTrusted":false}',
+    true,
+    '{"isTrusted":false}',
+    true,
+    0,
+    '{"isTrusted":false,"mine":1}',
+    '{"isTrusted":false,"extra":2}',
+    true,
+    true,
+    'c',
+    '{"isTrusted":false}',
+    true,
+  ]);
+});
+
+test('the pageshow event a page hears comes to JSON as a browser’s does', async () => {
+  const page = await scriptedPage(
+    `<script>
+     addEventListener('pageshow', function (e) {
+       var out;
+       try {
+         out = [JSON.stringify(e), e.persisted, e.target === window];
+       } catch (err) {
+         out = 'threw ' + err.name;
+       }
+       console.log('shown ' + JSON.stringify(out));
+     });
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('shown'));
+  page.result.unmount();
+  assert.deepEqual(out, ['{"isTrusted":true}', false, true]);
+});

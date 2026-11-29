@@ -13291,6 +13291,9 @@ function presentationHints(
       } else if (v === 'right') {
         push('margin-left', 'auto');
         push('margin-right', '0');
+      } else if (v === 'center') {
+        push('margin-left', 'auto');
+        push('margin-right', 'auto');
       }
     } else if (tag === 'table') {
       // a table's `align` places the table and leaves its text alone: set
@@ -13498,13 +13501,19 @@ function presentationHints(
     if (border && border !== '0') push('border', '1px solid currentColor');
   }
   if (tag === 'hr') {
-    const noshade = attr(el, 'noshade');
-    if (noshade !== undefined) push('border-top-width', '2px');
-    // the rule's colour and its thickness
+    // its colour, which its border is drawn in (HTML 15.3.11)
     const color = attr(el, 'color');
-    if (color) push('border-top-color', color);
-    const size = attr(el, 'size');
-    if (size && Number(size) > 0) push('border-top-width', `${Number(size)}px`);
+    const ink = color === undefined ? null : legacyColor(color);
+    if (ink) push('color', ink);
+    // and its thickness: a solid one's borders are each half its `size`,
+    // and a shaded one is its `size` tall, its bottom border gone at 1
+    const size = nonNegativeInteger(attr(el, 'size'));
+    if (size !== null) {
+      if (color !== undefined || attr(el, 'noshade') !== undefined) {
+        push('border-width', `${size / 2}px`);
+      } else if (size === 1) push('border-bottom-width', '0');
+      else if (size > 1) push('height', `${size - 2}px`);
+    }
   }
   if ((tag === 'td' || tag === 'th') && attr(el, 'nowrap') !== undefined) {
     push('white-space', 'nowrap');
@@ -13695,6 +13704,17 @@ function lengthAttr(value: string): string {
   if (v.endsWith('%')) return v;
   const n = parseFloat(v);
   return Number.isFinite(n) ? `${n}px` : v;
+}
+
+/** An attribute read as HTML reads a non-negative integer (2.3.4.2): its
+ *  leading digits, after white space and a `+`; null for none, or for a
+ *  number below zero. */
+function nonNegativeInteger(value: string | undefined): number | null {
+  const m =
+    value === undefined ? null : /^[\t\n\f\r ]*([+-]?)(\d+)/.exec(value);
+  if (!m) return null;
+  const n = Number(m[2]);
+  return m[1] === '-' && n !== 0 ? null : n;
 }
 
 /** An attribute that maps to a pixel length (HTML 15.2): a non-negative
