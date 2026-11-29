@@ -50,16 +50,8 @@ import {
 import type {} from 'react-x11/jsx-runtime';
 
 import { hx } from './hx.js';
-import {
-  attr,
-  flatChildrenOf,
-  isCheckable,
-  isElement,
-  isInputButton,
-  isText,
-  tagOf,
-} from './dom.js';
-import { inputType } from './form.js';
+import { coreRoleOf } from './accessibility.js';
+import { attr, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
 import { stepFrom } from './focus.js';
 import type { FocusStop } from './focus.js';
@@ -285,15 +277,11 @@ export function useFocusStops(options: StopsOptions): Stops {
       // scrolls into view; the rest are a point at its corner, where
       // mounting one damages nothing and costs the document no repaint.
       const sized = el === anchor;
-      const link = node.hrefOf(el) !== null;
+      // what it is and what it is called, as the handle answers them
+      // (`accessibility.ts`), in the words core's tree takes
+      const told = node.accessibleNow(el);
       const checkable = isCheckable(el);
-      const role = link
-        ? 'link'
-        : checkable
-          ? inputType(el)
-          : pressedAsButton(el)
-            ? 'button'
-            : null;
+      const role = told ? coreRoleOf(told.role) : null;
       out.push({
         element: el,
         node: hx('box', {
@@ -305,7 +293,7 @@ export function useFocusStops(options: StopsOptions): Stops {
           ...(checkable && {
             'aria-checked': attr(el, 'checked') !== undefined,
           }),
-          'aria-label': nameOf(el),
+          ...(told?.name && { 'aria-label': told.name }),
           style: {
             position: 'absolute',
             left: rect.x,
@@ -420,19 +408,6 @@ export function useFocusableMarkup(source: string): boolean {
   return seen.found;
 }
 
-/** The tags whose stop an assistive technology hears as a button. */
-const BUTTONS = new Set(['button', 'summary']);
-
-/** Whether a stop is a button to an assistive technology: a `<button>`, a
- *  summary, an input button the page draws and an image button. A colour
- *  well is drawn too, and opens no picker here, so it is none. */
-function pressedAsButton(el: Element): boolean {
-  if (BUTTONS.has(tagOf(el))) return true;
-  return (
-    isInputButton(el) || (tagOf(el) === 'input' && inputType(el) === 'image')
-  );
-}
-
 /**
  * The stops whose boxes are mounted, in the document's order: the first and
  * the last tabbable ones, where Tab comes into the document from either
@@ -529,36 +504,6 @@ export function syntheticClick(
     capturePointer() {},
     releasePointer() {},
   };
-}
-
-/**
- * What an assistive technology calls a stop: the element's `aria-label`,
- * or its text, or the `alt` of the images in it — a preview that is a link
- * round a picture — or its `title`; an image button's `alt`. Not the whole of the accessible name
- * computation, which is more than a stop needs to be heard by.
- */
-function nameOf(el: Element): string | undefined {
-  const label = attr(el, 'aria-label')?.trim();
-  if (label) return label;
-  // an image button, which is its picture
-  if (tagOf(el) === 'input') {
-    return attr(el, 'alt')?.trim() || attr(el, 'value')?.trim() || undefined;
-  }
-  const parts: string[] = [];
-  // what is drawn in it, a slot's assigned children among it
-  const walk = (node: Element) => {
-    for (const child of flatChildrenOf(node)) {
-      if (isText(child)) parts.push(child.data);
-      else if (isElement(child)) {
-        if (tagOf(child) === 'img') parts.push(attr(child, 'alt') ?? '');
-        else walk(child);
-      }
-    }
-  };
-  walk(el);
-  const text = parts.join(' ').replace(/\s+/g, ' ').trim();
-  if (text) return text.length > 200 ? `${text.slice(0, 200)}…` : text;
-  return attr(el, 'title')?.trim() || attr(el, 'value')?.trim() || undefined;
 }
 
 /** Each stop's box, by element: the key it is mounted under, and the node

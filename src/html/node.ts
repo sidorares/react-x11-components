@@ -64,7 +64,9 @@ import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
 import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
-import { renderedText } from './inner-text.js';
+import { drawnTextOf, renderedText } from './inner-text.js';
+import { accessibleElement } from './accessibility.js';
+import type { AccessibilitySeams, AccessibleElement } from './accessibility.js';
 import type { HighlightRanges } from './scripts/host.js';
 import type { ConsoleProperty, ConsoleResult } from './scripts/scripted.js';
 import {
@@ -114,10 +116,12 @@ import {
 } from './scroll-buttons.js';
 import { directionHolder } from './direction.js';
 import {
+  controlValue as fieldValue,
   controlsReached,
   inputType,
   labeledControl,
   legendMovedIn,
+  typedText,
 } from './form.js';
 import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
@@ -560,6 +564,7 @@ import {
   styledField,
 } from './controls.js';
 import {
+  inertTest,
   isEditable,
   isEditingHost,
   isInert,
@@ -3211,6 +3216,26 @@ export class HtmlViewNode extends Node {
     return clips && this._cutBy(rect, clips, shift)
       ? Math.max(across, down)
       : null;
+  }
+
+  /**
+   * Whether a lazy `<iframe>` is near what can be seen, by what a lazy image
+   * is held to (`_lazyAway`): HTML's lazy load intersection observer, asked
+   * by the host after a paint for each frame whose navigation waits. False
+   * where it has no box, which is near nothing; null where the boxes are not
+   * laid out as the document stands, which a later paint answers.
+   */
+  lazyNear(element: Element): boolean | null {
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing || this._partial) return null;
+    const box = this._boxOf(tree, element);
+    if (!box) return false;
+    // where what the last frame asked of the pane has landed
+    this._painting = true;
+    const seen = this._seenRect();
+    this._painting = false;
+    const shift = this._fixedShift(this._scrolledOrigin());
+    return this._lazyAway(tree, box, seen, shift) !== null;
   }
 
   /** What can be seen of the document, in `elementRect`'s coordinates. */
@@ -8774,6 +8799,55 @@ export class HtmlViewNode extends Node {
       tree,
       styleOf: (el) => tree.styles.get(el)?.style ?? null,
     });
+  }
+
+  /** What an assistive technology is told of an element — its computed
+   *  role and its accessible name (`accessibility.ts`) — of the document
+   *  as it is now, laid out first; null with no document. */
+  accessibility(element: Element): AccessibleElement | null {
+    this._settle();
+    const tree = this._tree;
+    if (!tree) return null;
+    return accessibleElement(element, this._accessibilitySeams(tree));
+  }
+
+  /** `accessibility` of the document as it was last built, which a render
+   *  asks of the stops and the widgets it mounts and lays nothing out: kept
+   *  by element until the boxes are built again or the tree changes, since
+   *  a render of the widgets follows every scroll of a page of controls. */
+  accessibleNow(element: Element): AccessibleElement | null {
+    const tree = this._tree;
+    if (!tree) return null;
+    const at = treeGeneration();
+    const kept = this._told.get(element);
+    if (kept && kept.tree === tree && kept.at === at) return kept.told;
+    const told = accessibleElement(element, this._accessibilitySeams(tree));
+    this._told.set(element, { tree, at, told });
+    return told;
+  }
+
+  /** What `accessibleNow` worked out, by element. */
+  private _told = new WeakMap<
+    Element,
+    { tree: BoxTree; at: number; told: AccessibleElement }
+  >();
+
+  /** What the accessible name computation reads of a document: the styles
+   *  the build gave, what each text node and each generated box draws. */
+  private _accessibilitySeams(tree: BoxTree): AccessibilitySeams {
+    return {
+      styleOf: (el) => tree.styles.get(el)?.style ?? null,
+      drawnText: (node) => drawnTextOf(tree, node),
+      generated: (el, which) => {
+        if (which === 'marker') {
+          const box = this._ownBoxOf(tree, el);
+          return box?.marker && !box.marker.image ? box.marker.text : null;
+        }
+        const box = this._pseudoBoxOf(tree, el, which);
+        return box ? boxText(box) : null;
+      },
+      value: (el) => fieldValue(el, typedText),
+    };
   }
 
   /** What `svg-geometry.ts` asks of the document: an element's text and
@@ -21722,6 +21796,10 @@ function deepestAt(
   // in such a box may say otherwise, so the walk goes on through it. A
   // site's closed menu is laid out over its page, hidden: GitHub's covered
   // its repository's tabs, and the pointer over a tab was over the menu.
+  // Nor is an inert one (HTML 6.3: as if it were absent, for what the
+  // pointer is on), which what is in it cannot undo but for the modal
+  // dialog that makes it so: outside that dialog, a point is the root's.
+  const inert = inertTest();
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -21736,6 +21814,7 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
+    if (inert(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it
@@ -25013,4 +25092,13 @@ function scrollButtonBits(box: Box): number {
     (inlineEnd ? SCROLL_BUTTON_BITS['inline-end'] : 0) |
     (blockEnd ? SCROLL_BUTTON_BITS['block-end'] : 0)
   );
+}
+
+/** The text a box and what is in it draw: a generated box's, for an
+ *  accessible name. */
+function boxText(box: Box): string {
+  if (box.kind === 'text') return box.text;
+  let out = '';
+  for (const child of box.children) out += boxText(child);
+  return out;
 }

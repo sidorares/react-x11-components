@@ -82,6 +82,10 @@ export interface ResourceRequest {
   /** The address of the document that asked, where that is a frame's
    *  rather than the one the host was handed: what its `Referer` says. */
   client?: string;
+  /** The address its `Referer` is made from, where that is not its
+   *  client's: a module's import is referred to by the module that imports
+   *  it, by that module's URL (HTML's "fetch a single module script"). */
+  referrer?: string;
   /** The document that asked has an origin of none, whatever its address
    *  says: a sandbox's, with no `allow-same-origin`. A host asks for it as
    *  such a document's: same-site with nothing, so with no cookie that is
@@ -119,7 +123,12 @@ export interface ResourceRequest {
  *  (`referrerPolicy`), and where it may be redirected to (`nextHop`). */
 export type ResourceAsker = Pick<
   ResourceRequest,
-  'client' | 'opaqueOrigin' | 'referrerPolicy' | 'nextHop' | 'timing'
+  | 'client'
+  | 'referrer'
+  | 'opaqueOrigin'
+  | 'referrerPolicy'
+  | 'nextHop'
+  | 'timing'
 >;
 
 /** A CORS request for a resource (HTML 2.5.4, a CORS settings attribute):
