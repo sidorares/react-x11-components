@@ -6024,7 +6024,7 @@ class Builder {
     );
     this._lettered = letteredAfter(text, this._lettered);
     const search = this._firstLetter;
-    const letter = search ? FIRST_LETTER.exec(text) : null;
+    const letter = search ? firstLetterIn(text) : null;
     if (!search || !letter) {
       const punctuation = search ? PUNCTUATION_ONLY.exec(text) : null;
       if (!search || !punctuation) {
@@ -6041,12 +6041,19 @@ class Builder {
       );
       return;
     }
+    // punctuation of a text of its own before it — `<q>`'s open quote, a
+    // `<span>"</span>` — is the first letter on its own, and the letter in
+    // another text keeps its style, as all three engines draw it
+    // (css-pseudo/first-letter-with-quote.html, first-letter-with-span.html)
+    this._firstLetter = null;
+    if (search.punctuation.length) {
+      this._textBox(text, into, style, owner);
+      return;
+    }
     // The first letter, with the punctuation around it, in a box of its
     // own inside the box it was found in, and so inheriting from that
     // (CSS 2.1 5.12.2): `<p><b>T</b>his` has a bold first letter.
-    this._firstLetter = null;
-    const start = letter[1].length;
-    const end = letter[0].length;
+    const [start, end] = letter;
     if (start > 0) this._textBox(text.slice(0, start), into, style, owner);
     this._letterBox(search, text.slice(start, end), into, style, owner);
     if (end < text.length) {
@@ -6845,19 +6852,62 @@ function letteredAfterFlow(
 type Collapse = 'start' | 'space' | 'held' | 'content';
 
 /**
- * A text's first letter, with the punctuation before and after it that CSS
- * 2.1 5.12.2 counts in — the Ps, Pe, Pi, Pf and Po classes — and the white
- * space before it in the first group. No match when the text ends, or
- * reaches a space, before any letter: its first letter is in a later text,
- * as browsers read it.
+ * Where a text's first letter is (CSS Pseudo 4, 2.4): `[start, end]` in
+ * code units, from the punctuation before it, white space between, to the
+ * punctuation after it, with the collapsible white space the text starts
+ * with before `start`; null where the text has no letter before something
+ * that ends the search.
+ *
+ * The letter is a whole grapheme cluster, extended by Unicode 15.1's
+ * conjuncts as `Intl.Segmenter` has it — क्ष is one letter, and so is क्र —
+ * which no character class can say. Before it, any punctuation and the
+ * typographic space between; after it, punctuation but for an open (`Ps`)
+ * or a dash (`Pd`), with any typographic space between that is no word
+ * separator, and none after the last
+ * (css-pseudo/first-letter-trailing-punctuation.html).
  */
-const FIRST_LETTER =
-  /^([ \t\n\r\f\u00a0]*)(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)*[^ \t\n\r\f\u00a0\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)*/u;
+function firstLetterIn(text: string): [number, number] | null {
+  LETTER_HEAD.lastIndex = 0;
+  const head = LETTER_HEAD.exec(text)!;
+  const at = head[0].length;
+  if (!LETTER_START.test(text.slice(at, at + 2))) return null;
+  const cluster = graphemeAt(text, at);
+  LETTER_TAIL.lastIndex = at + cluster;
+  const tail = LETTER_TAIL.exec(text);
+  return [head[1].length, at + cluster + (tail ? tail[0].length : 0)];
+}
+
+/** The collapsible white space a text starts with, then the punctuation a
+ *  letter after it takes, with any typographic space between: `Zs` but for
+ *  U+3000. */
+const LETTER_HEAD =
+  /([ \t\n\r\f\u00a0]*)(?:\p{P}\p{M}*(?:(?!\u3000)\p{Zs})*)*/uy;
+
+/** What a letter starts with: neither white space nor punctuation. */
+const LETTER_START = /^[^\s\p{Zs}\p{P}]/u;
+
+/** The punctuation after a letter that is its: not an open or a dash, with
+ *  any typographic space before it that is neither U+3000 nor a word
+ *  separator (CSS Text 4, 4.1: of `Zs`, U+0020 and U+00A0). */
+const LETTER_TAIL =
+  /(?:[\u1680\u2000-\u200a\u202f\u205f]*[\p{Pc}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)+/uy;
+
+let graphemes: Intl.Segmenter | null = null;
+
+/** How long the grapheme cluster at `at` is, in code units. */
+function graphemeAt(text: string, at: number): number {
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const first = graphemes
+    .segment(text.slice(at, at + 32))
+    [Symbol.iterator]()
+    .next();
+  return first.done ? 1 : first.value.segment.length;
+}
 
 /** A text that is punctuation and nothing else, but for the white space
- *  before it in the first group. */
+ *  before it in the first group, and the typographic space between. */
 const PUNCTUATION_ONLY =
-  /^([ \t\n\r\f\u00a0]*)(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)+$/u;
+  /^([ \t\n\r\f\u00a0]*)\p{P}(?:\p{P}|\p{M}|(?!\u3000)\p{Zs})*$/u;
 
 /** A `::first-letter` looking for its letter. */
 interface LetterSearch {
