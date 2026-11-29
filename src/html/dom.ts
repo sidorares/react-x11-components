@@ -1548,18 +1548,23 @@ export function topLayerOf(node: AnyNode): readonly Element[] {
  * focusable area, and nothing a press reaches.
  */
 export function blockedByModal(el: Element): boolean {
-  const layer = topLayerOf(el);
-  if (!layer.length) return false;
-  // the last modal dialog: a popover in the layer blocks nothing
-  let blocker: Element | null = null;
-  for (let i = layer.length - 1; i >= 0 && !blocker; i -= 1) {
-    if (isModal(layer[i])) blocker = layer[i];
-  }
+  const blocker = modalBlockerOf(el);
   if (!blocker) return false;
   for (let at: Element | null = el; at; at = flatParentOf(at)) {
     if (at === blocker) return false;
   }
   return true;
+}
+
+/** The modal dialog that blocks the document a node is in (HTML 6.3): the
+ *  last modal one in its top layer, a popover in it blocking nothing. Null
+ *  where none does. */
+export function modalBlockerOf(node: AnyNode): Element | null {
+  const layer = topLayerOf(node);
+  for (let i = layer.length - 1; i >= 0; i -= 1) {
+    if (isModal(layer[i])) return layer[i];
+  }
+  return null;
 }
 
 /** The elements in a top layer that are `node` or in it, which its

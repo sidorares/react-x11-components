@@ -79,8 +79,10 @@ const COMPONENTS = [
   // modules, so its marker is the atom nothing else in the package names.
   { exportName: 'TrayHost', dir: 'tray-host', marker: '_NET_SYSTEM_TRAY_S' },
   // `<Tree>` shares core's chevron with `<Calendar>` but no module here; the
-  // role is the one string only it writes.
-  { exportName: 'Tree', dir: 'tree', marker: 'treeitem' },
+  // marker is its role *as a prop*: `<Html>` names every ARIA role in the
+  // table it computes roles from, `treeitem` among them, and writes none of
+  // them on a node.
+  { exportName: 'Tree', dir: 'tree', marker: 'role:"treeitem"' },
   // the element name rather than `flow`, which "overflow" contains
   { exportName: 'Flow', dir: 'flow', marker: 'flowgraph' },
   // `<Map>` shares nothing with anything here; the element name is a string
@@ -113,13 +115,15 @@ const COMPONENTS = [
     marker: 'inside a <Timeline>',
   },
   // `<Tabs>` is box-and-text composition like `<Timeline>`; the marker is
-  // the `tablist` role, which nothing else in this package writes.
-  { exportName: 'TabsList', dir: 'tabs', marker: 'tablist' },
+  // the `tablist` role as a prop, which nothing else in this package writes
+  // on a node (`<Html>`'s role table names it, as `<Tree>`'s says).
+  { exportName: 'TabsList', dir: 'tabs', marker: 'role:"tablist"' },
   // `<Table>` shares the internal height index with `<Tree>`
-  // (src/internal/ — shared code, not a component import); the role is the
-  // one string only the table writes, and this loop is what proves the
-  // sharing keeps the two bundles separate.
-  { exportName: 'Table', dir: 'table', marker: 'columnheader' },
+  // (src/internal/ — shared code, not a component import); the role as a
+  // prop is the one string only the table writes (`<Html>`'s role table
+  // names it, as `<Tree>`'s says), and this loop is what proves the sharing
+  // keeps the two bundles separate.
+  { exportName: 'Table', dir: 'table', marker: 'role:"columnheader"' },
   // `<ReorderList>` is box-and-popup composition over core's drag and drop
   // and shares nothing here; the marker is the payload type only it offers.
   {

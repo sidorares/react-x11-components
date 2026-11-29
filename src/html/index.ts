@@ -152,6 +152,8 @@ export type {
   ScriptRequest,
 } from './node.js';
 export type { ElementScroll } from './layout/scroll.js';
+export type { AccessibleElement } from './accessibility.js';
+import type { AccessibleElement } from './accessibility.js';
 export type {
   DomEventHandler,
   HtmlDomEvent,
@@ -870,6 +872,14 @@ export interface HtmlHandle {
    * transform or scroll moved it. Null for an element with no box.
    */
   offsetRect(element: Element): OffsetRect | null;
+  /**
+   * What an assistive technology is told of an element: its computed role,
+   * by the names WebDriver's Get Computed Role answers (`generic` for one
+   * with none), and its accessible name, by accname 1.2 and HTML-AAM —
+   * what the document's focus stops and form widgets hand the platform's
+   * accessibility tree. Laid out first; null with no document.
+   */
+  accessibility(element: Element): AccessibleElement | null;
   /**
    * Where a scroll container in the document is scrolled to, how far it can
    * be and its scrollport, in CSS pixels, laid out first — `scrollTop`,
@@ -1836,6 +1846,8 @@ export function makeHtmlHandle(
     indicatedPart: () => nodeRef.current?.indicatedPart() ?? null,
     offsetRect: (element: Element) =>
       nodeRef.current?.offsetRect(element) ?? null,
+    accessibility: (element: Element) =>
+      nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imagePixels: (element) => nodeRef.current?.imagePixels(element) ?? null,
     imageState: (element) =>
@@ -1876,6 +1888,7 @@ export function makeHtmlHandle(
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
     pointerDrawn: () => nodeRef.current?.pointerDrawn() ?? null,
     embedRendered: (element) => nodeRef.current?.embedRendered(element) ?? null,
+    lazyNear: (element) => nodeRef.current?.lazyNear(element) ?? null,
     mountsEmbedded: (element) =>
       nodeRef.current?.mountsEmbedded(element) ?? null,
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',

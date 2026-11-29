@@ -1056,8 +1056,12 @@ export class HtmlNetwork {
       const entries = [...response.headers.entries()];
       hops?.push({ url: at, headers: entries });
       policy = referrerPolicyOfHeaders(entries) || policy;
-      // throws why it may not go on: a `CorsError`, which fails the load
-      if (cors) {
+      // throws why it may not go on: a `CorsError`, which fails the load —
+      // once the way has left the origin, since until then the response's
+      // tainting is "basic" and no CORS check is made of it (Fetch 4.1,
+      // "main fetch", step 12; 4.3, "HTTP fetch", step 4.5): a module the
+      // page's own origin redirects within it needs no CORS of the redirect
+      if (cors && [...before, at].some((u) => originOf(u) !== cors.origin)) {
         const asked = redirectTainted([...before, at], cors.origin);
         corsCheck(entries, cors.credentials, asked ? 'null' : cors.origin);
       }
@@ -1489,8 +1493,10 @@ export class HtmlNetwork {
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
     const policy = referrerPolicyOf(asker.referrerPolicy);
+    // made from the module that imports it, where one does
+    const referrer = asker.referrer ?? asker.client ?? page;
     const headers = http
-      ? this._headers(kind, url, asker.client ?? page, cors, module, policy)
+      ? this._headers(kind, url, referrer, cors, module, policy)
       : null;
     const id = this._begin(kind, url, 'GET', headers ?? {}, null, page);
     const kept = this._cache.get(key);
@@ -1538,7 +1544,7 @@ export class HtmlNetwork {
                 mode: resourceMode(kind, cors),
                 destination: module ?? RESOURCE_DESTINATIONS[kind],
                 origin: opaque ? 'null' : originOf(asker.client ?? page),
-                referrer: asker.client ?? page,
+                referrer,
                 referrerPolicy: policy,
               },
               asker.nextHop,
@@ -2067,6 +2073,9 @@ export class HtmlNetwork {
       /** Its `Referer`, worked out (`FetchRequest.referrer`): null for none,
        *  absent for the client's under the default policy. */
       referrer?: string | null;
+      /** The policy it is worked out under, which a redirect followed here
+       *  works it out again under (`FetchRequest.referrerPolicy`). */
+      referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
       nextHop?: (url: string) => string | null;
     },
@@ -2120,11 +2129,12 @@ export class HtmlNetwork {
       headers.origin = request.opaqueOrigin ? 'null' : originOf(client);
     }
     // what the host worked out for this hop, or the client's under the
-    // default policy
+    // policy it names, else the default one
+    const referrerPolicy = referrerPolicyOf(request.referrerPolicy);
     const referrer =
       request.referrer !== undefined
         ? request.referrer
-        : referrerFor(client, request.url);
+        : determineReferrer(client, request.url, referrerPolicy);
     if (referrer) headers.referer = referrer;
     // what the HTTP cache may do with it (Fetch 4.6, "HTTP-network-or-cache
     // fetch"): a page that asks a server itself whether what it has holds
@@ -2259,6 +2269,11 @@ export class HtmlNetwork {
               (request.opaqueOrigin ? 'null' : originOf(client)),
             ...(request.through?.length ? { through: request.through } : {}),
             ...(request.user ? { user: true } : {}),
+            // worked out again at each redirect followed here, where the
+            // request says the policy its referrer is made under
+            ...(request.referrerPolicy !== undefined
+              ? { referrer, referrerPolicy }
+              : {}),
           },
           request.nextHop ?? null,
         );
