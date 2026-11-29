@@ -17469,6 +17469,9 @@ export function installDom(
      *  thing reaches this realm, which draws an image as nothing
      *  (`drawnPixels`): this is what a page is told of it. */
     tainted?: boolean;
+    /** Whether its 2d context was made with `alpha: false` (HTML
+     *  4.12.5.1.1): every pixel is opaque, black where nothing is drawn. */
+    opaque?: boolean;
     /** SPIKE: commands for the host's native context, where there is one. */
     rec?: Any[][] | null;
     nid?: number;
@@ -17721,6 +17724,36 @@ export function installDom(
     'destination-in',
     'destination-atop',
   ]);
+  /** An opaque bitmap's pixels in a rectangle each over opaque black, as
+   *  an opaque surface keeps what is drawn on it: a draw composited there
+   *  over black is as it was, and what an operator cleared is black. */
+  const opaqueWithin = (
+    state: CanvasState,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void => {
+    const data = state.data;
+    const l = Math.max(0, Math.floor(x0));
+    const r = Math.min(state.width, Math.ceil(x1));
+    const t = Math.max(0, Math.floor(y0));
+    const b = Math.min(state.height, Math.ceil(y1));
+    for (let y = t; y < b; y += 1) {
+      for (
+        let o = (y * state.width + l) * 4, end = o + (r - l) * 4;
+        o < end;
+        o += 4
+      ) {
+        const a = data[o + 3];
+        if (a === 255) continue;
+        data[o] = (data[o] * a) / 255;
+        data[o + 1] = (data[o + 1] * a) / 255;
+        data[o + 2] = (data[o + 2] * a) / 255;
+        data[o + 3] = 255;
+      }
+    }
+  };
   const markCanvas = (
     canvas: Any,
     state: CanvasState,
@@ -17729,6 +17762,7 @@ export function installDom(
     x1: number,
     y1: number,
   ): void => {
+    if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
     y0 = Math.max(0, Math.floor(y0));
@@ -18176,6 +18210,8 @@ export function installDom(
     _clip: Float32Array | null = null;
     /** SPIKE: the ids of the clips in force, for a native canvas. */
     _nclip: number[] = [];
+    /** What it was made with (`contextSettings`). */
+    _settings: Any = DEFAULT_SETTINGS;
     constructor(canvas: Any) {
       this._canvas = canvas;
     }
@@ -18192,11 +18228,14 @@ export function installDom(
       this._nclip = [];
     }
     getContextAttributes(): Any {
+      const s = this._settings;
       return {
-        alpha: true,
-        colorSpace: 'srgb',
-        desynchronized: false,
-        willReadFrequently: false,
+        alpha: s.alpha,
+        colorSpace: s.colorSpace,
+        colorType: s.colorType,
+        desynchronized: s.desynchronized,
+        toneMapping: { mode: s.toneMapping },
+        willReadFrequently: s.willReadFrequently,
       };
     }
     save(): void {
@@ -20166,12 +20205,75 @@ export function installDom(
     );
   }
 
+  /** What a 2d context is made with where it is told nothing. */
+  const DEFAULT_SETTINGS = Object.freeze({
+    alpha: true,
+    colorSpace: 'srgb',
+    colorType: 'unorm8',
+    desynchronized: false,
+    toneMapping: 'standard',
+    willReadFrequently: false,
+  });
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
+  /** An enum member of a settings dictionary, as Web IDL converts it: the
+   *  value's string, and a `TypeError` for one that is none of them. */
+  const enumOf = (v: Any, values: string[], type: string): string => {
+    const value = str(v);
+    if (!values.includes(value)) {
+      throw new TypeError(
+        `Failed to read the '${type}' property: The provided value '${value}' is not a valid enum value.`,
+      );
+    }
+    return value;
+  };
+  /**
+   * A `CanvasRenderingContext2DSettings` (HTML 4.12.5.1), read as Web IDL
+   * reads a dictionary: its members in the order of their names, each
+   * converted as it is read, so a getter and a `toString` run in that order.
+   */
+  const contextSettings = (options: Any): Any => {
+    if (options === undefined || options === null) return DEFAULT_SETTINGS;
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(
+        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
+      );
+    }
+    const out: Any = { ...DEFAULT_SETTINGS };
+    const alpha = options.alpha;
+    if (alpha !== undefined) out.alpha = !!alpha;
+    const space = options.colorSpace;
+    if (space !== undefined) {
+      out.colorSpace = enumOf(space, COLOR_SPACES, 'colorSpace');
+    }
+    const type = options.colorType;
+    if (type !== undefined) {
+      out.colorType = enumOf(type, ['unorm8', 'float16'], 'colorType');
+    }
+    const desynchronized = options.desynchronized;
+    if (desynchronized !== undefined) out.desynchronized = !!desynchronized;
+    const tone = options.toneMapping;
+    if (tone !== undefined && tone !== null) {
+      const mode = tone.mode;
+      if (mode !== undefined) {
+        out.toneMapping = enumOf(mode, ['standard', 'extended'], 'mode');
+      }
+    }
+    const reads = options.willReadFrequently;
+    if (reads !== undefined) out.willReadFrequently = !!reads;
+    return Object.freeze(out);
+  };
   /** A canvas's context of a kind, the same each time, and none of another
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
+    const settings = kind === '2d' ? contextSettings(options) : null;
     state.kind = kind;
     state.context =
       kind === '2d'
@@ -20181,7 +20283,16 @@ export function installDom(
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
-    if (kind === '2d' && call('nativeCanvas') === true) {
+    if (settings) {
+      state.context._settings = settings;
+      // an opaque canvas is black where nothing is drawn, which the host's
+      // context does not keep to
+      if (!settings.alpha) {
+        state.opaque = true;
+        markCanvas(canvas, state, 0, 0, state.width, state.height);
+      }
+    }
+    if (kind === '2d' && !state.opaque && call('nativeCanvas') === true) {
       state.rec = [];
       nativeIds += 1;
       state.nid = nativeIds;

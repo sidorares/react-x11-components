@@ -5324,7 +5324,9 @@ closes a way out a DOM binding opens by accident:
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
   `canvasPut`). Anything new that draws on a canvas marks the rectangle it
-  changed, or the browser shows the canvas as it was. Paths are
+  changed, or the browser shows the canvas as it was, and one made with
+  `alpha: false` keeps what it left there translucent, where marking makes
+  it opaque (`opaqueWithin`). Paths are
   rasterized there too (`raster.ts`, source text handed to `installDom`
   as `webgl.ts` is), since a host context reads back a round trip late.
   `<Html>` draws the pixels in the canvas's box (`canvasImage`), in its

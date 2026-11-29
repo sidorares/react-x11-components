@@ -218,6 +218,65 @@ test("drawImage's arguments are Web IDL's", async () => {
   ]);
 });
 
+test('a context is made with its settings, read in their order, and one made with alpha false is opaque', async () => {
+  // WPT's 2d.getContext.options, getContextAttributes and the
+  // *_alpha_false reftests: every setting was ignored
+  const out = await inPage(
+    `var read = [];
+     var options = {
+       get alpha() { read.push('alpha'); return false; },
+       get willReadFrequently() { read.push('willReadFrequently'); return true; },
+       get desynchronized() { read.push('desynchronized'); return false; },
+       get colorSpace() { read.push('colorSpace');
+         return { toString: function () { read.push('colorSpace toString'); return 'srgb'; } }; },
+     };
+     var o = document.createElement('canvas'); o.width = 20; o.height = 10;
+     var y = o.getContext('2d', options);
+     var a = y.getContextAttributes();
+     var at2 = function (px, py) { return Array.from(y.getImageData(px, py, 1, 1).data); };
+     var made = at2(5, 5);
+     y.fillStyle = 'rgba(0, 255, 0, 0.5)'; y.fillRect(0, 0, 10, 10);
+     var half = at2(5, 5);
+     y.clearRect(0, 0, 20, 10);
+     var cleared = at2(5, 5);
+     y.fillRect(0, 0, 20, 10);
+     y.globalCompositeOperation = 'copy'; y.fillStyle = 'rgba(0, 0, 0, 0)'; y.fillRect(0, 0, 5, 5);
+     var copied = at2(2, 2);
+     y.globalCompositeOperation = 'source-over'; y.fillStyle = '#f00'; y.fillRect(0, 0, 20, 10);
+     o.width = 20;
+     var reset = at2(5, 5);
+     return [read, a.alpha, a.colorSpace, a.colorType, a.desynchronized, a.willReadFrequently,
+       a.toneMapping.mode, x.getContextAttributes().alpha,
+       document.createElement('canvas').getContext('2d', { colorSpace: 'display-p3', colorType: 'float16' }).getContextAttributes().colorSpace,
+       at(5, 5), made, half, cleared, copied, reset,
+       thrown(function () { document.createElement('canvas').getContext('2d', { colorSpace: 'rec2020' }); })];`,
+  );
+  assert.deepEqual(out, [
+    [
+      'alpha',
+      'colorSpace',
+      'colorSpace toString',
+      'desynchronized',
+      'willReadFrequently',
+    ],
+    false,
+    'srgb',
+    'unorm8',
+    false,
+    true,
+    'standard',
+    true,
+    'display-p3',
+    [0, 0, 0, 0],
+    [0, 0, 0, 255],
+    [0, 128, 0, 255],
+    [0, 0, 0, 255],
+    [0, 0, 0, 255],
+    [0, 0, 0, 255],
+    'TypeError',
+  ]);
+});
+
 test('a colour is read as CSS reads one, and read back as the canvas serializes it', async () => {
   const out = await inPage(
     `var out = [];
