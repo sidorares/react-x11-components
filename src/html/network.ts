@@ -2067,6 +2067,9 @@ export class HtmlNetwork {
       /** Its `Referer`, worked out (`FetchRequest.referrer`): null for none,
        *  absent for the client's under the default policy. */
       referrer?: string | null;
+      /** The policy it is worked out under, which a redirect followed here
+       *  works it out again under (`FetchRequest.referrerPolicy`). */
+      referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
       nextHop?: (url: string) => string | null;
     },
@@ -2120,11 +2123,12 @@ export class HtmlNetwork {
       headers.origin = request.opaqueOrigin ? 'null' : originOf(client);
     }
     // what the host worked out for this hop, or the client's under the
-    // default policy
+    // policy it names, else the default one
+    const referrerPolicy = referrerPolicyOf(request.referrerPolicy);
     const referrer =
       request.referrer !== undefined
         ? request.referrer
-        : referrerFor(client, request.url);
+        : determineReferrer(client, request.url, referrerPolicy);
     if (referrer) headers.referer = referrer;
     // what the HTTP cache may do with it (Fetch 4.6, "HTTP-network-or-cache
     // fetch"): a page that asks a server itself whether what it has holds
@@ -2259,6 +2263,11 @@ export class HtmlNetwork {
               (request.opaqueOrigin ? 'null' : originOf(client)),
             ...(request.through?.length ? { through: request.through } : {}),
             ...(request.user ? { user: true } : {}),
+            // worked out again at each redirect followed here, where the
+            // request says the policy its referrer is made under
+            ...(request.referrerPolicy !== undefined
+              ? { referrer, referrerPolicy }
+              : {}),
           },
           request.nextHop ?? null,
         );

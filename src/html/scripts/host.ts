@@ -515,6 +515,15 @@ export interface FetchRequest {
    * client's address under the default policy.
    */
   referrer?: string | null;
+  /**
+   * The policy `referrer` was worked out under, for a network that follows
+   * the request's redirects itself: it works each hop's out again from what
+   * the hop before came to, under this or the policy a redirect's
+   * `Referrer-Policy` says (Fetch 4.4, "HTTP-redirect fetch"). Absent, a
+   * redirect carries what the first hop did. A host that takes the hops
+   * itself (`redirect: 'manual'`) has nothing to do with it.
+   */
+  referrerPolicy?: string;
 }
 /** A dedicated worker the page asked for (`new Worker`), as the host
  *  starts it: its script's address, its kind and its name, the script
@@ -531,8 +540,14 @@ export interface WorkerInit {
   /** What opens the keys its owner makes (`subtle.ts`). */
   keySecrets: Uint8Array[];
   /** Its owner's referrer policy, which a worker whose script is a blob
-   *  URL's has, as it has no response to say one (HTML 10.2.5.1). */
+   *  URL's has, as it has no response to say one (HTML 10.2.5.1), and
+   *  which its own script is asked for under. */
   referrerPolicy?: string;
+  /** Its owner's address as it was when the worker was made, which its own
+   *  script's `Referer` is made from (HTML 10.2.6.3 and 10.2.6.4: fetched
+   *  with the owner for its client, Referrer Policy 8.3), null where the
+   *  owner has none to give. Absent, the network's client's. */
+  referrer?: string | null;
   /** Its owner's Content Security Policies, as the headers that would say
    *  them, which a worker whose script is a blob's or a `data:` URL's has
    *  (CSP 3, 4.2.1). */
@@ -6550,7 +6565,11 @@ export class DomHost {
           origin: this._origin(),
           secure: this._secureContext(),
           keySecrets: keySecrets(this._keySecret()),
+          // its script is asked for with this document for its client, as it
+          // is now: a shared worker's by the document that made it, whatever
+          // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
+          referrer: this._referrerSource(undefined),
           csp: this.csp.policies.map((p): [string, string] => [
             p.disposition === 'enforce'
               ? 'content-security-policy'
