@@ -8846,6 +8846,25 @@ test("a field's selection a script changes tells selectionchange at the field, o
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
 });
 
+test('elementsFromPoint lists every box under the point, the topmost first, and no table row', async () => {
+  const doc = await hosted(
+    '<style>body{margin:0;height:300px} div{position:absolute;left:0;top:0;width:50px;height:50px}' +
+      ' td{width:40px;height:20px;padding:0}</style>' +
+      '<div id="under"></div><div id="over"></div>' +
+      '<table id="t" style="position:absolute;left:0;top:100px;border-spacing:4px">' +
+      '<tr id="r"><td id="c">x</td></tr></table><p id="out"></p><script>' +
+      'var ids = function (x, y) { return document.elementsFromPoint(x, y)' +
+      '  .map(function (e) { return e.id || e.localName }).join(",") };' +
+      'document.getElementById("out").textContent = ids(10, 10) + "|" + ids(10, 110) +' +
+      '  "|" + document.elementFromPoint(1, 101).id;' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'over,under,html|c,t,body,html|t',
+  );
+});
+
 test("a box's indeterminate is a script's, a click takes it off, and :has() follows it", async () => {
   const doc = await hosted(
     '<style>.w:has(:indeterminate) b{color:#ff0000}</style>' +

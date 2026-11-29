@@ -695,6 +695,9 @@ interface PreflightEntry {
  * around it.
  */
 export interface HandleInternals {
+  /** Every element under a point of the window, the topmost first
+   *  (`HtmlViewNode.elementsAtPoint`): `elementsFromPoint`. */
+  elementsAt(x: number, y: number): Element[];
   /** How far the viewport's scrollable overflow reaches, across and down,
    *  in CSS pixels (`HtmlViewNode.documentSize`): the root's
    *  `scrollWidth` and `scrollHeight`, laid out first. */
@@ -7743,6 +7746,20 @@ export class DomHost {
         return this.idOf(
           this._handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
         );
+      }
+      // every element under the point, the topmost first, as ids joined by
+      // commas, '' where the point is outside the viewport
+      case 'atAll': {
+        this.flush();
+        const v = this._seams.viewport();
+        const x = Number(a);
+        const y = Number(b);
+        if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
+        const all = this._handle.elementsAt?.(
+          v.left + x * v.zoom,
+          v.top + y * v.zoom,
+        );
+        return (all ?? []).map((el) => this.idOf(el)).join(',');
       }
       case 'viewport': {
         // where it is scrolled, read after what the page changed is laid
