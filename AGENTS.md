@@ -5206,7 +5206,13 @@ closes a way out a DOM binding opens by accident:
   A worker has no fonts to ask: its text is drawn as nothing and its
   measures are a guess, as all of a canvas's were. `strokeText` is a band of
   the coverage's distance field, since no engine hands over outlines on
-  every backend, so its joins are round and it draws no dash.
+  every backend, so its joins are round and it draws no dash. **A font's
+  lengths are its file's where its engine's are not** (`fileLengths`): the
+  typographic ascent and descent of a face that sets `USE_TYPO_METRICS`,
+  which every browser honours and ntk's `hhea` metrics do not, and the
+  hanging and ideographic baselines of its BASE table, read off the fontkit
+  font an ntk face carries; an engine whose faces carry none goes on with
+  its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
   `canvasPut`). Anything new that draws on a canvas marks the rectangle it
