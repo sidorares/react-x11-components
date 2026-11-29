@@ -16525,6 +16525,9 @@ export function installDom(
   }
 
   class HTMLFieldSetElement extends FormControl {
+    get type(): string {
+      return 'fieldset';
+    }
     get elements(): Any {
       return heldList(this, 'elements', () =>
         liveCollection(() => wrapAll(call('query', this._id, CONTROLS, true))),
@@ -24068,6 +24071,24 @@ export function installDom(
         ? frameProxyOf(this)
         : null;
     }
+  }
+  // a listed element (HTML 4.10.2), with a form owner and the constraint
+  // validation members, never a candidate for constraint validation: a
+  // form control's, with no labels, since an object is no labelable one
+  for (const name of [
+    'form',
+    'willValidate',
+    'validationMessage',
+    'validity',
+    'checkValidity',
+    'reportValidity',
+    'setCustomValidity',
+  ]) {
+    Object.defineProperty(
+      HTMLObjectElement.prototype,
+      name,
+      Object.getOwnPropertyDescriptor(FormControl.prototype, name)!,
+    );
   }
   class HTMLEmbedElement extends HTMLElement {
     /** The only way in to what an `<embed>` holds, which has no

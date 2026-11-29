@@ -343,3 +343,24 @@ test("each element's interface is HTML's, with what it reflects on its prototype
     areas: 0,
   });
 });
+
+test('an object has a form owner and the constraint validation members, never validated, and a fieldset its type', async () => {
+  // WPT form_attribute, form-attribute-form-owner, HTMLFieldSetElement:
+  // an object is a listed element (HTML 4.10.2), barred from validation
+  const out = await inPage(
+    '<form id="f"><object id="o"></object><fieldset id="s"></fieldset></form><object id="away"></object>',
+    `var o = document.getElementById('o');
+     return [
+       o.form && o.form.id,
+       document.getElementById('away').form,
+       o.willValidate,
+       o.checkValidity(),
+       o.validity.valid,
+       o.validationMessage,
+       typeof o.setCustomValidity,
+       'labels' in o,
+       document.getElementById('s').type,
+     ];`,
+  );
+  assert.deepEqual(out, ['f', null, false, true, true, '', 'function', false, 'fieldset']);
+});
