@@ -17012,6 +17012,7 @@ export class HtmlViewNode extends Node {
         stylePaused: at(lists.playStates) === 'paused',
         ...(a.run.pagePaused !== undefined ? { pageSet: true } : null),
         ...(a.run.pending ? { waiting: true } : null),
+        ...(a.run.trig?.acted ? { acted: a.run.trig.acted } : null),
         ...(a.run.pageCancelled ? { cancelled: true } : null),
         currentTime:
           a.run.hold ?? (a.run.trig?.rate ?? 1) * (now - a.run.start),
@@ -21002,6 +21003,8 @@ export interface CssAnimationInfo {
   pageSet?: boolean;
   /** Whether it is new and waits, held at its start, for the paint that
    *  first shows it (`Running.pending`): play-pending, to a page. */
+  /** How many of its trigger's actions changed it (`TriggerRun.acted`). */
+  acted?: number;
   waiting?: boolean;
   /** Whether the page cancelled it (`CSSAnimation.cancel()`), which
    *  `getAnimations()` lists no longer. */

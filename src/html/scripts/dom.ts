@@ -8835,12 +8835,14 @@ export function installDom(
     // brought to it — its play state, the start time and rate a page gave
     // it, its range and timing — its own state stands: its time runs on as
     // the cascade's does, and is held where it has finished
+    // — and what a trigger did to it, which is no page's
     const state = JSON.stringify([
       info.paused,
       info.scroll?.start ?? null,
       info.scroll?.rate ?? 1,
       a._cssSeen,
       !!a._timeline,
+      info.acted ?? 0,
     ]);
     if (state === a._stateSeen && !a._pendingPlay && !a._pendingPause) {
       a._reschedule();
