@@ -2060,6 +2060,18 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
+**A focusable area is the host's to say, rendered and not inert** (the
+`focusable` op, HTML 6.6.2): the markup's answer (`focusableElement`) is
+asked of an element with a box, which a `hidden` one and what a closed
+dialog holds have none of, and the op says whether Tab reaches it too, since
+a dialog's focus delegate takes only that. The realm's `focusDelegate` is the
+one algorithm a host that delegates its focus and a dialog are asked by, and
+`autofocusDelegate` what a popover is: **anything new that picks what takes
+the focus in an element goes through them**, never a selector of what might
+be focusable, which took a hidden `autofocus` textarea and a button in a
+closed dialog. A script's `focus()` of an element in no document does
+nothing, and leaves the focus where it was.
+
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
 is kept where every realm of the page reads it: set by a script's `focus()` (a
