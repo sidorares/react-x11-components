@@ -10,10 +10,12 @@
 // a pixel and through any matrix (`canvasRaster` in `dom.ts`).
 
 import { canvasFontText } from './computed.js';
+import { scriptFontFace } from './css/parse.js';
+import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
 import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
-import type { Element } from './dom.js';
+import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
 import { fontOf } from './layout/inline.js';
 import type { FontsLike } from './layout/inline.js';
@@ -25,6 +27,9 @@ export interface CanvasTextHost {
   cascade(): Cascade | null;
   styleOf(element: Element): ComputedStyle | null;
   readonly webFonts: WebFonts;
+  /** Where the faces are not the document's, the set families are read
+   *  through: a worker's (`forWorker`). */
+  readonly families?: WebFonts;
 }
 
 /** How a context sets a string, which no font says. */
@@ -180,7 +185,7 @@ export class CanvasText {
     const cascade = this._host.cascade();
     if (!cascade) return null;
     const parent = element ? this._host.styleOf(element) : null;
-    const style = cascade.canvasFont(value, parent);
+    const style = cascade.canvasFont(value, parent, this._host.families);
     if (!style) return null;
     return { text: canvasFontText(style), size: style.fontSize };
   }
@@ -195,10 +200,66 @@ export class CanvasText {
     }
     let style = this._styles.get(font);
     if (!style) {
-      style = this._host.cascade()?.canvasFont(font, null) ?? undefined;
+      style =
+        this._host.cascade()?.canvasFont(font, null, this._host.families) ??
+        undefined;
       if (style) this._styles.set(font, style);
     }
     return style ?? null;
+  }
+
+  /**
+   * What a worker's canvases set their text in (CSS Font Loading 3, 2.6): the
+   * page's engine, and the faces of the worker's own `fonts` alone, which
+   * reach it as bytes (`face`). A document's faces are no worker's, and a
+   * worker's none of the document's.
+   */
+  forWorker(): CanvasText {
+    const host = this._host;
+    const faces = host.webFonts.apart();
+    return new CanvasText({
+      fonts: () => host.fonts(),
+      cascade: () => host.cascade(),
+      styleOf: () => null,
+      webFonts: faces,
+      families: faces,
+    });
+  }
+
+  /** The faces registered by `face`, by the number their `FontFace` has. */
+  private _faces = new Set<number>();
+
+  /**
+   * A face of a worker's `fonts` that loaded, its bytes the font, registered
+   * before this settles; or, `bytes` null, one taken out of the set. Whether
+   * the face could be read and set text in.
+   */
+  async face(
+    id: number,
+    family: string,
+    init: FontFaceInit,
+    bytes: Uint8Array | null,
+  ): Promise<boolean> {
+    const faces = this._host.webFonts;
+    if (!this._host.families) return false;
+    if (!bytes) {
+      if (this._faces.delete(id)) faces.addFace(id, false);
+      return true;
+    }
+    if (this._faces.has(id)) return true;
+    const rule = scriptFontFace(family, null, bytes, init, null);
+    if (!rule) return false;
+    faces.makeFace(id, rule, new Element('html', {}), () => {});
+    if (!(await faces.loadFace(id))) return false;
+    this._faces.add(id);
+    faces.addFace(id, true);
+    await faces.settled();
+    return true;
+  }
+
+  /** A worker's faces let go of, as its thread ends. */
+  destroy(): void {
+    if (this._host.families) this._host.webFonts.destroy();
   }
 
   /** Text drawn in a face of the document's asks for the face, as a style

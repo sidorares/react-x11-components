@@ -8167,11 +8167,13 @@ export class Cascade {
    * canvas's style, or over 10px where nothing styles it, with no line height
    * and in CSS pixels, since a context has no scale of the display's. Null
    * for what is no font, which the context ignores: a CSS-wide keyword too,
-   * and a `var()`, which only a style has.
+   * and a `var()`, which only a style has. `families` are the faces it is
+   * set in where they are not the document's: a worker's.
    */
   canvasFont(
     value: string,
     parent: ComputedStyle | null,
+    families?: FontFamilies,
   ): ComputedStyle | null {
     if (!fontQuery(value) || /var\(/i.test(value)) return null;
     const unit = parent ? this.scale * parent.effectiveZoom : 1;
@@ -8189,7 +8191,7 @@ export class Cascade {
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
-      families: this._mapFamilies,
+      families: families ? (list) => families.map(list) : this._mapFamilies,
     });
     style.lineHeight = 'normal';
     style.lineHeightIsLength = false;

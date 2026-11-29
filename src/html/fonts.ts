@@ -338,6 +338,18 @@ export class WebFonts implements FontFamilies {
     this._fallback = fallback;
   }
 
+  /** A set of faces of its own over the same font manager, which asks the
+   *  host for nothing: a worker's `fonts`, whose faces arrive as bytes
+   *  (`CanvasText.forWorker`). */
+  apart(): WebFonts {
+    return new WebFonts(
+      this._app,
+      () => null,
+      () => {},
+      this._fallback,
+    );
+  }
+
   /** The family a list comes to when every name in it was the document's
    *  own and none has loaded — the document's default. */
   setFallback(family: string): void {
