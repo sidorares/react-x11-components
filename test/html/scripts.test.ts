@@ -17117,6 +17117,36 @@ metric(
 );
 
 metric(
+  "a script's fragment navigation lights its text directive in ::target-text, and is the document's :target",
+  async () => {
+    // the directive is the user agent's (HTML, "remove the fragment
+    // directive"): the page reads `#`, and the view seeks the text, as for
+    // a URL the document came with; a fragment after it is `:target`
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } .mark { background-color: #ffff00; color: #000000 }' +
+        ' #sec:target { background-color: #00ff00 }' +
+        ' #ref3 { background-color: #00ff00 }' +
+        '</style>' +
+        '<p id="t">one two three</p>' +
+        '<p id="ref">one <span class="mark">two</span> three</p>' +
+        '<p id="sec">sec</p><p id="ref3">sec</p>' +
+        '<p id="out"></p><script>' +
+        'location.hash = "#:~:text=two";' +
+        'document.getElementById("out").textContent = "[" + location.hash + "]";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === '[]');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'the text directive');
+    assert.notEqual(await differing(doc, 'sec', 'ref3'), 0, 'no :target yet');
+    doc.run('location.hash = "#sec"');
+    await settle(40);
+    assert.equal(await differing(doc, 'sec', 'ref3'), 0, ':target');
+  },
+);
+
+metric(
   "a highlight's text-decoration and text-shadow are drawn as the element's would be, its container units the container's",
   async () => {
     // CSS Pseudo 4, 3.6: the lines and the shadows a ::highlight() sets are

@@ -760,6 +760,10 @@ export interface HandleInternals {
   selectionKey(): string;
   /** What is under a pointer that did not move is `:hover` now. */
   hoverAgain(): void;
+  /** The page's document went to a fragment of itself, a fragment
+   *  directive and all: what `:target` and `::target-text` go by from now
+   *  on (`HtmlViewNode.fragmentShown`). */
+  fragmentShown?(url: string): void;
   /** `:hover` is on what has the pointer's capture, whatever it is over. */
   hoverOn(element: Element | null): void;
   /** A point of the page in an element's own coordinates
@@ -9007,6 +9011,11 @@ export class DomHost {
         return this.url;
       // the document's address changed by its own history. Never to another
       // origin: this is what every check of a document's origin reads
+      // the page's document went to a fragment of itself: its view draws
+      // `:target` and seeks the text directives there (`fragmentShown`)
+      case 'fragmentShown':
+        this._seams.handle.fragmentShown?.(text(a));
+        return null;
       case 'setLocation': {
         const to = text(a);
         if (originOf(to) !== originOf(this.url)) {
