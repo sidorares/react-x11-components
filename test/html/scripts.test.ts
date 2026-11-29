@@ -8825,6 +8825,27 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
 });
 
+test("a field's selection a script changes tells selectionchange at the field, once a task", async () => {
+  const doc = await hosted(
+    '<input id="i" value="abcdef"><p id="out"></p><script>' +
+      'var i = document.getElementById("i"), n = 0, bubbled = 0;' +
+      'i.setSelectionRange(0, 0);' +
+      'setTimeout(function () {' +
+      '  i.addEventListener("selectionchange", function () { n += 1 });' +
+      '  document.addEventListener("selectionchange", function (e) { if (e.target === i) bubbled += 1 });' +
+      '  i.selectionStart = 2; i.selectionEnd = 4; i.setSelectionRange(2, 4);' +
+      '  setTimeout(function () {' +
+      '    i.setSelectionRange(2, 4);' +
+      '    setTimeout(function () {' +
+      '      document.getElementById("out").textContent = n + "|" + bubbled;' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
+});
+
 test("a box's indeterminate is a script's, a click takes it off, and :has() follows it", async () => {
   const doc = await hosted(
     '<style>.w:has(:indeterminate) b{color:#ff0000}</style>' +

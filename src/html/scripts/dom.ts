@@ -13680,6 +13680,24 @@ export function installDom(
     const direction = dir === 'forward' || dir === 'backward' ? dir : 'none';
     call('setSelection', el._id, from, to, direction);
     if (was.start === from && was.end === to && was.dir === direction) return;
+    // and `selectionchange` at the field, bubbling, once however many
+    // changes a task makes (Selection API 4.1, "schedule a selectionchange
+    // event"), connected or not
+    if (!selectionChangeOwed.has(el)) {
+      selectionChangeOwed.add(el);
+      setTimer(
+        () => {
+          selectionChangeOwed.delete(el);
+          dispatch(
+            el,
+            trusted(new Event('selectionchange', { bubbles: true })),
+          );
+        },
+        0,
+        [],
+        false,
+      );
+    }
     // told once, however many changes a task makes (HTML 4.10.5.2.10)
     if (selectOwed.has(el)) return;
     selectOwed.add(el);
@@ -13695,6 +13713,8 @@ export function installDom(
   };
   /** The fields a `select` is on its way to. */
   const selectOwed = new WeakSet<object>();
+  /** And those a `selectionchange` is on its way to. */
+  const selectionChangeOwed = new WeakSet<object>();
   /** A value set that changed it puts the caret at its end (HTML
    *  4.10.5.4), and selects nothing. */
   const valueSet = (el: Any, was: string): void => {
