@@ -10792,6 +10792,8 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
       '2',
       '{"a":2}',
       'SecurityError',
+      // a fragment navigation tells popstate at once (HTML 7.4.2.3.3)
+      'pop null #x',
       '3',
       'hash x',
       'pop {"a":2} #two',
@@ -10803,6 +10805,40 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   );
   // a fragment the page navigated to is told to the host, as it was
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
+});
+
+test('a fragment navigation tells popstate at once, and hashchange a task on, only where the fragment changed', async () => {
+  // HTML 7.4.2.3.3, "navigate to a fragment": what WPT's
+  // history-traversal/event-order reads
+  const doc = await hosted(
+    '<p id="out"></p><a id="a" href="#foo">a</a><script>' +
+      'var r = [];' +
+      'onpopstate = function (e) { r.push("pop " + e.state); };' +
+      'onhashchange = function () { r.push("hash " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "one"; r.push("set");' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("a").click(); r.push("click");' +
+      '    document.getElementById("a").click(); r.push("again", history.length);' +
+      '    setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '  }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'pop null',
+      'set',
+      'hash #one',
+      'pop null',
+      'click',
+      'pop null',
+      'again',
+      '3',
+      'hash #foo',
+    ].join('|'),
+  );
 });
 
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
@@ -21555,6 +21591,8 @@ test("a frame's window has every on-handler the page's has: its onhashchange and
       '  w.onhashchange = function (e) { r.push("hashchange " + new URL(e.newURL).hash); w.history.back(); };' +
       '  w.onpopstate = function () {' +
       '    r.push("popstate " + w.location.hash, typeof w.onfocus, typeof w.onclick);' +
+      // the fragment's own popstate first, then the step back's
+      '    if (r.indexOf("hashchange #1") < 0) return;' +
       '    setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 0);' +
       '  };' +
       '  w.location.hash = "#1";' +
@@ -21567,7 +21605,7 @@ test("a frame's window has every on-handler the page's has: its onhashchange and
       () => text('page', 'out'),
       (t) => t !== '',
     ),
-    'hashchange #1|popstate |object|object',
+    'popstate #1|object|object|hashchange #1|popstate |object|object',
     logs.join('\n'),
   );
 });
