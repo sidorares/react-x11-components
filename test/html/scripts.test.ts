@@ -20178,6 +20178,32 @@ test('a scroll timeline, and a CSS animation on one, are where the last frame ha
   );
 });
 
+test('a CSS animation of 0s on a scroll timeline is an iteration of no length, where auto fills the timeline', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' .t { height: 10px; animation: k linear forwards; animation-timeline: scroll() }' +
+      ' #z { animation-duration: 0s }</style>' +
+      '<div id="s"><div id="c"><div class="t" id="z"></div><div class="t" id="a"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () { s.scrollTop = 100; frame(function () { frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify([' +
+      '    getComputedStyle(document.getElementById("z")).opacity,' +
+      '    getComputedStyle(document.getElementById("a")).opacity]);' +
+      '}); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // a quarter of the way along: past the 0s one's end, a quarter through auto
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['1', '0.25'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a delay that is a percentage is that much of the span a scroll timeline runs an animation over, on a script's animation and a CSS one alike", async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +

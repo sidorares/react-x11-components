@@ -7873,7 +7873,8 @@ them at every frame of a scroll: 66,000 scans of 570 styles for twenty notches
 of rida.dev's, some 40 ms a notch.
 **Anything new that replaces or takes out `tree.styles` entries calls
 `_stylesMoved`**, or a named timeline is found where it no longer is.
-Its timing is a proportion of the timeline, an `auto` duration filling it, and
+Its timing is a proportion of the timeline, an `auto` duration filling it and
+one of `0s` an iteration of no length, and
 at the end of its scroller's scroll its end is held, as Web Animations 2's
 timeline boundary has it.
 It is styled again when a scroll or a layout moves its timeline, and asks for

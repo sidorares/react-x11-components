@@ -2222,7 +2222,8 @@ function proportional(timing: ReturnType<typeof timingAt>, span = 100) {
   const out = { ...timing, delay: start, endDelay: finish };
   delete out.delayPercent;
   delete out.endDelayPercent;
-  if (timing.auto || (duration === 0 && delay === 0 && endDelay === 0)) {
+  // `auto` fills the span; a duration of 0s is an iteration of none
+  if (timing.auto) {
     out.duration =
       iterations > 0 && iterations !== Infinity && left > 0
         ? left / iterations
