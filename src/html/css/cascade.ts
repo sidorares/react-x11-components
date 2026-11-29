@@ -8902,6 +8902,8 @@ export class Cascade {
       style.position = 'absolute';
       blockify(style, false);
     }
+    // with a box of its own, as its element has (CSS Position 4, 3.1)
+    if (style.display === 'contents') style.display = 'block';
     return style;
   }
 
@@ -10486,6 +10488,9 @@ export class Cascade {
       if (style.position !== 'absolute' && style.position !== 'fixed') {
         style.position = 'absolute';
       }
+      // and it has a box, which `contents` would leave it without (CSS
+      // Position 4, 3.1)
+      if (style.display === 'contents') style.display = 'block';
     }
     // and the root element's is block-level, whatever it says (CSS Display 3,
     // 2.7): an `<html>` has the user agent's sheet to say so, and in an XML
