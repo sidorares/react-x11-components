@@ -14,6 +14,7 @@
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { parseAngle } from './transform.js';
+import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
 /** A value of a property in its canonical form, or null for none. */
 type Take = (value: string) => string | null;
@@ -179,6 +180,120 @@ function rotateComputed(taken: string, ctx: UnitContext): string {
       ? 'auto'
       : `auto ${num(angle)}deg`;
   return `${num(angle)}deg`;
+}
+
+const COORD_BOXES = /^(?:content|padding|border|margin|fill|stroke|view)-box$/i;
+const RAY_SIZES =
+  /^(?:closest-side|closest-corner|farthest-side|farthest-corner|sides)$/i;
+
+/** `ray()`'s arguments in their canonical order (CSS Motion Path 1,
+ *  2.1.1) — the angle, a size but the default `closest-side`, `contain`,
+ *  and `at` its position — each once, or null. */
+function rayParts(
+  inner: string,
+): {
+  angle: string;
+  size: string | null;
+  contain: boolean;
+  at: string | null;
+} | null {
+  const parts = topLevel(inner);
+  let angle: string | null = null;
+  let size: string | null = null;
+  let contain = false;
+  let at: string | null = null;
+  for (let i = 0; i < parts.length; i += 1) {
+    const w = parts[i];
+    const lower = w.toLowerCase();
+    if (lower === 'at') {
+      if (at !== null) return null;
+      // the position runs to the next part it cannot hold
+      let end = parts.length;
+      for (let j = i + 1; j < parts.length; j += 1) {
+        const p = parts[j].toLowerCase();
+        if (
+          p === 'contain' ||
+          RAY_SIZES.test(p) ||
+          ANGLE_TOKEN.test(parts[j])
+        ) {
+          end = j;
+          break;
+        }
+      }
+      at = parts.slice(i + 1, end).join(' ');
+      if (!positionTake(at)) return null;
+      at = positionTake(at);
+      i = end - 1;
+    } else if (lower === 'contain') {
+      if (contain) return null;
+      contain = true;
+    } else if (RAY_SIZES.test(lower)) {
+      if (size !== null) return null;
+      size = lower;
+    } else if (ANGLE_TOKEN.test(w)) {
+      if (angle !== null) return null;
+      angle = /\(/.test(w) ? w : lower;
+    } else return null;
+  }
+  if (angle === null) return null;
+  return { angle, size: size === 'closest-side' ? null : size, contain, at };
+}
+
+const rayText = (r: NonNullable<ReturnType<typeof rayParts>>): string =>
+  `ray(${[r.angle, r.size, r.contain ? 'contain' : null, r.at && `at ${r.at}`]
+    .filter(Boolean)
+    .join(' ')})`;
+
+/** `offset-path` as `el.style` keeps it: `none`; a path, a `<coord-box>`,
+ *  or both, the path first and the default `border-box` beside one left
+ *  out; or null. */
+function offsetPathTake(value: string): string | null {
+  const v = value.trim();
+  if (/^none$/i.test(v)) return 'none';
+  const parts = topLevel(v);
+  if (!parts.length || parts.length > 2) return null;
+  let box: string | null = null;
+  let path: string | null = null;
+  for (const part of parts) {
+    if (COORD_BOXES.test(part)) {
+      if (box) return null;
+      box = part.toLowerCase();
+      continue;
+    }
+    if (path) return null;
+    const fn = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(part);
+    if (!fn) return null;
+    const name = fn[1].toLowerCase();
+    if (name === 'ray') {
+      const ray = rayParts(fn[2]);
+      if (!ray) return null;
+      path = rayText(ray);
+    } else if (name === 'url') path = part;
+    else if (name === 'shape') {
+      const shape = shapeOutsideSpecified(part);
+      if (!shape) return null;
+      path = shape;
+    } else {
+      const shape = basicShapeSpecified(part);
+      if (!shape) return null;
+      path = shape;
+    }
+  }
+  if (!path) return box;
+  return box && box !== 'border-box' ? `${path} ${box}` : path;
+}
+
+/** `offset-path` computed: a ray's angle in degrees and its position
+ *  computed (CSS Motion Path 1, 2.1); the rest as taken. */
+function offsetPathComputed(taken: string, ctx: UnitContext): string {
+  const m = /^ray\(([\s\S]*)\)(\s+[a-z-]+)?$/i.exec(taken);
+  if (!m) return taken;
+  const ray = rayParts(m[1]);
+  if (!ray) return taken;
+  const angle = parseAngle(ray.angle);
+  if (angle === null) return taken;
+  const at = ray.at === null ? null : positionComputed(ray.at, ctx);
+  return rayText({ ...ray, angle: `${num(angle)}deg`, at }) + (m[2] ?? '');
 }
 
 /** One keyword of a list, in lower case. */
@@ -363,17 +478,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       ...own('auto', (v) =>
         /^auto$/i.test(v.trim()) ? 'auto' : positionTake(v),
       ),
-      computed: (v: string, ctx: UnitContext) => (v === 'auto' ? v : positionComputed(v, ctx)),
+      computed: (v: string, ctx: UnitContext) =>
+        v === 'auto' ? v : positionComputed(v, ctx),
     },
     'offset-distance': {
       ...own('0px', (v) => lengthOf(v.trim(), true)),
       computed: lengthComputed,
     },
-    'offset-path': own('none', (v) => {
-      const w = v.trim();
-      if (/^none$/i.test(w)) return 'none';
-      return /^[a-z-]+\(.*\)(?:\s+[a-z-]+)?$/is.test(w) ? w : null;
-    }),
+    'offset-path': {
+      ...own('none', offsetPathTake),
+      computed: offsetPathComputed,
+    },
     'offset-position': {
       ...own('normal', (v) =>
         /^(?:normal|auto)$/i.test(v.trim())
