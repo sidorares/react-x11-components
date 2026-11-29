@@ -250,6 +250,27 @@ test("roundRect's radii are points or numbers, and a negative side winds it back
   ]);
 });
 
+test('a path made under a scale as large as a number can be still holds its points, and one under a scale of nothing holds none', async () => {
+  // WPT's 2d.path.isPointInPath.basic: the path reached infinity, which the
+  // identity matrix made NaN, and held nothing
+  const out = await inPage(
+    `x.save(); x.scale(Number.MAX_VALUE, Number.MAX_VALUE);
+     x.beginPath(); x.rect(-10, -10, 20, 20);
+     var huge = [x.isPointInPath(0, 0, 'nonzero'), x.isPointInPath(0, 0, 'evenodd'),
+       x.isPointInPath(-1, 0)];
+     x.restore();
+     x.save(); x.scale(0, 0);
+     x.beginPath(); x.rect(-10, -10, 20, 20);
+     var none = [x.isPointInPath(0, 0, 'nonzero'), x.isPointInPath(0, 0, 'evenodd')];
+     x.restore();
+     return [huge, none];`,
+  );
+  assert.deepEqual(out, [
+    [true, true, true],
+    [false, false],
+  ]);
+});
+
 test('a stroke is traced under the transform, and a point of no length draws nothing', async () => {
   const out = await inPage(
     `x.fillStyle = '#f00'; x.fillRect(0, 0, 100, 50);
