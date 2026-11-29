@@ -26,7 +26,7 @@ import { attr, blockedByModal, tagOf } from './dom.js';
 import {
   controlValue,
   optionElements,
-  optionLabel,
+  optionShown,
   optionValue,
   rangeLine,
   selectedOptions,
@@ -1162,7 +1162,7 @@ export function buttonLabel(el: Element): string {
 export function optionsOf(el: Element): { value: string; label: string }[] {
   return optionElements(el).map((option) => ({
     value: optionValue(option),
-    label: optionLabel(option),
+    label: optionShown(option),
   }));
 }
 
