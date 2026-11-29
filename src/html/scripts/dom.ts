@@ -44073,7 +44073,9 @@ export function installDom(
     const serialized = serializeClone(state);
     const from = currentOf(s);
     let to = from.url;
-    if (url !== undefined && url !== null) {
+    // the empty string is the document's URL as it is, fragment and all,
+    // and not one parsed against the base (whatwg/html#9343)
+    if (url !== undefined && url !== null && str(url) !== '') {
       try {
         to = new URL(str(url), s.ctx.base()).href;
       } catch {
