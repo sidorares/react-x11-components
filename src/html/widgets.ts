@@ -2274,7 +2274,8 @@ function setSelectedOption(el: Element, value: string): HtmlChange[] {
   const found = options.find((option) => optionValue(option) === value);
   const changes: HtmlChange[] = [];
   for (const option of options) {
-    if (option !== found) changes.push(...setSelectedness(option, false, false));
+    if (option !== found)
+      changes.push(...setSelectedness(option, false, false));
   }
   if (found) changes.push(...setSelectedness(found, true, true));
   return changes;

@@ -14841,7 +14841,11 @@ export function installDom(
       // every option off, and the one at the index on and dirty (HTML
       // 4.10.7): the option itself, where another has its value
       const option = optionsIn(this)[i];
-      call('selectIndex', this._id, option ? optionsIn(this).indexOf(option) : -1);
+      call(
+        'selectIndex',
+        this._id,
+        option ? optionsIn(this).indexOf(option) : -1,
+      );
     }
     item(i: number): Any {
       return this.options.item(i);
