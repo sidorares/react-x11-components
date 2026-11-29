@@ -5705,6 +5705,20 @@ export class DomHost {
       }
       // the namespace `setAttributeNS` gives an attribute, which no prefix
       // around it need say, for what a selector reads of it
+      // the scripts `createContextualFragment` parsed, which run as they
+      // are put in a document as a parser's would not (DOM's Range,
+      // "unmark all scripts in fragment as already started")
+      case 'scriptsUnstarted': {
+        const at = this._node(a);
+        const kids = 'children' in at ? at.children : [];
+        for (const el of DomUtils.findAll(
+          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+          kids as AnyNode[],
+        )) {
+          this.inert.delete(el);
+        }
+        return null;
+      }
       case 'attrSpace': {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);

@@ -1251,6 +1251,25 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><script>' +
+      'var r = [];' +
+      'var f = document.createRange().createContextualFragment("<p><script>r.push(\'fragment\')<\\/script></p>");' +
+      'r.push("made");' +
+      'document.body.appendChild(f);' +
+      'r.push("in");' +
+      'var d = document.createElement("div");' +
+      'd.innerHTML = "<script>r.push(\'inner\')<\\/script>";' +
+      'document.body.appendChild(d);' +
+      'note(r.join(","));' +
+      '</script></body></html>',
+  );
+  assert.equal(await rootLog(doc, (t) => t.length > 0), 'made,fragment,in');
+});
+
 test('a module two scripts name runs once, and what it threw is reported for each', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

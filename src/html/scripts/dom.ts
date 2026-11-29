@@ -27921,6 +27921,9 @@ export function installDom(
       }
       holder.innerHTML = html;
       if (pinned) for (const el of holder.querySelectorAll('*')) registryOf(el);
+      // and its scripts run as they are put in a document, as `innerHTML`'s
+      // never do
+      call('scriptsUnstarted', holder._id);
       while (holder.firstChild) fragment.appendChild(holder.firstChild);
       return fragment;
     }
