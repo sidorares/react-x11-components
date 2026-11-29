@@ -16556,6 +16556,7 @@ export function installDom(
           tracks,
           outs.map((out) => out.data),
           trackWires,
+          (module: Any) => wasmBytes.get(module) ?? null,
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -34207,6 +34208,29 @@ export function installDom(
    * of it then, so a cycle is a cycle. A function, a node, a symbol and the
    * rest are a `DataCloneError`.
    */
+  /** The bytes each `WebAssembly.Module` this realm compiled was made of,
+   *  which it crosses to another realm as (`structuredCopy`, `serializeClone`).
+   *  A module made with the constructor has none, and is no clone's. */
+  const wasmBytes = new WeakMap<object, Uint8Array>();
+  /** Where another realm of this agent cluster keeps the bytes of the
+   *  modules a message from it holds, while it is copied (`__message`). */
+  let foreignWasm: ((module: Any) => Uint8Array | null) | null = null;
+  /** The most of a page's own buffer a module keeps a copy of (`compiled`):
+   *  one larger is posted nowhere, rather than held twice. */
+  const WASM_KEPT = 16 * 1024 * 1024;
+  const NativeWasmModule: Any = G.WebAssembly?.Module;
+  /** A module made again here of the bytes another was. */
+  const moduleOf = (bytes: Uint8Array | null): Any => {
+    if (!bytes || typeof NativeWasmModule !== 'function') {
+      throw new DOMException(
+        'A WebAssembly.Module could not be cloned.',
+        'DataCloneError',
+      );
+    }
+    const module = new NativeWasmModule(bytes);
+    wasmBytes.set(module, bytes);
+    return module;
+  };
   const structuredCopy = (value: Any, seen: Map<Any, Any>): Any => {
     if (value === null || typeof value !== 'object') {
       if (typeof value === 'function' || typeof value === 'symbol') {
@@ -34312,6 +34336,14 @@ export function installDom(
         `${value.constructor?.name ?? 'The object'} object could not be cloned.`,
         'DataCloneError',
       );
+    }
+    // a compiled module, made again of its bytes (WebAssembly JS API,
+    // serialization steps): a copy within one agent cluster, which a realm
+    // of one origin-domain with this one is
+    if (tag === 'WebAssembly.Module') {
+      out = moduleOf(wasmBytes.get(value) ?? foreignWasm?.(value) ?? null);
+      seen.set(value, out);
+      return out;
     }
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
@@ -34698,6 +34730,9 @@ export function installDom(
   const agentCluster = (): string => {
     if (sharedRealm || SW.inWorker()) return 'x';
     if (workerLocation) return 'd';
+    // a window's, which its group and its origin-keying say (HTML 7.1.2.2)
+    const key = call('agentCluster');
+    if (typeof key === 'string' && key) return key;
     try {
       const at = new URL(str(location.href));
       const host = at.hostname.toLowerCase();
@@ -34905,6 +34940,19 @@ export function installDom(
           `${v.constructor?.name ?? 'The object'} object could not be cloned.`,
           'DataCloneError',
         );
+      }
+      // a compiled module: its bytes, and the agent cluster it was posted
+      // from, which only one of that cluster makes it again in. No store
+      // keeps one (WebAssembly JS API, serialization steps)
+      if (tag === 'WebAssembly.Module') {
+        const bytes = transfer ? wasmBytes.get(v) : undefined;
+        if (!bytes) {
+          throw new DOMException(
+            'A WebAssembly.Module could not be cloned.',
+            'DataCloneError',
+          );
+        }
+        return { i: index, t: 'J', b: bytesOf(bytes), c: agentCluster() };
       }
       if (tag === 'Date') return { i: index, t: 'D', v: v.getTime() };
       if (tag === 'RegExp') {
@@ -35141,6 +35189,25 @@ export function installDom(
             );
           }
           out = mediaTransfer.adopt(v.d, port);
+          break;
+        }
+        case 'J': {
+          // a module made again in its agent cluster, and elsewhere a
+          // `DataCloneError`, a `messageerror` to whoever listens (WebAssembly
+          // JS API, deserialization steps): a dedicated worker's cluster is
+          // its owner's, as a track's is (`T`)
+          const mine = agentCluster();
+          const ours =
+            !!across &&
+            mine !== 'x' &&
+            (across.key.startsWith('r') ? str(v.c) === mine : str(v.c) !== 'x');
+          if (!ours) {
+            throw new DOMException(
+              'A WebAssembly.Module cannot be received outside its agent cluster.',
+              'DataCloneError',
+            );
+          }
+          out = moduleOf(bytesOfBase64(str(v.b)));
           break;
         }
         case 'H':
@@ -35644,6 +35711,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
+    'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
     'TextTrack',
     'TextTrackCue',
@@ -49465,17 +49534,31 @@ export function installDom(
       });
     // where the document's policies let WebAssembly be compiled
     // (`'wasm-unsafe-eval'`): a refusal rejects with a `CompileError`
-    const compile = (bytes: Any): Promise<Any> =>
+    // each module kept with what it was made of (`wasmBytes`), a copy where
+    // the page holds the buffer and may change it after, up to what a
+    // message ever carries; the streaming forms' bytes are no page's
+    const compiled = (bytes: Any, own = false): Any => {
+      const module = new Module(bytes);
+      const view = ArrayBuffer.isView(bytes)
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes);
+      if (own) wasmBytes.set(module, view);
+      else if (view.byteLength <= WASM_KEPT) {
+        wasmBytes.set(module, view.slice());
+      }
+      return module;
+    };
+    const compile = (bytes: Any, own = false): Promise<Any> =>
       new Promise((ok) => {
         cspOf?.ensureWasm();
-        ok(new Module(bytes));
+        ok(compiled(bytes, own));
       });
     const instantiate = (source: Any, imports?: Any): Promise<Any> =>
       new Promise((ok) => {
         if (source instanceof Module) ok(new Instance(source, imports));
         else {
           cspOf?.ensureWasm();
-          const module = new Module(source);
+          const module = compiled(source);
           ok({ module, instance: new Instance(module, imports) });
         }
       });
@@ -49509,13 +49592,14 @@ export function installDom(
       return instantiate(source, imports);
     });
     method('compileStreaming', async function compileStreaming(source: Any) {
-      return compile(await bytesOf(source, 'compileStreaming'));
+      return compile(await bytesOf(source, 'compileStreaming'), true);
     });
     method(
       'instantiateStreaming',
       async function instantiateStreaming(source: Any, imports?: Any) {
         const module = await compile(
           await bytesOf(source, 'instantiateStreaming'),
+          true,
         );
         return { module, instance: new Instance(module, imports) };
       },
@@ -49725,6 +49809,12 @@ export function installDom(
   // every realm here shares a process, which is the "logical" cross-origin
   // isolation mode HTML keeps for a user agent that cannot give the capability
   getter('crossOriginIsolated', () => false);
+  // whether this window's agent cluster is its origin's (HTML 7.1.2.2),
+  // which its group and its response's `Origin-Agent-Cluster` decided
+  readonlyAttribute(
+    'originAgentCluster',
+    () => call('originAgentCluster') === true,
+  );
   getter('event', () => currentEvent);
   getter('origin', () => documentOrigin());
   // The window's own strings, made strings as they are set, as a
@@ -52661,6 +52751,7 @@ export function installDom(
       tracks?: Any,
       trackData?: Any,
       trackWires?: Any,
+      wasmOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -52689,7 +52780,17 @@ export function installDom(
           seen.set(foreign, mediaTransfer.adopt(trackData[i], port));
         });
       }
-      tellMessage(structuredCopy(message, seen), str(origin), from, ports);
+      // a module's bytes are the sending realm's to say, and that realm is
+      // of this one's agent cluster
+      const before = foreignWasm;
+      foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
+      let data: Any;
+      try {
+        data = structuredCopy(message, seen);
+      } finally {
+        foreignWasm = before;
+      }
+      tellMessage(data, str(origin), from, ports);
     },
     writable: false,
     configurable: false,

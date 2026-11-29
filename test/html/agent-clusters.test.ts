@@ -1,0 +1,200 @@
+// Agent clusters (HTML 7.1.2.2) as <Html scripts> keeps them: which documents
+// of a group share one — by site, or by origin where a response's
+// `Origin-Agent-Cluster: ?1` asked first — and what that decides: what
+// `originAgentCluster` reads, whether `document.domain` relaxes anything, and
+// whether a `WebAssembly.Module` posted between two windows arrives or is a
+// `messageerror`. What WPT's `html/browsers/origin/origin-keyed-agent-clusters/`
+// reads.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html, preloadHtmlScripts } from '../../src/html/index.js';
+import type { HtmlScripts } from '../../src/html/index.js';
+import {
+  agentClusterOf,
+  registrableSite,
+  requestsOriginKeying,
+} from '../../src/html/scripts/agent-cluster.js';
+import { itemIsTrue } from '../../src/html/scripts/coop.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
+import { FONTS, h } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+test('only the boolean true asks for an origin-keyed cluster, and only of a secure context', () => {
+  const asks = (value: string, secure = true) =>
+    requestsOriginKeying([['origin-agent-cluster', value]], secure);
+  assert.deepEqual(
+    ['?1', ' ?1 ', '?1;a;b=c', '', '?0', 'true', '"?1"', '1', '?2', '(?1)', '?1, ?1'].map(
+      (v) => asks(v),
+    ),
+    [true, true, true, false, false, false, false, false, false, false, false],
+  );
+  assert.equal(asks('?1', false), false);
+  assert.equal(requestsOriginKeying([], true), false);
+  assert.equal(itemIsTrue('?12'), false);
+});
+
+test('a group places an origin once, by its origin or its site, whatever the next document of it asks', () => {
+  const group = {};
+  const parent = agentClusterOf(group, 'https://a.test', null, false);
+  assert.equal(parent.originKeyed, false);
+  // the same origin asking later is placed where the first of it was
+  const again = agentClusterOf(group, 'https://a.test', null, true);
+  assert.deepEqual(again, parent);
+  // a subdomain is of the site's cluster, unless it is the first and asks
+  const sub = agentClusterOf(group, 'https://www.a.test', null, false);
+  assert.equal(sub.key, parent.key);
+  const keyed = agentClusterOf(group, 'https://x.a.test', null, true);
+  assert.equal(keyed.originKeyed, true);
+  assert.notEqual(keyed.key, parent.key);
+  assert.equal(agentClusterOf(group, 'https://x.a.test', null, false).key, keyed.key);
+  // another group's same site is another cluster
+  assert.notEqual(agentClusterOf({}, 'https://a.test', null, false).key, parent.key);
+  // and an opaque origin is a cluster of its own, keyed by its origin
+  const opaque = {};
+  const one = agentClusterOf(group, 'null', opaque, false);
+  assert.equal(one.originKeyed, true);
+  assert.equal(agentClusterOf(group, 'null', opaque, false).key, one.key);
+  assert.notEqual(agentClusterOf(group, 'null', {}, false).key, one.key);
+  assert.equal(registrableSite('www.a.test'), 'a.test');
+  assert.equal(registrableSite('127.0.0.1'), '127.0.0.1');
+});
+
+const APP = 'https://app.test/';
+const SUB = 'https://www.app.test/';
+
+/** A frame page that answers the parent's questions, as WPT's
+ *  `send-oac-header.py` does. */
+const FRAME = `<!doctype html><script>
+  onmessage = (e) => {
+    if (e.data instanceof WebAssembly.Module) {
+      e.source.postMessage('module ' + (e.data.constructor === WebAssembly.Module), '*');
+    } else if (e.data === 'cluster?') {
+      e.source.postMessage('cluster ' + self.originAgentCluster, '*');
+    } else if (e.data[0] === 'domain') {
+      document.domain = e.data[1];
+      e.source.postMessage('domain set', '*');
+    }
+  };
+  onmessageerror = (e) => e.source.postMessage('messageerror', '*');
+</script>`;
+
+/** The bytes of the smallest module there is: its magic and its version. */
+const WASM = '[0, 97, 115, 109, 1, 0, 0, 0]';
+
+async function page(
+  body: string,
+  frames: Record<string, [string, string][]>,
+): Promise<{ until(prefix: string): Promise<string> }> {
+  const logs: string[] = [];
+  const fetch = async (request: FetchRequest): Promise<FetchResponse> => {
+    const url = request.url.split('#')[0];
+    const headers = frames[url];
+    return {
+      url,
+      status: headers ? 200 : 404,
+      statusText: '',
+      redirected: false,
+      headers: [['content-type', 'text/html'], ...(headers ?? [])],
+      body: headers ? FRAME : 'missing',
+    };
+  };
+  const scripts: HtmlScripts = {
+    log: (level, text) => void logs.push(`${level}: ${text}`),
+    fetch,
+  };
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><html><body>${body}</body></html>`,
+      partial: false,
+      baseUrl: APP,
+      scripts,
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  return {
+    async until(prefix) {
+      const end = Date.now() + 5000;
+      for (;;) {
+        const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
+        if (line) return line.slice(`log: ${prefix}`.length).trim();
+        assert.ok(Date.now() < end, `no "${prefix}" in:\n${logs.join('\n')}`);
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+    },
+  };
+}
+
+/** A page with a frame of `src` that asks it each question in turn, logging
+ *  each answer under `name`. */
+const ASK = (src: string) => `<iframe src="${src}"></iframe><script>
+  const f = document.querySelector('iframe');
+  const answer = () => new Promise((done) => {
+    const heard = (e) => {
+      if (e.source !== f.contentWindow) return;
+      removeEventListener('message', heard);
+      done(e.data);
+    };
+    addEventListener('message', heard);
+  });
+  f.onload = async () => {
+    f.contentWindow.postMessage('cluster?', '*');
+    console.log('frame ' + await answer());
+    console.log('page cluster ' + self.originAgentCluster);
+    document.domain = document.domain;
+    f.contentWindow.postMessage(['domain', document.domain], '*');
+    await answer();
+    let reached = 'reached';
+    try { f.contentWindow.document; } catch (e) { reached = e.name; }
+    console.log('reach ' + reached);
+    f.contentWindow.postMessage(await WebAssembly.compile(new Uint8Array(${WASM})), '*');
+    console.log('sent ' + await answer());
+  };
+</script>`;
+
+test("a subdomain of the page's site that asks for nothing shares its cluster: a module arrives, and document.domain relaxes", async () => {
+  const s = await page(ASK(SUB), { [SUB]: [] });
+  assert.equal(await s.until('frame'), 'cluster false');
+  assert.equal(await s.until('page cluster'), 'false');
+  assert.equal(await s.until('reach'), 'reached');
+  assert.equal(await s.until('sent'), 'module true');
+});
+
+test('a subdomain that asks for its origin is a cluster of its own: a module is a messageerror, and document.domain does nothing', async () => {
+  const s = await page(ASK(SUB), {
+    [SUB]: [['origin-agent-cluster', '?1']],
+  });
+  assert.equal(await s.until('frame'), 'cluster true');
+  assert.equal(await s.until('reach'), 'SecurityError');
+  assert.equal(await s.until('sent'), 'messageerror');
+});
+
+test('a module crosses to a realm of its own origin as a module of that realm, and to none of another origin it is not compiled from', async () => {
+  const s = await page(
+    `<script>
+      (async () => {
+        const module = await WebAssembly.compile(new Uint8Array(${WASM}));
+        const copy = structuredClone(module);
+        console.log('copy ' + (copy instanceof WebAssembly.Module) + ' ' + (copy !== module));
+        let made = 'cloned';
+        try { structuredClone(new WebAssembly.Module(new Uint8Array(${WASM}))); } catch (e) { made = e.name; }
+        console.log('constructed ' + made);
+      })();
+    </script>`,
+    {},
+  );
+  assert.equal(await s.until('copy'), 'true true');
+  assert.equal(await s.until('constructed'), 'DataCloneError');
+});

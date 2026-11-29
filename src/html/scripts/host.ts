@@ -220,6 +220,8 @@ import { focusableElement, isInert } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { RenderBlocking } from './render-blocking.js';
+import { agentClusterOf } from './agent-cluster.js';
+import type { AgentCluster } from './agent-cluster.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
@@ -3349,6 +3351,19 @@ export class DomHost {
   /** This document's origin. */
   get origin(): string {
     return this._origin();
+  }
+
+  /** This document's agent cluster (`./agent-cluster.ts`), which its runner
+   *  works out as the document is made, from what its response asked and
+   *  what its group has had of its origin. */
+  agentCluster: AgentCluster | null = null;
+  private get _cluster(): AgentCluster {
+    return (this.agentCluster ??= agentClusterOf(
+      this.shared,
+      this._origin(),
+      this.opaqueOrigin,
+      false,
+    ));
   }
 
   /**
@@ -8772,6 +8787,13 @@ export class DomHost {
       }
       case 'documentOrigin':
         return this._origin();
+      // which agent cluster this document is in, and whether by its origin
+      // (HTML 7.1.2.2): what a `WebAssembly.Module` or a track a message
+      // carries is held to, and what `originAgentCluster` reads
+      case 'agentCluster':
+        return this._cluster.key;
+      case 'originAgentCluster':
+        return this._cluster.originKeyed;
       // whether the document is a top-level traversable's, which only a
       // traversal there can be canceled in (HTML 7.2.6.10)
       case 'topLevel':
@@ -10861,6 +10883,9 @@ export class DomHost {
     if (publicSuffixNow() === undefined) void publicSuffixList();
     const domain = registrableSuffix(value, host);
     if (domain === null) return 'suffix';
+    // an origin-keyed agent cluster's documents keep their origin's domain
+    // whatever they set (HTML 7.5.2, the setter's step 6)
+    if (this._cluster.originKeyed) return '';
     this._s.domains.set(this._originRoot(doc), domain);
     this.windows?.domainChanged();
     return '';

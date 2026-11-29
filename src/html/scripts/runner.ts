@@ -75,6 +75,11 @@ import { arriveAt, forgetKept, liveSession, seedSession } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
+import {
+  agentClusterOf,
+  markIsolated,
+  requestsOriginKeying,
+} from './agent-cluster.js';
 import type {
   HtmlSessionHistory,
   SessionArrival,
@@ -336,6 +341,18 @@ export class ScriptRunner {
     // document's own response said of itself
     const sandbox = (slot?.sandbox ?? 0) | sandboxOfPolicy(headers);
     if (sandbox) this.host.shared.sandboxes.set(document, sandbox);
+    // and its agent cluster, as it is made: what it is placed in is what the
+    // next document of its origin in the group is placed in, whatever that
+    // one asks (HTML 7.1.2.2)
+    if (!_link && this.openerPolicy === 'same-origin-plus-coep') {
+      markIsolated(this.host.shared);
+    }
+    this.host.agentCluster = agentClusterOf(
+      this.host.shared,
+      this.host.origin,
+      this.host.opaqueOrigin,
+      requestsOriginKeying(headers, trustworthy(url)),
+    );
     // and the policy its requests' referrers are made under, which a
     // document with no response of its own has from the one around it
     // (HTML 7.4.2.3, a local scheme's policy container is its creator's)
