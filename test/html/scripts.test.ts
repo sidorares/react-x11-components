@@ -10315,6 +10315,33 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
+  // WPT popover-removal-hides: HTML's popover removing steps hide it as
+  // "hide popover" does, so a child shown from an invoker in it goes too
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const make = (type, parent = document.body) => { const p = document.createElement("div"); p.popover = type; parent.append(p); return p; };' +
+      'const open = (p) => p.matches(":popover-open");' +
+      'for (const type of ["auto", "hint"]) {' +
+      '  const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      '  const child = make(type); parent.showPopover(); child.showPopover({ source: invoker });' +
+      '  child.addEventListener("beforetoggle", () => seen.push("told"));' +
+      '  parent.remove(); seen.push(open(parent), open(child));' +
+      '  child.showPopover(); seen.push(open(child)); child.hidePopover();' +
+      '}' +
+      'const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      'const child = make("auto"); parent.showPopover(); child.showPopover({ source: invoker });' +
+      'child.remove(); seen.push(open(child), open(parent));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,false,told,true,told,false,false,told,true,told,false,true',
+  );
+});
+
 test('an anchor inside a popover anchors a popover inside it, and a box in the top layer has no offsetParent', async () => {
   // WPT anchor-in-popover: each popover's `offsetLeft` is from the initial
   // containing block, where Blink hangs a top layer box's layout object
