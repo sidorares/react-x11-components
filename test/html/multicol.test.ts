@@ -3209,3 +3209,34 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
 });
+
+test('a box columns broke casts its shadow from each piece, and none at a break', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:3;column-gap:50px;column-fill:auto;margin:50px;width:400px;height:100px">' +
+      '<div style="box-shadow:0 0 0 10px red;width:50px;height:250px"></div>' +
+      '</div></body></html>',
+    600,
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops);
+  const reds = ops.filter(
+    (op) => op.op === 'fill' && op.style === parseColor('red'),
+  );
+  // one a piece, where there were none
+  assert.equal(reds.length, 3, JSON.stringify(reds));
+  // each cut to its piece and the shadow's reach past its sides, and past
+  // the top of the first and the bottom of the last alone
+  const clips = ops.filter(
+    (op): op is Extract<PaintOp, { op: 'clip' }> =>
+      op.op === 'clip' && op.w === 70,
+  );
+  assert.deepStrictEqual(
+    clips.map((c) => [c.x, c.y, c.h]),
+    [
+      [40, 40, 110],
+      [190, 50, 100],
+      [340, 50, 60],
+    ],
+  );
+});
