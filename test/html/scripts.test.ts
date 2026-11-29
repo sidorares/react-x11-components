@@ -5677,6 +5677,44 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
   );
 });
 
+test("a form's entry list has its submitter where it stands, each dirname's directionality, and UTF-8 for _charset_", async () => {
+  // WPT dirname-*, constructing-form-data-set, hidden-charset-case-sensitive
+  const doc = await hosted(
+    '<form id="f"><input name="t" dirname="t.dir" value="x">' +
+      '<input type="submit" id="s" name="s" value="go" dirname="s.dir">' +
+      '<div dir="rtl"><textarea name="a" dirname="a.dir">y</textarea></div>' +
+      '<input dir="auto" name="u" dirname="u.dir" value="א">' +
+      '<input type="number" name="n" dirname="n.dir" value="1">' +
+      '<input type="hidden" name="_CHARSET_">' +
+      '<button id="b" name="b" value="bv">b</button></form>' +
+      '<form id="other"><button id="ob">x</button></form>' +
+      '<p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function list(fd) { return Array.from(fd.entries()).map(function (e) { return e.join("="); }).join(","); }' +
+      'r.push(list(new FormData(f)));' +
+      'r.push(list(new FormData(f, document.getElementById("s"))));' +
+      'r.push(list(new FormData(f, document.getElementById("b"))));' +
+      'try { new FormData(f, document.querySelector("input")); } catch (e) { r.push(e.name); }' +
+      'try { new FormData(f, document.getElementById("ob")); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  const fields = 't=x,t.dir=ltr';
+  const rest = 'a=y,a.dir=rtl,u=א,u.dir=rtl,n=1,_CHARSET_=UTF-8';
+  assert.equal(
+    text,
+    [
+      `${fields},${rest}`,
+      `${fields},s=go,s.dir=ltr,${rest}`,
+      `${fields},${rest},b=bv`,
+      'TypeError',
+      'NotFoundError',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("a media element's canPlayType is the host's; hls.js takes MediaSource where the player reads HLS, and hands the playlist to the element's player where MediaSource takes nothing", async () => {
   // diabrowser.com's hero: hls.js where `MediaSource` takes its types, the
   // playlist as the `src` where the element says it plays one, and the
