@@ -4738,6 +4738,16 @@ closes a way out a DOM binding opens by accident:
   runs nothing there either (`importStaysInPage`). **An escape test reads
   what a refusal hands the page**, and what `import()` hands it, not only
   that it was refused.
+- **A form and a select are proxies too, by index alone** (`indexedProxy`,
+  HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]` and `select[i]` its
+  `options[i]`, which takes an option set at an index. `wrap` hands out the
+  proxy, as it does a document's (`DOC_PROXY`), so every wrapper of one is the
+  proxy and `INDEXED_SELF` maps the target back to it for the traps. Nothing
+  runs for a key that is no array index, and own keys are the indices and a
+  page's expandos, never the facade's fields: **anything new the facade keeps
+  on a wrapper begins with `_`**, or `Object.getOwnPropertyNames(form)` lists
+  it. A form's named properties override its members, which the facade reads
+  itself, so they are not here.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
