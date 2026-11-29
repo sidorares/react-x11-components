@@ -4796,7 +4796,8 @@ closes a way out a DOM binding opens by accident:
   with its element's `load` straight after it** (`module`'s `settled`):
   what a graph threw is read off the module as it errs (`errorOf`) and not
   from its promise, which a microtask later let an `async` script's turn
-  come between an error and its `load`; one that did not parse stays in
+  come between an error and its `load` — but for a `null`, which is all a
+  module the timeout stopped holds, so the promise says (`thrown`); one that did not parse stays in
   `_modules` as that failure, and the runtime's `SyntaxError` is made the
   page's once (`_parseError`), so every `<script>` of it and of what
   imports it hears the same error. The runtime links no errored module into

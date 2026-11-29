@@ -1453,7 +1453,7 @@ export class ScriptEngine {
     if (before) {
       // reported now, before its element hears `load`, where what it threw
       // is known already: a graph that has errored keeps its error
-      if (module.status === 'errored') this._fault(errorOf(module));
+      if (thrown(module)) this._fault(errorOf(module));
       else before.then(undefined, (error) => this._fault(error));
       return true;
     }
@@ -1474,7 +1474,7 @@ export class ScriptEngine {
     // it, is reported as it threw, in the same task, as a classic script's
     // is (HTML's "run a module script", step 7): told a microtask later,
     // its element's `load` came first
-    if (module.status === 'errored') {
+    if (thrown(module)) {
       done.catch(() => {});
       this._fault(errorOf(module));
       return true;
@@ -2271,6 +2271,14 @@ const TIMEOUT = 'ERR_SCRIPT_EXECUTION_TIMEOUT';
  *  the same object for each graph that reaches it (`vm.Module#error`). */
 function errorOf(module: PageModule): unknown {
   return module.error;
+}
+
+/** Whether a module errored by what its code threw, which is its `error`:
+ *  one the timeout stopped is errored as well, with `error` null, and only
+ *  its promise says it was the timeout, so a `null` is told from there — a
+ *  page's `throw null` with it, a microtask later. */
+function thrown(module: PageModule): boolean {
+  return module.status === 'errored' && module.error !== null;
 }
 
 /**
