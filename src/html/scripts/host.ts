@@ -922,7 +922,10 @@ export interface HandleInternals {
     name: string,
   ):
     | {
-        offset: number;
+        /** A number, or a timeline offset (`cover 0%`). */
+        offset: number | { rangeName: string; pct: number };
+        /** Where it is in the iteration, null where it is placed nowhere. */
+        computed: number | null;
         easing: string;
         composite: 'auto' | 'replace';
         values: Record<string, string>;
@@ -8418,7 +8421,12 @@ export class DomHost {
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
         const frames = handle?.cssKeyframes?.(el, text(b), text(c)) ?? null;
-        return frames ? JSON.stringify(frames) : '';
+        // an unresolved offset, NaN, which JSON has none of, as `'nan'`
+        return frames
+          ? JSON.stringify(frames, (k, v) =>
+              k === 'computed' && Number.isNaN(v) ? 'nan' : v,
+            )
+          : '';
       }
       case 'cssAnimations': {
         // what a script changed is styled before it is asked of

@@ -20219,6 +20219,49 @@ test("a delay that is a percentage is that much of the span a scroll timeline ru
   );
 });
 
+test("a CSS animation's getKeyframes() lists its timeline offsets, placed on a scroll timeline and nowhere on the document's", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { cover 100% { opacity: 1 } cover 0% { opacity: 0; margin-left: 0 } 50% { opacity: 0.5 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' .t { height: 10px; margin-left: 10px; animation: k auto linear both }' +
+      ' #b { animation-timeline: scroll() }</style>' +
+      '<div id="s"><div id="c"><div class="t" id="a"></div><div class="t" id="b"></div></div></div><p id="out"></p><script>' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function list(id) { return document.getElementById(id).getAnimations()[0].effect.getKeyframes().map(function (f) {' +
+      '  var keys = Object.keys(f).filter(function (k) { return !/^(offset|computedOffset|easing|composite)$/.test(k); }).sort();' +
+      '  return [typeof f.offset === "object" ? f.offset.rangeName + " " + f.offset.offset : f.offset,' +
+      '    f.computedOffset, f.easing, f.composite, keys.join(" ")]; }); }' +
+      'frame(function () { frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify([list("a"), list("b")]);' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      // the document's: what the 50% frame sets from and to the element's
+      // own, and the timeline offsets after, in the rule's order
+      [
+        [0, 0, 'linear', 'replace', 'opacity'],
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'opacity'],
+        ['cover 100%', null, 'linear', 'auto', 'opacity'],
+        ['cover 0%', null, 'linear', 'auto', 'marginLeft opacity'],
+      ],
+      // a scroll timeline's: each its percentage of it, in that order, and
+      // an implicit 100% for what nothing sets there
+      [
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'marginLeft'],
+        ['cover 0%', 0, 'linear', 'auto', 'marginLeft opacity'],
+        ['cover 100%', 1, 'linear', 'auto', 'opacity'],
+      ],
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 for (const scale of [1, 2]) {
   test(`a view timeline's auto insets are its scroller's scroll-padding, and a sticky subject's range takes in where it is held, at scale ${scale}`, async () => {
     const doc = await hosted(

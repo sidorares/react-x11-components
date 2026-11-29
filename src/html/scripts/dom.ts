@@ -5740,9 +5740,19 @@ export function installDom(
     );
     if (!raw) return [];
     return (JSON.parse(raw) as Any[]).map((frame) => {
+      // a timeline offset as a `TimelineRangeOffset`, its percentage a
+      // `CSSUnitValue`
       const out: Any = {
-        offset: frame.offset,
-        computedOffset: frame.offset,
+        offset:
+          frame.offset && typeof frame.offset === 'object'
+            ? {
+                rangeName: frame.offset.rangeName,
+                offset: new CSSUnitValue(frame.offset.pct, 'percent'),
+              }
+            : frame.offset,
+        // an unresolved one, NaN, crosses as `'nan'`
+        computedOffset:
+          frame.computed === 'nan' ? NaN : (frame.computed ?? null),
         easing: frame.easing,
         composite: frame.composite,
       };
