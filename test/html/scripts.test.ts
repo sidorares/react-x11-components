@@ -14716,6 +14716,35 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test('an output is a labelable control whose value is its text, its default kept from a script and put back by a reset, and no constraint validates it', async () => {
+  // WPT the-output-element/, labelable-elements, resetting-a-form
+  const doc = await hosted(
+    '<form id="f"><output id="o" for="a b" name="n">5</output></form>' +
+      '<label id="l1" for="o">o</label><label id="l2" for="h">h</label>' +
+      '<label id="l3"><progress id="p"></progress></label>' +
+      '<input type="hidden" id="h"><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'r.push(o.type, o.value, o.defaultValue, o.form.id, String(o.htmlFor), o.willValidate);' +
+      'o.value = "x"; r.push(o.value, o.defaultValue, o.textContent);' +
+      'o.defaultValue = "d"; r.push(o.value, o.defaultValue);' +
+      'document.getElementById("f").reset(); r.push(o.value, o.defaultValue);' +
+      'o.defaultValue = "e"; r.push(o.textContent);' +
+      'o.setCustomValidity("bad"); r.push(o.validity.customError, o.validity.valid, JSON.stringify(o.validationMessage), o.matches(":invalid"));' +
+      'r.push(o.labels.length && o.labels[0].id, document.getElementById("l1").control === o);' +
+      'r.push(String(document.getElementById("l2").control), String(document.getElementById("h").labels));' +
+      'r.push(document.getElementById("p").labels[0].id);' +
+      'var fs = document.createElement("fieldset"), lg = document.createElement("legend");' +
+      'fs.appendChild(lg); r.push(lg.form); document.getElementById("f").appendChild(fs); r.push(lg.form.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'output|5|5|f|a b|false|x|5|x|x|d|d|d|e|true|false|""|false|l1|true|null|null|l3||f',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a checkedness a script set before an input was a box is the box’s once it is one', async () => {
   // Vue's `v-model` sets `checked` as it makes a radio, ahead of its `type`,
   // so every radio on JSFiddle was unticked and its form sent none of them:
