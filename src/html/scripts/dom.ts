@@ -13566,18 +13566,52 @@ export function installDom(
     configurable: true,
   });
 
+  /** What a label can label (HTML 4.10.2, "labelable"): a form-associated
+   *  custom element as well. */
+  const LABELABLE =
+    'button,input:not([type=hidden]),meter,output,progress,select,textarea';
+  const isLabelable = (el: Any): boolean =>
+    !!el &&
+    el.nodeType === 1 &&
+    (el.matches(LABELABLE) || !!customOf.get(el)?.def?.formAssociated);
   class HTMLLabelElement extends HTMLElement {
+    /** Its labeled control (HTML 4.10.4): the element its `for` names in
+     *  its own tree, where that is labelable, else the first labelable
+     *  element in it. */
     get control(): Any {
       const id = this.getAttribute('for');
-      if (id !== null) return document.getElementById(id);
-      return this.querySelector(
-        'button,input:not([type=hidden]),select,textarea',
-      );
+      if (id !== null) {
+        if (!id) return null;
+        const root = this.getRootNode();
+        const named = root.getElementById
+          ? root.getElementById(id)
+          : root.id === id
+            ? root
+            : root.querySelector(`[id="${cssEscape(id)}"]`);
+        return isLabelable(named) ? named : null;
+      }
+      for (const el of Array.from(this.querySelectorAll('*') as Any[])) {
+        if (isLabelable(el)) return el;
+      }
+      return null;
     }
     get form(): Any {
       return this.control?.form ?? null;
     }
   }
+  /** A labelable element's `labels` (HTML 4.10.2): the labels in its tree
+   *  whose control it is, in tree order, one list for good. */
+  const labelsOf = (el: Any): Any =>
+    heldList(el, 'labels', () =>
+      liveList(() => {
+        const root = el.getRootNode();
+        const labels: Any[] = root.querySelectorAll
+          ? Array.from(root.querySelectorAll('label'))
+          : [];
+        if (root.localName === 'label') labels.unshift(root);
+        return labels.filter((label) => label.control === el);
+      }, true),
+    );
 
   /** What every form control has: its form, its name, whether it is
    *  disabled, and HTML's validity, a little of it. */
@@ -13590,24 +13624,12 @@ export function installDom(
       return formOf(this);
     }
     get labels(): Any {
-      return heldList(this, 'labels', () =>
-        liveList(() => {
-          const id = this.id;
-          const out: Any[] = id
-            ? wrapAll(
-                call(
-                  'query',
-                  document._id,
-                  `label[for="${cssEscape(id)}"]`,
-                  true,
-                ),
-              )
-            : [];
-          const around = this.closest('label');
-          if (around && !out.includes(around)) out.push(around);
-          return out;
-        }, true),
-      );
+      // a hidden input labels nothing, and keeps its list for when it is
+      // something else again
+      if (this.localName === 'input' && (this as Any).type === 'hidden') {
+        return null;
+      }
+      return labelsOf(this);
     }
     get willValidate(): boolean {
       return call('willValidate', this._id) === true;
@@ -15686,7 +15708,13 @@ export function installDom(
     reset(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
       ev.isTrusted = true;
-      if (dispatch(this, ev)) call('reset', this._id);
+      if (!dispatch(this, ev)) return;
+      call('reset', this._id);
+      // an `<output>`'s default value is the page's, which the host has no
+      // part in (HTML 4.10.12, its reset algorithm)
+      for (const el of Array.from(this.elements as Any[])) {
+        if (el instanceof HTMLOutputElement) el._reset();
+      }
     }
     checkValidity(): boolean {
       // every control told, the invalid ones each an `invalid`
@@ -22534,6 +22562,9 @@ export function installDom(
     get position(): number {
       return attrValue(this, 'value') !== null ? this.value / this.max : -1;
     }
+    get labels(): Any {
+      return labelsOf(this);
+    }
   }
   /** A `<progress>`'s current value (HTML 4.10.13): its attribute, none
    *  under 0 and none past its maximum, and 0 where it has none. */
@@ -22541,7 +22572,11 @@ export function installDom(
     const n = parseHtmlFloat(attrValue(el, 'value') ?? '');
     return n === null || n < 0 ? 0 : Math.min(n, el.max);
   };
-  class HTMLMeterElement extends HTMLElement {}
+  class HTMLMeterElement extends HTMLElement {
+    get labels(): Any {
+      return labelsOf(this);
+    }
+  }
   /** A `<meter>`'s numbers (HTML 4.10.14): each its attribute where it is
    *  a number, else a default, then held between the others. */
   const meterNumber = (el: Any, which: string): number => {
@@ -22559,7 +22594,39 @@ export function installDom(
     if (which === 'high') return between(read('high') ?? max, low, max);
     return between(read('optimum') ?? (min + max) / 2, min, max);
   };
-  class HTMLOutputElement extends HTMLElement {}
+  /** Each `<output>`'s default value override (HTML 4.10.12): what its
+   *  `defaultValue` is once a script set its `value`, and null until then
+   *  and after a reset. */
+  const outputDefaults = new WeakMap<object, string | null>();
+  /** HTML 4.10.12: a listed, labelable, resettable control whose value is
+   *  the text it holds, and which no constraint validates. */
+  class HTMLOutputElement extends FormControl {
+    get type(): string {
+      return 'output';
+    }
+    get value(): string {
+      return str(this.textContent);
+    }
+    set value(v: Any) {
+      const value = str(v);
+      outputDefaults.set(this, this.defaultValue);
+      this.textContent = value;
+    }
+    get defaultValue(): string {
+      return outputDefaults.get(this) ?? str(this.textContent);
+    }
+    set defaultValue(v: Any) {
+      const value = str(v);
+      if ((outputDefaults.get(this) ?? null) === null) this.textContent = value;
+      else outputDefaults.set(this, value);
+    }
+    /** Its reset algorithm: its text put back to its default value, and
+     *  the override gone. */
+    _reset(): void {
+      this.textContent = this.defaultValue;
+      outputDefaults.set(this, null);
+    }
+  }
   class HTMLObjectElement extends HTMLElement {
     get contentDocument(): Any {
       return this.hasAttribute('data') && this.isConnected
