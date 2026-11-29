@@ -10566,6 +10566,26 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
 });
 
+test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
+  // whatwg/html#9343: the empty string is the document's URL, parsed
+  // against nothing; a space is parsed, and loses the fragment
+  const doc = await hosted(
+    '<base href="/elsewhere/"><p id="out"></p><script>' +
+      'var r = [];' +
+      'location.hash = "test";' +
+      'history.pushState(null, "", ""); r.push(location.pathname, location.hash);' +
+      'history.replaceState(null, "", ""); r.push(location.pathname, location.hash, history.length);' +
+      'history.pushState(null, "", " "); r.push(location.pathname, location.hash);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  const path = new URL(PAGE).pathname;
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [path, '#test', path, '#test', '2', '/elsewhere/', ''].join('|'),
+  );
+});
+
 test("a form's submission is planned: navigate fires in a task after it, with the form's entries for a POST, and the host submits only what the page lets go", async () => {
   // HTML 4.10.21.3: the navigation is planned, so a listener a page adds
   // after `requestSubmit()` hears it; a GET's URL is the action with the
