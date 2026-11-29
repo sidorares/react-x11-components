@@ -2952,6 +2952,10 @@ then on with the scroll. A frame measures each
 again, and a page reads the time the last frame had until the next: a
 script that scrolls, or that changes what the source holds, reads the
 time it had, as an animation on it is drawn.
+An effect's `delay` and `endDelay` may be such a percentage, of the span its
+timeline runs it over, which an `auto` duration fills less those delays,
+and a CSS animation's is drawn so too (Web Animations 2, 4.2); on the
+document's timeline one counts for nothing.
 A script's animation played or paused on one runs its pending task at the
 next frame, once the timeline has taken up the scroll, so one played straight
 after a scroll is ready at where that scroll put it.
