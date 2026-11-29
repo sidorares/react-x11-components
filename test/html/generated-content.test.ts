@@ -379,7 +379,10 @@ test('a dir counts nothing of its own, so its items go on with the list around i
   // HTML 15.3.7's sheet resets `list-item` on an `ol`, a `ul` and a `menu`,
   // and not on a `dir` (WPT's grouping-li-reftest-list-owner-not-dir)
   assert.deepStrictEqual(
-    await markersOf('<ol><li>a<dir><li>b<li>c</dir><li>d</ol>'),
+    await markersOf(
+      '<style>li{list-style-type:decimal}</style>' +
+        '<ol><li>a<dir><li>b<li>c</dir><li>d</ol>',
+    ),
     ['1.', '2.', '3.', '4.'],
   );
 });
