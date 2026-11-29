@@ -9349,7 +9349,7 @@ export class HtmlViewNode extends Node {
     // `anchor()` as the length its placed style came to
     if (computed) return cssomStyle(read, this._scale, null, true);
     const used = this._usedBox(box, own);
-    if (read !== own) edgesAsRead(used, read);
+    if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
     return cssomStyle(read, this._scale, used, isItem(box));
   }
 
@@ -20324,6 +20324,27 @@ function shadowHidden(node: AnyNode, from: AnyNode): boolean {
   }
   return true;
 }
+
+/** Whether a box is a table's, or a part of one, whose borders collapse:
+ *  what layout gives it is its share of the borders the grid draws (CSS
+ *  2.1 17.6.2), which a page reads its computed widths in place of. */
+function inCollapsingTable(box: Box): boolean {
+  let at: Box | null = box;
+  for (let depth = 0; at && depth < 4; depth++, at = at.parent) {
+    if (at.kind === 'table') return at.style.borderCollapse === 'collapse';
+    if (!TABLE_PARTS.has(at.style.display)) return false;
+  }
+  return false;
+}
+const TABLE_PARTS = new Set([
+  'table-cell',
+  'table-row',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-column-group',
+  'table-column',
+]);
 
 /**
  * The border a page reads of a control the palette draws (`styleAsRead`),
