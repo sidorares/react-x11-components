@@ -597,9 +597,16 @@ test('a fixed box in a modal dialog is placed against the viewport, whatever con
     const el = view(node);
     await modal(el, 'd', true);
     const f = boxOf(el, 'f');
-    assert.deepStrictEqual([f.x, f.y], [7, 5], `${around}: against the viewport`);
+    assert.deepStrictEqual(
+      [f.x, f.y],
+      [7, 5],
+      `${around}: against the viewport`,
+    );
     // and an absolute one against the dialog, which is positioned
-    const d = boxOf(el, 'd') as LaidBox & { borderLeft: number; borderTop: number };
+    const d = boxOf(el, 'd') as LaidBox & {
+      borderLeft: number;
+      borderTop: number;
+    };
     const a = boxOf(el, 'a');
     assert.deepStrictEqual(
       [a.x, a.y],
