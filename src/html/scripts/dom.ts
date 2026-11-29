@@ -8248,6 +8248,27 @@ export function installDom(
         super.timeline = v;
       });
       this._detached = true;
+      // and the cascade's run, which draws it, runs on it from then on
+      const tl = super.timeline;
+      const view = tl instanceof ViewTimeline;
+      const el = view
+        ? tl.subject
+        : tl instanceof ScrollTimeline
+          ? tl.source
+          : null;
+      call(
+        'timelineAnimation',
+        this._key,
+        tl === null
+          ? 'none'
+          : view
+            ? 'view'
+            : tl instanceof ScrollTimeline
+              ? 'scroll'
+              : 'document',
+        el?._id ?? 0,
+        tl?.axis ?? 'block',
+      );
       this._ownWaiting();
     }
     /** Its state as the cascade has it now (`followStyle`). */
