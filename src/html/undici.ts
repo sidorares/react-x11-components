@@ -18,13 +18,43 @@
 // written out here, structurally, so an application without it
 // type-checks. Absent, `load` answers null and the network goes on with
 // the runtime's `fetch`, over HTTP/1.1, as before.
+//
+// A page's `wss:` sockets go over it too (`loadHttp2WebSocket`). The
+// runtime's `WebSocket` (Node's undici 7) offers HTTP/1.1 alone, so a socket
+// to a server that speaks only HTTP/2 — WPT's h2 port — never opened. The
+// package's speaks RFC 8441's extended CONNECT where the server says it
+// takes one (`SETTINGS_ENABLE_CONNECT_PROTOCOL`), and where it does not — an
+// HTTP/2 server with no WebSocket of its own — asks again over a connection
+// of HTTP/1.1 alone, as a browser does. It says once a process that
+// WebSocket over HTTP/2 is experimental (an `ExperimentalWarning`).
+//
+// Each socket has a connection of its own, as one over HTTP/1.1 has, and not
+// the page's: an HTTP/2 connection's flow-control window is one for every
+// stream on it, and undici compresses nothing it sends, so a socket that
+// streams to a server holds back every request beside it while the server
+// takes its time to give the window back, and a server that never gives it
+// back stops all of them at 64 KB. WPT's h2 server is one (it never
+// acknowledges what a stream received), which browsers stay under by
+// compressing: on one connection for the process, every socket after
+// `Send-65K-data`'s stalled.
 
 /** undici's `fetch`, the slice the network hands it. */
 type UndiciFetch = (url: string, init: object) => Promise<unknown>;
 
+/** undici's `Agent`, the slice read here. */
+interface UndiciAgent {
+  destroy(): Promise<void>;
+}
+
+/** undici's `WebSocket`, the slice read here: an `EventTarget`. */
+interface UndiciWebSocket {
+  addEventListener(type: string, listener: () => void): void;
+}
+
 interface UndiciModule {
   fetch: UndiciFetch;
-  Agent: new (options: { allowH2: boolean }) => object;
+  Agent: new (options: { allowH2: boolean }) => UndiciAgent;
+  WebSocket?: new (url: string, init: object) => UndiciWebSocket;
 }
 
 /** A `fetch` that offers HTTP/2. */
@@ -47,6 +77,25 @@ export function fixedVersion(version: unknown): boolean {
   return major > 8 || (major === 8 && Number(m[2]) >= 3);
 }
 
+/**
+ * Whether an undici's `WebSocket` over HTTP/2 is one a page's sockets can
+ * go over: from 8.11.2. It speaks RFC 8441 from 8.0.0 (nodejs/undici#4540)
+ * and asks again over HTTP/1.1 where the server takes no extended CONNECT
+ * from 8.1.0 (#4966), but before 8.10.2 a socket whose extended CONNECT
+ * was answered with anything but a 200 hung in CONNECTING for good
+ * (#5751), and before 8.11.2 the stream of a refused one was left open
+ * (#5873). An older undici's sockets are the runtime's, over HTTP/1.1.
+ */
+export function socketsVersion(version: unknown): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(
+    typeof version === 'string' ? version : '',
+  );
+  if (!m) return false;
+  const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (major !== 8) return major > 8;
+  return minor > 11 || (minor === 11 && patch >= 2);
+}
+
 /** The global `fetch` as this module found it. undici stands in for the
  *  runtime's own alone: a `fetch` put on the global after — an
  *  application's instrumentation, a test's answers — is asked as it always
@@ -58,40 +107,120 @@ export function fetchIsRuntimes(): boolean {
   return (globalThis as { fetch?: unknown }).fetch === RUNTIME_FETCH;
 }
 
-let loading: Promise<Http2Fetch | null> | null = null;
+/** The global `WebSocket` as this module found it, which the package's
+ *  stands in for alone, as its `fetch` does for the global `fetch`: one put
+ *  on the global after is asked as it always was. Where the runtime has
+ *  none — Node 20, which undici 8 does not run on — none stands in. */
+const RUNTIME_WEBSOCKET = (globalThis as { WebSocket?: unknown }).WebSocket;
+
+/** Whether the global `WebSocket` is still the runtime's own, which this
+ *  module found. */
+export function webSocketIsRuntimes(): boolean {
+  return (
+    typeof RUNTIME_WEBSOCKET === 'function' &&
+    (globalThis as { WebSocket?: unknown }).WebSocket === RUNTIME_WEBSOCKET
+  );
+}
+
+/** The package and the one `Agent` its `fetch` goes over. */
+interface Loaded {
+  module: UndiciModule;
+  version: unknown;
+  dispatcher: UndiciAgent;
+}
+
+let loadingModule: Promise<Loaded | null> | null = null;
 
 /**
- * undici's `fetch` over one `Agent` that offers HTTP/2, where undici is
- * installed and the runtime is Node, or null. One agent for the process:
- * its connections are a pool by origin, as a browser's are, and a request
- * carries what it carries in its own headers. The specifier is a variable
- * on purpose (`src/terminal/vt/pty.ts`'s shape): a literal would put the
- * package in the type graph, where it is not installed, and ask a bundler
- * to resolve it.
+ * undici and one `Agent` that offers HTTP/2, where undici is installed and
+ * the runtime is Node, or null. One agent for the process: its connections
+ * are a pool by origin, as a browser's are, and a request carries what it
+ * carries in its own headers. The specifier is a variable on purpose
+ * (`src/terminal/vt/pty.ts`'s shape): a literal would put the package in
+ * the type graph, where it is not installed, and ask a bundler to resolve
+ * it.
  */
-export function loadHttp2Fetch(): Promise<Http2Fetch | null> {
-  if (!loading) {
-    if ('Bun' in globalThis) loading = Promise.resolve(null);
+function loadUndici(): Promise<Loaded | null> {
+  if (!loadingModule) {
+    if ('Bun' in globalThis) loadingModule = Promise.resolve(null);
     else {
       const specifier = UNDICI_MODULE;
       const manifest = `${UNDICI_MODULE}/package.json`;
-      loading = Promise.all([
+      loadingModule = Promise.all([
         import(/* @vite-ignore */ specifier) as Promise<UndiciModule>,
         import(/* @vite-ignore */ manifest, { with: { type: 'json' } }).then(
           (m: { default?: { version?: unknown } }) => m.default?.version,
         ),
       ])
-        .then(([m, version]) => {
-          if (!fixedVersion(version)) return null;
-          if (typeof m?.fetch !== 'function') return null;
-          if (typeof m.Agent !== 'function') return null;
-          const dispatcher = new m.Agent({ allowH2: true });
-          const fetch = m.fetch;
-          return (url: string, init: object) =>
-            fetch(url, { ...init, dispatcher });
+        .then(([module, version]) => {
+          if (typeof module?.Agent !== 'function') return null;
+          const dispatcher = new module.Agent({ allowH2: true });
+          return { module, version, dispatcher };
         })
         .catch(() => null);
     }
   }
+  return loadingModule;
+}
+
+let loading: Promise<Http2Fetch | null> | null = null;
+
+/**
+ * undici's `fetch` over the `Agent` that offers HTTP/2 (`loadUndici`),
+ * where undici is installed, is one whose requests end (`fixedVersion`), and
+ * the runtime is Node, or null.
+ */
+export function loadHttp2Fetch(): Promise<Http2Fetch | null> {
+  if (!loading) {
+    loading = loadUndici().then((loaded) => {
+      if (!loaded || !fixedVersion(loaded.version)) return null;
+      const { module, dispatcher } = loaded;
+      if (typeof module.fetch !== 'function') return null;
+      const fetch = module.fetch;
+      return (url: string, init: object) => fetch(url, { ...init, dispatcher });
+    });
+  }
   return loading;
+}
+
+/** A `WebSocket` made as the runtime's is, `{ protocols, headers }` and
+ *  all, that offers HTTP/2. */
+export type Http2WebSocket = (url: string, init: object) => unknown;
+
+let loadingSockets: Promise<Http2WebSocket | null> | null = null;
+
+/**
+ * undici's `WebSocket`, each over an `Agent` of its own that offers HTTP/2
+ * and goes as the socket closes, where undici is installed and new enough
+ * (`socketsVersion`), the runtime is Node and has a `WebSocket` of its own for
+ * it to stand in for, or null.
+ */
+export function loadHttp2WebSocket(): Promise<Http2WebSocket | null> {
+  if (!loadingSockets) {
+    loadingSockets =
+      typeof RUNTIME_WEBSOCKET === 'function'
+        ? loadUndici().then((loaded) => {
+            if (!loaded || !socketsVersion(loaded.version)) return null;
+            const { module } = loaded;
+            const Socket = module.WebSocket;
+            if (typeof Socket !== 'function') return null;
+            return (url: string, init: object) => {
+              // a connection of its own, as over HTTP/1.1, which goes with
+              // the socket: its close is told after its error, if any
+              const dispatcher = new module.Agent({ allowH2: true });
+              const end = (): void => void dispatcher.destroy().catch(() => {});
+              let socket: UndiciWebSocket;
+              try {
+                socket = new Socket(url, { ...init, dispatcher });
+              } catch (error) {
+                end();
+                throw error;
+              }
+              socket.addEventListener('close', end);
+              return socket;
+            };
+          })
+        : Promise.resolve(null);
+  }
+  return loadingSockets;
 }

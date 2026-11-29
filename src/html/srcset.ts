@@ -677,6 +677,30 @@ export class ImageSources {
     if (chosen) this._store.request(chosen.url, el);
   }
 
+  /**
+   * The candidate an `<img>` chooses in `env`, for a speculative parse to
+   * ask for before the parse has made it (`speculate.ts`), the `<img>` a
+   * stand-in, in a stand-in `<picture>` where it is in one: chosen as
+   * `choose` chooses, with nothing kept and nothing asked for. Null where
+   * it chooses nothing yet: no candidate, or a `sizes` of `auto`, which
+   * waits on a layout it has not had.
+   */
+  speculate(img: Element, env: SourceEnv): string | null {
+    const read = this.readsHeight;
+    const { set, sizes } = this._select(img, env);
+    // nothing is chosen again for a stand-in's sake
+    this.readsHeight = read;
+    if (allowsAutoSizes(img) && sizes.some((s) => s.length === 'auto')) {
+      return null;
+    }
+    const sources = normalize(set, sourceSize(sizes, env, null));
+    const chosen = pick(sources, env.scale, (url) => {
+      const state = this._store.state(url);
+      return state === 'ready' || state === 'pending';
+    });
+    return chosen?.url ?? null;
+  }
+
   /** What an `<img>` chooses between (HTML's "update the source set"): the
    *  first `<source>` that offers a set, or its own, with the `sizes`
    *  that measures it. */

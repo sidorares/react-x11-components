@@ -10,10 +10,12 @@
 // a pixel and through any matrix (`canvasRaster` in `dom.ts`).
 
 import { canvasFontText } from './computed.js';
+import { scriptFontFace } from './css/parse.js';
+import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
 import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
-import type { Element } from './dom.js';
+import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
 import { fontOf } from './layout/inline.js';
 import type { FontsLike } from './layout/inline.js';
@@ -25,6 +27,9 @@ export interface CanvasTextHost {
   cascade(): Cascade | null;
   styleOf(element: Element): ComputedStyle | null;
   readonly webFonts: WebFonts;
+  /** Where the faces are not the document's, the set families are read
+   *  through: a worker's (`forWorker`). */
+  readonly families?: WebFonts;
 }
 
 /** How a context sets a string, which no font says. */
@@ -45,6 +50,78 @@ interface FontLengths {
   descent: number;
   emAscent: number;
   emDescent: number;
+  /** The hanging and ideographic baselines above the alphabetic one, where
+   *  the font's BASE table says. */
+  hanging?: number;
+  ideographic?: number;
+}
+
+/** The slice of a face's font file this reads, where the engine's face
+ *  holds one (ntk's fontkit font): structural, and absent elsewhere. */
+interface FileFace {
+  fk?: {
+    unitsPerEm?: number;
+    'OS/2'?: {
+      typoAscender?: number;
+      typoDescender?: number;
+      fsSelection?: { useTypoMetrics?: boolean };
+    };
+    BASE?: {
+      horizAxis?: {
+        baseTagList?: readonly string[];
+        baseScriptList?: readonly {
+          tag?: string;
+          script?: {
+            baseValues?: {
+              baseCoords?: readonly { coordinate?: number }[];
+            } | null;
+          };
+        }[];
+      } | null;
+    } | null;
+  };
+}
+
+/**
+ * What a font's file says of its lengths that its engine's metrics do not:
+ * its typographic ascent and descent where it asks for them
+ * (`USE_TYPO_METRICS`, which every browser honours and ntk's metrics, the
+ * `hhea` table's, do not), and its hanging and ideographic baselines from
+ * its BASE table, in em. Null where the face reads out no file.
+ */
+function fileLengths(face: FileFace): {
+  ascent?: number;
+  descent?: number;
+  hanging?: number;
+  ideographic?: number;
+} | null {
+  const file = face.fk;
+  const em = file?.unitsPerEm;
+  if (!file || !(typeof em === 'number' && em > 0)) return null;
+  const out: ReturnType<typeof fileLengths> = {};
+  const os2 = file['OS/2'];
+  if (
+    os2?.fsSelection?.useTypoMetrics &&
+    typeof os2.typoAscender === 'number' &&
+    typeof os2.typoDescender === 'number'
+  ) {
+    out!.ascent = os2.typoAscender / em;
+    out!.descent = -os2.typoDescender / em;
+  }
+  const axis = file.BASE?.horizAxis;
+  const tags = axis?.baseTagList ?? [];
+  const scripts = axis?.baseScriptList ?? [];
+  const script = (scripts.find((s) => s.tag === 'DFLT') ?? scripts[0])?.script;
+  const coords = script?.baseValues?.baseCoords ?? [];
+  const at = (tag: string): number | undefined => {
+    const v = coords[tags.indexOf(tag)]?.coordinate;
+    return typeof v === 'number' ? v / em : undefined;
+  };
+  const hanging = at('hang');
+  const ideographic = at('ideo');
+  if (hanging !== undefined) out!.hanging = hanging;
+  if (ideographic !== undefined) out!.ideographic = ideographic;
+  return out;
 }
 
 /** A string's coverage (`layout.coverage`), a byte a pixel. */
@@ -108,7 +185,7 @@ export class CanvasText {
     const cascade = this._host.cascade();
     if (!cascade) return null;
     const parent = element ? this._host.styleOf(element) : null;
-    const style = cascade.canvasFont(value, parent);
+    const style = cascade.canvasFont(value, parent, this._host.families);
     if (!style) return null;
     return { text: canvasFontText(style), size: style.fontSize };
   }
@@ -123,10 +200,66 @@ export class CanvasText {
     }
     let style = this._styles.get(font);
     if (!style) {
-      style = this._host.cascade()?.canvasFont(font, null) ?? undefined;
+      style =
+        this._host.cascade()?.canvasFont(font, null, this._host.families) ??
+        undefined;
       if (style) this._styles.set(font, style);
     }
     return style ?? null;
+  }
+
+  /**
+   * What a worker's canvases set their text in (CSS Font Loading 3, 2.6): the
+   * page's engine, and the faces of the worker's own `fonts` alone, which
+   * reach it as bytes (`face`). A document's faces are no worker's, and a
+   * worker's none of the document's.
+   */
+  forWorker(): CanvasText {
+    const host = this._host;
+    const faces = host.webFonts.apart();
+    return new CanvasText({
+      fonts: () => host.fonts(),
+      cascade: () => host.cascade(),
+      styleOf: () => null,
+      webFonts: faces,
+      families: faces,
+    });
+  }
+
+  /** The faces registered by `face`, by the number their `FontFace` has. */
+  private _faces = new Set<number>();
+
+  /**
+   * A face of a worker's `fonts` that loaded, its bytes the font, registered
+   * before this settles; or, `bytes` null, one taken out of the set. Whether
+   * the face could be read and set text in.
+   */
+  async face(
+    id: number,
+    family: string,
+    init: FontFaceInit,
+    bytes: Uint8Array | null,
+  ): Promise<boolean> {
+    const faces = this._host.webFonts;
+    if (!this._host.families) return false;
+    if (!bytes) {
+      if (this._faces.delete(id)) faces.addFace(id, false);
+      return true;
+    }
+    if (this._faces.has(id)) return true;
+    const rule = scriptFontFace(family, null, bytes, init, null);
+    if (!rule) return false;
+    faces.makeFace(id, rule, new Element('html', {}), () => {});
+    if (!(await faces.loadFace(id))) return false;
+    this._faces.add(id);
+    faces.addFace(id, true);
+    await faces.settled();
+    return true;
+  }
+
+  /** A worker's faces let go of, as its thread ends. */
+  destroy(): void {
+    if (this._host.families) this._host.webFonts.destroy();
   }
 
   /** Text drawn in a face of the document's asks for the face, as a style
@@ -189,12 +322,25 @@ export class CanvasText {
     size: number,
   ): FontLengths {
     const face = { ...fontOf(style), size };
-    const { ascent, descent } = fonts
-      .match(face.family ?? '', face)
-      .metrics(size);
+    const matched = fonts.match(face.family ?? '', face);
+    let { ascent, descent } = matched.metrics(size);
+    const file = fileLengths(matched as FileFace);
+    if (file?.ascent !== undefined && file.descent !== undefined) {
+      ascent = file.ascent * size;
+      descent = file.descent * size;
+    }
     const both = ascent + descent;
     const emAscent = both > 0 ? (size * ascent) / both : size * 0.8;
-    return { ascent, descent, emAscent, emDescent: size - emAscent };
+    return {
+      ascent,
+      descent,
+      emAscent,
+      emDescent: size - emAscent,
+      ...(file?.hanging !== undefined && { hanging: file.hanging * size }),
+      ...(file?.ideographic !== undefined && {
+        ideographic: file.ideographic * size,
+      }),
+    };
   }
 
   /** How far a string runs, its width kept beyond what an engine counts of
@@ -227,8 +373,35 @@ export class CanvasText {
     const lengths = this._lengths(fonts, style, size);
     if (!text) return { ...lengths, width: 0 };
     const layout = this._layout(fonts, style, text, size, setting);
-    const width = this._width(fonts, style, layout, text, size, setting);
+    const width = this._advance(fonts, style, layout, text, size, setting);
     return { ...lengths, width };
+  }
+
+  /**
+   * How far a string advances: with word spacing, as far as it does with
+   * none and the spacing once a space (CSS Text 3, 7.1), since the runs a
+   * space is split into for its spacing are shaped apart, and the kerning
+   * across each space was lost from the width (WPT's
+   * 2d.text.drawing.style.wordSpacing.change.font: 192.24 for 191.88).
+   */
+  private _advance(
+    fonts: FontsLike,
+    style: ComputedStyle,
+    layout: CoveredLayout,
+    text: string,
+    size: number,
+    setting: TextSetting,
+  ): number {
+    if (!setting.wordSpacing) {
+      return this._width(fonts, style, layout, text, size, setting);
+    }
+    const plain = { ...setting, wordSpacing: 0 };
+    const unspaced = this._layout(fonts, style, text, size, plain);
+    const spaces = text.split(' ').length - 1;
+    return (
+      this._width(fonts, style, unspaced, text, size, plain) +
+      spaces * setting.wordSpacing * (size / style.fontSize)
+    );
   }
 
   /**
@@ -248,11 +421,18 @@ export class CanvasText {
     if (!fonts || !style) return null;
     this._want(font, text);
     const layout = this._layout(fonts, style, text, size, setting);
-    const pad = Math.ceil(size / 2 + stroke) + 2;
-    const covered = layout.coverage?.({ pad });
+    let pad = Math.ceil(size / 2 + stroke) + 2;
+    let covered = layout.coverage?.({ pad });
     if (!covered) return null;
+    // a glyph that reaches past half an em of its line, as WPT's CanvasTest
+    // `D` reaches a whole em before its origin, is set again with room for
+    // it, or its ink is cut at the raster's edge
+    if (touchesEdge(covered.data, covered.width, covered.height)) {
+      pad = Math.ceil(size * 2 + stroke) + 2;
+      covered = layout.coverage?.({ pad }) ?? covered;
+    }
     const lengths = this._lengths(fonts, style, size);
-    const advance = this._width(fonts, style, layout, text, size, setting);
+    const advance = this._advance(fonts, style, layout, text, size, setting);
     return {
       ...lengths,
       width: covered.width,
@@ -268,6 +448,18 @@ export class CanvasText {
       advance,
     };
   }
+}
+
+/** Whether any of a coverage's edge pixels is covered. */
+function touchesEdge(data: Uint8Array, width: number, height: number): boolean {
+  const last = (height - 1) * width;
+  for (let x = 0; x < width; x += 1) {
+    if (data[x] || data[last + x]) return true;
+  }
+  for (let y = 0; y < height; y += 1) {
+    if (data[y * width] || data[y * width + width - 1]) return true;
+  }
+  return false;
 }
 
 /**

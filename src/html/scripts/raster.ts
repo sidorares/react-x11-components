@@ -1625,6 +1625,12 @@ export function installRaster(
     addColorStop(offset: Any, color: Any): void {
       const g = GRADIENTS.get(this);
       if (!g) throw new TypeError('Illegal invocation');
+      // both are required, which Web IDL refuses before either is read
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to execute 'addColorStop' on 'CanvasGradient': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
       const o = Number(offset);
       // a `double`: what is no finite number is Web IDL's to refuse
       if (!Number.isFinite(o)) {
@@ -1912,7 +1918,7 @@ export function installRaster(
   ]);
   /** A separable blend mode's function of two straight colours, 0 to 1
    *  (Compositing 1, 5.3). */
-  const BLENDS: Record<string, (s: number, d: number) => number> = {
+  const BLENDS: Partial<Record<string, (s: number, d: number) => number>> = {
     multiply: (s, d) => s * d,
     screen: (s, d) => s + d - s * d,
     overlay: (s, d) => (d <= 0.5 ? 2 * s * d : 1 - 2 * (1 - s) * (1 - d)),
@@ -1930,6 +1936,70 @@ export function installRaster(
     },
     difference: (s, d) => Math.abs(s - d),
     exclusion: (s, d) => s + d - 2 * s * d,
+  };
+
+  // the non-separable modes, of a colour whole (Compositing 1, 5.9): each
+  // writes its straight colour, 0 to 1, into `MIXED`, which saves making an
+  // array a pixel. They fell to source-over, and WPT's grids of every
+  // operator drew their last four cells as that
+  const MIXED = new Float64Array(3);
+  const lum = (r: number, g: number, b: number): number =>
+    0.3 * r + 0.59 * g + 0.11 * b;
+  /** `ClipColor(SetLum(C, l))`, into `MIXED`. */
+  const setLum = (r: number, g: number, b: number, l: number): void => {
+    const d = l - lum(r, g, b);
+    r += d;
+    g += d;
+    b += d;
+    const L = lum(r, g, b);
+    const n = Math.min(r, g, b);
+    const x = Math.max(r, g, b);
+    if (n < 0) {
+      r = L + ((r - L) * L) / (L - n);
+      g = L + ((g - L) * L) / (L - n);
+      b = L + ((b - L) * L) / (L - n);
+    }
+    if (x > 1) {
+      r = L + ((r - L) * (1 - L)) / (x - L);
+      g = L + ((g - L) * (1 - L)) / (x - L);
+      b = L + ((b - L) * (1 - L)) / (x - L);
+    }
+    MIXED[0] = r;
+    MIXED[1] = g;
+    MIXED[2] = b;
+  };
+  const satOf = (r: number, g: number, b: number): number =>
+    Math.max(r, g, b) - Math.min(r, g, b);
+  /** `SetLum(SetSat(C, s), l)`, into `MIXED`. */
+  const setSatLum = (
+    r: number,
+    g: number,
+    b: number,
+    s: number,
+    l: number,
+  ): void => {
+    const n = Math.min(r, g, b);
+    const span = Math.max(r, g, b) - n;
+    const k = span > 0 ? s / span : 0;
+    setLum((r - n) * k, (g - n) * k, (b - n) * k, l);
+  };
+  const WHOLE_BLENDS: Record<
+    string,
+    (
+      sr: number,
+      sg: number,
+      sb: number,
+      dr: number,
+      dg: number,
+      db: number,
+    ) => void
+  > = {
+    hue: (sr, sg, sb, dr, dg, db) =>
+      setSatLum(sr, sg, sb, satOf(dr, dg, db), lum(dr, dg, db)),
+    saturation: (sr, sg, sb, dr, dg, db) =>
+      setSatLum(dr, dg, db, satOf(sr, sg, sb), lum(dr, dg, db)),
+    color: (sr, sg, sb, dr, dg, db) => setLum(sr, sg, sb, lum(dr, dg, db)),
+    luminosity: (sr, sg, sb, dr, dg, db) => setLum(dr, dg, db, lum(sr, sg, sb)),
   };
 
   /** Composite a source colour, premultiplied, at the coverage `c` it has
@@ -2033,6 +2103,7 @@ export function installRaster(
     let rg = s1 * fs + dg * fd;
     let rb = s2 * fs + db * fd;
     const mode = BLENDS[op];
+    const whole = mode ? undefined : WHOLE_BLENDS[op];
     if (mode && sa > 0 && da > 0) {
       // the colours where both are, mixed by the mode
       const both = sa * da;
@@ -2041,6 +2112,20 @@ export function installRaster(
       rr = s0 * (1 - da) + dr * (1 - sa) + both * mix(s0, dr);
       rg = s1 * (1 - da) + dg * (1 - sa) + both * mix(s1, dg);
       rb = s2 * (1 - da) + db * (1 - sa) + both * mix(s2, db);
+      ra = sa + da - both;
+    } else if (whole && sa > 0 && da > 0) {
+      const both = sa * da;
+      whole(
+        Math.min(1, s0 / sa),
+        Math.min(1, s1 / sa),
+        Math.min(1, s2 / sa),
+        Math.min(1, dr / da),
+        Math.min(1, dg / da),
+        Math.min(1, db / da),
+      );
+      rr = s0 * (1 - da) + dr * (1 - sa) + both * MIXED[0];
+      rg = s1 * (1 - da) + dg * (1 - sa) + both * MIXED[1];
+      rb = s2 * (1 - da) + db * (1 - sa) + both * MIXED[2];
       ra = sa + da - both;
     }
     if (clip < 1) {
@@ -2557,6 +2642,8 @@ export function installRaster(
   };
 
   /** Whether a point is inside polygons by a rule. */
+  /** As far as a path's point is held for a test of what it holds. */
+  const HUGE = 1e150;
   const inside = (
     polys: number[][],
     x: number,
@@ -2807,7 +2894,20 @@ export function installRaster(
       );
     },
     contains(path, m, x, y, rule) {
-      return inside(fillPolys(path, m), x, y, rule === 'evenodd');
+      // a path made under a scale near the largest number reaches infinity,
+      // which any matrix makes NaN (0 * Infinity): held at a length no
+      // product of two of them overflows, it still holds what it held
+      // (WPT's 2d.path.isPointInPath.basic, under scale(Number.MAX_VALUE)).
+      // A command's code is small, and is held at itself
+      const held = path.cmds.some((v) => !(v <= HUGE && v >= -HUGE))
+        ? {
+            ...path,
+            cmds: path.cmds.map((v) =>
+              v > HUGE ? HUGE : v < -HUGE ? -HUGE : v,
+            ),
+          }
+        : path;
+      return inside(fillPolys(held, m), x, y, rule === 'evenodd');
     },
     strokeContains(path, m, style, x, y) {
       return inside(strokePolys(path, m, style), x, y, false);

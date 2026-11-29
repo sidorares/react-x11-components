@@ -155,6 +155,10 @@ export interface ScriptProps {
     kind: ResourceKind,
     cors: CorsMode | null,
   ) => Promise<ResourceResult | null | undefined>;
+  /** Whether a service worker controls the document, or may once its
+   *  engine is up: where its subresources are its worker's to answer.
+   *  Not a prop. */
+  controlled?: () => boolean;
 }
 
 /**
@@ -183,6 +187,9 @@ export async function throughWorker(
   // landed after (CSP 3, 4.1.2 and 4.1.3); a script's are the runner's
   const doc = policed ?? scripts.runner?.()?.host;
   const destination = destinationOf(request);
+  // what a speculative parse asks for is asked for nowhere a policy holds
+  // the document, which the parse's own request is held to and told of
+  if (request.speculative && speculationRefused(doc)) return null;
   if (doc && destination) {
     doc.cspScan(request.element);
     // sent securely where the document's policies upgrade its insecure
@@ -228,6 +235,18 @@ export async function throughWorker(
     return result;
   }
   return answer(scripts, request, host);
+}
+
+/**
+ * Whether a speculative parse's request is not to be made for a document
+ * (`speculate.ts`): one whose realm is not up, whose policies are not known
+ * yet, or one under a policy. What a policy refuses is told of, at the
+ * request and at each hop of it, and the element the request stood in for
+ * finds the answer in the store and makes none of its own, so the parse's
+ * own request is the one held to the policy.
+ */
+export function speculationRefused(doc: DomHost | null | undefined): boolean {
+  return !doc || doc.csp.policies.length > 0 || !!doc.csp.upgrades;
 }
 
 /** The destination a resource is fetched as (Fetch 2.2.5), by its kind and
@@ -631,6 +650,13 @@ export function useScripts(
     [],
   );
 
+  const controlled = useCallback((): boolean => {
+    const workers = keeper();
+    if (!workers) return false;
+    const client = runner.current?.host.serviceClient;
+    return client ? !!client.controlled : workers.controls(address.current);
+  }, []);
+
   const onDocument = useCallback((document: Document) => {
     if (runner.current?.host.document === document) return;
     if (runtime?.SCRIPTS_CONTAINED) {
@@ -804,6 +830,7 @@ export function useScripts(
     runner: getRunner,
     runtime: engine,
     workerResource,
+    controlled,
     ...(adopted.length ? { stylesheet: adopted } : {}),
   };
 }
