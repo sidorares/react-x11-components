@@ -1270,6 +1270,25 @@ test('a script createContextualFragment parsed runs as it is put in the document
   assert.equal(await rootLog(doc, (t) => t.length > 0), 'made,fragment,in');
 });
 
+test("an external script createContextualFragment parsed runs in order as soon as it can, holding the page's load and not its DOMContentLoaded", async () => {
+  let release!: (code: string) => void;
+  const held = new Promise<string>((go) => (release = go));
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      "document.addEventListener('DOMContentLoaded', function () { note('dcl') });" +
+      "window.addEventListener('load', function () { note('load') });" +
+      '</script></head><body><script>' +
+      'var f = document.createRange().createContextualFragment(\'<script defer src="late.js"><\\/script>\');' +
+      'document.body.appendChild(f);' +
+      '</script></body></html>',
+    { scripts: { 'https://example.test/dir/late.js': held } },
+  );
+  assert.equal(await rootLog(doc, (t) => t.includes('dcl'), 2000), 'dcl');
+  release("note('ran');");
+  assert.equal(await rootLog(doc, (t) => t.includes('load')), 'dcl ran load');
+});
+
 test('a module two scripts name runs once, and what it threw is reported for each', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
