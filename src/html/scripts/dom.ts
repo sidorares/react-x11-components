@@ -48667,8 +48667,7 @@ export function installDom(
    *  or an opaque one by a key nothing else has (`opaqueKey`), the host's for
    *  a document's and made here for every other. */
   type OriginRecord =
-    | { tuple: string; site?: string }
-    | { opaque: string; site?: undefined };
+    { tuple: string; site?: string } | { opaque: string; site?: undefined };
   const ORIGINS = new WeakMap<object, OriginRecord>();
   let opaqueOrigins = 0;
   const newOpaqueKey = (): string => `r${++opaqueOrigins}`;
@@ -48735,7 +48734,9 @@ export function installDom(
           typeof own === 'function'
             ? str(own())
             : str(Reflect.get(value, 'location', value).origin);
-        return serialized === 'null' ? ownOriginRecord() : { tuple: serialized };
+        return serialized === 'null'
+          ? ownOriginRecord()
+          : { tuple: serialized };
       } catch {
         return null;
       }
