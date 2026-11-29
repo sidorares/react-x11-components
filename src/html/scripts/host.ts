@@ -241,6 +241,11 @@ import {
   setIndeterminate,
   validated,
   constraintErrors,
+  copySelectedness,
+  optionElements,
+  selectedDefault,
+  setSelectedAttribute,
+  setSelectedness,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -4748,7 +4753,7 @@ export class DomHost {
           if (this._checkedDefaults.has(a)) {
             this._checkedDefaults.set(b, this._checkedDefaults.get(a)!);
           }
-        }
+        } else if (tag === 'option') copySelectedness(a, b);
       }
       if (!deep) return;
       const from = (a as { children?: AnyNode[] }).children ?? [];
@@ -4897,6 +4902,25 @@ export class DomHost {
     if (kept === undefined) return false;
     this._checkedDefaults.set(el, kept);
     return true;
+  }
+
+  /** An option's `selected` attribute set or taken away by a page (HTML
+   *  4.10.10): its default, and its selectedness where its dirtiness is
+   *  false, and the options of its `<select>` that took another one's
+   *  place told (`setSelectedAttribute`). */
+  private _selectedAttribute(el: Element, value: string | null): void {
+    const kept = selectedDefault(el);
+    const oldValue = kept !== undefined ? kept : (el.attribs.selected ?? null);
+    for (const change of setSelectedAttribute(el, value)) {
+      if (change.target !== el) this._tell(change.target, change);
+    }
+    this._changed(el, 'attributes', 'selected', oldValue);
+  }
+
+  /** What selectedness changes made: each told, as a change of the
+   *  attribute `:checked` reads. */
+  private _toldSelectedness(changes: readonly HtmlChange[]): void {
+    for (const change of changes) this._tell(change.target, change);
   }
 
   /** A dirty box's `checked` attribute set or taken away: its default
@@ -5739,11 +5763,23 @@ export class DomHost {
         if (name === 'checked' && this._isDirtyBox(el)) {
           return this._checkedDefaults.get(el)!;
         }
+        // an option's content attribute, where its selectedness is kept in
+        // the attribute (`setSelectedness`)
+        if (name === 'selected' && el.name === 'option') {
+          const kept = selectedDefault(el);
+          if (kept !== undefined) return kept;
+        }
         return el.attribs[name] ?? null;
       }
       case 'attrs': {
         const el = this._element(a);
         const names = Object.keys(el.attribs);
+        const kept = el.name === 'option' ? selectedDefault(el) : undefined;
+        if (kept !== undefined) {
+          const listed = names.filter((n) => n !== 'selected');
+          if (kept !== null) listed.push('selected');
+          return listed.join('\u0000');
+        }
         if (!this._isDirtyBox(el)) return names.join('\u0000');
         // the default a dirty box's `checked` is, and not its state
         const listed = names.filter((n) => n !== 'checked');
@@ -5755,6 +5791,10 @@ export class DomHost {
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
           this._defaultChecked(el, text(c));
+          return null;
+        }
+        if (name === 'selected' && el.name === 'option') {
+          this._selectedAttribute(el, text(c));
           return null;
         }
         const oldValue = el.attribs[name] ?? null;
@@ -5814,6 +5854,10 @@ export class DomHost {
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
           this._defaultChecked(el, null);
+          return null;
+        }
+        if (name === 'selected' && el.name === 'option') {
+          this._selectedAttribute(el, null);
           return null;
         }
         if (name in el.attribs) {
@@ -8453,6 +8497,35 @@ export class DomHost {
           el,
           typeof b === 'boolean' ? b : text(b),
         );
+      }
+      // an option's selectedness as a script sets it (HTML 4.10.10, the
+      // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
+      // index (its `selectedIndex` setter), and what is selected: an
+      // option's own, or the ids of a select's options that are
+      case 'optionSelect':
+        this._toldSelectedness(
+          setSelectedness(this._element(a), b === true, c === true),
+        );
+        return null;
+      case 'selectIndex': {
+        const options = optionElements(this._element(a));
+        const index = Number(b);
+        const changes: HtmlChange[] = [];
+        options.forEach((o, i) => {
+          if (i !== index) changes.push(...setSelectedness(o, false, false));
+        });
+        const chosen = options[index];
+        if (chosen) changes.push(...setSelectedness(chosen, true, true));
+        this._toldSelectedness(changes);
+        return null;
+      }
+      case 'selectedness': {
+        const el = this._element(a);
+        if (el.name === 'option') return el.attribs.selected !== undefined;
+        return optionElements(el)
+          .filter((o) => o.attribs.selected !== undefined)
+          .map((o) => this.idOf(o))
+          .join(',');
       }
       // what is wrong with a control, as every flag that holds, a space
       // between, then NUL and the first one's words, or '' for nothing;

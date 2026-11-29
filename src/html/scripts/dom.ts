@@ -14762,16 +14762,16 @@ export function installDom(
     set text(v: Any) {
       this.textContent = v;
     }
+    // its selectedness, which its `selected` attribute is only the default
+    // of once anything else has set it (HTML 4.10.10): the host's
     get selected(): boolean {
       const select = this.closest('select');
       return select
         ? chosenOptions(select).includes(this)
-        : this.hasAttribute('selected');
+        : call('selectedness', this._id) === true;
     }
     set selected(v: Any) {
-      const select = this.closest('select');
-      if (v && select) select.value = this.value;
-      else this.toggleAttribute('selected', !!v);
+      call('optionSelect', this._id, !!v, true);
     }
     get index(): number {
       const select = this.closest('select');
@@ -14812,7 +14812,9 @@ export function installDom(
    *  4.10.7, "selectedness setting algorithm"). */
   const chosenOptions = (select: Any): Any[] => {
     const options = optionsIn(select);
-    const marked = options.filter((o) => o.hasAttribute('selected'));
+    const ids = str(call('selectedness', select._id) ?? '');
+    const on = new Set(ids ? ids.split(',').map(Number) : []);
+    const marked = options.filter((o) => on.has(o._id));
     if (select.multiple) return marked;
     const chosen =
       marked[marked.length - 1] ??
@@ -14932,10 +14934,14 @@ export function installDom(
       return optionsIn(this).indexOf(chosenOptions(this)[0]);
     }
     set selectedIndex(i: number) {
-      const options = optionsIn(this);
-      const option = options[i];
-      if (option) this.value = option.value;
-      else for (const o of options) o.removeAttribute('selected');
+      // every option off, and the one at the index on and dirty (HTML
+      // 4.10.7): the option itself, where another has its value
+      const option = optionsIn(this)[i];
+      call(
+        'selectIndex',
+        this._id,
+        option ? optionsIn(this).indexOf(option) : -1,
+      );
     }
     item(i: number): Any {
       return this.options.item(i);
@@ -50695,7 +50701,9 @@ export function installDom(
     if (text !== undefined) option.textContent = str(text);
     if (value !== undefined) option.setAttribute('value', str(value));
     if (defaultSelected) option.setAttribute('selected', '');
-    if (selected) option.selected = true;
+    // its selectedness is the fourth argument's, whatever its default, and
+    // leaves it clean (HTML 4.10.10, `Option()`)
+    call('optionSelect', option._id, !!selected, false);
     return option;
   } as Any;
   Option.prototype = HTMLOptionElement.prototype;

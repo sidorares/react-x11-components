@@ -14902,6 +14902,55 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
+  // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
+  // option-selectedness-script-mutation, reset-form-2
+  const doc = await hosted(
+    '<form id="f"><select id="s"><option>x</option><option selected>x</option>' +
+      '<option>x</option></select></form><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = s.options;' +
+      // the IDL attribute takes the option itself, and leaves its attribute
+      'o[2].selected = true;' +
+      'r.push(s.selectedIndex, o[2].hasAttribute("selected"), o[1].hasAttribute("selected"), o[1].selected);' +
+      // a dirty option keeps its selectedness as its attribute changes
+      'o[2].setAttribute("selected", ""); o[2].removeAttribute("selected"); r.push(s.selectedIndex);' +
+      // a clean one follows its attribute, and takes the others' place
+      'o[0].setAttribute("selected", ""); r.push(s.selectedIndex, o[1].getAttribute("selected"));' +
+      // selectedIndex makes the one it picks dirty
+      's.selectedIndex = 1; o[1].removeAttribute("selected"); r.push(s.selectedIndex, o[1].defaultSelected);' +
+      'document.getElementById("f").reset(); r.push(s.selectedIndex, o[0].selected, o[0].defaultSelected);' +
+      // and an option of no select is its own; new Option() takes the fourth
+      'var lone = document.createElement("option"); lone.selected = true; r.push(lone.selected, lone.hasAttribute("selected"));' +
+      'lone.removeAttribute("selected"); r.push(lone.selected);' +
+      'var made = new Option("a", "a", true, false); r.push(made.selected, made.defaultSelected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      '2',
+      'false',
+      'true',
+      'false',
+      '2',
+      '0',
+      '',
+      '1',
+      'false',
+      '0',
+      'true',
+      'true',
+      'true',
+      'false',
+      'true',
+      'false',
+      'true',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('an output is a labelable control whose value is its text, its default kept from a script and put back by a reset, and no constraint validates it', async () => {
   // WPT the-output-element/, labelable-elements, resetting-a-form
   const doc = await hosted(
