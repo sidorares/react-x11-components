@@ -196,6 +196,8 @@ test('measureText reads the font, and a span in it agrees', async () => {
       'x.textBaseline = "alphabetic"; x.textAlign = "center"; var q = x.measureText("H"); log("centred", Math.round((q.actualBoundingBoxRight + q.width / 2 - H.actualBoundingBoxRight) * 100));' +
       'x.textAlign = "start"; x.letterSpacing = "5px"; log("spaced", Math.round(x.measureText("ab").width - a * 2));' +
       'x.letterSpacing = "0px"; x.wordSpacing = "1em"; var w = x.measureText("a b").width; x.wordSpacing = "0px"; log("word", Math.round(w - x.measureText("a b").width));' +
+      // a space's spacing, exactly, three times, whatever is kerned across them
+      'x.font = "20px sans-serif"; x.wordSpacing = "1em"; var hw = x.measureText("AV To, Yo. Wa").width; x.wordSpacing = "0px"; log("exact", hw - x.measureText("AV To, Yo. Wa").width);' +
       '</script>',
   );
   const [want, got] = (await p.until('widths|')).split('|').map(Number);
@@ -214,6 +216,7 @@ test('measureText reads the font, and a span in it agrees', async () => {
   assert.strictEqual(await p.until('centred|'), '0');
   assert.strictEqual(await p.until('spaced|'), '10');
   assert.strictEqual(await p.until('word|'), '40');
+  assert.strictEqual(await p.until('exact|'), '60');
 });
 
 test('a font is read as CSS reads it, and what is none is ignored', async () => {
