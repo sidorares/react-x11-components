@@ -19030,6 +19030,9 @@ export function installDom(
     'titling-caps': 'titl',
   };
 
+  /** How far past a draw each filter a context was set to reaches, by its
+   *  font size and the filter: `canvasFilterOf`'s answer, kept. */
+  const FILTER_REACHES = new Map<string, number[] | null>();
   /** The white space a context's text takes for a space (HTML 4.12.5.1.8). */
   const TEXT_SPACES = /[\t\n\f\r]/g;
   /** A width as a `font` writes it, among the words before its size: a
@@ -19422,6 +19425,7 @@ export function installDom(
             op: 'destination-out',
             clip: this._clipNow(),
           },
+          true,
         );
         return;
       }
@@ -19461,7 +19465,14 @@ export function installDom(
       const st = this._state;
       const shadowed =
         st.shadowBlur > 0 || st.shadowOffsetX !== 0 || st.shadowOffsetY !== 0;
-      if (!rgba || !r || this._clipNow() || op !== 'source-over' || shadowed) {
+      if (
+        !rgba ||
+        !r ||
+        this._clipNow() ||
+        op !== 'source-over' ||
+        shadowed ||
+        this._filterReach()
+      ) {
         // anything but a colour over what is there in a rectangle of
         // pixels is a path: `copy` among them, which clears what the
         // rectangle leaves
@@ -20063,11 +20074,98 @@ export function installDom(
             : null,
       };
     }
+    /** How far past what a draw paints the context's filter reaches, or
+     *  null where there is none, or it does nothing (HTML 4.12.5.1.21). */
+    _filterReach(): number[] | null {
+      const filter = this._state.filter;
+      if (filter === 'none') return null;
+      const key = `${this._state[FONT_SIZE]}|${filter}`;
+      let reach = FILTER_REACHES.get(key);
+      if (reach === undefined) {
+        const raw = call('canvasFilterOf', filter, this._state[FONT_SIZE]);
+        reach = typeof raw === 'string' && raw ? JSON.parse(raw) : null;
+        if (FILTER_REACHES.size > 256) FILTER_REACHES.clear();
+        FILTER_REACHES.set(key, reach ?? null);
+      }
+      return reach ?? null;
+    }
+    /**
+     * A draw under a filter (HTML 4.12.5.1.22's drawing model): painted on a
+     * layer of its own, the filter run over that, and the layer composited
+     * as an image is, with the context's alpha, operator, shadow and clip,
+     * which come after the filter.
+     */
+    _paintFiltered(
+      state: Any,
+      draw: (target: Any, how: Any) => number[] | null,
+      how: Any,
+      reach: number[],
+    ): number[] | null {
+      const width = state.width;
+      const height = state.height;
+      if (!(width > 0 && height > 0)) return null;
+      const layer = {
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      };
+      const drawn = draw(layer, {
+        ...how,
+        alpha: 1,
+        op: 'source-over',
+        clip: null,
+        shadow: null,
+      });
+      if (!drawn) return null;
+      const x0 = Math.max(0, Math.floor(drawn[0] - reach[0]));
+      const y0 = Math.max(0, Math.floor(drawn[1] - reach[1]));
+      const x1 = Math.min(width, Math.ceil(drawn[2] + reach[2]));
+      const y1 = Math.min(height, Math.ceil(drawn[3] + reach[3]));
+      const w = x1 - x0;
+      const h = y1 - y0;
+      if (w <= 0 || h <= 0) return null;
+      const part = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y += 1) {
+        const from = ((y0 + y) * width + x0) * 4;
+        part.set(layer.data.subarray(from, from + w * 4), y * w * 4);
+      }
+      const raw = call(
+        'canvasFilterRun',
+        this._state.filter,
+        `${w},${h},${this._state[FONT_SIZE]}`,
+        base64OfBytes(new Uint8Array(part.buffer)),
+      );
+      const filtered =
+        typeof raw === 'string'
+          ? (() => {
+              const b = bytesOfBase64(raw);
+              return new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
+            })()
+          : part;
+      if (filtered.length !== part.length) return null;
+      return RASTER.image(
+        state,
+        { width: w, height: h, data: filtered },
+        [0, 0, w, h],
+        [x0, y0, w, h],
+        IDENTITY,
+        false,
+        how,
+      );
+    }
     /** Draw into the bitmap and mark what changed. */
-    _paint(draw: (target: Any, how: Any) => number[] | null, how: Any): void {
+    _paint(
+      draw: (target: Any, how: Any) => number[] | null,
+      how: Any,
+      /** `clearRect`'s, which no filter reaches. */
+      unfiltered = false,
+    ): void {
       if (!how) return;
       const state = canvasState(this._canvas);
-      const changed = draw(state, how);
+      const reach = state.rec || unfiltered ? null : this._filterReach();
+      const changed = reach
+        ? this._paintFiltered(state, draw, how, reach)
+        : draw(state, how);
       if (state.rec) {
         nativeDirty(this._canvas);
         return;
