@@ -5,24 +5,68 @@ on:
     branches: [master]
   pull_request:
 
+# A newer push to the same PR, or to master, makes a run still going stale:
+# it is cancelled rather than left to hold runners the next one is queued
+# for. A free public repository runs at most 20 jobs at once.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Which test files the change reaches, split into shards balanced by how
+  # long each file took: `scripts/ci-tests.ts`. A PR runs what its diff
+  # reaches on the oldest and newest Node; master runs everything on all
+  # four, which is what catches what the gate or the two versions missed.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # a PR's merge commit and its base, which is its first parent
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: plan
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            matrix=$(node scripts/ci-tests.ts plan --base HEAD^1 --nodes 20,26)
+          else
+            matrix=$(node scripts/ci-tests.ts plan --all --nodes 20,22,24,26)
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: plan
+    name: test (${{ matrix.node }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
-      matrix:
-        node-version: [20, 22, 24, 26]
+      # on a PR, the first failing shard stops the rest: the run is red
+      # either way. On master every version reports, to say which broke.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+        if: matrix.files != ''
       # No display anywhere here: react-x11's test harness runs node-x11's
       # pure-JavaScript X server in-process, so there is nothing to install
       # and no xvfb to start.
-      - run: npm test
+      - run: npm run build
+        if: matrix.files != ''
+      - run: |
+          # the list is split into its files on purpose
+          # shellcheck disable=SC2086
+          npx tsx --experimental-vm-modules --disable-warning=ExperimentalWarning --test $FILES
+        if: matrix.files != ''
+        env:
+          FILES: ${{ matrix.files }}
 
   lint:
     runs-on: ubuntu-latest
