@@ -482,7 +482,11 @@ function smallCapsRuns<R extends { text: string; size?: number }>(
     if (!text) return;
     out.push(
       small
-        ? { ...run, text, size: Math.round((run.size ?? 16) * SMALL_CAPS_SCALE) }
+        ? {
+            ...run,
+            text,
+            size: Math.round((run.size ?? 16) * SMALL_CAPS_SCALE),
+          }
         : { ...run, text },
     );
     text = '';
