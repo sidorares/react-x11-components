@@ -145,7 +145,11 @@ test('the wheel goes on to the pane around the document where the scroll contain
   await wheel(node, 50, 50);
   assert.equal(node.scrollStateOf(list)?.y, 300);
   assert.ok(paneOf(node).scrollY > 0, 'the pane scrolled instead');
-  // and up again, the list takes it
+  // and up again, once the gesture is over, the list takes it: core latches
+  // a gesture's wheels to the pane it started on until the wheel has been
+  // quiet for 250 ms (react-x11 3.2.1, its `WHEEL_LATCH_MS`), and waiting
+  // longer than that can only end it
+  await new Promise((r) => setTimeout(r, 300));
   await wheel(node, 50, 50 + paneOf(node).scrollY, -1);
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
