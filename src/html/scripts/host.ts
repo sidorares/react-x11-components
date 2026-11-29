@@ -169,6 +169,7 @@ import {
   colorFormText,
   LIGHT_DARK,
   lightDark,
+  rgbaIn,
   rgbaOf,
   SYSTEM_COLOR,
   systemColors,
@@ -3227,6 +3228,14 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // a key is the focused document's (HTML 6.6.2, the focused area of the
+    // focused navigable): one a script gave the focus to in a frame under
+    // this document, whose view core's focus never went into, hears it in
+    // the realm that runs it, and this document does not
+    if (event.type === 'keydown' || event.type === 'keyup') {
+      const to = this._keyedFrame(event.target);
+      if (to) return to.host.dispatch({ ...event, target: to.target });
+    }
     // a summary's activation opened or closed its details (`toggleDetails`
     // in `widgets.ts`): told as the attribute's change is, one `toggle` a
     // task with its states, and its name group closed around it
@@ -3253,15 +3262,18 @@ export class DomHost {
     // a user's press or key has used the page (HTML 6.4.1, "activation
     // triggering input event"): what the realm notes of it is the page's to
     // say, so what a gesture lets through asks this
+    let activated: number[] | null = null;
     if (
       event.type === 'mousedown' ||
       (event.type === 'keydown' && event.key !== 'Escape')
     ) {
       this._activatedAt = Date.now();
+      activated = this._notifyActivation(this._ownerOf(event.target));
     }
     const answer = this.entries?.call('__event', {
       type: event.type,
       target: this.idOf(event.target),
+      activated,
       x: event.x,
       y: event.y,
       screenX: event.screenX,
@@ -3346,6 +3358,9 @@ export class DomHost {
    *  that document's origin: which shares its `document.domain` with it,
    *  as it shares the origin (`_originRoot`). */
   creatorDocument: Document | null = null;
+  /** Told as a planned navigation's task is queued and as it runs: the
+   *  document's `load` waits for it (its runner's). */
+  onLoadDelayed: ((on: boolean) => void) | null = null;
   /** This document's opaque origin, where it has one: `'null'` is what it
    *  serializes to, and this is which it is. */
   private readonly _opaqueOwn = {};
@@ -3821,6 +3836,25 @@ export class DomHost {
   onFrames(listener: () => void): () => void {
     this._s.frameListeners.add(listener);
     return () => this._s.frameListeners.delete(listener);
+  }
+
+  /**
+   * A frame of this document's whose document runs in a realm of its own
+   * pushed an entry (HTML 7.4.2.3.3) — of its own document's, `state`, or
+   * of the next one it goes to, `away` — or goes to another in place of its
+   * entry, `replace`: what the history its top-level traversable keeps
+   * counts as the frame's (`__frameStepped`), with the entry's address, a
+   * task later, since the frame's realm is in an op.
+   */
+  frameStepped(
+    frame: Element,
+    kind: 'state' | 'away' | 'replace',
+    url: string,
+  ): void {
+    setTimeout(() => {
+      if (this._disposed || !this.entries) return;
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+    }, 0);
   }
 
   /** A frame's document has come to the end of its load in its own realm
@@ -5199,6 +5233,103 @@ export class DomHost {
    *  its document is the focused one, and what it had focused keeps it. */
   focusWindowOf(doc: Document): void {
     this.focusCameTo(doc, true);
+  }
+
+  /** Where a key this document's view heard goes, where the focus is in
+   *  another document of its page (`DomShared.focused`): a frame's under it
+   *  a script focused, which core's focus never went into, or a sibling's
+   *  whose view kept core's focus as the focus moved on, as a modal
+   *  dialog's does. That document's realm, at what it has focused, else its
+   *  body. */
+  private _keyedFrame(
+    target: AnyNode,
+  ): { host: DomHost; target: Element } | null {
+    const focused = this._s.focused;
+    if (!focused) return null;
+    const doc = this._ownerOf(target);
+    if (focused === doc || this._topOf(focused) !== this._topOf(doc)) {
+      return null;
+    }
+    const host = this._realmOf(focused);
+    if (!host) return null;
+    const root = focused.children.find(
+      (n): n is Element => n instanceof Element,
+    );
+    const body = root?.children.find(
+      (n): n is Element => n instanceof Element && n.name === 'body',
+    );
+    const at = this._ownFocusOf(focused) ?? body ?? root;
+    return at ? { host, target: at } : null;
+  }
+
+  /** The host whose realm runs `doc`'s window: its own, else that of the
+   *  document its frame is in. */
+  private _realmOf(doc: Document): DomHost | null {
+    for (let at: Document | null = doc; at; at = this._frameParent(at)) {
+      const host = this._s.runs.get(at) as DomHost | undefined;
+      if (host) return host._disposed ? null : host;
+    }
+    return null;
+  }
+
+  /**
+   * HTML 6.4.2, "activation notification", for a user's press or key in
+   * `doc`, before its event is dispatched: the windows it activates — its
+   * own, those of the documents its frame is in, and those of the frames
+   * under it of its origin — each told in the realm that runs it
+   * (`__activated`), which sets its activation and grows its close watcher
+   * manager's groups by one. Those of this realm's are answered, for the
+   * event's own entry to tell first (`__event`'s `activated`), where an
+   * entry more at every key would read every live list again.
+   */
+  private _notifyActivation(doc: Document): number[] {
+    const docs: Document[] = [doc];
+    for (let at = this._frameParent(doc); at; at = this._frameParent(at)) {
+      docs.push(at);
+    }
+    const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
+    if (origin !== 'null') {
+      for (const frame of this._s.frameList) {
+        const shown = this._s.frames.get(frame);
+        if (!shown || shown === doc || !this._isAbove(doc, shown)) continue;
+        if (this._realmOf(shown)?._originOfDocument(shown) === origin) {
+          docs.push(shown);
+        }
+      }
+    }
+    const told = new Map<DomHost, number[]>([[this, []]]);
+    for (const at of docs) {
+      const host = this._realmOf(at);
+      if (!host?.entries) continue;
+      const ids = told.get(host) ?? [];
+      ids.push(at === host.document ? 0 : host.idOf(at));
+      told.set(host, ids);
+    }
+    for (const [host, ids] of told) {
+      if (host !== this) host.entries?.call('__activated', ids);
+    }
+    return told.get(this)!;
+  }
+
+  /** HTML 6.4.2, "consume history-action user activation": spent in the
+   *  window of every document of the page's frames, which each realm that
+   *  runs one other than this hears (`__historyConsumed`). */
+  private _historyConsumed(): void {
+    let top: Document = this.document;
+    for (let at = this._frameParent(top); at; at = this._frameParent(at)) {
+      top = at;
+    }
+    const hosts = new Set<DomHost>();
+    const topHost = this._realmOf(top);
+    if (topHost) hosts.add(topHost);
+    for (const frame of this._s.frameList) {
+      const shown = this._s.frames.get(frame);
+      if (!shown || !this._isAbove(top, shown)) continue;
+      const host = this._realmOf(shown);
+      if (host) hosts.add(host);
+    }
+    hosts.delete(this);
+    for (const host of hosts) host.entries?.call('__historyConsumed', null);
   }
 
   /** `focus` or `blur` at the window of `doc`, in whichever realm runs it:
@@ -6937,6 +7068,11 @@ export class DomHost {
       // the end of the text leaves open
       case 'color': {
         const rgba = rgbaOf(canvasColorValue(text(a)));
+        return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
+      }
+      // and in the colour space of a canvas that is no sRGB one
+      case 'colorIn': {
+        const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       }
       // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
@@ -9049,6 +9185,25 @@ export class DomHost {
           ? -1
           : this.frameParent.idOf(at);
       }
+      // a navigation planned as a task, before which the document's `load`
+      // may not be told (`ScriptRunner`'s load delay)
+      case 'loadDelayed':
+        this.onLoadDelayed?.(a === true);
+        return null;
+      // this document's realm pushed an entry, and it is a frame's: a step
+      // of the history above it (`frameStepped`)
+      case 'frameStepped': {
+        const frame = this._frameOf.get(this.document);
+        const kind = text(a);
+        if (frame && this.frameParent) {
+          this.frameParent.frameStepped(
+            frame,
+            kind === 'away' || kind === 'replace' ? kind : 'state',
+            text(b),
+          );
+        }
+        return null;
+      }
       // which agent cluster this document is in, and whether by its origin
       // (HTML 7.1.2.2): what a `WebAssembly.Module` or a track a message
       // carries is held to, and what `originAgentCluster` reads
@@ -9446,6 +9601,11 @@ export class DomHost {
           : !this._mediaWhileHidden() && this._frameHidden();
       case 'fullyActive':
         return this._fullyActive();
+      // a close request cancelled spent the user's activation it stood on,
+      // in every window of the page (`_historyConsumed`)
+      case 'historyConsumed':
+        this._historyConsumed();
+        return null;
       // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
       // whose errors are told, and what opens a key
       case 'crypto':

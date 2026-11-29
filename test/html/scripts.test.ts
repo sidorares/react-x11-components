@@ -1315,6 +1315,30 @@ test('a module two scripts name runs once, and what it threw is reported for eac
   assert.ok(log.includes('error:undefined'), log);
 });
 
+test('a module the page made a blob of is read as it is imported, is one module for its URL, and is held to its type', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="module">' +
+      'const made = (text, type) => URL.createObjectURL(new Blob([text], { type }));' +
+      "const url = made('export const foo = \"bar\";', 'text/javascript');" +
+      'const asked = import(url);' +
+      'URL.revokeObjectURL(url);' +
+      'const m = await asked;' +
+      'const again = await import(url);' +
+      'const failed = (u) => import(u).then(() => "imported", (e) => e.name);' +
+      "const plain = await failed(made('export default 1;', 'text/plain'));" +
+      "const gone = made('export default 1;', 'text/javascript');" +
+      'URL.revokeObjectURL(gone);' +
+      "note([m.foo, m === again, plain, await failed(gone)].join(','));" +
+      '</script></head><body></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (t) => t.length > 0),
+    'bar,true,TypeError,TypeError',
+  );
+});
+
 test("a module's error is told before its element's load, one that did not parse is the same SyntaxError for every script of it, and an inline one's line is the document's", async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -10317,7 +10341,7 @@ test('an anchor inside a popover anchors a popover inside it, and a box in the t
   assert.equal(doc.text('out'), '76,,152,,p1');
 });
 
-test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel, and gives the focus back', async () => {
+test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel where the user’s activation since let it, and gives the focus back', async () => {
   const doc = await hosted(
     '<input type="button" id="opener" value="open">' +
       '<dialog id="a"><button id="in-a">a</button></dialog>' +
@@ -10339,21 +10363,27 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
   await settle();
+  // a key typed since b opened, an activation (HTML 6.4.1): the one its
+  // group may cancel a close request on (HTML 6.10.2), where the click that
+  // opened both made each a group of its own and no more
+  await userEvent.key(0x61);
+  await settle();
   const escape = async () => {
     await userEvent.key(XK_ESCAPE);
     await settle();
   };
-  // the first Escape is cancelled, the second closes b, the third a
+  // the first Escape is cancelled, which spends the press: the second
+  // closes b, uncancelably, the third a
   await escape();
-  assert.equal(doc.byId('b').attribs.open, '', 'cancelled, b stays open');
+  assert.equal(doc.byId('b').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('b').attribs.open, undefined);
-  assert.equal(doc.byId('a').attribs.open, '');
+  assert.equal(doc.byId('b').attribs.open, undefined, doc.text('out'));
+  assert.equal(doc.byId('a').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('a').attribs.open, undefined);
+  assert.equal(doc.byId('a').attribs.open, undefined, doc.text('out'));
   assert.equal(
     doc.text('out'),
-    'in-b|cancel:b:true|cancel:b:true|close:b:1:in-a|cancel:a|close:a:0:opener',
+    'in-b|cancel:b:true|cancel:b:false|close:b:1:in-a|cancel:a|close:a:0:opener',
   );
 });
 
@@ -10702,9 +10732,12 @@ test('a modal dialog with nothing in it to focus keeps the keys in the document,
   assert.equal(doc.text('out'), 'closed');
 });
 
-test('a dialog open by its attribute is one of the open dialogs, last where a script set it, so Escape closes it where its closedby lets it and stops at one it does not', async () => {
+test('a dialog open by its attribute is one of the open dialogs, and of its window close watchers, so Escape closes it where its closedby lets it and passes over one it does not', async () => {
   // HTML 4.11.4, the dialog's attribute change steps: parsed open, it is
-  // there from the start; `open` set by a script makes it the last opened
+  // there from the start; `open` set by a script makes it the last opened.
+  // All three opened with no activation between them, so they are one
+  // group of close watchers (HTML 6.10.2), which one Escape closes from
+  // its last back, `c`'s `closedby` keeping it out
   const doc = await hosted(
     '<dialog id="a" closedby="any" open>a</dialog><dialog id="b" closedby="any">b</dialog>' +
       '<dialog id="c" closedby="none" open>c</dialog><p id="out"></p><script>' +
@@ -10718,13 +10751,12 @@ test('a dialog open by its attribute is one of the open dialogs, last where a sc
   await act(async () => void (doc.view.parent as unknown as DrawnNode).focus());
   await userEvent.key(XK_ESCAPE);
   await settle();
-  assert.equal(doc.text('out'), 'b');
+  assert.equal(doc.text('out'), 'b|a');
   await userEvent.key(XK_ESCAPE);
   await settle();
-  // `c` is no dialog Escape closes, and it takes the request all the same:
-  // `a`, open before it, stays open
-  assert.equal(doc.text('out'), 'b');
-  assert.equal(doc.byId('a').attribs.open, '');
+  // `c` is no dialog Escape closes, and it stays open
+  assert.equal(doc.text('out'), 'b|a');
+  assert.equal(doc.byId('a').attribs.open, undefined);
   assert.equal(doc.byId('c').attribs.open, '');
 });
 
@@ -10760,6 +10792,8 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
       '2',
       '{"a":2}',
       'SecurityError',
+      // a fragment navigation tells popstate at once (HTML 7.4.2.3.3)
+      'pop null #x',
       '3',
       'hash x',
       'pop {"a":2} #two',
@@ -10771,6 +10805,40 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   );
   // a fragment the page navigated to is told to the host, as it was
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
+});
+
+test('a fragment navigation tells popstate at once, and hashchange a task on, only where the fragment changed', async () => {
+  // HTML 7.4.2.3.3, "navigate to a fragment": what WPT's
+  // history-traversal/event-order reads
+  const doc = await hosted(
+    '<p id="out"></p><a id="a" href="#foo">a</a><script>' +
+      'var r = [];' +
+      'onpopstate = function (e) { r.push("pop " + e.state); };' +
+      'onhashchange = function () { r.push("hash " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "one"; r.push("set");' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("a").click(); r.push("click");' +
+      '    document.getElementById("a").click(); r.push("again", history.length);' +
+      '    setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '  }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'pop null',
+      'set',
+      'hash #one',
+      'pop null',
+      'click',
+      'pop null',
+      'again',
+      '3',
+      'hash #foo',
+    ].join('|'),
+  );
 });
 
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
@@ -14986,6 +15054,53 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   assert.equal(
     doc.text('out'),
     'true|false|false|checked|true|a|false|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a form is its controls by index and a select its options, which it takes at an index too', async () => {
+  // WPT form-indexed-element, form-indexed-property-names,
+  // common-HTMLOptionsCollection(-add)
+  const doc = await hosted(
+    '<form id="f"><input id="a"><input type="image" id="img"><button id="b">b</button></form>' +
+      '<select id="s"><option>x</option><option>y</option></select>' +
+      '<p id="out"></p><script>' +
+      '"use strict"; var r = [], f = document.getElementById("f"), s = document.getElementById("s");' +
+      'r.push(f[0].id, f[1].id, f[2], f[-1], 0 in f, 2 in f, Object.getOwnPropertyNames(f).join(","));' +
+      'var d = Object.getOwnPropertyDescriptor(f, 0); r.push(d.writable, d.enumerable, d.configurable);' +
+      'try { delete f[0]; r.push("deleted"); } catch (e) { r.push(e.name); }' +
+      'try { f[0] = 1; r.push("set"); } catch (e) { r.push(e.name); }' +
+      'f.expando = 1; r.push(Object.getOwnPropertyNames(f).join(","));' +
+      'r.push(s[1].textContent, s.length); s[2] = new Option("z"); r.push(s.length, s[2].text);' +
+      's[0] = null; r.push(s.length, s[0].text, f instanceof HTMLFormElement, s instanceof HTMLSelectElement);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'a',
+      'b',
+      '',
+      '',
+      'true',
+      'false',
+      '0,1',
+      'false',
+      'true',
+      'true',
+      'TypeError',
+      'TypeError',
+      '0,1,expando',
+      'y',
+      '2',
+      '3',
+      'z',
+      '2',
+      'y',
+      'true',
+      'true',
+    ].join('|'),
     doc.logs.join('\n'),
   );
 });
@@ -21023,6 +21138,100 @@ test("the page's history is one with its frames: a frame's push is a step `histo
   );
 });
 
+test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
+  // WPT's replace-before-load: what the frame's own realm pushes is a step
+  // of the traversable above it, whichever realm keeps it
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 0);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { var a = document.createElement("a"); a.href = "q.html"; document.body.append(a); a.click(); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
+test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
+  // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
+  // is aborted, and tells no `load` at its window or at its frame
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), loads = [];' +
+      'f.onload = function () {' +
+      '  loads.push(f.contentWindow.location.pathname.replace(/.*\\//, ""));' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = loads.join(" ") + "," + history.length;' +
+      '  }, 200);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><script>onload = function () { parent.document.title = "p loaded"; };' +
+        'location.assign("q.html");</script><p>p</p>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'q.html,1',
+    logs.join('\n'),
+  );
+});
+
+test('a form a frame submits before its load holds the load, which the document it goes to tells instead, in its place', async () => {
+  // HTML 4.10.21.3's planned navigation is a task the load comes after, and
+  // a submission while the document loads replaces its entry
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), loads = [];' +
+      'f.onload = function () {' +
+      '  loads.push(f.contentWindow.location.pathname.replace(/.*\\//, ""));' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = loads.join(" ") + "," + history.length;' +
+      '  }, 200);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><form action="q.html"><input type="hidden" name="x"></form><script>' +
+        'document.forms[0].submit();</script><p>p</p>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'q.html,1',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's push clears the page's forward entries, each disposed, and the page's `navigate` cancels a step that would move it, for the frame that asked as much", async () => {
   // WPT's dispose-for-navigation-in-child and
   // navigation-traverseTo-in-iframe-same-document-preventDefault: only the
@@ -21382,6 +21591,8 @@ test("a frame's window has every on-handler the page's has: its onhashchange and
       '  w.onhashchange = function (e) { r.push("hashchange " + new URL(e.newURL).hash); w.history.back(); };' +
       '  w.onpopstate = function () {' +
       '    r.push("popstate " + w.location.hash, typeof w.onfocus, typeof w.onclick);' +
+      // the fragment's own popstate first, then the step back's
+      '    if (r.indexOf("hashchange #1") < 0) return;' +
       '    setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 0);' +
       '  };' +
       '  w.location.hash = "#1";' +
@@ -21394,7 +21605,7 @@ test("a frame's window has every on-handler the page's has: its onhashchange and
       () => text('page', 'out'),
       (t) => t !== '',
     ),
-    'hashchange #1|popstate |object|object',
+    'popstate #1|object|object|hashchange #1|popstate |object|object',
     logs.join('\n'),
   );
 });
@@ -23471,6 +23682,49 @@ test('a frame the parser has only just put in takes the focus into its first abo
     'IFRAME,true,BODY',
     logs.join('\n'),
   );
+});
+
+test('a key typed while the focus is in a frame a script focused is the frame document’s, and its Escape a close request there', async () => {
+  // WPT's close-watcher/iframes: `iframe.focus()` takes the page's view no
+  // further than the frame, so the key core hears there is the frame's
+  // document's (HTML 6.6.2), told in the realm that runs it, and the
+  // page's hears nothing of it
+  const { text, logs } = await hostedFrames(
+    '<iframe id="own" src="own.html"></iframe><p id="out"></p><script>' +
+      'addEventListener("keydown", function (e) { document.getElementById("out").textContent = "page heard " + e.key; });' +
+      'onload = function () {' +
+      '  document.getElementById("own").focus();' +
+      '  document.getElementById("out").textContent = "ready";' +
+      '};' +
+      '</script>',
+    {
+      'own.html':
+        '<!doctype html><dialog id="d">d</dialog><p id="log"></p><script>' +
+        'var d = document.getElementById("d"), r = [];' +
+        'function push(x) { r.push(x); document.getElementById("log").textContent = r.join("|"); }' +
+        'addEventListener("keydown", function (e) { push("keydown:" + e.key); });' +
+        'd.addEventListener("cancel", function (e) { push("cancel:" + e.cancelable); });' +
+        'd.addEventListener("close", function () { push("close"); });' +
+        'd.showModal();' +
+        '</script>',
+    },
+  );
+  await until(
+    () => text('page', 'out'),
+    (t) => t === 'ready',
+    6000,
+  );
+  await act(() => fireEvent.key(XK_ESCAPE));
+  assert.equal(
+    await until(
+      () => text('own', 'log'),
+      (t) => t.includes('close'),
+      6000,
+    ),
+    'keydown:Escape|cancel:false|close',
+    logs.join('\n'),
+  );
+  assert.equal(text('page', 'out'), 'ready');
 });
 
 test('a press on what takes no focus takes the focus out of a frame, to the document pressed in', async () => {

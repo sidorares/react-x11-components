@@ -129,6 +129,27 @@ export function rgbaOf(value: string): [number, number, number, number] | null {
   ];
 }
 
+/**
+ * A colour as a canvas of a predefined colour space stores it (HTML
+ * 4.12.5.1.6): its channels in that space, each and its alpha 0 to 1,
+ * converted before they are clipped, so a `color(display-p3 …)` past sRGB
+ * is kept in a `display-p3` canvas. Null where this cannot read it.
+ */
+export function rgbaIn(
+  value: string,
+  space: string,
+): [number, number, number, number] | null {
+  const read = readRgba(value);
+  if (!read) return null;
+  const rgb =
+    space === 'srgb'
+      ? read.rgb
+      : space === 'srgb-linear'
+        ? linearize(read.rgb)
+        : (toPredefined(space, read.rgb) ?? read.rgb);
+  return [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), clamp01(read.a)];
+}
+
 /** A colour's gamma-encoded sRGB and alpha with nothing clipped: what an
  *  addition of colours runs over (`addField`), whose sum may be past the
  *  gamut until it is interpolated. */

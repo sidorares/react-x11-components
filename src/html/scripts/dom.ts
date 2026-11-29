@@ -8943,6 +8943,96 @@ export function installDom(
     },
   };
 
+  /** The proxy `wrap` hands out over a form's or a select's wrapper. */
+  const INDEXED_SELF = new WeakMap<object, Any>();
+  /**
+   * A form and a select are legacy platform objects with an indexed getter
+   * (HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]`, `select[i]`
+   * its `options[i]`, and a select takes an option set at an index, as its
+   * options do. Only a proxy over the wrapper makes that, and nothing here
+   * runs for a key that is no array index, so a read of a member costs a
+   * trap. Its own keys are its indices and a page's expandos, and not the
+   * facade's fields, which begin with `_`. A form's named properties are
+   * not here: they override its members (`[LegacyOverrideBuiltIns]`), which
+   * the facade reads itself.
+   */
+  const indexedProxy = (list: 'elements' | 'options'): ProxyHandler<Any> => {
+    const items = (target: Any): Any => {
+      const self = INDEXED_SELF.get(target) ?? target;
+      return REFLECT.get(target, list, self);
+    };
+    const at = (target: Any, key: string | symbol): Any => {
+      if (typeof key !== 'string') return undefined;
+      const index = listIndex(key);
+      return index < 0 ? undefined : items(target)[index];
+    };
+    return {
+      get(target: Any, key: string | symbol, receiver: Any): Any {
+        const item = at(target, key);
+        return item !== undefined ? item : REFLECT.get(target, key, receiver);
+      },
+      has(target: Any, key: string | symbol): boolean {
+        return at(target, key) !== undefined || REFLECT.has(target, key);
+      },
+      getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+        const item = at(target, key);
+        if (item !== undefined) {
+          return {
+            value: item,
+            writable: list === 'options',
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        return REFLECT.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target: Any, key: string | symbol, desc: Any): boolean {
+        if (typeof key === 'string' && listIndex(key) >= 0) return false;
+        return REFLECT.defineProperty(target, key, desc);
+      },
+      set(
+        target: Any,
+        key: string | symbol,
+        value: Any,
+        receiver: Any,
+      ): boolean {
+        if (typeof key === 'string') {
+          const index = listIndex(key);
+          if (index >= 0) {
+            if (list === 'options' && receiver === INDEXED_SELF.get(target)) {
+              items(target)[index] = value;
+              return true;
+            }
+            if (index < items(target).length) return false;
+          }
+        }
+        return REFLECT.set(target, key, value, receiver);
+      },
+      deleteProperty(target: Any, key: string | symbol): boolean {
+        if (at(target, key) !== undefined) return false;
+        return REFLECT.deleteProperty(target, key);
+      },
+      ownKeys(target: Any): (string | symbol)[] {
+        const keys: (string | symbol)[] = [];
+        const length = items(target).length;
+        for (let i = 0; i < length; i += 1) keys[keys.length] = `${i}`;
+        for (const key of REFLECT.ownKeys(target)) {
+          if (
+            typeof key === 'string' &&
+            key[0] === '_' &&
+            REFLECT.getOwnPropertyDescriptor(target, key)?.configurable
+          ) {
+            continue;
+          }
+          keys[keys.length] = key;
+        }
+        return keys;
+      },
+    };
+  };
+  const FORM_PROXY = indexedProxy('elements');
+  const SELECT_PROXY = indexedProxy('options');
+
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
     enumerable: false,
   });
@@ -9028,6 +9118,16 @@ export function installDom(
     }
     if (Kind === Document || Kind === XMLDocument) {
       node = new Proxy(node, DOC_PROXY);
+    } else if (
+      type === 1 &&
+      (Kind === ELEMENT_CLASSES.form || Kind === ELEMENT_CLASSES.select)
+    ) {
+      const target = node;
+      node = new Proxy(
+        target,
+        Kind === ELEMENT_CLASSES.form ? FORM_PROXY : SELECT_PROXY,
+      );
+      INDEXED_SELF.set(target, node);
     }
     wrappers.set(id, node);
     return node;
@@ -13412,12 +13512,269 @@ export function installDom(
   }
 
   class HTMLDetailsElement extends HTMLElement {}
+
+  // --- close requests and close watchers (HTML 6.10) -------------------------
+  //
+  // What a close request — Escape, which nothing cancelled — closes is one
+  // stack a window keeps, its close watcher manager's groups: a page's
+  // `CloseWatcher`, an open dialog and a showing auto or hint popover each
+  // take a place on it as they are made, opened or shown, and lose it as they
+  // are destroyed, closed or hidden. A watcher made with no user activation
+  // since the last joins the last group (`establishCloseWatcher`), so one
+  // Escape closes all a page opened without the user (`processCloseWatchers`);
+  // and a watcher may cancel a request only where the user's activation let
+  // its group be one of its own and is still unspent (`requestToClose`, HTML's
+  // history-action activation). A manager is a document's — the window of
+  // each document this realm runs — and what the user activates is told by
+  // the host to every window it activates, in whichever realm runs it
+  // (`__activated`), before the event is.
+
+  interface CloseWatcherRecord {
+    doc: Any;
+    /** HTML's cancel action: `cancel` fired where there is one; whether
+     *  the request goes on. */
+    cancel: (canPreventClose: boolean) => boolean;
+    close: () => void;
+    /** HTML's get enabled state: a dialog's `closedby`. */
+    enabled: () => boolean;
+    running: boolean;
+    /** Whether a dialog's or a popover's element is still open: the host
+     *  ends one taken out of the document without the realm hearing, and
+     *  its watcher is destroyed where the stack is next read
+     *  (`closeWatcherActive`), as HTML's removing steps destroy it. */
+    held: (() => boolean) | null;
+  }
+  interface CloseWatcherManager {
+    groups: CloseWatcherRecord[][];
+    /** HTML's allowed number of groups, and whether the next activation
+     *  allows another. */
+    allowed: number;
+    nextAllowsGroup: boolean;
+  }
+  const closeWatcherManagers = new WeakMap<object, CloseWatcherManager>();
+  const closeWatcherManager = (doc: Any): CloseWatcherManager => {
+    let manager = closeWatcherManagers.get(doc);
+    if (!manager) {
+      manager = { groups: [], allowed: 1, nextAllowsGroup: true };
+      closeWatcherManagers.set(doc, manager);
+    }
+    return manager;
+  };
+  /** Whether a document of this realm's is fully active (HTML 7.3.3): its
+   *  own while the host says so, a frame's while its frame shows it. */
+  const documentFullyActive = (doc: Any): boolean =>
+    doc === document
+      ? !doc._unloaded && call('fullyActive') !== false
+      : !!doc && frameFullyActive(doc);
+  /** Whether a user's activation is behind what may cancel a close request
+   *  (HTML 6.4.1, "history-action activation"): set by each, with no time
+   *  limit, and spent by a cancel — in every window of the page, which the
+   *  host tells the other realms of (`historyConsumed`). */
+  let historyActionActivation = false;
+  const consumeHistoryActionActivation = (): void => {
+    historyActionActivation = false;
+    call('historyConsumed');
+  };
+  /** HTML 6.10.2, "notify the close watcher manager about user
+   *  activation". */
+  const notifyCloseWatcherManager = (doc: Any): void => {
+    const manager = closeWatcherManager(doc);
+    if (manager.nextAllowsGroup) manager.allowed += 1;
+    manager.nextAllowsGroup = false;
+  };
+  /** HTML 6.10.2, "destroy". */
+  const destroyCloseWatcher = (watcher: CloseWatcherRecord): void => {
+    const manager = closeWatcherManager(watcher.doc);
+    for (const group of manager.groups) {
+      const at = group.indexOf(watcher);
+      if (at >= 0) group.splice(at, 1);
+    }
+    manager.groups = manager.groups.filter((group) => group.length);
+  };
+  /** Whether a watcher is on its manager's stack ("is active"): one whose
+   *  element the host closed is destroyed here. */
+  const closeWatcherActive = (watcher: CloseWatcherRecord): boolean => {
+    const { groups } = closeWatcherManager(watcher.doc);
+    if (!groups.some((group) => group.includes(watcher))) return false;
+    if (watcher.held && !watcher.held()) {
+      destroyCloseWatcher(watcher);
+      return false;
+    }
+    return true;
+  };
+  /** The watchers of elements the host closed, destroyed. */
+  const pruneCloseWatchers = (manager: CloseWatcherManager): void => {
+    for (const watcher of manager.groups.flat()) closeWatcherActive(watcher);
+  };
+  /** HTML 6.10.2, "establish a close watcher", in the window of `doc`. */
+  const establishCloseWatcher = (
+    doc: Any,
+    cancel: CloseWatcherRecord['cancel'],
+    close: CloseWatcherRecord['close'],
+    enabled: CloseWatcherRecord['enabled'],
+    held: CloseWatcherRecord['held'] = null,
+  ): CloseWatcherRecord => {
+    // the dialogs open by their attribute first, which took their places
+    // as they opened (HTML 4.11.4, the dialog setup steps)
+    if (doc === document) syncOpenDialogs();
+    const manager = closeWatcherManager(doc);
+    pruneCloseWatchers(manager);
+    const watcher: CloseWatcherRecord = {
+      doc,
+      cancel,
+      close,
+      enabled,
+      running: false,
+      held,
+    };
+    if (manager.groups.length < manager.allowed) manager.groups.push([watcher]);
+    else manager.groups[manager.groups.length - 1].push(watcher);
+    manager.nextAllowsGroup = true;
+    return watcher;
+  };
+  /** HTML 6.10.2, "close": destroyed, and its close action run. */
+  const closeCloseWatcher = (watcher: CloseWatcherRecord): void => {
+    if (!closeWatcherActive(watcher) || !watcher.enabled()) return;
+    if (!documentFullyActive(watcher.doc)) return;
+    destroyCloseWatcher(watcher);
+    watcher.close();
+  };
+  /** HTML 6.10.2, "request to close": its cancel action, which may cancel
+   *  the request where a script asks (`requireHistoryActionActivation`
+   *  false), or where the user's activation allowed its group and is
+   *  still unspent; then closed. Whether it closed, or was let be. */
+  const requestToClose = (
+    watcher: CloseWatcherRecord,
+    requireHistoryActionActivation: boolean,
+  ): boolean => {
+    if (!closeWatcherActive(watcher) || !watcher.enabled()) return true;
+    if (watcher.running || !documentFullyActive(watcher.doc)) return true;
+    const manager = closeWatcherManager(watcher.doc);
+    const canPreventClose =
+      !requireHistoryActionActivation ||
+      (manager.groups.length < manager.allowed && historyActionActivation);
+    watcher.running = true;
+    const go = watcher.cancel(canPreventClose);
+    watcher.running = false;
+    if (!go) {
+      consumeHistoryActionActivation();
+      return false;
+    }
+    closeCloseWatcher(watcher);
+    return true;
+  };
+  /** HTML 6.10.2, "process close watchers": the last group asked to close,
+   *  from its last watcher back, until one cancels. Whether one of them was
+   *  enabled. */
+  const processCloseWatchers = (doc: Any): boolean => {
+    const manager = closeWatcherManager(doc);
+    pruneCloseWatchers(manager);
+    let processed = false;
+    const group = manager.groups[manager.groups.length - 1];
+    if (group) {
+      for (const watcher of [...group].reverse()) {
+        if (watcher.enabled()) processed = true;
+        if (!requestToClose(watcher, true)) break;
+      }
+    }
+    if (manager.allowed > 1) manager.allowed -= 1;
+    return processed;
+  };
+  /** HTML 6.10.1, the close request steps for an Escape the page let be, in
+   *  the document it was typed in: the close watchers of its window. */
+  const closeRequest = (doc: Any): void => {
+    if (!documentFullyActive(doc)) return;
+    if (doc === document) syncOpenDialogs();
+    processCloseWatchers(doc);
+  };
+  /** The watchers a page makes (HTML 6.10.3), one interface for each window
+   *  this realm runs, made in the document `docOf` answers as each is
+   *  constructed. What each holds is the realm's (`closeWatcherOf`). */
+  const closeWatcherOf = new WeakMap<object, CloseWatcherRecord>();
+  const closeWatcherInterface = (docOf: () => Any): Any => {
+    const watcherOf = (self: Any, method: string): CloseWatcherRecord => {
+      const watcher = closeWatcherOf.get(self);
+      if (!watcher) {
+        throw new TypeError(
+          `Failed to execute '${method}' on 'CloseWatcher': Illegal invocation`,
+        );
+      }
+      return watcher;
+    };
+    class CloseWatcher extends EventTarget {
+      constructor(options?: Any) {
+        super();
+        const doc = docOf();
+        if (!documentFullyActive(doc)) {
+          throw new DOMException(
+            "Failed to construct 'CloseWatcher': The document is not fully active.",
+            'InvalidStateError',
+          );
+        }
+        let signal: Any = undefined;
+        if (options !== undefined && options !== null) {
+          if (typeof options !== 'object' && typeof options !== 'function') {
+            throw new TypeError(
+              "Failed to construct 'CloseWatcher': The provided value is not of type 'CloseWatcherOptions'.",
+            );
+          }
+          signal = options.signal;
+          if (signal !== undefined && !(signal instanceof AbortSignal)) {
+            throw new TypeError(
+              "Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.",
+            );
+          }
+        }
+        const fire = (type: string, cancelable: boolean): boolean => {
+          const ev = new Event(type, { cancelable });
+          ev.isTrusted = true;
+          return dispatch(this, ev);
+        };
+        const watcher = establishCloseWatcher(
+          doc,
+          (canPreventClose) => fire('cancel', canPreventClose),
+          () => void fire('close', false),
+          () => true,
+        );
+        closeWatcherOf.set(this, watcher);
+        if (signal) {
+          if (signal.aborted) destroyCloseWatcher(watcher);
+          else signal._algorithms.push(() => destroyCloseWatcher(watcher));
+        }
+      }
+      requestClose(): void {
+        requestToClose(watcherOf(this, 'requestClose'), false);
+      }
+      close(): void {
+        closeCloseWatcher(watcherOf(this, 'close'));
+      }
+      destroy(): void {
+        destroyCloseWatcher(watcherOf(this, 'destroy'));
+      }
+    }
+    for (const name of ['requestClose', 'close', 'destroy']) {
+      Object.defineProperty(CloseWatcher.prototype, name, {
+        enumerable: true,
+      });
+    }
+    handlerProperty(CloseWatcher.prototype, 'cancel');
+    handlerProperty(CloseWatcher.prototype, 'close');
+    // its one argument is optional (Web IDL 3.7.1)
+    Object.defineProperty(CloseWatcher, 'length', { value: 0 });
+    Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {
+      value: 'CloseWatcher',
+      configurable: true,
+    });
+    return CloseWatcher;
+  };
+  const CloseWatcher = closeWatcherInterface(() => document);
+
   // A dialog (HTML 4.11.4). Whether one is modal is the host's (`modal`):
   // `:modal` reads it, the cascade puts the dialog in the top layer for it,
   // and taking the dialog out of the document ends it there. What is the
   // page's is here — its return value, what had the focus before it was
-  // shown, its events, and the order the modal ones were opened in, which
-  // Escape closes the last of (`closeRequest`).
+  // shown, its events, the order the modal ones were opened in, and its
+  // close watcher, which a close request closes it through.
   interface DialogState {
     returnValue: string;
     /** What had the focus as it was shown, given it back as it closes. */
@@ -13427,9 +13784,16 @@ export function installDom(
     /** What the last change before that `toggle` was made by (HTML
      *  4.11.4.1, "queue a dialog toggle event task"'s source). */
     toggleSource: Any;
-    /** When it was opened, counted with the popovers shown (`opened`):
-     *  Escape is a close request at the last of either. */
-    openedAt: number;
+    /** Its place on its window's close watchers, while it is open (HTML's
+     *  dialog close watcher). */
+    watcher: CloseWatcherRecord | null;
+    /** Whether a `requestClose()` is asking, which closes it whatever its
+     *  `closedby` says, and with what and by which button (HTML's enable
+     *  close watcher for request close, request close return value and
+     *  request close source element). */
+    requestCloseEnabled: boolean;
+    requestCloseValue: string | null;
+    requestCloseSource: Any;
   }
   const dialogStates = new WeakMap<Any, DialogState>();
   const dialogState = (el: Any): DialogState => {
@@ -13440,15 +13804,42 @@ export function installDom(
         previous: null,
         toggleFrom: null,
         toggleSource: null,
-        openedAt: 0,
+        watcher: null,
+        requestCloseEnabled: false,
+        requestCloseValue: null,
+        requestCloseSource: null,
       };
       dialogStates.set(el, state);
     }
     return state;
   };
-  /** How many dialogs have been opened and popovers shown: the order of
-   *  their close watchers (HTML 7.7.1). */
-  let opened = 0;
+  /** HTML 4.11.4.2, "set the dialog close watcher", for an open dialog
+   *  that has none: a close request fires `cancel` at it, and closes it
+   *  where its `closedby` lets one or a `requestClose()` is asking. */
+  const setDialogCloseWatcher = (el: Any): void => {
+    const state = dialogState(el);
+    if (state.watcher && closeWatcherActive(state.watcher)) return;
+    state.watcher = null;
+    const doc = el.ownerDocument;
+    if (!el.isConnected || !documentFullyActive(doc)) return;
+    state.watcher = establishCloseWatcher(
+      doc,
+      (canPreventClose) => {
+        const ev = new Event('cancel', { cancelable: canPreventClose });
+        ev.isTrusted = true;
+        return dispatch(el, ev);
+      },
+      () => closeDialog(el, state.requestCloseValue, state.requestCloseSource),
+      () => state.requestCloseEnabled || closedByOf(el) !== 'none',
+      () => el.hasAttribute('open') && el.isConnected,
+    );
+  };
+  /** HTML 4.11.4, the dialog cleanup steps' close watcher: destroyed. */
+  const dropDialogCloseWatcher = (el: Any): void => {
+    const state = dialogState(el);
+    if (state.watcher) destroyCloseWatcher(state.watcher);
+    state.watcher = null;
+  };
   /** The modal dialogs, in the order they were opened: the last one the
    *  host still says is modal is the top layer's top. */
   const modalDialogs: Any[] = [];
@@ -13538,6 +13929,7 @@ export function installDom(
     el.removeAttribute('open');
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
+    dropDialogCloseWatcher(el);
     const wasModal = isModalDialog(el);
     if (wasModal) {
       call('modal', el._id, false);
@@ -13546,6 +13938,7 @@ export function installDom(
     }
     const state = dialogState(el);
     if (result !== null) state.returnValue = result;
+    state.requestCloseValue = null;
     const previous = state.previous;
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
@@ -13563,60 +13956,62 @@ export function installDom(
       false,
     );
   };
-  /** A close request (HTML 7.7.2) — Escape, not cancelled — at the last
-   *  of the open dialogs and the showing auto and hint popovers to have
-   *  opened: a popover hidden, or a dialog's `cancel`, which a page may
-   *  cancel, and then the dialog closed, where its `closedby` lets a close
-   *  request close it. A browser groups the dialogs opened with no press
-   *  between them, and one Escape closes them all; this closes one at a
-   *  time. */
-  const closeRequest = (): void => {
-    syncOpenDialogs();
-    const dialog: Any = openDialogs[openDialogs.length - 1] ?? null;
-    const popover = topPopover();
-    if (
-      popover &&
-      (!dialog || popoverState(popover).openedAt > dialogState(dialog).openedAt)
-    ) {
-      hidePopoverOf(popover, true, true, false);
-      return;
-    }
-    // one `closedby` says nothing closes takes the request all the same,
-    // and closes no dialog under it
-    if (dialog && closedByOf(dialog) !== 'none') requestClose(dialog, null);
-  };
   /** The open dialogs list as the `open` attributes have it: a dialog
    *  open by its attribute — parsed open, or set by `setAttribute` — that
    *  `show()` did not open is in it too (HTML 4.11.4, the dialog's
    *  attribute change steps), ahead of those opened since, in tree order;
    *  and one that is closed, or out of the document, is in it no more. */
+  let syncingDialogs = false;
   const syncOpenDialogs = (): void => {
-    for (let i = openDialogs.length - 1; i >= 0; i -= 1) {
-      const d = openDialogs[i];
-      if (!d.hasAttribute('open') || !d.isConnected) openDialogs.splice(i, 1);
+    if (syncingDialogs) return;
+    syncingDialogs = true;
+    try {
+      for (let i = openDialogs.length - 1; i >= 0; i -= 1) {
+        const d = openDialogs[i];
+        if (!d.hasAttribute('open') || !d.isConnected) {
+          openDialogs.splice(i, 1);
+        }
+      }
+      const missing = Array.from(
+        document.querySelectorAll('dialog[open]'),
+      ).filter((d: Any) => !openDialogs.includes(d));
+      if (missing.length) openDialogs.unshift(...missing);
+      // and each has a close watcher from here, which its attribute's
+      // change steps would have set as it opened
+      for (const d of missing) setDialogCloseWatcher(d);
+    } finally {
+      syncingDialogs = false;
     }
-    const missing = Array.from(
-      document.querySelectorAll('dialog[open]'),
-    ).filter((d: Any) => !openDialogs.includes(d));
-    if (missing.length) openDialogs.unshift(...missing);
   };
   /** A dialog opened: last of the open dialogs, and of the close watchers. */
   const dialogOpened = (el: Any): void => {
     const was = openDialogs.indexOf(el);
     if (was >= 0) openDialogs.splice(was, 1);
     openDialogs.push(el);
-    dialogState(el).openedAt = opened += 1;
+    setDialogCloseWatcher(el);
   };
+  /** HTML 4.11.4.2, "request close the dialog": its close watcher asked to
+   *  close as a script asks, so `cancel` may cancel it, and with its
+   *  `closedby` held off while it does; `source` is the button that asked,
+   *  for its toggle events. */
   const requestClose = (
     el: Any,
     result: string | null,
     source: Any = null,
   ): void => {
     if (!el.hasAttribute('open')) return;
-    const ev = new Event('cancel', { cancelable: true });
-    ev.isTrusted = true;
-    if (!dispatch(el, ev)) return;
-    closeDialog(el, result, source);
+    if (!el.isConnected || !documentFullyActive(el.ownerDocument)) return;
+    // one its attribute opened, which nothing has read since
+    setDialogCloseWatcher(el);
+    const state = dialogState(el);
+    if (!state.watcher) return;
+    state.requestCloseEnabled = true;
+    state.requestCloseValue = result;
+    state.requestCloseSource = source;
+    requestToClose(state.watcher, false);
+    state.requestCloseEnabled = false;
+    state.requestCloseValue = null;
+    state.requestCloseSource = null;
   };
   /** HTML 4.11.4.2, "show a modal dialog", with the button that showed
    *  it, for its toggle events, or null. */
@@ -13703,6 +14098,7 @@ export function installDom(
       else if (was && !v) {
         const i = openDialogs.indexOf(this);
         if (i >= 0) openDialogs.splice(i, 1);
+        dropDialogCloseWatcher(this);
       }
     },
   });
@@ -15071,8 +15467,9 @@ export function installDom(
     /** What the last change before that `toggle` was made by: the
      *  invoker that showed or hid it, or null. */
     toggleSource: Any;
-    /** When it was shown, counted with the dialogs opened (`opened`). */
-    openedAt: number;
+    /** Its place on its window's close watchers, while it is showing as
+     *  an auto or hint popover (HTML's popover close watcher). */
+    watcher: CloseWatcherRecord | null;
   }
   const popoverStates = new WeakMap<Any, PopoverState>();
   const popoverState = (el: Any): PopoverState => {
@@ -15085,7 +15482,7 @@ export function installDom(
         previous: null,
         toggleFrom: null,
         toggleSource: null,
-        openedAt: 0,
+        watcher: null,
       };
       popoverStates.set(el, state);
     }
@@ -15375,9 +15772,23 @@ export function installDom(
         }
       }
       state.trigger = source ?? null;
-      state.openedAt = opened += 1;
-      // HTML's "popover focusing steps": a dialog's own, or its autofocus
-      // delegate, and nothing where it has none
+      // a close request hides it (HTML 6.12, "show popover" step 15.10)
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
+      if (
+        (original === 'auto' || original === 'hint') &&
+        documentFullyActive(el.ownerDocument)
+      ) {
+        state.watcher = establishCloseWatcher(
+          el.ownerDocument,
+          () => true,
+          () => hidePopoverOf(el, true, true, false),
+          () => true,
+          () => popoverShowing(el),
+        );
+      }
+      // HTML's "popover focusing steps": a dialog's own, or what in it is
+      // `autofocus`, and nothing where nothing is
       if (el instanceof HTMLDialogElement) focusDialog(el);
       else {
         const control = el.hasAttribute('autofocus')
@@ -15423,6 +15834,8 @@ export function installDom(
         if (!popoverValid(el, true, raise)) return;
       }
       call('popoverOpen', el._id, false);
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
       for (const stack of [autoPopovers, hintPopovers]) {
         const i = stack.indexOf(el);
         if (i >= 0) stack.splice(i, 1);
@@ -16030,6 +16443,8 @@ export function installDom(
     'customElements',
     // its own `CSS.highlights`, its document's (`registryFor`)
     'CSS',
+    // its watchers are its own window's (`closeWatcherInterface`)
+    'CloseWatcher',
     // what is answered for its own viewport (`viewportFor`)
     'matchMedia',
     'requestAnimationFrame',
@@ -16186,7 +16601,15 @@ export function installDom(
       jointFrames = true;
       const unseen = unseenSteps.get(frame);
       const first = made.session.entries[0];
-      if (arrival === 'push' || (!arrival && unseen?.length)) {
+      // or where its own realm sent it here, the step that took, which the
+      // last entry it left stands for (`__frameStepped`)
+      const self = arrival ? undefined : selfArrivals.get(frame);
+      selfArrivals.delete(frame);
+      if (self) {
+        first.step = unseen?.length
+          ? unseen[unseen.length - 1]
+          : childStartStep(frame);
+      } else if (arrival === 'push' || (!arrival && unseen?.length)) {
         jointPush(null, first, true);
       } else {
         first.step = unseen?.length
@@ -16202,7 +16625,9 @@ export function installDom(
         forgottenEntries.delete(frame);
         unseenSteps.delete(frame);
         const kept =
-          arrival === 'replace' && before.length ? before.slice(0, -1) : before;
+          (arrival === 'replace' || self) && before.length
+            ? before.slice(0, -1)
+            : before;
         first.doc = kept.reduce((most, e) => Math.max(most, e.doc ?? 0), 0) + 1;
         made.session.entries = [...kept, first];
         made.session.index = kept.length;
@@ -16627,6 +17052,13 @@ export function installDom(
     // highlights are its document's and drawn there
     Object.defineProperty(win, 'CSS', {
       value: { ...cssNamespace, highlights: registryFor(() => current) },
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // a window's own close watchers (HTML 6.10.3), on its document's stack
+    Object.defineProperty(win, 'CloseWatcher', {
+      value: closeWatcherInterface(() => current),
       writable: true,
       configurable: true,
       enumerable: false,
@@ -17290,7 +17722,9 @@ export function installDom(
           // an empty fragment is still one, so the address keeps its `#`
           // and stays in the document, as the page's `location` has it
           if (part === 'hash') {
-            go(at().split('#')[0] + str(v).replace(/^#?/, '#'));
+            const hash = str(v).replace(/^#?/, '#');
+            if (hash === '#' && !at().includes('#')) return;
+            go(at().split('#')[0] + hash);
             return;
           }
           const url = new URL(at());
@@ -17371,7 +17805,7 @@ export function installDom(
     }
     const space = settings?.colorSpace;
     const format = settings?.pixelFormat;
-    if (space !== undefined && !['srgb', 'display-p3'].includes(str(space))) {
+    if (space !== undefined && !COLOR_SPACES.includes(str(space))) {
       throw new TypeError(
         `${where}: Failed to read the 'colorSpace' property from 'ImageDataSettings': The provided value '${str(space)}' is not a valid enum value of type PredefinedColorSpace.`,
       );
@@ -17388,6 +17822,86 @@ export function installDom(
       format: format === undefined ? null : str(format),
       space: space === undefined ? 'srgb' : str(space),
     };
+  };
+  /** The colour spaces a canvas and an `ImageData` may be in
+   *  (`PredefinedColorSpace`). */
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
+  /** Linear sRGB to linear Display P3 and back (CSS Color 4, 18), each a
+   *  3x3 a row at a time. */
+  const SRGB_TO_P3 = [
+    0.8224621209, 0.177537879, 0, 0.0331941989, 0.9668058011, 0, 0.0170826307,
+    0.0723974407, 0.9105199286,
+  ];
+  const P3_TO_SRGB = [
+    1.2249401763, -0.2249401763, 0, -0.0420569547, 1.0420569547, 0,
+    -0.0196375546, -0.0786360456, 1.0982736002,
+  ];
+  /** A byte of a gamma-encoded channel as a linear one, 0 to 1. sRGB and
+   *  Display P3 encode alike. */
+  let LINEAR_OF: Float64Array | null = null;
+  const linearOf = (): Float64Array =>
+    (LINEAR_OF ??= Float64Array.from({ length: 256 }, (_, i) => {
+      const c = i / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }));
+  const encoded = (x: number): number =>
+    (x <= 0
+      ? 0
+      : x >= 1
+        ? 1
+        : x <= 0.0031308
+          ? 12.92 * x
+          : 1.055 * x ** (1 / 2.4) - 0.055) * 255;
+  /**
+   * Straight RGBA bytes from one predefined colour space into another, in
+   * place: through linear light, and the gamut's matrix where the two are
+   * of different primaries; alpha is as it was. What a canvas stores is in
+   * its own space (HTML 4.12.5.1.1), and `getImageData`, `putImageData`
+   * and `drawImage` convert to and from it.
+   */
+  const convertPixels = (
+    data: Uint8ClampedArray,
+    from: string,
+    to: string,
+  ): void => {
+    if (from === to) return;
+    const lin = linearOf();
+    const fromLinear = from.endsWith('-linear');
+    const toLinear = to.endsWith('-linear');
+    const p3 = (space: string) => space.startsWith('display-p3');
+    const m = p3(from) === p3(to) ? null : p3(from) ? P3_TO_SRGB : SRGB_TO_P3;
+    for (let o = 0; o < data.length; o += 4) {
+      let r = fromLinear ? data[o] / 255 : lin[data[o]];
+      let g = fromLinear ? data[o + 1] / 255 : lin[data[o + 1]];
+      let b = fromLinear ? data[o + 2] / 255 : lin[data[o + 2]];
+      if (m) {
+        const r2 = m[0] * r + m[1] * g + m[2] * b;
+        const g2 = m[3] * r + m[4] * g + m[5] * b;
+        b = m[6] * r + m[7] * g + m[8] * b;
+        r = r2;
+        g = g2;
+      }
+      data[o] = toLinear ? r * 255 : encoded(r);
+      data[o + 1] = toLinear ? g * 255 : encoded(g);
+      data[o + 2] = toLinear ? b * 255 : encoded(b);
+    }
+  };
+  /** The colour space a source of pixels is in: a canvas's context's, and
+   *  sRGB for an image, a video and an `ImageBitmap`. */
+  const spaceOf = (source: Any): string => {
+    if (
+      source instanceof HTMLCanvasElement ||
+      source instanceof OffscreenCanvas
+    ) {
+      const context = canvases.get(source)?.context;
+      return context?._settings?.colorSpace ?? 'srgb';
+    }
+    return 'srgb';
   };
   /** The most pixels an `ImageData` holds: a gigabyte of them. */
   const IMAGE_DATA_MOST = 2 ** 28;
@@ -17980,6 +18494,11 @@ export function installDom(
         const from = ((y0 + y) * state.width + x0) * 4;
         rows.set(state.data.subarray(from, from + w * 4), y * w * 4);
       }
+      // the host shows sRGB, which a canvas of another space is drawn as
+      const space = state.context?._settings?.colorSpace ?? 'srgb';
+      if (space !== 'srgb') {
+        convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
+      }
       const size = [state.width, state.height, x0, y0, w, h].join(',');
       const pixels = base64OfBytes(rows);
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
@@ -18044,6 +18563,24 @@ export function installDom(
           ? answer.split(',').map(Number)
           : null;
       colours.set(value, rgba);
+    }
+    return rgba;
+  };
+
+  /** A colour as a canvas of another space stores it, by the space. */
+  const coloursIn = new Map<string, number[] | null>();
+  const colourIn = (value: string, space: string): number[] | null => {
+    if (space === 'srgb') return colourOf(value);
+    const key = `${space} ${value}`;
+    let rgba = coloursIn.get(key);
+    if (rgba === undefined) {
+      const answer = call('colorIn', value, space);
+      rgba =
+        typeof answer === 'string' && answer
+          ? answer.split(',').map(Number)
+          : null;
+      if (coloursIn.size > 4096) coloursIn.clear();
+      coloursIn.set(key, rgba);
     }
     return rgba;
   };
@@ -18618,7 +19155,10 @@ export function installDom(
         return;
       }
       const style = this._state.fillStyle;
-      const rgba = typeof style === 'string' ? colourOf(style) : null;
+      const rgba =
+        typeof style === 'string'
+          ? colourIn(style, this._settings.colorSpace)
+          : null;
       const r = this._rect(x, y, w, h);
       const op = this._state.globalCompositeOperation;
       // a shadow is the rasterizer's to cast
@@ -18707,7 +19247,7 @@ export function installDom(
         ...(settings.format ? { pixelFormat: settings.format } : {}),
       });
     }
-    getImageData(sx: Any, sy: Any, sw: Any, sh: Any): Any {
+    getImageData(sx: Any, sy: Any, sw: Any, sh: Any, settings?: Any): Any {
       const where = this._where('getImageData');
       if (arguments.length < 4) {
         throw new TypeError(
@@ -18742,7 +19282,11 @@ export function installDom(
       }
       const state = canvasState(this._canvas);
       if (state.rec) nativeSync(this._canvas, state, x, y, w, h);
-      const out = new ImageData(w, h);
+      // in the space asked for, or the canvas's
+      const space = this._settings.colorSpace;
+      const asked = imageDataSettings(settings, where).space;
+      const into = settings?.colorSpace === undefined ? space : asked;
+      const out = new ImageData(w, h, { colorSpace: into });
       const fromX = Math.max(0, x);
       const toX = Math.min(state.width, x + w);
       for (let row = 0; row < h; row += 1) {
@@ -18756,6 +19300,7 @@ export function installDom(
           (row * w + (fromX - x)) * 4,
         );
       }
+      convertPixels(out.data, space, into);
       return out;
     }
     putImageData(
@@ -18812,6 +19357,12 @@ export function installDom(
       const x1 = Math.min(x + w, state.width - ox);
       const y1 = Math.min(y + h, state.height - oy);
       if (x1 <= x0 || y1 <= y0) return;
+      // an image of another colour space is put as the canvas stores it
+      if (image.colorSpace !== this._settings.colorSpace) {
+        const data = new Uint8ClampedArray(image.data);
+        convertPixels(data, image.colorSpace, this._settings.colorSpace);
+        image = { width: image.width, height: image.height, data };
+      }
       // a premultiplied bitmap cannot hold what is put in it and read back
       if (state.rec) {
         let opaque = true;
@@ -19124,7 +19675,7 @@ export function installDom(
       const paint =
         typeof style === 'string'
           ? (() => {
-              const rgba = colourOf(style);
+              const rgba = colourIn(style, this._settings.colorSpace);
               return rgba ? RASTER.solid(rgba) : null;
             })()
           : RASTER.paintOf(style, this._matrix);
@@ -19196,7 +19747,9 @@ export function installDom(
         state.shadowBlur > 0 ||
         state.shadowOffsetX !== 0 ||
         state.shadowOffsetY !== 0;
-      const rgba = shadowed ? colourOf(state.shadowColor) : null;
+      const rgba = shadowed
+        ? colourIn(state.shadowColor, this._settings.colorSpace)
+        : null;
       return {
         alpha: state.globalAlpha,
         op: state.globalCompositeOperation,
@@ -20214,6 +20767,14 @@ export function installDom(
         'InvalidStateError',
       );
     }
+    // drawn in the space the context's canvas stores, where it is another
+    const into = context?._settings?.colorSpace ?? 'srgb';
+    const space = spaceOf(source);
+    if (space !== into) {
+      const data = new Uint8ClampedArray(from.data);
+      convertPixels(data, space, into);
+      from = { data, width: from.width, height: from.height };
+    }
     return from;
   };
 
@@ -20391,12 +20952,6 @@ export function installDom(
     toneMapping: 'standard',
     willReadFrequently: false,
   });
-  const COLOR_SPACES = [
-    'srgb',
-    'display-p3',
-    'srgb-linear',
-    'display-p3-linear',
-  ];
   /** An enum member of a settings dictionary, as Web IDL converts it: the
    *  value's string, and a `TypeError` for one that is none of them. */
   const enumOf = (v: Any, values: string[], type: string): string => {
@@ -20469,7 +21024,12 @@ export function installDom(
         markCanvas(canvas, state, 0, 0, state.width, state.height);
       }
     }
-    if (kind === '2d' && !state.opaque && call('nativeCanvas') === true) {
+    if (
+      kind === '2d' &&
+      !state.opaque &&
+      settings?.colorSpace === 'srgb' &&
+      call('nativeCanvas') === true
+    ) {
       state.rec = [];
       nativeIds += 1;
       state.nid = nativeIds;
@@ -30879,6 +31439,9 @@ export function installDom(
       set(v: Any) {
         if (part === 'hash') {
           const hash = str(v).replace(/^#?/, '#');
+          // an empty fragment set on an address with none is no change,
+          // and no navigation, as browsers have it (WPT's hash-empty-string)
+          if (hash === '#' && !this.href.includes('#')) return;
           navigateDocument(this.href.split('#')[0] + hash, false);
         } else {
           const url = new URL(this.href);
@@ -36411,6 +36974,8 @@ export function installDom(
     'PageTransitionEvent',
     // and a form's, which a worker has none of
     'FormDataEvent',
+    // nor a close request (HTML 6.10.3)
+    'CloseWatcher',
     'Location',
     'Navigator',
     'Audio',
@@ -42880,6 +43445,10 @@ export function installDom(
    *  step through the history finds to load, and what the Navigation API
    *  shows none of across the gap (`navEntriesOf`). */
   const forgottenEntries = new WeakMap<object, SessionEntry[]>();
+  /** How a frame whose document runs in a realm of its own sent itself to
+   *  another document (`__frameStepped`): a push, whose step and entry the
+   *  document it comes to is, or a replace of its last entry. */
+  const selfArrivals = new WeakMap<object, 'push' | 'replace'>();
 
   /** The navigables of the joint history in tree order, the page's first:
    *  each frame this realm keeps a session for, with its document, and each
@@ -42995,7 +43564,15 @@ export function installDom(
     entry: SessionEntry | null,
     later = false,
   ): (() => void) => {
-    if (!jointOn) return () => {};
+    // a frame's realm keeps none: a push of its own document's is a step of
+    // its traversable's, which the realm above it counts as this frame's
+    // (`__frameStepped`)
+    if (!jointOn) {
+      if (s === pageSession.session && entry) {
+        call('frameStepped', 'state', entry.url);
+      }
+      return () => {};
+    }
     const from = usedStep();
     const tell = clearForward(from, s, later);
     jointStep = from + 1;
@@ -44353,8 +44930,20 @@ export function installDom(
       const how = params.type as 'push' | 'replace';
       commitEntry(s, to, how, null, params.navState, how);
       // a page's handler has it, which scrolls where it ends, and an
-      // intercepted navigation is no fragment's to tell `hashchange` of
+      // intercepted navigation is no fragment's to tell `hashchange` of.
+      // Any other tells `popstate` at once, with the entry's state, before
+      // the scroll and the `hashchange` a task on, a same-URL one too (HTML
+      // 7.4.2.3.3, "navigate to a fragment", and "update document for
+      // history step application")
       if (fragment && !downloading && !intercepted) {
+        dispatch(
+          s.ctx.target,
+          asTrusted(
+            new PopStateEvent('popstate', {
+              state: historyStateOf(currentOf(s)),
+            }),
+          ),
+        );
         scrollToFragment(s.ctx.doc(), to);
         queueHashChange(s, from, to);
       }
@@ -44379,6 +44968,11 @@ export function installDom(
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
     if (went === 'other') planAway(s, { type, navState: options.navState });
+    // and in a frame's realm, of the history above it: a step, or the place
+    // of the frame's last entry (`__frameStepped`)
+    if (went === 'other' && !jointOn && s === pageSession.session) {
+      call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
+    }
     // the host hears of another document where nothing kept the navigation
     // in this one
     if (went === 'other' && !options.hostFollows) {
@@ -44706,26 +45300,34 @@ export function installDom(
     // replaced where it is made while the document loads, unless a user
     // made it, and for a GET of the URL it is at (HTML 7.4.2.2)
     const loading = !userInitiated && !pageSession.session.ctx.loaded();
+    // planned as a task the document's `load` comes after, as a browser
+    // queues them: one that goes to another document aborts it first
+    // (`loadDelayed`)
+    call('loadDelayed', true);
     setTimer(
       () => {
-        const s = framed ? framed.session : pageSession.session;
-        const type =
-          (!framed && loading) || (!post && url === currentOf(s).url)
-            ? 'replace'
-            : 'push';
-        const went = navigateTo(s, url, type, {
-          userInitiated,
-          sourceElement: submitter ?? form,
-          // a GET into a frame its session sends there; a POST, the host
-          hostFollows: !framed || post,
-          form: { formData: post ? formData : null },
-        });
-        // an image button's entries are the point it was pressed at,
-        // which only the host has
-        const image =
-          submitter instanceof HTMLInputElement && submitter.type === 'image';
-        if (went === 'other' && (!framed || post)) {
-          submit(image ? undefined : formData);
+        try {
+          const s = framed ? framed.session : pageSession.session;
+          const type =
+            (!framed && loading) || (!post && url === currentOf(s).url)
+              ? 'replace'
+              : 'push';
+          const went = navigateTo(s, url, type, {
+            userInitiated,
+            sourceElement: submitter ?? form,
+            // a GET into a frame its session sends there; a POST, the host
+            hostFollows: !framed || post,
+            form: { formData: post ? formData : null },
+          });
+          // an image button's entries are the point it was pressed at,
+          // which only the host has
+          const image =
+            submitter instanceof HTMLInputElement && submitter.type === 'image';
+          if (went === 'other' && (!framed || post)) {
+            submit(image ? undefined : formData);
+          }
+        } finally {
+          call('loadDelayed', false);
         }
       },
       0,
@@ -45513,7 +46115,10 @@ export function installDom(
    *  "Location-object navigate"; nothing here has transient activation). */
   const navigateDocument = (url: string, replace: boolean): void => {
     const s = pageSession.session;
-    navigateTo(s, url, pushOrReplace(s, url, replace || !s.ctx.loaded()));
+    // a document not yet completely loaded replaces, but where a user just
+    // acted (HTML 7.2.4, "Location-object navigate")
+    const loading = !s.ctx.loaded() && !hasTransientActivation();
+    navigateTo(s, url, pushOrReplace(s, url, replace || loading));
   };
 
   // --- unloading a document (HTML 7.4.2.4) ------------------------------------
@@ -50166,6 +50771,7 @@ export function installDom(
     DecompressionStream,
     EventSource,
     BroadcastChannel,
+    CloseWatcher,
     TransformStreamDefaultController,
     TextDecoderStream,
     TextEncoderStream,
@@ -52041,13 +52647,27 @@ export function installDom(
     return `=${stringify(previewOf(value))}`;
   });
 
+  /** The windows of these documents of this realm's activated by a user's
+   *  press or key (HTML 6.4.2, "activation notification"), 0 for its own:
+   *  its activation set, and each one's close watcher manager told. */
+  const activatedWindows = (ids: number[]): void => {
+    stickyActivation = true;
+    lastActivation = now();
+    historyActionActivation = true;
+    for (const id of ids) {
+      const doc = id ? wrap(id) : document;
+      if (doc) notifyCloseWatcherManager(doc);
+    }
+  };
   // an event `<Html>` was told of, dispatched as the browser would, and
   // whether its default goes on
   entry('__event', () => {
     const e = input();
     // a user's press or key has used the page (HTML 6.4.1, "activation
-    // triggering input event")
-    if (
+    // triggering input event"), and the windows it activated here are told
+    // before it is dispatched: the host's `activated`, where it says
+    if (e.activated) activatedWindows(e.activated);
+    else if (
       e.type === 'mousedown' ||
       (e.type === 'keydown' && e.key !== 'Escape')
     ) {
@@ -52201,9 +52821,11 @@ export function installDom(
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
         if (e.type === 'keyup') return go;
-        // Escape the page let be is a close request, at the last popover or
-        // dialog to have opened (HTML 7.7.2)
-        if (go && key === 'Escape') closeRequest();
+        // Escape the page let be is a close request, at the close watchers
+        // of the window it was typed in (HTML 6.10.1)
+        if (go && key === 'Escape') {
+          closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
+        }
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
         if (go && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -53283,6 +53905,19 @@ export function installDom(
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
   // its window hears `focus` or `blur`, the page's own or a frame's of this
   // realm's, where anything made its window
+  // a user's press or key activated the windows of these documents (HTML
+  // 6.4.2, "activation notification"): those of the document it was in, of
+  // the documents around it and of those of its origin in its frames, each
+  // told by the host in the realm that runs it, before the event is
+  entry('__activated', () => {
+    activatedWindows(input() ?? []);
+  });
+  // a close request was cancelled in another window of the page, which
+  // spends the user's activation it stood on in every one of them (HTML
+  // 6.4.2, "consume history-action user activation")
+  entry('__historyConsumed', () => {
+    historyActionActivation = false;
+  });
   entry('__windowFocus', () => {
     const [id, focused, elementId] = input();
     const doc = id ? wrap(id) : document;
@@ -53446,6 +54081,43 @@ export function installDom(
       unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
     }
     frameArrivals.delete(frame);
+    return true;
+  });
+  // A frame whose document runs in a realm of its own pushed an entry
+  // (`DomHost.frameStepped`): a step of the joint history that no session
+  // here keeps, the frame's, which `history.length` counts and a later push
+  // clears; where this realm is a frame's too, a step of the history above
+  entry('__frameStepped', () => {
+    const [id, kind, url] = input();
+    const frame = wrap(id);
+    if (!frame) return false;
+    // this realm is a frame's too: a step of the history above
+    if (!jointOn) {
+      call('frameStepped', str(kind), str(url));
+      return true;
+    }
+    // a replace takes the place of the frame's last entry here, and is no
+    // step; the next document this realm keeps a session for takes it
+    if (kind === 'replace') {
+      selfArrivals.set(frame, 'replace');
+      return true;
+    }
+    jointPush(null, null, true);
+    jointFrames = true;
+    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+    // and an entry of another document's, as one the frame left for another
+    // origin's is (`forgottenEntries`): what a session this realm keeps for
+    // the frame later starts with, the step and the address with it
+    forgottenEntries.set(frame, [
+      ...(forgottenEntries.get(frame) ?? []),
+      {
+        ...sessionEntry(str(url), undefined, -1),
+        other: true,
+        api: null,
+        step: jointStep,
+      },
+    ]);
+    if (kind === 'away') selfArrivals.set(frame, 'push');
     return true;
   });
   // A frame whose documents this realm ran goes on to one of its origin's
@@ -54041,6 +54713,22 @@ export function installDom(
       const across = realmAcross(Number(from));
       const said = str(text);
       setTimer(() => wireMessage(across, said), 0, [], false);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // what `window.open()` sends this window to from a realm of its
+  // origin-domain (HTML 7.2.2.1, "window open steps"): a navigation with no
+  // history handling of its own, a push but to the URL it is at, where a
+  // `location` set while the document loads would replace
+  Object.defineProperty(G, '__openNavigate', {
+    value: (url: Any) => {
+      const s = pageSession.session;
+      const href = str(url);
+      // the initial `about:blank` is left as its `location` leaves it
+      if (WINDOWS?.blank()) G.location.href = href;
+      else navigateTo(s, href, pushOrReplace(s, href, false));
     },
     writable: false,
     configurable: false,

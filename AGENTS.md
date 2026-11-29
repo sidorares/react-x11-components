@@ -2108,7 +2108,15 @@ its own window's focus will be. A press the page lets go on takes the focus to
 the document it is in, whatever it lands on, a microtask after it is told, once
 core's own focus has moved for it (`dispatch`): a press beside a frame's editor
 takes the focus out of the frame. **Anything new that moves the focus between
-documents goes through `focusCameTo`.**
+documents goes through `focusCameTo`.** A key goes where that says, whatever
+view core's focus is in: a script's `iframe.focus()` takes core's focus no
+further than the page's view, and a frame's modal dialog takes it into the
+frame's view and keeps it there as the focus moves on to a sibling. So a key
+a view hears while the focused document is another of its page's is
+dispatched in the realm that runs that document, at what it has focused, else
+its body, and the document whose view heard it hears nothing (`_keyedFrame`).
+Esc is a close request in the focused document's window so, where it was the
+window of whichever view held core's focus.
 
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
@@ -4208,6 +4216,32 @@ as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
 
+**What Escape closes is one stack, the window's close watchers**
+(HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
+`CloseWatcher`, an open dialog and a showing auto or hint popover each take a
+place on it as they open, by their attribute as much as by a method
+(`syncOpenDialogs`), and lose it as they close; a close request processes the
+last group, from its last back. A watcher made with no user activation since
+the last joins the last group, so one Escape closes all a page opened without
+the user, and only one whose group the user's activation made, with that
+activation unspent, may cancel the request. Where scripts run, the old
+"close the last dialog or popover opened" is gone, and that is the point: two
+answers to one Escape fight. Four things are load-bearing. **Anything new a
+close request closes goes on the stack**, with a `held` where the host can
+close it unseen, as it closes a popover or a dialog taken out of the
+document, and is destroyed where it closes, never asked from the key.
+**A manager is a document's**, and a frame's window in the page's realm has
+a `CloseWatcher` of its own (`closeWatcherInterface`), refused once its
+document is not fully active. **The activation that grows the groups is the
+host's to tell** (`_notifyActivation`, before `__event`): the window of the
+document pressed in, those of the documents around it and those of its
+origin's frames under it, each in the realm that runs it (`__activated`),
+since a same-origin frame has a realm of its own; and a cancel spends the
+history-action activation in every realm of the page (`historyConsumed`).
+And **Esc is a close request only after a trusted `keydown` the page let
+be**: a `keypress` or a `keyup`, and a script's `dispatchEvent`, change
+nothing.
+
 **The mouse is a pointer to a page, and one object says what it is over**
 (`scripts/pointers.ts`, over the interfaces in `scripts/ui-events.ts`). A
 press, a release and a move go through the steps Chromium's
@@ -4738,6 +4772,16 @@ closes a way out a DOM binding opens by accident:
   runs nothing there either (`importStaysInPage`). **An escape test reads
   what a refusal hands the page**, and what `import()` hands it, not only
   that it was refused.
+- **A form and a select are proxies too, by index alone** (`indexedProxy`,
+  HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]` and `select[i]` its
+  `options[i]`, which takes an option set at an index. `wrap` hands out the
+  proxy, as it does a document's (`DOC_PROXY`), so every wrapper of one is the
+  proxy and `INDEXED_SELF` maps the target back to it for the traps. Nothing
+  runs for a key that is no array index, and own keys are the indices and a
+  page's expandos, never the facade's fields: **anything new the facade keeps
+  on a wrapper begins with `_`**, or `Object.getOwnPropertyNames(form)` lists
+  it. A form's named properties override its members, which the facade reads
+  itself, so they are not here.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -4990,6 +5034,12 @@ closes a way out a DOM binding opens by accident:
   another graph, so a graph that imports one is handed a module that throws
   what it threw (`_thrower`), one a graph. **Anything new that reports what
   a module script came to goes through `settled`.**
+  **A blob URL a realm made is read by that realm, as the module is asked
+  for** (`_blobModule`): no host has a network for it, so every `import()`
+  of one failed to fetch, and read then, a revocation straight after the
+  `import()` takes nothing. Its type is the response's, held to what the
+  module is imported as (`blobModuleAllowed`); a blob the realm did not make
+  is still the host's to find.
 - **What a page feature-detects or assigns is the IDL's, not the facade's
   reading of it.** A property a style has answers `in`
   (`isStyleProperty`, from `declaredProperties`): Vue 2 writes a name only
@@ -5374,7 +5424,12 @@ closes a way out a DOM binding opens by accident:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
   control to. A bitmap as a file is a PNG the host makes (`encodeImage`,
-  `png.ts`, over node's zlib), whatever type was asked for.
+  `png.ts`, over node's zlib), whatever type was asked for. **A bitmap is in
+  its context's colour space** (`colorSpace`, HTML 4.12.5.1.1), a colour
+  set on it converted there before it is clipped (`colourIn`, the host's
+  `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
+  converts them with `convertPixels`**, as `getImageData`, `putImageData`,
+  `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -5715,6 +5770,12 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+- **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
+  HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
+  scroll and before the `hashchange` a task on, which only a changed fragment
+  tells. A navigation a handler intercepted is no fragment navigation and
+  tells neither. Anything new that commits a fragment navigation keeps that
+  order.
 - **A frame's document says what referred it, and a navigation of its own is
   referred by it** (`DomShared.referrers`, `_frameSources`). Its `referrer` is
   what its request was made with, which a realm of its own reads as much as the
@@ -5739,6 +5800,21 @@ closes a way out a DOM binding opens by accident:
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
   and its window's `navigation` answers for a document that is gone.
+- **A frame whose document runs in a realm of its own is still one with the
+  history above it** (`__frameStepped`, `DomHost.frameStepped`). Its realm
+  keeps no joint history, so what it does to its own session is told up: a
+  push of its own document's entry (`jointPush`), and a navigation to another
+  document (`navigateTo`), as a step or as the place of its last entry. The
+  realm that keeps the history counts the step as the frame's (`unseenSteps`)
+  and keeps an entry for it (`forgottenEntries`), which a session it later
+  keeps for the frame starts with: the step a push of the frame's own brought
+  it by is the first entry's (`selfArrivals`). So **anything new by which a
+  frame's realm writes its history goes through one of those two**, or
+  `history.length` above it does not count it. And **a document that goes to
+  another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
+  7.4.2.2): it tells no `load` at its window or its frame, which is why a
+  navigation planned as a task holds the load until it has run
+  (`loadDelayed`, a form's submission).
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
