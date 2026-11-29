@@ -1189,6 +1189,9 @@ const TIMELINE_GRAMMARS: Record<string, (value: string) => string | null> = {
         ? scrollFunction(fn[2])
         : viewFunction(fn[2]);
     }),
+  // a timeline trigger's source is one of what `animation-timeline` takes
+  'timeline-trigger-source': (value) =>
+    TIMELINE_GRAMMARS['animation-timeline'](value),
   'scroll-timeline-name': (value) => listOf(value, timelineName),
   'view-timeline-name': (value) => listOf(value, timelineName),
   'scroll-timeline-axis': (value) =>
@@ -1931,7 +1934,7 @@ function transformText(word: string): string {
 }
 
 const RANGE_NAME =
-  /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i;
+  /^(?:scroll|cover|contain|entry|exit|entry-crossing|exit-crossing)$/i;
 
 /** One end of a range as its words: `normal`, an offset, or a range's
  *  name with its offset. */

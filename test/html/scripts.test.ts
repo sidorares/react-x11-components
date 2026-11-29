@@ -18998,6 +18998,34 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test('a CSS animation a page holds reads the timeline its style names now, a name found or lost since it was listed', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' #t { height: 10px; animation: k 10s linear; animation-timeline: --b }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () {' +
+      '  var a = document.getElementById("t").getAnimations()[0]; r.push(String(a.timeline));' +
+      '  s.style.scrollTimelineName = "--b";' +
+      '  frame(function () {' +
+      '    r.push(a.timeline instanceof ScrollTimeline && a.timeline.source === s);' +
+      '    s.style.scrollTimelineName = "--a";' +
+      '    frame(function () {' +
+      '      r.push(String(a.timeline));' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['null', true, 'null'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS transition tells the page as it runs, starts, ends and is cut short, and a seek moves what is drawn', async () => {
   const doc = await hosted(
     // b's runs for longer than any test does, and is cut short at the
@@ -20002,6 +20030,30 @@ test('a named timeline an ::after declares has its element for its source', asyn
   );
 });
 
+test('a view timeline reads where its subject is in each named range, and null for one that is none', async () => {
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px } #v { height: 50px }</style>' +
+      '<div id="s"><div class="gap"></div><div id="v"></div><div class="gap"></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'var tl = new ViewTimeline({ subject: document.getElementById("v") });' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      // cover 300 to 450, contain 350 to 400, the scroll 0 to 750
+      'frame(function () { s.scrollTop = 375; frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify(' +
+      '    ["cover", "contain", "entry", "scroll", "nonsense"].map(function (n) {' +
+      '      var t = tl.getCurrentTime(n); return t === null ? null : Math.round(t.value * 100) / 100; })' +
+      '    .concat(String(tl.getCurrentTime()) === String(tl.currentTime)));' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [50, 50, 150, 50, null, true],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS animation a page holds follows its style's play state, pending as pause() and play() are, until the page's own call stands over it, and a style that takes it away cancels it", async () => {
   const doc = await hosted(
     '<style>@keyframes anim { from { opacity: 0 } to { opacity: 1 } }</style>' +
@@ -20266,6 +20318,32 @@ test('a scroll timeline, and a CSS animation on one, are where the last frame ha
       ...['0.5', '50%', '50%'],
       ...['1', '100%', '100%'],
     ],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS animation of 0s on a scroll timeline is an iteration of no length, where auto fills the timeline', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' .t { height: 10px; animation: k linear forwards; animation-timeline: scroll() }' +
+      ' #z { animation-duration: 0s }</style>' +
+      '<div id="s"><div id="c"><div class="t" id="z"></div><div class="t" id="a"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () { s.scrollTop = 100; frame(function () { frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify([' +
+      '    getComputedStyle(document.getElementById("z")).opacity,' +
+      '    getComputedStyle(document.getElementById("a")).opacity]);' +
+      '}); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // a quarter of the way along: past the 0s one's end, a quarter through auto
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['1', '0.25'],
     doc.logs.join('\n'),
   );
 });

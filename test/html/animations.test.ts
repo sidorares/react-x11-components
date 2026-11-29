@@ -60,6 +60,7 @@ import type { HtmlViewNode } from '../../src/html/node.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import { Html } from '../../src/index.js';
 import { holdClock } from '../held-clock.js';
+import { shadowRootOf } from '../../src/html/dom.js';
 import {
   FONTS,
   boxOf,
@@ -3895,6 +3896,7 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
   const { node } = await render(
     '<style>' +
       '#a{animation:a 1s,b 1s;animation-trigger:--t play-forwards play-backwards,none}' +
+      // one trigger an animation (csswg-drafts#12399): two are none
       '#b{animation-trigger:--t play --u pause}' +
       // `animation` sets it back to none
       '#c{animation-trigger:--t play;animation:a 1s}' +
@@ -3914,12 +3916,7 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
     [{ name: '--t', actions: ['play-forwards', 'play-backwards'] }],
     null,
   ]);
-  assert.deepStrictEqual(style('b').animations.triggers, [
-    [
-      { name: '--t', actions: ['play'] },
-      { name: '--u', actions: ['pause'] },
-    ],
-  ]);
+  assert.deepStrictEqual(style('b').animations.triggers, [null]);
   assert.deepStrictEqual(style('c').animations.triggers, [null]);
   assert.deepStrictEqual(style('d').animations.triggers, [
     [{ name: '--t', actions: ['play'] }],
@@ -4416,6 +4413,49 @@ test('a named timeline is found through a timeline-scope, and from anywhere in t
   assert.strictEqual(doc.style('stopped').opacity, 1);
 });
 
+test("a timeline name a shadow tree's rule declares is no name a reference outside it sees", async (t) => {
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+      '.sc{height:50px;overflow:auto} .sc>div{height:150px}' +
+      '#outer{scroll-timeline:--t} #other{scroll-timeline:--o}' +
+      '#target{animation:fade linear;animation-timeline:--t}</style>' +
+      '<div class="sc" id="outer"><div></div></div>' +
+      '<div class="sc" id="other"><div></div></div>' +
+      '<div class="sc" id="host"><template shadowrootmode="open">' +
+      '<style>:host{scroll-timeline:--t}' +
+      ' #own{animation:fade linear;animation-timeline:--t}' +
+      ' #doc{animation:fade linear;animation-timeline:--o}</style>' +
+      '<div id="own"></div><div id="doc"></div><slot></slot></template>' +
+      '<div><div id="target"></div></div></div>',
+  );
+  const scroll = async (id: string, y: number) => {
+    doc.el.scrollElementTo(findById(doc.el.document, id)!, { y });
+    await act();
+    for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+    await act();
+  };
+  await scroll('outer', 25);
+  await scroll('host', 75);
+  await scroll('other', 50);
+  // the document's `--t`, a quarter along, and not the host's, which only
+  // a reference in its tree sees
+  assert.strictEqual(doc.style('target').opacity, 0.25);
+  // and in the tree, its own `--t`, and the document's `--o` around it
+  const inTree = (id: string) => {
+    const root = shadowRootOf(findById(doc.el.document, 'host')!)!;
+    const tree = (
+      doc.el as unknown as {
+        _tree: { styles: Map<object, { style: ComputedStyle }> };
+      }
+    )._tree;
+    return tree.styles.get(findById(root, id)!)!.style.opacity;
+  };
+  assert.strictEqual(inTree('own'), 0.75);
+  assert.strictEqual(inTree('doc'), 0.5);
+});
+
 test('a named timeline an element stops declaring and another takes is followed, where the document finds it once for every animation in it', async (t) => {
   // a page whose elements all run on one named scroll timeline asked the
   // document for it at every frame of every one of them; that is found once
@@ -4454,6 +4494,29 @@ test('a named timeline an element stops declaring and another takes is followed,
   await act();
   await scroll('s2', 50);
   assert.strictEqual(doc.style('one').opacity, 1, 'no timeline, no effect');
+});
+
+test("a view timeline's scroll range is all of its scroller's scroll", async (t) => {
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+      '#s{height:100px;overflow:auto} #s>div{height:100px;margin:400px 0}' +
+      '#target{animation:fade linear both;animation-timeline:view();' +
+      'animation-range:scroll 100px scroll 700px}</style>' +
+      '<div id="s"><div id="target"></div></div>',
+  );
+  const scroll = async (y: number) => {
+    doc.el.scrollElementTo(findById(doc.el.document, 's')!, { y });
+    await act();
+    for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+    await act();
+  };
+  // a scroll of 100 to 700 of its 800, whatever the subject's place
+  await scroll(400);
+  assert.strictEqual(doc.style('target').opacity, 0.5);
+  await scroll(250);
+  assert.strictEqual(doc.style('target').opacity, 0.25);
 });
 
 test('an animation-range narrows the part of a scroll timeline an animation runs over, a named range of a view timeline among them', async (t) => {

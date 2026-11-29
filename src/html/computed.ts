@@ -29,7 +29,11 @@ import {
 import type { Animations } from './css/animation.js';
 import { RANGE_END, RANGE_START } from './css/triggers.js';
 import type { RangeEdge } from './css/triggers.js';
-import { composeShorthand, serializeIdent } from './css/specified.js';
+import {
+  composeShorthand,
+  serializeIdent,
+  specifiedValue,
+} from './css/specified.js';
 import { fontVariantPartText, fontVariantText, urlOf } from './css/style.js';
 import type { CounterChange } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
@@ -330,6 +334,77 @@ function rangeEdgeText(edge: RangeEdge, end: boolean, scale: number): string {
   return offset === (end ? '100%' : '0%') || (!end && edge.offset === 0)
     ? edge.name
     : `${edge.name} ${offset}`;
+}
+
+/**
+ * The trigger properties as they compute (CSS Animation Triggers 1), each
+ * a list as Chromium writes it: `timeline-trigger` and its longhands, an
+ * active range's `auto` end as `auto`, `trigger-scope` and
+ * `animation-trigger`. A source is its canonical form as written.
+ */
+function triggerTexts(
+  style: ComputedStyle,
+  scale: number,
+): Record<string, string> {
+  const t = style.timelineTriggers;
+  const edge = (e: RangeEdge | null, end: boolean) =>
+    e === null ? 'auto' : rangeEdgeText(e, end, scale);
+  const sources = t.sourceText.map(
+    (text) => specifiedValue('timeline-trigger-source', text) ?? text,
+  );
+  const names = t.names.map((n) => n || 'none');
+  // the shorthand, an item a name: its source where it is not `auto`, its
+  // activation range where it is not all of the timeline, and its active
+  // range after a `/` where it is not the activation range's
+  const items = names.map((name, i) => {
+    const words = [name];
+    const source = sources[i % sources.length];
+    if (source !== 'auto') words.push(source);
+    const [a, b] = t.activation[i % t.activation.length];
+    if (a !== RANGE_START || b !== RANGE_END) {
+      words.push(animationRangeText(a, b, scale));
+    }
+    const [c, d] = t.active[i % t.active.length];
+    if (c !== null || d !== null) {
+      const start = edge(c, false);
+      const end = edge(d, true);
+      const named = c !== null && c.name !== null ? c.name : null;
+      words.push(
+        '/',
+        d === null || (named !== null && end === named)
+          ? start
+          : `${start} ${end}`,
+      );
+    }
+    return words.join(' ');
+  });
+  const scope = style.triggerScope;
+  const triggers = style.animations.triggers;
+  return {
+    'timeline-trigger': items.length ? items.join(', ') : 'none',
+    'timeline-trigger-name': names.length ? names.join(', ') : 'none',
+    'timeline-trigger-source': sources.join(', '),
+    'timeline-trigger-activation-range-start': t.activation
+      .map(([a]) => edge(a, false))
+      .join(', '),
+    'timeline-trigger-activation-range-end': t.activation
+      .map(([, b]) => edge(b, true))
+      .join(', '),
+    'timeline-trigger-active-range-start': t.active
+      .map(([c]) => edge(c, false))
+      .join(', '),
+    'timeline-trigger-active-range-end': t.active
+      .map(([, d]) => edge(d, true))
+      .join(', '),
+    'trigger-scope': typeof scope === 'string' ? scope : scope.join(', '),
+    'animation-trigger': triggers
+      .map((list) =>
+        list === null
+          ? 'none'
+          : list.map((x) => [x.name, ...x.actions].join(' ')).join(' '),
+      )
+      .join(', '),
+  };
 }
 
 /** `animation-range` from its ends, the end left out where leaving it out
@@ -1491,6 +1566,21 @@ function cssomAt(
   ruleAndScrollProperties(out, style, scale);
   out.font = fontText(style, out['font-size'], out['font-family'], scale);
   out['text-decoration'] = textDecorationText(out, style);
+  // the trigger properties, each by its name
+  const trig = triggerTexts(style, scale);
+  out['timeline-trigger'] = trig['timeline-trigger'];
+  out['timeline-trigger-name'] = trig['timeline-trigger-name'];
+  out['timeline-trigger-source'] = trig['timeline-trigger-source'];
+  out['timeline-trigger-activation-range-start'] =
+    trig['timeline-trigger-activation-range-start'];
+  out['timeline-trigger-activation-range-end'] =
+    trig['timeline-trigger-activation-range-end'];
+  out['timeline-trigger-active-range-start'] =
+    trig['timeline-trigger-active-range-start'];
+  out['timeline-trigger-active-range-end'] =
+    trig['timeline-trigger-active-range-end'];
+  out['trigger-scope'] = trig['trigger-scope'];
+  out['animation-trigger'] = trig['animation-trigger'];
   const xs = style.borderRadius;
   const ys = style.borderRadiusY ?? xs;
   CORNERS.forEach((corner, i) => {

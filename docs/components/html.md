@@ -2948,7 +2948,11 @@ no transform on it or between it and its scroller moving it, and for a
 subject in sticky boxes, each of its ranges from the scroll at which an
 edge of it crosses an edge of the scrollport as the boxes actually move
 it — held at their insets as far as their containing blocks let them, and
-then on with the scroll. A frame measures each
+then on with the scroll.
+A `ViewTimeline`'s `getCurrentTime(name)` is where its subject is in that
+named range, `scroll` among them, as a percentage of it, and null for a name
+that is none or an inactive timeline.
+A frame measures each
 again, and a page reads the time the last frame had until the next: a
 script that scrolls, or that changes what the source holds, reads the
 time it had, as an animation on it is drawn.
@@ -7866,6 +7870,10 @@ declare it, as though the root took every name, and never one a page's script
 has taken out of the document since the boxes were last built; an element
 whose own `timeline-scope` takes a name keeps what it and its subtree declare
 by it from outside; and `none`, no timeline and no effect.
+A timeline's name is tree-scoped (CSS Scoping 1, 3.5): one a shadow tree's
+rule declares, by `:host` or `::slotted()`, is seen by a reference written in
+that tree or one inside it, and not by the document's, where the document's
+names are seen from every tree.
 What the document's scan of every style comes to for a name is kept while the
 styles are as they were (`_stylesMoved` is told wherever they are replaced),
 since a page whose elements all run on one named timeline asked it for each of
@@ -7873,7 +7881,8 @@ them at every frame of a scroll: 66,000 scans of 570 styles for twenty notches
 of rida.dev's, some 40 ms a notch.
 **Anything new that replaces or takes out `tree.styles` entries calls
 `_stylesMoved`**, or a named timeline is found where it no longer is.
-Its timing is a proportion of the timeline, an `auto` duration filling it, and
+Its timing is a proportion of the timeline, an `auto` duration filling it and
+one of `0s` an iteration of no length, and
 at the end of its scroller's scroll its end is held, as Web Animations 2's
 timeline boundary has it.
 It is styled again when a scroll or a layout moves its timeline, and asks for
@@ -7887,6 +7896,8 @@ as a page's `pause()` does: played again, it is where the scroll has it.
 A timeline a page's script sets on one (`animation.timeline`) stands over
 its `animation-timeline` from then on, and `null` holds it where it was
 (CSS Animations 2, 4.2).
+A CSS animation a page holds reads as its `timeline` the one its style names
+now, a name found or lost since `getAnimations()` listed it.
 One whose `animation-timeline` comes to the document's keeps its progress
 through its effect, as that much of its timing on the clock (Web Animations 2,
 "setting the timeline of an animation"), where it started again from 0.
@@ -7901,7 +7912,8 @@ frame still takes the most it could hold the subject back and carry it on.
 `animation-range`, and its `-start` and `-end`, narrow the part of the
 timeline it runs over: a percentage or a length into the whole timeline, or
 into a named range of a view timeline (`cover`, `contain`, `entry`, `exit`,
-`entry-crossing`, `exit-crossing`).
+`entry-crossing`, `exit-crossing`, and `scroll`, all of its scroller's
+scroll).
 A keyframe selector may be a timeline offset — a range's name and any
 percentage of it, `cover 0%` — and so may a script's keyframe `offset`, as
 `"contain 25%"` or a `TimelineRangeOffset`: on a view timeline the frame is
@@ -8060,9 +8072,9 @@ it tells no `animationstart` until that action plays it.
 An action is what the animation's own method does: `play` resumes one a
 page's `pause()` held and plays no finished one again, `replay` restarts one
 wherever it is, and a page's object of it follows what an action did.
-An entry may hear several triggers, `--a play --b pause`, and the list repeats
-as the other animation lists do; the `animation` shorthand sets it back to
-`none`.
+An entry hears one trigger, with one action or two (csswg-drafts#12399), and
+the list repeats as the other animation lists do; the `animation` shorthand
+sets it back to `none`.
 A trigger is defined by `timeline-trigger` — a name, a source, an activation
 range and after a `/` an active range — or its longhands
 (`timeline-trigger-name`, `-source`, `-activation-range` and its `-start` and
@@ -8080,7 +8092,10 @@ A range is `normal`, a length or a percentage, or one of `cover`, `contain`,
 percentage into it.
 A trigger activates when its timeline is inside its activation range and
 deactivates when it leaves its active range, which is the activation range
-where none is given.
+where none is given, and either end of which may be `auto`, the activation
+range's; a name of `none` in a list defines no trigger at its place.
+`getComputedStyle` reads each of them back as Chromium writes them, lengths
+resolved and a source in its canonical form.
 It is asked after each layout and each scroll, an element's or the pane's.
 An animation hears the last element in the document's order to define the
 name, but one defined inside an element whose `trigger-scope` names it, or is
