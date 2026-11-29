@@ -22895,7 +22895,8 @@ function changesCascade(
         ((name === 'href' ||
           name === 'media' ||
           name === 'disabled' ||
-          name === 'title') &&
+          name === 'title' ||
+          name === 'type') &&
           isSheetLink(el))
       );
     case 'meta':
