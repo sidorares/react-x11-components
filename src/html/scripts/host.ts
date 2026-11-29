@@ -7143,12 +7143,18 @@ export class DomHost {
         );
         if (data.length !== width * height * 4) return null;
         if (filter.steps) {
-          // a shadow's `currentColor` is the canvas's colour, which the
-          // context's own colours never are: black where none is known
+          // a shadow's colour as the context reads one, a system colour
+          // among them; its `currentColor` is the canvas's colour, which
+          // the context's own colours never are: black where none is known
           const steps = filter.steps.map((step) =>
-            step.kind === 'shadow' && /^currentcolor$/i.test(step.color)
-              ? { ...step, color: 'black' }
-              : step,
+            step.kind !== 'shadow'
+              ? step
+              : {
+                  ...step,
+                  color: /^currentcolor$/i.test(step.color)
+                    ? 'black'
+                    : canvasColorValue(step.color),
+                },
           );
           runSteps(data, width, height, steps);
         } else {
