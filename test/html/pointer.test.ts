@@ -1162,12 +1162,13 @@ test(':active is what a press holds down, all around it and a label’s control,
   // the text's own colour, which none of the rules gives
   const plain = color('s');
   const field = color('i');
-  assert.ok(plain && plain !== 'rgb(1, 2, 3)');
-  // the element and every element around it, the one rule over the other
+  assert.ok(plain && plain !== 'rgb(4, 5, 6)');
+  // the element and every element around it: `div:active > span` is the
+  // more specific of the two rules that hold
   el.setActive(findById(el.document, 's')!);
   await act();
   assert.ok(el.isActive(findById(el.document, 'd')!));
-  assert.strictEqual(color('s'), 'rgb(1, 2, 3)');
+  assert.strictEqual(color('s'), 'rgb(4, 5, 6)');
   assert.ok(treeOf(el) === tree, 'restyled in place');
   // a label's control with it
   el.setActive(findById(el.document, 'l')!);
