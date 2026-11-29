@@ -814,6 +814,48 @@ metric(
 );
 
 metric(
+  'baseline-source sits an inline-block on its first or its last baseline, clipped or not',
+  async () => {
+    // CSS Inline 3, 4.1: `first` and `last` name the baseline an
+    // inline-level box sits on, and the legacy rule that stands one that
+    // clips on its bottom margin edge is `auto`'s alone. A fieldset's last
+    // is its content's, past its rendered legend.
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px sans-serif}' +
+        '.b{display:inline-block;width:120px}</style>' +
+        '<div id="a">x<span class="b" style="baseline-source:first">' +
+        '<div id="a1">one</div><div>two</div></span></div>' +
+        '<div id="b">x<span class="b" style="baseline-source:first;' +
+        'overflow:hidden"><div id="b1">one</div><div>two</div></span></div>' +
+        '<div id="c">x<span class="b" style="baseline-source:last;' +
+        'overflow:hidden"><div>one</div><div id="c1">two</div></span></div>' +
+        '<div id="d">x<span class="b" style="display:inline-flex;' +
+        'flex-direction:column;baseline-source:last"><div>one</div>' +
+        '<div id="d1">two</div></span></div>' +
+        '<div id="e">x<fieldset class="b" style="baseline-source:last">' +
+        '<div id="e1">one</div><legend>legend</legend></fieldset></div>',
+      300,
+    );
+    const el = view(node);
+    const baselineOf = (id: string) => {
+      const [line] = linesOf(el, id);
+      return line.y + line.baseline;
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} and ${b}`);
+    near(baselineOf('a'), baselineOf('a1'), 'first');
+    near(baselineOf('b'), baselineOf('b1'), 'first, clipped');
+    near(baselineOf('c'), baselineOf('c1'), 'last, clipped');
+    near(baselineOf('d'), baselineOf('d1'), "an inline flex box's last");
+    near(
+      baselineOf('e'),
+      baselineOf('e1'),
+      "a fieldset's last, past its legend",
+    );
+  },
+);
+
+metric(
   'a button with no line in it sits on the bottom of its content box',
   async () => {
     // An inline-block with no line box in it sits on the bottom of its
