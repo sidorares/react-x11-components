@@ -2899,6 +2899,85 @@ test('the scroll-driven animation properties take their grammars, and are kept w
   );
 });
 
+test('the trigger properties el.style is handed take their grammars, and their shorthands set their longhands and read back from them', () => {
+  const v = specifiedValue;
+  for (const [prop, given, kept] of [
+    ['timeline-trigger-activation-range-start', 'cover 0%', 'cover'],
+    [
+      'timeline-trigger-activation-range-end',
+      'exit 1%, contain 100%',
+      'exit 1%, contain',
+    ],
+    ['timeline-trigger-active-range-start', '0', '0px'],
+    [
+      'timeline-trigger-active-range-end',
+      'contain calc(10px + 10%)',
+      'contain calc(10% + 10px)',
+    ],
+    ['timeline-trigger-active-range-end', 'auto', 'auto'],
+    ['timeline-trigger-name', '--a, none', '--a, none'],
+    ['timeline-trigger-source', 'view(1px 2px y)', 'view(y 1px 2px)'],
+    ['timeline-trigger-source', 'scroll(y root)', 'scroll(root y)'],
+    ['timeline-trigger-active-range', 'normal', 'normal'],
+    ['timeline-trigger-activation-range', 'entry 0%, exit', 'entry, exit'],
+    [
+      'timeline-trigger',
+      '--t view() normal normal / cover auto',
+      '--t view() / cover',
+    ],
+    [
+      'timeline-trigger',
+      '--t view() contain 0% contain 100%',
+      '--t view() contain',
+    ],
+    ['animation-trigger', '--a play pause, none', '--a play pause, none'],
+    ['trigger-scope', 'ALL', 'all'],
+  ] as const) {
+    assert.strictEqual(v(prop, given), kept, `${prop}: ${given}`);
+  }
+  for (const [prop, bad] of [
+    ['timeline-trigger-active-range-start', 'auto contain'],
+    ['timeline-trigger-activation-range-end', 'none'],
+    ['timeline-trigger-activation-range', '1s'],
+    ['timeline-trigger', '--t view() /'],
+    ['timeline-trigger', '--t view() contain contain cover'],
+    ['animation-trigger', '--a play --b play'],
+    ['animation-trigger', '--a play pause reset'],
+  ] as const) {
+    assert.strictEqual(v(prop, bad), null, `${prop}: ${bad}`);
+  }
+  const longhands = expandShorthand(
+    'timeline-trigger',
+    '--t view() contain 20% / cover 10%, --u',
+  )!;
+  assert.deepStrictEqual(longhands, [
+    ['timeline-trigger-name', '--t, --u'],
+    ['timeline-trigger-source', 'view(), auto'],
+    ['timeline-trigger-activation-range-start', 'contain 20%, normal'],
+    ['timeline-trigger-activation-range-end', 'contain, normal'],
+    ['timeline-trigger-active-range-start', 'cover 10%, auto'],
+    ['timeline-trigger-active-range-end', 'cover, auto'],
+  ]);
+  const kept = new Map(longhands);
+  assert.strictEqual(
+    composeShorthand('timeline-trigger', (n) => kept.get(n) ?? null),
+    '--t view() contain 20% / cover 10%, --u',
+  );
+  assert.deepStrictEqual(
+    expandShorthand('timeline-trigger-active-range', '10%'),
+    [
+      ['timeline-trigger-active-range-start', '10%'],
+      ['timeline-trigger-active-range-end', 'auto'],
+    ],
+  );
+  kept.set('timeline-trigger-activation-range-end', 'normal, 50%, 1%');
+  assert.strictEqual(
+    composeShorthand('timeline-trigger', (n) => kept.get(n) ?? null),
+    '',
+    'lists of other lengths make none',
+  );
+});
+
 /**
  * A `::before` or an `::after` of every kind of box, and the elements whose
  * margins are read the same way (`e-…`). Every value is what Chrome 156

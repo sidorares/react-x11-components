@@ -8059,6 +8059,10 @@ A trigger is defined by `timeline-trigger` — a name, a source, an activation
 range and after a `/` an active range — or its longhands
 (`timeline-trigger-name`, `-source`, `-activation-range` and its `-start` and
 `-end`, `-active-range` and its, and `timeline-trigger-range`).
+A script's `el.style` takes each of them only as its grammar has it and keeps
+it as Chromium writes it, and sets `timeline-trigger` and the two range
+shorthands as their longhands, which it reads back as the shorthand where
+their lists are as long as each other.
 Its source is `view()`, the element's view progress timeline in the nearest
 scroll container, or in the pane for the root, with an axis and insets;
 `auto`, which is `view()`; or `scroll()`, a scroller's progress, `nearest`,
