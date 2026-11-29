@@ -2097,6 +2097,20 @@ right here is one the page never hears. **Nothing else about a press on what
 the document draws focuses it**, as a click focuses a `<button>` in Chrome and
 does not in Safari: the page's `mousedown` is the way in.
 
+**An option's `selected` attribute is its selectedness, and its default is
+kept aside** (`SELECTED_DEFAULTS`, `SELECTED_DIRTY`, `setSelectedness`,
+HTML 4.10.10), as a box's dirty checkedness is. `:checked`, the widget and
+the entry list read the attribute, so it holds what is selected; once
+anything but the option's own content attribute decided that — a script's
+`selected`, a select's `value` or `selectedIndex`, the user, another option of
+a drop-down chosen — the content attribute a page set is kept apart, and the
+host's `attr` and `attrs` answer it. **Anything new that changes which
+options are selected goes through `setSelectedness`**, which keeps the
+defaults, deselects the rest of a drop-down and returns the change records to
+tell; written to `attribs.selected` directly, a page's `getAttribute` reads
+the choice and a reset leaves it. The realm asks the host what is selected
+(`selectedness`), never `hasAttribute('selected')`.
+
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
 `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`,
