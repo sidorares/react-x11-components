@@ -221,7 +221,9 @@ async function sockets(
     trusting.setDefaultCACertificates!(roots);
     await server.stop();
   });
-  return { ...server, origin: `https://localhost:${server.port}` };
+  // onto the server itself, whose `connections` is a getter a copy would read
+  // once
+  return Object.assign(server, { origin: `https://localhost:${server.port}` });
 }
 
 /** A socket opened through `network`'s seam for a page at `origin`: what it
