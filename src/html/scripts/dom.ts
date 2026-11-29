@@ -7796,6 +7796,16 @@ export function installDom(
      *  timeline is active and its start time aligned — never synchronously
      *  (Web Animations 1, 4.4.7). */
     _schedulePending(): void {
+      // on a progress-based timeline it waits for the frame, which takes
+      // the timeline's time up first: run sooner, it would read the scroll
+      // the last frame had, not the one the page just made (Scroll-driven
+      // Animations 1, 6.1). A CSS animation's is the cascade's to run
+      // (`followStyle`).
+      if (this._finite() && !(this instanceof CSSAnimation)) {
+        scrollLinked.add(this);
+        wantFrame();
+        return;
+      }
       Promise.resolve().then(() => this._tryPending());
     }
     /** The pending task, where it is ready; whether it ran. */
