@@ -56,8 +56,8 @@ import {
   edgesOf,
   fillsOf,
   findById,
+  drawnText,
   h,
-  lineTextsOf,
   linesOf,
   metric,
   pixelsIn,
@@ -1646,7 +1646,14 @@ test('an option shows its label, or its text where it has none, as one line what
       '</select>',
   );
   const el = view(node);
-  const shown = (id: string) => lineTextsOf(el, id).join('|');
+  // the text it draws, which a list box's rows are, selectable or not
+  const text = drawnText(el);
+  const shown = (id: string) =>
+    linesOf(el, id)
+      .map((line) =>
+        line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
+      )
+      .join('|');
   assert.strictEqual(shown('a'), 'Label', 'its label');
   assert.strictEqual(shown('b'), 'Text', 'an empty one is its text');
   assert.strictEqual(shown('c'), 'ab', 'on one line');
