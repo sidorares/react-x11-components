@@ -1,5 +1,6 @@
 // <Html scripts>' document accessors WPT's `html/dom/documents/` reads:
-// `document.title` set where there is a head to put one in (HTML 3.1.3),
+// `document.title` set where there is a head to put one in (HTML 3.1.3), a
+// title's `text` (4.2.2),
 // `document.lastModified` (3.1.2), `DOMStringList`'s arguments, and a
 // page's `:lang()` in a shadow tree.
 import assert from 'node:assert/strict';
@@ -40,6 +41,22 @@ test('a title is set only where the document element is HTML’s and has a head'
        made.localName, made.firstChild];`,
   );
   assert.deepEqual(out, ['', 0, '', 'title', null]);
+});
+
+test('a title’s text is its text children’s, and setting it replaces all it holds', async () => {
+  // HTML 4.2.2, `title.text`: child text content, so neither a comment nor
+  // what an element in it holds; set, its children are the one text
+  const out = await inPage(
+    `var t = document.createElement('title');
+     t.appendChild(document.createComment('COMMENT'));
+     t.appendChild(document.createTextNode(' a  '));
+     t.appendChild(document.createElement('b')).textContent = 'ELEMENT';
+     t.appendChild(document.createTextNode('b'));
+     var read = [t.text, t.textContent];
+     t.text = ' c ';
+     return read.concat([t.childNodes.length, t.firstChild.data, t.text]);`,
+  );
+  assert.deepEqual(out, [' a  b', ' a  ELEMENTb', 1, ' c ', ' c ']);
 });
 
 test('lastModified is now, as MM/DD/YYYY hh:mm:ss in local time', async () => {
