@@ -707,6 +707,27 @@ test("a table's border, frame and rules give it and its cells HTML's borders", a
   assert.strictEqual(look('g'), '0 hidden 3 outset', 'lhs shows the left');
 });
 
+test("a collapsed table's parts read the border widths they compute to, not their share of the grid's", async () => {
+  // what layout gives a cell of a collapsing table is half the border its
+  // grid draws, none at a hidden edge, and a row or a group none at all
+  // (CSS 2.1 17.6.2); `getComputedStyle` reads the computed widths, as
+  // browsers do
+  const { node } = await render(
+    '<table id="t" rules="all"><tbody id="g"><tr id="r"><td id="c">x</td></tr>' +
+      '</tbody></table>' +
+      '<table rules="rows"><tr id="w"><td>x</td></tr></table>',
+  );
+  const el = view(node);
+  const read = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)![prop];
+  assert.strictEqual(read('c', 'border-top-width'), '1px', 'a cell');
+  assert.strictEqual(read('c', 'border-left-width'), '1px', 'at a hidden edge');
+  assert.strictEqual(read('t', 'border-top-style'), 'hidden');
+  assert.strictEqual(read('t', 'border-top-width'), '0px');
+  assert.strictEqual(read('w', 'border-top-width'), '1px', 'a row its rule');
+  assert.strictEqual(read('w', 'border-left-width'), '0px');
+});
+
 test('a dimension attribute is digits, a fraction and a percent, and a table and a cell take no zero', async () => {
   // HTML 2.3.4.4, "rules for parsing dimension values", and 15.3.8's
   // "maps to the dimension property (ignoring zero)"

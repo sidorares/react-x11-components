@@ -13589,6 +13589,7 @@ function presentationHints(
     tag === 'img' ||
     tag === 'object' ||
     tag === 'embed' ||
+    tag === 'marquee' ||
     (tag === 'input' &&
       (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
   ) {
@@ -13674,6 +13675,7 @@ function ratioHint(
 
 const SIZED = new Set([
   'img',
+  'marquee',
   'table',
   'td',
   'th',
