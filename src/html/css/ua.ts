@@ -239,13 +239,18 @@ q::after { content: close-quote; }
    'href' is an anchor, not a link, and is drawn as the text around it. */
 a[href] { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
 
+/* HTML's rendering of a rule (15.3.11): a grey box an inset border's
+   height, of no content, beside the floats around it as anything that hides
+   its overflow is; a colour or \`noshade\` draws it solid */
 hr {
+  color: gray;
+  border-style: inset;
+  border-width: 1px;
   margin-block: 0.5em;
   margin-inline: auto;
-  border: none;
-  border-top: 1px solid ${look.borderColor};
-  height: 0;
+  overflow: hidden;
 }
+hr[color], hr[noshade] { border-style: solid; }
 
 img { display: inline-block; }
 /* an image whose sizes is its laid-out width is laid out as though it had
