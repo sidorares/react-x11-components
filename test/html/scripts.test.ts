@@ -14555,12 +14555,14 @@ test('an output is a labelable control whose value is its text, its default kept
       'r.push(o.labels.length && o.labels[0].id, document.getElementById("l1").control === o);' +
       'r.push(String(document.getElementById("l2").control), String(document.getElementById("h").labels));' +
       'r.push(document.getElementById("p").labels[0].id);' +
+      'var fs = document.createElement("fieldset"), lg = document.createElement("legend");' +
+      'fs.appendChild(lg); r.push(lg.form); document.getElementById("f").appendChild(fs); r.push(lg.form.id);' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.equal(
     doc.text('out'),
-    'output|5|5|f|a b|false|x|5|x|x|d|d|d|e|true|false|""|false|l1|true|null|null|l3',
+    'output|5|5|f|a b|false|x|5|x|x|d|d|d|e|true|false|""|false|l1|true|null|null|l3||f',
     doc.logs.join('\n'),
   );
 });

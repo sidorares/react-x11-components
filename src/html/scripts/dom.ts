@@ -22552,7 +22552,14 @@ export function installDom(
   class HTMLDListElement extends HTMLElement {}
   class HTMLTableCaptionElement extends HTMLElement {}
   class HTMLTableColElement extends HTMLElement {}
-  class HTMLLegendElement extends HTMLElement {}
+  class HTMLLegendElement extends HTMLElement {
+    /** The form of the fieldset it is the child of, or null (HTML
+     *  4.10.16). */
+    get form(): Any {
+      const parent = this.parentNode;
+      return parent instanceof HTMLFieldSetElement ? parent.form : null;
+    }
+  }
   class HTMLOptGroupElement extends HTMLElement {}
   class HTMLDataListElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
