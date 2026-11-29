@@ -84,7 +84,7 @@ import {
   isDefinedElement,
   isForeign,
   isStyleOrScript,
-  isStylePreload,
+  preloadKind,
   inActiveTransition,
   isModal,
   setActiveTransition,
@@ -12607,14 +12607,15 @@ export class DomHost {
 
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
-   * anything but a sheet, whose `<Html>` holds to its own: asked for, so
+   * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
+   * a sheet, an image, a script, a font): asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
   private _preloadLink(el: Element): void {
     const { rel, href } = el.attribs;
-    if (!rel || !href || isForeign(el) || isStylePreload(el)) return;
+    if (!rel || !href || isForeign(el) || preloadKind(el)) return;
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     if (!prefetch && !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)) {
       return;

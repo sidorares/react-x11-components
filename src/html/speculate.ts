@@ -403,7 +403,7 @@ function contextOf(script: Element): string[] {
 
 /** The destination a speculated request is fetched as, which a policy
  *  holds it to (Fetch 2.2.5). */
-export type SpeculativeDestination = 'image' | 'style' | 'script';
+export type SpeculativeDestination = 'image' | 'style' | 'script' | 'font';
 
 /**
  * Whether the policies a speculative parse met itself, in `<meta>`s that

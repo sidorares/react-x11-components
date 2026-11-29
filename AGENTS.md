@@ -4491,7 +4491,7 @@ so only the scan ever sees them. Five things are load-bearing.
 
 - **A stand-in is asked for by the rules the real element is**
   (`_speculatedAsk`): `_sweep`'s for an image and a sheet — `imageUrlOf`,
-  `linkApplies`, `isStylePreload`, `ImageSources.speculate`, which chooses
+  `linkApplies`, `preloadKind`, `ImageSources.speculate`, which chooses
   as `choose` does and keeps nothing — and the runner's for a script, its
   type, its `nomodule` and its CORS mode. So **anything new the parse asks
   for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
@@ -4950,8 +4950,12 @@ closes a way out a DOM binding opens by accident:
   is still to hear it.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
-  network's cache to whatever asks next. `as=style` is `<Html>`'s own
-  (`isStylePreload`). Squoosh's loader waits on it before it adds the script,
+  network's cache to whatever asks next. `as=style`, `image`, `script` and
+  `font` are `<Html>`'s own (`preloadKind`), the parse's and a script's alike:
+  an image and a sheet through the store, which the element finds it in, and a
+  script and a font through the host (`_askPreload`), whose cache the engine
+  and the fonts find it in, each told as it settles (`_tellSheets`). **Anything
+  new `preloadKind` answers for leaves `_preloadLink`**, or it is fetched twice. Squoosh's loader waits on it before it adds the script,
   and with neither told, its editor never loaded. **What a page draws of its
   own `blob:` URL is answered in `useScriptedHtml`** (`onResource`,
   `__blobBytes`), since no host could fetch one, a turn later, as it is asked
