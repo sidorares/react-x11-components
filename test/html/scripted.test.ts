@@ -231,6 +231,50 @@ test('a JSON and a text module are asked of onResource with their type, and are 
   );
 });
 
+test("what a module imports is asked for under its graph's fetch options, referred from the module that imports it", async (t) => {
+  if (!(await preloadHtmlScripts())) return t.skip();
+  const asked: ResourceRequest[] = [];
+  const page = await shown(
+    '<p id="out"></p>' +
+      '<script type="module" src="https://cdn.test/root.js" crossorigin="use-credentials" referrerpolicy="origin"></script>',
+    {
+      onResource: (request) => {
+        if (request.kind !== 'script') return null;
+        asked.push(request);
+        const file = request.url.slice(request.url.lastIndexOf('/') + 1);
+        const answer = (text: string, policy?: string) => ({
+          kind: 'script' as const,
+          bytes: new TextEncoder().encode(text),
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', 'https://example.test'],
+            ['access-control-allow-credentials', 'true'],
+            ...(policy ? [['referrer-policy', policy]] : []),
+          ] as [string, string][],
+        });
+        if (file === 'root.js') return answer("import './a.js';");
+        if (file === 'a.js') return answer("import './b.js';", 'no-referrer');
+        return answer("document.getElementById('out').textContent = 'ran';");
+      },
+      scripts: true,
+    },
+  );
+  assert.equal(await until(page, 'out', (s) => s !== ''), 'ran');
+  assert.deepEqual(
+    asked.map((r) => [
+      r.url.slice(r.url.lastIndexOf('/') + 1),
+      r.cors?.mode,
+      r.referrer ?? null,
+      r.referrerPolicy,
+    ]),
+    [
+      ['root.js', 'use-credentials', null, 'origin'],
+      ['a.js', 'use-credentials', 'https://cdn.test/root.js', 'origin'],
+      ['b.js', 'use-credentials', 'https://cdn.test/a.js', 'no-referrer'],
+    ],
+  );
+});
+
 test('a page with no scripts.fetch has no network: its requests fail, and nothing else is asked', async (t) => {
   if (!(await preloadHtmlScripts())) return t.skip();
   const page = await shown(

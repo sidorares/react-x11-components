@@ -515,6 +515,15 @@ export interface FetchRequest {
    * client's address under the default policy.
    */
   referrer?: string | null;
+  /**
+   * The policy `referrer` was worked out under, for a network that follows
+   * the request's redirects itself: it works each hop's out again from what
+   * the hop before came to, under this or the policy a redirect's
+   * `Referrer-Policy` says (Fetch 4.4, "HTTP-redirect fetch"). Absent, a
+   * redirect carries what the first hop did. A host that takes the hops
+   * itself (`redirect: 'manual'`) has nothing to do with it.
+   */
+  referrerPolicy?: string;
 }
 /** A dedicated worker the page asked for (`new Worker`), as the host
  *  starts it: its script's address, its kind and its name, the script
@@ -531,8 +540,14 @@ export interface WorkerInit {
   /** What opens the keys its owner makes (`subtle.ts`). */
   keySecrets: Uint8Array[];
   /** Its owner's referrer policy, which a worker whose script is a blob
-   *  URL's has, as it has no response to say one (HTML 10.2.5.1). */
+   *  URL's has, as it has no response to say one (HTML 10.2.5.1), and
+   *  which its own script is asked for under. */
   referrerPolicy?: string;
+  /** Its owner's address as it was when the worker was made, which its own
+   *  script's `Referer` is made from (HTML 10.2.6.3 and 10.2.6.4: fetched
+   *  with the owner for its client, Referrer Policy 8.3), null where the
+   *  owner has none to give. Absent, the network's client's. */
+  referrer?: string | null;
   /** Its owner's Content Security Policies, as the headers that would say
    *  them, which a worker whose script is a blob's or a `data:` URL's has
    *  (CSP 3, 4.2.1). */
@@ -604,6 +619,20 @@ export interface FrameShown {
 }
 
 /** A form's POST into a frame its target names (`navigateFrame`). */
+/** What a lazy `<iframe>`'s navigation began to wait with (`_waitsLazily`):
+ *  the address its `src` resolved to then, against the base the document had
+ *  then, and the blob a blob URL held then. */
+interface LazyFrame {
+  src: string | null;
+  blob: FetchResponse | null;
+}
+
+/** Whether an `<iframe>`'s `loading` attribute is in its Lazy state (HTML
+ *  2.5.7): the keyword in any case, and anything else, or none, is Eager. */
+function lazyFrame(frame: Element): boolean {
+  return (frame.attribs.loading ?? '').toLowerCase() === 'lazy';
+}
+
 export interface FramePost {
   /** Bytes where a file is in it. */
   body: string | Uint8Array;
@@ -709,6 +738,10 @@ export interface HandleInternals {
   /** Whether an `<embed>` may hold a document, by what the document renders
    *  of it (`HtmlViewNode.embedRendered`). Null until it has styles. */
   embedRendered(element: Element): boolean | null;
+  /** Whether a lazy `<iframe>` is near what can be seen, as a lazy image is
+   *  (`HtmlViewNode.lazyNear`): false where it has no box, null where the
+   *  document owes the layout that would say. */
+  lazyNear(element: Element): boolean | null;
   /** Whether the document has something mounted over an embedded element,
    *  as it last reported them (`HtmlViewNode.mountsEmbedded`). Null where it
    *  owes a layout. */
@@ -2614,6 +2647,34 @@ function publicSuffixOf(host: string): string {
   return list?.(host) ?? host.slice(host.lastIndexOf('.') + 1);
 }
 
+/** The keys `DomHost.opaqueKey` hands a realm, by the opaque origin. */
+const OPAQUE_KEYS = new WeakMap<object, string>();
+let opaqueKeyCount = 0;
+
+/**
+ * A tuple origin's site, as `Origin.isSameSite` compares them (HTML 7.1.1.2,
+ * "obtain a site"): its scheme and its host's registrable domain, or the
+ * host itself where it has none — an IP address, or a public suffix.
+ */
+function originSite(serialized: string): string {
+  let host: string;
+  let scheme: string;
+  try {
+    ({ hostname: host, protocol: scheme } = new URL(serialized));
+  } catch {
+    return serialized;
+  }
+  let site = host;
+  if (!isAddress(host)) {
+    const suffix = publicSuffixOf(host);
+    if (suffix && suffix !== host && host.endsWith(`.${suffix}`)) {
+      const above = host.slice(0, host.length - suffix.length - 1);
+      site = `${above.slice(above.lastIndexOf('.') + 1)}.${suffix}`;
+    }
+  }
+  return `${scheme}//${site}`;
+}
+
 /**
  * What `document.domain` may be set to from a document whose effective
  * domain is `host` (HTML 7.1.1, "is a registrable domain suffix of or is
@@ -3342,6 +3403,10 @@ export class DomHost {
   /** When the document's response says it was last modified, in ms since
    *  the epoch, or NaN where it says nothing (`Last-Modified`). */
   lastModified = NaN;
+  /** What the document's response says in `Refresh`, isomorphic-decoded:
+   *  a declarative refresh as a `<meta http-equiv=refresh>` is one (HTML
+   *  7.4.6.1). Null where it says nothing. */
+  refresh: string | null = null;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -3368,6 +3433,17 @@ export class DomHost {
   get opaqueOrigin(): object | null {
     if (this._origin() !== 'null') return null;
     return this.creatorOrigin ?? this._opaqueOwn;
+  }
+
+  /** What a page's realm tells this document's opaque origin by (HTML
+   *  7.1.1.3, `Origin`): one string for each `opaqueOrigin`, and null for a
+   *  tuple origin. */
+  get opaqueKey(): string | null {
+    const opaque = this.opaqueOrigin;
+    if (!opaque) return null;
+    let key = OPAQUE_KEYS.get(opaque);
+    if (!key) OPAQUE_KEYS.set(opaque, (key = `h${++opaqueKeyCount}`));
+    return key;
   }
 
   /** What this document's sandbox takes from it (`./sandbox.ts`). */
@@ -5684,6 +5760,7 @@ export class DomHost {
           this._forceAsync.set(el, false);
         }
         this._changed(el, 'attributes', name, oldValue);
+        if (name === 'loading') this._lazyLoadingChanged(el);
         // a frame given another address, or another `srcdoc`, goes there:
         // where its document is this realm's, once its `navigate` lets it
         // (`frameAttributeNavigate`), which the address answered is for
@@ -5705,6 +5782,23 @@ export class DomHost {
       }
       // the namespace `setAttributeNS` gives an attribute, which no prefix
       // around it need say, for what a selector reads of it
+      // the scripts `createContextualFragment` parsed, which run as they
+      // are put in a document as a parser's would not (DOM's Range,
+      // "unmark all scripts in fragment as already started"); made by a
+      // parser, their `async` is not forced on, so an external one runs in
+      // the order it went in, as soon as it can (HTML 4.12.1.1)
+      case 'scriptsUnstarted': {
+        const at = this._node(a);
+        const kids = 'children' in at ? at.children : [];
+        for (const el of DomUtils.findAll(
+          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+          kids as AnyNode[],
+        )) {
+          this.inert.delete(el);
+          if (!this._forceAsync.has(el)) this._forceAsync.set(el, false);
+        }
+        return null;
+      }
       case 'attrSpace': {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);
@@ -5725,6 +5819,7 @@ export class DomHost {
           ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'disabled' && el.name === 'link') enableLink(el);
           this._changed(el, 'attributes', name, oldValue);
+          if (name === 'loading') this._lazyLoadingChanged(el);
           // a frame that loses its `srcdoc` goes to its `src`, and one that
           // loses its `src` to `about:blank`
           if (this._sendsFrame(el, name, false)) {
@@ -6550,7 +6645,11 @@ export class DomHost {
           origin: this._origin(),
           secure: this._secureContext(),
           keySecrets: keySecrets(this._keySecret()),
+          // its script is asked for with this document for its client, as it
+          // is now: a shared worker's by the document that made it, whatever
+          // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
+          referrer: this._referrerSource(undefined),
           csp: this.csp.policies.map((p): [string, string] => [
             p.disposition === 'enforce'
               ? 'content-security-policy'
@@ -7051,12 +7150,20 @@ export class DomHost {
         ) {
           return null;
         }
-        const how = text(d);
+        // `reload`, `traverse`, or the document that asked, by its id,
+        // where it was the frame's own: its refresh, a link in it — and
+        // its id negated where it asked for itself again, its refresh to its
+        // own address
+        const how = typeof d === 'number' ? (d < 0 ? 'reload' : '') : text(d);
+        const asked =
+          typeof d === 'number' && d ? this._node(Math.abs(d)) : null;
+        const source =
+          asked instanceof Document && asked === shown ? asked : null;
         // a reload or a step of a frame whose document is this realm's;
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {
-          this.navigateFrame(frame, text(b), null, text(c), how);
-        } else this.navigateFrameFrom(frame, text(b), null, text(c));
+          this.navigateFrame(frame, text(b), null, text(c), how, source);
+        } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
         return null;
       }
       // `document.domain` set (HTML 7.5.2), which makes the document of
@@ -7323,6 +7430,14 @@ export class DomHost {
         this._fill(doc as Document, text(b));
         this._wroteFrame(doc as Document);
         return null;
+      }
+      case 'refreshHeader': {
+        // the `Refresh` header of the response a document came in: the
+        // page's own, or a frame's this realm loaded
+        const doc = this._node(a);
+        if (doc === this.document) return this.refresh;
+        if (!(doc instanceof Document)) return null;
+        return headerOf(this._responseHeaders.get(doc) ?? [], 'refresh');
       }
       case 'lastModified':
         // HTML 3.1.2: the page's own response's; any other document's, and
@@ -8362,6 +8477,9 @@ export class DomHost {
       case 'focus': {
         this.flush();
         const el = this._element(a);
+        // an inert element is no focusable area, and the focusing steps
+        // leave the focus where it was (HTML 6.6.3, 6.3)
+        if (isInert(el)) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
@@ -8801,6 +8919,10 @@ export class DomHost {
           ? -1
           : this.frameParent.idOf(at);
       }
+      case 'opaqueKey':
+        return this.opaqueKey;
+      case 'originSite':
+        return originSite(text(a));
       // whether the document is a top-level traversable's, which only a
       // traversal there can be canceled in (HTML 7.2.6.10)
       case 'topLevel':
@@ -8813,8 +8935,19 @@ export class DomHost {
           !!(this.sandbox & SB_ORIGIN)
         );
       }
-      case 'referrer':
+      case 'referrer': {
+        // a frame's document of this realm's has the referrer its request
+        // was made with (HTML, `document.referrer`), and the page its own
+        if (a) {
+          const doc = this._node(a);
+          if (doc !== this.document) {
+            return doc instanceof Document
+              ? (this._docReferrers.get(doc) ?? '')
+              : '';
+          }
+        }
         return this.referrer;
+      }
       // any sandbox, whatever its tokens: none lifts `document.domain`'s flag
       // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
       case 'sandboxed':
@@ -10736,6 +10869,9 @@ export class DomHost {
      *  (HTML 7.4.2.2, "navigate to a fragment" is neither's). '' for a
      *  navigation to an address. */
     how: '' | 'reload' | 'traverse' = '',
+    /** The frame's own document, where it is what sent it: the referrer is
+     *  made from its address, under its policy (`_frameReferrer`). */
+    source: Document | null = null,
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -10764,6 +10900,17 @@ export class DomHost {
       return;
     }
     this._frameNavigated.set(frame, referrerPolicyOf(referrerPolicy));
+    // what the referrer is made from, read before the frame lets the
+    // document go
+    if (source) {
+      this._frameSources.set(frame, {
+        url:
+          this._originOfDocument(source) === 'null'
+            ? null
+            : this._documentUrl(source) || null,
+        policy: this.referrerPolicyOfDocument(source),
+      });
+    } else this._frameSources.delete(frame);
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     this._loadFrame(frame, true, post);
@@ -10783,10 +10930,13 @@ export class DomHost {
     url: string,
     post: FramePost | null,
     referrerPolicy = '',
+    /** The frame's own document, where it is what asked: what its
+     *  referrer is made from, rather than this one. */
+    source: Document | null = null,
   ): void {
     const doc = this._frames.get(frame);
     if (!doc || !this._s.realms.has(doc) || !this.windows) {
-      this.navigateFrame(frame, url, post, referrerPolicy);
+      this.navigateFrame(frame, url, post, referrerPolicy, '', source);
       return;
     }
     setTimeout(() => {
@@ -11117,6 +11267,97 @@ export class DomHost {
   }
 
   /**
+   * The `<iframe>`s whose navigation waits to come near what can be seen
+   * (HTML's lazy load resumption steps), each with what it began to wait
+   * with: asked again after each paint (`lazyFramesPainted`), and resumed by
+   * the viewport, or by `loading` turning eager.
+   */
+  private _lazyFrames = new Map<Element, () => void>();
+
+  /**
+   * Whether an `<iframe>`'s navigation waits to be near the viewport (HTML
+   * 4.8.5, "process the iframe attributes", and the "will lazy load element
+   * steps"): one whose `loading` is `lazy`, in a document whose scripts run,
+   * sent to what its `srcdoc` holds or its `src` names, but for the
+   * `about:blank` it is put in at. It keeps the address its `src` resolved
+   * to, the referrer policy and the blob it read as it began to wait, and
+   * holds the document's `load` only for as long as the view does not say
+   * it is far (`lazyNear`), as an iframe in view loads before the page does:
+   * one below it does not hold it at all. It goes at the next paint, never
+   * in the change that sent it, as HTML's lazy load intersection observer
+   * is told at a rendering update.
+   */
+  private _waitsLazily(
+    frame: Element,
+    navigated: boolean,
+    post: FramePost | null,
+  ): boolean {
+    this._lazyFrames.delete(frame);
+    if (
+      frame.name !== 'iframe' ||
+      post ||
+      this._frameSent.has(frame) ||
+      this._frameWritten.has(frame) ||
+      !lazyFrame(frame) ||
+      // the view this realm is lent is its own document's, which is all it
+      // can say is near; a frame's document with no realm of its own has a
+      // view of its own, and its frames load as they did
+      this._ownerOf(frame) !== this.document ||
+      (this._s.sandboxes.get(this.document) ?? 0) & SB_SCRIPTS
+    ) {
+      return false;
+    }
+    const raw = (frame.attribs.src ?? '').trim();
+    if (frame.attribs.srcdoc === undefined) {
+      if (!raw) return false;
+      if (!navigated && /^about:blank(?:[?#]|$)/i.test(raw)) return false;
+    }
+    // never at once, even in view: the lazy load observer is told at a
+    // rendering update, after the change that sent it
+    const near = this._seams.handle.lazyNear?.(frame);
+    if (near === undefined) return false;
+    // what was on its way is dropped: the frame goes where it is sent last
+    this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+    if (near === false) this._frameDone(frame);
+    else this._framesLoading.add(frame);
+    const src = this._frameSrc(frame);
+    const policy = referrerPolicyOf(frame.attribs.referrerpolicy);
+    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    // a `javascript:` one runs its script as it resumes, as a navigation
+    const script =
+      frame.attribs.srcdoc === undefined && /^javascript:/i.test(raw);
+    this._lazyFrames.set(frame, () => {
+      this._lazyFrames.delete(frame);
+      if (src) this._frameNavigated.set(frame, policy);
+      this._loadFrame(frame, navigated || script, null, false, { src, blob });
+    });
+    return true;
+  }
+
+  /** A paint: each lazy `<iframe>` near what can be seen now goes where it
+   *  was waiting to, and one known to be far holds the page's `load` no
+   *  longer. */
+  lazyFramesPainted(): void {
+    for (const [frame, resume] of [...this._lazyFrames]) {
+      if (!this._loadsFrame(frame)) {
+        this._lazyFrames.delete(frame);
+        this._frameDone(frame);
+        continue;
+      }
+      const near = this._seams.handle.lazyNear?.(frame);
+      if (near === undefined || near) resume();
+      else if (near === false) this._frameDone(frame);
+    }
+  }
+
+  /** A `loading` attribute changed: a lazy `<iframe>` that waits and is now
+   *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
+   *  steps). */
+  private _lazyLoadingChanged(frame: Element): void {
+    if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
+  }
+
+  /**
    * A frame navigated to what its `src` names: fetched, made a document of
    * its own — HTML parsed, XML parsed as XML (an SVG drawing, XHTML), an
    * image in an `<img>`, text in a `<pre>`, as a browser shows each — its
@@ -11133,7 +11374,11 @@ export class DomHost {
     /** Whether the frame is being put in the document: an `<iframe>` with
      *  nothing to load hears its `load` there and then. */
     inserted = false,
+    /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
+     *  its address and what it read, as they were when it began to wait. */
+    resumed: LazyFrame | null = null,
   ): void {
+    if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -11212,7 +11457,7 @@ export class DomHost {
       }, 0);
       return;
     }
-    let src = this._frameSrc(frame);
+    let src = resumed ? resumed.src : this._frameSrc(frame);
     // a frame is never its own document's address again, which would hold
     // the page in itself without end (HTML 7.8.1, the iframe's "process the
     // iframe attributes", an ancestor's URL)
@@ -11233,7 +11478,11 @@ export class DomHost {
     }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
-    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    const blob = resumed
+      ? resumed.blob
+      : src && /^blob:/i.test(src)
+        ? this._blobResponse(src)
+        : null;
     // another origin's frame is loaded where the browser draws frames, to
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
@@ -11280,6 +11529,9 @@ export class DomHost {
       }, 0);
       return;
     }
+    // where it was made from, under the frame's referrer policy or its
+    // document's (HTML 2.5.5), which its document says it was
+    const referrer = this._frameReferrer(frame, src);
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -11301,9 +11553,7 @@ export class DomHost {
               // a nested navigation, which says what holds it
               mode: 'navigate',
               destination: frameDestination(frame),
-              // and where it was made from, under the frame's referrer
-              // policy or its document's (HTML 2.5.5)
-              referrer: this._frameReferrer(frame, src),
+              referrer,
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
               ...(this.csp.policies.length && {
@@ -11435,6 +11685,7 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
+        this._docReferrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
         this._responseReferrers.set(
@@ -13198,15 +13449,33 @@ export class DomHost {
   private _frameReferrer(frame: Element, url: string): string | null {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
-    const source = this._referrerSource(undefined);
+    // made from the frame's own document where that is what sent it there,
+    // and else from this one (HTML 7.4.2.2, "navigate": the source
+    // document's)
+    const from = this._frameSources.get(frame);
+    this._frameSources.delete(frame);
+    const source = from ? from.url : this._referrerSource(undefined);
     if (source === null) return null;
     const own =
       sent ??
-      (frame.name === 'iframe'
+      (frame.name === 'iframe' && !from
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
-    return determineReferrer(source, url, own || this.documentReferrerPolicy());
+    return determineReferrer(
+      source,
+      url,
+      own || (from ? from.policy : this.documentReferrerPolicy()),
+    );
   }
+  /** The frame's own document, where it sent the frame where it is going
+   *  (`navigateFrame`). */
+  private _frameSources = new WeakMap<
+    Element,
+    { url: string | null; policy: ReferrerPolicy }
+  >();
+  /** The referrer each frame's document this realm loaded was asked for
+   *  with, which its `document.referrer` says: '' for none. */
+  private _docReferrers = new WeakMap<Document, string>();
   /** The URL a request's referrer is made from (Referrer Policy, 8.3,
    *  steps 2 and 3): its client's for `client`, a document with an opaque
    *  origin having none, and nothing for `no-referrer`. */
