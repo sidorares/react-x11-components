@@ -51,12 +51,22 @@ export function retarget(a: AnyNode | null, b: AnyNode): AnyNode | null {
  * target is its own `relatedTarget` by retargeting alone, which is an event
  * no listener hears (a pointer moved inside one shadow tree, seen from
  * outside it).
+ *
+ * A `ToggleEvent`'s or a `CommandEvent`'s `source` ends the path as a
+ * `relatedTarget` does, where it retargets to the node the path would go on
+ * to, and does nothing else: a button in a shadow tree that commands its own
+ * host is heard there and outside it, where a relatedTarget would hold the
+ * event back from the host (`commandfor-shadow-host`), and one in a tree
+ * inside another reaches the outer tree's root and not its host. That is
+ * Chromium's, where the event is composed; Firefox and WebKit compose none,
+ * which stops it at the same place.
  */
 export function eventPath(
   target: AnyNode,
   composed: boolean,
   related: AnyNode | null,
   idOf: (node: AnyNode) => number,
+  source: AnyNode | null = null,
 ): string {
   let adjusted: AnyNode = target;
   let relatedNow = related && retarget(related, target);
@@ -116,7 +126,10 @@ export function eventPath(
     const root = rootOf(adjusted);
     if (!(root instanceof ShadowRoot) || shadowIncludingHolds(root, parent)) {
       push(parent, null, relatedNow, closedSlot);
-    } else if (parent === relatedNow) {
+    } else if (
+      parent === relatedNow ||
+      (source !== null && parent === retarget(source, parent))
+    ) {
       break;
     } else {
       adjusted = parent;
