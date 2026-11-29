@@ -1339,7 +1339,6 @@ function cssomAt(
     isolation: style.isolation,
     'mix-blend-mode': style.mixBlendMode,
     'will-change': style.willChangeNames,
-    ...triggerTexts(style, scale),
     'animation-timeline': style.animationTimeline
       .map((t) => timelineText(t, scale))
       .join(', '),
@@ -1567,6 +1566,21 @@ function cssomAt(
   ruleAndScrollProperties(out, style, scale);
   out.font = fontText(style, out['font-size'], out['font-family'], scale);
   out['text-decoration'] = textDecorationText(out, style);
+  // the trigger properties, each by its name
+  const trig = triggerTexts(style, scale);
+  out['timeline-trigger'] = trig['timeline-trigger'];
+  out['timeline-trigger-name'] = trig['timeline-trigger-name'];
+  out['timeline-trigger-source'] = trig['timeline-trigger-source'];
+  out['timeline-trigger-activation-range-start'] =
+    trig['timeline-trigger-activation-range-start'];
+  out['timeline-trigger-activation-range-end'] =
+    trig['timeline-trigger-activation-range-end'];
+  out['timeline-trigger-active-range-start'] =
+    trig['timeline-trigger-active-range-start'];
+  out['timeline-trigger-active-range-end'] =
+    trig['timeline-trigger-active-range-end'];
+  out['trigger-scope'] = trig['trigger-scope'];
+  out['animation-trigger'] = trig['animation-trigger'];
   const xs = style.borderRadius;
   const ys = style.borderRadiusY ?? xs;
   CORNERS.forEach((corner, i) => {
