@@ -467,7 +467,7 @@ export class AnimationTimeline {
           timing.duration === 0 || timing.iterations === 0
             ? 0
             : timing.duration * timing.iterations;
-        const end = Math.max(timing.delay + active, 0);
+        const end = Math.max(timing.delay + active + (timing.endDelay ?? 0), 0);
         s.end = end;
         const activeAfter = Math.max(Math.min(timing.delay + active, end), 0);
         // at its scroller's end, the end of the active phase is in it:
@@ -514,7 +514,10 @@ export class AnimationTimeline {
             timing.duration === 0 || timing.iterations === 0
               ? 0
               : timing.duration * timing.iterations;
-          const end = Math.max(timing.delay + active, 0);
+          const end = Math.max(
+            timing.delay + active + (timing.endDelay ?? 0),
+            0,
+          );
           const time = end === Infinity ? 0 : (s.at / s.end) * end;
           if (run.hold !== null) run.hold = time;
           else run.start = now - time;
@@ -551,7 +554,9 @@ export class AnimationTimeline {
         trig.triggers = heard!;
         trig.end = Math.max(
           0,
-          timing.delay + timing.duration * timing.iterations,
+          timing.delay +
+            timing.duration * timing.iterations +
+            (timing.endDelay ?? 0),
         );
       }
       const paused =
@@ -1524,7 +1529,7 @@ export class AnimationTimeline {
     const { duration, delay, iterations } = timing;
     const active =
       duration === 0 || iterations === 0 ? 0 : duration * iterations;
-    const end = Math.max(delay + active, 0);
+    const end = Math.max(delay + active + (timing.endDelay ?? 0), 0);
     const beforeActive = Math.max(Math.min(delay, end), 0);
     const activeAfter = Math.max(Math.min(delay + active, end), 0);
     const phase: TransitPhase =
@@ -2199,26 +2204,46 @@ export function noteAnimated(
  * A CSS animation's timing on a scroll's timeline (Web Animations 2, 4.2,
  * "convert a time-based animation to a proportional animation"): every
  * time a percentage of the timeline, an `auto` duration — 0 — and no delay
- * filling it.
+ * filling it. A delay a page set as a percentage is that much of the span,
+ * and what is left of it is shared out among the parts that are times, as
+ * the page's own model has it (`AnimationEffect._norm`).
  */
 function proportional(timing: ReturnType<typeof timingAt>, span = 100) {
-  const { duration, delay, iterations } = timing;
-  if (duration === 0 && delay === 0) {
-    return {
-      ...timing,
-      duration:
-        iterations > 0 && iterations !== Infinity ? span / iterations : 0,
-    };
+  const { duration, iterations } = timing;
+  const delay = timing.delay;
+  const endDelay = timing.endDelay ?? 0;
+  const start =
+    timing.delayPercent === undefined ? 0 : (span * timing.delayPercent) / 100;
+  const finish =
+    timing.endDelayPercent === undefined
+      ? 0
+      : (span * timing.endDelayPercent) / 100;
+  const left = span - start - finish;
+  const out = { ...timing, delay: start, endDelay: finish };
+  delete out.delayPercent;
+  delete out.endDelayPercent;
+  if (timing.auto || (duration === 0 && delay === 0 && endDelay === 0)) {
+    out.duration =
+      iterations > 0 && iterations !== Infinity && left > 0
+        ? left / iterations
+        : 0;
+    return out;
   }
   const total = Math.max(
-    delay + (duration === 0 || iterations === 0 ? 0 : duration * iterations),
+    delay +
+      (duration === 0 || iterations === 0 ? 0 : duration * iterations) +
+      endDelay,
     0,
   );
-  if (!(total > 0) || total === Infinity) {
-    return { ...timing, delay: 0, duration: 0 };
+  if (!(total > 0) || total === Infinity || !(left > 0)) {
+    out.duration = 0;
+    return out;
   }
-  const k = span / total;
-  return { ...timing, delay: delay * k, duration: duration * k };
+  const k = left / total;
+  out.delay += delay * k;
+  out.endDelay += endDelay * k;
+  out.duration = duration * k;
+  return out;
 }
 
 /** A timing as it is drawn while its end waits to be told (`holdsEnds`):
