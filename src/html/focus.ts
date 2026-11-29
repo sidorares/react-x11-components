@@ -22,8 +22,8 @@ import {
   tagOf,
   topLayerOf,
 } from './dom.js';
-import type { ChildNode, Element, ParentNode } from './dom.js';
-import { isDisabled } from './form.js';
+import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
+import { formOwner, isDisabled, rootOf } from './form.js';
 
 /** One of a document's focusable areas, in the order Tab reaches them. */
 export interface FocusStop {
@@ -185,22 +185,26 @@ export function stepFrom(
   backwards: boolean,
 ): FocusStop | null {
   const order = popoverOrder(stops);
-  if (!from) return walk(order, backwards ? order.length : -1, backwards);
+  const passed = radiosPassed(stops);
+  if (!from) {
+    return walk(order, backwards ? order.length : -1, backwards, passed);
+  }
   // the nearest stop around the place, itself included
   const index = new Map<Element, number>();
   order.forEach((s, i) => index.set(s.element, i));
   for (let at: Element | null = from; at; at = flatParentOf(at)) {
     const i = index.get(at);
-    if (i !== undefined) return walk(order, i, backwards);
+    if (i !== undefined) return walk(order, i, backwards, passed);
   }
   // and else the first stop after it, by a binary search over the stops,
   // which are in the document's order, and from there in Tab's
   const lo = firstAfter(stops, (el) => precedes(el, from));
   if (lo === stops.length) {
-    return walk(order, backwards ? order.length : order.length - 1, backwards);
+    const end = backwards ? order.length : order.length - 1;
+    return walk(order, end, backwards, passed);
   }
   const at = index.get(stops[lo].element)!;
-  return walk(order, backwards ? at : at - 1, backwards);
+  return walk(order, backwards ? at : at - 1, backwards, passed);
 }
 
 /** The index of the first stop `before` is false of, `before` holding of
@@ -310,17 +314,57 @@ function holds(outer: Element, inner: Element): boolean {
   return false;
 }
 
-/** The next tabbable stop after index `at`, or before it. */
+/** The next tabbable stop after index `at`, or before it, but for those
+ *  `passed` has. */
 function walk(
   stops: readonly FocusStop[],
   at: number,
   backwards: boolean,
+  passed: ReadonlySet<FocusStop> | null = null,
 ): FocusStop | null {
   const step = backwards ? -1 : 1;
   for (let i = at + step; i >= 0 && i < stops.length; i += step) {
-    if (stops[i].tabbable) return stops[i];
+    if (stops[i].tabbable && !passed?.has(stops[i])) return stops[i];
   }
   return null;
+}
+
+/**
+ * The radio buttons Tab passes over: a radio button group is one stop
+ * (HTML 4.10.5.1.18), its checked button where that is a focusable area,
+ * and else its first in tree order whichever way Tab goes, as Chromium
+ * and Gecko have it. The arrow keys move in it. Null where no group has
+ * more than one stop.
+ */
+function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
+  let groups: Map<AnyNode, Map<string, FocusStop[]>> | null = null;
+  for (const stop of stops) {
+    const el = stop.element;
+    if (tagOf(el) !== 'input' || !stop.tabbable) continue;
+    if ((attr(el, 'type') ?? '').trim().toLowerCase() !== 'radio') continue;
+    const name = attr(el, 'name');
+    if (!name) continue;
+    const owner: AnyNode = formOwner(el) ?? rootOf(el);
+    groups ??= new Map();
+    let byName = groups.get(owner);
+    if (!byName) groups.set(owner, (byName = new Map()));
+    const group = byName.get(name);
+    if (group) group.push(stop);
+    else byName.set(name, [stop]);
+  }
+  if (!groups) return null;
+  let passed: Set<FocusStop> | null = null;
+  for (const byName of groups.values()) {
+    for (const group of byName.values()) {
+      if (group.length < 2) continue;
+      const chosen =
+        group.find((s) => attr(s.element, 'checked') !== undefined) ??
+        group[0];
+      passed ??= new Set();
+      for (const stop of group) if (stop !== chosen) passed.add(stop);
+    }
+  }
+  return passed;
 }
 
 /** Whether `a` comes before `b` in the flat tree's order, which is the

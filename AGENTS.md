@@ -2097,6 +2097,15 @@ core's own focus has moved for it (`dispatch`): a press beside a frame's editor
 takes the focus out of the frame. **Anything new that moves the focus between
 documents goes through `focusCameTo`.**
 
+**A radio button group is one stop for Tab** (`radiosPassed`, HTML
+4.10.5.1.18): its checked button where that is a focusable area, else its
+first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
+A group is its buttons of one name in one form, or in no form in one tree,
+as `radioGroup` has it, and checkedness is the `checked` attribute where the
+document draws it, as `:checked` reads it. So **anything new that keeps a
+radio's checkedness anywhere else tells `radiosPassed`**, or Tab stops at a
+button the user left unchecked.
+
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the
 focus, and all the document draws has the root for that, after the page's
