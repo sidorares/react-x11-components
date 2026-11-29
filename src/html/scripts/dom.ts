@@ -15795,6 +15795,8 @@ export function installDom(
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
+    // its document's selection (`selectionOf`)
+    'getSelection',
   ]);
   const crossOrigin = (): Any =>
     new DOMException(
@@ -16432,6 +16434,9 @@ export function installDom(
       cancelAnimationFrame: (id: Any) => {
         view.callbacks.delete(Number(id));
       },
+      // its document's selection (`selectionOf`), not the page's: a range
+      // in the frame's document is none of the page's to hold
+      getSelection: () => selectionOf(current),
     };
     for (const [key, value] of Object.entries(methods)) {
       Object.defineProperty(win, key, {
@@ -26787,6 +26792,10 @@ export function installDom(
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
+      // a frame's document has its own, which its window answers too
+      if (this !== document && windowOfDocument(this)) {
+        return selectionOf(this);
+      }
       return G.getSelection();
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
@@ -46358,16 +46367,62 @@ export function installDom(
     return -range.comparePoint(b, bo);
   };
 
+  /** A `Range` as this realm holds it: the one handed in, or, for one a
+   *  same-origin frame's realm made — a `Range` of no class here, whose
+   *  getters answer that realm's nodes and whose id is that realm's host's
+   *  — a range of this realm's at its points, each node handed across
+   *  (`idOf`). WPT's editing helpers make their ranges with the page's
+   *  `document.createRange()` and add them to a frame's selection. */
+  const rangeHere = (range: Any): Any => {
+    if (range instanceof Range) return range;
+    if (
+      typeof range === 'object' &&
+      range !== null &&
+      typeof range._id === 'number' &&
+      typeof range.setStart === 'function' &&
+      typeof range.cloneRange === 'function'
+    ) {
+      const here = document.createRange();
+      const [sc, so, ec, eo] = [
+        range.startContainer,
+        range.startOffset,
+        range.endContainer,
+        range.endOffset,
+      ];
+      here.setStart(sc, so);
+      here.setEnd(ec, eo);
+      return here;
+    }
+    throw new TypeError(
+      "Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.",
+    );
+  };
+
   class Selection {
+    /** The document this is the selection of (Selection API 2, "the
+     *  document associated with this"): the realm's, or a document a frame
+     *  of the page shows that has no realm of its own (`selectionOf`), whose
+     *  selection is no reader's and is drawn by no host here. */
+    _doc: Any;
     /** The range, as this realm last had it; `_range` reads it current. */
     _kept: Any = null;
     _backward = false;
     _told = false;
+    constructor(doc: Any) {
+      this._doc = doc;
+    }
+    /** Whether a node is in the document, or in a shadow tree of it
+     *  (Selection API 2: "It could be in a shadow tree of the same
+     *  document"): the document is its shadow-including root. */
+    _holds(node: Any): boolean {
+      return node.getRootNode({ composed: true }) === this._doc;
+    }
     /** The range, with the reader's selection taken in first where they
      *  selected something since this realm last heard of it or set it: a
      *  press and a drag in the document select, and the page's selection
      *  is that one (Selection API 2). */
     get _range(): Any {
+      if (this._doc !== document) return this._kept;
       const told = call('documentSelection');
       // none is no news: core lets its highlight go at a press or a key,
       // where the page's selection, a caret an edit is made at, stands
@@ -46394,7 +46449,7 @@ export function installDom(
       setTimer(
         () => {
           this._told = false;
-          dispatch(document, trusted(new Event('selectionchange')));
+          dispatch(this._doc, trusted(new Event('selectionchange')));
         },
         0,
         [],
@@ -46417,6 +46472,8 @@ export function installDom(
       this._kept = range;
       this._backward = backward;
       if (!same) this._changed();
+      // a frame's document's is the realm's to keep, and no host's to draw
+      if (this._doc !== document) return;
       // and drawn as the reader's is, where it is the document's; a caret
       // is no selection of the reader's, and leaves theirs none
       const drawn =
@@ -46485,10 +46542,14 @@ export function installDom(
       return [r.cloneRange()];
     }
     addRange(range: Any): void {
-      if (!(range instanceof Range) || this._range) return;
-      const root = range.startContainer?.getRootNode?.();
-      if (root !== document) return;
-      this._set(range, false);
+      const here = rangeHere(range);
+      if (this._range) return;
+      // the range's boundary points share a root, which is the document
+      // or a shadow tree of it: the text says its root, and the engines
+      // take a range in a shadow tree, which an editing host in one is
+      // selected by (WPT's editing/other/*-shadow-*)
+      if (!this._holds(here.startContainer)) return;
+      this._set(here, false);
     }
     removeRange(range: Any): void {
       if (range !== this._range) {
@@ -46510,7 +46571,8 @@ export function installDom(
       }
       const at = Number(offset) >>> 0;
       checkPoint(node, at);
-      if (node.getRootNode() !== document) return;
+      // the document a shadow-including inclusive ancestor of it
+      if (!this._holds(node)) return;
       const range = document.createRange();
       range.setStart(node, at);
       this._set(range, false);
@@ -46534,7 +46596,7 @@ export function installDom(
       if (!this._range) {
         throw new DOMException('There is no selection.', 'InvalidStateError');
       }
-      if (node.getRootNode() !== document) return;
+      if (!this._holds(node)) return;
       this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
     }
     setBaseAndExtent(
@@ -46547,9 +46609,11 @@ export function installDom(
       const fo = Number(focusOffset) >>> 0;
       checkPoint(anchor, ao);
       checkPoint(focus, fo);
+      // both in the document or a shadow tree of it, and in one tree: a
+      // range has one root, and which point is first is asked of it
       if (
-        anchor.getRootNode() !== document ||
-        focus.getRootNode() !== document
+        !this._holds(anchor) ||
+        anchor.getRootNode() !== focus.getRootNode()
       ) {
         return;
       }
@@ -46571,7 +46635,7 @@ export function installDom(
           'InvalidNodeTypeError',
         );
       }
-      if (node.getRootNode() !== document) return;
+      if (node.getRootNode() !== this._doc) return;
       // from its start to its child count, which a text's is 0 (Selection
       // API 3, `selectAllChildren`)
       const range = document.createRange();
@@ -46584,7 +46648,7 @@ export function installDom(
     }
     containsNode(node: Any, partly: Any = false): boolean {
       const r = this._range;
-      if (!r || node.getRootNode() !== document) return false;
+      if (!r || node.getRootNode() !== this._doc) return false;
       if (partly) return r.intersectsNode(node);
       const parent = node.parentNode;
       if (!parent) return false;
@@ -46703,8 +46767,25 @@ export function installDom(
       configurable: true,
     });
   }
-  const selection = new Selection();
+  const selection = new Selection(document);
   selections.add(selection);
+  /** The selections of the documents a frame of the page shows that have
+   *  no realm of their own, which a window of this realm stands for
+   *  (`frameWindowOf`): each document has one (Selection API 2), and a
+   *  range in a frame's document is no range of the page's. */
+  const frameSelections = new WeakMap<object, Any>();
+  /** The selection of a document a window of this realm shows: the realm's
+   *  own, or a frame's, made the first time it is asked for. */
+  const selectionOf = (doc: Any): Any => {
+    if (doc === document) return selection;
+    let held = frameSelections.get(doc);
+    if (!held) {
+      held = new Selection(doc);
+      selections.add(held);
+      frameSelections.set(doc, held);
+    }
+    return held;
+  };
   /** Not a page's to make (WebIDL: an interface with no constructor). */
   const SelectionInterface = function Selection(): never {
     throw new TypeError('Illegal constructor');
