@@ -6519,6 +6519,20 @@ export function installDom(
       if (!(to - from > 0)) return null;
       return ((v.at - from) / (to - from)) * 100;
     }
+    /** Where its subject is in a named range of it, as a percentage of the
+     *  range: its current time where no name is given, and null for a name
+     *  that is no range's or an inactive timeline (Scroll-driven Animations
+     *  1, `getCurrentTime`). */
+    getCurrentTime(rangeName?: Any): Any {
+      if (rangeName === undefined) return this.currentTime;
+      const name = String(rangeName);
+      if (!RANGE_NAMES.includes(name) && name !== 'scroll') return null;
+      const v = this._view();
+      if (!v || this._time() === null) return null;
+      const [a, b] = v.ranges(name);
+      if (!(b - a > 0)) return null;
+      return percentOf(((v.at - a) / (b - a)) * 100);
+    }
     override _rangeAt(edge: RangeEdge, end: boolean): number {
       if (edge === 'normal') return end ? 100 : 0;
       const v = this._view();

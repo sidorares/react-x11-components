@@ -2948,7 +2948,11 @@ no transform on it or between it and its scroller moving it, and for a
 subject in sticky boxes, each of its ranges from the scroll at which an
 edge of it crosses an edge of the scrollport as the boxes actually move
 it — held at their insets as far as their containing blocks let them, and
-then on with the scroll. A frame measures each
+then on with the scroll.
+A `ViewTimeline`'s `getCurrentTime(name)` is where its subject is in that
+named range, `scroll` among them, as a percentage of it, and null for a name
+that is none or an inactive timeline.
+A frame measures each
 again, and a page reads the time the last frame had until the next: a
 script that scrolls, or that changes what the source holds, reads the
 time it had, as an animation on it is drawn.

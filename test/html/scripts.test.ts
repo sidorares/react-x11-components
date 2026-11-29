@@ -19968,6 +19968,30 @@ test('a named timeline an ::after declares has its element for its source', asyn
   );
 });
 
+test('a view timeline reads where its subject is in each named range, and null for one that is none', async () => {
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px } #v { height: 50px }</style>' +
+      '<div id="s"><div class="gap"></div><div id="v"></div><div class="gap"></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'var tl = new ViewTimeline({ subject: document.getElementById("v") });' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      // cover 300 to 450, contain 350 to 400, the scroll 0 to 750
+      'frame(function () { s.scrollTop = 375; frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify(' +
+      '    ["cover", "contain", "entry", "scroll", "nonsense"].map(function (n) {' +
+      '      var t = tl.getCurrentTime(n); return t === null ? null : Math.round(t.value * 100) / 100; })' +
+      '    .concat(String(tl.getCurrentTime()) === String(tl.currentTime)));' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [50, 50, 150, 50, null, true],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS animation a page holds follows its style's play state, pending as pause() and play() are, until the page's own call stands over it, and a style that takes it away cancels it", async () => {
   const doc = await hosted(
     '<style>@keyframes anim { from { opacity: 0 } to { opacity: 1 } }</style>' +
