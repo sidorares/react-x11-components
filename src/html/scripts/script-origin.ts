@@ -144,6 +144,14 @@ function blockedByType(
   return sniff.split(',')[0].trim().toLowerCase() === 'nosniff';
 }
 
+/** Whether a blob a module is imported from is what it is imported as, by
+ *  the blob's type, which a response for it says as its `Content-Type`
+ *  (Fetch 4.2, "scheme fetch" of `blob:`): a script module's has to be
+ *  JavaScript, as a response's does (`blockedByType`). */
+export function blobModuleAllowed(blobType: string, type: ModuleType): boolean {
+  return !blockedByType([['content-type', blobType]], true, type);
+}
+
 /**
  * What a document of `origin` may have of a script it asked for at `asked`:
  * null where it may not run, and otherwise its text and whether its errors

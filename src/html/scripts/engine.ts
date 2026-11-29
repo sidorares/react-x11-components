@@ -90,7 +90,7 @@ import { installGeometry } from './geometry.js';
 import { installSvgDom } from './svg-dom.js';
 import { FACADE, lockStacks } from './stacks.js';
 import type { Bridge, Primitive } from './dom.js';
-import { isValueModule } from './script-origin.js';
+import { blobModuleAllowed, isValueModule } from './script-origin.js';
 import type { ModuleType, ValueModule } from './script-origin.js';
 
 declare const setTimeout: SetTimeout;
@@ -1050,8 +1050,17 @@ export class ScriptEngine {
     let module = this._modules.get(key);
     if (!module) {
       const load = this._options.load;
+      // a blob URL this realm made is read as it is resolved, here, where
+      // no network has it, and a revocation straight after the `import()`
+      // takes nothing from it (URL 4.3, the blob URL entry a URL holds); one
+      // it did not make is the host's to find
+      const blob = BLOB_URL.test(url) ? this._blobModule(url, type) : null;
       const fetched = (
-        load ? load(url, type, dynamic) : Promise.resolve(null)
+        blob !== null
+          ? Promise.resolve(blob === false ? null : blob)
+          : load
+            ? load(url, type, dynamic)
+            : Promise.resolve(null)
       ).then((code) => {
         if (code === null) {
           if (this._modules.get(key) === fetched) this._modules.delete(key);
@@ -1067,6 +1076,17 @@ export class ScriptEngine {
       this._modules.set(key, module);
     }
     return module;
+  }
+
+  /** The text of a blob URL's module, where this realm made the blob: false
+   *  where its type is not what the module is imported as, which fails to
+   *  fetch as a response of that type would (`blobModuleAllowed`), and null
+   *  where the realm has no such blob. */
+  private _blobModule(url: string, type: ModuleType): string | false | null {
+    const text = this.call('__blobText', [url]);
+    if (typeof text !== 'string') return null;
+    const blobType = this.call('__blobType', [url]);
+    return blobModuleAllowed(String(blobType ?? ''), type) ? text : false;
   }
 
   /**
@@ -2164,6 +2184,9 @@ interface EntryMark {
   ops: number;
   page: boolean;
 }
+
+/** A blob URL, which a module may be imported from (`_blobModule`). */
+const BLOB_URL = /^blob:/i;
 
 /** The code of the error a `vm` timeout throws. */
 const TIMEOUT = 'ERR_SCRIPT_EXECUTION_TIMEOUT';

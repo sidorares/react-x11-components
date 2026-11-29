@@ -1277,6 +1277,30 @@ test('a module two scripts name runs once, and what it threw is reported for eac
   assert.ok(log.includes('error:undefined'), log);
 });
 
+test('a module the page made a blob of is read as it is imported, is one module for its URL, and is held to its type', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="module">' +
+      'const made = (text, type) => URL.createObjectURL(new Blob([text], { type }));' +
+      "const url = made('export const foo = \"bar\";', 'text/javascript');" +
+      'const asked = import(url);' +
+      'URL.revokeObjectURL(url);' +
+      'const m = await asked;' +
+      'const again = await import(url);' +
+      'const failed = (u) => import(u).then(() => "imported", (e) => e.name);' +
+      "const plain = await failed(made('export default 1;', 'text/plain'));" +
+      "const gone = made('export default 1;', 'text/javascript');" +
+      'URL.revokeObjectURL(gone);' +
+      "note([m.foo, m === again, plain, await failed(gone)].join(','));" +
+      '</script></head><body></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (t) => t.length > 0),
+    'bar,true,TypeError,TypeError',
+  );
+});
+
 test('a page sees what the parser puts in the document after its first script, as mutation records', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

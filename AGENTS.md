@@ -4792,6 +4792,12 @@ closes a way out a DOM binding opens by accident:
   graph's script the element's `error` and is reported to nothing else, where
   a module that did not parse or link is reported and is an external
   script's `load` (HTML's "execute the script element").
+  **A blob URL a realm made is read by that realm, as the module is asked
+  for** (`_blobModule`): no host has a network for it, so every `import()`
+  of one failed to fetch, and read then, a revocation straight after the
+  `import()` takes nothing. Its type is the response's, held to what the
+  module is imported as (`blobModuleAllowed`); a blob the realm did not make
+  is still the host's to find.
 - **What a page feature-detects or assigns is the IDL's, not the facade's
   reading of it.** A property a style has answers `in`
   (`isStyleProperty`, from `declaredProperties`): Vue 2 writes a name only
