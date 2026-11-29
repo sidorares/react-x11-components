@@ -473,7 +473,7 @@ test("ImageData and the context's pixel methods check their arguments", async ()
   ]);
 });
 
-test('an arc from 0 to a whole turn anticlockwise is a circle, and a stop of no legacy colour mixes in Oklab', async () => {
+test('an arc from 0 to a whole turn anticlockwise is a circle, a stop of no legacy colour mixes in Oklab, and a stop needs both its arguments', async () => {
   const out = await inPage(
     `x.fillStyle = '#f00';
      x.beginPath(); x.arc(50, 25, 20, 0, 2 * Math.PI, true); x.fill();
@@ -486,13 +486,17 @@ test('an arc from 0 to a whole turn anticlockwise is a circle, and a stop of no 
      var mixed = at(50, 25);
      x.fillStyle = '#f00'; x.fillStyle = 'ThreeDDarkShadow';
      return [circle, mixed, x.fillStyle !== '#ff0000' && x.fillStyle[0] === '#',
-       thrown(function () { g.addColorStop(Infinity, '#000'); })];`,
+       thrown(function () { g.addColorStop(Infinity, '#000'); }),
+       [thrown(function () { g.addColorStop(); }),
+        thrown(function () { g.addColorStop(0); }),
+        g.addColorStop.length]];`,
   );
-  const [circle, mixed, system, stop] = out as [
+  const [circle, mixed, system, stop, missing] = out as [
     number[][],
     number[],
     boolean,
     string,
+    unknown[],
   ];
   assert.deepEqual(circle, [
     [255, 0, 0, 255],
@@ -505,6 +509,9 @@ test('an arc from 0 to a whole turn anticlockwise is a circle, and a stop of no 
   );
   assert.equal(system, true, 'a system colour is a colour');
   assert.equal(stop, 'TypeError');
+  // WPT's 2d.conformance.requirements.missingargs: a colour of undefined
+  // was read, and refused as a SyntaxError
+  assert.deepEqual(missing, ['TypeError', 'TypeError', 2]);
 });
 
 test('a sprite drawn at a device scale, clipped, is the copy the general path makes', async () => {
