@@ -203,6 +203,96 @@ test('a tap is the pointer’s down and up, then the mouse’s events a tap is c
   assert.equal(scrollTop(p, 's'), 0);
 });
 
+/** What a page's listeners log of a finger's Touch Events: the type, where
+ *  it went, whether it was cancelable, and its touches, target touches and
+ *  changed touches counted. */
+const TOUCH_LOGS = (on: string, passive: string) =>
+  `<script>for (const n of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'click']) ${on}.addEventListener(n, (e) => console.log(n + '@' + e.target.id + (e.changedTouches ? ' ' + e.cancelable + ' ' + [e.touches.length, e.targetTouches.length, e.changedTouches.length, e.changedTouches[0].target.id, e.changedTouches.item(0).identifier, e instanceof TouchEvent].join() : '')), ${passive});</script>`;
+
+test('a finger’s tap is told as Touch Events after the pointer’s, in Chromium’s order, the touch ending before the mouse’s compatible events', async () => {
+  const p = await page(LIST + TOUCH_LOGS('document', '{ passive: false }'));
+  await p.swipe([[50, 50]]);
+  await p.step(50);
+  assert.deepEqual(p.log, [
+    'pointerdown@r1',
+    'touchstart@r1 true 1,1,1,r1,0,true',
+    'pointerup@r1',
+    'touchend@r1 true 0,0,1,r1,0,true',
+    'mousedown@r1',
+    'click@r1',
+  ]);
+});
+
+test('a finger’s touchstart and touchmove are cancelable only where a listener on their way may cancel them', async () => {
+  // DOM 2.7's default: a listener on the document is passive unless it says
+  // (WPT's non-cancelable-when-passive)
+  for (const [passive, cancelable] of [
+    ['{}', false],
+    ['{ passive: true }', false],
+    ['{ passive: false }', true],
+  ] as const) {
+    const p = await page(
+      `<div id="t" style="width:100px;height:100px"></div><script>for (const n of ['touchstart', 'touchmove']) document.addEventListener(n, (e) => console.log(n + ' ' + e.cancelable), ${passive});</script>`,
+    );
+    await p.swipe([
+      [20, 20],
+      [24, 24],
+    ]);
+    await p.step(50);
+    assert.deepEqual(
+      p.log,
+      [`touchstart ${cancelable}`, `touchmove ${cancelable}`],
+      passive,
+    );
+    cleanup();
+  }
+  // a listener on an element of the page is not passive by default
+  const p = await page(
+    `<div id="t" style="width:100px;height:100px"></div><script>t.addEventListener('touchstart', (e) => console.log(String(e.cancelable)));</script>`,
+  );
+  await p.swipe([[20, 20]]);
+  await p.step(50);
+  assert.deepEqual(p.log, ['true']);
+});
+
+test('a cancelled touchstart keeps the mouse’s events back, and the click with them', async () => {
+  const p = await page(
+    LIST +
+      `<script>r1.addEventListener('touchstart', (e) => e.preventDefault());</script>` +
+      LOGS(['mousedown', 'mouseup', 'click']),
+  );
+  await p.swipe([[50, 50]]);
+  await p.step(50);
+  assert.deepEqual(p.log, []);
+  // and the mouse's next click is a click
+  await p.click(50, 50);
+  assert.deepEqual(p.log, ['mousedown@r1', 'mouseup@r1', 'click:mouse@r1']);
+});
+
+test('a finger that pans ends its touch with a touchcancel after the pointer’s', async () => {
+  const p = await page(
+    LIST.replace('scroll-snap-type:y mandatory', '') +
+      TOUCH_LOGS('document', '{ capture: true }'),
+  );
+  await p.swipe(
+    [
+      [50, 150],
+      [50, 145],
+      [50, 120],
+      [50, 80],
+    ],
+    150,
+  );
+  await p.step(100);
+  assert.deepEqual(p.log, [
+    'pointerdown@r3',
+    'touchstart@r3 false 1,1,1,r3,0,true',
+    'touchmove@r3 false 1,1,1,r3,0,true',
+    'pointercancel@r3',
+    'touchcancel@r3 false 0,0,1,r3,0,true',
+  ]);
+});
+
 test('a finger let go as it moves flings on, comes to rest at the snap position ahead, and the list’s scrollend is told once it has', async (t) => {
   // the gesture's clock held, the finger's speed read on it: on the wall
   // clock a slow runner moved the finger more than the speed's window apart,

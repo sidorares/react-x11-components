@@ -5811,7 +5811,23 @@ in the order Chromium has it, which is what WPT holds a browser to:
   pressed, where `touch-action` lets it pan that way, becomes a pan (see
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
-  among it. `touchstart` and the rest of Touch Events are not told.
+  among it.
+- A finger is told as Touch Events too, each after the pointer's event it
+  goes with, as Chromium orders them: `touchstart` after `pointerdown`,
+  `touchmove` after `pointermove`, `touchend` after `pointerup` and before
+  the mouse's events of a tap, and `touchcancel` after the `pointercancel`
+  of a pan.
+  They go to what the finger first pressed, with the one touch, numbered 0.
+  A `touchstart` or a `touchmove` is cancelable only where a listener on its
+  way is not passive, as DOM 2.7's default makes one on the window, the
+  document, its root and its body.
+  A cancelled `touchstart` or `touchend` keeps the tap's mouse events and its
+  `click` back.
+  Where Chromium goes on telling a panned touch's moves, uncancelable, and
+  its `touchend`, this ends it with the `touchcancel`; and a cancelled
+  `touchmove` does not keep the finger from panning.
+  `Touch`, `TouchList` and `TouchEvent` are there, and `ontouchstart` is not,
+  as on Chrome on a desktop with no touch screen.
 - No pointer lock is to be had: core has nothing that confines or hides a
   pointer. `requestPointerLock()` is told as a failure, with a
   `pointerlockerror` and a rejected promise, and `exitPointerLock()` does

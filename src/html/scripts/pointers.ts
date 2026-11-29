@@ -22,11 +22,30 @@
 // and come back in one op: an element taken out moves "over" to what held it,
 // with nothing told, and the `over` the next event tells has no `enter` with
 // it, since the pointer never left what is around it.
+//
+// A finger is told as Touch Events as well, each after the pointer's event it
+// goes with, as Chromium orders them: `touchstart` after `pointerdown`,
+// `touchmove` after `pointermove`, `touchend` after `pointerup` and before the
+// mouse's events a tap is compatible with, and `touchcancel` where the finger
+// became a pan. They go to what the finger first pressed, wherever it is
+// now, and a `touchstart` or a `touchmove` is cancelable only where a
+// listener on its way may cancel it (`cancelableOnWay`). A cancelled
+// `touchstart` or `touchend` keeps the mouse's events back, and the click
+// with them, since the tap is cancelled (`tapKept`).
 
 /** What `installDom` hands this. */
 export interface PointerDeps {
   PointerEvent: unknown;
   MouseEvent: unknown;
+  TouchEvent: unknown;
+  /** A `Touch` of the user agent's, of a `TouchInit`. */
+  touch(init: unknown): unknown;
+  /** A `TouchList` of these touches. */
+  touchList(touches: unknown[]): unknown;
+  /** Whether anything on an event's way to a target may cancel it: a user's
+   *  `touchstart` or `touchmove` with only passive listeners is not
+   *  cancelable. */
+  cancelableOnWay(target: unknown, type: string): boolean;
   dispatch(target: unknown, event: unknown): boolean;
   call(op: string, ...args: unknown[]): unknown;
   wrap(id: number): unknown;
@@ -63,6 +82,9 @@ export interface PointerInternals {
   menuOpened(): void;
   /** The pointer left the document `target` is in. */
   left(e: unknown, target: unknown, mods: unknown): void;
+  /** Whether the click a finger's tap makes is told: not where its
+   *  `touchstart` or `touchend` was cancelled. Asked once a click. */
+  tapKept(): boolean;
   /** The target a click goes to where a capture held the release. */
   clicked(target: unknown): unknown;
   /** What a pointer's event of the user's says of the pointer. */
@@ -87,6 +109,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   type Any = any;
   const PointerEvent = deps.PointerEvent as Any;
   const MouseEvent = deps.MouseEvent as Any;
+  const TouchEvent = deps.TouchEvent as Any;
   const { dispatch, call, scrolled, view, lightDismiss } = deps;
   const wrap = deps.wrap as (id: number) => Any;
   const MOUSE_ID = 1;
@@ -117,6 +140,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the pointer last pressed or moved is a finger: one pointer
      *  is told at a time, and a finger has no mouse's events but a tap's. */
     touch: boolean;
+    /** What the finger first pressed, which its Touch Events go to for as
+     *  long as it is down (Touch Events 2, 5.1, `target`), or null. */
+    touchTarget: Any;
+    /** Whether the last finger's `touchstart` or `touchend` was cancelled,
+     *  which takes the click its tap would make. */
+    tapCancelled: boolean;
   } = {
     held: 0,
     pending: null,
@@ -128,6 +157,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     seen: -1,
     mods: {},
     touch: false,
+    touchTarget: null,
+    tapCancelled: false,
   };
 
   /** What the pointer is over, once a kind: the element, and it and every
@@ -269,6 +300,55 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       at.pageY,
     );
 
+  /** A finger's Touch Event: the one touch, which `changedTouches` has and
+   *  `touches` and `targetTouches` have while it is down, numbered from 0 as
+   *  Chromium numbers a first touch. Whether its default goes on. */
+  const touchEvent = (type: string, at: At, down: boolean): boolean => {
+    const target = state.touchTarget;
+    if (!target) return true;
+    const i = at.init;
+    const touch = deps.touch({
+      identifier: 0,
+      target,
+      clientX: i.clientX,
+      clientY: i.clientY,
+      screenX: i.screenX,
+      screenY: i.screenY,
+      pageX: at.pageX,
+      pageY: at.pageY,
+      radiusX: 0.5,
+      radiusY: 0.5,
+      force: down ? 1 : 0,
+    });
+    const on = down ? [touch] : [];
+    const cancelable =
+      type === 'touchcancel'
+        ? false
+        : type === 'touchend' || deps.cancelableOnWay(target, type);
+    const event = told(
+      TouchEvent,
+      type,
+      {
+        bubbles: true,
+        cancelable,
+        composed: true,
+        view,
+        detail: 0,
+        touches: deps.touchList(on),
+        targetTouches: deps.touchList(on),
+        changedTouches: deps.touchList([touch]),
+        ctrlKey: !!i.ctrlKey,
+        shiftKey: !!i.shiftKey,
+        altKey: !!i.altKey,
+        metaKey: !!i.metaKey,
+      },
+      at.pageX,
+      at.pageY,
+    );
+    if (!down) state.touchTarget = null;
+    return dispatch(target, event);
+  };
+
   /** The boundary events of a kind's move from what it was over to `now`
    *  (UI Events 4.3.3; Chromium's `BoundaryEventDispatcher`): out of the one,
    *  left through every element around it the other is not in, over the
@@ -355,6 +435,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   const press = (e: Any, target: Any, mods: Any): boolean => {
     inDocumentOf(target);
     state.touch = e.pointerType === 'touch';
+    if (e.type === 'mousedown') state.tapCancelled = false;
     if (state.touch) return touched(e, target, mods);
     const button = e.button ?? 0;
     const bit = bitOf(button);
@@ -454,8 +535,11 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       if (!state.target) state.pending = to;
       const go = dispatch(to, atPointer('pointerdown', at, undefined));
       state.quiet = !go;
+      state.touchTarget = to;
+      const touchGo = touchEvent('touchstart', at, true);
+      if (!touchGo) state.quiet = state.tapCancelled = true;
       lightDismiss('pointerdown', to, at.init.clientX, at.init.clientY);
-      return go;
+      return go && touchGo;
     }
     if (!state.held) return true;
     state.held = 0;
@@ -463,6 +547,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     takeCapture(at);
     const hit = stillHere(state.target ?? target);
     const go = dispatch(hit, atPointer('pointerup', at, undefined));
+    if (!touchEvent('touchend', at, false)) {
+      state.quiet = state.tapCancelled = true;
+    }
     state.clickAt = state.target;
     state.pending = null;
     takeCapture(at);
@@ -586,7 +673,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     const event = atPointer('pointermove', at, more);
     event._samples = samplesOf(e, at, event, 'pointermove', by);
     const go = dispatch(hit, event);
-    if (touch || state.quiet || deps.disabled(hit)) return go;
+    if (touch) return touchEvent('touchmove', at, true) && go;
+    if (state.quiet || deps.disabled(hit)) return go;
     return dispatch(
       stillHere(hit),
       atMouse(MouseEvent, 'mousemove', at, { ...by, button: 0 }),
@@ -621,6 +709,11 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     menuOpened: () => {
       state.held &= ~bitOf(2);
     },
+    tapKept: () => {
+      const kept = !state.tapCancelled;
+      state.tapCancelled = false;
+      return kept;
+    },
     clicked: (target) => {
       const at = state.clickAt;
       state.clickAt = null;
@@ -635,6 +728,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         to,
         atPointer('pointercancel', at, { button: -1, cancelable: false }),
       );
+      touchEvent('touchcancel', at, false);
       state.held = 0;
       state.pending = null;
       state.quiet = false;
@@ -651,6 +745,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         to,
         atPointer('pointercancel', at, { button: -1, cancelable: false }),
       );
+      // the finger is the page's no more: its touch ends here
+      touchEvent('touchcancel', at, false);
       state.held = 0;
       state.pending = null;
       state.quiet = false;

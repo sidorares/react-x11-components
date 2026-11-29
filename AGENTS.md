@@ -4270,6 +4270,24 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A finger is a pointer and a touch** (`touchEvent` in `pointers.ts`). What a
+backend says is a finger's (`pointerType: 'touch'`, which react-x11's Wayland
+seat sets and the conformance runner's `touch` source copies) is told as
+Pointer Events and as Touch Events, each touch event after the pointer's it
+goes with, as Chromium orders them, and at what the finger first pressed
+wherever it is now. Three things are load-bearing. **A user's `touchstart`
+and `touchmove` are cancelable only where `cancelableOnWay` says a listener
+may cancel them**, as its `wheel` is: a page's passive listener reads
+`cancelable` false, which is what lets a browser scroll without waiting for
+it. **Anything new that lands the user's touch somewhere goes through
+`touchEvent`**, which keeps that. And **a pan
+ends the touch with a `touchcancel`**: the host tells the page no more of a
+finger that panned, not even its release, so without it a page is left with
+a touch that never ends. Chromium goes on telling such a touch's moves,
+uncancelable, and its `touchend`. The window has no `ontouchstart`, as
+Chrome has none on a desktop with no touch screen: pages read that property
+as a touch device.
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node

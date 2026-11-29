@@ -1018,6 +1018,9 @@ export function installDom(
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
   } = UI_EVENTS;
   /** A viewport point in an element's own coordinates, as the host works
    *  it out through what is around it (`MouseEvent`'s `offsetX`). */
@@ -1653,6 +1656,7 @@ export function installDom(
     'mouseout',
     'mouseenter',
     'mouseleave',
+    'touchmove',
   ]);
   let movesHeard = false;
   let selectionHeard = false;
@@ -9074,6 +9078,10 @@ export function installDom(
   const POINTERS: Any = pointersApi({
     PointerEvent,
     MouseEvent,
+    TouchEvent,
+    touch: (init) => UI_EVENTS.touch(init),
+    touchList: (touches) => UI_EVENTS.touchList(touches),
+    cancelableOnWay: (target, type) => cancelableOnWay(target, type),
     dispatch,
     call,
     wrap: (id) => wrap(id),
@@ -37264,6 +37272,9 @@ export function installDom(
     'KeyboardEvent',
     'CompositionEvent',
     'TextEvent',
+    'Touch',
+    'TouchList',
+    'TouchEvent',
     'BeforeUnloadEvent',
     'PopStateEvent',
     'HashChangeEvent',
@@ -50745,6 +50756,9 @@ export function installDom(
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
     SubmitEvent,
     FormDataEvent,
     CustomEvent,
@@ -52995,6 +53009,10 @@ export function installDom(
         const v = viewport();
         const dbl = e.type === 'dblclick';
         const Kind = dbl ? MouseEvent : PointerEvent;
+        // a tap whose touch was cancelled is no click (Touch Events 2, 8)
+        if (e.type === 'click' && e.detail !== 0 && !POINTERS.tapKept()) {
+          return false;
+        }
         target = POINTERS.clicked(target);
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
