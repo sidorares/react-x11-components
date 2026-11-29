@@ -8520,6 +8520,15 @@ is taken off before anything reads the fragment: `_updateBase` splits it
 the URL a page's `location` reads. **Anything new that reads `baseUrl`'s
 fragment splits it the same way**, or `#sec:~:text=a` names an element
 called `sec:~:text=a`.
+The `baseUrl` prop is the URL the document was loaded at, and a host need
+not follow its fragments: the conformance runner does not. So where the
+page's script goes to a fragment of its own document (`location.hash`,
+`location.href = '#…'`), the facade takes the directive off the URL it
+commits and tells the host the fragment it went to, directive and all
+(`fragmentShown`), and `_updateBase` goes by that over the prop's for as
+long as the document is that one. **Anything new that moves the page's
+document to a fragment of itself tells `fragmentShown`**, or `:target` and
+`::target-text` stay at the fragment it was loaded with.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
