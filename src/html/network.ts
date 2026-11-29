@@ -1056,8 +1056,12 @@ export class HtmlNetwork {
       const entries = [...response.headers.entries()];
       hops?.push({ url: at, headers: entries });
       policy = referrerPolicyOfHeaders(entries) || policy;
-      // throws why it may not go on: a `CorsError`, which fails the load
-      if (cors) {
+      // throws why it may not go on: a `CorsError`, which fails the load —
+      // once the way has left the origin, since until then the response's
+      // tainting is "basic" and no CORS check is made of it (Fetch 4.1,
+      // "main fetch", step 12; 4.3, "HTTP fetch", step 4.5): a module the
+      // page's own origin redirects within it needs no CORS of the redirect
+      if (cors && [...before, at].some((u) => originOf(u) !== cors.origin)) {
         const asked = redirectTainted([...before, at], cors.origin);
         corsCheck(entries, cors.credentials, asked ? 'null' : cors.origin);
       }

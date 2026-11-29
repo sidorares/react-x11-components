@@ -1198,6 +1198,38 @@ nodeTest(
   },
 );
 
+nodeTest(
+  'a CORS request its own origin redirects within it holds no redirect to CORS, and lands where it went',
+  async (t) => {
+    // WPT's `/common/redirect.py`, which says nothing of CORS: a CSS module
+    // the page imports through it is the page's own all the way
+    const site = await server((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: '/sheet.css' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('p { color: green }');
+    });
+    t.after(() => site.close());
+    const page = `${site.url}page.html`;
+    const load = new HtmlNetwork().resources(page);
+    const got = await load({
+      url: `${site.url}redirect`,
+      kind: 'script',
+      type: 'css',
+      element: new Element('script', {}),
+      cors: { origin: new URL(site.url).origin, mode: 'anonymous' },
+    });
+    assert.equal(got?.kind, 'script');
+    assert.equal((got as { url?: string }).url, `${site.url}sheet.css`);
+    assert.deepEqual((got as { redirects?: string[] }).redirects, [
+      `${site.url}redirect`,
+    ]);
+  },
+);
+
 test('a script that came by another origin is held to the way it came, wherever it landed', () => {
   const only: [string, string][] = [
     ...JS,
