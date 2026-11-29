@@ -3895,6 +3895,7 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
   const { node } = await render(
     '<style>' +
       '#a{animation:a 1s,b 1s;animation-trigger:--t play-forwards play-backwards,none}' +
+      // one trigger an animation (csswg-drafts#12399): two are none
       '#b{animation-trigger:--t play --u pause}' +
       // `animation` sets it back to none
       '#c{animation-trigger:--t play;animation:a 1s}' +
@@ -3914,12 +3915,7 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
     [{ name: '--t', actions: ['play-forwards', 'play-backwards'] }],
     null,
   ]);
-  assert.deepStrictEqual(style('b').animations.triggers, [
-    [
-      { name: '--t', actions: ['play'] },
-      { name: '--u', actions: ['pause'] },
-    ],
-  ]);
+  assert.deepStrictEqual(style('b').animations.triggers, [null]);
   assert.deepStrictEqual(style('c').animations.triggers, [null]);
   assert.deepStrictEqual(style('d').animations.triggers, [
     [{ name: '--t', actions: ['play'] }],

@@ -11498,19 +11498,20 @@ function ruleParts(
   ];
 }
 
-/** One edge of each of a trigger's ranges, the other as it was. `from`'s
- *  `auto` stands for the whole range, as it does declared. */
+/** One edge of each of a trigger's ranges, the other as it was; an active
+ *  range's `auto` at either end is null. */
 function triggerEdge(list: 'activation' | 'active', edge: 0 | 1): FieldPart {
   return (style, from) => {
     const t = style.timelineTriggers;
     const was = t[list];
-    const ranges = from.timelineTriggers[list].map((range, i) => {
+    const ranges = (
+      from.timelineTriggers[list] as readonly (readonly [
+        RangeEdge | null,
+        RangeEdge | null,
+      ])[]
+    ).map((range, i) => {
       const kept = was[i % was.length];
-      if (!range || !kept) return range;
-      const both: readonly [RangeEdge, RangeEdge] = edge
-        ? [kept[0], range[1]]
-        : [range[0], kept[1]];
-      return both;
+      return edge ? [kept[0], range[1]] : [range[0], kept[1]];
     });
     style.timelineTriggers = { ...t, [list]: ranges };
   };
@@ -11638,7 +11639,10 @@ const FIELD_PARTS = new Map<string, FieldPart>([
     ],
   ),
   ['timeline-trigger-name', partOf('timelineTriggers', 'names')],
-  ['timeline-trigger-source', partOf('timelineTriggers', 'sources')],
+  [
+    'timeline-trigger-source',
+    partOf('timelineTriggers', 'sources', 'sourceText'),
+  ],
   [
     'timeline-trigger-range',
     partOf('timelineTriggers', 'activation', 'active'),

@@ -5038,6 +5038,56 @@ test('the scroll-timeline and view-timeline shorthands set their longhands, and 
   assert.strictEqual(b['view-timeline-inset'], '1px 2px, auto');
 });
 
+test("the trigger properties compute as Chromium writes them, an active range's auto end the activation range's", async () => {
+  const { node } = await render(
+    '<div id="a" style="font-size: 10px; timeline-trigger: --t scroll(y root) contain 20% contain / cover 10%;' +
+      ' trigger-scope: --t, --u; animation-trigger: --t play-forwards play-backwards"></div>' +
+      '<div id="b" style="font-size: 10px; timeline-trigger-name: --a, none;' +
+      ' timeline-trigger-activation-range-start: entry 1em; timeline-trigger-active-range-end: exit calc(41% + 1%)"></div>' +
+      '<div id="c"></div>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    cssomStyle(
+      (boxOf(el, id) as unknown as { style: ComputedStyle }).style,
+      1,
+      null,
+    );
+  const a = style('a');
+  assert.strictEqual(
+    a['timeline-trigger'],
+    '--t scroll(root y) contain 20% / cover 10%',
+  );
+  assert.strictEqual(a['timeline-trigger-source'], 'scroll(root y)');
+  assert.strictEqual(
+    a['timeline-trigger-activation-range-start'],
+    'contain 20%',
+  );
+  assert.strictEqual(a['timeline-trigger-activation-range-end'], 'contain');
+  assert.strictEqual(a['timeline-trigger-active-range-start'], 'cover 10%');
+  assert.strictEqual(a['timeline-trigger-active-range-end'], 'cover');
+  assert.strictEqual(a['trigger-scope'], '--t, --u');
+  assert.strictEqual(
+    a['animation-trigger'],
+    '--t play-forwards play-backwards',
+  );
+  const b = style('b');
+  assert.strictEqual(b['timeline-trigger-name'], '--a, none');
+  assert.strictEqual(
+    b['timeline-trigger-activation-range-start'],
+    'entry 10px',
+  );
+  assert.strictEqual(b['timeline-trigger-active-range-start'], 'auto');
+  assert.strictEqual(b['timeline-trigger-active-range-end'], 'exit 42%');
+  const c = style('c');
+  assert.strictEqual(c['timeline-trigger'], 'none');
+  assert.strictEqual(c['timeline-trigger-source'], 'auto');
+  assert.strictEqual(c['timeline-trigger-activation-range-start'], 'normal');
+  assert.strictEqual(c['timeline-trigger-active-range-end'], 'auto');
+  assert.strictEqual(c['trigger-scope'], 'none');
+  assert.strictEqual(c['animation-trigger'], 'none');
+});
+
 test('the anchor positioning properties take their grammars, and anchor() and anchor-size() their canonical order where each may be', () => {
   const v = specifiedValue;
   assert.strictEqual(v('left', 'anchor(inside --foo)'), 'anchor(--foo inside)');

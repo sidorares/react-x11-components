@@ -1181,6 +1181,9 @@ const TIMELINE_GRAMMARS: Record<string, (value: string) => string | null> = {
         ? scrollFunction(fn[2])
         : viewFunction(fn[2]);
     }),
+  // a timeline trigger's source is one of what `animation-timeline` takes
+  'timeline-trigger-source': (value) =>
+    TIMELINE_GRAMMARS['animation-timeline'](value),
   'scroll-timeline-name': (value) => listOf(value, timelineName),
   'view-timeline-name': (value) => listOf(value, timelineName),
   'scroll-timeline-axis': (value) =>
