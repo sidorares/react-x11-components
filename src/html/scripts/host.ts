@@ -167,6 +167,7 @@ import {
   colorFormText,
   LIGHT_DARK,
   lightDark,
+  rgbaIn,
   rgbaOf,
   SYSTEM_COLOR,
   systemColors,
@@ -6762,6 +6763,11 @@ export class DomHost {
       // the end of the text leaves open
       case 'color': {
         const rgba = rgbaOf(canvasColorValue(text(a)));
+        return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
+      }
+      // and in the colour space of a canvas that is no sRGB one
+      case 'colorIn': {
+        const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       }
       // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
