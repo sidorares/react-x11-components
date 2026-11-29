@@ -4834,26 +4834,50 @@ class Builder {
       let text = written.text;
       let flush = written.flush;
       markerStyle = this._options.cascade.markerStyle(el, style);
-      // a `::marker` with a `content` is set as that, as it is written —
-      // its strings and its counters, where one of `none` is no marker
+      // a `::marker` with a `content` is set as that, as it is written
+      // — its strings and its counters, where one of `none` is no marker,
+      // an image's no more than a string's. One that is an image and
+      // nothing else is drawn as `list-style-image` is, with no gap after
+      // it: it is its content, as a string is (css-pseudo/marker-content-012)
       const content = markerStyle?.content;
-      if (content === 'none') text = '';
-      else if (Array.isArray(content) && markerStyle) {
-        text = this._generated(content, markerStyle, el)
-          .filter((piece) => typeof piece === 'string')
-          .join('');
+      let contentImage = false;
+      if (content === 'none') {
+        text = '';
+        markerImage = null;
+      } else if (Array.isArray(content) && markerStyle) {
+        const pieces = this._generated(content, markerStyle, el);
+        text = pieces.filter((piece) => typeof piece === 'string').join('');
         ownMarker = true;
         flush = true;
+        markerImage = null;
+        const only = pieces.length === 1 ? pieces[0] : null;
+        if (only && typeof only !== 'string') {
+          const size = this._options.urlSize?.(only.url, markerStyle) ?? null;
+          this._contentImages.push({
+            url: only.url,
+            element: el,
+            sized: !!size,
+          });
+          if (size) {
+            markerImage = {
+              url: only.url,
+              size: atDensity(size, only.density),
+            };
+            contentImage = true;
+          }
+        }
       } else if (style.listStyleType.startsWith('"')) {
         ownMarker = true;
         flush = true;
       }
-      if (markerImage && !ownMarker) {
+      if (markerImage && (!ownMarker || contentImage)) {
         const [width, height] = this._markerImageSize(
           markerImage.size,
           markerStyle ?? style,
         );
-        const gap = MARKER_IMAGE_GAP * (this._options.scale ?? 1);
+        const gap = contentImage
+          ? 0
+          : MARKER_IMAGE_GAP * (this._options.scale ?? 1);
         const image = { url: markerImage.url, width, height, gap };
         if (style.listStylePosition === 'inside') insideImage = image;
         else {

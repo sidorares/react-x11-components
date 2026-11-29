@@ -1387,6 +1387,40 @@ test('a list-style-image image-set() is the option the scale chooses, its marker
   ]);
 });
 
+test('a ::marker whose content is an image is drawn as one, with no gap, and one of none draws no list-style-image', async () => {
+  // css-pseudo/marker-content-012 and -019: an image of the marker's own
+  // content is its marker, set as list-style-image's is but as its content
+  // a string would be, against the text; `content: none` is no marker,
+  // whatever image the item has
+  const source =
+    '<style>#a::marker{content:url(small.png)}#b::marker{content:none}' +
+    '#c::marker{content:"x" url(small.png)}</style>' +
+    '<ul style="list-style-image:url(large.png)">' +
+    '<li id="a">a</li><li id="b">b</li><li id="c">c</li><li id="d">d</li>' +
+    '</ul>';
+  const images = { 'small.png': SMALL, 'large.png': LARGE };
+  type Marked = LaidBox & {
+    marker: {
+      text: string;
+      image?: { width: number; height: number; gap: number };
+    } | null;
+  };
+  const { el } = await renderAsking(source, images);
+  const markers = ['a', 'b', 'c', 'd'].map((id) => {
+    const marker = (boxOf(el, id) as Marked).marker;
+    const image = marker?.image;
+    return (
+      marker && (image ? [image.width, image.height, image.gap] : marker.text)
+    );
+  });
+  assert.strictEqual((markers[0] as number[])[2], 0, 'no gap');
+  assert.deepStrictEqual((markers[0] as number[]).slice(0, 2), [20, 10]);
+  assert.strictEqual(markers[1], null, 'none');
+  // a string beside the image is the marker, and the item's image is not
+  assert.strictEqual(markers[2], 'x');
+  assert.notStrictEqual((markers[3] as number[])[2], 0, "the item's image");
+});
+
 test('list-style-image and the list-style shorthand are read', async () => {
   // CSS 2.1 12.5.1: a `none` is whichever of the type and the image is not
   // otherwise given, both where neither is, and invalid where both are
