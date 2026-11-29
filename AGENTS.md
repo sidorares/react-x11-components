@@ -9948,6 +9948,17 @@ Two rules that are easy to get wrong:
   `[Terminal](terminal.md)`, and the site and the GitHub view of the repo
   both work.
 
+**In a page many PRs edit, a sentence starts on a line of its own, and a
+feature list is a list.** `docs/components/html.md`'s "What renders" is
+written so: each labelled paragraph's list of what it supports is one bullet
+an item, and every sentence after it starts a new line, wrapped at 78 within
+itself. Two PRs that each extended the same sentence of a wrapped paragraph
+were most of the conflicts left once test files merged by themselves (31 of
+34 in that file, from 20 to 29 November). So **add a feature as a new bullet,
+and a decision as a new sentence on its own line**, rather than a clause on
+the end of one another PR may be extending too. Markdown joins the lines, so
+the page reads as it did.
+
 ### The site
 
 `website/` is a Docusaurus site with no build step of its own beyond
