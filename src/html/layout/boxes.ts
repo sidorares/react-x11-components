@@ -6091,8 +6091,11 @@ class Builder {
    * no part of the line — a float, a positioned box — leaves it where it
    * was, and one that was something other than a letter on it ends it. A
    * block that looked for a letter of its own and found its first line
-   * ended its parent's too, and one that found no line leaves the parent
-   * looking. A block ends the line it is on.
+   * ended its parent's too. Any block in the flow ends the search, one with
+   * no line in it as much as one with: the first formatted line is in the
+   * first block in the flow or nowhere (CSS Pseudo 4, 2.4), so text after
+   * an empty `<div>` is on no first formatted line, as all three engines
+   * have it (css-pseudo/first-letter-require-first-formatted-line.html).
    */
   private _letterAfter(
     flow: 'inline' | 'atomic' | 'block' | 'out',
@@ -6105,7 +6108,7 @@ class Builder {
     if (skipped || own) this._firstLetter = skipped || !lined ? outer : null;
     if (lined && !skipped && outer) giveBack(outer);
     if (flow === 'atomic') this._abandonLetter();
-    else if (flow === 'block' && this._firstLetter) giveBack(this._firstLetter);
+    else if (flow === 'block') this._abandonLetter();
   }
 
   /** The first line ended, or began with something other than a letter:

@@ -662,6 +662,20 @@ test('::first-letter is not found past a break or an inline-block', async () => 
     await firstLetters(css + '<p><i>\u201c</i><br>Hi</p>'),
     [],
   );
+  // the first formatted line is in the first block in the flow, which an
+  // empty one has none of, and the text after it is on no first line
+  // (css-pseudo/first-letter-require-first-formatted-line.html)
+  const div = '<style>.t::first-letter{color:green}</style>';
+  assert.deepStrictEqual(
+    await firstLetters(div + '<div class="t"><div> </div>X</div>'),
+    [],
+  );
+  assert.deepStrictEqual(
+    (await firstLetters(div + '<div class="t"><div>Y</div>X</div>')).map(
+      (l) => l.text,
+    ),
+    ['Y'],
+  );
 });
 
 test("::first-letter is looked for after an item's own marker, an inside one's text too", async () => {
