@@ -23,6 +23,7 @@ import type { AnyNode, Element } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
 import {
+  ATTRIBUTE_SPACES,
   NON_RENDERED,
   attr,
   childrenOf,
@@ -399,6 +400,14 @@ export function optionLabel(option: Element): string {
   };
   walk(option);
   return text.replace(/[\t\n\f\r ]+/g, ' ').trim();
+}
+
+/** What an option shows (HTML 4.10.10, its label): its `label` attribute
+ *  where it has one that is not empty, and its text otherwise. */
+export function optionShown(option: Element): string {
+  const label = attr(option, 'label');
+  if (label && !ATTRIBUTE_SPACES.get(option)?.get('label')) return label;
+  return optionLabel(option);
 }
 
 /** An option's value: its `value`, or else its text. */
