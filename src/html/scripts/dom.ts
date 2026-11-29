@@ -43679,6 +43679,7 @@ export function installDom(
       }
       return false;
     }
+    auditLink(anchor);
     const target = anchor.getAttribute('target') ?? '';
     if (!/^(|_self)$/i.test(target)) {
       // a frame of this document's that the target names hears it as its
@@ -43730,6 +43731,38 @@ export function installDom(
       initiator: anchor.ownerDocument,
     });
     return went === 'other';
+  };
+
+  /** What a followed link's `ping` names hears of it (HTML 4.6.6,
+   *  hyperlink auditing): each URL, parsed against the link's document, is
+   *  handed to the host, which makes the POST alongside the navigation. */
+  const auditLink = (link: Any): void => {
+    if (!(
+      link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement
+    )) {
+      return;
+    }
+    const ping = str(link.getAttribute('ping') ?? '');
+    if (!/[^\t\n\f\r ]/.test(ping)) return;
+    const doc = link.ownerDocument ?? document;
+    const urls: string[] = [];
+    for (const token of ping.split(/[\t\n\f\r ]+/)) {
+      if (!token) continue;
+      try {
+        urls.push(new URL(token, str(doc.baseURI)).href);
+      } catch {
+        // a token that is no URL is skipped
+      }
+    }
+    // where it was: its document's address, a frame's own where the link
+    // is in a frame's document of this realm's
+    const from =
+      doc === document
+        ? str(document.URL)
+        : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
+    if (urls.length) {
+      call('ping', JSON.stringify(urls), str((link as Any).href), from);
+    }
   };
 
   /** A link that says to save what it names (HTML 4.6.5, "download the

@@ -5328,6 +5328,15 @@ closes a way out a DOM binding opens by accident:
   of these. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in.
+- **A request the user agent makes for a page is the host's to make, never
+  the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
+  `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
+  (HTML 4.6.6), none of which a page's `fetch` may send that way, so the host
+  builds it and names the headers it set in `uaHeaders`, which neither a
+  preflight nor the `no-cors` check asks about. **A page's `uaHeaders` never
+  reach that check as the facade said them** (`agentHeaders`): what the facade
+  says is a page's to change, and taken as it came, any page could send any
+  header with no preflight.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's
