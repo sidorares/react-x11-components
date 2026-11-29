@@ -9837,6 +9837,19 @@ even find the module. Do not "optimise" either hook away: the failure is a
 clean checkout where `npm run typecheck` reports two missing modules that
 are not missing.
 
+**CI runs what a change reaches, and master runs everything.** A PR's test
+job is planned by `scripts/ci-tests.ts`: the test files whose import graph
+reaches a changed file, on Node 20 and 26, in shards balanced by
+`scripts/ci-test-times.json`. Pushes to master run every file on all four
+versions, which is what catches an edge the graph missed. The graph is read
+with regular expressions, so **a test that reaches code some other way than an
+import** — a path read from disk, a child process started by file name —
+needs that edge taught to `IMPORT`, or a change to it runs no test on its PR;
+`test/ci-tests.test.ts` holds the cases. `node scripts/ci-tests.ts affected
+<file>...` says what a change would run. Anything that is not `.ts` under
+`src/`, `test/`, `examples/` or `scripts/` runs everything, docs run
+`test/docs.test.ts`, and the site runs nothing.
+
 Tests are headless: react-x11's harness runs node-x11's pure-JavaScript X
 server in-process. Use `{ backend: 'mock' }` unless a test genuinely needs
 real pixels — the mock context has no path API, which is why a component's
