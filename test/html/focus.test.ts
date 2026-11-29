@@ -125,6 +125,58 @@ test('Tab goes on from a stop, from no stop, and from a place in the document', 
   assert.strictEqual(from('after-c', true), 'a');
 });
 
+test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {
+  // WPT radio-focus-navigation-*: Chromium's and Gecko's order
+  const { byId, stops, id } = stopsIn(
+    '<input id="start">' +
+      '<form id="f1"><input type="radio" name="g" id="a">' +
+      '<button id="between">b</button>' +
+      '<input type="radio" name="g" id="b"><input type="radio" name="g" id="c"></form>' +
+      // the same name in no form is another group, and so is one whose
+      // checked button is disabled
+      '<input type="radio" name="g" id="d"><input type="radio" name="g" id="e" checked>' +
+      '<form><input type="radio" name="h" id="x" disabled checked>' +
+      '<input type="radio" name="h" id="y"><input type="radio" name="h" id="z"></form>' +
+      '<input type="radio" id="lone1"><input type="radio" id="lone2">' +
+      '<input id="end">',
+  );
+  const order = (backwards: boolean) => {
+    const out: (string | null)[] = [];
+    let at: string | null = null;
+    for (let n = 0; n < 20; n += 1) {
+      at = id(stepFrom(stops, at === null ? null : byId.get(at)!, backwards));
+      if (at === null) break;
+      out.push(at);
+    }
+    return out;
+  };
+  assert.deepStrictEqual(order(false), [
+    'start',
+    'a',
+    'between',
+    'e',
+    'y',
+    'lone1',
+    'lone2',
+    'end',
+  ]);
+  assert.deepStrictEqual(order(true), [
+    'end',
+    'lone2',
+    'lone1',
+    'y',
+    'e',
+    'between',
+    'a',
+    'start',
+  ]);
+  // one checked now is the group's stop, from wherever Tab was
+  byId.get('c')!.attribs.checked = '';
+  assert.strictEqual(id(stepFrom(stops, byId.get('a')!, false)), 'between');
+  assert.strictEqual(id(stepFrom(stops, byId.get('between')!, false)), 'c');
+  assert.strictEqual(id(stepFrom(stops, byId.get('d')!, true)), 'c');
+});
+
 /** A node with the props it was mounted with, which core's type leaves to
  *  the element. */
 type Mounted = DrawnNode & {
