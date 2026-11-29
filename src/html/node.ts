@@ -16810,12 +16810,19 @@ export class HtmlViewNode extends Node {
         direction: timing.direction,
         fill: timing.fill,
         easing: easingText(at(lists.easings)),
-        paused: a.run.pagePaused ?? at(lists.playStates) === 'paused',
+        // held as it is drawn: by its play state or the page, or by a
+        // trigger it waits for or that paused it
+        paused:
+          (a.run.pagePaused ?? at(lists.playStates) === 'paused') ||
+          (!!a.run.trig &&
+            a.run.trig.state !== 'playing' &&
+            a.run.trig.state !== 'finished'),
         stylePaused: at(lists.playStates) === 'paused',
         ...(a.run.pagePaused !== undefined ? { pageSet: true } : null),
         ...(a.run.pending ? { waiting: true } : null),
         ...(a.run.pageCancelled ? { cancelled: true } : null),
-        currentTime: a.run.hold ?? now - a.run.start,
+        currentTime:
+          a.run.hold ?? (a.run.trig?.rate ?? 1) * (now - a.run.start),
         // on a scroll's, where the scroll has it
         ...(timeline.kind === 'scroll' || timeline.kind === 'view'
           ? {

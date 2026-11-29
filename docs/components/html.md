@@ -8040,6 +8040,8 @@ then plays, pauses, plays backwards or goes back to its start as the actions
 after the name say: `play`, `play-once`, `play-forwards`, `play-backwards`,
 `pause`, `reset`, `replay` and `none`, the first on activation and the second,
 where there is one, on deactivation.
+While it waits for its trigger's first action a page reads it as paused, and
+it tells no `animationstart` until that action plays it.
 An entry may hear several triggers, `--a play --b pause`, and the list repeats
 as the other animation lists do; the `animation` shorthand sets it back to
 `none`.
