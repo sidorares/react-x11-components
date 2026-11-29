@@ -20219,6 +20219,32 @@ test("a delay that is a percentage is that much of the span a scroll timeline ru
   );
 });
 
+test("a script's animation played on a scroll timeline becomes ready at the next frame, at the scroll the page made before it", async () => {
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }</style>' +
+      '<div id="s"><div id="c"><div id="u"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'var a = document.getElementById("u").animate({ opacity: [0, 1] },' +
+      '  { duration: 1000, timeline: new ScrollTimeline({ source: s }) });' +
+      'a.ready.then(function () {' +
+      '  r.push(String(a.startTime)); a.cancel();' +
+      '  s.scrollTop = 200; a.play(); r.push(a.pending);' +
+      '  a.ready.then(function () {' +
+      '    r.push(String(a.startTime), String(a.currentTime));' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // aligned to the start of its range, and half way along it
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['0%', true, '0%', '50%'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS animation that comes from a scroll timeline to the document's keeps its progress through its effect", async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +

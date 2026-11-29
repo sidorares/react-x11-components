@@ -2956,6 +2956,9 @@ An effect's `delay` and `endDelay` may be such a percentage, of the span its
 timeline runs it over, which an `auto` duration fills less those delays,
 and a CSS animation's is drawn so too (Web Animations 2, 4.2); on the
 document's timeline one counts for nothing.
+A script's animation played or paused on one runs its pending task at the
+next frame, once the timeline has taken up the scroll, so one played straight
+after a scroll is ready at where that scroll put it.
 Their times, and an
 animation's on them, are
 `CSSUnitValue` percentages — `CSS.percent()`, `CSSNumericValue.parse()` and
