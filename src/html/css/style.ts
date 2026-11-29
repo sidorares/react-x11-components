@@ -3121,7 +3121,8 @@ export function applyDeclaration(
     const taken = passive.take(value);
     if (taken === null) return;
     const key = passive.inherited ? 'passiveInherited' : 'passive';
-    style[key] = { ...style[key], [name]: taken };
+    const kept = passive.computed ? passive.computed(taken, ctx) : taken;
+    style[key] = { ...style[key], [name]: kept };
     if (name === 'column-height' || name === 'column-wrap') {
       columnRows(style, ctx);
     }
