@@ -375,6 +375,33 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
   );
 });
 
+test('a dir counts nothing of its own, so its items go on with the list around it', async () => {
+  // HTML 15.3.7's sheet resets `list-item` on an `ol`, a `ul` and a `menu`,
+  // and not on a `dir` (WPT's grouping-li-reftest-list-owner-not-dir)
+  assert.deepStrictEqual(
+    await markersOf(
+      '<ol><li>a<dir><li>b<li>c</dir><li>d<menu><li>e</menu><li>f</ol>',
+    ),
+    ['1.', '2.', '3.', '4.', '•', '5.'],
+  );
+});
+
+test("an item is aligned as its list is, its start and end its list's", async () => {
+  // HTML 15.3.7: `li { text-align: match-parent }`, so an item that runs
+  // the other way from its list still starts where the list does
+  const { node } = await render(
+    '<ul dir="rtl"><li id="a" dir="ltr">a</li></ul>' +
+      '<ul><li id="b" dir="rtl">b</li></ul>',
+    300,
+  );
+  const el = view(node);
+  const align = (id: string) =>
+    (boxOf(el, id) as unknown as { style: { textAlign: string } }).style
+      .textAlign;
+  assert.strictEqual(align('a'), 'right');
+  assert.strictEqual(align('b'), 'left');
+});
+
 test('a marker is its type written out, a string, or its ::marker content', async () => {
   assert.deepStrictEqual(
     await markersOf(

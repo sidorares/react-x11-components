@@ -168,9 +168,12 @@ h6 { font-size: 0.67em; font-weight: bold; margin-block: 2.33em; }
 ul, ol { margin-block: 1em; padding-inline-start: 40px; }
 ul { list-style-type: disc; }
 ol { list-style-type: decimal; }
-ol, ul, menu, dir { counter-reset: list-item; }
+/* HTML's lists (15.3.7): an ol, a ul and a menu count their items, and a
+   dir none, so what is in a dir counts in the list around it; and an item is
+   aligned as its list is, its \`start\` and \`end\` the list's */
+ol, ul, menu { counter-reset: list-item; }
 ol[reversed] { counter-reset: reversed(list-item); }
-li { display: list-item; }
+li { display: list-item; text-align: match-parent; }
 ul ul, ol ul { list-style-type: circle; }
 ul ul ul, ol ol ul, ul ol ul, ol ul ul { list-style-type: square; }
 ul ul, ul ol, ol ul, ol ol { margin-block: 0; }
