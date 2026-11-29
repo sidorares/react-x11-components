@@ -10315,6 +10315,22 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a popover shown with another popover as its source is that one’s child, and leaves it showing', async () => {
+  // WPT imperative-invokers: "topmost popover ancestor" checks the source
+  // itself as well as its ancestors
+  const doc = await hosted(
+    '<div id="a" popover><span id="in"></span></div><div id="b" popover></div><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
+      'var open = function (p) { return p.matches(":popover-open"); };' +
+      'a.showPopover(); b.showPopover({ source: a }); r.push(open(a), open(b)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.togglePopover({ source: a }); r.push(open(a)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.showPopover(); r.push(open(a)); b.hidePopover();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
 test('an anchor inside a popover anchors a popover inside it, and a box in the top layer has no offsetParent', async () => {
   // WPT anchor-in-popover: each popover's `offsetLeft` is from the initial
   // containing block, where Blink hangs a top layer box's layout object

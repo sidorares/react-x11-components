@@ -15925,9 +15925,12 @@ export function installDom(
     for (let i = combined.length - 1; i >= 0 && at < 0; i -= 1) {
       if (flatlyIn(combined[i], el)) at = i;
     }
+    // the source counts itself (HTML's "topmost popover ancestor" checks
+    // the source and its ancestors, the new popover its ancestors alone):
+    // a popover shown from another popover is that one's child
     if (source) {
       for (let i = combined.length - 1; i > at; i -= 1) {
-        if (flatlyIn(combined[i], source)) {
+        if (combined[i] === source || flatlyIn(combined[i], source)) {
           at = i;
           break;
         }
