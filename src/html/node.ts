@@ -12205,6 +12205,8 @@ export class HtmlViewNode extends Node {
       portStart,
       portSize,
       source.inset,
+      offset,
+      max,
     );
     const edges = (range: TimelineTrigger['activation']) =>
       [viewEdgeAt(range[0], place), viewEdgeAt(range[1], place)] as const;
@@ -13014,6 +13016,8 @@ export class HtmlViewNode extends Node {
       port.start,
       port.size,
       inset,
+      port.offset,
+      port.max,
     );
     const from = viewEdgeAt({ name: 'cover', offset: 0 }, place);
     const to = viewEdgeAt({ name: 'cover', offset: { pct: 100 } }, place);
@@ -13051,6 +13055,8 @@ export class HtmlViewNode extends Node {
     portStart: number,
     portSize: number,
     inset: readonly [Len, Len],
+    scrolled?: number,
+    scrollMax?: number,
   ): ViewPlace {
     const sticky = stickyReach(box, scroller, down);
     const tree = this._tree;
@@ -13112,6 +13118,8 @@ export class HtmlViewNode extends Node {
       up: reversed ? sticky.down : sticky.up,
       down: reversed ? sticky.up : sticky.down,
       ...(stickies?.length ? { stickies } : null),
+      scrolled,
+      scrollMax,
     };
   }
 

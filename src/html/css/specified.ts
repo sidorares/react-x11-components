@@ -1934,7 +1934,7 @@ function transformText(word: string): string {
 }
 
 const RANGE_NAME =
-  /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i;
+  /^(?:scroll|cover|contain|entry|exit|entry-crossing|exit-crossing)$/i;
 
 /** One end of a range as its words: `normal`, an offset, or a range's
  *  name with its offset. */

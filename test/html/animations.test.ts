@@ -4496,6 +4496,29 @@ test('a named timeline an element stops declaring and another takes is followed,
   assert.strictEqual(doc.style('one').opacity, 1, 'no timeline, no effect');
 });
 
+test("a view timeline's scroll range is all of its scroller's scroll", async (t) => {
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+      '#s{height:100px;overflow:auto} #s>div{height:100px;margin:400px 0}' +
+      '#target{animation:fade linear both;animation-timeline:view();' +
+      'animation-range:scroll 100px scroll 700px}</style>' +
+      '<div id="s"><div id="target"></div></div>',
+  );
+  const scroll = async (y: number) => {
+    doc.el.scrollElementTo(findById(doc.el.document, 's')!, { y });
+    await act();
+    for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+    await act();
+  };
+  // a scroll of 100 to 700 of its 800, whatever the subject's place
+  await scroll(400);
+  assert.strictEqual(doc.style('target').opacity, 0.5);
+  await scroll(250);
+  assert.strictEqual(doc.style('target').opacity, 0.25);
+});
+
 test('an animation-range narrows the part of a scroll timeline an animation runs over, a named range of a view timeline among them', async (t) => {
   const doc = await triggering(
     t,

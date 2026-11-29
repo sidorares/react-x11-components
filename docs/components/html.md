@@ -7908,7 +7908,8 @@ frame still takes the most it could hold the subject back and carry it on.
 `animation-range`, and its `-start` and `-end`, narrow the part of the
 timeline it runs over: a percentage or a length into the whole timeline, or
 into a named range of a view timeline (`cover`, `contain`, `entry`, `exit`,
-`entry-crossing`, `exit-crossing`).
+`entry-crossing`, `exit-crossing`, and `scroll`, all of its scroller's
+scroll).
 A keyframe selector may be a timeline offset — a range's name and any
 percentage of it, `cover 0%` — and so may a script's keyframe `offset`, as
 `"contain 25%"` or a `TimelineRangeOffset`: on a view timeline the frame is
