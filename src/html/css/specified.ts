@@ -46,6 +46,11 @@ import {
   animationLonghandsOf,
 } from './animation.js';
 import { parseAnimationRanges, parseEdges } from './triggers.js';
+import {
+  triggerComposed,
+  triggerLonghands,
+  triggerSpecified,
+} from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
 import { SYSTEM_COLOR, specifiedColorText } from './color.js';
 import { parseObjectViewBox } from './object-view-box.js';
@@ -257,6 +262,9 @@ export function specifiedValue(
     return undefined;
   }
   const name = prop.toLowerCase();
+  // the trigger properties (`triggers-specified.ts`)
+  const trigger = triggerSpecified(name, value);
+  if (trigger !== undefined) return trigger;
   // a value that is one math function, typed against what the property
   // takes and simplified (`math.ts`), where that can be said
   const math = specifiedMath(name, value);
@@ -1362,6 +1370,8 @@ export function expandShorthand(
   const name = prop.toLowerCase();
   const snap = snapLonghands(name, value);
   if (snap) return snap;
+  const trigger = triggerLonghands(name, value);
+  if (trigger) return trigger;
   const grid = gridLonghands(name, value);
   if (grid) return grid;
   const align = alignLonghands(name, value, specifiedValue);
@@ -1483,6 +1493,8 @@ export function composeShorthand(
   const name = prop.toLowerCase();
   const snap = snapComposed(name, longhand);
   if (snap !== null) return snap;
+  const trigger = triggerComposed(name, longhand);
+  if (trigger !== null) return trigger;
   const grid = gridShorthand(name, longhand);
   if (grid !== null) return grid;
   const align = alignShorthand(name, longhand);
