@@ -1138,8 +1138,22 @@ export function installDom(
   class SubmitEvent extends Event {
     readonly submitter: Any;
     constructor(type: string, init: Any = {}) {
+      // WebIDL's: a type is required, a missing or null dictionary is an
+      // empty one, and a submitter is an HTMLElement or null
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to construct 'SubmitEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      init ??= {};
+      const submitter = init.submitter ?? null;
+      if (submitter !== null && !(submitter instanceof HTMLElement)) {
+        throw new TypeError(
+          "Failed to construct 'SubmitEvent': member submitter is not of type 'HTMLElement'.",
+        );
+      }
       super(type, init);
-      this.submitter = init.submitter ?? null;
+      this.submitter = submitter;
     }
   }
   /** HTML 4.10.21.4: what a form's entry list is told as it is made. */
@@ -1149,6 +1163,11 @@ export function installDom(
       if (arguments.length < 2 || !init || init.formData === undefined) {
         throw new TypeError(
           "Failed to construct 'FormDataEvent': required member formData is undefined.",
+        );
+      }
+      if (!(init.formData instanceof FormData)) {
+        throw new TypeError(
+          "Failed to construct 'FormDataEvent': member formData is not of type 'FormData'.",
         );
       }
       super(type, init);
@@ -16607,6 +16626,31 @@ export function installDom(
       submitForm(this, null, false);
     }
     requestSubmit(submitter?: Any): void {
+      // a submitter is a submit button, and one this form owns (HTML
+      // 4.10.3, requestSubmit())
+      if (submitter !== undefined && submitter !== null) {
+        if (!(submitter instanceof HTMLElement)) {
+          throw new TypeError(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': parameter 1 is not of type 'HTMLElement'.",
+          );
+        }
+        const type = (submitter as Any).type;
+        const submits =
+          (submitter instanceof HTMLButtonElement && type === 'submit') ||
+          (submitter instanceof HTMLInputElement &&
+            (type === 'submit' || type === 'image'));
+        if (!submits) {
+          throw new TypeError(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.",
+          );
+        }
+        if ((submitter as Any).form !== this) {
+          throw new DOMException(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.",
+            'NotFoundError',
+          );
+        }
+      }
       if (firingSubmission.has(this)) return;
       const id = submitter ? idOf(submitter) : 0;
       firingSubmission.add(this);

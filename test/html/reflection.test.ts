@@ -343,3 +343,41 @@ test("each element's interface is HTML's, with what it reflects on its prototype
     areas: 0,
   });
 });
+
+test('SubmitEvent, FormDataEvent and requestSubmit() check their arguments as WebIDL and HTML have them', async () => {
+  // WPT SubmitEvent.window, FormDataEvent.window, form-requestsubmit
+  const out = await inPage(
+    '<form id="f"><input name="t"><button id="b" type="button"></button><button id="s"></button></form><form id="g"><button id="o"></button></form>',
+    `var name = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+     var f = document.getElementById('f');
+     f.addEventListener('submit', function (e) { e.preventDefault(); });
+     return [
+       name(function () { new SubmitEvent(); }),
+       name(function () { new SubmitEvent('x', { submitter: 'bar' }); }),
+       new SubmitEvent('x', null).submitter,
+       new SubmitEvent('x', { submitter: undefined }).submitter,
+       name(function () { new FormDataEvent('x', { formData: null }); }),
+       name(function () { new FormDataEvent('x', { formData: 'bar' }); }),
+       new FormDataEvent('x', { formData: new FormData() }).formData instanceof FormData,
+       name(function () { f.requestSubmit(f.elements[0]); }),
+       name(function () { f.requestSubmit(document.getElementById('b')); }),
+       name(function () { f.requestSubmit(document.getElementById('o')); }),
+       name(function () { f.requestSubmit(document.getElementById('s')); }),
+       name(function () { f.requestSubmit(); }),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'TypeError',
+    'TypeError',
+    null,
+    null,
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    'TypeError',
+    'NotFoundError',
+    'ok',
+    'ok',
+  ]);
+});
