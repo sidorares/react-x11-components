@@ -8650,6 +8650,18 @@ widget** (`blockedByModal`): a widget is a node over the document, which
 the backdrop is drawn under, so the page's fields would be drawn over the
 backdrop and over the dialog where the two meet.
 
+**Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
+`isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An
+inert element is as though absent for what the pointer is on, and the walk
+goes on through it to what is under it, as through `pointer-events: none`; so
+outside the modal dialog that blocks a document a point is the root's, and a
+press there is told at the document. The dialog escapes the `inert` of what
+is around it, and only its own makes it inert. **Anything new that finds what
+the pointer is on goes through `deepestAt`**, and anything that asks it of
+many elements at once asks `inertTest` once, which keeps what it worked out:
+a hit test is a box around the last, and a walk up from each was a walk of
+the document's depth a box.
+
 **A box that spans columns from inside a block breaks the blocks it is
 in, and skips them on the way up** (CSS Multi-column 1, 6; `spannedRows`,
 `layoutRows`, `containingParent`). `layoutRows` lays the container's
