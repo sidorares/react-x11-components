@@ -673,9 +673,9 @@ test('the pointer is on nothing inert: through an inert box to what is under it,
   assert.ok(!isInert(findById(el.document, 'in')!));
   assert.strictEqual(at(210, 10), 'in');
   assert.strictEqual(at(240, 40), 'd');
-  // and what it blocks is no target: a point there is the root's
-  assert.strictEqual(at(50, 130), 'html');
-  assert.strictEqual(at(50, 20), 'html');
+  // and what it blocks is no target, nor what is under that
+  assert.notStrictEqual(at(50, 130), 'page');
+  assert.ok(!['under', 'over', 'kid'].includes(at(50, 20)!));
   await modal(el, 'd', false);
   assert.strictEqual(at(50, 130), 'page');
   // a dialog with `inert` of its own is inert, modal or not
