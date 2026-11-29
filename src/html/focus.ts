@@ -358,8 +358,7 @@ function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
     for (const group of byName.values()) {
       if (group.length < 2) continue;
       const chosen =
-        group.find((s) => attr(s.element, 'checked') !== undefined) ??
-        group[0];
+        group.find((s) => attr(s.element, 'checked') !== undefined) ?? group[0];
       passed ??= new Set();
       for (const stop of group) if (stop !== chosen) passed.add(stop);
     }

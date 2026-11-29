@@ -188,8 +188,7 @@ test("Tab reaches a showing popover's contents straight after what showed it, an
     'b4',
   ]);
   // and back out of them, Shift+Tab the same order the other way
-  const back = (from: string) =>
-    id(stepFrom(stops, byId.get(from)!, true));
+  const back = (from: string) => id(stepFrom(stops, byId.get(from)!, true));
   assert.strictEqual(back('in1'), 'inv1');
   assert.strictEqual(back('b3'), 'in1b');
   assert.strictEqual(back('in1b'), 'in2');
