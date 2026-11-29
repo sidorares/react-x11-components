@@ -2951,7 +2951,12 @@ it — held at their insets as far as their containing blocks let them, and
 then on with the scroll. A frame measures each
 again, and a page reads the time the last frame had until the next: a
 script that scrolls, or that changes what the source holds, reads the
-time it had, as an animation on it is drawn. Their times, and an
+time it had, as an animation on it is drawn.
+An effect's `delay` and `endDelay` may be such a percentage, of the span its
+timeline runs it over, which an `auto` duration fills less those delays,
+and a CSS animation's is drawn so too (Web Animations 2, 4.2); on the
+document's timeline one counts for nothing.
+Their times, and an
 animation's on them, are
 `CSSUnitValue` percentages — `CSS.percent()`, `CSSNumericValue.parse()` and
 the rest of Typed OM's numbers are there, each with the type its units make,

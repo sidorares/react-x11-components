@@ -20178,6 +20178,47 @@ test('a scroll timeline, and a CSS animation on one, are where the last frame ha
   );
 });
 
+test("a delay that is a percentage is that much of the span a scroll timeline runs an animation over, on a script's animation and a CSS one alike", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' #t { height: 10px; opacity: 0.25; animation: k auto linear; animation-timeline: scroll() }' +
+      ' #u { height: 10px; opacity: 0.25 }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div><div id="u"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), t = document.getElementById("t"), u = document.getElementById("u");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'var b = u.animate({ opacity: [0, 1] }, { timeline: new ScrollTimeline({ source: s }) });' +
+      'frame(function () {' +
+      '  var a = t.getAnimations()[0]; s.scrollTop = 200;' +
+      '  frame(function () {' +
+      '    [[20, 0], [0, 20], [-25, 0], [0, -25], [60, 40]].forEach(function (d) {' +
+      '      var timing = { delay: CSS.percent(d[0]), endDelay: CSS.percent(d[1]) };' +
+      '      a.effect.updateTiming(timing); b.effect.updateTiming(timing);' +
+      '      r.push(getComputedStyle(t).opacity, getComputedStyle(u).opacity,' +
+      '        String(b.effect.getComputedTiming().duration));' +
+      '    });' +
+      '    r.push(String(b.effect.getTiming().delay));' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      // half way through: (50 - 20) / 80, 50 / 80, 75 / 125, 50 / 125, and
+      // no room left for the iteration
+      ...['0.375', '0.375', '80%'],
+      ...['0.625', '0.625', '80%'],
+      ...['0.6', '0.6', '125%'],
+      ...['0.4', '0.4', '125%'],
+      ...['0.25', '0.25', '0%'],
+      '60%',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 for (const scale of [1, 2]) {
   test(`a view timeline's auto insets are its scroller's scroll-padding, and a sticky subject's range takes in where it is held, at scale ${scale}`, async () => {
     const doc = await hosted(
