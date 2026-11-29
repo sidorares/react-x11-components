@@ -5283,6 +5283,17 @@ closes a way out a DOM binding opens by accident:
   another realm is an op on its number, refused on the host**, and a window
   moving between origins links or unlinks in `adopt`, so nothing keeps a global
   past it.
+- **A frame's `Location` answers by origin-domain at each reach**
+  (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
+  object, which forwards everything while the frame's document is of this
+  realm's origin-domain, and of another's has `replace()` and a setter of
+  `href` and nothing else, every other read, write, `in`, descriptor or
+  definition a `SecurityError`, and `null` for its prototype. So **anything
+  new a frame's location has goes on the object under it, configurable**,
+  since what another origin is told of is configurable and a proxy may say so
+  only of what its target holds; and **anything new that decides whether the
+  frame is of this origin-domain asks what its window asks** (`crossLinked`),
+  or the location reaches a frame whose window does not.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a
