@@ -1112,8 +1112,10 @@ function textAlternative(walk: Walk, node: AnyNode, step: Step): string {
     if (walk.visited.has(el)) return '';
     walk.visited.add(el);
   }
-  // 2A: what is hidden is no part of a name, but where a reference named it
-  if (!step.revealed && hidden(el, seams)) return '';
+  // 2A: what is hidden is no part of a name, but where a reference named
+  // it; the element named is named whether or not it is rendered, as a
+  // closed dialog or a player with no controls is
+  if (!step.revealed && !atRoot && hidden(el, seams)) return '';
   // a slot is where what is assigned to it is drawn, and nothing of its own
   if (step.inName && tagOf(el) === 'slot') return contentOf(walk, el, step);
   // 2B: aria-labelledby, which is not followed from what it names

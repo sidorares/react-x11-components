@@ -163,7 +163,7 @@ test('a name comes from a reference, then aria-label, then the element’s own l
   assert.strictEqual(told('n').name, 'verify spaces');
 });
 
-test('what is hidden is no part of a name, but what a reference names hidden is read whole', async () => {
+test('what is hidden is no part of a name, but what a reference names hidden is read whole, and what is not rendered is still named', async () => {
   assert.deepStrictEqual(
     await mismatches(`
       <button id="content" data-name="visible">
@@ -177,6 +177,8 @@ test('what is hidden is no part of a name, but what a reference names hidden is 
         <span style="visibility:hidden">hidden, <span style="visibility:visible">again</span></span></h2>
       <label for="hidden-label" hidden>hidden label</label>
       <input id="hidden-label" data-name="">
+      <dialog id="closed" title="closed dialog" data-name="closed dialog"></dialog>
+      <audio id="silent" aria-label="no controls" data-name="no controls"></audio>
     `),
     [],
   );

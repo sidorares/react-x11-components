@@ -5595,7 +5595,9 @@ same answer, so what a test reads is what a screen reader hears.
   value's.
 - What is hidden — not rendered, `visibility: hidden`, `aria-hidden` — is
   left out, but what `aria-labelledby` names hidden is read whole, and what
-  `aria-owns` takes out of a hidden subtree is not in it.
+  `aria-owns` takes out of a hidden subtree is not in it. The element asked
+  about is named whether or not it is rendered: a closed `<dialog>`, an
+  `<audio>` with no controls, a map's `<area>`.
 
 Where browsers differ, this is Chromium's: a cell's or a row's name is not
 its content, a figure's is not its caption's, and an image with no source
