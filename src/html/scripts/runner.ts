@@ -346,6 +346,11 @@ export class ScriptRunner {
       arrival.referrerPolicy = () => this.host.documentReferrerPolicy();
     }
     this.host.onScrollsTold = this._scrollsTold;
+    // a planned navigation holds `load` as a script on its way does
+    this.host.onLoadDelayed = (on) => {
+      if (on) this._delaying += 1;
+      else this._delayed();
+    };
     // before its realm is made, which asks what context it is as it starts
     if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
       this.host.creator = popup.creator;
@@ -1845,8 +1850,19 @@ export class ScriptRunner {
     return { ...judged, policy };
   }
 
+  /** Whether the document was aborted before it completely loaded, by a
+   *  navigation of its frame to another document (HTML 7.4.2.2, "navigate":
+   *  "abort a document and its descendants"): it tells no `load`, in its
+   *  window or at its frame. */
+  private _aborted = false;
+  /** A navigation of this document's frame to another document began: one
+   *  not completely loaded yet is aborted, and loads no further. */
+  abortLoad(): void {
+    if (this._ready !== 'complete') this._aborted = true;
+  }
+
   private _advance(state: 'interactive' | 'complete'): void {
-    if (this._disposed) return;
+    if (this._disposed || (state === 'complete' && this._aborted)) return;
     this._ready = state;
     const framed = state === 'complete' && !!this._link;
     this.engine.call('__ready', [state, framed]);

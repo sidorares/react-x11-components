@@ -16601,7 +16601,15 @@ export function installDom(
       jointFrames = true;
       const unseen = unseenSteps.get(frame);
       const first = made.session.entries[0];
-      if (arrival === 'push' || (!arrival && unseen?.length)) {
+      // or where its own realm sent it here, the step that took, which the
+      // last entry it left stands for (`__frameStepped`)
+      const self = arrival ? undefined : selfArrivals.get(frame);
+      selfArrivals.delete(frame);
+      if (self) {
+        first.step = unseen?.length
+          ? unseen[unseen.length - 1]
+          : childStartStep(frame);
+      } else if (arrival === 'push' || (!arrival && unseen?.length)) {
         jointPush(null, first, true);
       } else {
         first.step = unseen?.length
@@ -16617,7 +16625,9 @@ export function installDom(
         forgottenEntries.delete(frame);
         unseenSteps.delete(frame);
         const kept =
-          arrival === 'replace' && before.length ? before.slice(0, -1) : before;
+          (arrival === 'replace' || self) && before.length
+            ? before.slice(0, -1)
+            : before;
         first.doc = kept.reduce((most, e) => Math.max(most, e.doc ?? 0), 0) + 1;
         made.session.entries = [...kept, first];
         made.session.index = kept.length;
@@ -43430,6 +43440,10 @@ export function installDom(
    *  step through the history finds to load, and what the Navigation API
    *  shows none of across the gap (`navEntriesOf`). */
   const forgottenEntries = new WeakMap<object, SessionEntry[]>();
+  /** How a frame whose document runs in a realm of its own sent itself to
+   *  another document (`__frameStepped`): a push, whose step and entry the
+   *  document it comes to is, or a replace of its last entry. */
+  const selfArrivals = new WeakMap<object, 'push' | 'replace'>();
 
   /** The navigables of the joint history in tree order, the page's first:
    *  each frame this realm keeps a session for, with its document, and each
@@ -43545,7 +43559,15 @@ export function installDom(
     entry: SessionEntry | null,
     later = false,
   ): (() => void) => {
-    if (!jointOn) return () => {};
+    // a frame's realm keeps none: a push of its own document's is a step of
+    // its traversable's, which the realm above it counts as this frame's
+    // (`__frameStepped`)
+    if (!jointOn) {
+      if (s === pageSession.session && entry) {
+        call('frameStepped', 'state', entry.url);
+      }
+      return () => {};
+    }
     const from = usedStep();
     const tell = clearForward(from, s, later);
     jointStep = from + 1;
@@ -44929,6 +44951,11 @@ export function installDom(
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
     if (went === 'other') planAway(s, { type, navState: options.navState });
+    // and in a frame's realm, of the history above it: a step, or the place
+    // of the frame's last entry (`__frameStepped`)
+    if (went === 'other' && !jointOn && s === pageSession.session) {
+      call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
+    }
     // the host hears of another document where nothing kept the navigation
     // in this one
     if (went === 'other' && !options.hostFollows) {
@@ -45256,26 +45283,34 @@ export function installDom(
     // replaced where it is made while the document loads, unless a user
     // made it, and for a GET of the URL it is at (HTML 7.4.2.2)
     const loading = !userInitiated && !pageSession.session.ctx.loaded();
+    // planned as a task the document's `load` comes after, as a browser
+    // queues them: one that goes to another document aborts it first
+    // (`loadDelayed`)
+    call('loadDelayed', true);
     setTimer(
       () => {
-        const s = framed ? framed.session : pageSession.session;
-        const type =
-          (!framed && loading) || (!post && url === currentOf(s).url)
-            ? 'replace'
-            : 'push';
-        const went = navigateTo(s, url, type, {
-          userInitiated,
-          sourceElement: submitter ?? form,
-          // a GET into a frame its session sends there; a POST, the host
-          hostFollows: !framed || post,
-          form: { formData: post ? formData : null },
-        });
-        // an image button's entries are the point it was pressed at,
-        // which only the host has
-        const image =
-          submitter instanceof HTMLInputElement && submitter.type === 'image';
-        if (went === 'other' && (!framed || post)) {
-          submit(image ? undefined : formData);
+        try {
+          const s = framed ? framed.session : pageSession.session;
+          const type =
+            (!framed && loading) || (!post && url === currentOf(s).url)
+              ? 'replace'
+              : 'push';
+          const went = navigateTo(s, url, type, {
+            userInitiated,
+            sourceElement: submitter ?? form,
+            // a GET into a frame its session sends there; a POST, the host
+            hostFollows: !framed || post,
+            form: { formData: post ? formData : null },
+          });
+          // an image button's entries are the point it was pressed at,
+          // which only the host has
+          const image =
+            submitter instanceof HTMLInputElement && submitter.type === 'image';
+          if (went === 'other' && (!framed || post)) {
+            submit(image ? undefined : formData);
+          }
+        } finally {
+          call('loadDelayed', false);
         }
       },
       0,
@@ -46063,7 +46098,10 @@ export function installDom(
    *  "Location-object navigate"; nothing here has transient activation). */
   const navigateDocument = (url: string, replace: boolean): void => {
     const s = pageSession.session;
-    navigateTo(s, url, pushOrReplace(s, url, replace || !s.ctx.loaded()));
+    // a document not yet completely loaded replaces, but where a user just
+    // acted (HTML 7.2.4, "Location-object navigate")
+    const loading = !s.ctx.loaded() && !hasTransientActivation();
+    navigateTo(s, url, pushOrReplace(s, url, replace || loading));
   };
 
   // --- unloading a document (HTML 7.4.2.4) ------------------------------------
@@ -54028,6 +54066,43 @@ export function installDom(
     frameArrivals.delete(frame);
     return true;
   });
+  // A frame whose document runs in a realm of its own pushed an entry
+  // (`DomHost.frameStepped`): a step of the joint history that no session
+  // here keeps, the frame's, which `history.length` counts and a later push
+  // clears; where this realm is a frame's too, a step of the history above
+  entry('__frameStepped', () => {
+    const [id, kind, url] = input();
+    const frame = wrap(id);
+    if (!frame) return false;
+    // this realm is a frame's too: a step of the history above
+    if (!jointOn) {
+      call('frameStepped', str(kind), str(url));
+      return true;
+    }
+    // a replace takes the place of the frame's last entry here, and is no
+    // step; the next document this realm keeps a session for takes it
+    if (kind === 'replace') {
+      selfArrivals.set(frame, 'replace');
+      return true;
+    }
+    jointPush(null, null, true);
+    jointFrames = true;
+    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+    // and an entry of another document's, as one the frame left for another
+    // origin's is (`forgottenEntries`): what a session this realm keeps for
+    // the frame later starts with, the step and the address with it
+    forgottenEntries.set(frame, [
+      ...(forgottenEntries.get(frame) ?? []),
+      {
+        ...sessionEntry(str(url), undefined, -1),
+        other: true,
+        api: null,
+        step: jointStep,
+      },
+    ]);
+    if (kind === 'away') selfArrivals.set(frame, 'push');
+    return true;
+  });
   // A frame whose documents this realm ran goes on to one of its origin's
   // that runs in a realm of its own (`ScriptRunner.bindFrame`): the entries
   // this realm kept for it, which the frame's own history starts with —
@@ -54506,6 +54581,22 @@ export function installDom(
       const across = realmAcross(Number(from));
       const said = str(text);
       setTimer(() => wireMessage(across, said), 0, [], false);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // what `window.open()` sends this window to from a realm of its
+  // origin-domain (HTML 7.2.2.1, "window open steps"): a navigation with no
+  // history handling of its own, a push but to the URL it is at, where a
+  // `location` set while the document loads would replace
+  Object.defineProperty(G, '__openNavigate', {
+    value: (url: Any) => {
+      const s = pageSession.session;
+      const href = str(url);
+      // the initial `about:blank` is left as its `location` leaves it
+      if (WINDOWS?.blank()) G.location.href = href;
+      else navigateTo(s, href, pushOrReplace(s, href, false));
     },
     writable: false,
     configurable: false,

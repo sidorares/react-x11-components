@@ -21102,6 +21102,100 @@ test("the page's history is one with its frames: a frame's push is a step `histo
   );
 });
 
+test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
+  // WPT's replace-before-load: what the frame's own realm pushes is a step
+  // of the traversable above it, whichever realm keeps it
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 0);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { var a = document.createElement("a"); a.href = "q.html"; document.body.append(a); a.click(); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
+test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
+  // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
+  // is aborted, and tells no `load` at its window or at its frame
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), loads = [];' +
+      'f.onload = function () {' +
+      '  loads.push(f.contentWindow.location.pathname.replace(/.*\\//, ""));' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = loads.join(" ") + "," + history.length;' +
+      '  }, 200);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><script>onload = function () { parent.document.title = "p loaded"; };' +
+        'location.assign("q.html");</script><p>p</p>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'q.html,1',
+    logs.join('\n'),
+  );
+});
+
+test('a form a frame submits before its load holds the load, which the document it goes to tells instead, in its place', async () => {
+  // HTML 4.10.21.3's planned navigation is a task the load comes after, and
+  // a submission while the document loads replaces its entry
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), loads = [];' +
+      'f.onload = function () {' +
+      '  loads.push(f.contentWindow.location.pathname.replace(/.*\\//, ""));' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = loads.join(" ") + "," + history.length;' +
+      '  }, 200);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><form action="q.html"><input type="hidden" name="x"></form><script>' +
+        'document.forms[0].submit();</script><p>p</p>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'q.html,1',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's push clears the page's forward entries, each disposed, and the page's `navigate` cancels a step that would move it, for the frame that asked as much", async () => {
   // WPT's dispose-for-navigation-in-child and
   // navigation-traverseTo-in-iframe-same-document-preventDefault: only the

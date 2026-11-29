@@ -282,7 +282,10 @@ function FrameDocument({
       if (!post && to.includes('#') && scripts.runner?.()?.host.url === to) {
         return;
       }
-      // referred from the frame's document, as it stands, under its policy
+      // the document it leaves loads no further, and tells no `load` (HTML
+      // 7.4.2.2, "navigate"); it is referred from the frame's document, as
+      // it stands, under its policy
+      scripts.runner?.()?.abortLoad();
       const own = scripts.runner?.()?.host;
       host.navigateFrame(
         frame,
@@ -431,7 +434,9 @@ function FrameDocument({
         });
       } else outer.navigate(to, 'tab');
     } else if (where === 'here') {
-      // a link or a form of the frame's document is referred from it
+      // a link or a form of the document's own goes on as `navigate` does,
+      // and is referred from the frame's document
+      if (realm) scripts.runner?.()?.abortLoad();
       const own = scripts.runner?.()?.host;
       host.navigateFrame(
         frame,
