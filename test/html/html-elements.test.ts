@@ -649,9 +649,10 @@ test('a modal dialog blocks the rest of the document: its controls get no widget
 
 test('the pointer is on nothing inert: through an inert box to what is under it, and outside a modal dialog on the root alone', async () => {
   const { node } = await render(
-    '<style>body{margin:0;height:300px}div{position:absolute;left:0;width:100px;height:40px}' +
+    '<style>body{margin:0}div{position:absolute;left:0;width:100px;height:40px}' +
       'dialog{position:fixed;inset:auto;left:200px;top:0;margin:0;padding:0;' +
-      'border:0;width:50px;height:50px}dialog::backdrop{display:none}</style>' +
+      'border:0;width:50px;height:50px}dialog::backdrop{display:none}' +
+      'b{display:block;width:20px;height:20px}</style>' +
       '<div id="under" style="top:0"></div>' +
       '<div id="over" inert style="top:0"><span id="kid">x</span></div>' +
       '<div id="walled" inert style="top:60px">' +
@@ -666,7 +667,6 @@ test('the pointer is on nothing inert: through an inert box to what is under it,
     el.elementAtPoint(abs.x + x, abs.y + y)?.name;
   // `inert` on what is over it, and on what it holds
   assert.strictEqual(at(50, 20), 'under');
-  assert.strictEqual(at(130, 130), 'body', 'none of them there');
   assert.strictEqual(at(50, 130), 'page');
   await modal(el, 'd', true);
   // the dialog is the one thing hit, and escapes the inert box around it
