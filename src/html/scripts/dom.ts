@@ -17505,7 +17505,11 @@ export function installDom(
     const t = Math.max(0, Math.floor(y0));
     const b = Math.min(state.height, Math.ceil(y1));
     for (let y = t; y < b; y += 1) {
-      for (let o = (y * state.width + l) * 4, end = o + (r - l) * 4; o < end; o += 4) {
+      for (
+        let o = (y * state.width + l) * 4, end = o + (r - l) * 4;
+        o < end;
+        o += 4
+      ) {
         const a = data[o + 3];
         if (a === 255) continue;
         data[o] = (data[o] * a) / 255;
@@ -19921,7 +19925,12 @@ export function installDom(
     toneMapping: 'standard',
     willReadFrequently: false,
   });
-  const COLOR_SPACES = ['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'];
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
   /** An enum member of a settings dictionary, as Web IDL converts it: the
    *  value's string, and a `TypeError` for one that is none of them. */
   const enumOf = (v: Any, values: string[], type: string): string => {
