@@ -22251,6 +22251,49 @@ metric(
   },
 );
 
+metric(
+  'a wheel transaction keeps the target its first wheel went to, until the pointer moves',
+  async () => {
+    const { text, logs } = await hostedFrames(
+      '<style>body{margin:0} div{position:absolute;left:0;top:0;width:100px;height:50px}' +
+        ' #b{display:none}</style>' +
+        '<div id="a"></div><div id="b"></div>' +
+        '<p id="out" style="margin:60px 0 0;height:20px;overflow:hidden"></p><script>' +
+        'var r = [];' +
+        'addEventListener("wheel", function (e) {' +
+        '  r.push(e.target.id);' +
+        '  document.getElementById("b").style.display = "block";' +
+        '  document.getElementById("out").textContent = r.join(",");' +
+        '});' +
+        '</script>',
+      {},
+    );
+    const root = screen.getByTestName('page') as unknown as {
+      children: DrawnNode[];
+    };
+    const node = root.children[0];
+    const dx = 20 - node.abs.width / 2;
+    const dy = 20 - node.abs.height / 2;
+    await act(async () => fireEvent.wheel(node, { dx, dy, deltaY: 1 }));
+    await act(async () => fireEvent.wheel(node, { dx, dy, deltaY: 1 }));
+    await until(
+      () => text('page', 'out'),
+      (t) => t.split(',').length === 2,
+    );
+    await act(async () =>
+      fireEvent.wheel(node, { dx: dx + 10, dy, deltaY: 1 }),
+    );
+    assert.equal(
+      await until(
+        () => text('page', 'out'),
+        (t) => t.split(',').length === 3,
+      ),
+      'a,a,b',
+      logs.join('\n'),
+    );
+  },
+);
+
 test('a NodeList and an HTMLCollection are no arrays, and what a page slices of one is a plain array', async () => {
   // StackEdit's `NodeList.prototype.cl_each` goes through
   // `Array.prototype.slice.call`, and an `Array` subclass made another
