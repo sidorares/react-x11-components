@@ -45,6 +45,7 @@ import {
   isClassicScriptType,
   parserDocumentOf,
   scriptForOther,
+  scriptSourceAttr,
   scriptTypeOf,
   sourcePositionOf,
 } from '../dom.js';
@@ -989,7 +990,7 @@ export class ScriptRunner {
     // (`DomHost._connected`)
     if (
       request.src === null &&
-      request.element.attribs.src === undefined &&
+      scriptSourceAttr(request.element) === undefined &&
       !request.text
     ) {
       this.host.unstarted(request.element);
@@ -1049,7 +1050,7 @@ export class ScriptRunner {
     if (!module && scriptForOther(request.element)) return;
     // a `src` that names nothing is the element's `error`, a task later
     // (step 31.2)
-    if (request.element.attribs.src !== undefined && !request.src) {
+    if (scriptSourceAttr(request.element) !== undefined && !request.src) {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
@@ -1060,7 +1061,10 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?")
-    if (request.src === null && request.element.attribs.src === undefined) {
+    if (
+      request.src === null &&
+      scriptSourceAttr(request.element) === undefined
+    ) {
       this.host.cspScan(request.element);
       if (
         !this.host.csp.inline(

@@ -129,7 +129,7 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   if (!isClassicScriptType(scriptTypeOf(el))) return false;
   if (attribs.nomodule !== undefined) return false;
   if (
-    attribs.src !== undefined &&
+    scriptSourceAttr(el) !== undefined &&
     (attribs.async !== undefined || attribs.defer !== undefined)
   ) {
     return false;
@@ -148,15 +148,20 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   return true;
 }
 
-/** Where a `<script>` says its source is: a drawing's in `href` or
- *  `xlink:href` (SVG 2, 15.3), which an XML parser says it is (HTML's says
- *  nothing of a `<script>` in a drawing). */
-export function scriptUrlOf(el: Element): string | null {
+/** The attribute a `<script>` says its source in, undefined for none: a
+ *  drawing's `href`, else its `xlink:href` (SVG 2, 15.3), and HTML's `src`,
+ *  which is no attribute of a drawing's. Which of the two a `<script>` is
+ *  is where it stands (`namespaceOf`), since HTML's parser marks no
+ *  drawing's `<script>` (`MARKED`). */
+export function scriptSourceAttr(el: Element): string | undefined {
   const { attribs } = el;
-  if (el.namespace === SVG_NS) {
-    return attribs.href ?? attribs['xlink:href'] ?? null;
-  }
-  return attribs.src ?? null;
+  if (namespaceOf(el) === SVG_NS) return attribs.href ?? attribs['xlink:href'];
+  return attribs.src;
+}
+
+/** Where a `<script>` says its source is (`scriptSourceAttr`), or null. */
+export function scriptUrlOf(el: Element): string | null {
+  return scriptSourceAttr(el) ?? null;
 }
 
 /** The `<link>`s and `<style>`s a document's parser made, which alone are
@@ -346,7 +351,7 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';

@@ -4497,9 +4497,10 @@ so only the scan ever sees them. Five things are load-bearing.
   for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
-  content, and what a drawing or a formula holds, a `<script href>` among
-  it, are asked for by nobody here, since the parse reads a drawing's
-  `<script>` by its `src` and asks for no drawing's `<image>`.
+  content, and what a drawing or a formula holds but a drawing's
+  `<script>`, which goes by its `href` (`scriptSourceAttr`), are asked for
+  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
+  `SvgView` draws none.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -6950,8 +6951,10 @@ load-bearing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an `HTMLStyleElement` to a page. So
-  `document.scripts` lists a drawing's, which no engine does, and it reads `src`
-  where all three read `href`. A `<style>` or a `<script>` is asked
+  `document.scripts` lists a drawing's, which no engine does. Its source is its
+  `href`, as all three read it, and never its `src`: **anything that asks where a
+  script's source is asks `scriptSourceAttr`**, never `attribs.src`, since it
+  goes by where the element stands (`namespaceOf`). A `<style>` or a `<script>` is asked
   `isStyleOrScript` and never `isForeign`, or a sheet a script makes with
   `createElementNS` is none.
 - **A title is the first of HTML's, wherever it stands**, and a drawing's only

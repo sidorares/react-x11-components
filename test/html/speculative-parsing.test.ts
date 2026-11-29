@@ -68,7 +68,8 @@ function scan(
 function named(found: Speculated[]): string[] {
   return found.map(({ element: el }) => {
     const a = el.attribs;
-    const what = a.src ?? a.href ?? a.srcset ?? a.poster ?? '';
+    const what =
+      a.src ?? a.href ?? a['xlink:href'] ?? a.srcset ?? a.poster ?? '';
     return `${el.name}:${what}`;
   });
 }
@@ -147,7 +148,7 @@ nodeTest(
 );
 
 nodeTest(
-  'in a drawing and a formula only what breaks out of them is HTML’s',
+  'in a drawing and a formula only what breaks out of them is HTML’s, and a drawing’s script by its href',
   () => {
     assert.deepEqual(
       named(
@@ -161,7 +162,15 @@ nodeTest(
             '<img src=after.png>',
         ),
       ),
-      ['img:fo.png', 'script:mff.js', 'img:after.png'],
+      // a drawing's `<script>` names its source in `href` or `xlink:href`,
+      // and a `src` is none of its
+      [
+        'script:sh.js',
+        'script:sx.js',
+        'img:fo.png',
+        'script:mff.js',
+        'img:after.png',
+      ],
     );
   },
 );
@@ -432,7 +441,7 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
       '<body><img src=lazy.png loading=lazy><img data-src=data.png>' +
       '<picture><source srcset=plain.png type=text/plain><img></picture>' +
       '<picture><source srcset=nomatch.png media="not all"><img></picture>' +
-      '<svg><script href=svg.js></script><image href=svg.png></image></svg>' +
+      '<svg><script src=svgsrc.js></script><image href=svg.png></image></svg>' +
       '<template><img src=template.png></template>',
     { held },
   );
@@ -529,4 +538,28 @@ test('nothing is read ahead where the response says no linked resource is worth 
     },
   );
   assert.deepEqual(doc.speculated(), []);
+});
+
+test('a drawing’s script is asked for ahead of the parse by its href, and runs its href and no src', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<body><svg><script href=svg.js></script><script xlink:href=svgx.js></script>' +
+      '<script src=svgsrc.js></script></svg>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'script svg.js',
+    'script svgx.js',
+  ]);
+  // and the parse, with nothing to wait at before them
+  const parsed = await hosted(
+    '<!doctype html><html id=root><body>' +
+      '<svg><script src=svgsrc.js></script><script href=svg.js></script></svg>',
+    { held: new Held() },
+  );
+  const of = (end: string) =>
+    parsed.asked.filter((r) => !r.speculative && r.url.endsWith(end));
+  assert.equal(of('svgsrc.js').length, 0, 'a src is none of a drawing’s');
+  assert.ok(of('svg.js').length, 'a drawing’s script by its href');
 });
