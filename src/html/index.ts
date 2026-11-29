@@ -1911,6 +1911,8 @@ export function makeHtmlHandle(
     snapViewport: (x, y, target, relative) =>
       nodeRef.current?.snapViewport(x, y, target, relative) ?? { x, y },
     layoutNow: () => nodeRef.current?.layoutNow(),
+    elementsAt: (x: number, y: number) =>
+      (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
     interrupted: () => nodeRef.current?.interrupted(),

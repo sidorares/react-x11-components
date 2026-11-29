@@ -9964,6 +9964,67 @@ export class HtmlViewNode extends Node {
     return this._drawnAt(x, y, this._scrolledOrigin());
   }
 
+  /**
+   * Every element whose box a logical window point is on, the topmost
+   * first, as `elementsFromPoint` answers (CSSOM View 6): what is painted
+   * there in the reverse of the order it is painted in, and the inline
+   * boxes around what is topmost, which hold no rectangle of their own.
+   * Empty where the point hits nothing.
+   */
+  elementsAtPoint(x: number, y: number): Element[] {
+    this._prepare(this.abs.width || 1);
+    const origin = this._scrolledOrigin();
+    const top = this._drawnAt(x, y, origin);
+    const tree = this._tree;
+    if (!top || !tree || this._suppressed()) return top ? [top] : [];
+    const local = this._toDocument(x, y, origin);
+    const every: { el: Element; key: readonly number[]; pseudo: boolean }[] =
+      [];
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(origin),
+      undefined,
+      this._capturedHoles(tree),
+      every,
+    );
+    // the latest of equal keys is painted last, so over the others
+    const order = every
+      .map((e, i) => ({ ...e, i }))
+      .sort((a, b) => compareKeys(b.key, a.key) || b.i - a.i);
+    // an element once as itself and once as its `::before` or `::after`,
+    // never twice in a row, as Blink lists them: one under its own
+    // pseudo-element, with another box between, is there twice
+    const out: Element[] = [];
+    const seen = new Set<Element>();
+    const seenPseudo = new Set<Element>();
+    const add = (el: Element, pseudo = false) => {
+      const kept = pseudo ? seenPseudo : seen;
+      if (kept.has(el)) return;
+      kept.add(el);
+      if (out[out.length - 1] !== el) out.push(el);
+    };
+    add(top);
+    // a shape in a drawing has no box, and nor has what holds it there
+    let from: Element = top;
+    while (!tree.styles.has(from) && from.parent && isElement(from.parent)) {
+      from = from.parent;
+      add(from);
+    }
+    // what holds the topmost on its line: its inline boxes
+    for (let at = from.parent; at && isElement(at); at = at.parent) {
+      const display = tree.styles.get(at)?.style.display ?? '';
+      if (display !== 'inline' && display !== 'contents') break;
+      add(at);
+    }
+    for (const { el, pseudo } of order) add(el, pseudo);
+    const root = tree.root.el;
+    if (root) add(root);
+    return out;
+  }
+
   /** Where the pointer last was over the document, a logical window point,
    *  or null where it has left. */
   private _pointerPoint: { x: number; y: number } | null = null;
@@ -21529,6 +21590,16 @@ const HIT_POSITIONED = 3;
 /** And the top layer's boxes over all of those, in its order. */
 const HIT_TOP_LAYER = 4;
 
+/** The table parts a point is never on (`deepestAt`). */
+const TABLE_PARTS_UNHIT = new Set([
+  'table-row',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-column',
+  'table-column-group',
+]);
+
 /** The deepest element box containing a document-space point. */
 function deepestAt(
   tree: BoxTree,
@@ -21549,6 +21620,10 @@ function deepestAt(
    *  (`HtmlViewNode._capturedBoxes`), so that a point over one is whatever
    *  is behind it, or the transition's pseudo-element over it. */
   skip: ReadonlySet<Box> | null = null,
+  /** Told every element the point is on, each with the key of the layer
+   *  it was found in, for `elementsFromPoint` (CSSOM View 6), where only
+   *  the topmost is the answer. */
+  every?: { el: Element; key: readonly number[]; pseudo: boolean }[],
 ): Element | null {
   // what `stacksLayers` and `layerOf` ask, as a paint of the tree has it
   brokenZIndex.any = tree.positionedInline;
@@ -21590,7 +21665,16 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
+    // a table's rows, row groups and columns are no target of their own: a
+    // point in a row is its cell's, and one between cells the table's, as
+    // every browser finds it
+    if (!text && TABLE_PARTS_UNHIT.has(style.display)) return;
     if (dead) return;
+    every?.push({
+      el,
+      key,
+      pseudo: !!hitBox && !hitBox.el && GENERATED_FROM.has(hitBox),
+    });
     if (compareKeys(key, foundKey) < 0) return;
     found = el;
     foundKey = key;
