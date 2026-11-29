@@ -189,7 +189,40 @@ test('an hr with no width set is as wide as its line', async () => {
   );
   const el = view(node);
   assert.strictEqual(boxOf(el, 'a').width, 400);
-  assert.strictEqual(boxOf(el, 'b').width, 200);
+  // a percentage of its content box, its two 1px borders outside it
+  assert.strictEqual(boxOf(el, 'b').width, 202);
+});
+
+test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
+  // HTML 15.3.11: a box of no content with a 1px inset border, a shaded
+  // one's `size` its height and a solid one's (`color`, `noshade`) its
+  // borders' twice; it hides its overflow, so it stands beside a float
+  const { node } = await render(
+    '<style>body{margin:0}hr{margin:0}</style>' +
+      '<hr id="a"><hr id="b" size="10"><hr id="c" size="1">' +
+      '<hr id="d" size="8" noshade>' +
+      '<div style="float:left;width:50px;height:50px"></div><hr id="e">',
+    400,
+  );
+  const el = view(node);
+  type Ruled = LaidBox & {
+    style: {
+      borderTopWidth: number;
+      borderBottomWidth: number;
+      borderTopStyle: string;
+    };
+  };
+  const box = (id: string) => boxOf(el, id) as Ruled;
+  const a = box('a');
+  assert.strictEqual(a.height, 2, 'two borders and nothing between');
+  assert.strictEqual(a.style.borderTopStyle, 'inset');
+  assert.strictEqual(box('b').height, 10, 'its size, borders and all');
+  assert.strictEqual(box('c').height, 1, 'its bottom border gone at 1');
+  const d = box('d');
+  assert.strictEqual(d.style.borderTopStyle, 'solid', 'noshade is solid');
+  assert.strictEqual(d.style.borderTopWidth, 4, 'each border half its size');
+  assert.strictEqual(box('e').x, 50, 'beside the float');
+  assert.strictEqual(box('e').width, 350);
 });
 
 test('align places a table, and <center> or an aligned cell centres the blocks in it', async () => {
@@ -580,6 +613,67 @@ test('a modal dialog is in the top layer: centred in the viewport over every sta
   );
 });
 
+test('a fixed box in a modal dialog is placed against the viewport, whatever containment or transform the dialog is in', async () => {
+  // WPT fixed-position-child-with-{contain,transformed,will-change}-ancestor
+  for (const around of [
+    'contain:layout',
+    'transform:translate(10px,10px)',
+    'will-change:transform',
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:20px}</style><div style="${around}">` +
+        '<dialog id="d">centred' +
+        '<div id="f" style="position:fixed;top:5px;left:7px;width:10px;height:10px"></div>' +
+        '<div id="a" style="position:absolute;top:3px;left:4px;width:10px;height:10px"></div>' +
+        '</dialog></div>',
+    );
+    const el = view(node);
+    await modal(el, 'd', true);
+    const f = boxOf(el, 'f');
+    assert.deepStrictEqual(
+      [f.x, f.y],
+      [7, 5],
+      `${around}: against the viewport`,
+    );
+    // and an absolute one against the dialog, which is positioned
+    const d = boxOf(el, 'd') as LaidBox & {
+      borderLeft: number;
+      borderTop: number;
+    };
+    const a = boxOf(el, 'a');
+    assert.deepStrictEqual(
+      [a.x, a.y],
+      [d.x + d.borderLeft + 4, d.y + d.borderTop + 3],
+      `${around}: against the dialog`,
+    );
+    cleanup();
+  }
+});
+
+test('a modal dialog and its ::backdrop at display: contents are blocks in the top layer', async () => {
+  // WPT modal-dialog-display-contents
+  const { node } = await render(
+    '<style>dialog{display:contents;background-color:rgb(0,128,0)}' +
+      'dialog::backdrop{display:contents;background-color:rgb(9,9,9)}</style>' +
+      '<dialog id="d">x</dialog>',
+  );
+  const el = view(node);
+  await modal(el, 'd', true);
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'd')!)?.display,
+    'block',
+  );
+  const fills = await fillsOf(el);
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(0,128,0)')),
+    'the dialog has a box',
+  );
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(9,9,9)')),
+    'and its backdrop',
+  );
+});
+
 test("a modal dialog's ::backdrop is the page's to style, and inherits from its dialog", async () => {
   // Primer's search dialog sets its own
   const { node } = await render(
@@ -647,6 +741,44 @@ test('a modal dialog blocks the rest of the document: its controls get no widget
   assert.strictEqual(screen.getAllByRole('textbox').length, 1);
 });
 
+test('the pointer is on nothing inert: through an inert box to what is under it, and outside a modal dialog on the root alone', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}div{position:absolute;left:0;width:100px;height:40px}' +
+      'dialog{position:fixed;inset:auto;left:200px;top:0;margin:0;padding:0;' +
+      'border:0;width:50px;height:50px}dialog::backdrop{display:none}' +
+      'b{display:block;width:20px;height:20px}</style>' +
+      '<div id="under" style="top:0"></div>' +
+      '<div id="over" inert style="top:0"><span id="kid">x</span></div>' +
+      '<div id="walled" inert style="top:60px">' +
+      '<dialog id="d"><b id="in">x</b></dialog></div>' +
+      '<div id="page" style="top:120px"></div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as { abs: { x: number; y: number } };
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? tagAt(x, y);
+  const tagAt = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.name;
+  // `inert` on what is over it, and on what it holds
+  assert.strictEqual(at(50, 20), 'under');
+  assert.strictEqual(at(50, 130), 'page');
+  await modal(el, 'd', true);
+  // the dialog is the one thing hit, and escapes the inert box around it
+  assert.ok(!isInert(findById(el.document, 'in')!));
+  assert.strictEqual(at(210, 10), 'in');
+  assert.strictEqual(at(240, 40), 'd');
+  // and what it blocks is no target, nor what is under that
+  assert.notStrictEqual(at(50, 130), 'page');
+  assert.ok(!['under', 'over', 'kid'].includes(at(50, 20)!));
+  await modal(el, 'd', false);
+  assert.strictEqual(at(50, 130), 'page');
+  // a dialog with `inert` of its own is inert, modal or not
+  findById(el.document, 'd')!.attribs.inert = '';
+  await modal(el, 'd', true);
+  assert.ok(isInert(findById(el.document, 'in')!));
+  assert.notStrictEqual(at(240, 40), 'd');
+});
+
 test("a body's text and link colours, and a background attribute", async () => {
   const { node } = await render(
     '<body text="#123456" link="#00ff00">' +
@@ -683,7 +815,7 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
     style: {
       verticalAlign: string;
       borderTopWidth: number;
-      borderTopColor: string;
+      color: string;
     };
   };
   const box = (id: string) => boxOf(el, id) as Styled;
@@ -692,9 +824,11 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.ok(box('after').y >= f.y + f.height, 'below the float');
   assert.strictEqual(box('m').style.verticalAlign, 'middle');
   const h = box('h');
-  assert.strictEqual(h.x, 100, 'centred, as a browser centres a rule');
-  assert.strictEqual(h.style.borderTopWidth, 3);
-  assert.strictEqual(h.style.borderTopColor, '#ff0000');
+  assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');
+  // a coloured rule's borders are each half its size (HTML 15.3.11), a
+  // width snapped down to the device pixel, as a border's is
+  assert.strictEqual(h.style.borderTopWidth, 1);
+  assert.strictEqual(h.style.color, parseColor('#ff0000'));
   assert.strictEqual(box('l').x, 0);
 });
 

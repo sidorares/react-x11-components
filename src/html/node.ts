@@ -64,7 +64,9 @@ import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
 import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
-import { renderedText } from './inner-text.js';
+import { drawnTextOf, renderedText } from './inner-text.js';
+import { accessibleElement } from './accessibility.js';
+import type { AccessibilitySeams, AccessibleElement } from './accessibility.js';
 import type { HighlightRanges } from './scripts/host.js';
 import type { ConsoleProperty, ConsoleResult } from './scripts/scripted.js';
 import {
@@ -87,8 +89,10 @@ import {
   indicatedElement,
   isElement,
   isForeign,
+  isClassicScriptType,
   isStyleOrScript,
   isText,
+  linkApplies,
   loadsLazily,
   madeByParser,
   heldSheet,
@@ -113,7 +117,13 @@ import {
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
 import { directionHolder } from './direction.js';
-import { controlsReached, inputType, legendMovedIn } from './form.js';
+import {
+  controlValue as fieldValue,
+  controlsReached,
+  inputType,
+  legendMovedIn,
+  typedText,
+} from './form.js';
 import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
@@ -555,6 +565,7 @@ import {
   styledField,
 } from './controls.js';
 import {
+  inertTest,
   isEditable,
   isEditingHost,
   isInert,
@@ -571,10 +582,19 @@ import type {
   AudioSource,
   ImageResponse,
   PlayerKind,
+  ResourceCors,
   ResourceRequest,
   ResourceResult,
   VideoSource,
 } from './resources.js';
+import {
+  Speculation,
+  documentPolicies,
+  expectsNoLinkedResources,
+  speculationAllowed,
+} from './speculate.js';
+import type { Speculated, SpeculativeDestination } from './speculate.js';
+import { documentReferrerPolicy } from './referrer.js';
 import { ImageSources } from './srcset.js';
 import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
@@ -626,7 +646,8 @@ import type { ClipContext, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
-import { corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
 
@@ -2727,6 +2748,217 @@ export class HtmlViewNode extends Node {
     this._sweep();
     this._lifecycle();
     this._tellBlocked();
+    this._speculate();
+  }
+
+  /** The speculative parse from the script the parse waits at, and what of
+   *  the input it was handed (`HtmlSource.unread`). */
+  private _speculation: {
+    held: Element;
+    parse: Speculation;
+    ahead: string;
+    input: string;
+    from: number;
+  } | null = null;
+  /** What speculative parses of the document asked for, by what it was
+   *  asked as: no URL twice. */
+  private _speculated = new Set<string>();
+  private _speculatedIn: Document | null = null;
+
+  /**
+   * Read ahead of a parse that waits at a script, for what it has yet to
+   * read names (HTML 13.2.7, `speculate.ts`): from each script it waits at,
+   * and on into what a stream adds while it waits. What it finds is asked
+   * for as the parse would ask for it once it gets there (`_speculatedAsk`),
+   * so a document's images, sheets and scripts are on their way while a
+   * script before them is fetched — and what the parse never gets to, a
+   * `<plaintext>` a script writes, or a `<!--`, is asked for all the same,
+   * as a browser asks for it. Not where the document is under a policy of
+   * its own (`documentPolicies`): what a policy refuses is told of, which
+   * the parse's own request is, and the element the speculative request
+   * stood in for would find its answer and make none.
+   */
+  private _speculate(): void {
+    const source = this._source;
+    const held = source.held;
+    const props = this._props();
+    const unread =
+      held &&
+      props.scripting &&
+      !expectsNoLinkedResources(props.headers) &&
+      !documentPolicies(source.document, props.headers).length
+        ? source.unread()
+        : null;
+    if (!held || !unread) {
+      this._speculation = null;
+      return;
+    }
+    const doc = source.document;
+    if (this._speculatedIn !== doc) {
+      this._speculatedIn = doc;
+      this._speculated = new Set();
+      this._speculation = null;
+    }
+    const { ahead, input, from } = unread;
+    let s = this._speculation;
+    let text: string;
+    if (
+      s &&
+      s.ahead === ahead &&
+      // the same script, or a later one where nothing was written since: what
+      // the parse reads on to was read ahead of it already
+      (s.held === held ? s.from === from : !ahead && from >= s.from) &&
+      (input === s.input || input.startsWith(s.input))
+    ) {
+      s.held = held;
+      if (input.length === s.input.length) return;
+      // a stream's chunk, which goes on from what was read
+      text = input.slice(s.input.length);
+      s.input = input;
+    } else {
+      s = this._speculation = {
+        held,
+        parse: new Speculation(held, {
+          scripting: true,
+          hasBase: source.facts().base !== null,
+        }),
+        ahead,
+        input,
+        from,
+      };
+      text = ahead + input.slice(from);
+    }
+    for (const found of s.parse.write(text)) this._speculatedAsk(found);
+  }
+
+  /**
+   * Ask for what an element a speculative parse found would ask for, by the
+   * rules the parse asks for it by — `_sweep`'s for an image and a sheet,
+   * and the runner's for a script — resolved against the `<base>` the
+   * speculation met, and held to the policies it met
+   * (`speculationAllowed`). Nothing that would wait for the viewport, and
+   * nothing in a drawing.
+   */
+  private _speculatedAsk(found: Speculated): void {
+    const el = found.element;
+    const tag = tagOf(el);
+    const props = this._props();
+    let url: string | null | undefined;
+    let kind: 'image' | 'stylesheet' | 'script';
+    let destination: SpeculativeDestination;
+    let cors: ResourceCors | undefined;
+    if (tag === 'img') {
+      if (loadsLazily(el)) return;
+      url = choosesSource(el)
+        ? this._images.speculate(
+            el,
+            this._sourceEnv(
+              this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
+              this._viewportHeight(),
+            ),
+          )
+        : imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
+    } else if (
+      tag === 'video' ||
+      (tag === 'input' &&
+        (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
+    ) {
+      url = imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
+    } else if (tag === 'link') {
+      const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+      const href = attr(el, 'href');
+      // as the scan has it (`scanElements`): a sheet's link that is asked
+      // for, or a sheet's preload where it is no sheet's link
+      const applies =
+        href && rels.includes('stylesheet') && linkApplies(el, rels);
+      const sheet = !!applies && applies !== 'no';
+      if (!sheet && (applies || !isStylePreload(el))) return;
+      url = href;
+      kind = 'stylesheet';
+      destination = 'style';
+    } else if (tag === 'script') {
+      const type = scriptTypeOf(el);
+      const module = type === 'module';
+      if (!module && !isClassicScriptType(type)) return;
+      if (!module && attr(el, 'nomodule') !== undefined) return;
+      url = scriptUrlOf(el);
+      // by CORS where it is a module's, or its element says so, in the
+      // name of the origin the store asks in
+      const raw = attr(el, 'crossorigin');
+      const set: CorsMode | null =
+        raw === undefined
+          ? null
+          : raw.toLowerCase() === 'use-credentials'
+            ? 'use-credentials'
+            : 'anonymous';
+      const mode = module ? (set ?? 'anonymous') : set;
+      const base = this._urls.base;
+      if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+      kind = 'script';
+      destination = 'script';
+    } else return;
+    if (!url) return;
+    const base = this._speculativeBase(found);
+    // the URL as the store keys it, by CORS where an image asks so
+    const { url: written, mode } = corsOfKey(url);
+    const absolute = base ? resolveUrl(written, base) : written;
+    const self = this._urls.base ? originOf(this._urls.base) : '';
+    const csp = {
+      url: absolute,
+      destination,
+      nonce: attr(el, 'nonce') ?? '',
+      integrity: attr(el, 'integrity') ?? '',
+      parserInserted: true,
+    };
+    if (!speculationAllowed(found.policies, csp, self)) return;
+    const keyed = corsKeyed(absolute, mode);
+    const said = `${kind} ${keyed} ${cors?.mode ?? ''}`;
+    if (this._speculated.has(said)) return;
+    this._speculated.add(said);
+    const referrerPolicy =
+      found.referrerPolicy ||
+      documentReferrerPolicy(this._source.document, props.headers);
+    const request: ResourceRequest = {
+      url: keyed,
+      kind,
+      element: el,
+      speculative: true,
+      ...(referrerPolicy && { referrerPolicy }),
+      ...(cors && { cors }),
+    };
+    if (kind === 'script') {
+      // a script is the engine's to keep, which asks for it by the same
+      // URL as its element is met: a host's cache answers that
+      try {
+        const answer = props.onResource?.(request);
+        if (
+          answer &&
+          typeof (answer as Promise<unknown>).catch === 'function'
+        ) {
+          (answer as Promise<unknown>).catch(() => {});
+        }
+      } catch {
+        // declined, which the element will be again
+      }
+      return;
+    }
+    // nothing reads it yet, so its arrival changes nothing, and the element
+    // finds it here as it asks
+    this._resources.request(request, true);
+  }
+
+  /** The base a speculated element's URLs are resolved against: the
+   *  document's, or the `<base>` the speculation met before it, as
+   *  `_updateBase` would make it. */
+  private _speculativeBase(found: Speculated): string | null {
+    const own = this._urls.base;
+    if (found.base === null) return own;
+    const base = resolveUrl(found.base, own);
+    return ABSOLUTE_URL.test(base) ? base.split('#')[0] : null;
   }
 
   /** The script `onParserBlocked` was last told of. */
@@ -3195,6 +3427,26 @@ export class HtmlViewNode extends Node {
     return clips && this._cutBy(rect, clips, shift)
       ? Math.max(across, down)
       : null;
+  }
+
+  /**
+   * Whether a lazy `<iframe>` is near what can be seen, by what a lazy image
+   * is held to (`_lazyAway`): HTML's lazy load intersection observer, asked
+   * by the host after a paint for each frame whose navigation waits. False
+   * where it has no box, which is near nothing; null where the boxes are not
+   * laid out as the document stands, which a later paint answers.
+   */
+  lazyNear(element: Element): boolean | null {
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing || this._partial) return null;
+    const box = this._boxOf(tree, element);
+    if (!box) return false;
+    // where what the last frame asked of the pane has landed
+    this._painting = true;
+    const seen = this._seenRect();
+    this._painting = false;
+    const shift = this._fixedShift(this._scrolledOrigin());
+    return this._lazyAway(tree, box, seen, shift) !== null;
   }
 
   /** What can be seen of the document, in `elementRect`'s coordinates. */
@@ -8761,6 +9013,55 @@ export class HtmlViewNode extends Node {
       tree,
       styleOf: (el) => tree.styles.get(el)?.style ?? null,
     });
+  }
+
+  /** What an assistive technology is told of an element — its computed
+   *  role and its accessible name (`accessibility.ts`) — of the document
+   *  as it is now, laid out first; null with no document. */
+  accessibility(element: Element): AccessibleElement | null {
+    this._settle();
+    const tree = this._tree;
+    if (!tree) return null;
+    return accessibleElement(element, this._accessibilitySeams(tree));
+  }
+
+  /** `accessibility` of the document as it was last built, which a render
+   *  asks of the stops and the widgets it mounts and lays nothing out: kept
+   *  by element until the boxes are built again or the tree changes, since
+   *  a render of the widgets follows every scroll of a page of controls. */
+  accessibleNow(element: Element): AccessibleElement | null {
+    const tree = this._tree;
+    if (!tree) return null;
+    const at = treeGeneration();
+    const kept = this._told.get(element);
+    if (kept && kept.tree === tree && kept.at === at) return kept.told;
+    const told = accessibleElement(element, this._accessibilitySeams(tree));
+    this._told.set(element, { tree, at, told });
+    return told;
+  }
+
+  /** What `accessibleNow` worked out, by element. */
+  private _told = new WeakMap<
+    Element,
+    { tree: BoxTree; at: number; told: AccessibleElement }
+  >();
+
+  /** What the accessible name computation reads of a document: the styles
+   *  the build gave, what each text node and each generated box draws. */
+  private _accessibilitySeams(tree: BoxTree): AccessibilitySeams {
+    return {
+      styleOf: (el) => tree.styles.get(el)?.style ?? null,
+      drawnText: (node) => drawnTextOf(tree, node),
+      generated: (el, which) => {
+        if (which === 'marker') {
+          const box = this._ownBoxOf(tree, el);
+          return box?.marker && !box.marker.image ? box.marker.text : null;
+        }
+        const box = this._pseudoBoxOf(tree, el, which);
+        return box ? boxText(box) : null;
+      },
+      value: (el) => fieldValue(el, typedText),
+    };
   }
 
   /** What `svg-geometry.ts` asks of the document: an element's text and
@@ -21668,6 +21969,10 @@ function deepestAt(
   // in such a box may say otherwise, so the walk goes on through it. A
   // site's closed menu is laid out over its page, hidden: GitHub's covered
   // its repository's tabs, and the pointer over a tab was over the menu.
+  // Nor is an inert one (HTML 6.3: as if it were absent, for what the
+  // pointer is on), which what is in it cannot undo but for the modal
+  // dialog that makes it so: outside that dialog, a point is the root's.
+  const inert = inertTest();
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -21682,6 +21987,7 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
+    if (inert(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it
@@ -24959,4 +25265,13 @@ function scrollButtonBits(box: Box): number {
     (inlineEnd ? SCROLL_BUTTON_BITS['inline-end'] : 0) |
     (blockEnd ? SCROLL_BUTTON_BITS['block-end'] : 0)
   );
+}
+
+/** The text a box and what is in it draw: a generated box's, for an
+ *  accessible name. */
+function boxText(box: Box): string {
+  if (box.kind === 'text') return box.text;
+  let out = '';
+  for (const child of box.children) out += boxText(child);
+  return out;
 }

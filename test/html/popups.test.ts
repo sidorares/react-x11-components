@@ -874,6 +874,49 @@ test('a frame of another origin is sent to no javascript: URL, and stays on its 
   );
 });
 
+test("a frame of another origin's location is a replace and an href to set, and every other reach a SecurityError", async () => {
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}frame';
+      addEventListener('message', () => {
+        const loc = f.contentWindow.location;
+        const refuses = (go) => { try { go(); return 'ok'; } catch (e) { return e.name; } };
+        const keys = ['assign', 'reload', 'toString', 'valueOf', 'hash', 'pathname', 'custom'];
+        console.log('get', keys.map((k) => refuses(() => loc[k])).join(' '));
+        console.log('set', ['hash', 'custom'].map((k) => refuses(() => { loc[k] = 'x'; })).join(' '));
+        console.log('descriptor', ['hash', 'search', 'assign'].map((k) =>
+          refuses(() => Object.getOwnPropertyDescriptor(loc, k))).join(' '));
+        const href = Object.getOwnPropertyDescriptor(loc, 'href');
+        const replace = Object.getOwnPropertyDescriptor(loc, 'replace');
+        console.log('allowed', typeof loc.replace, href.get, typeof href.set,
+          href.configurable, replace.writable, loc.then, refuses(() => loc.href),
+          Object.getPrototypeOf(loc), Reflect.preventExtensions(loc),
+          refuses(() => Object.defineProperty(loc, 'x', { value: 1 })),
+          Object.keys(loc).join(','));
+      }, { once: true });
+      document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}frame`]: page(`parent.postMessage('up', '*');`),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until('get'),
+    'SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError',
+  );
+  assert.equal(await s.until('set'), 'SecurityError SecurityError');
+  assert.equal(
+    await s.until('descriptor'),
+    'SecurityError SecurityError SecurityError',
+  );
+  assert.equal(
+    await s.until('allowed'),
+    'function undefined function true false undefined SecurityError null false SecurityError',
+  );
+});
+
 test("a frame's fetch takes a Request of the page's, method, body and all, where it was read as a URL", async () => {
   // a frame with a realm of its own has a `Request` of its own, and the
   // page's was no instance of it

@@ -114,6 +114,29 @@ function sourcesOf(tree: BoxTree): Map<Text, TextSource[]> {
   return map;
 }
 
+/** What the document draws of a text node: its slices of the document's
+ *  text, white space collapsed and a `text-transform` applied, or null
+ *  where it came to none — what an accessible name reads of it. */
+export function drawnTextOf(tree: BoxTree, node: Text): string | null {
+  const list = sourcesOf(tree).get(node);
+  if (!list) return null;
+  let text = '';
+  for (const s of list) {
+    text += tree.text.slice(s.start, Math.min(s.end, tree.text.length));
+  }
+  // a space the line took back at its end leaves the node's range a unit
+  // into what follows it (`TextSource`), as `renderedText` has it
+  if (
+    text &&
+    /[ \t\n\r\f]$/.test(node.data) &&
+    text[text.length - 1] !== ' ' &&
+    text.length > node.data.replace(/[ \t\n\r\f]+/g, ' ').trim().length
+  ) {
+    text = text.slice(0, -1);
+  }
+  return text;
+}
+
 /** Whether a style's box is block-level: what a line break goes round
  *  (CSS Display 3, 2.4). A float and a box out of the flow are blockified,
  *  and so are a flex or grid container's items. */
