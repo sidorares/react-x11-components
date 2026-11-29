@@ -5399,7 +5399,10 @@ closes a way out a DOM binding opens by accident:
   hands on the `asker`**, or a sandbox's `<img>` carries the site's cookies.
 - **A CORS resource is judged by the way it came** (`wayOf`, `cameOwn`,
   `fontAllowed`, `judgeScript`). `HtmlNetwork` holds each redirect of a CORS
-  request to CORS and asks the next in nobody's name (`_exchange`'s `cors`),
+  request to CORS once its way has left the origin, as Fetch's response
+  tainting turns `cors` only then — a redirect within the page's own origin,
+  WPT's `/common/redirect.py` among them, says nothing of CORS and is
+  followed — and asks the next in nobody's name (`_exchange`'s `cors`),
   and says the addresses before the last (`Fetched.through`, the result's
   `redirects`), so a script that came home through another origin is muted and
   a tainted way is read as `null`'s. **Anything new a host says of where a
