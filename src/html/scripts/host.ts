@@ -5105,16 +5105,21 @@ export class DomHost {
     this.focusCameTo(doc, true);
   }
 
-  /** Where a key this document's view heard goes, where the focus is in a
-   *  frame's document under it (`DomShared.focused`): that document's
-   *  realm, at what it has focused, else its body. */
+  /** Where a key this document's view heard goes, where the focus is in
+   *  another document of its page (`DomShared.focused`): a frame's under it
+   *  a script focused, which core's focus never went into, or a sibling's
+   *  whose view kept core's focus as the focus moved on, as a modal
+   *  dialog's does. That document's realm, at what it has focused, else its
+   *  body. */
   private _keyedFrame(
     target: AnyNode,
   ): { host: DomHost; target: Element } | null {
     const focused = this._s.focused;
     if (!focused) return null;
     const doc = this._ownerOf(target);
-    if (focused === doc || !this._isAbove(doc, focused)) return null;
+    if (focused === doc || this._topOf(focused) !== this._topOf(doc)) {
+      return null;
+    }
     const host = this._realmOf(focused);
     if (!host) return null;
     const root = focused.children.find(

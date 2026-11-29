@@ -3253,6 +3253,7 @@ the last group, so one Escape closes all of it, and a `cancel` is cancelable
 only where the user's activation made its group and has not been spent by a
 `cancel` already cancelled, in any window of the page.
 `requestClose()`, a script's, is always cancelable.
+
 - `CloseWatcher` has `requestClose()`, `close()`, `destroy()`, `oncancel`,
   `onclose` and a `signal` that destroys it.
 - A frame's window has a `CloseWatcher` of its own, on its own document's

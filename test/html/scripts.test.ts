@@ -10040,7 +10040,7 @@ test('an anchor inside a popover anchors a popover inside it, and a box in the t
   assert.equal(doc.text('out'), '76,,152,,p1');
 });
 
-test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel where a press since let it, and gives the focus back', async () => {
+test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel where the user’s activation since let it, and gives the focus back', async () => {
   const doc = await hosted(
     '<input type="button" id="opener" value="open">' +
       '<dialog id="a"><button id="in-a">a</button></dialog>' +
@@ -10062,17 +10062,10 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
   await settle();
-  // a press in b since it opened: the one activation its group may cancel
-  // a close request on (HTML 6.10.2), where the click that opened both made
-  // each a group of its own and no more
-  const node = doc.view as unknown as DrawnNode;
-  const rect = doc.view.elementRect(doc.byId('in-b'))!;
-  await act(async () => {
-    const dx = rect.x + rect.width / 2 - node.abs.width / 2;
-    const dy = rect.y + rect.height / 2 - node.abs.height / 2;
-    fireEvent.mouseDown(node, { dx, dy });
-    fireEvent.mouseUp(node, { dx, dy });
-  });
+  // a key typed since b opened, an activation (HTML 6.4.1): the one its
+  // group may cancel a close request on (HTML 6.10.2), where the click that
+  // opened both made each a group of its own and no more
+  await userEvent.key(0x61);
   await settle();
   const escape = async () => {
     await userEvent.key(XK_ESCAPE);
@@ -10081,12 +10074,12 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
   // the first Escape is cancelled, which spends the press: the second
   // closes b, uncancelably, the third a
   await escape();
-  assert.equal(doc.byId('b').attribs.open, '', 'cancelled, b stays open');
+  assert.equal(doc.byId('b').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('b').attribs.open, undefined);
-  assert.equal(doc.byId('a').attribs.open, '');
+  assert.equal(doc.byId('b').attribs.open, undefined, doc.text('out'));
+  assert.equal(doc.byId('a').attribs.open, '', doc.text('out'));
   await escape();
-  assert.equal(doc.byId('a').attribs.open, undefined);
+  assert.equal(doc.byId('a').attribs.open, undefined, doc.text('out'));
   assert.equal(
     doc.text('out'),
     'in-b|cancel:b:true|cancel:b:false|close:b:1:in-a|cancel:a|close:a:0:opener',

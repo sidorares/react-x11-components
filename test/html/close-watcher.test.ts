@@ -8,7 +8,11 @@ import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
 import { XK_ESCAPE } from 'react-x11/keysyms';
 import type { DrawnNode } from 'react-x11';
 
-import { Html, preloadHtmlScripts, useHtmlHandle } from '../../src/html/index.js';
+import {
+  Html,
+  preloadHtmlScripts,
+  useHtmlHandle,
+} from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { FONTS, h } from './harness.js';
 
@@ -141,7 +145,8 @@ test("CloseWatcher's methods: requestClose asks, close closes, destroy takes it 
 
 test('Escape closes the last group: what a page opened with no activation between closes as one, its cancel not cancelable', async () => {
   // WPT's close-watcher/user-activation/nnn-CloseWatcher-dialog-popover
-  const shown = await page(`<dialog id="d">dialog<div id="p" popover>popover</div></dialog>
+  const shown =
+    await page(`<dialog id="d">dialog<div id="p" popover>popover</div></dialog>
     <script>${RECORD}
     record('watcher', new CloseWatcher());
     const d = record('dialog', document.getElementById('d'));

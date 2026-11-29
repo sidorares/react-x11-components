@@ -2085,12 +2085,15 @@ its own window's focus will be. A press the page lets go on takes the focus to
 the document it is in, whatever it lands on, a microtask after it is told, once
 core's own focus has moved for it (`dispatch`): a press beside a frame's editor
 takes the focus out of the frame. **Anything new that moves the focus between
-documents goes through `focusCameTo`.** A key goes where that says: a
-script's `iframe.focus()` takes core's focus no further than the page's view,
-so a key that view hears while the focused document is a frame's under it is
-dispatched in the realm that runs the frame, at what the frame has focused,
-else its body, and the page hears nothing of it (`_keyedFrame`). Esc is a
-close request in the frame's window so, where it was the page's.
+documents goes through `focusCameTo`.** A key goes where that says, whatever
+view core's focus is in: a script's `iframe.focus()` takes core's focus no
+further than the page's view, and a frame's modal dialog takes it into the
+frame's view and keeps it there as the focus moves on to a sibling. So a key
+a view hears while the focused document is another of its page's is
+dispatched in the realm that runs that document, at what it has focused, else
+its body, and the document whose view heard it hears nothing (`_keyedFrame`).
+Esc is a close request in the focused document's window so, where it was the
+window of whichever view held core's focus.
 
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the
