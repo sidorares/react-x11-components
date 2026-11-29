@@ -873,6 +873,30 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
 });
 
+test("setting a style to another origin's pattern taints the canvas, with nothing drawn", async () => {
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const c = document.createElement('canvas');
+    const x = c.getContext('2d');
+    x.fillStyle = x.createPattern(image, 'repeat');
+    x.fillStyle = 'red';
+    read('fill', () => c.toDataURL());
+    const d = document.createElement('canvas');
+    const y = d.getContext('2d');
+    y.strokeStyle = y.createPattern(c, 'repeat');
+    read('stroke', () => y.getImageData(0, 0, 1, 1));
+    const e = document.createElement('canvas');
+    const z = e.getContext('2d');
+    z.fillStyle = z.createPattern(document.createElement('canvas'), 'repeat');
+    read('own', () => e.toDataURL());
+    `,
+  );
+  assert.equal(await seen(logs, 'fill'), 'SecurityError');
+  assert.equal(await seen(logs, 'stroke'), 'SecurityError');
+  assert.equal(await seen(logs, 'own'), 'read');
+});
+
 test('a pattern is of a picture there is: none of an image on its way, of no size or with no address, and a broken one or no image at all throws', async () => {
   const logs: string[] = [];
   const flat =

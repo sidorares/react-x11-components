@@ -19316,6 +19316,11 @@ export function installDom(
             v instanceof (RASTER.classes.CanvasPattern as Any)
           ) {
             this._state[name] = v;
+            // a pattern of what is not this origin's taints the canvas as
+            // it is set, whether or not anything is drawn with it (HTML
+            // 4.12.5.1.10, the `fillStyle` setter's step 3)
+            if (TAINTED_PATTERNS.has(v))
+              canvasState(this._canvas).tainted = true;
             return;
           }
           const colour = canvasColour(str(v), this._canvas);
