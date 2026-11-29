@@ -227,8 +227,35 @@ export class CanvasText {
     const lengths = this._lengths(fonts, style, size);
     if (!text) return { ...lengths, width: 0 };
     const layout = this._layout(fonts, style, text, size, setting);
-    const width = this._width(fonts, style, layout, text, size, setting);
+    const width = this._advance(fonts, style, layout, text, size, setting);
     return { ...lengths, width };
+  }
+
+  /**
+   * How far a string advances: with word spacing, as far as it does with
+   * none and the spacing once a space (CSS Text 3, 7.1), since the runs a
+   * space is split into for its spacing are shaped apart, and the kerning
+   * across each space was lost from the width (WPT's
+   * 2d.text.drawing.style.wordSpacing.change.font: 192.24 for 191.88).
+   */
+  private _advance(
+    fonts: FontsLike,
+    style: ComputedStyle,
+    layout: CoveredLayout,
+    text: string,
+    size: number,
+    setting: TextSetting,
+  ): number {
+    if (!setting.wordSpacing) {
+      return this._width(fonts, style, layout, text, size, setting);
+    }
+    const plain = { ...setting, wordSpacing: 0 };
+    const unspaced = this._layout(fonts, style, text, size, plain);
+    const spaces = text.split(' ').length - 1;
+    return (
+      this._width(fonts, style, unspaced, text, size, plain) +
+      spaces * setting.wordSpacing * (size / style.fontSize)
+    );
   }
 
   /**
@@ -252,7 +279,7 @@ export class CanvasText {
     const covered = layout.coverage?.({ pad });
     if (!covered) return null;
     const lengths = this._lengths(fonts, style, size);
-    const advance = this._width(fonts, style, layout, text, size, setting);
+    const advance = this._advance(fonts, style, layout, text, size, setting);
     return {
       ...lengths,
       width: covered.width,
