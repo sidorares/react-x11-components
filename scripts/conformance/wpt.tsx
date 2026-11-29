@@ -98,6 +98,9 @@ const FONTS: Record<string, string> = {
   'Courier New': `${MAC}/Courier New.ttf`,
   Courier: `${MAC}/Courier New.ttf`,
   Georgia: `${MAC}/Georgia.ttf`,
+  // the face `font-family: math` is, which a formula is set in where it
+  // names none (MathML Core's UA sheet), as Chrome on a Mac sets it
+  math: `${MAC}/STIXTwoMath.otf`,
   Ahem: join(ROOT, 'fonts/Ahem.ttf'),
 };
 for (const [family, file] of Object.entries(FONTS)) {

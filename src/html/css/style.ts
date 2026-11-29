@@ -1101,6 +1101,9 @@ export interface ComputedStyle {
   tableTextAlignSet: boolean;
   /** The marks `open-quote` and `close-quote` write, pairs outermost first. */
   quotes: readonly string[] | 'none' | 'auto';
+  /** `math-depth`, computed (MathML Core, 4.5): the depth a formula's
+   *  scripts are at, which `font-size: math` scales the text by. */
+  mathDepth: number;
   /** Custom properties, `--name`, with their `var()`s replaced (`vars.ts`);
    *  null where none is set. Inherited as the same map. */
   custom: CustomProps | null;
@@ -1112,6 +1115,23 @@ export interface ComputedStyle {
    *  the fix-up pairs into columns (`fixUpRuby`), and null for anything
    *  else. */
   rubyKind: RubyKind | null;
+  /** Whether `display`'s inner display is `math` (MathML Core, 4.1): a
+   *  `display` of `inline-block` for `math` and `inline math`, and `block`
+   *  for `block math`, which a MathML element lays out by its own
+   *  algorithm (`layout/math.ts`) and any other element as the flow it is
+   *  then. */
+  math: boolean;
+  /** `font-size: math`, applied: the size is the parent's, scaled by how
+   *  far `math-depth` moved, once the element's `math-depth` is known
+   *  (`mathFontScale`). Not inherited. */
+  fontSizeMath: boolean;
+  /** The lengths MathML's attributes give an element that no property of
+   *  CSS holds — an `<mspace>`'s `height`, an `<mpadded>`'s `depth`, an
+   *  `<mo>`'s `lspace`, an `<mfrac>`'s `linethickness` — by the attribute's
+   *  name, resolved as a property's length is: what the hints set as
+   *  `-rx-math-<name>` (`mathmlHints`). Null where none is set. Not
+   *  inherited. */
+  mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
    *  own, which is what `display` is then (CSS Display 3, 2.3). */
   flowRoot: boolean;
@@ -2011,6 +2031,7 @@ export const INHERITED = [
   'emptyCells',
   'tableTextAlignSet',
   'quotes',
+  'mathDepth',
   'custom',
   'effectiveZoom',
 ] as const satisfies readonly (keyof ComputedStyle)[];
@@ -2198,10 +2219,14 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     emptyCells: 'show',
     tableTextAlignSet: false,
     quotes: 'auto',
+    mathDepth: 0,
     custom: null,
 
     display: 'inline',
     rubyKind: null,
+    math: false,
+    fontSizeMath: false,
+    mathLengths: null,
     flowRoot: false,
     contain: 0,
     contentVisibility: 'visible',
@@ -2643,6 +2668,7 @@ export function inherit(
   out.emptyCells = parent.emptyCells;
   out.tableTextAlignSet = parent.tableTextAlignSet;
   out.quotes = parent.quotes;
+  out.mathDepth = parent.mathDepth;
   out.custom = parent.custom;
   out.effectiveZoom = parent.effectiveZoom;
   out.borderTopColor = 'currentColor';
@@ -3175,6 +3201,21 @@ export function applyDeclaration(
         style.gridLanes = false;
         style.grid = false;
         style.webkitBox = null;
+        style.math = false;
+        return;
+      }
+      // `math` is an inner display (MathML Core, 4.1): an atomic inline or
+      // a block to the box tree, which lays a MathML element out by its own
+      // algorithm
+      const math = MATH_DISPLAYS.get(lower);
+      if (math) {
+        style.display = math;
+        style.rubyKind = null;
+        style.flowRoot = false;
+        style.gridLanes = false;
+        style.grid = false;
+        style.webkitBox = null;
+        style.math = true;
         return;
       }
       const v = oneDisplay(lower);
@@ -3196,6 +3237,7 @@ export function applyDeclaration(
       } else if (DISPLAYS.has(v)) style.display = v as Display;
       else return;
       style.rubyKind = null;
+      style.math = false;
       style.flowRoot = v === 'flow-root' || v === FLOW_ROOT_ITEM;
       style.gridLanes = v === 'grid-lanes' || v === 'inline-grid-lanes';
       style.grid = style.gridLanes || v === 'grid' || v === 'inline-grid';
@@ -4888,6 +4930,13 @@ export function applyDeclaration(
       // handed a face at a size of millions shapes and caches glyphs that
       // size, and a nest of `larger`s gets there on its own
       const most = MAX_FONT_SIZE * ctx.scale;
+      // the parent's, until `math-depth` is known (`mathFontScale`)
+      if (value.trim().toLowerCase() === 'math') {
+        style.fontSize = parent.fontSize;
+        style.fontSizeBasis = fontSizeBasis('100%', parent.fontSizeBasis);
+        style.fontSizeMath = true;
+        return;
+      }
       const kw = keywordFontSize(
         value,
         parent.fontSize,
@@ -4896,6 +4945,7 @@ export function applyDeclaration(
       if (kw !== null) {
         style.fontSize = Math.min(kw, most);
         style.fontSizeBasis = fontSizeBasis(value, parent.fontSizeBasis);
+        style.fontSizeMath = false;
         return;
       }
       // `em` in a `font-size` is relative to the *parent's* size, not this
@@ -4913,7 +4963,41 @@ export function applyDeclaration(
       if (size >= 0) {
         style.fontSize = Math.min(size, most);
         style.fontSizeBasis = fontSizeBasis(value, parent.fontSizeBasis);
+        style.fontSizeMath = false;
       }
+      return;
+    }
+    case '-rx-math-height':
+    case '-rx-math-depth':
+    case '-rx-math-lspace':
+    case '-rx-math-rspace':
+    case '-rx-math-voffset':
+    case '-rx-math-minsize':
+    case '-rx-math-maxsize':
+    case '-rx-math-linethickness': {
+      // a percentage is of what each is the default of, which only layout
+      // knows (MathML Core, 3.2.4.2, 3.3.2, 3.3.6)
+      const len = parseLength(value, ctx);
+      if (len === null || len === AUTO) return;
+      style.mathLengths = { ...style.mathLengths, [name.slice(9)]: len };
+      return;
+    }
+    case 'math-depth': {
+      // `auto-add` one more where the inherited `math-style` is compact,
+      // `add(n)` n more, an integer itself (MathML Core, 4.5)
+      const v = value.trim().toLowerCase();
+      if (v === 'auto-add') {
+        const compact =
+          (parent.passiveInherited['math-style'] ?? 'normal') === 'compact';
+        style.mathDepth = parent.mathDepth + (compact ? 1 : 0);
+        return;
+      }
+      const add = /^add\(\s*([+-]?\d+)\s*\)$/.exec(v);
+      if (add) {
+        style.mathDepth = clampDepth(parent.mathDepth + Number(add[1]));
+        return;
+      }
+      if (/^[+-]?\d+$/.test(v)) style.mathDepth = clampDepth(Number(v));
       return;
     }
     case 'font-weight': {
@@ -6086,6 +6170,22 @@ const INNER_DISPLAYS = new Set([
 /** A list item that makes a formatting context of its own, as
  *  `oneDisplay` names it: a `list-item` whose style says `flowRoot`. */
 const FLOW_ROOT_ITEM = 'flow-root list-item';
+
+/** A `math-depth` in the range Blink keeps it in, past which no script
+ *  could be told from the one before it anyway. */
+function clampDepth(depth: number): number {
+  return Math.max(-512, Math.min(512, depth));
+}
+
+/** The `display` values whose inner display is `math`, as what the box tree
+ *  makes of them (`ComputedStyle.math`). */
+const MATH_DISPLAYS = new Map<string, Display>([
+  ['math', 'inline-block'],
+  ['inline math', 'inline-block'],
+  ['math inline', 'inline-block'],
+  ['block math', 'block'],
+  ['math block', 'block'],
+]);
 
 /**
  * `display`'s words as the one keyword that says the same (CSS Display 3,
@@ -11001,6 +11101,7 @@ const INHERITED_NAMES = new Set<string>([
   'border-spacing',
   'empty-cells',
   'quotes',
+  'math-depth',
   'orphans',
   'widows',
 ]);
@@ -11727,7 +11828,9 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'webkitBox',
     'grid',
     'gridLanes',
+    'math',
   ],
+  'math-depth': ['mathDepth'],
   width: ['width', 'widthKeyword', 'widthSize'],
   height: ['height', 'heightKeyword', 'heightSize'],
   'interpolate-size': ['interpolateSize'],

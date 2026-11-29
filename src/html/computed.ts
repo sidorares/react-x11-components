@@ -783,6 +783,7 @@ function listStyleTypeText(type: string): string {
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
 function display(style: ComputedStyle): string {
+  if (style.math) return style.display === 'block' ? 'block math' : 'math';
   if (style.grid) {
     const kind = style.gridLanes ? 'grid-lanes' : 'grid';
     return style.display === 'inline-flex' ? `inline-${kind}` : kind;
@@ -1316,6 +1317,7 @@ function cssomAt(
     'column-fill': style.columnFill,
     'column-span': style.columnSpan ? 'all' : 'none',
     orphans: String(style.orphans),
+    'math-depth': String(style.mathDepth),
     widows: String(style.widows),
     'content-visibility': style.contentVisibility,
     'container-name': style.containerName || 'none',

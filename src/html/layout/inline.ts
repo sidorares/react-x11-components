@@ -99,6 +99,7 @@ import {
   movesBreaks,
 } from './word-break.js';
 import { languageOf } from '../css/cascade.js';
+import { MATH_BASELINES, mathml } from './math-boxes.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -5428,6 +5429,11 @@ function madeUpBaseline(box: Box): number {
 /** Where an atomic's own baseline is, from the top of its margin box, or
  *  null where it has none and one is made up (`atomicBaseline`). */
 function ownBaseline(box: Box): number | null {
+  // a formula sits on its own alphabetic baseline (MathML Core, 2.1.1)
+  if (mathml.any) {
+    const math = MATH_BASELINES.get(box);
+    if (math !== undefined) return box.marginTop + math;
+  }
   // a ruby column sits on its base's, whatever is over it (`placeRuby`)
   const ruby = RUBY_COLUMNS.get(box);
   if (ruby) {
@@ -5791,6 +5797,10 @@ function lastBaselineIn(box: Box): number | null {
   // the root of a flow in another writing mode has none along the line it
   // is on, and sits on its bottom margin edge (CSS Writing Modes 4, 4.3.2)
   if ((framed.any && FRAMES.has(box)) || keptIn(box)) return null;
+  if (mathml.any) {
+    const math = MATH_BASELINES.get(box);
+    if (math !== undefined) return box.y + math;
+  }
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
@@ -5816,6 +5826,10 @@ function keptIn(box: Box): boolean {
  *  first row's, and so is a table cell's. */
 export function firstBaselineIn(box: Box): number | null {
   if ((framed.any && FRAMES.has(box)) || keptIn(box)) return null;
+  if (mathml.any) {
+    const math = MATH_BASELINES.get(box);
+    if (math !== undefined) return box.y + math;
+  }
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));

@@ -195,6 +195,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // is the image as its file stores it, with no EXIF turn (CSS Images
     // 3, 5.3)
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
+    // read where MathML lays a formula out (`layout/math.ts`): `compact`
+    // sets fractions and limits tighter and keeps a large operator its own
+    // size, and `math-shift: compact` raises a superscript less (MathML
+    // Core, 4.3 and 4.4)
+    'math-style': inherited('normal', keyword('normal', 'compact')),
+    'math-shift': inherited('normal', keyword('normal', 'compact')),
     'offset-anchor': own('auto', (v) =>
       /^auto$/i.test(v.trim()) ? 'auto' : positionOf(v),
     ),

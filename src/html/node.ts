@@ -36,6 +36,8 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { mathTableOf } from './math-table.js';
+import { isMathMLElement } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -2212,7 +2214,9 @@ export class HtmlViewNode extends Node {
       tree.vertical ||
       tree.firstLine ||
       tree.foreign ||
-      tree.trims
+      tree.trims ||
+      // a formula is measured by its face's MATH table, text or none
+      tree.mathml
     ) {
       this._owedDone();
       // inside `_update`, and the arrival asked for the frame
@@ -2228,7 +2232,7 @@ export class HtmlViewNode extends Node {
     this._layouts = new TextLayoutCache(layouts.engine, layouts);
     // a face that failed has the next asked for, and one answered at once
     // is among those taken below
-    fonts.request(textOfTree(tree));
+    fonts.request(textOfTree(tree) + (tree.mathml ? ' ' : ''));
     const affects = fonts.arrivals();
     const seen = new Set<ComputedStyle>();
     const take = (style: ComputedStyle): void => {
@@ -3949,6 +3953,9 @@ export class HtmlViewNode extends Node {
       );
       this._cascade.laidOutSize = this._laidOutSize;
       this._cascade.laidOutScroll = this._laidOutScroll;
+      this._cascade.mathScales = fonts
+        ? (face) => mathScalesOf(fonts, primary(face))
+        : null;
       this._cascade.previous = this._previousStyle;
       this._cascade.scripts = this._scripts;
       this._cascade.transitionKeyframes = this._transitionKeyframes();
@@ -5465,8 +5472,13 @@ export class HtmlViewNode extends Node {
         this._requestBackgrounds(this._tree);
         let again = this._contentImagesArrived(this._tree);
         // the faces the styles just asked for, of the families the document
-        // loads itself — which, answered at once, change the styles asking
-        if (this._webFonts.request(textOfTree(this._tree))) {
+        // loads itself — which, answered at once, change the styles asking.
+        // A formula is measured by its first available font's MATH table
+        // whatever text it holds, and that font is the one whose range has
+        // a space (CSS Fonts 4, 5.1): a formula of `<mspace>`s alone asks
+        // for its face as well (MathML Core, 5.1)
+        const asked = textOfTree(this._tree) + (this._tree.mathml ? ' ' : '');
+        if (this._webFonts.request(asked)) {
           this._layouts = null;
           again = true;
         }
@@ -14626,6 +14638,11 @@ export class HtmlViewNode extends Node {
     if (reach.pseudo > scope.treePseudo) scope.treePseudo = reach.pseudo;
     let bits = reach.bits;
     const holder = root ? root.host : (parent as Element);
+    // a MathML element's children are styled by where each stands among
+    // them, which no rule says (`mathmlUserAgent`)
+    if (change.type === 'childList' && !root && isMathMLElement(holder)) {
+      bits |= CHANGES_BELOW;
+    }
     // The holder's own later siblings, and what is in them, a test of what
     // it holds before a sibling combinator reaches: where the test can be
     // of the holder, and there what its rule's subject names
@@ -24560,6 +24577,31 @@ function normalLineOf(fonts: FontsLike, face: MetricFace): number | null {
       fonts.match(family, { size, weight, style }).metrics(size),
     );
     return line > 0 ? line : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The script sizes a face's MATH table gives, as fractions of the size, or
+ *  null for a face with none: a constant of nought is one the table leaves
+ *  out, which MathML Core's fallback stands for (5.1). */
+function mathScalesOf(
+  fonts: FontsLike,
+  face: MetricFace,
+): { script: number; scriptScript: number } | null {
+  const { family, size, weight, style } = face;
+  try {
+    const table = mathTableOf(fonts.match(family, { size, weight, style }));
+    if (!table) return null;
+    const c = table.constants;
+    return {
+      script:
+        c.scriptPercentScaleDown > 0 ? c.scriptPercentScaleDown / 100 : 0.71,
+      scriptScript:
+        c.scriptScriptPercentScaleDown > 0
+          ? c.scriptScriptPercentScaleDown / 100
+          : 0.5041,
+    };
   } catch {
     return null;
   }

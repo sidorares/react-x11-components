@@ -193,6 +193,13 @@ import { parseDeclarations } from './parse.js';
 import { CounterStyles, counterStyleRule } from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
 import { PALETTE_CHROME } from './ua.js';
+import {
+  isMathMLElement,
+  mathFontScale,
+  mathmlHints,
+  mathmlListId,
+  mathmlUserAgent,
+} from './mathml.js';
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
@@ -254,6 +261,11 @@ const enum Origin {
    *  6.1): HTML's `contain: size` on an image whose `sizes` is `auto`. */
   UserAgentImportant = 8,
 }
+
+/** Where a MathML element's user agent declarations stand among the user
+ *  agent's rules: before every one of the HTML sheet's, whose orders start
+ *  at -1,000,000 (`uaStylesheet`). */
+const MATHML_ORDER = -2_000_000;
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -7559,6 +7571,12 @@ export class Cascade {
    *  `containersMoved`'s `scrollOf` says them, and asked as `laidOutSize` is:
    *  undefined where the renderer cannot say. */
   laidOutScroll: ((el: Element) => ScrollStates | undefined) | null = null;
+  /** The script sizes a face's MATH table says, as fractions — what
+   *  `font-size: math` scales a formula's scripts by (`mathFontScale`) —
+   *  or null for a face with no table. None on a cascade with no fonts. */
+  mathScales:
+    | ((face: MetricFace) => { script: number; scriptScript: number } | null)
+    | null = null;
   /** Each size container's content box as a layout it was told of left it,
    *  in device pixels, or null for one it gave no box: what stands for one
    *  `laidOutSize` cannot say. */
@@ -8352,6 +8370,9 @@ export class Cascade {
       const matched: number[] = [];
       const candidates = this._candidates(el, matched);
       key += `\u0001${matched.join(',')}`;
+      // and a MathML element's user agent declarations, which are no rule's
+      const math = mathmlUserAgent(el);
+      if (math) key += `\u0001m${mathmlListId(math)}`;
       let shared = this._sharedByMatch.get(key);
       if (shared === undefined) {
         this._containerUnitRead = false;
@@ -8402,6 +8423,9 @@ export class Cascade {
   private _shareable(el: Element): boolean {
     const index = this._index;
     if (index.ownStyleEverywhere) return false;
+    // its user agent's declarations are of its place among its siblings,
+    // which no sharing key says (`mathmlUserAgent`)
+    if (isMathMLElement(el)) return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -10249,10 +10273,16 @@ export class Cascade {
     // the rest for the same reason: every `light-dark()` among them is read
     // by it. An `all` sets each of them too, in its place among them: a
     // `button { all: unset }` is the parent's size, not the UA sheet's.
+    // whether the `font-size` that wins is `math`, which a later
+    // `inherit` or a length takes back
+    let sizeIsMath = false;
     for (const c of candidates) {
       if (roll) roll.at = c;
       authored = !fromUserAgent(c.origin);
       for (const d of pick(c)) {
+        if (d.prop === 'font-size') {
+          sizeIsMath = d.value.trim().toLowerCase() === 'math';
+        } else if (d.prop === 'font' || d.prop === 'all') sizeIsMath = false;
         if (
           d.prop === 'font-family' ||
           d.prop === 'font-weight' ||
@@ -10262,6 +10292,8 @@ export class Cascade {
           d.prop === 'font-size' ||
           d.prop === 'font' ||
           d.prop === 'all' ||
+          // and how deep in a formula, which `font-size: math` scales by
+          d.prop === 'math-depth' ||
           // and the orientation, which makes a `ch` in a vertical line set
           // upright an em (`_chIn`)
           (this._writing && TEXT_ORIENTATION_NAMES.has(d.prop))
@@ -10269,6 +10301,18 @@ export class Cascade {
           this._apply(style, parentStyle, d, ctxParent);
         }
       }
+    }
+    // a formula's script, the parent's size scaled by how far its depth
+    // went, once its depth is known (MathML Core, 4.5)
+    style.fontSizeMath = sizeIsMath;
+    if (sizeIsMath && style.mathDepth !== parentStyle.mathDepth) {
+      style.fontSize =
+        parentStyle.fontSize *
+        mathFontScale(
+          parentStyle.mathDepth,
+          style.mathDepth,
+          this.mathScales?.(faceOf(parentStyle)) ?? null,
+        );
     }
     // The generic `monospace` alone is set smaller than any other family:
     // 13px where the rest are 16, the fixed-width default every browser
@@ -10459,6 +10503,21 @@ export class Cascade {
       CONTENTS_IS_NONE.has(tagOf(el))
     ) {
       style.display = 'none';
+    }
+    // `math` is an inner display of MathML elements alone (MathML Core,
+    // 2.1.1): on any other element, and on a pseudo-element, it is `flow`
+    if (style.math && !(own && isMathMLElement(el))) {
+      style.display = style.display === 'block' ? 'block' : 'inline';
+      style.math = false;
+    }
+    // a float in a formula, a token's text's as well, is none, and is not
+    // made a block for being one (MathML Core, 2.2.2), as Blink adjusts it
+    if (
+      parentStyle.math &&
+      style.float !== 'none' &&
+      isMathMLElement(el.parent as Element)
+    ) {
+      style.float = 'none';
     }
     blockify(style, inFlexContainer || (own && root));
     // no box of its own, so what it holds is the items of the box around it
@@ -11569,6 +11628,22 @@ export class Cascade {
     this._matchInto(this._index, el, out, matched);
     const tree = this._scoped ? this._treeInfo(el) : this._docInfo;
     if (this._scoped) this._scopedInto(el, '', out, matched);
+    // a MathML element's own, under every rule of the HTML sheet's
+    const math = mathmlUserAgent(el);
+    if (math) {
+      pushRule(
+        out,
+        {
+          declarations: math,
+          layer: null,
+          specificity: 0,
+          order: MATHML_ORDER,
+        } as unknown as StyleRule,
+        Origin.UserAgent,
+        tree.depth,
+        tree.root,
+      );
+    }
 
     const hints = presentationHints(
       el,
@@ -13192,6 +13267,11 @@ function presentationHints(
   const push = (prop: string, value: string): void => {
     out.push({ prop, value, important: false });
   };
+  // a MathML element's are its own (`mathmlHints`), and none of HTML's
+  if (isMathMLElement(el)) {
+    mathmlHints(el, push);
+    return out;
+  }
 
   const align = attr(el, 'align');
   if (align) {

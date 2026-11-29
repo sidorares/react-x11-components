@@ -38,7 +38,9 @@ import {
   treeGeneration,
   isRootElement,
   isXmlDocument,
+  isMathMLElement,
 } from '../dom.js';
+import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -1469,6 +1471,9 @@ export interface BoxTree {
   /** Whether any box paints its background through its text
    *  (`background-clip: text`): where none does, no paragraph looks. */
   clipText: boolean;
+  /** Whether any box is laid out by MathML's layout (`MATH_ROLES`): where
+   *  none is, no layout asks a box for its role (`mathml.any`). */
+  mathml?: boolean;
   /** Whether a counter counts down from what its scope adds up to
    *  (`reversed()`), which every item before the scope's end reads: where
    *  one does, no subtree is built apart that counts (`buildSubtrees`). */
@@ -1642,6 +1647,7 @@ interface SubtreeBuild {
     | 'nestedOutOfLine'
     | 'movedInline'
     | 'clipText'
+    | 'mathml'
   >;
 }
 
@@ -2604,6 +2610,7 @@ export function buildSubtrees(
     nestedOutOfLine: flag('nestedOutOfLine'),
     movedInline: flag('movedInline'),
     clipText: flag('clipText'),
+    mathml: flag('mathml'),
     reversed: !!tree.reversed || built.some((b) => b.reversed),
   };
   // what layout forgets the sizes of: each new box, and what holds a tail,
@@ -3768,6 +3775,7 @@ class Builder {
   private _nestedOutOfLine = false;
   private _movedInline = false;
   private _clipText = false;
+  private _mathml = false;
   /** The CSS counters in scope, for `counter()` in generated content. */
   private _scopes = new CounterScopes();
   /** Whether anything built changed a counter or read one, or opened or
@@ -4112,6 +4120,7 @@ class Builder {
         nestedOutOfLine: this._nestedOutOfLine,
         movedInline: this._movedInline,
         clipText: this._clipText,
+        mathml: this._mathml,
       },
     };
   }
@@ -4208,6 +4217,7 @@ class Builder {
       nestedOutOfLine: this._nestedOutOfLine,
       movedInline: this._movedInline,
       clipText: this._clipText,
+      mathml: this._mathml,
       reversed: this._reversed,
       impliedHtml: root.impliedHtml,
       impliedRoot: root.impliedRoot,
@@ -4365,7 +4375,16 @@ class Builder {
     const held =
       owner !== null && tagOf(owner) === 'details' ? ([] as ChildNode[]) : null;
     let summarised = false;
+    // a MathML element that lays out MathML boxes renders no text and no
+    // element of another language among them (Blink's `IsChildAllowed`),
+    // and an `<mspace>` nothing it holds
+    const role = this._mathml ? MATH_ROLES.get(into) : undefined;
+    const mathOnly = holdsMathBoxes(role);
+    if (role === 'space') return;
     for (const child of flatChildrenOf(node as Element)) {
+      if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
+        continue;
+      }
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -4695,6 +4714,17 @@ class Builder {
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
     const box = new Box(kind, el, style);
+    // a MathML element of `display: block math` or `inline math` is laid out
+    // by MathML's own algorithm for its tag, and an `<mtd>` lays its
+    // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
+    if (
+      (style.math || (kind === 'table-cell' && tag === 'mtd')) &&
+      isMathMLElement(el)
+    ) {
+      MATH_ROLES.set(box, style.math ? mathRoleOfTag(tag) : 'cell');
+      this._mathml = true;
+      mathBuilt.any = true;
+    }
     // the root element is laid out in the document's principal writing
     // mode, its `<body>`'s where it has one (`principalStyleOf`)
     if (into.parent === null && into.el === null && isRootElement(el)) {
@@ -4745,6 +4775,8 @@ class Builder {
     }
     if (
       (kind === 'block' || kind === 'table-cell' || kind === 'table-caption') &&
+      // a formula has no first line (MathML Core, 2.2.2)
+      !style.math &&
       this._options.cascade.hasFirstLine
     ) {
       const firstLine = this._options.cascade.firstLineStyle(el, style);
@@ -4868,13 +4900,15 @@ class Builder {
     // (CSS 2.1 5.12.2). A block container with rules of its own takes the
     // search over.
     const outerLetter = this._firstLetter;
-    const skipped = flow === 'out' || flow === 'atomic' || kind === 'flex';
+    const skipped =
+      flow === 'out' || flow === 'atomic' || kind === 'flex' || style.math;
     if (skipped) this._firstLetter = null;
     // a block starts a line, and punctuation before it was on another
     else if (flow === 'block' && outerLetter) giveBack(outerLetter);
-    const ownRules = hasFirstLetter(style.display)
-      ? this._options.cascade.firstLetterRules(el)
-      : null;
+    const ownRules =
+      hasFirstLetter(style.display) && !style.math
+        ? this._options.cascade.firstLetterRules(el)
+        : null;
     const ownLetter = ownRules ? { rules: ownRules, punctuation: [] } : null;
     if (ownLetter) this._firstLetter = ownLetter;
     this._depth += depth;
@@ -6888,7 +6922,13 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
 function placeInFlow(box: Box, style: ComputedStyle, into: Box): void {
   if (style.position === 'absolute' || style.position === 'fixed') {
     box.outOfFlow = true;
-  } else if (style.float !== 'none' && into.kind !== 'flex') {
+  } else if (
+    style.float !== 'none' &&
+    into.kind !== 'flex' &&
+    // a float in a formula is none, a token's text's included (MathML
+    // Core, 2.2.2)
+    !(mathBuilt.any && MATH_ROLES.has(into))
+  ) {
     box.isFloat = true;
   }
 }
@@ -7231,6 +7271,10 @@ function assignSubtreeRanges(box: Box): { start: number; end: number } {
  *    straight to `<tr>`, and CSS says the missing row group is generated
  *    rather than the rows being dropped.
  */
+/** Whether a build has made a MathML box, from then on: what the fix-up
+ *  asks before it asks a box for its role. */
+const mathBuilt = { any: false };
+
 function fixUp(box: Box, anonymous: AnonymousStyle): void {
   for (const child of box.children) fixUp(child, anonymous);
   fixUpOwn(box, anonymous);
@@ -7263,6 +7307,10 @@ function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
   // a column group holds its columns, which are where they belong, and the
   // builder kept nothing else in it
   if (box.style.display === 'table-column-group') return;
+  // a MathML element lays each of its children out whole, inline-level or
+  // not, and makes no anonymous box around any (`layout/math.ts`): asked
+  // only where a build made a MathML box, of which most documents have none
+  if (mathBuilt.any && holdsMathBoxes(MATH_ROLES.get(box))) return;
 
   if (!box.children.length) return;
   wrapTableParts(box, anonymous);

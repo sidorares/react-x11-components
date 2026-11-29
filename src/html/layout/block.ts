@@ -246,6 +246,8 @@ import {
   replacedMinimum,
 } from './flex.js';
 import { finishCaptions, givenHeight, layoutTable } from './table.js';
+import { MATH_ROLES, MATH_WIDTHS, mathml } from './math-boxes.js';
+import { layoutMathAt } from './math.js';
 import { collapseEdges } from './collapse.js';
 import {
   FRAMES,
@@ -1928,6 +1930,9 @@ export function layoutDocument(
   above?: number,
   seenAt?: { box: Box; below: number },
 ): LayoutResult {
+  // a tree with a formula in it, from then on: kept, since another tree is
+  // laid out apart from its document's pass (`layoutApart`) with no word
+  if (tree.mathml) mathml.any = true;
   // a multicol container whose columns its content sizes is balanced over
   // what is absolutely positioned in it too, which is laid out after it:
   // where that moved, the document is laid out once more with what it
@@ -4264,6 +4269,62 @@ export function forgetOwnLayout(box: Box): void {
 /** Every box's layout counted, for `Box.layoutSerial`. */
 let layoutSerial = 0;
 
+/** Count a box's layout that `layoutBoxAt` did not make: a MathML box's,
+ *  which its parent's algorithm lays out. */
+export function stampLayout(box: Box): void {
+  box.layoutSerial = ++layoutSerial;
+}
+
+/** The MathML box being laid out as the block it is to CSS, for its text
+ *  (`layoutFlowAt`), which `layoutBoxAt` then does not hand to MathML. */
+let flowing: Box | null = null;
+
+/**
+ * Lay a MathML token out as the block it is to CSS, with its border box at
+ * `x`, `y` and `width` wide: its text on a line. At no width limit it is
+ * a probe's, which measures its content as `probeWhole`'s does.
+ */
+export function layoutFlowAt(
+  box: Box,
+  ctx: LayoutContext,
+  width: number,
+  x: number,
+  y: number,
+): void {
+  const was = flowing;
+  flowing = box;
+  const { until, probing, reach } = ctx;
+  const probe = !Number.isFinite(width);
+  if (probe) {
+    ctx.until = undefined;
+    ctx.reach = undefined;
+    ctx.probing = true;
+    standsOff += 1;
+  }
+  try {
+    layoutBoxAt(box, ctx, width, x, y);
+  } finally {
+    flowing = was;
+    if (probe) {
+      ctx.until = until;
+      ctx.reach = reach;
+      ctx.probing = probing;
+      standsOff -= 1;
+    }
+  }
+}
+
+/** Lay a child of a MathML box out as CSS lays an atomic inline out, at its
+ *  own width in `available`, with its edges resolved already: what a MathML
+ *  element of another `display`, a table say, is in a formula. */
+export function layoutAtomicAt(
+  box: Box,
+  ctx: LayoutContext,
+  available: number,
+): void {
+  layoutAtomic(box, ctx, available);
+}
+
 /** How many boxes have been laid out, for a test to count what a layout
  *  lays out again. */
 export function boxLayoutsMade(): number {
@@ -4821,6 +4882,16 @@ function layoutBoxAt(
   const contentWidth = box.contentWidth;
   givePercentBase(box, percentBaseInside(box));
 
+  // a formula's root, or a MathML table's cell, laid out by MathML's
+  // algorithm for it (`layout/math.ts`); a token's text is a block's
+  // line, which that lays out as one (`layoutFlowAt`)
+  if (mathml.any && box !== flowing) {
+    const role = MATH_ROLES.get(box);
+    if (role !== undefined) {
+      layoutMathAt(box, ctx, role, contentWidth);
+      return;
+    }
+  }
   if (box.kind === 'flex') {
     const height = layoutFlex(box, ctx, contentWidth);
     finishHeight(box, height);
@@ -6913,7 +6984,7 @@ function ratioMinimum(
  *  height it sets: what `vertical-align` moves in the cell (`table.ts`). */
 export const CELL_CONTENT = new WeakMap<Box, number>();
 
-function finishHeight(box: Box, contentHeight: number): void {
+export function finishHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment
   if (contained(box, CONTAIN_SIZE)) {
     contentHeight = box.style.containIntrinsicHeight ?? 0;
@@ -8709,6 +8780,12 @@ export function intrinsicWidth(
   // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2)
   if (contained(box, CONTAIN_WIDTH)) {
     return box.style.containIntrinsicWidth ?? columnsWide(box, 0);
+  }
+  // a formula wraps nowhere, so it is as wide at its narrowest as at its
+  // widest: what its layout came to (`layout/math.ts`)
+  if (mathml.any && box !== flowing) {
+    const width = MATH_WIDTHS.get(box);
+    if (width !== undefined) return width;
   }
   // the root of an orthogonal flow is as wide as its frame came to down
   // its block axis, at its least and its most (CSS Writing Modes 4, 7.3.2),
@@ -13067,6 +13144,14 @@ export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
 /** The size containments that hold a box's width: `size` and
  *  `inline-size`. */
 const CONTAIN_WIDTH = CONTAIN_SIZE | CONTAIN_INLINE_SIZE;
+
+/** The content width a box's size containment gives it — its
+ *  `contain-intrinsic-inline-size`, or none — or null where its width is
+ *  not contained: what a MathML box is laid out as, whatever it holds. */
+export function containedWidth(box: Box): number | null {
+  if (!contained(box, CONTAIN_WIDTH)) return null;
+  return box.style.containIntrinsicWidth ?? 0;
+}
 
 export { containmentApplies };
 
