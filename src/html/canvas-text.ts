@@ -129,9 +129,8 @@ export class CanvasText {
     let style = this._styles.get(font);
     if (!style) {
       style =
-        this._host
-          .cascade()
-          ?.canvasFont(font, null, this._host.families) ?? undefined;
+        this._host.cascade()?.canvasFont(font, null, this._host.families) ??
+        undefined;
       if (style) this._styles.set(font, style);
     }
     return style ?? null;

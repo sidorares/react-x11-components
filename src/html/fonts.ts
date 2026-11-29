@@ -342,7 +342,12 @@ export class WebFonts implements FontFamilies {
    *  host for nothing: a worker's `fonts`, whose faces arrive as bytes
    *  (`CanvasText.forWorker`). */
   apart(): WebFonts {
-    return new WebFonts(this._app, () => null, () => {}, this._fallback);
+    return new WebFonts(
+      this._app,
+      () => null,
+      () => {},
+      this._fallback,
+    );
   }
 
   /** The family a list comes to when every name in it was the document's

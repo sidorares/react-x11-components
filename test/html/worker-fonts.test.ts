@@ -96,7 +96,9 @@ test('a worker’s canvas sets its text in the faces of its own fonts, and in no
   if (!FONTS) return;
   const { readFileSync } = await import('node:fs');
   const mono = readFileSync(FONTS.monospace);
-  const bytes = JSON.stringify([...new Uint8Array(mono.buffer, mono.byteOffset, mono.length)]);
+  const bytes = JSON.stringify([
+    ...new Uint8Array(mono.buffer, mono.byteOffset, mono.length),
+  ]);
   const p = await scriptedPage(
     '<script>' +
       `var bytes = new Uint8Array(${bytes});` +

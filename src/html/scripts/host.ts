@@ -7969,12 +7969,16 @@ export class DomHost {
       // none one taken out: the page's engine sets the worker's text, in the
       // worker's faces alone (`CanvasText.forWorker`)
       case 'canvasFace': {
-        void this._seams.handle?.canvasText?.()?.face(
-          Number(a),
-          text(b),
-          JSON.parse(text(c) || '{}') as FontFaceInit,
-          typeof d === 'string' ? new Uint8Array(Buffer.from(d, 'base64')) : null,
-        );
+        void this._seams.handle
+          ?.canvasText?.()
+          ?.face(
+            Number(a),
+            text(b),
+            JSON.parse(text(c) || '{}') as FontFaceInit,
+            typeof d === 'string'
+              ? new Uint8Array(Buffer.from(d, 'base64'))
+              : null,
+          );
         return null;
       }
       case 'canvasFont': {
