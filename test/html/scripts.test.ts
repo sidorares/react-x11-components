@@ -18998,6 +18998,34 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test('a CSS animation a page holds reads the timeline its style names now, a name found or lost since it was listed', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' #t { height: 10px; animation: k 10s linear; animation-timeline: --b }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () {' +
+      '  var a = document.getElementById("t").getAnimations()[0]; r.push(String(a.timeline));' +
+      '  s.style.scrollTimelineName = "--b";' +
+      '  frame(function () {' +
+      '    r.push(a.timeline instanceof ScrollTimeline && a.timeline.source === s);' +
+      '    s.style.scrollTimelineName = "--a";' +
+      '    frame(function () {' +
+      '      r.push(String(a.timeline));' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['null', true, 'null'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS transition tells the page as it runs, starts, ends and is cut short, and a seek moves what is drawn', async () => {
   const doc = await hosted(
     // b's runs for longer than any test does, and is cut short at the

@@ -8241,6 +8241,9 @@ export function installDom(
       this._schedulePending();
     }
     override get timeline(): Any {
+      // the one its style names now, a name found or lost since it was
+      // listed among them
+      followStyle(this);
       return super.timeline;
     }
     override set timeline(v: Any) {
@@ -8690,7 +8693,10 @@ export function installDom(
         }
         return;
       }
-      if (!info.cancelled) applyCss(a, info);
+      if (!info.cancelled) {
+        a._timeline = cssTimelineOf(info.timeline);
+        applyCss(a, info);
+      }
     } finally {
       a._following = false;
       a._followedAt = opEpoch;

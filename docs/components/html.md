@@ -7884,6 +7884,8 @@ at its end there, as a frame would hold it, where it read the scroll's time.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
+A CSS animation a page holds reads as its `timeline` the one its style names
+now, a name found or lost since `getAnimations()` listed it.
 One whose `animation-timeline` comes to the document's keeps its progress
 through its effect, as that much of its timing on the clock (Web Animations 2,
 "setting the timeline of an animation"), where it started again from 0.
