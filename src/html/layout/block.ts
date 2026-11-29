@@ -13117,6 +13117,13 @@ function containingBlockFor(box: Box): Box | null {
   }
   while (node) {
     if (containsOutOfFlow(node, fixed) || node.parent === null) return node;
+    // nothing around a box in the top layer is one, as paint has it
+    // (`containingBlockOf`): a fixed box in a modal dialog is placed against
+    // the viewport, whatever transform or containment the dialog is in
+    if (node.topLayer) {
+      while (node.parent) node = node.parent;
+      return node;
+    }
     node = containingParent(node);
   }
   return null;

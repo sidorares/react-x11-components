@@ -1328,10 +1328,13 @@ function splitTransitionPart(
  * ancestor, where the argument starts at a sibling (Selectors 4, 4.5). So
  * it is given as an anchor (`has`).
  *
- * `:active` is not the pointer's here: nothing sets it (`setPointer` is
- * handed none), so a selector that tests only it never changes as the
- * pointer moves — Wikipedia's buttons' `:focus:not(:active)` among them.
- * A press that sets it would have to be counted here too.
+ * `:active` is the pointer's too: a press sets it on the element pressed
+ * and all around it (`HtmlViewNode.setActive`), a chain as the hover's is,
+ * and its compounds are found and reach as `:hover`'s do. A move of the
+ * pointer that presses nothing leaves its answers as they were, which
+ * `pointerChanged` finds, so a selector that tests only it costs a hover a
+ * look and no restyle — Wikipedia's buttons' `:focus:not(:active)` among
+ * them.
  *
  * The focus is the other state a change of reaches only some elements, and
  * `kind` says which is asked for: `FOCUS_STATE` finds the compounds that
@@ -1368,11 +1371,11 @@ export interface StateKind {
   own: RegExp;
 }
 
-/** The pointer's: `:hover`, and `:active`, which nothing sets. */
+/** The pointer's: `:hover`, and `:active`, which a press sets. */
 export const HOVER_STATE: StateKind = {
   mentions: /:(?:hover|active)/i,
-  any: /:hover(?![\w-])/i,
-  own: /^:hover$/i,
+  any: /:(?:hover|active)(?![\w-])/i,
+  own: /^:(?:hover|active)$/i,
 };
 
 /** The focus's: `:focus`, `:focus-visible` and `:focus-within`. */
@@ -2073,7 +2076,7 @@ function testsApart(arg: string, kind: StateKind): boolean {
   return false;
 }
 
-/** `:hover` anywhere in a selector. */
+/** `:hover` or `:active` anywhere in a selector. */
 const HOVER = HOVER_STATE.any;
 
 /** `:focus`, `:focus-visible` or `:focus-within` anywhere in a selector. */
@@ -8167,11 +8170,13 @@ export class Cascade {
    * canvas's style, or over 10px where nothing styles it, with no line height
    * and in CSS pixels, since a context has no scale of the display's. Null
    * for what is no font, which the context ignores: a CSS-wide keyword too,
-   * and a `var()`, which only a style has.
+   * and a `var()`, which only a style has. `families` are the faces it is
+   * set in where they are not the document's: a worker's.
    */
   canvasFont(
     value: string,
     parent: ComputedStyle | null,
+    families?: FontFamilies,
   ): ComputedStyle | null {
     if (!fontQuery(value) || /var\(/i.test(value)) return null;
     const unit = parent ? this.scale * parent.effectiveZoom : 1;
@@ -8189,7 +8194,7 @@ export class Cascade {
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
-      families: this._mapFamilies,
+      families: families ? (list) => families.map(list) : this._mapFamilies,
     });
     style.lineHeight = 'normal';
     style.lineHeightIsLength = false;
@@ -8902,6 +8907,8 @@ export class Cascade {
       style.position = 'absolute';
       blockify(style, false);
     }
+    // with a box of its own, as its element has (CSS Position 4, 3.1)
+    if (style.display === 'contents') style.display = 'block';
     return style;
   }
 
@@ -10486,6 +10493,9 @@ export class Cascade {
       if (style.position !== 'absolute' && style.position !== 'fixed') {
         style.position = 'absolute';
       }
+      // and it has a box, which `contents` would leave it without (CSS
+      // Position 4, 3.1)
+      if (style.display === 'contents') style.display = 'block';
     }
     // and the root element's is block-level, whatever it says (CSS Display 3,
     // 2.7): an `<html>` has the user agent's sheet to say so, and in an XML
@@ -13414,9 +13424,14 @@ function presentationHints(
     // attribute source"): an art-directed picture reserves another shape
     // at each breakpoint
     const source = tag === 'img' && dimensionSource ? dimensionSource(el) : el;
+    // a table's width, and a cell's either way, take no zero (HTML 15.3.8,
+    // "maps to the dimension property (ignoring zero)")
+    const zeroless = tag === 'table' || tag === 'td' || tag === 'th';
     if (source === el) {
-      if (width) push('width', lengthAttr(width));
-      if (height) push('height', lengthAttr(height));
+      const w = dimensionAttr(width, zeroless);
+      if (w) push('width', w);
+      const h = dimensionAttr(height, tag === 'td' || tag === 'th');
+      if (h) push('height', h);
       // and, both numbers, an image's the ratio it has before it loads, or
       // where it has none of its own (HTML 15.4.3, "map to the
       // aspect-ratio property")
@@ -13432,12 +13447,16 @@ function presentationHints(
       const w = attr(source, 'width');
       const h = attr(source, 'height');
       if (w !== undefined) {
-        if (width) push('width', lengthAttr(width));
-        if (w) push('width', lengthAttr(w));
+        const own = dimensionAttr(width);
+        if (own) push('width', own);
+        const its = dimensionAttr(w);
+        if (its) push('width', its);
       }
       if (h !== undefined) {
-        if (height) push('height', lengthAttr(height));
-        if (h) push('height', lengthAttr(h));
+        const own = dimensionAttr(height);
+        if (own) push('height', own);
+        const its = dimensionAttr(h);
+        if (its) push('height', its);
       }
       if (w !== undefined && h !== undefined) {
         ratioHint(width, height, push);
@@ -13485,11 +13504,32 @@ function presentationHints(
   }
 
   if (tag === 'table') {
-    const border = attr(el, 'border');
-    if (border && border !== '0')
-      push('border', `${Number(border) || 1}px solid currentColor`);
+    tableBorders(el, push);
     const spacing = attr(el, 'cellspacing');
     if (spacing) push('border-spacing', lengthAttr(spacing));
+  }
+  if (TABLE_SECTIONS.has(tag) || tag === 'tr') {
+    // a row's or a group's height (HTML 15.3.8), and the lines `rules` draws
+    // between rows and groups
+    const h = dimensionAttr(attr(el, 'height'));
+    if (h) push('height', h);
+    const table = rowTable(el, tag);
+    const rules = table && tableRules(table);
+    if (
+      (rules === 'groups' && tag !== 'tr') ||
+      (rules === 'rows' && tag === 'tr')
+    ) {
+      push('border-block-width', '1px');
+      push('border-block-style', 'solid');
+    }
+  } else if (tag === 'colgroup') {
+    const table = el.parent;
+    if (table && isTag(table) && tagOf(table) === 'table') {
+      if (tableRules(table) === 'groups') {
+        push('border-inline-width', '1px');
+        push('border-inline-style', 'solid');
+      }
+    }
   }
   if ((tag === 'td' || tag === 'th') && el.parent) {
     // `cellpadding` lives on the table and applies to its cells, which is the
@@ -13497,8 +13537,9 @@ function presentationHints(
     const table = closestTable(el);
     const padding = table ? attr(table, 'cellpadding') : undefined;
     if (padding) push('padding', lengthAttr(padding));
-    const border = table ? attr(table, 'border') : undefined;
-    if (border && border !== '0') push('border', '1px solid currentColor');
+    // and the table's `border` and `rules` its cells' borders
+    const own = cellTable(el);
+    if (own) cellBorders(own, push);
   }
   if (tag === 'hr') {
     // its colour, which its border is drawn in (HTML 15.3.11)
@@ -13563,16 +13604,24 @@ function presentationHints(
       push('border-width', '0');
     }
   }
-  if (tag === 'img' || tag === 'object') {
-    const hspace = attr(el, 'hspace');
+  if (
+    tag === 'img' ||
+    tag === 'object' ||
+    tag === 'embed' ||
+    tag === 'marquee' ||
+    (tag === 'input' &&
+      (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
+  ) {
+    // its margins, each a dimension (HTML 15.4.3)
+    const hspace = dimensionAttr(attr(el, 'hspace'));
     if (hspace) {
-      push('margin-left', lengthAttr(hspace));
-      push('margin-right', lengthAttr(hspace));
+      push('margin-left', hspace);
+      push('margin-right', hspace);
     }
-    const vspace = attr(el, 'vspace');
+    const vspace = dimensionAttr(attr(el, 'vspace'));
     if (vspace) {
-      push('margin-top', lengthAttr(vspace));
-      push('margin-bottom', lengthAttr(vspace));
+      push('margin-top', vspace);
+      push('margin-bottom', vspace);
     }
   }
   return out;
@@ -13645,6 +13694,7 @@ function ratioHint(
 
 const SIZED = new Set([
   'img',
+  'marquee',
   'table',
   'td',
   'th',
@@ -13697,6 +13747,135 @@ const LEGACY_FONT_SIZES = [
   'xx-large',
   'xxx-large',
 ];
+
+/**
+ * An attribute that maps to a dimension property (HTML 2.3.4.4, "rules for
+ * parsing dimension values"): digits, a fraction, and a `%` straight after
+ * them, whatever follows; no sign, no exponent, nothing before the digits
+ * but white space. Null where it parses to nothing, and to zero where zero
+ * is ignored.
+ */
+function dimensionAttr(
+  value: string | undefined,
+  ignoringZero = false,
+): string | null {
+  const m =
+    value === undefined
+      ? null
+      : /^[\t\n\f\r ]*(\d+)(?:\.(\d*))?(%?)/.exec(value);
+  if (!m) return null;
+  const n = Number(m[2] ? `${m[1]}.${m[2]}` : m[1]);
+  if (ignoringZero && n === 0) return null;
+  return m[3] ? `${n}%` : `${n}px`;
+}
+
+/** The elements that group a table's rows. */
+const TABLE_SECTIONS = new Set(['thead', 'tbody', 'tfoot']);
+
+/** A table's `rules`, where it is one of its keywords (HTML 15.3.8). */
+function tableRules(
+  table: Element,
+): 'none' | 'groups' | 'rows' | 'cols' | 'all' | null {
+  const rules = attr(table, 'rules')?.toLowerCase();
+  return rules === 'none' ||
+    rules === 'groups' ||
+    rules === 'rows' ||
+    rules === 'cols' ||
+    rules === 'all'
+    ? rules
+    : null;
+}
+
+/** The `border-style` each `frame` gives its table (HTML 15.3.8). */
+const TABLE_FRAMES = new Map([
+  ['void', 'hidden'],
+  ['above', 'outset hidden hidden hidden'],
+  ['below', 'hidden hidden outset hidden'],
+  ['hsides', 'outset hidden outset hidden'],
+  ['lhs', 'hidden hidden hidden outset'],
+  ['rhs', 'hidden outset hidden hidden'],
+  ['vsides', 'hidden outset'],
+  ['box', 'outset'],
+  ['border', 'outset'],
+]);
+
+/** A table's `border` as a width (HTML 15.3.8): what it parses to as a
+ *  non-negative integer, 1px where it parses to nothing, and null where
+ *  there is none. */
+function tableBorderWidth(table: Element): string | null {
+  const border = attr(table, 'border');
+  if (border === undefined) return null;
+  return pixelAttr(border) ?? '1px';
+}
+
+/**
+ * A table's borders, from its `border`, `frame`, `rules` and `bordercolor`
+ * (HTML 15.3.8), in the order HTML's sheet has them: `rules` collapses the
+ * borders and hides the table's own, a `border` other than zero is outset
+ * over that, and `frame` says which sides show. The black HTML gives a
+ * table with `rules` or `frame` gives way to a `bordercolor`.
+ */
+function tableBorders(
+  table: Element,
+  push: (prop: string, value: string) => void,
+): void {
+  const rules = tableRules(table);
+  const frame = TABLE_FRAMES.get(attr(table, 'frame')?.toLowerCase() ?? '');
+  if (rules) {
+    push('border-style', 'hidden');
+    push('border-collapse', 'collapse');
+  }
+  const width = tableBorderWidth(table);
+  if (width) push('border-width', width);
+  if (width && width !== '0px') push('border-style', 'outset');
+  if (frame) push('border-style', frame);
+  if (rules || frame) push('border-color', 'black');
+  const color = attr(table, 'bordercolor');
+  const ink = color === undefined ? null : legacyColor(color);
+  if (ink) push('border-color', ink);
+}
+
+/** The table a cell's borders are its, by HTML's selectors: `table > tr`
+ *  or a group's rows, `table > tbody > tr`. */
+function cellTable(cell: Element): Element | null {
+  const row = cell.parent;
+  if (!row || !isTag(row) || tagOf(row as Element) !== 'tr') return null;
+  return rowTable(row as Element, 'tr');
+}
+
+/** The table a row or a group of rows is in, by HTML's selectors. */
+function rowTable(el: Element, tag: string): Element | null {
+  let up = el.parent;
+  if (!up || !isTag(up)) return null;
+  if (tag === 'tr' && TABLE_SECTIONS.has(tagOf(up as Element))) {
+    up = up.parent;
+    if (!up || !isTag(up)) return null;
+  }
+  return tagOf(up as Element) === 'table' ? (up as Element) : null;
+}
+
+/** A cell's borders, from its table's `border` and `rules` (HTML 15.3.8):
+ *  1px inset where the border is not zero, and where there are `rules`, a
+ *  1px solid line where they draw one and none where they do not. */
+function cellBorders(
+  table: Element,
+  push: (prop: string, value: string) => void,
+): void {
+  const width = tableBorderWidth(table);
+  if (width && width !== '0px') {
+    push('border-width', '1px');
+    push('border-style', 'inset');
+  }
+  const rules = tableRules(table);
+  if (!rules) return;
+  push('border-width', '1px');
+  if (rules === 'all') push('border-style', 'solid');
+  else if (rules === 'cols') {
+    push('border-block-style', 'none');
+    push('border-inline-style', 'solid');
+  } else push('border-style', 'none');
+  push('border-color', 'black');
+}
 
 /** A presentational length: bare numbers are pixels, `50%` stays a percent. */
 function lengthAttr(value: string): string {

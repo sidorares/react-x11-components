@@ -1585,6 +1585,22 @@ export function topLayerIn(
   });
 }
 
+/** The documents whose autofocus is done with (HTML 6.6.5, the "autofocus
+ *  processed flag"), as a dialog's focusing steps set it: what the realm's
+ *  flush asks of its host, and `<Html>`'s own autofocus of a control asks
+ *  here. */
+const AUTOFOCUS_PROCESSED = new WeakSet<AnyNode>();
+
+/** Set a document's autofocus processed flag. */
+export function setAutofocusProcessed(doc: AnyNode): void {
+  AUTOFOCUS_PROCESSED.add(doc);
+}
+
+/** Whether a document's autofocus processed flag is set. */
+export function autofocusProcessed(doc: AnyNode): boolean {
+  return AUTOFOCUS_PROCESSED.has(doc);
+}
+
 /**
  * Whether `:defined` matches an element (HTML 4.16.3): an element whose
  * custom element state is "uncustomized" or "custom". One whose name is a
@@ -2269,6 +2285,20 @@ export class HtmlSource {
   /** The inline scripts a `document.write` wrote that are running, the
    *  innermost last: what they write goes in at the insertion point too. */
   private _nested: Element[] = [];
+
+  /**
+   * What the parse has yet to read while it waits at a script, which a
+   * speculative parse reads for what it names (HTML 13.2.7, `speculate.ts`):
+   * what was written ahead of the source, then the source's `input` from
+   * `from` on. A stream's chunk goes on the end of `input` while it waits,
+   * and nothing else changes while it does but what the script writes, so
+   * the same strings are the same input read no further. Null where it waits
+   * at nothing, or reads XML, which no script writes into.
+   */
+  unread(): { ahead: string; input: string; from: number } | null {
+    if (!this.held || this._xml) return null;
+    return { ahead: this._ahead, input: this._input, from: this._inputAt };
+  }
 
   /**
    * The script the parse waits at has run: the parse goes on, to the next
@@ -3570,7 +3600,7 @@ const NO_SEQUENCE = new Uint8Array(0);
 
 /** What ends a `<noscript>` read as raw text, `</noscript`, as htmlparser2's
  *  tokenizer spells the end of the elements it reads so. */
-const NOSCRIPT_END = new Uint8Array(
+export const NOSCRIPT_END = new Uint8Array(
   [...'</noscript'].map((c) => c.charCodeAt(0)),
 );
 
@@ -4140,7 +4170,7 @@ function quirksDoctype(value: string): boolean {
  * an `<annotation-xml>` that says it holds HTML is a point. From HTML, an
  * `<svg>` and a `<math>` start their languages.
  */
-function frameOf(
+export function frameOf(
   name: string,
   around: number,
   holder: string | undefined,
@@ -4210,9 +4240,9 @@ function takeNode(node: ChildNode): void {
 }
 
 /** htmlparser2's foreign contexts, which it does not export. */
-const NOT_FOREIGN = 0;
-const IN_SVG = 1;
-const IN_MATHML = 2;
+export const NOT_FOREIGN = 0;
+export const IN_SVG = 1;
+export const IN_MATHML = 2;
 
 /** The names htmlparser2 keeps a frame of `foreignContext` for, which go by
  *  the name and not the language: `popElement` drops one for each. */
@@ -4254,7 +4284,7 @@ const MARKED = new Set([
  * (HTML 13.2.6.5). A `<font>` with a `color`, a `face` or a `size` is one too,
  * which `_startTag` asks once its attributes are read.
  */
-const BREAKS_OUT = new Set([
+export const BREAKS_OUT = new Set([
   'b',
   'big',
   'blockquote',

@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
+import { CanvasText } from '../../src/html/canvas-text.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { FONTS, scriptedPage } from './harness.js';
@@ -196,6 +198,8 @@ test('measureText reads the font, and a span in it agrees', async () => {
       'x.textBaseline = "alphabetic"; x.textAlign = "center"; var q = x.measureText("H"); log("centred", Math.round((q.actualBoundingBoxRight + q.width / 2 - H.actualBoundingBoxRight) * 100));' +
       'x.textAlign = "start"; x.letterSpacing = "5px"; log("spaced", Math.round(x.measureText("ab").width - a * 2));' +
       'x.letterSpacing = "0px"; x.wordSpacing = "1em"; var w = x.measureText("a b").width; x.wordSpacing = "0px"; log("word", Math.round(w - x.measureText("a b").width));' +
+      // a space's spacing, exactly, three times, whatever is kerned across them
+      'x.font = "20px sans-serif"; x.wordSpacing = "1em"; var hw = x.measureText("AV To, Yo. Wa").width; x.wordSpacing = "0px"; log("exact", hw - x.measureText("AV To, Yo. Wa").width);' +
       '</script>',
   );
   const [want, got] = (await p.until('widths|')).split('|').map(Number);
@@ -214,6 +218,7 @@ test('measureText reads the font, and a span in it agrees', async () => {
   assert.strictEqual(await p.until('centred|'), '0');
   assert.strictEqual(await p.until('spaced|'), '10');
   assert.strictEqual(await p.until('word|'), '40');
+  assert.strictEqual(await p.until('exact|'), '60');
 });
 
 test('a font is read as CSS reads it, and what is none is ignored', async () => {
@@ -391,4 +396,169 @@ test('an OffscreenCanvas draws text, and a worker, with no fonts, carries on', a
   const box = JSON.parse(await p.until('drawn|'));
   assert.ok(box && box[0] >= 5 && box[3] === 40, `${box}`);
   assert.strictEqual(await p.until('measured|'), 'true|20px sans-serif');
+});
+
+nodeTest(
+  'a glyph that reaches past half an em of its line is set with room for its ink',
+  () => {
+    // WPT's CanvasTest draws its `D` a whole em before its origin, which a
+    // raster padded by half an em cut, so actualBoundingBoxLeft read 25 for 50
+    const pads: number[] = [];
+    const engine = {
+      layout: () => ({
+        width: 50,
+        lines: [{ baseline: 40 }],
+        coverage: ({ pad }: { pad: number }) => {
+          pads.push(pad);
+          const width = 50 + 2 * pad;
+          const height = 50 + 2 * pad;
+          const data = new Uint8Array(width * height);
+          for (let y = pad; y < pad + 40; y += 1) {
+            for (let x = Math.max(0, pad - 50); x < pad; x += 1) {
+              data[y * width + x] = 255;
+            }
+          }
+          return { width, height, data };
+        },
+      }),
+      match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
+    };
+    const style = {
+      fontSize: 50,
+      fontFamily: 'T',
+      fontWeight: 400,
+      fontStyle: 'normal',
+      fontStretch: 100,
+    } as unknown as ComputedStyle;
+    const text = new CanvasText({
+      fonts: () => engine as never,
+      cascade: () => ({ canvasFont: () => style }) as never,
+      styleOf: () => null,
+      webFonts: {
+        generation: 0,
+        match: () => ({ keys: [], found: false }),
+      } as never,
+    });
+    const setting = {
+      direction: 'ltr' as const,
+      letterSpacing: 0,
+      wordSpacing: 0,
+      kerning: 'auto',
+      caps: null,
+    };
+    const raster = text.raster('50px T', 'D', 50, setting, 0)!;
+    assert.deepStrictEqual(pads, [27, 102], 'set again with two ems of room');
+    let left = raster.width;
+    for (let y = 0; y < raster.height; y += 1) {
+      for (let x = 0; x < raster.width; x += 1) {
+        if (raster.data[y * raster.width + x] && x < left) left = x;
+      }
+    }
+    assert.strictEqual(
+      raster.x - left,
+      50,
+      'the whole em of ink before its origin',
+    );
+  },
+);
+
+/**
+ * A font's bytes with what a test font of WPT's has and the faces here do
+ * not: `USE_TYPO_METRICS` set, with typographic lengths of its own, and a
+ * BASE table with a hanging and an ideographic baseline, each in em.
+ */
+function withFileMetrics(
+  font: Uint8Array,
+  typo: [number, number],
+  base: [number, number],
+): Uint8Array {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const count = view.getUint16(4);
+  const tables: { tag: string; data: Uint8Array }[] = [];
+  let em = 0;
+  for (let i = 0; i < count; i += 1) {
+    const r = 12 + i * 16;
+    const tag = String.fromCharCode(...font.subarray(r, r + 4));
+    const at = view.getUint32(r + 8);
+    const data = font.slice(at, at + view.getUint32(r + 12));
+    if (tag === 'head') em = new DataView(data.buffer).getUint16(18);
+    if (tag !== 'BASE') tables.push({ tag, data });
+  }
+  const units = (v: number) => Math.round(v * em);
+  const os2 = tables.find((t) => t.tag === 'OS/2')!.data;
+  const o = new DataView(os2.buffer);
+  o.setUint16(62, o.getUint16(62) | 0x80);
+  o.setInt16(68, units(typo[0]));
+  o.setInt16(70, -units(typo[1]));
+  // header, an axis, a tag list of two, a script list of one, the script,
+  // its values and their two coordinates
+  const b = new DataView(new ArrayBuffer(54));
+  b.setUint16(0, 1);
+  b.setUint16(4, 8);
+  b.setUint16(8, 4);
+  b.setUint16(10, 14);
+  b.setUint16(12, 2);
+  [...'hangideo'].forEach((c, k) => b.setUint8(14 + k, c.charCodeAt(0)));
+  b.setUint16(22, 1);
+  [...'DFLT'].forEach((c, k) => b.setUint8(24 + k, c.charCodeAt(0)));
+  b.setUint16(28, 8);
+  b.setUint16(30, 6);
+  b.setUint16(38, 2);
+  b.setUint16(40, 8);
+  b.setUint16(42, 12);
+  b.setUint16(44, 1);
+  b.setInt16(46, units(base[0]));
+  b.setUint16(48, 1);
+  b.setInt16(50, units(base[1]));
+  tables.push({ tag: 'BASE', data: new Uint8Array(b.buffer) });
+  tables.sort((p, q) => (p.tag < q.tag ? -1 : 1));
+  const pad = (n: number) => (n + 3) & ~3;
+  let size = 12 + tables.length * 16;
+  for (const t of tables) size += pad(t.data.length);
+  const out = new Uint8Array(size);
+  const w = new DataView(out.buffer);
+  w.setUint32(0, view.getUint32(0));
+  w.setUint16(4, tables.length);
+  let at = 12 + tables.length * 16;
+  tables.forEach((t, i) => {
+    const r = 12 + i * 16;
+    [...t.tag].forEach((c, k) => w.setUint8(r + k, c.charCodeAt(0)));
+    w.setUint32(r + 8, at);
+    w.setUint32(r + 12, t.data.length);
+    out.set(t.data, at);
+    at += pad(t.data.length);
+  });
+  return out;
+}
+
+test("a font's typographic lengths and its BASE table's baselines are what measureText reads and fillText stands text on", async () => {
+  // WPT's CanvasTest asks for its typographic lengths, 0.75 and 0.25 em,
+  // where ntk reads the hhea table's, 1.7 and 0.79, and has its hanging and
+  // ideographic baselines in a BASE table, which were a guess at them
+  const { readFileSync } = await import('node:fs');
+  const mono = readFileSync(FONTS!.monospace);
+  const font = withFileMetrics(
+    new Uint8Array(mono.buffer, mono.byteOffset, mono.length),
+    [0.75, 0.25],
+    [0.5, 0.125],
+  );
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      `var face = new FontFace("Typo", new Uint8Array(${JSON.stringify([...font])}).buffer);` +
+      'document.fonts.add(face);' +
+      'face.load().then(function () {' +
+      '  x.font = "40px Typo"; var m = x.measureText("H");' +
+      '  log("lengths", m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.emHeightAscent, m.emHeightDescent, m.hangingBaseline, m.alphabeticBaseline, m.ideographicBaseline);' +
+      '  x.fillText("H", 10, 100); var alphabetic = ink(); wipe();' +
+      '  x.textBaseline = "hanging"; x.fillText("H", 10, 100); var hanging = ink(); wipe();' +
+      '  x.textBaseline = "ideographic"; x.fillText("H", 10, 100); var ideographic = ink(); wipe();' +
+      '  log("drawn", alphabetic[3], hanging[3], ideographic[3]);' +
+      '}, function (e) { log("lengths", "failed " + e); });' +
+      '</script>',
+    20000,
+  );
+  assert.strictEqual(await p.until('lengths|'), '30|10|30|10|20|0|5');
+  // a baseline above the alphabetic one moves the text down by as much
+  assert.strictEqual(await p.until('drawn|'), '100|120|105');
 });

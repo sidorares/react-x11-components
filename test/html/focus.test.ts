@@ -17,7 +17,11 @@ import type { Context2D } from 'react-x11/node';
 import { XK_RETURN, XK_RIGHT, XK_SHIFT_L, XK_SPACE } from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { elementsIn, parseFragment } from '../../src/html/dom.js';
+import {
+  elementsIn,
+  parseFragment,
+  setPopoverOpen,
+} from '../../src/html/dom.js';
 import type { Element as DocElement } from '../../src/html/dom.js';
 import {
   focusableElement,
@@ -123,6 +127,129 @@ test('Tab goes on from a stop, from no stop, and from a place in the document', 
   assert.strictEqual(from('in-c', true), 'b');
   assert.strictEqual(from('after-c'), 'c');
   assert.strictEqual(from('after-c', true), 'a');
+});
+
+test("Tab reaches a showing popover's contents straight after what showed it, and what one in it showed after that", () => {
+  // WPT popover-focus-2: a popover shown with an invoker is a scope of its
+  // own after the invoker, wherever it is in the document
+  const { byId, stops, id } = stopsIn(
+    '<button id="b1">1</button>' +
+      '<div id="p0" popover tabindex="0"></div>' +
+      '<div id="p1" popover><button id="in1">in</button>' +
+      '<button id="inv2">inv2</button><button id="in1b">in</button></div>' +
+      '<button id="b2">2</button>' +
+      '<div id="loose" popover tabindex="0"></div>' +
+      '<button id="inv0">inv0</button><button id="inv1">inv1</button>' +
+      '<button id="b3">3</button>' +
+      '<div id="p2" popover><button id="in2">in</button></div>' +
+      '<button id="b4">4</button>',
+  );
+  const tab = (from: string | null) => {
+    const order: (string | null)[] = [];
+    let at: string | null = from;
+    for (let n = 0; n < 20; n += 1) {
+      at = id(stepFrom(stops, at === null ? null : byId.get(at)!, false));
+      if (at === null) break;
+      order.push(at);
+    }
+    return order;
+  };
+  // every popover shown with none to show it is where it is
+  setPopoverOpen(byId.get('loose')!, true);
+  assert.deepStrictEqual(tab(null), [
+    'b1',
+    'p0',
+    'in1',
+    'inv2',
+    'in1b',
+    'b2',
+    'loose',
+    'inv0',
+    'inv1',
+    'b3',
+    'in2',
+    'b4',
+  ]);
+  setPopoverOpen(byId.get('p0')!, true, byId.get('inv0')!);
+  setPopoverOpen(byId.get('p1')!, true, byId.get('inv1')!);
+  setPopoverOpen(byId.get('p2')!, true, byId.get('inv2')!);
+  assert.deepStrictEqual(tab(null), [
+    'b1',
+    'b2',
+    'loose',
+    'inv0',
+    'p0',
+    'inv1',
+    'in1',
+    'inv2',
+    'in2',
+    'in1b',
+    'b3',
+    'b4',
+  ]);
+  // and back out of them, Shift+Tab the same order the other way
+  const back = (from: string) => id(stepFrom(stops, byId.get(from)!, true));
+  assert.strictEqual(back('in1'), 'inv1');
+  assert.strictEqual(back('b3'), 'in1b');
+  assert.strictEqual(back('in1b'), 'in2');
+  // from a place that is no stop, in Tab's order from the next stop: the
+  // popover around the one it holds, back to what showed it
+  assert.strictEqual(id(stepFrom(stops, byId.get('p2')!, true)), 'inv2');
+  for (const p of ['loose', 'p0', 'p1', 'p2']) {
+    setPopoverOpen(byId.get(p)!, false);
+  }
+});
+
+test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {
+  // WPT radio-focus-navigation-*: Chromium's and Gecko's order
+  const { byId, stops, id } = stopsIn(
+    '<input id="start">' +
+      '<form id="f1"><input type="radio" name="g" id="a">' +
+      '<button id="between">b</button>' +
+      '<input type="radio" name="g" id="b"><input type="radio" name="g" id="c"></form>' +
+      // the same name in no form is another group, and so is one whose
+      // checked button is disabled
+      '<input type="radio" name="g" id="d"><input type="radio" name="g" id="e" checked>' +
+      '<form><input type="radio" name="h" id="x" disabled checked>' +
+      '<input type="radio" name="h" id="y"><input type="radio" name="h" id="z"></form>' +
+      '<input type="radio" id="lone1"><input type="radio" id="lone2">' +
+      '<input id="end">',
+  );
+  const order = (backwards: boolean) => {
+    const out: (string | null)[] = [];
+    let at: string | null = null;
+    for (let n = 0; n < 20; n += 1) {
+      at = id(stepFrom(stops, at === null ? null : byId.get(at)!, backwards));
+      if (at === null) break;
+      out.push(at);
+    }
+    return out;
+  };
+  assert.deepStrictEqual(order(false), [
+    'start',
+    'a',
+    'between',
+    'e',
+    'y',
+    'lone1',
+    'lone2',
+    'end',
+  ]);
+  assert.deepStrictEqual(order(true), [
+    'end',
+    'lone2',
+    'lone1',
+    'y',
+    'e',
+    'between',
+    'a',
+    'start',
+  ]);
+  // one checked now is the group's stop, from wherever Tab was
+  byId.get('c')!.attribs.checked = '';
+  assert.strictEqual(id(stepFrom(stops, byId.get('a')!, false)), 'between');
+  assert.strictEqual(id(stepFrom(stops, byId.get('between')!, false)), 'c');
+  assert.strictEqual(id(stepFrom(stops, byId.get('d')!, true)), 'c');
 });
 
 /** A node with the props it was mounted with, which core's type leaves to
