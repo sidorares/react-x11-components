@@ -43703,8 +43703,14 @@ export function installDom(
         // a token that is no URL is skipped
       }
     }
+    // where it was: its document's address, a frame's own where the link
+    // is in a frame's document of this realm's
+    const from =
+      doc === document
+        ? str(document.URL)
+        : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
     if (urls.length) {
-      call('ping', JSON.stringify(urls), str(link.href), str(doc.URL));
+      call('ping', JSON.stringify(urls), str(link.href), from);
     }
   };
 

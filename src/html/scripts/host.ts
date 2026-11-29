@@ -13865,6 +13865,7 @@ export class DomHost {
           body: 'PING',
           mode: 'no-cors',
           credentials: 'include',
+          redirect: 'follow',
           uaHeaders: headers.map(([k]) => k),
           referrerSource: 'no-referrer',
           destination: '',
