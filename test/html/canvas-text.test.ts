@@ -244,7 +244,7 @@ test('a font is read as CSS reads it, and what is none is ignored', async () => 
   assert.deepStrictEqual(JSON.parse(await p.until('read|')), [
     '20px serif',
     'italic 12px serif',
-    '700 13.333px serif',
+    '700 13.3333px serif',
     'small-caps 700 8px "Unknown Font", sans-serif',
   ]);
   assert.strictEqual(await p.until('kept|'), '20px serif');
