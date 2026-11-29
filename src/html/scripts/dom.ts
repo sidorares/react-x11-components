@@ -36499,14 +36499,54 @@ export function installDom(
   /** The forms firing `invalid` and `submit` for a submission (HTML
    *  4.10.21.3, "firing submission events"), which submit nothing more. */
   const firingSubmission = new WeakSet<object>();
+  /** The `<input>` types that are buttons, which an entry list takes only
+   *  as its submitter. */
+  const BUTTON_TYPES = new Set(['submit', 'reset', 'button', 'image']);
+  /** The `<input>` types `dirname` applies to (HTML 4.10.18.2: the
+   *  auto-directionality form-associated elements), a `<textarea>`
+   *  besides. */
+  const DIRNAME_TYPES = new Set([
+    'hidden',
+    'text',
+    'search',
+    'tel',
+    'url',
+    'email',
+    'password',
+    'submit',
+    'reset',
+    'button',
+  ]);
+  /** Whether an element is a submit button (HTML 4.10.2). */
+  const isSubmitButton = (el: Any): boolean =>
+    (el instanceof HTMLButtonElement && el.type === 'submit') ||
+    (el instanceof HTMLInputElement &&
+      ((el as Any).type === 'submit' || (el as Any).type === 'image'));
   class FormData {
     _entries: [string, Any][] = [];
-    constructor(form?: Any) {
+    constructor(form?: Any, submitter?: Any) {
       if (form === undefined || form === null) return;
       if (!(form instanceof HTMLFormElement)) {
         throw new TypeError(
           "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
         );
+      }
+      // the button that submits it, which is in the entry list where it
+      // stands (XHR's `FormData(form, submitter)`): one of the form's
+      // submit buttons, or none
+      submitter ??= null;
+      if (submitter !== null) {
+        if (!isSubmitButton(submitter)) {
+          throw new TypeError(
+            "Failed to construct 'FormData': The specified element is not a submit button.",
+          );
+        }
+        if (submitter.form !== form) {
+          throw new DOMException(
+            "Failed to construct 'FormData': The specified element is not owned by this form element.",
+            'NotFoundError',
+          );
+        }
       }
       // HTML 4.10.21.4, "constructing the entry list": not again while a
       // `formdata` listener of the same form's runs
@@ -36517,6 +36557,25 @@ export function installDom(
         );
       }
       for (const el of Array.from((form as Any).elements) as Any[]) {
+        const button =
+          el instanceof HTMLButtonElement ||
+          (el instanceof HTMLInputElement &&
+            BUTTON_TYPES.has((el as Any).type));
+        // a button is in it only where it submits the form
+        if (button && el !== submitter) continue;
+        if (
+          el === submitter &&
+          el instanceof HTMLInputElement &&
+          (el as Any).type === 'image'
+        ) {
+          // an image button is a point, which no script has: none
+          if (isDisabled(el)) continue;
+          const named = el.getAttribute('name');
+          const prefix = named ? `${named}.` : '';
+          this.append(`${prefix}x`, '0');
+          this.append(`${prefix}y`, '0');
+          continue;
+        }
         // a form-associated custom element's submission value (HTML
         // 4.10.21.4, step 5.12): a `FormData`'s entries, or one entry
         const custom = customOf.get(el);
@@ -36552,11 +36611,22 @@ export function installDom(
               new File([], '', { type: 'application/octet-stream' }),
             );
           }
-        } else if (
-          !['submit', 'reset', 'button', 'image', 'file'].includes(type) &&
-          !(el instanceof HTMLButtonElement)
-        ) {
+        } else if (button) {
+          this.append(name, el.getAttribute('value') ?? '');
+        } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
+          // a script's entry list is UTF-8's, whatever the form's encoding
+          this.append(name, 'UTF-8');
+        } else {
           this.append(name, (el as Any).value);
+        }
+        // and its directionality, where it says to send it (HTML
+        // 4.10.18.2, `dirname`), for what has a direction of its own
+        const dirname = el.getAttribute('dirname');
+        if (
+          dirname &&
+          (el instanceof HTMLTextAreaElement || DIRNAME_TYPES.has(type))
+        ) {
+          this.append(dirname, el.matches(':dir(rtl)') ? 'rtl' : 'ltr');
         }
       }
       constructingEntryList.add(form);
@@ -43776,8 +43846,17 @@ export function installDom(
       submit();
       return;
     }
-    const formData = new FormData(form);
-    if (submitter?.name && /^(submit|image)$/.test(submitter.type)) {
+    // the submitter where it stands among the controls, its `dirname` with
+    // it; an image button's point is the host's, as before
+    const image =
+      submitter instanceof HTMLInputElement && submitter.type === 'image';
+    const formData = new FormData(
+      form,
+      submitter && !image && isSubmitButton(submitter) && submitter.form === form
+        ? submitter
+        : null,
+    );
+    if (image && submitter.name) {
       formData.append(submitter.name, submitter.value ?? '');
     }
     const post = method === 'post';
