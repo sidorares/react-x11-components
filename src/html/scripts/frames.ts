@@ -282,7 +282,16 @@ function FrameDocument({
       if (!post && to.includes('#') && scripts.runner?.()?.host.url === to) {
         return;
       }
-      host.navigateFrame(frame, to, post ?? null);
+      // referred from the frame's document, as it stands, under its policy
+      const own = scripts.runner?.()?.host;
+      host.navigateFrame(
+        frame,
+        to,
+        post ?? null,
+        own?.documentReferrerPolicy() ?? '',
+        '',
+        own ? own.referrerSourceUrl() : undefined,
+      );
     },
     reload: () => {
       session.reload();
@@ -417,7 +426,18 @@ function FrameDocument({
         });
       } else outer.navigate(to, 'tab');
     } else if (where === 'here') {
-      host.navigateFrame(frame, to, post, referrerPolicy);
+      // a link or a form of the frame's document is referred from it
+      const own = scripts.runner?.()?.host;
+      host.navigateFrame(
+        frame,
+        to,
+        post,
+        referrerPolicy,
+        '',
+        own
+          ? own.referrerSourceUrl()
+          : (host.frameAddressOf(frame) ?? undefined),
+      );
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
     } else if (!realm) host.navigateFrameFrom(where, to, post, referrerPolicy);

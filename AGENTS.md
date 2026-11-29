@@ -5398,6 +5398,16 @@ closes a way out a DOM binding opens by accident:
   prop and would hold the links its `send` opens a window for. And **a
   window opened so keeps its flags in its slot** (`startWindow`), which every
   document it shows is given, the second as much as the first.
+- **A frame's navigation is referred from the document that sent it, and the
+  document it comes to reads that** (`navigateFrame`'s `source`,
+  `DomShared.referrers`). The page sending its frame is the referrer, as it
+  always was; the frame sending itself — its `location`, a link or a form of
+  its own document — is referred from that document as it stands, a
+  `pushState` it made included, under its own policy. The referrer the
+  request went with is kept for the document it brings, which a frame's
+  `document.referrer` reads, a realm's own and the page realm's for one it
+  runs. So **anything new that navigates a frame for its own document passes
+  `source`**, or the request is referred from the page.
 - **What a document loads is asked for as that document's** (`ResourceAsker`:
   `client`, `opaqueOrigin`). A frame's `<Html>` marks its `client`, and every
   `<Html>` with `_sandbox` its `opaqueOrigin`, which `HtmlNetwork` sends

@@ -26323,7 +26323,7 @@ export function installDom(
       if (at) at.href = v;
     }
     get referrer(): string {
-      return this === document ? str(call('referrer')) : '';
+      return str(call('referrer', this === document ? 0 : this._id));
     }
     // the domain it was set to, else its origin's host (HTML 7.5.2)
     get domain(): string {
