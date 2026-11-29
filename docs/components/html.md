@@ -1201,10 +1201,18 @@ its request's. `onResource` is handed the policy as `referrerPolicy`, and
 `HtmlNetwork` sends what it says. Where a document's scripts have moved its
 address with `history.pushState` or `replaceState`, what it asks for after
 is asked as of the address it has now (`client`), which the `Referer` is
-made from, where the host was handed the one it was loaded at. Not yet: a stylesheet's `url()`s are
-asked for as the document's, where CSS has them the sheet's, and a
+made from, where the host was handed the one it was loaded at.
+A worker's own script, a dedicated one's and a shared one's, is asked for
+from its owner's address under its owner's policy, both as the owner had
+them when it made the worker, and its `Referer` is worked out again at each
+redirect the network follows (`FetchRequest.referrerPolicy`); a shared
+worker's is the document's that made it, whatever connects to it after.
+Not yet: a stylesheet's `url()`s are
+asked for as the document's, where CSS has them the sheet's, a
 top-level navigation carries a `Referer` only for a form's POST, under the
-default policy.
+default policy, and what a worker's `importScripts` and a module worker's
+graph import are asked for from the page's address under the default
+policy, where HTML has them from the worker's and its importer's.
 
 `useHtmlNetwork(url)` is all of them, from one line: `onResource`, a `fetch`,
 a `webSocket` and a `webTransport` for the document at `url`, through `HtmlNetwork` — the runtime's `fetch`, an

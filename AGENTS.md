@@ -2535,7 +2535,14 @@ is; where the network follows the redirects, `FetchMetadata.referrer` and
 `referrerPolicy` have `_exchange` do the same. So **anything new that makes
 a request for a document says its referrer and its policy** — the
 element's `referrerpolicy`, else `documentReferrerPolicy()` — or it goes
-under the default whatever the page said.
+under the default whatever the page said. A request handed to the host's
+`fetch` that the network follows the redirects of says both too
+(`FetchRequest.referrerPolicy`), as a worker's own script does, from the
+address and the policy its owner had as it made the worker
+(`WorkerInit.referrer`): asked for without them, every worker's script,
+a dedicated one's and a shared one's, went with the page's address as it
+was loaded and the default policy, whatever a `<meta>`, a header or
+`replaceState` said since.
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
