@@ -181,6 +181,19 @@ interface Queued {
   /** Its base URL, the document's as it was prepared (HTML 8.1.3.3):
    *  what an inline one's imports resolve against when it runs. */
   base: string;
+  /** What its response's `Referrer-Policy` says, where it came by one: a
+   *  module's imports are fetched under it. */
+  policy?: string;
+}
+
+/** A module's fetch options as this runner hands them to the engine, which
+ *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
+ *  whose CORS setting and nonce its imports are fetched with, and the
+ *  referrer policy they are fetched under — the root's `referrerpolicy`, or
+ *  what a module's response set in its place. */
+interface ModuleOptions {
+  element: Element | null;
+  policy: string;
 }
 
 /** A script in the in-order list, and its source once it is here. */
@@ -402,10 +415,25 @@ export class ScriptRunner {
       // what a module imports is another origin's only by its leave
       // an `import()` a classic script makes as it runs is made under its
       // element's referrer policy (HTML 8.1.5.1, its fetch options)
-      load: (url, type) =>
-        this._scriptFrom(url, null, true, type, this._executing).then(
-          (s) => s && s.text,
-        ),
+      // and one a module imports under its fetch options, the module as its
+      // referrer (HTML's "fetch a single module script")
+      load: (url, type, _dynamic, from) => {
+        const held = from?.options as ModuleOptions | null | undefined;
+        const element = held ? held.element : this._executing;
+        return this._scriptFrom(url, null, true, type, element, null, {
+          referrer: from?.url,
+          policy: held?.policy ?? '',
+        }).then(
+          (s) =>
+            s && {
+              text: s.text,
+              options: {
+                element,
+                policy: s.policy || held?.policy || '',
+              } satisfies ModuleOptions,
+            },
+        );
+      },
       base: () => this.host.url,
       entered: holdAnimationClock,
       left: releaseAnimationClock,
@@ -1044,6 +1072,7 @@ export class ScriptRunner {
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
+              queued.policy = judged?.policy;
               return judged && judged.text;
             },
           );
@@ -1637,6 +1666,11 @@ export class ScriptRunner {
         code,
         request.src ?? queued.base,
         !!request.src,
+        false,
+        {
+          element: request.element,
+          policy: queued.policy ?? '',
+        } satisfies ModuleOptions,
       );
       if (this._disposed) return;
       // a graph that did not all come is its element's `error`, inline or
@@ -1704,9 +1738,15 @@ export class ScriptRunner {
     /** A worklet's module's: its destination, and what its credentials mode
      *  makes of its CORS request (HTML, "fetch a worklet script graph"). */
     worklet: { destination: string; credentials: string } | null = null,
-  ): Promise<{ text: string; muted: boolean } | null> {
+    /** A module another imports: the importer's URL, its referrer, and the
+     *  referrer policy the importer's response set, if any, which its own
+     *  `referrerpolicy` gives way to. */
+    imported: { referrer?: string; policy: string } | null = null,
+  ): Promise<{ text: string; muted: boolean; policy: string } | null> {
     const origin = this.host.origin;
-    const set = corsSetting(element?.attribs.crossorigin);
+    // a module imported is fetched with its graph's root's CORS setting
+    // (HTML's "descendant script fetch options")
+    const set = corsSetting((element ?? referring)?.attribs.crossorigin);
     const mode = worklet
       ? worklet.credentials === 'include'
         ? 'use-credentials'
@@ -1720,10 +1760,13 @@ export class ScriptRunner {
     const asker = {
       client: this.host.url,
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
-      // under its element's referrer policy, or its document's
+      // under what its importer's response said, its element's referrer
+      // policy, or its document's
       referrerPolicy:
+        imported?.policy ||
         referrerPolicyOf(referring?.attribs.referrerpolicy) ||
         this.host.documentReferrerPolicy(),
+      ...(imported?.referrer && { referrer: imported.referrer }),
     };
     // sent securely where the document's policies upgrade its insecure
     // requests (Upgrade Insecure Requests, 4.1)
@@ -1765,7 +1808,14 @@ export class ScriptRunner {
     if (through.length && !this.host.csp.request(csp, element, through)) {
       return null;
     }
-    return judgeScript(loaded, sent, origin, mode, module, type);
+    const judged = judgeScript(loaded, sent, origin, mode, module, type);
+    if (!judged) return null;
+    // a module's response may set what its own imports are fetched under
+    // (HTML's "create a JavaScript module script")
+    const headers =
+      loaded && typeof loaded !== 'string' ? loaded.headers : undefined;
+    const policy = module && headers ? referrerPolicyOfHeaders(headers) : '';
+    return { ...judged, policy };
   }
 
   private _advance(state: 'interactive' | 'complete'): void {

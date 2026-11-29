@@ -184,7 +184,9 @@ export interface EngineOptions {
     url: string,
     type: ModuleType,
     dynamic: boolean,
-  ): Promise<string | null>;
+    /** Who imports it: the module, or the script, whose import it is. */
+    from?: ModuleReferrer,
+  ): Promise<string | LoadedModule | null>;
   /** What a classic script's `import()` resolves against: the document's
    *  address, which `history.pushState` moves. */
   base?(): string;
@@ -212,6 +214,29 @@ export interface EngineOptions {
  *  `--experimental-vm-modules`, which the browser starts a page's pane with
  *  (`PANE_FLAGS`). Typed here, since `@types/node` leaves it out of `vm`'s
  *  declarations for the flag. */
+/**
+ * Who imports a module (HTML's HostLoadImportedModule): the URL of the module
+ * or script whose import it is, which is its request's referrer, and the
+ * fetch options that one was fetched under, which the host made — its
+ * root's CORS setting, referrer policy and nonce — and the engine keeps by
+ * module without reading (`_optionsOf`). Null options where no module or
+ * script of the engine's says: a classic script's `import()`, whose options
+ * are the host's to know.
+ */
+export interface ModuleReferrer {
+  url: string;
+  options: unknown;
+}
+
+/** A module's source as the host fetched it, with the fetch options what it
+ *  imports is fetched under: its importer's, where its response sets no
+ *  `Referrer-Policy` of its own (HTML's "create a JavaScript module
+ *  script"). */
+export interface LoadedModule {
+  text: string;
+  options: unknown;
+}
+
 interface PageModule {
   readonly identifier: string;
   readonly status: string;
@@ -920,6 +945,10 @@ export class ScriptEngine {
     /** A worker's own script, whose graph that did not parse or link is
      *  its `Worker`'s plain `error`, reported nowhere here: `unparsed`. */
     quiet = false,
+    /** The fetch options it was fetched under, which its imports are
+     *  fetched under (`ModuleReferrer`): its element's, and its response's
+     *  `Referrer-Policy`. */
+    options?: unknown,
   ): Promise<'ran' | 'failed' | 'unfetched' | 'unparsed'> {
     if (this._broken || this._disposed) return 'failed';
     if (this._held) {
@@ -942,6 +971,10 @@ export class ScriptEngine {
       if (!root) {
         root = this._compile(code, url);
         if (external) this._modules.set(url, Promise.resolve(root));
+      }
+      // one an earlier graph fetched keeps the options it was fetched under
+      if (options !== undefined && !this._optionsOf.has(root)) {
+        this._optionsOf.set(root, options);
       }
       await this._link(root);
     } catch (error) {
@@ -1014,7 +1047,14 @@ export class ScriptEngine {
       importModuleDynamically: (specifier, referrer, attributes) =>
         this._imported(
           // Bun 1.4 hands an `import()` with some attributes no referrer
-          this._dynamic(specifier, referrer?.identifier ?? url, attributes),
+          this._dynamic(
+            specifier,
+            referrer?.identifier ?? url,
+            attributes,
+            referrer && this._optionsOf.has(referrer)
+              ? (referrer as PageModule)
+              : undefined,
+          ),
         ),
     });
   }
@@ -1045,23 +1085,33 @@ export class ScriptEngine {
     /** Of a graph an `import()` started (`EngineOptions.load`). A module in
      *  the map is the module at its URL whichever graph asked first. */
     dynamic = false,
+    /** Who imports it, and so the referrer and the fetch options it is
+     *  asked for under (`ModuleReferrer`). */
+    from?: ModuleReferrer,
   ): Promise<PageModule> {
     const key = type === 'javascript' ? url : `${type} ${url}`;
     let module = this._modules.get(key);
     if (!module) {
       const load = this._options.load;
       const fetched = (
-        load ? load(url, type, dynamic) : Promise.resolve(null)
-      ).then((code) => {
-        if (code === null) {
+        load ? load(url, type, dynamic, from) : Promise.resolve(null)
+      ).then((got) => {
+        if (got === null) {
           if (this._modules.get(key) === fetched) this._modules.delete(key);
           const failed = new TypeError(`Failed to fetch module ${url}`);
           UNFETCHED.add(failed);
           throw failed;
         }
-        return type === 'javascript'
-          ? this._compile(code, url)
-          : this._synthetic(code, url, type);
+        const code = typeof got === 'string' ? got : got.text;
+        const made =
+          type === 'javascript'
+            ? this._compile(code, url)
+            : this._synthetic(code, url, type);
+        // what it imports is fetched under these, whichever graph imports
+        // it after
+        const options = typeof got === 'string' ? from?.options : got.options;
+        if (options !== undefined) this._optionsOf.set(made, options);
+        return made;
       });
       module = fetched;
       this._modules.set(key, module);
@@ -1198,7 +1248,26 @@ export class ScriptEngine {
         this._importMap,
         this._resolved,
       );
-      return this._fetch(url, this._moduleType(type), dynamic);
+      return this._fetch(
+        url,
+        this._moduleType(type),
+        dynamic,
+        this._referrerOf(referencing),
+      );
+    };
+  }
+
+  /** The fetch options each module was fetched under, which what it imports
+   *  is fetched under (HTML's "descendant script fetch options"): the host's,
+   *  kept here unread (`ModuleReferrer`). */
+  private readonly _optionsOf = new WeakMap<object, unknown>();
+
+  /** A module as the importer of what it imports: its URL, its base URL,
+   *  and its fetch options. */
+  private _referrerOf(module: PageModule): ModuleReferrer {
+    return {
+      url: module.identifier,
+      options: this._optionsOf.get(module) ?? null,
     };
   }
   private readonly _linker = this._linkerFor(false);
@@ -1217,6 +1286,9 @@ export class ScriptEngine {
     specifier: string,
     base: string,
     attributes?: ImportAttributes,
+    /** The module whose `import()` it is, where a module's: its fetch
+     *  options are the graph's. */
+    referencing?: PageModule,
   ): Promise<object> {
     let module: PageModule;
     try {
@@ -1232,7 +1304,14 @@ export class ScriptEngine {
         this._importMap,
         this._resolved,
       );
-      module = await this._fetch(url, this._moduleType(type), true);
+      module = await this._fetch(
+        url,
+        this._moduleType(type),
+        true,
+        referencing
+          ? this._referrerOf(referencing)
+          : { url: base, options: null },
+      );
       await this._link(module, true);
     } catch (error) {
       // the runtime's parse or link error is the context's already

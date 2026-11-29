@@ -1054,7 +1054,12 @@ charset }` — the `<script>` is the request's `element`, and the root
   document's origin and whether it sends credentials, and `HtmlNetwork`
   answers those with an `Origin` of their own, kept apart in its cache, as
   `<Html>` keeps an `<img crossorigin>`'s image apart from an `<img>`'s of the
-  same address. A JSON or a text module — `import data from './a.json' with
+  same address.
+  A module a module imports is asked for under its graph's fetch options: the
+  root `<script>`'s `crossorigin`, `referrerpolicy` and nonce, or the
+  `Referrer-Policy` a module's own response set, for what that module
+  imports, and `referrer` names the importing module, whose URL, the base URL
+  of an inline one, its `Referer` is made from. A JSON or a text module — `import data from './a.json' with
 { type: 'json' }`, and `type: 'text'` (the Import Text proposal),
   statically or with `import()`, in a window or a worker — is asked for with
   `type: 'json'` or `'text'` as well, which `HtmlNetwork` asks for with the

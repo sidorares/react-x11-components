@@ -4820,6 +4820,14 @@ closes a way out a DOM binding opens by accident:
   an `import()` drains the context once it settles (`_drainLater`). And
   **the host never reads what a page threw**: a module's error goes to the
   page through `__thrown` to be reported there, under the timeout.
+  **What a module imports is fetched under its importer's fetch options**
+  (`_optionsOf`, `ModuleReferrer`): the host makes them for a graph's root,
+  from its `<script>` and its response's `Referrer-Policy`, and the engine
+  keeps them by module without reading them and hands them to `load` with
+  the importer's URL, which is the request's `referrer`. Without them a
+  descendant went anonymous, referred from the document, under the
+  document's policy. **Anything new that fetches a module for a graph hands
+  `_fetch` the importer.**
   **A module is its URL and its type** (`_fetch`'s key): a JSON or a text
   module, which an import's `type` attribute names, is a `SyntheticModule`
   beside the script at the same URL, its value made in the page's realm (the
