@@ -293,7 +293,7 @@ export class CanvasText {
     // the context's `fontVariantCaps`, else the capitals its `font` names
     const caps = setting.caps
       ? [setting.caps]
-      : style.fontVariantCaps
+      : (style.fontVariantCaps ?? '')
           .split(',')
           .map((tag) => tag.split('=')[0])
           .filter(Boolean);
