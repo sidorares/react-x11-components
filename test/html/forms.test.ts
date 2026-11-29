@@ -35,10 +35,18 @@ import {
   removeElement,
 } from 'domutils';
 import type { Element } from 'domhandler';
-import { HtmlSource, elementsIn } from '../../src/html/dom.js';
+import {
+  ATTRIBUTE_SPACES,
+  HtmlSource,
+  elementsIn,
+} from '../../src/html/dom.js';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { controlValue, selectedOptions } from '../../src/html/form.js';
+import {
+  controlValue,
+  optionShown,
+  selectedOptions,
+} from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import { lineHeightMultiplier } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -49,6 +57,7 @@ import {
   fillsOf,
   findById,
   h,
+  lineTextsOf,
   linesOf,
   metric,
   pixelsIn,
@@ -1622,6 +1631,31 @@ test("a control the palette draws reads the web's border and ground, and the siz
     before,
     'its size and padding, written back, keep its box',
   );
+});
+
+test('an option shows its label, or its text where it has none, as one line whatever it holds', async () => {
+  // HTML 4.10.10, an option's label, which a list box's row and a
+  // drop-down box's menu show (15.5.15): an empty `label` is none, and one
+  // in another namespace no `label` at all; a `<br>` in an option breaks
+  // no line
+  const { node } = await render(
+    '<select id="s" size="5"><option id="a" label="Label">Text</option>' +
+      '<option id="b" label="">Text</option>' +
+      '<option id="c">a<br>b</option>' +
+      '<optgroup label="g"><option id="d" label="In">Out</option></optgroup>' +
+      '</select>',
+  );
+  const el = view(node);
+  const shown = (id: string) => lineTextsOf(el, id).join('|');
+  assert.strictEqual(shown('a'), 'Label', 'its label');
+  assert.strictEqual(shown('b'), 'Text', 'an empty one is its text');
+  assert.strictEqual(shown('c'), 'ab', 'on one line');
+  assert.strictEqual(shown('d'), 'In', 'and in an optgroup, its label');
+  // what a drop-down box's menu shows
+  const option = boxOf(el, 'a').el as unknown as Element;
+  assert.strictEqual(optionShown(option), 'Label');
+  ATTRIBUTE_SPACES.set(option, new Map([['label', 'http://example.com/']]));
+  assert.strictEqual(optionShown(option), 'Text', 'one in a namespace is none');
 });
 
 test("a list box sits on the bottom of the text beside it unless the page's vertical-align says otherwise", async () => {
