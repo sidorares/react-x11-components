@@ -21,6 +21,7 @@
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
+import { parseFilter } from '../css/filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
@@ -6767,6 +6768,13 @@ export class DomHost {
       // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
       // a color"): a legacy sRGB colour as `#rrggbb` where it is opaque and
       // `rgba()` where it is not, any other as CSS serializes it
+      // whether a value is one a context's `filter` takes (HTML 4.12.5.1.21):
+      // a `<filter-value-list>` or `none`, and no CSS-wide keyword
+      case 'canvasFilter':
+        return (
+          parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
+          undefined
+        );
       case 'canvasColor': {
         const value = canvasColorValue(text(a));
         const rgba = rgbaOf(value);

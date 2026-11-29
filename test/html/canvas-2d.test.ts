@@ -37,6 +37,30 @@ async function inPage(code: string, markup = ''): Promise<unknown> {
   return out;
 }
 
+test("a context's filter takes a filter list or none, as written, and ignores anything else", async () => {
+  // WPT's 2d.filter.value: what is no filter, a CSS-wide keyword among
+  // them, was kept as the filter
+  const out = await inPage(
+    `var seen = [x.filter];
+     x.filter = 'blur(5px)'; seen.push(x.filter);
+     x.save(); x.filter = 'none'; seen.push(x.filter); x.restore(); seen.push(x.filter);
+     ['blur(10)', 'blur 10px', 'inherit', 'initial', 'unset', '', null, undefined]
+       .forEach(function (v) { x.filter = v; seen.push(x.filter); });
+     x.filter = 'blur(  5px)'; seen.push(x.filter);
+     x.filter = 'grayscale(50%) drop-shadow(2px 2px 0 red)'; seen.push(x.filter);
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    'none',
+    'blur(5px)',
+    'none',
+    'blur(5px)',
+    ...Array(8).fill('blur(5px)'),
+    'blur(  5px)',
+    'grayscale(50%) drop-shadow(2px 2px 0 red)',
+  ]);
+});
+
 test('drawImage composites a canvas under the operator, as a fill does', async () => {
   const out = (await inPage(
     `var d = document.createElement('canvas'); d.width = 100; d.height = 50;
