@@ -60,6 +60,9 @@ export interface ServiceWorkerDeps {
   transferListOf(transfer: unknown): unknown[];
   giveUp(transfer: unknown): void;
   wireMessage(across: unknown, text: string): boolean;
+  /** Notes the origin a trusted message came from, which `Origin.from`
+   *  reads off its event. */
+  messageOrigin(event: unknown, origin: string): void;
   /** A `Request` as a `fetch` event hands it to a worker. */
   requestFrom(wire: unknown, signal: unknown): unknown;
   /** A response made of what the registry preloaded. */
@@ -1231,14 +1234,15 @@ export function installServiceWorkers(
         ).then(done);
         return;
       }
-      void lifetime(
-        new ExtendableMessageEvent('message', {
-          data: made.data,
-          origin: new D.URL(m.from.url ?? m.from.u).origin,
-          source,
-          ports: made.ports,
-        }),
-      ).then(done);
+      const origin = new D.URL(m.from.url ?? m.from.u).origin;
+      const ev = new ExtendableMessageEvent('message', {
+        data: made.data,
+        origin,
+        source,
+        ports: made.ports,
+      });
+      D.messageOrigin(ev, origin);
+      void lifetime(ev).then(done);
       return;
     }
     // `install` and `activate`
