@@ -9837,6 +9837,18 @@ even find the module. Do not "optimise" either hook away: the failure is a
 clean checkout where `npm run typecheck` reports two missing modules that
 are not missing.
 
+**Run `npm run setup:git` once in a clone.** It turns on the merge driver
+`.gitattributes` names for test files (`scripts/merge-insertions.mjs`): where
+both sides only added lines at the same place — two PRs each adding a test
+at the end of a file, or after the same test — a merge keeps both, ours
+first, and leaves every other conflict as it was. That is most of the
+conflicts a merge of master into a PR here meets: 87 of the 152 merges of
+master into PR branches between 20 and 29 November that conflicted would
+have resolved by themselves. A worktree shares its repository's config, so
+once is enough for every worktree. GitHub uses no merge driver, so a PR it
+calls conflicting still needs a merge pushed; this only takes the hand
+resolution out of it.
+
 **CI runs what a change reaches, and master runs everything.** A PR's test
 job is planned by `scripts/ci-tests.ts`: the test files whose import graph
 reaches a changed file, on Node 20 and 26, in shards balanced by

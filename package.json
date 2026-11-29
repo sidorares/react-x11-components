@@ -169,6 +169,7 @@
     "test": "tsx --experimental-vm-modules --disable-warning=ExperimentalWarning --test test/*.test.ts test/html/*.test.ts",
     "pretypecheck": "npm run build",
     "typecheck": "tsc -p tsconfig.json",
+    "setup:git": "git config merge.insertions.name 'keep both sides of an insert/insert' && git config merge.insertions.driver 'node scripts/merge-insertions.mjs %O %A %B %L'",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
