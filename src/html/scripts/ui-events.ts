@@ -619,6 +619,8 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     return event._coalesced.slice();
   };
 
+  const legacyWheel = (delta: number, mode: number): number =>
+    Math.round(-delta * (mode === 1 ? 40 : mode === 2 ? 120 : 1.2)) || 0;
   class WheelEvent extends MouseEvent {
     _deltaX: number;
     _deltaY: number;
@@ -644,6 +646,18 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     }
     get deltaMode(): number {
       return this._deltaMode;
+    }
+    // Blink's and WebKit's legacy deltas, which a `mousewheel` listener
+    // reads: 120 a notch, the other way round from `delta*`, a notch being
+    // 100 pixels, 3 lines or a page
+    get wheelDeltaX(): number {
+      return legacyWheel(this._deltaX, this._deltaMode);
+    }
+    get wheelDeltaY(): number {
+      return legacyWheel(this._deltaY, this._deltaMode);
+    }
+    get wheelDelta(): number {
+      return legacyWheel(this._deltaY, this._deltaMode);
     }
   }
 
