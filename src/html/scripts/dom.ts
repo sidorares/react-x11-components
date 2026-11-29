@@ -17025,12 +17025,17 @@ export function installDom(
   };
   /** The colour spaces a canvas and an `ImageData` may be in
    *  (`PredefinedColorSpace`). */
-  const COLOR_SPACES = ['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'];
+  const COLOR_SPACES = [
+    'srgb',
+    'display-p3',
+    'srgb-linear',
+    'display-p3-linear',
+  ];
   /** Linear sRGB to linear Display P3 and back (CSS Color 4, 18), each a
    *  3x3 a row at a time. */
   const SRGB_TO_P3 = [
-    0.8224621209, 0.177537879, 0, 0.0331941989, 0.9668058011, 0,
-    0.0170826307, 0.0723974407, 0.9105199286,
+    0.8224621209, 0.177537879, 0, 0.0331941989, 0.9668058011, 0, 0.0170826307,
+    0.0723974407, 0.9105199286,
   ];
   const P3_TO_SRGB = [
     1.2249401763, -0.2249401763, 0, -0.0420569547, 1.0420569547, 0,
@@ -17580,7 +17585,11 @@ export function installDom(
     const t = Math.max(0, Math.floor(y0));
     const b = Math.min(state.height, Math.ceil(y1));
     for (let y = t; y < b; y += 1) {
-      for (let o = (y * state.width + l) * 4, end = o + (r - l) * 4; o < end; o += 4) {
+      for (
+        let o = (y * state.width + l) * 4, end = o + (r - l) * 4;
+        o < end;
+        o += 4
+      ) {
         const a = data[o + 3];
         if (a === 255) continue;
         data[o] = (data[o] * a) / 255;

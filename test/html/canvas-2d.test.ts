@@ -181,7 +181,13 @@ test('a context is made with its settings, read in their order, and one made wit
        thrown(function () { document.createElement('canvas').getContext('2d', { colorSpace: 'rec2020' }); })];`,
   );
   assert.deepEqual(out, [
-    ['alpha', 'colorSpace', 'colorSpace toString', 'desynchronized', 'willReadFrequently'],
+    [
+      'alpha',
+      'colorSpace',
+      'colorSpace toString',
+      'desynchronized',
+      'willReadFrequently',
+    ],
     false,
     'srgb',
     'unorm8',
