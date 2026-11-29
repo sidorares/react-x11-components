@@ -565,7 +565,7 @@ test("a font's typographic lengths and its BASE table's baselines are what measu
 
 /** A `CanvasText` over an engine that records the runs it is handed and
  *  sets each a pixel a character. */
-function recording(style: Partial<ComputedStyle> = {}): {
+function languageRuns(style: Partial<ComputedStyle> = {}): {
   text: CanvasText;
   runs: Record<string, unknown>[][];
 } {
@@ -602,7 +602,7 @@ function recording(style: Partial<ComputedStyle> = {}): {
   return { text, runs };
 }
 
-const SETTING = {
+const LANGUAGE_SETTING = {
   direction: 'ltr' as const,
   letterSpacing: 0,
   wordSpacing: 0,
@@ -623,9 +623,9 @@ nodeTest(
     assert.strictEqual(openTypeLanguage('zh'), 'ZHS ');
     assert.strictEqual(openTypeLanguage('x-klingon'), null);
     assert.strictEqual(openTypeLanguage(''), null);
-    const { text, runs } = recording();
-    text.measure('50px T', 'fi', { ...SETTING, language: 'tr' });
-    text.measure('50px T', 'fi', SETTING);
+    const { text, runs } = languageRuns();
+    text.measure('50px T', 'fi', { ...LANGUAGE_SETTING, language: 'tr' });
+    text.measure('50px T', 'fi', LANGUAGE_SETTING);
     assert.strictEqual(runs[0][0].language, 'TRK ');
     assert.ok(!('language' in runs[1][0]), 'none where there is no language');
   },
