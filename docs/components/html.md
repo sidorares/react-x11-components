@@ -1565,9 +1565,22 @@ a request whose site for cookies is `page`'s. Where the runtime says what
 the handshake was answered with — Node's from 24, through undici's
 `undici:websocket:open` diagnostics channel — its `Set-Cookie` is kept in
 the jar before the page hears `open`; Bun's says nothing of it. Node 20 has
-no `WebSocket`, and there every socket fails as with no network. One
-opening handshake to a host and port goes at a time, as RFC 6455 has it, each
-waiting for the one before to be answered or to fail, or for 30 seconds.
+no `WebSocket`, and there every socket fails as with no network.
+**A `wss:` socket goes over HTTP/2 where the optional peer `undici` is
+installed**, 8.11.2 or later, through its own `WebSocket`: an extended
+CONNECT (RFC 8441) where the server says it takes one, and HTTP/1.1 where it
+does not, so a server that speaks HTTP/2 alone — WPT's h2 port — is
+reached, where the runtime's `WebSocket`, which offers HTTP/1.1 alone,
+failed every socket to it.
+Each socket has a connection of its own, as one over HTTP/1.1 has, and not
+the page's, so what it sends shares no flow-control window with the page's
+requests.
+Node says once a process that this is experimental, an `ExperimentalWarning`
+of undici's.
+`http2: false` keeps sockets to the runtime's, and so does a `WebSocket` put
+on the global in its place.
+One opening handshake to a host and port goes at a time, as RFC 6455 has it,
+each waiting for the one before to be answered or to fail, or for 30 seconds.
 `webSocket: false` opens none. `test/fake-socket.ts` is a seam a test
 answers by hand, and `test/ws-server.ts` a server of RFC 6455's to point
 the real one at.
@@ -5931,6 +5944,31 @@ prepared, so a type one of them sets is the type it is prepared with.
 `document.write` from any other — an `async` script, a
 module, a timer — is ignored with a warning, as Chrome ignores one from an
 `async` script.
+
+**What the parse has yet to read is read ahead of it while it waits** (HTML
+13.2.7), as a browser's preload scanner reads it.
+The images, sheets and scripts it names are asked for of `onResource` then,
+marked `speculative`, and the parse finds them in the store when it gets there.
+It asks only for what the parse would, and as it would:
+
+- an `<img>`, the candidate its `srcset` or its `<picture>` chooses, and not
+  one that loads lazily;
+- a `<video poster>` and an image `<input>`;
+- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`;
+- a `<script src>` of a type that runs, and no `nomodule` one.
+
+Each goes by the first `<base href>` before it, and the `<meta name=referrer>`
+and the `<meta http-equiv=Content-Security-Policy>` in the head before it.
+Nothing in a `<template>`'s inert content is asked for, nor in a `<noscript>`,
+nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula: the
+parse reads a drawing's `<script>` by its `src`, where browsers read `href`,
+and asks for no drawing's `<image>`, so the scan asks for neither.
+Nothing is read ahead where the document is under a Content Security Policy
+of its own, from its response or a `<meta>` the parse has met, nor where it
+says `Document-Policy: expect-no-linked-resources`; a `<meta>` policy the scan
+meets itself holds what follows it, and tells nobody what it refused.
+A script is asked for again by the engine as the parse gets to it, which a
+cache answers: `HtmlNetwork`'s memory while it is on its way.
 
 The parse yields only where `scripts` is on and the document has a script
 that blocks it. A document without one is parsed whole at once, as one with
