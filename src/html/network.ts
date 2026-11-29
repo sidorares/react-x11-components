@@ -1489,8 +1489,10 @@ export class HtmlNetwork {
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
     const policy = referrerPolicyOf(asker.referrerPolicy);
+    // made from the module that imports it, where one does
+    const referrer = asker.referrer ?? asker.client ?? page;
     const headers = http
-      ? this._headers(kind, url, asker.client ?? page, cors, module, policy)
+      ? this._headers(kind, url, referrer, cors, module, policy)
       : null;
     const id = this._begin(kind, url, 'GET', headers ?? {}, null, page);
     const kept = this._cache.get(key);
@@ -1538,7 +1540,7 @@ export class HtmlNetwork {
                 mode: resourceMode(kind, cors),
                 destination: module ?? RESOURCE_DESTINATIONS[kind],
                 origin: opaque ? 'null' : originOf(asker.client ?? page),
-                referrer: asker.client ?? page,
+                referrer,
                 referrerPolicy: policy,
               },
               asker.nextHop,
