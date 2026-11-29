@@ -253,7 +253,10 @@ test('a canvas stores its own colour space, and its pixels are read, put and dra
      y.fillStyle = 'color(display-p3 0.918 0.2 0.137)'; y.fillRect(0, 0, 2, 2);
      var own = y.getImageData(0, 0, 1, 1);
      x.drawImage(p3, 2, 0);
-     return [read, back, own.colorSpace, Array.from(own.data), at(2, 0)];`,
+     var lin = document.createElement('canvas').getContext('2d', { colorSpace: 'srgb-linear' });
+     lin.fillStyle = 'color(srgb 0.8 0.2 0.8)'; lin.fillRect(0, 0, 1, 1);
+     var linear = Array.from(lin.getImageData(0, 0, 1, 1, { colorSpace: 'srgb' }).data);
+     return [read, back, own.colorSpace, Array.from(own.data), at(2, 0), linear];`,
   )) as unknown[];
   const near = (got: number[], want: number[], what: string) =>
     want.forEach((v, k) =>
@@ -274,6 +277,8 @@ test('a canvas stores its own colour space, and its pixels are read, put and dra
   near(out[3] as number[], [234, 51, 35, 255], 'a P3 colour in a P3 canvas');
   // and drawn into an sRGB canvas, as close as sRGB comes
   near(out[4] as number[], [255, 0, 0, 255], 'drawn into sRGB');
+  // a rectangle of a colour is filled in the canvas's space as a path is
+  near(out[5] as number[], [204, 51, 204, 255], 'filled in linear light');
 });
 
 test("roundRect's radii are points or numbers, and a negative side winds it back", async () => {

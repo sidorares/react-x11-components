@@ -18300,7 +18300,10 @@ export function installDom(
         return;
       }
       const style = this._state.fillStyle;
-      const rgba = typeof style === 'string' ? colourOf(style) : null;
+      const rgba =
+        typeof style === 'string'
+          ? colourIn(style, this._settings.colorSpace)
+          : null;
       const r = this._rect(x, y, w, h);
       const op = this._state.globalCompositeOperation;
       // a shadow is the rasterizer's to cast
