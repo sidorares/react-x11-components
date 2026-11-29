@@ -9,7 +9,10 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import { constants, createSecureServer } from 'node:http2';
-import type { IncomingHttpHeaders as Http2Headers } from 'node:http2';
+import type {
+  IncomingHttpHeaders as Http2Headers,
+  ServerHttp2Stream,
+} from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 
@@ -252,10 +255,10 @@ export async function wssServer(
     connection.on('close', () => connections.delete(connection));
   });
   server.on('upgrade', upgrade(handlers, sockets, handshakes));
-  server.on('stream', (stream, h2: Http2Headers) => {
+  server.on('stream', (stream: ServerHttp2Stream, h2: Http2Headers) => {
     if (
       h2[constants.HTTP2_HEADER_METHOD] !== 'CONNECT' ||
-      h2[constants.HTTP2_HEADER_PROTOCOL] !== 'websocket'
+      h2[':protocol'] !== 'websocket'
     ) {
       stream.respond({ ':status': 404 });
       stream.end();
