@@ -1551,9 +1551,22 @@ a request whose site for cookies is `page`'s. Where the runtime says what
 the handshake was answered with — Node's from 24, through undici's
 `undici:websocket:open` diagnostics channel — its `Set-Cookie` is kept in
 the jar before the page hears `open`; Bun's says nothing of it. Node 20 has
-no `WebSocket`, and there every socket fails as with no network. One
-opening handshake to a host and port goes at a time, as RFC 6455 has it, each
-waiting for the one before to be answered or to fail, or for 30 seconds.
+no `WebSocket`, and there every socket fails as with no network.
+**A `wss:` socket goes over HTTP/2 where the optional peer `undici` is
+installed**, 8.11.2 or later, through its own `WebSocket`: an extended
+CONNECT (RFC 8441) where the server says it takes one, and HTTP/1.1 where it
+does not, so a server that speaks HTTP/2 alone — WPT's h2 port — is
+reached, where the runtime's `WebSocket`, which offers HTTP/1.1 alone,
+failed every socket to it.
+Each socket has a connection of its own, as one over HTTP/1.1 has, and not
+the page's, so what it sends shares no flow-control window with the page's
+requests.
+Node says once a process that this is experimental, an `ExperimentalWarning`
+of undici's.
+`http2: false` keeps sockets to the runtime's, and so does a `WebSocket` put
+on the global in its place.
+One opening handshake to a host and port goes at a time, as RFC 6455 has it,
+each waiting for the one before to be answered or to fail, or for 30 seconds.
 `webSocket: false` opens none. `test/fake-socket.ts` is a seam a test
 answers by hand, and `test/ws-server.ts` a server of RFC 6455's to point
 the real one at.

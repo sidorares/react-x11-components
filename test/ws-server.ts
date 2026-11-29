@@ -2,9 +2,14 @@
 // upgrade on this machine: the opening handshake, unmasking, text, binary,
 // ping and close frames, and enough knobs to refuse, choose a subprotocol
 // or set a cookie. It accepts no extension, so nothing is compressed.
+// `wssServer` is the same over TLS and `node:http2`, where a socket is an
+// extended CONNECT's stream (RFC 8441) or, from a client that asks over
+// HTTP/1.1, an upgrade as before.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
+import { constants, createSecureServer } from 'node:http2';
+import type { IncomingHttpHeaders as Http2Headers } from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 
@@ -37,8 +42,15 @@ export interface ServerHandlers {
 
 export interface WsServer {
   readonly port: number;
-  /** Each handshake's request headers, in order. */
-  readonly handshakes: { path: string; headers: IncomingHttpHeaders }[];
+  /** Each handshake's request headers, in order, and the HTTP it came
+   *  over: an upgrade of 1.1's, or an extended CONNECT of 2's. */
+  readonly handshakes: {
+    path: string;
+    headers: IncomingHttpHeaders;
+    http: '1.1' | '2';
+  }[];
+  /** How many connections the server was made, of any kind. */
+  readonly connections: number;
   stop(): Promise<void>;
 }
 
@@ -68,19 +80,99 @@ function closePayload(code?: number, reason = ''): Buffer {
   return out;
 }
 
-export async function wsServer(handlers: ServerHandlers): Promise<WsServer> {
-  const sockets = new Set<Duplex>();
-  const handshakes: WsServer['handshakes'] = [];
-  const server = createServer((_req, res) => {
-    res.writeHead(426);
-    res.end();
+/** What a socket's connection carries once its handshake is answered: the
+ *  frames each way, over whatever duplex the handshake left. */
+function serveFrames(
+  raw: Duplex,
+  path: string,
+  headers: IncomingHttpHeaders,
+  handlers: ServerHandlers,
+): void {
+  let closing = false;
+  const socket: ServerSocket = {
+    path,
+    headers,
+    sendText: (text) => raw.write(frame(1, Buffer.from(text, 'utf8'))),
+    sendBinary: (bytes) => raw.write(frame(2, bytes)),
+    close(code, reason) {
+      if (closing) return;
+      closing = true;
+      raw.write(frame(8, closePayload(code, reason)));
+    },
+    drop: () => raw.destroy(),
+  };
+  let pending = Buffer.alloc(0);
+  let message: Buffer[] = [];
+  let messageOp = 0;
+  raw.on('data', (chunk: Buffer) => {
+    pending = Buffer.concat([pending, chunk]);
+    for (;;) {
+      if (pending.length < 2) return;
+      const fin = (pending[0] & 0x80) !== 0;
+      const opcode = pending[0] & 0x0f;
+      const masked = (pending[1] & 0x80) !== 0;
+      let length = pending[1] & 0x7f;
+      let at = 2;
+      if (length === 126) {
+        if (pending.length < 4) return;
+        length = pending.readUInt16BE(2);
+        at = 4;
+      } else if (length === 127) {
+        if (pending.length < 10) return;
+        length = Number(pending.readBigUInt64BE(2));
+        at = 10;
+      }
+      const mask = masked ? pending.subarray(at, at + 4) : null;
+      if (masked) at += 4;
+      if (pending.length < at + length) return;
+      const payload = Buffer.from(pending.subarray(at, at + length));
+      if (mask) {
+        for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+      }
+      pending = pending.subarray(at + length);
+      if (opcode === 8) {
+        const code = payload.length >= 2 ? payload.readUInt16BE(0) : null;
+        const reason = payload.subarray(2).toString('utf8');
+        handlers.closed?.(socket, code, reason);
+        // the client's close is answered with its own code and reason,
+        // and the connection ended, as RFC 6455 5.5.1 has a server do
+        if (!closing) {
+          closing = true;
+          raw.write(frame(8, payload));
+        }
+        raw.end();
+        return;
+      }
+      if (opcode === 9) {
+        raw.write(frame(10, payload));
+        continue;
+      }
+      if (opcode === 10) continue;
+      if (opcode !== 0) messageOp = opcode;
+      message.push(payload);
+      if (!fin) continue;
+      const whole = Buffer.concat(message);
+      message = [];
+      if (messageOp === 1) handlers.text?.(socket, whole.toString('utf8'));
+      else handlers.binary?.(socket, new Uint8Array(whole));
+    }
   });
-  server.on('upgrade', (req, raw: Duplex) => {
+  handlers.open?.(socket);
+}
+
+/** An HTTP/1.1 upgrade answered as `handlers` say, its socket kept in
+ *  `sockets` for a stop to end. */
+function upgrade(
+  handlers: ServerHandlers,
+  sockets: Set<Duplex>,
+  handshakes: WsServer['handshakes'],
+) {
+  return (req: { url?: string; headers: IncomingHttpHeaders }, raw: Duplex) => {
     sockets.add(raw);
     raw.on('close', () => sockets.delete(raw));
     raw.on('error', () => {});
     const path = req.url ?? '/';
-    handshakes.push({ path, headers: req.headers });
+    handshakes.push({ path, headers: req.headers, http: '1.1' });
     const answer = handlers.handshake?.(path, req.headers);
     if (answer === false) {
       raw.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
@@ -100,76 +192,92 @@ export async function wsServer(handlers: ServerHandlers): Promise<WsServer> {
     for (const [k, v] of answer?.headers ?? []) lines.push(`${k}: ${v}`);
     raw.write(`${lines.join('\r\n')}\r\n\r\n`);
 
-    let closing = false;
-    const socket: ServerSocket = {
-      path,
-      headers: req.headers,
-      sendText: (text) => raw.write(frame(1, Buffer.from(text, 'utf8'))),
-      sendBinary: (bytes) => raw.write(frame(2, bytes)),
-      close(code, reason) {
-        if (closing) return;
-        closing = true;
-        raw.write(frame(8, closePayload(code, reason)));
-      },
-      drop: () => raw.destroy(),
-    };
-    let pending = Buffer.alloc(0);
-    let message: Buffer[] = [];
-    let messageOp = 0;
-    raw.on('data', (chunk: Buffer) => {
-      pending = Buffer.concat([pending, chunk]);
-      for (;;) {
-        if (pending.length < 2) return;
-        const fin = (pending[0] & 0x80) !== 0;
-        const opcode = pending[0] & 0x0f;
-        const masked = (pending[1] & 0x80) !== 0;
-        let length = pending[1] & 0x7f;
-        let at = 2;
-        if (length === 126) {
-          if (pending.length < 4) return;
-          length = pending.readUInt16BE(2);
-          at = 4;
-        } else if (length === 127) {
-          if (pending.length < 10) return;
-          length = Number(pending.readBigUInt64BE(2));
-          at = 10;
-        }
-        const mask = masked ? pending.subarray(at, at + 4) : null;
-        if (masked) at += 4;
-        if (pending.length < at + length) return;
-        const payload = Buffer.from(pending.subarray(at, at + length));
-        if (mask) {
-          for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
-        }
-        pending = pending.subarray(at + length);
-        if (opcode === 8) {
-          const code = payload.length >= 2 ? payload.readUInt16BE(0) : null;
-          const reason = payload.subarray(2).toString('utf8');
-          handlers.closed?.(socket, code, reason);
-          // the client's close is answered with its own code and reason,
-          // and the connection ended, as RFC 6455 5.5.1 has a server do
-          if (!closing) {
-            closing = true;
-            raw.write(frame(8, payload));
-          }
-          raw.end();
-          return;
-        }
-        if (opcode === 9) {
-          raw.write(frame(10, payload));
-          continue;
-        }
-        if (opcode === 10) continue;
-        if (opcode !== 0) messageOp = opcode;
-        message.push(payload);
-        if (!fin) continue;
-        const whole = Buffer.concat(message);
-        message = [];
-        if (messageOp === 1) handlers.text?.(socket, whole.toString('utf8'));
-        else handlers.binary?.(socket, new Uint8Array(whole));
-      }
-    });
-    handlers.open?.(socket);
+    serveFrames(raw, path, req.headers, handlers);
+  };
+}
+
+export async function wsServer(handlers: ServerHandlers): Promise<WsServer> {
+  const sockets = new Set<Duplex>();
+  const handshakes: WsServer['handshakes'] = [];
+  const server = createServer((_req, res) => {
+    res.writeHead(426);
+    res.end();
+  });
+  server.on('upgrade', upgrade(handlers, sockets, handshakes));
+  let made = 0;
+  server.on('connection', () => made++);
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve()),
+  );
+  return {
+    port: (server.address() as AddressInfo).port,
+    handshakes,
+    get connections() {
+      return made;
+    },
+    stop: () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+/**
+ * `wsServer` over TLS, on a `node:http2` server that also speaks HTTP/1.1:
+ * a socket asked for with an extended CONNECT (RFC 8441) is the CONNECT's
+ * stream, answered with a 200, where `extendedConnect` has the server say it
+ * takes one (`SETTINGS_ENABLE_CONNECT_PROTOCOL`); one asked for over
+ * HTTP/1.1 is an upgrade, as `wsServer`'s are.
+ */
+export async function wssServer(
+  handlers: ServerHandlers,
+  options: { key: string; cert: string; extendedConnect: boolean },
+): Promise<WsServer> {
+  const sockets = new Set<Duplex>();
+  const handshakes: WsServer['handshakes'] = [];
+  const server = createSecureServer({
+    key: options.key,
+    cert: options.cert,
+    allowHTTP1: true,
+    settings: { enableConnectProtocol: options.extendedConnect },
+  });
+  // every connection, HTTP/2 sessions a client keeps for its next request
+  // among them, which a stop ends, or the server's close waits for them
+  const connections = new Set<Duplex>();
+  let made = 0;
+  server.on('secureConnection', (connection: Duplex) => {
+    made++;
+    connections.add(connection);
+    connection.on('close', () => connections.delete(connection));
+  });
+  server.on('upgrade', upgrade(handlers, sockets, handshakes));
+  server.on('stream', (stream, h2: Http2Headers) => {
+    if (
+      h2[constants.HTTP2_HEADER_METHOD] !== 'CONNECT' ||
+      h2[constants.HTTP2_HEADER_PROTOCOL] !== 'websocket'
+    ) {
+      stream.respond({ ':status': 404 });
+      stream.end();
+      return;
+    }
+    sockets.add(stream);
+    stream.on('close', () => sockets.delete(stream));
+    stream.on('error', () => {});
+    const path = String(h2[constants.HTTP2_HEADER_PATH] ?? '/');
+    const headers = h2 as IncomingHttpHeaders;
+    handshakes.push({ path, headers, http: '2' });
+    const answer = handlers.handshake?.(path, headers);
+    if (answer === false) {
+      stream.respond({ ':status': 403 });
+      stream.end();
+      return;
+    }
+    const reply: Record<string, string> = { ':status': '200' };
+    if (answer?.protocol) reply['sec-websocket-protocol'] = answer.protocol;
+    for (const [k, v] of answer?.headers ?? []) reply[k.toLowerCase()] = v;
+    stream.respond(reply);
+    serveFrames(stream, path, headers, handlers);
   });
   await new Promise<void>((resolve) =>
     server.listen(0, '127.0.0.1', () => resolve()),
@@ -177,9 +285,13 @@ export async function wsServer(handlers: ServerHandlers): Promise<WsServer> {
   return {
     port: (server.address() as AddressInfo).port,
     handshakes,
+    get connections() {
+      return made;
+    },
     stop: () =>
       new Promise<void>((resolve) => {
         for (const socket of sockets) socket.destroy();
+        for (const connection of connections) connection.destroy();
         server.close(() => resolve());
       }),
   };

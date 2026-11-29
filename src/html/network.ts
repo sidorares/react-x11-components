@@ -112,7 +112,12 @@ import type { HtmlNavigationSource } from './popups.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
-import { fetchIsRuntimes, loadHttp2Fetch } from './undici.js';
+import {
+  fetchIsRuntimes,
+  loadHttp2Fetch,
+  loadHttp2WebSocket,
+  webSocketIsRuntimes,
+} from './undici.js';
 import {
   MODULE_ACCEPT,
   isValueModule,
@@ -235,7 +240,9 @@ export interface HtmlNetworkOptions {
    * not as the connection is made. It needs the optional peer `undici`
    * (`npm install undici`), whose `fetch` makes such requests in place of
    * the runtime's; without it, or on Bun, or with a `fetch` of the host's,
-   * every request is HTTP/1.1. Default true.
+   * every request is HTTP/1.1. A page's `wss:` sockets go over it as well
+   * (RFC 8441), where undici is 8.11.2 or later: false keeps them to the
+   * runtime's `WebSocket`, over HTTP/1.1. Default true.
    */
   http2?: boolean;
   /** Whether a `file:` page may read its own `file:` resources, and a
@@ -789,7 +796,11 @@ export class HtmlNetwork {
    * Bun says nothing of it. A runtime with no `WebSocket`, Node 20, fails
    * every socket, as with no network. One opening handshake to a host and
    * port goes at a time (RFC 6455, 4.1), each waiting for the one before to
-   * be answered or to fail, or for `HANDSHAKE_TURN_MS`.
+   * be answered or to fail, or for `HANDSHAKE_TURN_MS`. A `wss:` socket
+   * goes over undici's `WebSocket` where `http2` lets it and the package is
+   * installed (`loadHttp2WebSocket`): an extended CONNECT over HTTP/2 where
+   * the server takes one (RFC 8441), and HTTP/1.1 where it does not, so a
+   * server that speaks HTTP/2 alone is reached.
    */
   webSockets(page: string): HtmlWebSocket {
     if (!this._webSocket) return NO_WEBSOCKET;
@@ -804,6 +815,7 @@ export class HtmlNetwork {
           // no document of no origin is same-site with anything
           site: request.origin === 'null' ? null : site,
           turns: this._socketTurns,
+          http2: this._http2,
         });
       },
     };
@@ -2887,6 +2899,7 @@ function runtimeSocket(
     cookies: CookieJar | null;
     site: string | null;
     turns: Map<string, Promise<void>>;
+    http2: boolean;
   },
 ): WebSocketConnectionLike {
   const Native = (globalThis as { WebSocket?: RuntimeWebSocketClass })
@@ -2927,17 +2940,16 @@ function runtimeSocket(
     if (held) held.push(fn);
     else fn();
   };
-  const make = (): void => {
+  const make = (
+    open: (url: string, init: object) => RuntimeWebSocket,
+  ): void => {
     if (abandoned) {
       turn.done();
       return;
     }
     let socket: RuntimeWebSocket;
     try {
-      socket = new Native(request.url, {
-        protocols: request.protocols,
-        headers,
-      });
+      socket = open(request.url, { protocols: request.protocols, headers });
     } catch (error) {
       done = true;
       turn.done();
@@ -3009,11 +3021,18 @@ function runtimeSocket(
   // an address space for is in that one, or the connection fails (Local
   // Network Access, `targetAddressSpace`)
   const space = request.targetAddressSpace;
+  // over TLS, undici's socket where it is here to offer HTTP/2 (RFC 8441),
+  // else the runtime's — or what was put on the global in its place
+  const h2 =
+    options.http2 && /^wss:/i.test(request.url) && webSocketIsRuntimes()
+      ? loadHttp2WebSocket()
+      : null;
   void Promise.all([
     turn.ready,
     jar && watchHandshakes(),
     space ? addressSpaceOfHost(request.url) : null,
-  ]).then(([, , found]) => {
+    h2,
+  ]).then(([, , found, overH2]) => {
     if (space && found !== space) {
       done = true;
       turn.done();
@@ -3022,7 +3041,11 @@ function runtimeSocket(
       );
       return;
     }
-    make();
+    make(
+      (overH2 as ((url: string, init: object) => RuntimeWebSocket) | null) ??
+        ((url, init) =>
+          new Native(url, init as ConstructorParameters<typeof Native>[1])),
+    );
   });
   return {
     send(data) {

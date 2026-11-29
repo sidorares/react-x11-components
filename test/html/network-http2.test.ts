@@ -4,7 +4,9 @@
 // `request-upload.h2` holds of a page, this holds of the network: the
 // request goes over HTTP/2 where undici is installed, a page's stream is
 // sent as it is, an empty body ends its request, and `http2: false` keeps
-// to HTTP/1.1.
+// to HTTP/1.1. And what WPT's `websockets/*?wpt_flags=h2` hold of a page's
+// sockets: a `wss:` socket is an extended CONNECT (RFC 8441) where the
+// server takes one, HTTP/1.1 where it does not, and a refused one fails.
 //
 // Skipped where the run cannot make a certificate (no `openssl`), cannot
 // trust one (`tls.setDefaultCACertificates`, Node 22.19 and 24.5), or has
@@ -20,8 +22,17 @@ import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import tls from 'node:tls';
 
+import { CookieJar } from '../../src/html/cookies.js';
 import { HtmlNetwork } from '../../src/html/network.js';
-import { fixedVersion, loadHttp2Fetch } from '../../src/html/undici.js';
+import type { WebSocketConnectionLike } from '../../src/html/socket.js';
+import {
+  fixedVersion,
+  loadHttp2Fetch,
+  loadHttp2WebSocket,
+  socketsVersion,
+} from '../../src/html/undici.js';
+import { wssServer } from '../ws-server.js';
+import type { ServerHandlers, WsServer } from '../ws-server.js';
 
 /** A key and a certificate for localhost, good for ten days. */
 function certificate(): { key: string; cert: string } | null {
@@ -72,6 +83,10 @@ const canTrust =
 const http2 = await loadHttp2Fetch();
 const certs = canTrust && http2 ? certificate() : null;
 const test = certs ? nodeTest : nodeTest.skip;
+/** Where undici's `WebSocket` stands in for the runtime's: undici 8.11.2 or
+ *  later, on a runtime with a `WebSocket` of its own. */
+const socketTest =
+  certs && (await loadHttp2WebSocket()) ? nodeTest : nodeTest.skip;
 
 nodeTest(
   'an undici before 8.3.0, which leaves a request with an empty body open over HTTP/2, is not used',
@@ -81,6 +96,18 @@ nodeTest(
     }
     for (const version of ['8.3.0', '8.12.3', '9.0.0', '10.1.0-rc.1']) {
       assert.equal(fixedVersion(version), true, version);
+    }
+  },
+);
+
+nodeTest(
+  "an undici before 8.11.2, whose refused extended CONNECT hung or was left open, carries no page's socket",
+  () => {
+    for (const version of ['7.30.2', '8.3.0', '8.10.2', '8.11.1', '', null]) {
+      assert.equal(socketsVersion(version), false, String(version));
+    }
+    for (const version of ['8.11.2', '8.12.0', '8.13.1', '9.0.0']) {
+      assert.equal(socketsVersion(version), true, version);
     }
   },
 );
@@ -171,3 +198,199 @@ test("a network made with http2: false leaves the request to the runtime's own f
   const own = await fetch(`${base}/`);
   assert.equal(versionOf(got), own.headers.get('x-version'));
 });
+
+/** `wssServer` with the test's certificate, trusted for the test, which
+ *  echoes text and binary, and stops after it. */
+async function sockets(
+  t: { after(fn: () => Promise<void> | void): void },
+  extendedConnect: boolean,
+  handlers: ServerHandlers = {},
+): Promise<WsServer & { origin: string }> {
+  const server = await wssServer(
+    {
+      text: (socket, text) => socket.sendText(`echo:${text}`),
+      binary: (socket, bytes) =>
+        socket.sendBinary(new Uint8Array([...bytes].reverse())),
+      ...handlers,
+    },
+    { ...certs!, extendedConnect },
+  );
+  const roots = trusting.getCACertificates!('default');
+  trusting.setDefaultCACertificates!([...roots, certs!.cert]);
+  t.after(async () => {
+    trusting.setDefaultCACertificates!(roots);
+    await server.stop();
+  });
+  return { ...server, origin: `https://localhost:${server.port}` };
+}
+
+/** A socket opened through `network`'s seam for a page at `origin`: what it
+ *  heard, in order, and a wait for a line that starts with a prefix. */
+function open(
+  network: HtmlNetwork,
+  origin: string,
+  path: string,
+  protocols: string[] = [],
+): {
+  heard: string[];
+  socket: WebSocketConnectionLike;
+  until(prefix: string): Promise<string>;
+} {
+  const heard: string[] = [];
+  const socket = network.webSockets(`${origin}/page.html`).connect(
+    { url: `${origin.replace(/^https/, 'wss')}${path}`, origin, protocols },
+    {
+      open: (info) => void heard.push(`open ${info.protocol}`),
+      message: (data) =>
+        void heard.push(
+          typeof data === 'string'
+            ? `text ${data}`
+            : `binary ${data.join('.')}`,
+        ),
+      failed: () => void heard.push('failed'),
+      closed: (code, reason, clean) =>
+        void heard.push(`closed ${code} ${reason} ${clean}`),
+    },
+  );
+  return {
+    heard,
+    socket,
+    async until(prefix) {
+      const end = Date.now() + 5000;
+      const found = () => heard.find((l) => l.startsWith(prefix));
+      while (!found() && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const line = found();
+      assert.ok(line, `no "${prefix}" in: ${heard.join(', ')}`);
+      return line;
+    },
+  };
+}
+
+socketTest(
+  "a page's wss: socket is an extended CONNECT over HTTP/2 where the server takes one, its handshake carrying Origin, User-Agent and cookies",
+  async (t) => {
+    const server = await sockets(t, true, {
+      handshake: () => ({
+        protocol: 'chat',
+        headers: [['Set-Cookie', 'fromws=1; Path=/']],
+      }),
+    });
+    const jar = new CookieJar();
+    jar.store(`${server.origin}/`, ['sid=abc; Path=/'], {
+      http: true,
+      sameSite: true,
+    });
+    const network = new HtmlNetwork({ cookies: jar, userAgent: 'TestAgent/1' });
+    const ws = open(network, server.origin, '/chat', ['chat', 'other']);
+    assert.equal(await ws.until('open'), 'open chat');
+    ws.socket.send('hi');
+    ws.socket.send(new Uint8Array([1, 2, 3]));
+    await ws.until('binary');
+    ws.socket.close(1000, 'bye');
+    await ws.until('closed');
+    assert.deepEqual(ws.heard, [
+      'open chat',
+      'text echo:hi',
+      'binary 3.2.1',
+      'closed 1000 bye true',
+    ]);
+    const [shake] = server.handshakes;
+    assert.equal(shake.http, '2');
+    assert.equal(shake.path, '/chat');
+    assert.equal(shake.headers.origin, server.origin);
+    assert.equal(shake.headers['user-agent'], 'TestAgent/1');
+    assert.equal(shake.headers.cookie, 'sid=abc');
+    assert.equal(shake.headers['sec-websocket-protocol'], 'chat, other');
+    // what the 200 set is kept, as a 101's is
+    assert.match(
+      jar.header(`${server.origin}/`, { http: true, sameSite: true }) ?? '',
+      /fromws=1/,
+    );
+  },
+);
+
+socketTest(
+  "each socket has an HTTP/2 connection of its own, as over HTTP/1.1, and not the page's",
+  async (t) => {
+    // one connection's flow-control window is every stream's on it, so a
+    // socket on the page's would hold its requests back, and a server that
+    // never gives the window back — WPT's — stops all of them at 64 KB
+    const server = await sockets(t, true);
+    const network = new HtmlNetwork();
+    await send(network, `${server.origin}/`, { method: 'GET' });
+    assert.equal(server.connections, 1);
+    const a = open(network, server.origin, '/a');
+    await a.until('open');
+    const b = open(network, server.origin, '/b');
+    await b.until('open');
+    assert.equal(server.connections, 3);
+    for (const ws of [a, b]) {
+      ws.socket.send(new Uint8Array(20000));
+      await ws.until('binary');
+      ws.socket.close(1000, '');
+      await ws.until('closed');
+    }
+    assert.deepEqual(
+      server.handshakes.map((s) => s.http),
+      ['2', '2'],
+    );
+  },
+);
+
+socketTest(
+  'and over HTTP/1.1 where the HTTP/2 server takes no extended CONNECT',
+  async (t) => {
+    const server = await sockets(t, false);
+    const ws = open(new HtmlNetwork(), server.origin, '/echo');
+    await ws.until('open');
+    ws.socket.send('hi');
+    await ws.until('text');
+    ws.socket.close(1000, '');
+    await ws.until('closed');
+    assert.deepEqual(ws.heard, ['open ', 'text echo:hi', 'closed 1000  true']);
+    assert.deepEqual(
+      server.handshakes.map((s) => s.http),
+      ['1.1'],
+    );
+  },
+);
+
+socketTest(
+  'an extended CONNECT the server refuses fails the socket, and does not leave it opening',
+  async (t) => {
+    const server = await sockets(t, true, { handshake: () => false });
+    const ws = open(new HtmlNetwork(), server.origin, '/refused');
+    await ws.until('failed');
+    // what is told after a failure is nothing
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(ws.heard, ['failed']);
+    assert.deepEqual(
+      server.handshakes.map((s) => s.http),
+      ['2'],
+    );
+  },
+);
+
+socketTest(
+  "a network made with http2: false leaves a page's sockets to the runtime's own WebSocket",
+  async (t) => {
+    const server = await sockets(t, true);
+    const url = `${server.origin.replace(/^https/, 'wss')}/own`;
+    // what the runtime's own speaks: HTTP/1.1, unless it offers HTTP/2
+    // itself, as an undici 8 in a runtime would
+    await new Promise<void>((resolve) => {
+      const own = new WebSocket(url);
+      own.onopen = () => own.close();
+      own.onclose = () => resolve();
+    });
+    const ws = open(new HtmlNetwork({ http2: false }), server.origin, '/net');
+    await ws.until('open');
+    ws.socket.close(1000, '');
+    await ws.until('closed');
+    const [own, net] = server.handshakes;
+    assert.equal(net.path, '/net');
+    assert.equal(net.http, own.http);
+  },
+);
