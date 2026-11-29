@@ -10639,6 +10639,31 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
 });
 
+test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
+  // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
+  // WPT's *_too_many_calls tests look for
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], kept = 0;' +
+      'for (var i = 0; i < 300; i++) {' +
+      '  var before = location.hash;' +
+      '  history.pushState(null, "", "#p" + i);' +
+      '  if (location.hash !== before) kept++;' +
+      '}' +
+      'r.push(kept, history.length);' +
+      'history.replaceState(1, ""); r.push(String(history.state));' +
+      'location.hash = "after"; r.push(location.hash);' +
+      // a state that cannot be cloned is still told, before the limit
+      'try { history.pushState(function () {}, ""); } catch (e) { r.push(e.name); }' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
+  );
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
