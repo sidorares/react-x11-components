@@ -1993,8 +1993,7 @@ export function installRaster(
     saturation: (sr, sg, sb, dr, dg, db) =>
       setSatLum(dr, dg, db, satOf(sr, sg, sb), lum(dr, dg, db)),
     color: (sr, sg, sb, dr, dg, db) => setLum(sr, sg, sb, lum(dr, dg, db)),
-    luminosity: (sr, sg, sb, dr, dg, db) =>
-      setLum(dr, dg, db, lum(sr, sg, sb)),
+    luminosity: (sr, sg, sb, dr, dg, db) => setLum(dr, dg, db, lum(sr, sg, sb)),
   };
 
   /** Composite a source colour, premultiplied, at the coverage `c` it has
