@@ -385,6 +385,33 @@ test('an OffscreenCanvas a canvas gave its control to draws in that canvas’s b
   });
 });
 
+test('a page reads a placeholder as what it shows: its OffscreenCanvas here, or the frames one in a worker sent', async () => {
+  // WPT's canvas.2d.offscreen.worker.*: a page drew its placeholder until
+  // the worker's first frame showed in it, and read nothing for good
+  const p = await page(
+    '<canvas id="here" width="4" height="2"></canvas><canvas id="there" width="4" height="2"></canvas><script>' +
+      LOG +
+      'var read = function (from) { var c = document.createElement("canvas"); c.width = 4; c.height = 2;' +
+      '  var x = c.getContext("2d"); x.drawImage(from, 0, 0); return px(x, 3, 1); };' +
+      'var here = document.getElementById("here"), oc = here.transferControlToOffscreen();' +
+      'var y = oc.getContext("2d"); y.fillStyle = "#ff0000"; y.fillRect(0, 0, 4, 2);' +
+      'log("here", read(here));' +
+      'var there = document.getElementById("there"), sent = there.transferControlToOffscreen();' +
+      `var w = ${worker(
+        'onmessage = function (e) { var x = e.data.canvas.getContext("2d");' +
+          '  x.fillStyle = "#00ff00"; x.fillRect(0, 0, 4, 2); };',
+      )};` +
+      'w.postMessage({ canvas: sent }, [sent]);' +
+      'var tries = 0; (function look() { var got = read(there);' +
+      '  if (got.split(",")[3] === "0" && ++tries < 200) return requestAnimationFrame(look);' +
+      '  log("there", got); })();' +
+      '</script>',
+    15000,
+  );
+  assert.equal(await p.until('here|'), '255,0,0,255');
+  assert.equal(await p.until('there|'), '0,255,0,255');
+});
+
 nodeTest(
   'encodePng writes what a decoder reads back, through every filter',
   () => {

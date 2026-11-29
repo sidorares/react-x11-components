@@ -72,7 +72,8 @@ import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
-import { throughWorker, useScripts } from './hook.js';
+import { expectsNoLinkedResources } from '../speculate.js';
+import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { DocumentHop } from './coop.js';
 import type { FetchRequest, FetchResponse, FramePost } from './host.js';
 import type { AbortSignalLike } from './platform.js';
@@ -1034,6 +1035,32 @@ export function useScriptedHtml(
   // draws of a `File` it was given, before it uploads it, is answered here.
   const onResource = useCallback(
     async (request: ResourceRequest) => {
+      // what a speculative parse found is asked for nowhere where the
+      // document's response says nothing it links to is worth reading
+      // ahead for (`expectsNoLinkedResources`)
+      if (
+        request.speculative &&
+        expectsNoLinkedResources(
+          latest.current.config.headers ?? latest.current.props.headers,
+        )
+      ) {
+        return null;
+      }
+      // a script one found is the engine's to fetch again as the parse
+      // meets it, which a host's cache answers: asked as the engine asks
+      // (`ScriptRunner._scriptFrom`), by this document, and untimed, since
+      // the engine's fetch is the one a page's timing tells of. Not where
+      // the document is under a policy (`speculationRefused`), nor where a
+      // service worker would answer it, which would hear of it twice.
+      if (request.speculative && request.kind === 'script') {
+        const host = scripts.runner?.()?.host;
+        if (speculationRefused(host) || scripts.controlled?.()) return null;
+        const asked: ResourceRequest = /^https?:/i.test(host!.url)
+          ? { ...request, client: host!.url }
+          : request;
+        return (latest.current.props.onResource?.(asked) ??
+          null) as Promise<ResourceResult | null> | null;
+      }
       if (!request.url.startsWith('blob:')) {
         return timedResource(
           timingReport,
@@ -1056,7 +1083,7 @@ export function useScriptedHtml(
         ? ({ kind, bytes } as ResourceResult)
         : null;
     },
-    [scripts.runner, scripts.workerResource],
+    [scripts.runner, scripts.workerResource, scripts.controlled],
   );
 
   // the application's own callbacks, called beside the engine's

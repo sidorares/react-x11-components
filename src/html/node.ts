@@ -89,8 +89,10 @@ import {
   indicatedElement,
   isElement,
   isForeign,
+  isClassicScriptType,
   isStyleOrScript,
   isText,
+  linkApplies,
   loadsLazily,
   madeByParser,
   heldSheet,
@@ -119,6 +121,7 @@ import {
   controlValue as fieldValue,
   controlsReached,
   inputType,
+  labeledControl,
   legendMovedIn,
   typedText,
 } from './form.js';
@@ -580,10 +583,19 @@ import type {
   AudioSource,
   ImageResponse,
   PlayerKind,
+  ResourceCors,
   ResourceRequest,
   ResourceResult,
   VideoSource,
 } from './resources.js';
+import {
+  Speculation,
+  documentPolicies,
+  expectsNoLinkedResources,
+  speculationAllowed,
+} from './speculate.js';
+import type { Speculated, SpeculativeDestination } from './speculate.js';
+import { documentReferrerPolicy } from './referrer.js';
 import { ImageSources } from './srcset.js';
 import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
@@ -635,7 +647,8 @@ import type { ClipContext, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
-import { corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
 
@@ -1666,6 +1679,17 @@ export class HtmlViewNode extends Node {
    *  the text carries surrogate pairs. null until checked. */
   private _pointsAreUnits: boolean | null = null;
   private _hovered: Element[] = [];
+  /** What is `:active` (`setActive`): the element a press or a held key is
+   *  activating, every element around it in the flat tree, and the control
+   *  of a label among them with those around it. */
+  private _active: Element[] = [];
+  /** The pointer's state as the cascade is to read it. */
+  private _pointerState(hovered: readonly Element[] = this._hovered) {
+    return {
+      hovered: new Set(hovered),
+      active: this._active.length ? new Set(this._active) : EMPTY_SET,
+    };
+  }
   /** Which element's widget holds the focus (`setFocus`). */
   private _focus: FocusState = NO_FOCUS;
   /** The element the fragment of the document's URL names, `:target`
@@ -2736,6 +2760,217 @@ export class HtmlViewNode extends Node {
     this._sweep();
     this._lifecycle();
     this._tellBlocked();
+    this._speculate();
+  }
+
+  /** The speculative parse from the script the parse waits at, and what of
+   *  the input it was handed (`HtmlSource.unread`). */
+  private _speculation: {
+    held: Element;
+    parse: Speculation;
+    ahead: string;
+    input: string;
+    from: number;
+  } | null = null;
+  /** What speculative parses of the document asked for, by what it was
+   *  asked as: no URL twice. */
+  private _speculated = new Set<string>();
+  private _speculatedIn: Document | null = null;
+
+  /**
+   * Read ahead of a parse that waits at a script, for what it has yet to
+   * read names (HTML 13.2.7, `speculate.ts`): from each script it waits at,
+   * and on into what a stream adds while it waits. What it finds is asked
+   * for as the parse would ask for it once it gets there (`_speculatedAsk`),
+   * so a document's images, sheets and scripts are on their way while a
+   * script before them is fetched — and what the parse never gets to, a
+   * `<plaintext>` a script writes, or a `<!--`, is asked for all the same,
+   * as a browser asks for it. Not where the document is under a policy of
+   * its own (`documentPolicies`): what a policy refuses is told of, which
+   * the parse's own request is, and the element the speculative request
+   * stood in for would find its answer and make none.
+   */
+  private _speculate(): void {
+    const source = this._source;
+    const held = source.held;
+    const props = this._props();
+    const unread =
+      held &&
+      props.scripting &&
+      !expectsNoLinkedResources(props.headers) &&
+      !documentPolicies(source.document, props.headers).length
+        ? source.unread()
+        : null;
+    if (!held || !unread) {
+      this._speculation = null;
+      return;
+    }
+    const doc = source.document;
+    if (this._speculatedIn !== doc) {
+      this._speculatedIn = doc;
+      this._speculated = new Set();
+      this._speculation = null;
+    }
+    const { ahead, input, from } = unread;
+    let s = this._speculation;
+    let text: string;
+    if (
+      s &&
+      s.ahead === ahead &&
+      // the same script, or a later one where nothing was written since: what
+      // the parse reads on to was read ahead of it already
+      (s.held === held ? s.from === from : !ahead && from >= s.from) &&
+      (input === s.input || input.startsWith(s.input))
+    ) {
+      s.held = held;
+      if (input.length === s.input.length) return;
+      // a stream's chunk, which goes on from what was read
+      text = input.slice(s.input.length);
+      s.input = input;
+    } else {
+      s = this._speculation = {
+        held,
+        parse: new Speculation(held, {
+          scripting: true,
+          hasBase: source.facts().base !== null,
+        }),
+        ahead,
+        input,
+        from,
+      };
+      text = ahead + input.slice(from);
+    }
+    for (const found of s.parse.write(text)) this._speculatedAsk(found);
+  }
+
+  /**
+   * Ask for what an element a speculative parse found would ask for, by the
+   * rules the parse asks for it by — `_sweep`'s for an image and a sheet,
+   * and the runner's for a script — resolved against the `<base>` the
+   * speculation met, and held to the policies it met
+   * (`speculationAllowed`). Nothing that would wait for the viewport, and
+   * nothing in a drawing.
+   */
+  private _speculatedAsk(found: Speculated): void {
+    const el = found.element;
+    const tag = tagOf(el);
+    const props = this._props();
+    let url: string | null | undefined;
+    let kind: 'image' | 'stylesheet' | 'script';
+    let destination: SpeculativeDestination;
+    let cors: ResourceCors | undefined;
+    if (tag === 'img') {
+      if (loadsLazily(el)) return;
+      url = choosesSource(el)
+        ? this._images.speculate(
+            el,
+            this._sourceEnv(
+              this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
+              this._viewportHeight(),
+            ),
+          )
+        : imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
+    } else if (
+      tag === 'video' ||
+      (tag === 'input' &&
+        (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
+    ) {
+      url = imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
+    } else if (tag === 'link') {
+      const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+      const href = attr(el, 'href');
+      // as the scan has it (`scanElements`): a sheet's link that is asked
+      // for, or a sheet's preload where it is no sheet's link
+      const applies =
+        href && rels.includes('stylesheet') && linkApplies(el, rels);
+      const sheet = !!applies && applies !== 'no';
+      if (!sheet && (applies || !isStylePreload(el))) return;
+      url = href;
+      kind = 'stylesheet';
+      destination = 'style';
+    } else if (tag === 'script') {
+      const type = scriptTypeOf(el);
+      const module = type === 'module';
+      if (!module && !isClassicScriptType(type)) return;
+      if (!module && attr(el, 'nomodule') !== undefined) return;
+      url = scriptUrlOf(el);
+      // by CORS where it is a module's, or its element says so, in the
+      // name of the origin the store asks in
+      const raw = attr(el, 'crossorigin');
+      const set: CorsMode | null =
+        raw === undefined
+          ? null
+          : raw.toLowerCase() === 'use-credentials'
+            ? 'use-credentials'
+            : 'anonymous';
+      const mode = module ? (set ?? 'anonymous') : set;
+      const base = this._urls.base;
+      if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+      kind = 'script';
+      destination = 'script';
+    } else return;
+    if (!url) return;
+    const base = this._speculativeBase(found);
+    // the URL as the store keys it, by CORS where an image asks so
+    const { url: written, mode } = corsOfKey(url);
+    const absolute = base ? resolveUrl(written, base) : written;
+    const self = this._urls.base ? originOf(this._urls.base) : '';
+    const csp = {
+      url: absolute,
+      destination,
+      nonce: attr(el, 'nonce') ?? '',
+      integrity: attr(el, 'integrity') ?? '',
+      parserInserted: true,
+    };
+    if (!speculationAllowed(found.policies, csp, self)) return;
+    const keyed = corsKeyed(absolute, mode);
+    const said = `${kind} ${keyed} ${cors?.mode ?? ''}`;
+    if (this._speculated.has(said)) return;
+    this._speculated.add(said);
+    const referrerPolicy =
+      found.referrerPolicy ||
+      documentReferrerPolicy(this._source.document, props.headers);
+    const request: ResourceRequest = {
+      url: keyed,
+      kind,
+      element: el,
+      speculative: true,
+      ...(referrerPolicy && { referrerPolicy }),
+      ...(cors && { cors }),
+    };
+    if (kind === 'script') {
+      // a script is the engine's to keep, which asks for it by the same
+      // URL as its element is met: a host's cache answers that
+      try {
+        const answer = props.onResource?.(request);
+        if (
+          answer &&
+          typeof (answer as Promise<unknown>).catch === 'function'
+        ) {
+          (answer as Promise<unknown>).catch(() => {});
+        }
+      } catch {
+        // declined, which the element will be again
+      }
+      return;
+    }
+    // nothing reads it yet, so its arrival changes nothing, and the element
+    // finds it here as it asks
+    this._resources.request(request, true);
+  }
+
+  /** The base a speculated element's URLs are resolved against: the
+   *  document's, or the `<base>` the speculation met before it, as
+   *  `_updateBase` would make it. */
+  private _speculativeBase(found: Speculated): string | null {
+    const own = this._urls.base;
+    if (found.base === null) return own;
+    const base = resolveUrl(found.base, own);
+    return ABSOLUTE_URL.test(base) ? base.split('#')[0] : null;
   }
 
   /** The script `onParserBlocked` was last told of. */
@@ -4038,10 +4273,7 @@ export class HtmlViewNode extends Node {
         ),
       ),
     );
-    this._cascade.setPointer({
-      hovered: new Set(this._hovered),
-      active: EMPTY_SET,
-    });
+    this._cascade.setPointer(this._pointerState());
     this._cascade.setFocus(this._focus);
     this._cascade.setTarget(this._target);
     this._mediaBand = this._cascade.mediaBand(width, this._viewportHeight());
@@ -9126,7 +9358,7 @@ export class HtmlViewNode extends Node {
     // `anchor()` as the length its placed style came to
     if (computed) return cssomStyle(read, this._scale, null, true);
     const used = this._usedBox(box, own);
-    if (read !== own) edgesAsRead(used, read);
+    if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
     return cssomStyle(read, this._scale, used, isItem(box));
   }
 
@@ -10515,9 +10747,44 @@ export class HtmlViewNode extends Node {
     if (sameChain(chain, this._hovered)) return false;
     const was = this._hovered;
     this._hovered = chain;
-    cascade.setPointer({ hovered: new Set(chain), active: EMPTY_SET });
+    cascade.setPointer(this._pointerState(chain));
     this._restyleHover(was, chain);
     return true;
+  }
+
+  /**
+   * What is `:active` now (Selectors 4, 9.3; HTML 4.16.3): the element a
+   * press of the primary button is activating, every element around it in
+   * the flat tree, and the labeled control of a label among them, with what
+   * is around that; with `alone`, a held Space's, the element and no more;
+   * nothing, given null. Restyled as a move of the hovered chain is
+   * (`_restyleHover`). True where it moved.
+   */
+  setActive(el: Element | null, alone = false): boolean {
+    const chain: Element[] = [];
+    const add = (from: Element | null): void => {
+      for (let at = from; at; at = alone ? null : flatParentOf(at)) {
+        if (!chain.includes(at)) chain.push(at);
+      }
+    };
+    add(el);
+    for (const at of [...chain]) {
+      if (tagOf(at) === 'label') add(labeledControl(at));
+    }
+    if (sameChain(chain, this._active)) return false;
+    const before = this._pointerState();
+    const was = this._active;
+    this._active = chain;
+    const cascade = this._cascade;
+    if (!cascade || !cascade.hoverSensitive) return true;
+    cascade.setPointer(this._pointerState());
+    this._restyleHover(was, chain, before);
+    return true;
+  }
+
+  /** Whether `:active` matches an element (`setActive`). */
+  isActive(el: Element): boolean {
+    return this._active.includes(el);
   }
 
   clearHover(): boolean {
@@ -10525,7 +10792,7 @@ export class HtmlViewNode extends Node {
     if (!this._hovered.length) return false;
     const was = this._hovered;
     this._hovered = [];
-    this._cascade?.setPointer({ hovered: new Set(), active: EMPTY_SET });
+    this._cascade?.setPointer(this._pointerState([]));
     this._restyleHover(was, []);
     return true;
   }
@@ -10536,13 +10803,19 @@ export class HtmlViewNode extends Node {
    * changed is ink (`_hoverInPlace`); and otherwise the boxes built again,
    * with the styles of every element the move did not reach kept.
    */
-  private _restyleHover(was: readonly Element[], now: readonly Element[]) {
+  private _restyleHover(
+    was: readonly Element[],
+    now: readonly Element[],
+    /** The pointer's state before, where what moved is not the hovered
+     *  chain but the active one (`setActive`). */
+    pointerBefore?: ReturnType<HtmlViewNode['_pointerState']>,
+  ) {
     const cascade = this._cascade;
     const found = this._hoverReach(was, now);
     const reach = found?.reach ?? null;
     if (found && cascade && !(found.edge && cascade.pseudoAtEdges)) {
       if (!found.reach.size) return;
-      const before = { hovered: new Set(was), active: EMPTY_SET };
+      const before = pointerBefore ?? this._pointerState(was);
       const focus = this._focus;
       // A rule at a shadow tree's edge — `:host(:hover)`, `::slotted()` — is
       // in no index `pointerChanged` asks, so where the move flips a host,
@@ -10627,7 +10900,7 @@ export class HtmlViewNode extends Node {
     const reach = found?.reach ?? null;
     if (found && !(found.edge && cascade.pseudoAtEdges)) {
       if (!found.reach.size) return true;
-      const pointer = { hovered: new Set(this._hovered), active: EMPTY_SET };
+      const pointer = this._pointerState();
       // every element it reaches where it is at a shadow tree's edge, as a
       // move of the pointer there is (`_restyleHover`)
       const own = found.edge
@@ -20101,6 +20374,27 @@ function shadowHidden(node: AnyNode, from: AnyNode): boolean {
   }
   return true;
 }
+
+/** Whether a box is a table's, or a part of one, whose borders collapse:
+ *  what layout gives it is its share of the borders the grid draws (CSS
+ *  2.1 17.6.2), which a page reads its computed widths in place of. */
+function inCollapsingTable(box: Box): boolean {
+  let at: Box | null = box;
+  for (let depth = 0; at && depth < 4; depth++, at = at.parent) {
+    if (at.kind === 'table') return at.style.borderCollapse === 'collapse';
+    if (!TABLE_PARTS.has(at.style.display)) return false;
+  }
+  return false;
+}
+const TABLE_PARTS = new Set([
+  'table-cell',
+  'table-row',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-column-group',
+  'table-column',
+]);
 
 /**
  * The border a page reads of a control the palette draws (`styleAsRead`),

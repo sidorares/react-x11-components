@@ -613,6 +613,67 @@ test('a modal dialog is in the top layer: centred in the viewport over every sta
   );
 });
 
+test('a fixed box in a modal dialog is placed against the viewport, whatever containment or transform the dialog is in', async () => {
+  // WPT fixed-position-child-with-{contain,transformed,will-change}-ancestor
+  for (const around of [
+    'contain:layout',
+    'transform:translate(10px,10px)',
+    'will-change:transform',
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:20px}</style><div style="${around}">` +
+        '<dialog id="d">centred' +
+        '<div id="f" style="position:fixed;top:5px;left:7px;width:10px;height:10px"></div>' +
+        '<div id="a" style="position:absolute;top:3px;left:4px;width:10px;height:10px"></div>' +
+        '</dialog></div>',
+    );
+    const el = view(node);
+    await modal(el, 'd', true);
+    const f = boxOf(el, 'f');
+    assert.deepStrictEqual(
+      [f.x, f.y],
+      [7, 5],
+      `${around}: against the viewport`,
+    );
+    // and an absolute one against the dialog, which is positioned
+    const d = boxOf(el, 'd') as LaidBox & {
+      borderLeft: number;
+      borderTop: number;
+    };
+    const a = boxOf(el, 'a');
+    assert.deepStrictEqual(
+      [a.x, a.y],
+      [d.x + d.borderLeft + 4, d.y + d.borderTop + 3],
+      `${around}: against the dialog`,
+    );
+    cleanup();
+  }
+});
+
+test('a modal dialog and its ::backdrop at display: contents are blocks in the top layer', async () => {
+  // WPT modal-dialog-display-contents
+  const { node } = await render(
+    '<style>dialog{display:contents;background-color:rgb(0,128,0)}' +
+      'dialog::backdrop{display:contents;background-color:rgb(9,9,9)}</style>' +
+      '<dialog id="d">x</dialog>',
+  );
+  const el = view(node);
+  await modal(el, 'd', true);
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'd')!)?.display,
+    'block',
+  );
+  const fills = await fillsOf(el);
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(0,128,0)')),
+    'the dialog has a box',
+  );
+  assert.ok(
+    fills.some((f) => f.style === parseColor('rgb(9,9,9)')),
+    'and its backdrop',
+  );
+});
+
 test("a modal dialog's ::backdrop is the page's to style, and inherits from its dialog", async () => {
   // Primer's search dialog sets its own
   const { node } = await render(

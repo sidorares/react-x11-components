@@ -179,6 +179,18 @@ export function itemToken(value: string): string | null {
   return field.at === text.length ? bare : null;
 }
 
+/** Whether a field read as a structured item is the boolean true (RFC 9651,
+ *  4.2.8), whatever parameters it has: `?1;a=b` is, and `?0`, `"?1"`, `1` and
+ *  `(?1)` are not. */
+export function itemIsTrue(value: string): boolean {
+  const text = value.replace(/^[\t ]+|[\t ]+$/g, '');
+  if (!text.startsWith('?1')) return false;
+  const field = new Field(text);
+  if (field.bare() === null || !field.parameters()) return false;
+  field.spaces();
+  return field.at === text.length;
+}
+
 /** Whether a response's `Cross-Origin-Embedder-Policy` is one a document can
  *  be cross-origin isolated under (HTML, "compatible with cross-origin
  *  isolation"). */
