@@ -102,6 +102,7 @@ import {
   setCustomStates,
   parsedNullRegistries,
   parsedWithNullRegistry,
+  setAutofocusProcessed,
   setModal,
   setPopoverOpen,
   shadowRootAround,
@@ -5944,6 +5945,7 @@ export class DomHost {
         if (top !== this && top.origin !== this.origin) return null;
         top._autofocused = true;
         top._autofocus = [];
+        setAutofocusProcessed(top.document);
         return null;
       }
       // a declarative root whose registry is null, which the page's
