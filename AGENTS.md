@@ -4172,7 +4172,15 @@ of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
 `composedPath()` and `window.event` true. A step's `seen` is what its listeners
-hear it as, the window for `windowTarget`.
+hear it as, the window for `windowTarget`. A `ToggleEvent`'s and a
+`CommandEvent`'s source is handed to the path as well, and ends it where it
+retargets to the node the path would go on to, as a `relatedTarget` does, with
+no part in anything else: a button in a shadow tree commands its own host and
+is heard outside it. Its getter reads it retargeted against the current target,
+so **anything new that shows or hides a popover or a dialog for an invoker
+passes the invoker on as the source** (`showPopoverOf`, `hidePopoverOf`,
+`showModalDialog`, `closeDialog`, `requestClose`), and a page outside the tree
+reads the host.
 
 **A key is told to a page before the widget types it, and the widget's `input`
 says what it did** (`fieldKey`, `fieldTyping`). The realm works out what a key
