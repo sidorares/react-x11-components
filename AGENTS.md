@@ -4270,6 +4270,14 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A user's wheel is cancelable only where a listener on its way may cancel
+it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
+would run**: a target with no listener of the type is heard by its legacy
+name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
+passive makes a `wheel` cancelable. Anything new that `invoke` hears under
+another name is counted there too, or a page's listener reads an event it
+cannot cancel.
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node
