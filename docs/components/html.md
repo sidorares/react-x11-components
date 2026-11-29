@@ -7904,6 +7904,16 @@ where that offset is in the animation's range, before 0 or past 1 where it is
 outside it, and the frames around it are spaced as though it were not there;
 on any other timeline it is placed nowhere and draws nothing, and
 `getKeyframes()` reads it back as given with a `computedOffset` of null.
+A CSS animation's `getKeyframes()` lists its timeline offsets after its other
+frames, in order of where they are placed, a later one of an offset and an
+easing merged into an earlier one where the later one is; on a scroll
+timeline each is that percentage of the timeline, and in an attachment range
+of no length it is NaN.
+The frames at 0% and 100% the animation makes up hold only what no frame
+sets there or beyond, and are left out where that is nothing; on a
+progress-based timeline a timeline offset's frame counts, at its own
+percentage where its place is unresolved.
+A frame with no timing function of its own reads the animation's.
 A timeline's `block` and `inline` are its scroller's, in the scroller's
 writing mode, and the viewport's in the document's principal one; a
 `scroll(nearest)` or a `view()` resolves its axis against the nearest scroll
