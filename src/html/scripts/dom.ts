@@ -43852,7 +43852,10 @@ export function installDom(
       submitter instanceof HTMLInputElement && submitter.type === 'image';
     const formData = new FormData(
       form,
-      submitter && !image && isSubmitButton(submitter) && submitter.form === form
+      submitter &&
+        !image &&
+        isSubmitButton(submitter) &&
+        submitter.form === form
         ? submitter
         : null,
     );
