@@ -113,7 +113,12 @@ import {
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
 import { directionHolder } from './direction.js';
-import { controlsReached, inputType, legendMovedIn } from './form.js';
+import {
+  controlsReached,
+  inputType,
+  labeledControl,
+  legendMovedIn,
+} from './form.js';
 import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
@@ -1657,6 +1662,17 @@ export class HtmlViewNode extends Node {
    *  the text carries surrogate pairs. null until checked. */
   private _pointsAreUnits: boolean | null = null;
   private _hovered: Element[] = [];
+  /** What is `:active` (`setActive`): the element a press or a held key is
+   *  activating, every element around it in the flat tree, and the control
+   *  of a label among them with those around it. */
+  private _active: Element[] = [];
+  /** The pointer's state as the cascade is to read it. */
+  private _pointerState(hovered: readonly Element[] = this._hovered) {
+    return {
+      hovered: new Set(hovered),
+      active: this._active.length ? new Set(this._active) : EMPTY_SET,
+    };
+  }
   /** Which element's widget holds the focus (`setFocus`). */
   private _focus: FocusState = NO_FOCUS;
   /** The element the fragment of the document's URL names, `:target`
@@ -4009,10 +4025,7 @@ export class HtmlViewNode extends Node {
         ),
       ),
     );
-    this._cascade.setPointer({
-      hovered: new Set(this._hovered),
-      active: EMPTY_SET,
-    });
+    this._cascade.setPointer(this._pointerState());
     this._cascade.setFocus(this._focus);
     this._cascade.setTarget(this._target);
     this._mediaBand = this._cascade.mediaBand(width, this._viewportHeight());
@@ -10437,9 +10450,43 @@ export class HtmlViewNode extends Node {
     if (sameChain(chain, this._hovered)) return false;
     const was = this._hovered;
     this._hovered = chain;
-    cascade.setPointer({ hovered: new Set(chain), active: EMPTY_SET });
+    cascade.setPointer(this._pointerState(chain));
     this._restyleHover(was, chain);
     return true;
+  }
+
+  /**
+   * What is `:active` now (Selectors 4, 9.3; HTML 4.16.3): the element a
+   * press of the primary button or a held Space is activating, every
+   * element around it in the flat tree, and the labeled control of a label
+   * among them, with what is around that; nothing, given null. Restyled as
+   * a move of the hovered chain is (`_restyleHover`). True where it moved.
+   */
+  setActive(el: Element | null): boolean {
+    const chain: Element[] = [];
+    const add = (from: Element | null): void => {
+      for (let at = from; at; at = flatParentOf(at)) {
+        if (!chain.includes(at)) chain.push(at);
+      }
+    };
+    add(el);
+    for (const at of [...chain]) {
+      if (tagOf(at) === 'label') add(labeledControl(at));
+    }
+    if (sameChain(chain, this._active)) return false;
+    const before = this._pointerState();
+    const was = this._active;
+    this._active = chain;
+    const cascade = this._cascade;
+    if (!cascade || !cascade.hoverSensitive) return true;
+    cascade.setPointer(this._pointerState());
+    this._restyleHover(was, chain, before);
+    return true;
+  }
+
+  /** Whether `:active` matches an element (`setActive`). */
+  isActive(el: Element): boolean {
+    return this._active.includes(el);
   }
 
   clearHover(): boolean {
@@ -10447,7 +10494,7 @@ export class HtmlViewNode extends Node {
     if (!this._hovered.length) return false;
     const was = this._hovered;
     this._hovered = [];
-    this._cascade?.setPointer({ hovered: new Set(), active: EMPTY_SET });
+    this._cascade?.setPointer(this._pointerState([]));
     this._restyleHover(was, []);
     return true;
   }
@@ -10458,13 +10505,19 @@ export class HtmlViewNode extends Node {
    * changed is ink (`_hoverInPlace`); and otherwise the boxes built again,
    * with the styles of every element the move did not reach kept.
    */
-  private _restyleHover(was: readonly Element[], now: readonly Element[]) {
+  private _restyleHover(
+    was: readonly Element[],
+    now: readonly Element[],
+    /** The pointer's state before, where what moved is not the hovered
+     *  chain but the active one (`setActive`). */
+    pointerBefore?: ReturnType<HtmlViewNode['_pointerState']>,
+  ) {
     const cascade = this._cascade;
     const found = this._hoverReach(was, now);
     const reach = found?.reach ?? null;
     if (found && cascade && !(found.edge && cascade.pseudoAtEdges)) {
       if (!found.reach.size) return;
-      const before = { hovered: new Set(was), active: EMPTY_SET };
+      const before = pointerBefore ?? this._pointerState(was);
       const focus = this._focus;
       // A rule at a shadow tree's edge — `:host(:hover)`, `::slotted()` — is
       // in no index `pointerChanged` asks, so where the move flips a host,
@@ -10549,7 +10602,7 @@ export class HtmlViewNode extends Node {
     const reach = found?.reach ?? null;
     if (found && !(found.edge && cascade.pseudoAtEdges)) {
       if (!found.reach.size) return true;
-      const pointer = { hovered: new Set(this._hovered), active: EMPTY_SET };
+      const pointer = this._pointerState();
       // every element it reaches where it is at a shadow tree's edge, as a
       // move of the pointer there is (`_restyleHover`)
       const own = found.edge
