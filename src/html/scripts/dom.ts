@@ -8903,7 +8903,12 @@ export function installDom(
         if (typeof key === 'string' && listIndex(key) >= 0) return false;
         return REFLECT.defineProperty(target, key, desc);
       },
-      set(target: Any, key: string | symbol, value: Any, receiver: Any): boolean {
+      set(
+        target: Any,
+        key: string | symbol,
+        value: Any,
+        receiver: Any,
+      ): boolean {
         if (typeof key === 'string') {
           const index = listIndex(key);
           if (index >= 0) {
