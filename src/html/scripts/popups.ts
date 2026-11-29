@@ -1045,6 +1045,7 @@ export function windowOps(
         text,
         runner.host.origin,
         to.from,
+        runner.host.opaqueKey ?? '',
       ]);
     },
     wire(name, text) {
