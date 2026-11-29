@@ -5445,6 +5445,26 @@ test('a buffer a message transfers is detached once the message is copied, and i
   ]);
 });
 
+test('a message posted as undefined is heard as undefined, by a port and a window, and a page-made one reads it as null', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var out = document.getElementById("out");' +
+      'var c = new MessageChannel();' +
+      'c.port1.onmessage = function (e) { r.push("port " + (e.data === undefined)); c.port1.onmessage = null; postMessage(undefined, "*"); };' +
+      'addEventListener("message", function (e) {' +
+      '  r.push("window " + (e.data === undefined));' +
+      '  r.push("made " + (new MessageEvent("message", { data: undefined }).data === null));' +
+      '  out.textContent = r.join("|");' +
+      '});' +
+      'c.port2.postMessage(undefined);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('made')),
+    'port true|window true|made true',
+  );
+});
+
 test('messages are tasks of their own, and a clone is a copy of what can be copied', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +

@@ -1324,6 +1324,15 @@ export function installDom(
       this.ports = Array.from(init.ports ?? []);
     }
   }
+  /** A message as a port, a window, a worker or a channel delivers it: its
+   *  `data` what was posted, `undefined` as much as anything, where a page's
+   *  `new MessageEvent` reads an `undefined` member as none and makes it
+   *  `null` (WebIDL's dictionary, `any data = null`). */
+  const deliveredMessage = (type: string, init: Any): Any => {
+    const ev: Any = new MessageEvent(type, init);
+    ev.data = init.data;
+    return ev;
+  };
   class PopStateEvent extends Event {
     readonly state: Any;
     constructor(type: string, init: Any = {}) {
@@ -35466,7 +35475,7 @@ export function installDom(
         return;
       }
       const ports = moved.filter((item) => item instanceof MessagePort);
-      const ev = new MessageEvent('message', { data, ports });
+      const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
       dispatch(this, ev);
     }
@@ -41772,7 +41781,7 @@ export function installDom(
         return;
       }
       const origin = str(location.origin);
-      dispatch(this, trusted(new MessageEvent('message', { data, origin })));
+      dispatch(this, trusted(deliveredMessage('message', { data, origin })));
     }
   }
   idlAttributes(BroadcastChannel);
@@ -50372,7 +50381,7 @@ export function installDom(
     if (!allowed) return;
     setTimer(
       () => {
-        const ev = new MessageEvent('message', {
+        const ev = deliveredMessage('message', {
           data,
           origin: location.origin,
           source: G,
@@ -51598,7 +51607,7 @@ export function installDom(
       dispatch(target, ev);
       return true;
     }
-    const ev = new MessageEvent('message', {
+    const ev = deliveredMessage('message', {
       data: made.data,
       origin: '',
       ports: made.ports,
@@ -52929,7 +52938,7 @@ export function installDom(
           : frameProxyOf(wrap(from));
     setTimer(
       () => {
-        const ev = new MessageEvent(type, { data, origin, source, ports });
+        const ev = deliveredMessage(type, { data, origin, source, ports });
         ev.isTrusted = true;
         dispatch(windowTarget, ev);
       },

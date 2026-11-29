@@ -5295,7 +5295,10 @@ closes a way out a DOM binding opens by accident:
   before the port does. A port's `_deliver` is handed all of what a
   message moved, not its ports alone, so a canvas a port's message moves
   crosses a wire with it; **anything that makes a message event of it
-  takes the ports out first**. A thread is terminated only once it has said
+  takes the ports out first**, and makes it with `deliveredMessage`, whose
+  `data` is what was posted: `new MessageEvent` reads an `undefined` member
+  as none and makes it `null`, which is right for a page's event and was
+  every posted `undefined`'s. A thread is terminated only once it has said
   its modules are in (`up`, `PageWorkers.end`): in Node 24.14 to 24.18, 25.7
   to 25.9 and 26.0 to 26.3 a thread terminated in the middle of the native
   CommonJS lexer aborts the process (nodejs/node#63323, fixed in 24.19 and
