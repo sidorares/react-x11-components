@@ -8061,6 +8061,11 @@ It is asked after each layout and each scroll, an element's or the pane's.
 An animation hears the last element in the document's order to define the
 name, but one defined inside an element whose `trigger-scope` names it, or is
 `all`, is heard only inside that element.
+A script's `TimelineTrigger` is the same over a timeline it is handed, a
+document's timeline being always inside its ranges: `addAnimation()` holds an
+animation at its start until the trigger first acts, each action is what the
+animation's own methods do, an animation hears one trigger, and `cancel()`
+takes it off.
 A triggered animation is not lifted onto a layer, since a trigger can turn it
 back at any time.
 Not done: a timeline named by `scroll-timeline-name` or `view-timeline-name`
