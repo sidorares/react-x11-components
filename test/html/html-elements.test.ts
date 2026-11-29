@@ -647,6 +647,44 @@ test('a modal dialog blocks the rest of the document: its controls get no widget
   assert.strictEqual(screen.getAllByRole('textbox').length, 1);
 });
 
+test('the pointer is on nothing inert: through an inert box to what is under it, and outside a modal dialog on the root alone', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}div{position:absolute;left:0;width:100px;height:40px}' +
+      'dialog{position:fixed;inset:auto;left:200px;top:0;margin:0;padding:0;' +
+      'border:0;width:50px;height:50px}dialog::backdrop{display:none}' +
+      'b{display:block;width:20px;height:20px}</style>' +
+      '<div id="under" style="top:0"></div>' +
+      '<div id="over" inert style="top:0"><span id="kid">x</span></div>' +
+      '<div id="walled" inert style="top:60px">' +
+      '<dialog id="d"><b id="in">x</b></dialog></div>' +
+      '<div id="page" style="top:120px"></div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as { abs: { x: number; y: number } };
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? tagAt(x, y);
+  const tagAt = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.name;
+  // `inert` on what is over it, and on what it holds
+  assert.strictEqual(at(50, 20), 'under');
+  assert.strictEqual(at(50, 130), 'page');
+  await modal(el, 'd', true);
+  // the dialog is the one thing hit, and escapes the inert box around it
+  assert.ok(!isInert(findById(el.document, 'in')!));
+  assert.strictEqual(at(210, 10), 'in');
+  assert.strictEqual(at(240, 40), 'd');
+  // and what it blocks is no target, nor what is under that
+  assert.notStrictEqual(at(50, 130), 'page');
+  assert.ok(!['under', 'over', 'kid'].includes(at(50, 20)!));
+  await modal(el, 'd', false);
+  assert.strictEqual(at(50, 130), 'page');
+  // a dialog with `inert` of its own is inert, modal or not
+  findById(el.document, 'd')!.attribs.inert = '';
+  await modal(el, 'd', true);
+  assert.ok(isInert(findById(el.document, 'in')!));
+  assert.notStrictEqual(at(240, 40), 'd');
+});
+
 test("a body's text and link colours, and a background attribute", async () => {
   const { node } = await render(
     '<body text="#123456" link="#00ff00">' +

@@ -563,6 +563,7 @@ import {
   styledField,
 } from './controls.js';
 import {
+  inertTest,
   isEditable,
   isEditingHost,
   isInert,
@@ -21725,6 +21726,10 @@ function deepestAt(
   // in such a box may say otherwise, so the walk goes on through it. A
   // site's closed menu is laid out over its page, hidden: GitHub's covered
   // its repository's tabs, and the pointer over a tab was over the menu.
+  // Nor is an inert one (HTML 6.3: as if it were absent, for what the
+  // pointer is on), which what is in it cannot undo but for the modal
+  // dialog that makes it so: outside that dialog, a point is the root's.
+  const inert = inertTest();
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -21739,6 +21744,7 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
+    if (inert(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it

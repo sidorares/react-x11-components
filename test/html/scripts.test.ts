@@ -10058,6 +10058,32 @@ test('showModal puts a dialog in the top layer: :modal matches it, it is centred
   assert.equal(doc.view.computedStyle(doc.byId('d'))?.position, 'absolute');
 });
 
+test('what a modal dialog blocks takes no focus from a script, and does again once the dialog is taken out', async () => {
+  // WPT remove-dialog-should-unblock-document, inert-node-is-unfocusable
+  const doc = await hosted(
+    '<dialog id="d"><button id="in">in</button></dialog>' +
+      '<input id="page"><span id="span" tabindex="0">s</span>' +
+      '<div inert><input id="walled"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], d = document.getElementById("d");' +
+      'function tried(id) { var el = document.getElementById(id), got = false;' +
+      '  el.addEventListener("focus", function () { got = true; }); el.focus();' +
+      '  r.push(id + ":" + got + ":" + (document.activeElement && document.activeElement.id)); }' +
+      'd.showModal();' +
+      'tried("page"); tried("span"); tried("in");' +
+      'd.remove();' +
+      'tried("page"); tried("walled");' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    'page:false:in|span:false:in|in:false:in|page:true:page|walled:false:page',
+  );
+});
+
 test('a modal dialog anchored to a box in the document is placed against it, and follows it as the pane scrolls', async () => {
   // WPT anchor-position-top-layer-001: fixed to the viewport in the top
   // layer, and moved with its anchor by the pane's scroll (CSS Anchor
