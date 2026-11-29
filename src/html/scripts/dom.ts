@@ -43710,7 +43710,7 @@ export function installDom(
         ? str(document.URL)
         : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
     if (urls.length) {
-      call('ping', JSON.stringify(urls), str(link.href), from);
+      call('ping', JSON.stringify(urls), str((link as Any).href), from);
     }
   };
 
