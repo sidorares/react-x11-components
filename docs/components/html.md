@@ -8057,6 +8057,9 @@ after the name say: `play`, `play-once`, `play-forwards`, `play-backwards`,
 where there is one, on deactivation.
 While it waits for its trigger's first action a page reads it as paused, and
 it tells no `animationstart` until that action plays it.
+An action is what the animation's own method does: `play` resumes one a
+page's `pause()` held and plays no finished one again, `replay` restarts one
+wherever it is, and a page's object of it follows what an action did.
 An entry may hear several triggers, `--a play --b pause`, and the list repeats
 as the other animation lists do; the `animation` shorthand sets it back to
 `none`.

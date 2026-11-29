@@ -19658,6 +19658,40 @@ test('a CSS animation that waits for its trigger reads paused, and tells no even
   );
 });
 
+test("a trigger's play resumes what a page paused, plays no finished animation again, and replay restarts it", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px }' +
+      ' #v { height: 20px; timeline-trigger: --t view() contain }' +
+      ' #a { height: 10px; animation: k 10s linear both; animation-trigger: --t play }' +
+      ' #b { height: 10px; animation: k 10s linear both; animation-trigger: --t replay }</style>' +
+      '<div id="s"><div class="gap"></div><div id="v"></div><div class="gap"></div></div>' +
+      '<div id="a"></div><div id="b"></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function enter(fn) { s.scrollTop = 350; frame(function () { frame(fn); }); }' +
+      'function leave(fn) { s.scrollTop = 0; frame(function () { frame(fn); }); }' +
+      'frame(function () {' +
+      '  var a = document.getElementById("a").getAnimations()[0], b = document.getElementById("b").getAnimations()[0];' +
+      '  enter(function () { leave(function () {' +
+      '    a.pause(); a.currentTime = 5000; b.finish();' +
+      '    enter(function () {' +
+      '      r.push(a.playState, a.currentTime > 5000, b.playState, b.currentTime < 5000);' +
+      '      a.finish(); leave(function () { enter(function () {' +
+      '        r.push(a.playState);' +
+      '        document.getElementById("out").textContent = JSON.stringify(r);' +
+      '      }); });' +
+      '    }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 8000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['running', true, 'running', true, 'finished'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +

@@ -173,6 +173,9 @@ export interface TriggerRun {
   end: number;
   triggers: readonly AnimationTrigger[];
   seen: Map<string, boolean>;
+  /** How many actions changed it, which a page's object of it follows
+   *  (`cssAnimations`' `acted`). */
+  acted?: number;
 }
 
 /** Where a scroll-driven animation's timeline is (Scroll-driven
@@ -800,7 +803,10 @@ export class AnimationTimeline {
             if (state === (trig.seen.get(name) ?? false)) continue;
             trig.seen.set(name, state);
             const action = state ? actions[0] : actions[1];
-            if (action && this._act(run!, trig, action)) acted = true;
+            if (action && this._act(run!, trig, action)) {
+              trig.acted = (trig.acted ?? 0) + 1;
+              acted = true;
+            }
           }
         }
         if (acted) {
@@ -830,14 +836,23 @@ export class AnimationTimeline {
   ): boolean {
     const now = this.now;
     const time = () => run.hold ?? trig.rate * (now - run.start);
-    const play = (): boolean => {
-      if (trig.state === 'playing') return false;
-      let t = time();
-      if (trig.rate > 0 && t >= trig.end) t = 0;
-      else if (trig.rate < 0 && t <= 0 && trig.end !== Infinity) t = trig.end;
+    // what a page's own `pause()` holds is held until an action plays it,
+    // which takes it from the page as `play()` would
+    const running = (): boolean =>
+      trig.state === 'playing' && run.pagePaused !== true;
+    const resume = (t: number): void => {
+      run.pagePaused = undefined;
       run.hold = null;
       run.start = now - trig.rate * t;
       trig.state = 'playing';
+    };
+    // as `play()` with no rewind: one finished at the end it plays to
+    // stays there (CSS Animation Triggers 1, `<animation-action>`)
+    const play = (): boolean => {
+      if (running()) return false;
+      const t = time();
+      if (trig.rate > 0 ? t >= trig.end : t <= 0) return false;
+      resume(t);
       return true;
     };
     const direct = (rate: 1 | -1): boolean => {
@@ -847,10 +862,6 @@ export class AnimationTimeline {
       if (run.hold === null) run.start = now - rate * t;
       play();
       return true;
-    };
-    const toStart = (): void => {
-      if (run.hold !== null) run.hold = 0;
-      else run.start = now;
     };
     switch (action) {
       case 'play':
@@ -862,20 +873,16 @@ export class AnimationTimeline {
       case 'play-backwards':
         return direct(-1);
       case 'pause':
-        if (trig.state !== 'playing') return false;
+        if (!running()) return false;
         run.hold = time();
         trig.state = 'paused';
         return true;
       case 'reset':
-        toStart();
-        if (trig.state !== 'initial') {
-          run.hold = 0;
-          trig.state = 'paused';
-        }
+        run.hold = trig.rate > 0 ? 0 : trig.end;
+        if (trig.state !== 'initial') trig.state = 'paused';
         return true;
       case 'replay':
-        toStart();
-        play();
+        resume(trig.rate > 0 ? 0 : trig.end);
         return true;
       default:
         return false;
