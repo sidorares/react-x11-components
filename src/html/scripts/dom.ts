@@ -11571,6 +11571,23 @@ export function installDom(
         }
         return top;
       };
+      // CSSOM View 7.1: `block` and `inline` are of the scrolling box's
+      // writing mode and direction, so each is an axis across or down, and
+      // `start` its right or bottom edge where the axis starts there
+      const axes = (box: Any): { x: string; y: string } => {
+        const cs = box ? getComputedStyle(box) : null;
+        const mode = String(cs?.writingMode ?? 'horizontal-tb');
+        const rtl = String(cs?.direction ?? 'ltr') === 'rtl';
+        const flip = (how: string, on: boolean): string =>
+          !on ? how : how === 'start' ? 'end' : how === 'end' ? 'start' : how;
+        if (mode === 'horizontal-tb' || !mode) {
+          return { x: flip(inline, rtl), y: block };
+        }
+        // across is the block axis, down the inline one
+        const rl = mode === 'vertical-rl' || mode === 'sideways-rl';
+        const upward = mode === 'sideways-lr' ? !rtl : rtl;
+        return { x: flip(block, rl), y: flip(inline, upward) };
+      };
       // what is lined up: the element's border box outset by its
       // `scroll-margin`, in the scrollport inset by the container's
       // `scroll-padding` (CSS Scroll Snap 1, 6.1 and 6.2), each read once
@@ -11648,14 +11665,15 @@ export function installDom(
         const port = docRect(at);
         if (!me || !port) return;
         const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(at);
+        const how = axes(at);
         const byX = place(
-          inline,
+          how.x,
           me[0] - ml - (port[0] + s[7] + pl),
           me[2] + ml + mr,
           s[4] - pl - pr,
         );
         const byY = place(
-          block,
+          how.y,
           me[1] - mt - (port[1] + s[6] + pt),
           me[3] + mt + mb,
           s[5] - pt - pb,
@@ -11693,14 +11711,15 @@ export function installDom(
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
       const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(null);
+      const how = axes(own.documentElement);
       let byX = place(
-        inline,
+        how.x,
         r[0] - ml - (v.scrollX + pl),
         r[2] + ml + mr,
         v.width - pl - pr,
       );
       let byY = place(
-        block,
+        how.y,
         r[1] - mt - (v.scrollY + pt),
         r[3] + mt + mb,
         v.height - pt - pb,
