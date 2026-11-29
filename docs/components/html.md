@@ -2951,7 +2951,11 @@ it — held at their insets as far as their containing blocks let them, and
 then on with the scroll. A frame measures each
 again, and a page reads the time the last frame had until the next: a
 script that scrolls, or that changes what the source holds, reads the
-time it had, as an animation on it is drawn. Their times, and an
+time it had, as an animation on it is drawn.
+A script's animation played or paused on one runs its pending task at the
+next frame, once the timeline has taken up the scroll, so one played straight
+after a scroll is ready at where that scroll put it.
+Their times, and an
 animation's on them, are
 `CSSUnitValue` percentages — `CSS.percent()`, `CSSNumericValue.parse()` and
 the rest of Typed OM's numbers are there, each with the type its units make,
