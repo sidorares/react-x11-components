@@ -16890,6 +16890,99 @@ export function installDom(
    *  send it elsewhere, which the page may do of any frame (HTML 7.10.1) —
    *  only reading it is its origin's. */
   const frameLocations = new WeakMap<object, Any>();
+  /** The keys a `Location` of another origin answers undefined to, rather
+   *  than throwing (HTML 7.2.3.3, "CrossOriginPropertyFallback"). */
+  const SILENT_ACROSS: PropertyKey[] = [
+    'then',
+    Symbol.toStringTag,
+    Symbol.hasInstance,
+    Symbol.isConcatSpreadable,
+  ];
+  /**
+   * A frame's `Location` as its document's origin has it (HTML 7.2.4.1):
+   * the object itself while that is the page's, and of another origin's
+   * `replace()` and a setter of `href` and nothing else, every other read,
+   * write, look at a descriptor or definition a `SecurityError` (HTML
+   * 7.2.3.4, "CrossOriginGetOwnPropertyHelper"). Its own properties are
+   * configurable, since a property another origin is told of is.
+   */
+  const locationAcross = (own: Any, sameOrigin: () => boolean): Any => {
+    const replace = own.replace;
+    const setHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    const allowed = (key: PropertyKey): PropertyDescriptor | undefined =>
+      key === 'href'
+        ? {
+            get: undefined,
+            set: setHref,
+            enumerable: false,
+            configurable: true,
+          }
+        : key === 'replace'
+          ? {
+              value: replace,
+              writable: false,
+              enumerable: false,
+              configurable: true,
+            }
+          : SILENT_ACROSS.includes(key)
+            ? {
+                value: undefined,
+                writable: false,
+                enumerable: false,
+                configurable: true,
+              }
+            : undefined;
+    const across = (key: PropertyKey): PropertyDescriptor => {
+      const d = allowed(key);
+      if (!d) throw crossOrigin();
+      return d;
+    };
+    return new Proxy(own, {
+      get(t, key) {
+        if (sameOrigin()) return Reflect.get(t, key);
+        const d = across(key);
+        // `href` has a setter and no getter there (CrossOriginGet)
+        if ('get' in d) throw crossOrigin();
+        return d.value;
+      },
+      // through this proxy, so that `__proto__` meets the prototype's rule
+      set(t, key, value, receiver) {
+        if (sameOrigin()) return Reflect.set(t, key, value, receiver);
+        if (key !== 'href') throw crossOrigin();
+        setHref!.call(t, value);
+        return true;
+      },
+      has(t, key) {
+        if (sameOrigin()) return Reflect.has(t, key);
+        return !!across(key);
+      },
+      getOwnPropertyDescriptor(t, key) {
+        if (sameOrigin()) return Reflect.getOwnPropertyDescriptor(t, key);
+        return across(key);
+      },
+      defineProperty(t, key, d) {
+        if (sameOrigin()) return Reflect.defineProperty(t, key, d);
+        throw crossOrigin();
+      },
+      deleteProperty(t, key) {
+        if (sameOrigin()) return Reflect.deleteProperty(t, key);
+        throw crossOrigin();
+      },
+      ownKeys(t) {
+        if (sameOrigin()) return Reflect.ownKeys(t);
+        return ['href', 'replace', ...SILENT_ACROSS] as (string | symbol)[];
+      },
+      getPrototypeOf(t) {
+        return sameOrigin() ? Reflect.getPrototypeOf(t) : null;
+      },
+      // an immutable prototype (HTML 7.2.4.4, [[SetPrototypeOf]]), and no
+      // `Location` stops taking properties ([[PreventExtensions]])
+      setPrototypeOf(t, proto) {
+        return proto === (sameOrigin() ? Reflect.getPrototypeOf(t) : null);
+      },
+      preventExtensions: () => false,
+    });
+  };
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -16942,19 +17035,23 @@ export function installDom(
         get: at,
         set: go,
         enumerable: true,
+        configurable: true,
       },
       assign: {
         value(url: Any) {
           at();
           go(url);
         },
+        configurable: true,
       },
       replace: {
         value(url: Any) {
           go(url, true);
         },
+        configurable: true,
       },
       reload: {
+        configurable: true,
         // a reload, not a replace: `navigate` fires with `navigationType`
         // "reload" and no formData (WPT navigate-form-reload)
         value() {
@@ -16969,6 +17066,7 @@ export function installDom(
         value(): string {
           return at();
         },
+        configurable: true,
       },
     });
     for (const part of URL_PARTS) {
@@ -16988,8 +17086,14 @@ export function installDom(
           go(url.href);
         },
         enumerable: true,
+        configurable: true,
       });
     }
+    // of another origin-domain as its window is (`crossLinked`)
+    loc = locationAcross(
+      loc,
+      () => !crossLinked.has(frame._id) && !!frameDocumentOf(frame),
+    );
     frameLocations.set(frame, loc);
     return loc;
   };
