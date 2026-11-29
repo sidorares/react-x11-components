@@ -2956,6 +2956,9 @@ An effect's `delay` and `endDelay` may be such a percentage, of the span its
 timeline runs it over, which an `auto` duration fills less those delays,
 and a CSS animation's is drawn so too (Web Animations 2, 4.2); on the
 document's timeline one counts for nothing.
+A script's animation played or paused on one runs its pending task at the
+next frame, once the timeline has taken up the scroll, so one played straight
+after a scroll is ready at where that scroll put it.
 Their times, and an
 animation's on them, are
 `CSSUnitValue` percentages — `CSS.percent()`, `CSSNumericValue.parse()` and
@@ -7879,6 +7882,9 @@ had it.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
+One whose `animation-timeline` comes to the document's keeps its progress
+through its effect, as that much of its timing on the clock (Web Animations 2,
+"setting the timeline of an animation"), where it started again from 0.
 A view timeline's `auto` inset, as `view()` and `view-timeline-inset` have it
 where none is given, is its scroll container's `scroll-padding` — the root's
 for the pane — and for a subject sticky positioning moves, or one in a sticky
