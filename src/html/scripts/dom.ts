@@ -1899,7 +1899,18 @@ export function installDom(
     if (event._related !== undefined) event._related = step.related;
     event._currentTarget = self;
     event._phase = phase;
-    const list: Listener[] | undefined = target._listeners[event._type];
+    let list: Listener[] | undefined = target._listeners[event._type];
+    // a trusted event a target has no listener of is heard by its legacy
+    // name's (DOM 2.10, "inner invoke"), as its type while they run:
+    // `webkitAnimationEnd` for `animationend`, and `mousewheel` for `wheel`
+    // as Blink and WebKit have it
+    const modern = event._type;
+    const legacy =
+      !list?.length && event.isTrusted ? LEGACY_EVENT_TYPES[modern] : undefined;
+    if (legacy && target._listeners[legacy]?.length) {
+      list = target._listeners[legacy];
+      event._type = legacy;
+    }
     // what runs is the list as it was: one a listener adds is not heard
     const listeners = list?.length ? list.slice() : NO_LISTENERS;
     const was = currentEvent;
@@ -1910,6 +1921,7 @@ export function installDom(
     if (!capture && !listeners.some((l) => l.handler)) {
       runHandler(target, self, event);
       if (event._stopNow) {
+        event._type = modern;
         currentEvent = was;
         return;
       }
@@ -1943,7 +1955,17 @@ export function installDom(
       }
       if (event._stopNow) break;
     }
+    event._type = modern;
     currentEvent = was;
+  };
+  /** The legacy names a trusted event is heard by where its own is not
+   *  listened for (`invoke`). */
+  const LEGACY_EVENT_TYPES: Record<string, string> = {
+    animationend: 'webkitAnimationEnd',
+    animationiteration: 'webkitAnimationIteration',
+    animationstart: 'webkitAnimationStart',
+    transitionend: 'webkitTransitionEnd',
+    wheel: 'mousewheel',
   };
 
   /** An event's path at `target`, with what each step of it reads. A node's

@@ -8810,6 +8810,25 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +
+      ' #a{animation:k 20ms} </style><div id="a">a</div><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), r = [];' +
+      'a.addEventListener("webkitAnimationEnd", function (e) { r.push(e.type) });' +
+      'a.dispatchEvent(new AnimationEvent("animationend"));' +
+      'setTimeout(function () {' +
+      '  document.getElementById("out").textContent = r.join(",") +' +
+      '    "|" + new WheelEvent("wheel", { deltaY: 100 }).wheelDeltaY;' +
+      '}, 300);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'webkitAnimationEnd|-120',
+  );
+});
+
 test("a box's indeterminate is a script's, a click takes it off, and :has() follows it", async () => {
   const doc = await hosted(
     '<style>.w:has(:indeterminate) b{color:#ff0000}</style>' +
