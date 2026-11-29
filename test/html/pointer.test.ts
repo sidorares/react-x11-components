@@ -1159,7 +1159,10 @@ test(':active is what a press holds down, all around it and a label’s control,
   const color = (id: string) =>
     el.computedStyle(findById(el.document, id)!)?.color;
   const tree = treeOf(el);
-  assert.strictEqual(color('s'), 'rgb(0, 0, 0)');
+  // the text's own colour, which none of the rules gives
+  const plain = color('s');
+  const field = color('i');
+  assert.ok(plain && plain !== 'rgb(1, 2, 3)');
   // the element and every element around it, the one rule over the other
   el.setActive(findById(el.document, 's')!);
   await act();
@@ -1169,17 +1172,17 @@ test(':active is what a press holds down, all around it and a label’s control,
   // a label's control with it
   el.setActive(findById(el.document, 'l')!);
   await act();
-  assert.strictEqual(color('s'), 'rgb(0, 0, 0)');
+  assert.strictEqual(color('s'), plain);
   assert.strictEqual(color('l'), 'rgb(10, 11, 12)');
   assert.strictEqual(color('i'), 'rgb(7, 8, 9)');
   el.setActive(null);
   await act();
-  assert.strictEqual(color('i'), 'rgb(0, 0, 0)');
+  assert.strictEqual(color('i'), field);
   assert.ok(!el.isActive(findById(el.document, 'l')!));
   // and a hover leaves it as it is
   el.setHover(...pointIn(el, 'away'));
   await act();
-  assert.strictEqual(color('l'), 'rgb(0, 0, 0)');
+  assert.strictEqual(color('l'), plain);
 });
 
 test('the focus names the elements it can restyle the way the pointer does', async () => {
