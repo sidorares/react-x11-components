@@ -2682,7 +2682,18 @@ function registrableSuffix(value: string, host: string): string | null {
   return parsed;
 }
 
+/** What a frame's navigation is referred from, where the frame's own
+ *  document sent it there (`navigateFrame`): that document's address — null
+ *  for one of an opaque origin — and its referrer policy. */
+export interface FrameSource {
+  url: string | null;
+  policy: ReferrerPolicy;
+}
+
 export class DomShared {
+  /** What each frame's document reads as `document.referrer`: the
+   *  referrer its request was made with, or none (`_frameLoaded`). */
+  readonly referrers = new WeakMap<Document, string>();
   readonly inert = new WeakSet<Element>();
   /** The domain `document.domain` was set to (HTML 7.5.2), by the document
    *  whose origin it is (`DomHost._originRoot`): two documents are of one
@@ -8947,18 +8958,15 @@ export class DomHost {
           !!(this.sandbox & SB_ORIGIN)
         );
       }
+      // a frame's document reads what its request was referred from (HTML,
+      // `document.referrer`), a frame's realm its own document's, and the
+      // page its own (`DomShared.referrers`)
       case 'referrer': {
-        // a frame's document of this realm's has the referrer its request
-        // was made with (HTML, `document.referrer`), and the page its own
-        if (a) {
-          const doc = this._node(a);
-          if (doc !== this.document) {
-            return doc instanceof Document
-              ? (this._docReferrers.get(doc) ?? '')
-              : '';
-          }
-        }
-        return this.referrer;
+        const doc = a ? this._node(a) : this.document;
+        if (doc === this.document && this.referrer) return this.referrer;
+        return doc instanceof Document
+          ? (this._s.referrers.get(doc) ?? '')
+          : '';
       }
       // any sandbox, whatever its tokens: none lifts `document.domain`'s flag
       // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
@@ -10881,9 +10889,12 @@ export class DomHost {
      *  (HTML 7.4.2.2, "navigate to a fragment" is neither's). '' for a
      *  navigation to an address. */
     how: '' | 'reload' | 'traverse' = '',
-    /** The frame's own document, where it is what sent it: the referrer is
-     *  made from its address, under its policy (`_frameReferrer`). */
-    source: Document | null = null,
+    /** What sent it there, where that is the frame's own document and not
+     *  this one, which its referrer is made from (`_frameReferrer`): the
+     *  document, whose address and policy are read here, or what a document
+     *  that runs in a realm of its own says of itself, its address as it
+     *  stands — after a `pushState` — and its policy. */
+    source: Document | FrameSource | null = null,
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -10914,7 +10925,7 @@ export class DomHost {
     this._frameNavigated.set(frame, referrerPolicyOf(referrerPolicy));
     // what the referrer is made from, read before the frame lets the
     // document go
-    if (source) {
+    if (source instanceof Document) {
       this._frameSources.set(frame, {
         url:
           this._originOfDocument(source) === 'null'
@@ -10922,7 +10933,8 @@ export class DomHost {
             : this._documentUrl(source) || null,
         policy: this.referrerPolicyOfDocument(source),
       });
-    } else this._frameSources.delete(frame);
+    } else if (source) this._frameSources.set(frame, source);
+    else this._frameSources.delete(frame);
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     this._loadFrame(frame, true, post);
@@ -11534,7 +11546,12 @@ export class DomHost {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         this._unloadFrameDocument(frame);
         if (src) this._frameAt.set(frame, src);
-        else this._blankFrame(frame);
+        else {
+          // an `about:blank` sent to is referred as a fetched one is, its
+          // opaque URL another origin to the policy (HTML 7.4.2.2)
+          const referrer = this._frameReferrer(frame, 'about:blank');
+          this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+        }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing
         if (!src && this.entries && this._loadsFrame(frame)) {
@@ -11700,7 +11717,7 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
-        this._docReferrers.set(doc, referrer ?? '');
+        this._s.referrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
         this._responseReferrers.set(
@@ -13482,15 +13499,14 @@ export class DomHost {
       own || (from ? from.policy : this.documentReferrerPolicy()),
     );
   }
+  /** The address a request this document makes is referred from (Referrer
+   *  Policy, 8.3): none for an opaque origin's. */
+  referrerSourceUrl(): string | null {
+    return this._referrerSource(undefined);
+  }
   /** The frame's own document, where it sent the frame where it is going
    *  (`navigateFrame`). */
-  private _frameSources = new WeakMap<
-    Element,
-    { url: string | null; policy: ReferrerPolicy }
-  >();
-  /** The referrer each frame's document this realm loaded was asked for
-   *  with, which its `document.referrer` says: '' for none. */
-  private _docReferrers = new WeakMap<Document, string>();
+  private _frameSources = new WeakMap<Element, FrameSource>();
   /** The URL a request's referrer is made from (Referrer Policy, 8.3,
    *  steps 2 and 3): its client's for `client`, a document with an opaque
    *  origin having none, and nothing for `no-referrer`. */

@@ -5658,15 +5658,19 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
-- **A frame's document this realm loaded says what referred it, and a
-  navigation of its own is referred by it** (`_docReferrers`, `_frameSources`).
-  Its `referrer` is what its request was made with; and where the frame's own
-  document sends it on — its refresh, a `Refresh` header's or a `<meta>`'s, a
-  link in it — the realm hands the document over as `navigateTo`'s
-  `initiator`, through `away` to `frameNavigate`, and the next request's
-  referrer is made from that document's address under its policy. **Anything
-  new that sends a frame on from its own document passes `initiator`**, or the
-  page is its referrer.
+- **A frame's document says what referred it, and a navigation of its own is
+  referred by it** (`DomShared.referrers`, `_frameSources`). Its `referrer` is
+  what its request was made with, which a realm of its own reads as much as the
+  page realm does for one it runs; and where the frame's own document sends it
+  on — its refresh, a `Refresh` header's or a `<meta>`'s, a link in it — the
+  realm hands the document over as `navigateTo`'s `initiator`, through `away`
+  to `frameNavigate`, and the next request's referrer is made from that
+  document's address under its policy. A frame whose document runs in a realm
+  of its own says that from the navigate seam (`frames.ts`): its address as it
+  stands, after a `pushState`, which the page's tree does not have, and its
+  policy (`FrameSource`). **Anything new that sends a frame on from its own
+  document passes `initiator`, or a `source` to `navigateFrame`**, or the page
+  is its referrer.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as

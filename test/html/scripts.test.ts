@@ -10977,6 +10977,48 @@ test('a srcdoc frame’s realm has its parent’s policies, its referrer policy 
   assert.ok(!fetched.some((r) => r.url === 'https://other.test/x'));
 });
 
+test("a frame's document reads what its request was referred from, and a frame that sends itself on is referred from where it is", async () => {
+  // WPT's navigating-across-documents/source/ and the-history-interface/009:
+  // the page sending the frame is the referrer, and so is the frame sending
+  // itself, at the address its pushState left it at
+  const { text, fetched, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="self.html"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'onload = function () {' +
+      '  f.onload = function () {' +
+      '    document.getElementById("out").textContent = f.contentDocument.referrer;' +
+      '  };' +
+      '  f.contentWindow.location = "b.html";' +
+      '};' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'self.html':
+        '<!doctype html><script>onload = function () { setTimeout(function () {' +
+        'history.pushState(null, "", "pushed.html?1"); location.href = "next.html"; }, 0); };</script>',
+      'next.html': '<!doctype html><p>next</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    PAGE,
+    logs.join('\n'),
+  );
+  await until(
+    () => (fetched.some((r) => r.url.endsWith('/next.html')) ? 'y' : ''),
+    (t) => t !== '',
+    8000,
+  );
+  const next = fetched.find((r) => r.url.endsWith('/next.html'))!;
+  assert.equal(next.referrer, new URL('pushed.html?1', PAGE).href);
+});
+
 test('a srcdoc frame’s view asks for what it draws under its parent’s referrer policy, which it has no response of its own to say', async () => {
   const { asked } = await hostedFrames(
     '<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body>' +
