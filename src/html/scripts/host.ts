@@ -2647,6 +2647,34 @@ function publicSuffixOf(host: string): string {
   return list?.(host) ?? host.slice(host.lastIndexOf('.') + 1);
 }
 
+/** The keys `DomHost.opaqueKey` hands a realm, by the opaque origin. */
+const OPAQUE_KEYS = new WeakMap<object, string>();
+let opaqueKeyCount = 0;
+
+/**
+ * A tuple origin's site, as `Origin.isSameSite` compares them (HTML 7.1.1.2,
+ * "obtain a site"): its scheme and its host's registrable domain, or the
+ * host itself where it has none — an IP address, or a public suffix.
+ */
+function originSite(serialized: string): string {
+  let host: string;
+  let scheme: string;
+  try {
+    ({ hostname: host, protocol: scheme } = new URL(serialized));
+  } catch {
+    return serialized;
+  }
+  let site = host;
+  if (!isAddress(host)) {
+    const suffix = publicSuffixOf(host);
+    if (suffix && suffix !== host && host.endsWith(`.${suffix}`)) {
+      const above = host.slice(0, host.length - suffix.length - 1);
+      site = `${above.slice(above.lastIndexOf('.') + 1)}.${suffix}`;
+    }
+  }
+  return `${scheme}//${site}`;
+}
+
 /**
  * What `document.domain` may be set to from a document whose effective
  * domain is `host` (HTML 7.1.1, "is a registrable domain suffix of or is
@@ -3405,6 +3433,17 @@ export class DomHost {
   get opaqueOrigin(): object | null {
     if (this._origin() !== 'null') return null;
     return this.creatorOrigin ?? this._opaqueOwn;
+  }
+
+  /** What a page's realm tells this document's opaque origin by (HTML
+   *  7.1.1.3, `Origin`): one string for each `opaqueOrigin`, and null for a
+   *  tuple origin. */
+  get opaqueKey(): string | null {
+    const opaque = this.opaqueOrigin;
+    if (!opaque) return null;
+    let key = OPAQUE_KEYS.get(opaque);
+    if (!key) OPAQUE_KEYS.set(opaque, (key = `h${++opaqueKeyCount}`));
+    return key;
   }
 
   /** What this document's sandbox takes from it (`./sandbox.ts`). */
@@ -8851,6 +8890,10 @@ export class DomHost {
       }
       case 'documentOrigin':
         return this._origin();
+      case 'opaqueKey':
+        return this.opaqueKey;
+      case 'originSite':
+        return originSite(text(a));
       // whether the document is a top-level traversable's, which only a
       // traversal there can be canceled in (HTML 7.2.6.10)
       case 'topLevel':

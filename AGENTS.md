@@ -5446,6 +5446,17 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+- **An opaque origin a page holds is a key the host made, wherever it came
+  from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
+  origin by its serialization and an opaque one by a key: the host's for a
+  document's, one key for each `opaqueOrigin` it compares, and one made in the
+  realm for a URL's, which is a new opaque origin each time it is asked for. So
+  **anything new that hands a page an origin it can compare carries the host's
+  key**, as a message across realms does (`__messageAcross`'s fourth input):
+  without it, two messages of one sandbox come from two origins. What has an
+  origin to give is `extractOrigin`'s list, and nothing else is: a `Location`
+  has none, and a `MessageEvent` a page made has none whatever it says, since
+  only a dispatched one is in `messageOrigins`.
 - **A sandbox is flags on the host, by the document** (`sandbox.ts`,
   `DomShared.sandboxes`), and `_origin()` answers from them first, so whatever
   goes by a document's origin holds. Six things are load-bearing. **`'null'` is
