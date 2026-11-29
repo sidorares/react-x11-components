@@ -4218,6 +4218,24 @@ typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
 
+**A selection is its document's, and a range in a shadow tree of that
+document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
+`rangeHere`). The engines add a range an editing host in a shadow root is
+selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
+whether the document is the node's shadow-including root, where they asked
+for its root. A frame's
+document that has no realm of its own has a selection of its own, which its
+window and its document answer, and no host draws: the frame's window had
+the page's, which took no range of the frame's document. And a `Range` a
+same-origin frame's realm made is of no class here, its nodes that realm's,
+so `addRange` takes it at its points into one of this realm's. Three things
+are load-bearing. **Anything new that hands out a document's selection goes
+through `selectionOf`**. **Anything that asks whether a selection can hold a
+node asks `_holds`**, never `getRootNode() === document`. And **a range
+copied from another realm is not the object handed in**, so `getRangeAt(0)`
+answers this realm's copy, where a browser, whose nodes are one object
+whatever realm reads them, answers the same range.
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the
