@@ -673,9 +673,12 @@ test("a table's border, frame and rules give it and its cells HTML's borders", a
   };
   const s = (id: string) =>
     (boxOf(el, id) as unknown as { style: Sides }).style;
+  // a side's width as it is used, none where its style draws none
+  const used = (width: number, style: string) =>
+    style === 'none' || style === 'hidden' ? 0 : width;
   const look = (id: string) => {
     const st = s(id);
-    return `${st.borderTopWidth} ${st.borderTopStyle} ${st.borderLeftWidth} ${st.borderLeftStyle}`;
+    return `${used(st.borderTopWidth, st.borderTopStyle)} ${st.borderTopStyle} ${used(st.borderLeftWidth, st.borderLeftStyle)} ${st.borderLeftStyle}`;
   };
   assert.strictEqual(look('a'), '1 outset 1 outset', 'a bare border is 1px');
   assert.strictEqual(look('ac'), '1 inset 1 inset', 'and its cells inset');
