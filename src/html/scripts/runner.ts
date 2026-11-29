@@ -1306,6 +1306,7 @@ export class ScriptRunner {
       this._paintSeen = null;
       if (this._disposed) return;
       this.host.embedsPainted();
+      this.host.lazyFramesPainted();
       this.host.renderingMoved();
       this.host.othersPainted();
       // and the other windows of its group, whose observers may watch what

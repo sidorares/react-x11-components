@@ -3197,6 +3197,26 @@ export class HtmlViewNode extends Node {
       : null;
   }
 
+  /**
+   * Whether a lazy `<iframe>` is near what can be seen, by what a lazy image
+   * is held to (`_lazyAway`): HTML's lazy load intersection observer, asked
+   * by the host after a paint for each frame whose navigation waits. False
+   * where it has no box, which is near nothing; null where the boxes are not
+   * laid out as the document stands, which a later paint answers.
+   */
+  lazyNear(element: Element): boolean | null {
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing || this._partial) return null;
+    const box = this._boxOf(tree, element);
+    if (!box) return false;
+    // where what the last frame asked of the pane has landed
+    this._painting = true;
+    const seen = this._seenRect();
+    this._painting = false;
+    const shift = this._fixedShift(this._scrolledOrigin());
+    return this._lazyAway(tree, box, seen, shift) !== null;
+  }
+
   /** What can be seen of the document, in `elementRect`'s coordinates. */
   private _seenRect(): Rect {
     const s = this._scale;

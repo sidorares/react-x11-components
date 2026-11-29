@@ -2780,8 +2780,27 @@ names where they differ. Eight things are load-bearing.
 
 A `<base>` changed after an image started to wait resolves it against the new
 one, where HTML has it resolved as it starts (WPT's
-`image-loading-lazy-base-url`), and `<iframe loading="lazy">` is not read:
-what a frame shows is the host's (`renderEmbedded`).
+`image-loading-lazy-base-url`).
+
+**A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
+view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
+`HtmlViewNode.lazyNear`). One with `loading="lazy"`, in its realm's own
+document, where scripts run, sent to its `srcdoc` or to what its `src` names
+but for the `about:blank` it is put in at, keeps its first `about:blank` and
+what it would have gone to — the address its `src` resolved to against the
+base then, its referrer policy then, the blob a blob URL held then — and
+goes there after a paint that finds it near, by the lazy image's distances
+(`_lazyAway`), or as its `loading` turns eager. Three things are
+load-bearing. **It goes at a paint, never in the change that sent it**, as
+HTML's lazy load observer is told at a rendering update, and it holds the
+page's `load` until a paint finds it far (`lazyNear` false): one in view loads
+before the page does, as in every browser, and one below holds nothing; sent
+on while in view, it was loaded at once, and a frame scrolled away in the same
+task went where it was sent eagerly. **Anything new that sends a frame
+somewhere goes through `_loadFrame`**, which asks first, and what a
+`location` sends it to is no attribute's and does not wait. And a frame's
+document with no realm of its own has a view of its own, which the page's
+cannot speak for, so its frames load as they did.
 
 **A cache kept by an element is dropped by what can make it stale.** A
 `refresh()` is an application saying it changed the tree — anything in it,

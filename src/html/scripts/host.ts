@@ -604,6 +604,20 @@ export interface FrameShown {
 }
 
 /** A form's POST into a frame its target names (`navigateFrame`). */
+/** What a lazy `<iframe>`'s navigation began to wait with (`_waitsLazily`):
+ *  the address its `src` resolved to then, against the base the document had
+ *  then, and the blob a blob URL held then. */
+interface LazyFrame {
+  src: string | null;
+  blob: FetchResponse | null;
+}
+
+/** Whether an `<iframe>`'s `loading` attribute is in its Lazy state (HTML
+ *  2.5.7): the keyword in any case, and anything else, or none, is Eager. */
+function lazyFrame(frame: Element): boolean {
+  return (frame.attribs.loading ?? '').toLowerCase() === 'lazy';
+}
+
 export interface FramePost {
   /** Bytes where a file is in it. */
   body: string | Uint8Array;
@@ -709,6 +723,10 @@ export interface HandleInternals {
   /** Whether an `<embed>` may hold a document, by what the document renders
    *  of it (`HtmlViewNode.embedRendered`). Null until it has styles. */
   embedRendered(element: Element): boolean | null;
+  /** Whether a lazy `<iframe>` is near what can be seen, as a lazy image is
+   *  (`HtmlViewNode.lazyNear`): false where it has no box, null where the
+   *  document owes the layout that would say. */
+  lazyNear(element: Element): boolean | null;
   /** Whether the document has something mounted over an embedded element,
    *  as it last reported them (`HtmlViewNode.mountsEmbedded`). Null where it
    *  owes a layout. */
@@ -5684,6 +5702,7 @@ export class DomHost {
           this._forceAsync.set(el, false);
         }
         this._changed(el, 'attributes', name, oldValue);
+        if (name === 'loading') this._lazyLoadingChanged(el);
         // a frame given another address, or another `srcdoc`, goes there:
         // where its document is this realm's, once its `navigate` lets it
         // (`frameAttributeNavigate`), which the address answered is for
@@ -5725,6 +5744,7 @@ export class DomHost {
           ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'disabled' && el.name === 'link') enableLink(el);
           this._changed(el, 'attributes', name, oldValue);
+          if (name === 'loading') this._lazyLoadingChanged(el);
           // a frame that loses its `srcdoc` goes to its `src`, and one that
           // loses its `src` to `about:blank`
           if (this._sendsFrame(el, name, false)) {
@@ -11085,6 +11105,97 @@ export class DomHost {
   }
 
   /**
+   * The `<iframe>`s whose navigation waits to come near what can be seen
+   * (HTML's lazy load resumption steps), each with what it began to wait
+   * with: asked again after each paint (`lazyFramesPainted`), and resumed by
+   * the viewport, or by `loading` turning eager.
+   */
+  private _lazyFrames = new Map<Element, () => void>();
+
+  /**
+   * Whether an `<iframe>`'s navigation waits to be near the viewport (HTML
+   * 4.8.5, "process the iframe attributes", and the "will lazy load element
+   * steps"): one whose `loading` is `lazy`, in a document whose scripts run,
+   * sent to what its `srcdoc` holds or its `src` names, but for the
+   * `about:blank` it is put in at. It keeps the address its `src` resolved
+   * to, the referrer policy and the blob it read as it began to wait, and
+   * holds the document's `load` only for as long as the view does not say
+   * it is far (`lazyNear`), as an iframe in view loads before the page does:
+   * one below it does not hold it at all. It goes at the next paint, never
+   * in the change that sent it, as HTML's lazy load intersection observer
+   * is told at a rendering update.
+   */
+  private _waitsLazily(
+    frame: Element,
+    navigated: boolean,
+    post: FramePost | null,
+  ): boolean {
+    this._lazyFrames.delete(frame);
+    if (
+      frame.name !== 'iframe' ||
+      post ||
+      this._frameSent.has(frame) ||
+      this._frameWritten.has(frame) ||
+      !lazyFrame(frame) ||
+      // the view this realm is lent is its own document's, which is all it
+      // can say is near; a frame's document with no realm of its own has a
+      // view of its own, and its frames load as they did
+      this._ownerOf(frame) !== this.document ||
+      (this._s.sandboxes.get(this.document) ?? 0) & SB_SCRIPTS
+    ) {
+      return false;
+    }
+    const raw = (frame.attribs.src ?? '').trim();
+    if (frame.attribs.srcdoc === undefined) {
+      if (!raw) return false;
+      if (!navigated && /^about:blank(?:[?#]|$)/i.test(raw)) return false;
+    }
+    // never at once, even in view: the lazy load observer is told at a
+    // rendering update, after the change that sent it
+    const near = this._seams.handle.lazyNear?.(frame);
+    if (near === undefined) return false;
+    // what was on its way is dropped: the frame goes where it is sent last
+    this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+    if (near === false) this._frameDone(frame);
+    else this._framesLoading.add(frame);
+    const src = this._frameSrc(frame);
+    const policy = referrerPolicyOf(frame.attribs.referrerpolicy);
+    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    // a `javascript:` one runs its script as it resumes, as a navigation
+    const script =
+      frame.attribs.srcdoc === undefined && /^javascript:/i.test(raw);
+    this._lazyFrames.set(frame, () => {
+      this._lazyFrames.delete(frame);
+      if (src) this._frameNavigated.set(frame, policy);
+      this._loadFrame(frame, navigated || script, null, false, { src, blob });
+    });
+    return true;
+  }
+
+  /** A paint: each lazy `<iframe>` near what can be seen now goes where it
+   *  was waiting to, and one known to be far holds the page's `load` no
+   *  longer. */
+  lazyFramesPainted(): void {
+    for (const [frame, resume] of [...this._lazyFrames]) {
+      if (!this._loadsFrame(frame)) {
+        this._lazyFrames.delete(frame);
+        this._frameDone(frame);
+        continue;
+      }
+      const near = this._seams.handle.lazyNear?.(frame);
+      if (near === undefined || near) resume();
+      else if (near === false) this._frameDone(frame);
+    }
+  }
+
+  /** A `loading` attribute changed: a lazy `<iframe>` that waits and is now
+   *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
+   *  steps). */
+  private _lazyLoadingChanged(frame: Element): void {
+    if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
+  }
+
+  /**
    * A frame navigated to what its `src` names: fetched, made a document of
    * its own — HTML parsed, XML parsed as XML (an SVG drawing, XHTML), an
    * image in an `<img>`, text in a `<pre>`, as a browser shows each — its
@@ -11101,7 +11212,11 @@ export class DomHost {
     /** Whether the frame is being put in the document: an `<iframe>` with
      *  nothing to load hears its `load` there and then. */
     inserted = false,
+    /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
+     *  its address and what it read, as they were when it began to wait. */
+    resumed: LazyFrame | null = null,
   ): void {
+    if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -11180,7 +11295,7 @@ export class DomHost {
       }, 0);
       return;
     }
-    let src = this._frameSrc(frame);
+    let src = resumed ? resumed.src : this._frameSrc(frame);
     // a frame is never its own document's address again, which would hold
     // the page in itself without end (HTML 7.8.1, the iframe's "process the
     // iframe attributes", an ancestor's URL)
@@ -11201,7 +11316,11 @@ export class DomHost {
     }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
-    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    const blob = resumed
+      ? resumed.blob
+      : src && /^blob:/i.test(src)
+        ? this._blobResponse(src)
+        : null;
     // another origin's frame is loaded where the browser draws frames, to
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
