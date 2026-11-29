@@ -15,7 +15,12 @@
 import { isClassicScriptType } from '../dom.js';
 import type { ValueModule } from './script-origin.js';
 import { readDataUrl } from '../network.js';
-import { referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
+import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
@@ -540,9 +545,26 @@ export class PageWorkers implements PageWorkersLike {
       // under (HTML 10.2.5.1, "run a worker", a policy container from its
       // response)
       const own = m.destination !== undefined;
+      // and its `Referer` is its owner's, under its owner's policy, as the
+      // owner was when it made the worker
+      const referrer =
+        own && init.referrer !== undefined
+          ? {
+              from: init.referrer,
+              policy: referrerPolicyOf(init.referrerPolicy),
+            }
+          : undefined;
       void (
         this._seams.script?.(id, m.url, m.type) ??
-        this._load(m.url, id, m.destination, m.mode, own, m.credentials)
+        this._load(
+          m.url,
+          id,
+          m.destination,
+          m.mode,
+          own,
+          m.credentials,
+          referrer,
+        )
       ).then((loaded) =>
         answer(
           typeof loaded === 'object' && loaded !== null
@@ -742,6 +764,9 @@ export class PageWorkers implements PageWorkersLike {
     mode: FetchMode = 'no-cors',
     own = false,
     credentials?: 'omit' | 'same-origin' | 'include',
+    /** Where its `Referer` is made from, and under what policy: the owner's,
+     *  for the worker's own script. Absent, the network's client's. */
+    referrer?: { from: string | null; policy: ReferrerPolicy },
   ): Promise<
     | string
     | null
@@ -770,6 +795,17 @@ export class PageWorkers implements PageWorkersLike {
           mode,
           destination,
           ...(credentials ? { credentials } : {}),
+          // worked out for the first hop, and again at each redirect the
+          // network follows (Fetch 4.1, step 9; 4.4)
+          ...(referrer
+            ? {
+                referrer:
+                  referrer.from === null
+                    ? null
+                    : determineReferrer(referrer.from, url, referrer.policy),
+                referrerPolicy: referrer.policy,
+              }
+            : {}),
         },
         new AbortController().signal,
         id,

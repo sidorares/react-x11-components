@@ -288,9 +288,14 @@ function FrameDocument({
         frame,
         to,
         post ?? null,
-        own?.documentReferrerPolicy() ?? '',
         '',
-        own ? own.referrerSourceUrl() : undefined,
+        '',
+        own
+          ? {
+              url: own.referrerSourceUrl(),
+              policy: own.documentReferrerPolicy(),
+            }
+          : null,
       );
     },
     reload: () => {
@@ -435,8 +440,11 @@ function FrameDocument({
         referrerPolicy,
         '',
         own
-          ? own.referrerSourceUrl()
-          : (host.frameAddressOf(frame) ?? undefined),
+          ? {
+              url: own.referrerSourceUrl(),
+              policy: own.documentReferrerPolicy(),
+            }
+          : document,
       );
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
