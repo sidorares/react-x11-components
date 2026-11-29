@@ -42,6 +42,7 @@ import { controlAnswers } from './control-state.js';
 import { hx } from './hx.js';
 import {
   attr,
+  autofocusProcessed,
   isDropDown,
   isElement,
   isCheckable,
@@ -907,6 +908,8 @@ export function useForms(options: FormsOptions): Forms {
     // what happens by itself, which a sandbox with no `allow-scripts` has
     // none of (HTML 6.6.5, "flush autofocus candidates")
     if (sandboxed & SB_AUTOMATIC) return;
+    // nor where a dialog's focusing steps have done with it
+    if (autofocusProcessed(document)) return;
     const wants = rects.find((r) => attr(r.element, 'autofocus') !== undefined);
     if (!wants) return;
     autofocused.current = document;

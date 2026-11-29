@@ -2026,6 +2026,18 @@ selection goes through `Forms.setSelection`.** It keeps the selection for a
 widget not mounted yet, and it notes it as `seen`, so the user's next key
 is not told as `select` for the script's selection.
 
+**A focusable area is the host's to say, rendered and not inert** (the
+`focusable` op, HTML 6.6.2): the markup's answer (`focusableElement`) is
+asked of an element with a box, which a `hidden` one and what a closed
+dialog holds have none of, and the op says whether Tab reaches it too, since
+a dialog's focus delegate takes only that. The realm's `focusDelegate` is the
+one algorithm a host that delegates its focus and a dialog are asked by, and
+`autofocusDelegate` what a popover is: **anything new that picks what takes
+the focus in an element goes through them**, never a selector of what might
+be focusable, which took a hidden `autofocus` textarea and a button in a
+closed dialog. A script's `focus()` of an element in no document does
+nothing, and leaves the focus where it was.
+
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the

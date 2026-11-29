@@ -10131,6 +10131,52 @@ test('showModal puts a dialog in the top layer: :modal matches it, it is centred
   assert.equal(doc.view.computedStyle(doc.byId('d'))?.position, 'absolute');
 });
 
+test('a dialog focuses what in it is a focusable area: not one hidden, disabled or in a closed dialog, and the first Tab reaches where nothing is autofocus', async () => {
+  // WPT dialog-autofocus, show-modal-focusing-steps,
+  // dialog-focusing-steps-disconnected
+  const doc = await hosted(
+    '<button id="outer" autofocus>outer</button>' +
+      '<dialog id="a"><button id="a1">1</button>' +
+      '<input autofocus disabled><textarea autofocus hidden></textarea>' +
+      '<dialog><button autofocus>closed</button></dialog>' +
+      '<div><span><button id="a2" autofocus>2</button></span></div>' +
+      '<button id="a3" autofocus>3</button></dialog>' +
+      '<dialog id="b"><span id="b0" tabindex="-1">no tab</span>' +
+      '<button id="b1" hidden>hidden</button><button id="b2">2</button></dialog>' +
+      '<input id="kept"><p id="out"></p><script>' +
+      'var r = [];' +
+      'function opened(id, modal) { var d = document.getElementById(id);' +
+      '  modal ? d.showModal() : d.show();' +
+      '  r.push(id + ":" + document.activeElement.id); d.close(); }' +
+      'opened("a", true); opened("b", true); opened("a", false);' +
+      // one in no document moves no focus
+      'var gone = document.createElement("dialog"); gone.innerHTML = "<button>x</button>";' +
+      'document.getElementById("kept").focus(); gone.show();' +
+      'r.push("gone:" + document.activeElement.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'a:a2|b:b2|a:a2|gone:kept');
+});
+
+test("a dialog's focusing steps put an end to the page's autofocus", async () => {
+  // WPT dialog-focusing-steps-prevent-autofocus
+  const doc = await hosted(
+    '<dialog id="d"></dialog><p id="out"></p><script>' +
+      'var d = document.getElementById("d"); d.show(); d.close();' +
+      'var input = document.createElement("input"); input.id = "auto"; input.autofocus = true;' +
+      'document.body.insertBefore(input, d);' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = "active:" + document.activeElement.tagName; }, 50); }); });' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'active:BODY');
+});
+
 test('what a modal dialog blocks takes no focus from a script, and does again once the dialog is taken out', async () => {
   // WPT remove-dialog-should-unblock-document, inert-node-is-unfocusable
   const doc = await hosted(

@@ -1585,6 +1585,22 @@ export function topLayerIn(
   });
 }
 
+/** The documents whose autofocus is done with (HTML 6.6.5, the "autofocus
+ *  processed flag"), as a dialog's focusing steps set it: what the realm's
+ *  flush asks of its host, and `<Html>`'s own autofocus of a control asks
+ *  here. */
+const AUTOFOCUS_PROCESSED = new WeakSet<AnyNode>();
+
+/** Set a document's autofocus processed flag. */
+export function setAutofocusProcessed(doc: AnyNode): void {
+  AUTOFOCUS_PROCESSED.add(doc);
+}
+
+/** Whether a document's autofocus processed flag is set. */
+export function autofocusProcessed(doc: AnyNode): boolean {
+  return AUTOFOCUS_PROCESSED.has(doc);
+}
+
 /**
  * Whether `:defined` matches an element (HTML 4.16.3): an element whose
  * custom element state is "uncustomized" or "custom". One whose name is a

@@ -102,6 +102,7 @@ import {
   setCustomStates,
   parsedNullRegistries,
   parsedWithNullRegistry,
+  setAutofocusProcessed,
   setModal,
   setPopoverOpen,
   shadowRootAround,
@@ -216,7 +217,7 @@ import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
-import { focusableElement, isInert } from '../focus.js';
+import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { RenderBlocking } from './render-blocking.js';
@@ -6004,10 +6005,34 @@ export class DomHost {
       case 'shadowDelegates':
         return (this._node(a) as ShadowRoot).delegatesFocus;
       // whether an element is a focusable area of itself (HTML 6.6.2):
-      // what a host that delegates its focus hands it to
+      // what a host that delegates its focus hands it to, and what a
+      // dialog's focusing steps look for in it. One that is not rendered is
+      // none, as `hidden` makes it, or a closed dialog around it: 2 for one
+      // Tab reaches too, which is all a dialog's steps take, 1 for one it
+      // does not, 0 for none
       case 'focusable': {
         const el = this._element(a);
-        return focusableElement(el) && !isInert(el);
+        if (!focusableElement(el) || isInert(el)) return 0;
+        this.flush();
+        const shown =
+          this._handle.checkVisibility?.(el, {
+            opacity: false,
+            visibility: true,
+          }) ?? !!this._handle.elementRect(el);
+        if (!shown) return 0;
+        return isTabbable(el) ? 2 : 1;
+      }
+      // a dialog's focusing steps put an end to autofocus in the top-level
+      // document of their own origin (HTML 4.11.4.2): its candidates go,
+      // and its autofocus processed flag is set
+      case 'autofocusProcessed': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        if (top !== this && top.origin !== this.origin) return null;
+        top._autofocused = true;
+        top._autofocus = [];
+        setAutofocusProcessed(top.document);
+        return null;
       }
       // a declarative root whose registry is null, which the page's
       // registries are kept by
@@ -8485,8 +8510,9 @@ export class DomHost {
       case 'focus': {
         this.flush();
         const el = this._element(a);
-        // an inert element is no focusable area, and the focusing steps
-        // leave the focus where it was (HTML 6.6.3, 6.3)
+        // one in no document, and an inert one, is no focusable area, and
+        // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
+        if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
