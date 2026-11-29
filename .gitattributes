@@ -1,0 +1,4 @@
+# Two branches that each add a test at the same place keep both: see
+# scripts/merge-insertions.mjs, and `npm run setup:git` to turn it on.
+test/**/*.test.ts merge=insertions
+test/*.test.ts merge=insertions
