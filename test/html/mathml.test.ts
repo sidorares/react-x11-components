@@ -5,7 +5,7 @@
 // markup in STIX Two Math, where that face is installed.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import React from 'react';
 import { cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
@@ -30,6 +30,35 @@ function boxIn(node: DrawnNode, id: string): Box {
 
 const right = (b: Box) => b.x + b.width;
 const bottom = (b: Box) => b.y + b.height;
+
+/** How far `font-size: math` scales a script `levels` down from 0 in the
+ *  harness, whose `math` family falls back to its sans-serif face: Arial on a
+ *  Mac, with no MATH table, and DejaVu Sans on Linux, whose table says 80%
+ *  and 60%. Read from the face's file, as the cascade reads its table. */
+function harnessScale(levels: number): number {
+  const path = FONTS?.['sans-serif'];
+  let scales: { script: number; scriptScript: number } | null = null;
+  if (path) {
+    const bytes = readFileSync(path);
+    const sfnt = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < sfnt.getUint16(4); i += 1) {
+      const record = 12 + i * 16;
+      if (bytes.toString('latin1', record, record + 4) !== 'MATH') continue;
+      const at = sfnt.getUint32(record + 8);
+      const table = parseMathTable(
+        bytes.subarray(at, at + sfnt.getUint32(record + 12)),
+        1000,
+      );
+      if (table) {
+        scales = {
+          script: table.constants.scriptPercentScaleDown / 100,
+          scriptScript: table.constants.scriptScriptPercentScaleDown / 100,
+        };
+      }
+    }
+  }
+  return mathFontScale(0, levels, scales);
+}
 
 test('math-depth scales a script by the face’s own fraction, or 0.71 a level', () => {
   // no MATH table: 0.71 a level, either way
@@ -229,10 +258,10 @@ metric(
     const sub = boxIn(node, 'sub');
     const sup = boxIn(node, 'sup');
     assert.equal(base.style.fontSize, 20);
-    // the face's own scale where `math` finds one with a MATH table, as
-    // fontconfig does on Linux, and 0.71 where it does not
-    const scale = sub.style.fontSize / 20;
-    assert.ok(scale > 0.5 && scale < 0.8, `a script at ${scale}`);
+    assert.ok(
+      Math.abs(sub.style.fontSize - 20 * harnessScale(1)) < 0.01,
+      `a script at ${sub.style.fontSize}`,
+    );
     assert.equal(sup.style.fontSize, sub.style.fontSize);
     assert.ok(sub.x >= right(base) - 0.01 && sup.x >= right(base) - 0.01);
     assert.ok(bottom(sub) > bottom(base), 'the subscript hangs below');
@@ -250,13 +279,17 @@ metric(
         '<msub><mn id=sb>0</mn><mn id=ss>1</mn></msub>' +
         '<mover accent=true><mn id=ob>0</mn><mn id=oa>1</mn></mover></math></div>',
     );
-    // a level down and two, by whatever scale the face says (`mathFontScale`
-    // is held to its numbers above)
     const one = boxIn(node, 'ss').style.fontSize;
     assert.equal(boxIn(node, 'b').style.fontSize, 100);
-    assert.ok(one > 50 && one < 80, `one level down: ${one}`);
+    assert.ok(
+      Math.abs(one - 100 * harnessScale(1)) < 0.01,
+      `one level down: ${one}`,
+    );
     const two = boxIn(node, 'i').style.fontSize;
-    assert.ok(two > 25 && two < one - 5, `two levels down: ${two}`);
+    assert.ok(
+      Math.abs(two - 100 * harnessScale(2)) < 0.01,
+      `two levels down: ${two}`,
+    );
     assert.equal(boxIn(node, 'sb').style.fontSize, 100);
     // what a script holds is at its depth, as it inherits it
     const { node: nested } = await render(
