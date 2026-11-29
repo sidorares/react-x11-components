@@ -10093,42 +10093,76 @@ export function installDom(
   const focusedIn = (doc: Any): Any =>
     wrap(Number(call('active', doc === document ? undefined : doc._id))) ??
     doc.body;
+  /** The shadow root of a host, closed or open, or null. */
+  const shadowRootOf = (el: Any): Any => {
+    const id = Number(call('shadowRoot', el._id, true));
+    return id ? wrap(id) : null;
+  };
   /** The shadow root of a host whose focus it delegates, or null. */
   const delegatesFocusOf = (el: Any): Any => {
-    const id = Number(call('shadowRoot', el._id, true));
-    if (!id) return null;
-    const root = wrap(id);
+    const root = shadowRootOf(el);
     return root && call('shadowDelegates', root._id) === true ? root : null;
   };
-  /** HTML 6.6.3, "focus delegate": what is in a host's shadow tree that
-   *  takes its focus — an autofocus one first, then the first focusable
-   *  area in tree order, a host in it that delegates its own standing for
-   *  what it delegates to. Its slotted children are the host's, not its
-   *  tree's. */
-  const focusDelegate = (host: Any): Any => {
-    const root = delegatesFocusOf(host);
-    if (!root) return null;
-    const descendants: Any[] = [];
-    const walk = (node: Any): void => {
-      for (let c = node.firstChild; c; c = c.nextSibling) {
+  /** Whether an element is a focusable area (HTML 6.6.2), the host says,
+   *  rendered and not inert: 2 where Tab reaches it, 1 where it does not,
+   *  0 where it is none. */
+  const focusAreaKind = (el: Any): number => Number(call('focusable', el._id));
+  /** The element descendants of a node in tree order, its shadow trees
+   *  not among them. */
+  const elementDescendants = (node: Any): Any[] => {
+    const out: Any[] = [];
+    const walk = (at: Any): void => {
+      for (let c = at.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1) continue;
-        descendants.push(c);
+        out.push(c);
         walk(c);
       }
     };
-    walk(root);
-    const areaOf = (el: Any): Any => {
-      if (call('focusable', el._id) === true) return el;
-      return delegatesFocusOf(el) ? focusDelegate(el) : null;
-    };
-    for (const el of descendants) {
-      if (el.hasAttribute('autofocus')) {
-        const area = areaOf(el);
-        if (area) return area;
-      }
+    walk(node);
+    return out;
+  };
+  /** HTML 6.6.3, "get the focusable area" of what is not a focusable area
+   *  itself: for a host that delegates its focus, what in it has the focus
+   *  already, else its focus delegate. */
+  const focusableAreaOf = (el: Any): Any => {
+    if (!delegatesFocusOf(el)) return null;
+    const active = focusedIn(el.ownerDocument ?? document);
+    for (let at = active; at;) {
+      if (at === el) return active;
+      const parent = at.parentNode;
+      at = parent instanceof ShadowRoot ? parent.host : parent;
     }
+    return focusDelegate(el);
+  };
+  /** HTML 6.6.3, "autofocus delegate": the first of a node's descendants
+   *  with `autofocus` that is a focusable area, or has one. */
+  const autofocusDelegate = (where: Any, descendants?: Any[]): Any => {
+    for (const el of descendants ?? elementDescendants(where)) {
+      if (!el.hasAttribute('autofocus')) continue;
+      const area = focusAreaKind(el) ? el : focusableAreaOf(el);
+      if (area) return area;
+    }
+    return null;
+  };
+  /** HTML 6.6.3, "focus delegate": what takes the focus of a host whose
+   *  shadow root delegates it, or of a dialog — what in it is `autofocus`
+   *  first, then the first focusable area in tree order, which for a
+   *  dialog has to be one Tab reaches, a host in it that delegates its
+   *  own standing for what it delegates to. A host's slotted children are
+   *  the host's, not its tree's. Null for anything else, and for a host
+   *  whose root keeps its focus. */
+  const focusDelegate = (target: Any): Any => {
+    const root = shadowRootOf(target);
+    if (root && call('shadowDelegates', root._id) !== true) return null;
+    const dialog = target instanceof HTMLDialogElement;
+    if (!root && !dialog) return null;
+    const descendants = elementDescendants(root ?? target);
+    const auto = autofocusDelegate(null, descendants);
+    if (auto) return auto;
     for (const el of descendants) {
-      const area = areaOf(el);
+      const kind = focusAreaKind(el);
+      if (dialog ? kind === 2 : kind > 0) return el;
+      const area = focusableAreaOf(el);
       if (area) return area;
     }
     return null;
@@ -13371,20 +13405,19 @@ export function installDom(
       false,
     );
   };
-  /** What can take the focus in a dialog that has nothing `autofocus`. */
-  const FOCUSABLE_IN_DIALOG =
-    'a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),iframe,summary,[tabindex],[contenteditable]:not([contenteditable=false])';
   /** HTML 4.11.4.2, "dialog focusing steps": the dialog where it is
-   *  `autofocus`, else the first focusable area in it with `autofocus`,
-   *  else the first, else the dialog. */
+   *  `autofocus`, else its focus delegate — what in it is `autofocus` and
+   *  a focusable area, else the first Tab reaches — else the dialog. What
+   *  is hidden, disabled, inert or in a closed dialog in it is none. And
+   *  then the top-level document's autofocus is done with, so that an
+   *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
-    let control: Any = el.hasAttribute('autofocus') ? el : null;
-    if (!control) {
-      const found = Array.from(el.querySelectorAll(FOCUSABLE_IN_DIALOG));
-      control =
-        found.find((c: Any) => c.hasAttribute('autofocus')) ?? found[0] ?? el;
-    }
+    const control = el.hasAttribute('autofocus')
+      ? el
+      : (focusDelegate(el) ?? el);
     control.focus();
+    call('autofocusProcessed');
+    autofocusDone = true;
   };
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
    *  given back, and `close` told in a task of its own. */
@@ -15160,13 +15193,13 @@ export function installDom(
       }
       state.trigger = source ?? null;
       state.openedAt = opened += 1;
-      // HTML's "popover focusing steps": a dialog's own, or what in it is
-      // `autofocus`, and nothing where nothing is
+      // HTML's "popover focusing steps": a dialog's own, or its autofocus
+      // delegate, and nothing where it has none
       if (el instanceof HTMLDialogElement) focusDialog(el);
       else {
         const control = el.hasAttribute('autofocus')
           ? el
-          : el.querySelector('[autofocus]');
+          : autofocusDelegate(el);
         control?.focus();
       }
       state.previous = restore ? focused : null;
