@@ -5492,6 +5492,25 @@ closes a way out a DOM binding opens by accident:
   origin under `same-origin` opens one in a group of its own instead
   (`opensNoOpener`), which is a window with no opener, and so does every window
   with no opener a sandbox opens (`openApart`, below).
+- **A document's agent cluster is decided once, as its runner is made**
+  (`agent-cluster.ts`, HTML 7.1.2.2). Its group is its `DomShared`, and the
+  group's history says where each origin went first: by its site, or by its
+  origin where its response asked with `Origin-Agent-Cluster: ?1` over a secure
+  context, or where the group is cross-origin isolated. Every later document of
+  that origin in the group goes the same way, whatever it asks, and an opaque
+  origin is a cluster of its own. Three things are load-bearing. **The key is
+  worked out before the document's realm is made, whether anything asks**, since
+  a document that asks nothing still places its origin for the next one.
+  **What only an agent cluster shares is held to the host's key, both ends**
+  (`agentCluster()`, the `agentCluster` op): a `WebAssembly.Module` (`J`) and a
+  track (`T`) cross a string with the sender's key in it, and the receiver makes
+  them again only under its own, else a `messageerror`. A module crosses as the
+  bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate` and
+  the streaming forms; one from the constructor has none, and is no clone's.
+  **An origin-keyed document's `document.domain` relaxes nothing**
+  (`_setDomain`): the setter checks its value, throws what it would throw, and
+  sets nothing, so two such documents of a site never link. Anything new that
+  only an agent cluster may share asks the key the same way.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
