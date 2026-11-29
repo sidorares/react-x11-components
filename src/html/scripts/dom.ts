@@ -15876,8 +15876,15 @@ export function installDom(
           slot.to = undefined;
           slot.navState = navState;
           // the document again, whatever fragment it is at: no fragment
-          // navigation of the one it replaces
-          call('frameNavigate', frame._id, at(), '', 'reload');
+          // navigation of the one it replaces — referred by the document
+          // itself where its refresh is what reloads it
+          call(
+            'frameNavigate',
+            frame._id,
+            at(),
+            '',
+            refreshing === owner.doc ? -refreshing._id : 'reload',
+          );
         },
         // past this frame's own entries there is nowhere: a frame is not
         // joint with its tab's history yet
@@ -43357,6 +43364,9 @@ export function installDom(
    * the document's own, which `navigate` is told of, and else a replace. One
    * a document; a `javascript:` one goes nowhere.
    */
+  /** The document whose refresh is reloading it, while it does: what the
+   *  reload is referred by. */
+  let refreshing: Any = null;
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
     const refresh = (found: { seconds: number; url: string }): void => {
@@ -43365,8 +43375,14 @@ export function installDom(
       setTimer(
         () => {
           if (!s.ctx.active() || s.ctx.owner() !== doc) return;
-          if (found.url === s.ctx.url()) void nav.reload();
-          else navigateTo(s, found.url, 'replace', { initiator: doc });
+          if (found.url === s.ctx.url()) {
+            refreshing = doc;
+            try {
+              void nav.reload();
+            } finally {
+              refreshing = null;
+            }
+          } else navigateTo(s, found.url, 'replace', { initiator: doc });
         },
         Math.min(found.seconds, 2 ** 31 / 1000 - 1) * 1000,
         [],

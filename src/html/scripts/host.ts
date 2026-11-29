@@ -7056,15 +7056,18 @@ export class DomHost {
           return null;
         }
         // `reload`, `traverse`, or the document that asked, by its id,
-        // where it was the frame's own: its refresh, a link in it
-        const how = typeof d === 'number' ? '' : text(d);
-        const asked = typeof d === 'number' && d ? this._node(d) : null;
+        // where it was the frame's own: its refresh, a link in it — and
+        // its id negated where it asked for itself again, its refresh to its
+        // own address
+        const how = typeof d === 'number' ? (d < 0 ? 'reload' : '') : text(d);
+        const asked =
+          typeof d === 'number' && d ? this._node(Math.abs(d)) : null;
         const source =
           asked instanceof Document && asked === shown ? asked : null;
         // a reload or a step of a frame whose document is this realm's;
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {
-          this.navigateFrame(frame, text(b), null, text(c), how);
+          this.navigateFrame(frame, text(b), null, text(c), how, source);
         } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
         return null;
       }
