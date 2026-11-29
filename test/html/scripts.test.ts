@@ -8810,6 +8810,21 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test("scrollIntoView lines an element up by its scroller's direction: start is the right edge in rtl", async () => {
+  const doc = await hosted(
+    '<div id="s" style="direction:rtl;overflow:hidden;width:100px;height:50px">' +
+      '<div style="width:400px;height:10px;position:relative">' +
+      '<b id="t" style="position:absolute;right:200px;width:50px;height:10px"></b>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), t = document.getElementById("t");' +
+      't.scrollIntoView({ inline: "start" }); var a = s.scrollLeft;' +
+      't.scrollIntoView({ inline: "end" }); var b = s.scrollLeft;' +
+      'document.getElementById("out").textContent = a + "|" + b;' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
+});
+
 test("a box's indeterminate is a script's, a click takes it off, and :has() follows it", async () => {
   const doc = await hosted(
     '<style>.w:has(:indeterminate) b{color:#ff0000}</style>' +
