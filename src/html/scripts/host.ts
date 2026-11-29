@@ -8362,6 +8362,9 @@ export class DomHost {
       case 'focus': {
         this.flush();
         const el = this._element(a);
+        // an inert element is no focusable area, and the focusing steps
+        // leave the focus where it was (HTML 6.6.3, 6.3)
+        if (isInert(el)) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
