@@ -15859,9 +15859,15 @@ export function installDom(
         // `about:blank` keeps its session too (`frameWindowOf`)
         doc: () => frameDocumentOf(frame) ?? doc,
         target,
-        away: (url, replace, referrerPolicy) => {
+        away: (url, replace, referrerPolicy, initiator) => {
           slot.pending = replace ? 'replace' : 'push';
-          call('frameNavigate', frame._id, url, referrerPolicy ?? '');
+          call(
+            'frameNavigate',
+            frame._id,
+            url,
+            referrerPolicy ?? '',
+            initiator?._id ?? 0,
+          );
         },
         tellsFragments: false,
         reload: (navState) => {
@@ -26323,7 +26329,9 @@ export function installDom(
       if (at) at.href = v;
     }
     get referrer(): string {
-      return this === document ? str(call('referrer')) : '';
+      return str(
+        this === document ? call('referrer') : call('referrer', this._id),
+      );
     }
     // the domain it was set to, else its origin's host (HTML 7.5.2)
     get domain(): string {
@@ -41838,7 +41846,14 @@ export function installDom(
     target: Any;
     /** A navigation to another document, the host's, under the referrer
      *  policy of the link that started it, where one did. */
-    away(url: string, replace: boolean, referrerPolicy?: string): void;
+    away(
+      url: string,
+      replace: boolean,
+      referrerPolicy?: string,
+      /** The document that asked, where the caller knows it
+       *  (`navigateTo`'s `initiator`). */
+      initiator?: Any,
+    ): void;
     /** Whether the host hears of a fragment navigation too: the page's
      *  does, which a browser keeps an entry of its own for and scrolls. */
     tellsFragments: boolean;
@@ -43335,7 +43350,8 @@ export function installDom(
   };
   /**
    * HTML, "shared declarative refresh steps", for a document as it
-   * finishes loading: its first `<meta http-equiv=refresh>` that is a
+   * finishes loading: its response's `Refresh` header, else its first
+   * `<meta http-equiv=refresh>`, that is a
    * directive, once its seconds are up and the document is still the one
    * shown, sends its window to the address it names — a reload where that is
    * the document's own, which `navigate` is told of, and else a replace. One
@@ -43343,6 +43359,31 @@ export function installDom(
    */
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
+    const refresh = (found: { seconds: number; url: string }): void => {
+      doc._refreshing = true;
+      if (JAVASCRIPT_URL.test(found.url)) return;
+      setTimer(
+        () => {
+          if (!s.ctx.active() || s.ctx.owner() !== doc) return;
+          if (found.url === s.ctx.url()) void nav.reload();
+          else navigateTo(s, found.url, 'replace', { initiator: doc });
+        },
+        Math.min(found.seconds, 2 ** 31 / 1000 - 1) * 1000,
+        [],
+        false,
+      );
+    };
+    // a `Refresh` header the document's response came with, which is read
+    // as the document is made and so comes before any `<meta>` of its
+    // (HTML 7.4.6.1, "create and initialize a `Document` object")
+    const header = call('refreshHeader', doc._id);
+    if (typeof header === 'string' && header) {
+      const found = parseRefresh(header, s.ctx.url(), str(doc.baseURI));
+      if (found) {
+        refresh(found);
+        return;
+      }
+    }
     for (const meta of Array.from(doc.getElementsByTagName('meta')) as Any[]) {
       if (str(meta.getAttribute('http-equiv')).toLowerCase() !== 'refresh') {
         continue;
@@ -43352,18 +43393,7 @@ export function installDom(
       const at = s.ctx.url();
       const found = parseRefresh(str(content), at, str(doc.baseURI));
       if (!found) continue;
-      doc._refreshing = true;
-      if (JAVASCRIPT_URL.test(found.url)) return;
-      setTimer(
-        () => {
-          if (!s.ctx.active() || s.ctx.owner() !== doc) return;
-          if (found.url === s.ctx.url()) void nav.reload();
-          else navigateTo(s, found.url, 'replace');
-        },
-        Math.min(found.seconds, 2 ** 31 / 1000 - 1) * 1000,
-        [],
-        false,
-      );
+      refresh(found);
       return;
     }
   };
@@ -43535,7 +43565,12 @@ export function installDom(
     // the host hears of another document where nothing kept the navigation
     // in this one
     if (went === 'other' && !options.hostFollows) {
-      s.ctx.away(url, type === 'replace', linkReferrerPolicy(options));
+      s.ctx.away(
+        url,
+        type === 'replace',
+        linkReferrerPolicy(options),
+        options.initiator,
+      );
     }
     return went;
   };
