@@ -41,6 +41,7 @@ import type { HtmlGLContext, HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import { setFrameIdBase, takeFrame } from '../frame-store.js';
 import type { GLAsk, TextAsk } from './workers.js';
 import type { CanvasText } from '../canvas-text.js';
+import type { FontFaceInit } from '../css/parse.js';
 
 declare const AbortController: AbortControllerClass;
 declare const performance: { now(): number };
@@ -378,6 +379,14 @@ const pageText = (() => {
       setting: unknown,
       stroke: number,
     ) => ask(['raster', font, string, size, setting as never, stroke]).value,
+    // a face of this worker's `fonts`, registered in the page's engine
+    // before the thread wakes
+    face: (
+      id: number,
+      family: string,
+      init: FontFaceInit,
+      bytes: Uint8Array | null,
+    ) => ask(['face', id, family, init, bytes]).value === true,
   };
   return (): CanvasText | null =>
     has() ? (text as unknown as CanvasText) : null;

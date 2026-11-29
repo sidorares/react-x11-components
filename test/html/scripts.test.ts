@@ -1339,6 +1339,41 @@ test('a module the page made a blob of is read as it is imported, is one module 
   );
 });
 
+test("a module's error is told before its element's load, one that did not parse is the same SyntaxError for every script of it, and an inline one's line is the document's", async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      'var errors = [];' +
+      "window.addEventListener('error', function (e) {" +
+      '  errors.push(e.error);' +
+      "  note('error:' + (e.error && e.error.name) + (e.filename.endsWith('/page.html') ? '@' + e.lineno : ''));" +
+      '});' +
+      "window.onload = function () { note('same:' + (errors[2] === errors[3] && errors[3] === errors[4])); note('load') };" +
+      '</script>' +
+      '<script type="module" src="throw.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="throw.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="bad.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="bad.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="imports-bad.js" onload="note(\'loaded\')"></script>' +
+      '</head><body>\n\n<script type="module">\nnoSuchName;\n</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/throw.js':
+          "var e = new Error('x'); e.name = 'Thrown'; throw e;",
+        'https://example.test/dir/bad.js': '%!#$@',
+        'https://example.test/dir/imports-bad.js': "import './bad.js';",
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('load'));
+  assert.equal(
+    log,
+    'error:Thrown loaded error:Thrown loaded' +
+      ' error:SyntaxError loaded error:SyntaxError loaded' +
+      ' error:SyntaxError loaded error:ReferenceError@4 same:true load',
+  );
+});
+
 test('a page sees what the parser puts in the document after its first script, as mutation records', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -5698,6 +5733,44 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
       '0',
       'aé!',
     ].join('|'),
+  );
+});
+
+test("a form's entry list has its submitter where it stands, each dirname's directionality, and UTF-8 for _charset_", async () => {
+  // WPT dirname-*, constructing-form-data-set, hidden-charset-case-sensitive
+  const doc = await hosted(
+    '<form id="f"><input name="t" dirname="t.dir" value="x">' +
+      '<input type="submit" id="s" name="s" value="go" dirname="s.dir">' +
+      '<div dir="rtl"><textarea name="a" dirname="a.dir">y</textarea></div>' +
+      '<input dir="auto" name="u" dirname="u.dir" value="א">' +
+      '<input type="number" name="n" dirname="n.dir" value="1">' +
+      '<input type="hidden" name="_CHARSET_">' +
+      '<button id="b" name="b" value="bv">b</button></form>' +
+      '<form id="other"><button id="ob">x</button></form>' +
+      '<p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function list(fd) { return Array.from(fd.entries()).map(function (e) { return e.join("="); }).join(","); }' +
+      'r.push(list(new FormData(f)));' +
+      'r.push(list(new FormData(f, document.getElementById("s"))));' +
+      'r.push(list(new FormData(f, document.getElementById("b"))));' +
+      'try { new FormData(f, document.querySelector("input")); } catch (e) { r.push(e.name); }' +
+      'try { new FormData(f, document.getElementById("ob")); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  const fields = 't=x,t.dir=ltr';
+  const rest = 'a=y,a.dir=rtl,u=א,u.dir=rtl,n=1,_CHARSET_=UTF-8';
+  assert.equal(
+    text,
+    [
+      `${fields},${rest}`,
+      `${fields},s=go,s.dir=ltr,${rest}`,
+      `${fields},${rest},b=bv`,
+      'TypeError',
+      'NotFoundError',
+    ].join('|'),
+    doc.logs.join('\n'),
   );
 });
 
@@ -10082,6 +10155,52 @@ test('showModal puts a dialog in the top layer: :modal matches it, it is centred
   assert.equal(doc.view.computedStyle(doc.byId('d'))?.position, 'absolute');
 });
 
+test('a dialog focuses what in it is a focusable area: not one hidden, disabled or in a closed dialog, and the first Tab reaches where nothing is autofocus', async () => {
+  // WPT dialog-autofocus, show-modal-focusing-steps,
+  // dialog-focusing-steps-disconnected
+  const doc = await hosted(
+    '<button id="outer" autofocus>outer</button>' +
+      '<dialog id="a"><button id="a1">1</button>' +
+      '<input autofocus disabled><textarea autofocus hidden></textarea>' +
+      '<dialog><button autofocus>closed</button></dialog>' +
+      '<div><span><button id="a2" autofocus>2</button></span></div>' +
+      '<button id="a3" autofocus>3</button></dialog>' +
+      '<dialog id="b"><span id="b0" tabindex="-1">no tab</span>' +
+      '<button id="b1" hidden>hidden</button><button id="b2">2</button></dialog>' +
+      '<input id="kept"><p id="out"></p><script>' +
+      'var r = [];' +
+      'function opened(id, modal) { var d = document.getElementById(id);' +
+      '  modal ? d.showModal() : d.show();' +
+      '  r.push(id + ":" + document.activeElement.id); d.close(); }' +
+      'opened("a", true); opened("b", true); opened("a", false);' +
+      // one in no document moves no focus
+      'var gone = document.createElement("dialog"); gone.innerHTML = "<button>x</button>";' +
+      'document.getElementById("kept").focus(); gone.show();' +
+      'r.push("gone:" + document.activeElement.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'a:a2|b:b2|a:a2|gone:kept');
+});
+
+test("a dialog's focusing steps put an end to the page's autofocus", async () => {
+  // WPT dialog-focusing-steps-prevent-autofocus
+  const doc = await hosted(
+    '<dialog id="d"></dialog><p id="out"></p><script>' +
+      'var d = document.getElementById("d"); d.show(); d.close();' +
+      'var input = document.createElement("input"); input.id = "auto"; input.autofocus = true;' +
+      'document.body.insertBefore(input, d);' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = "active:" + document.activeElement.tagName; }, 50); }); });' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'active:BODY');
+});
+
 test('what a modal dialog blocks takes no focus from a script, and does again once the dialog is taken out', async () => {
   // WPT remove-dialog-should-unblock-document, inert-node-is-unfocusable
   const doc = await hosted(
@@ -10265,8 +10384,8 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
 test('a button runs its command at what its commandfor names, after a command event the page may cancel, and a dialog form closes its dialog with its submitter’s value', async () => {
   // HTML 4.10.6 and 4.10.21.3, as Alloy CSS's example uses them with no
   // script of its own: `show-modal` and `close` at a dialog, `toggle-popover`
-  // at a popover, a custom command told and nothing more, and one HTML
-  // does not give a dialog not told at all
+  // at a popover, a custom command told and nothing more, and a popover's
+  // command at a dialog that is no popover told and doing nothing
   const doc = await hosted(
     '<button id="open" commandfor="d" command="SHOW-MODAL">open</button>' +
       '<button id="toggle" commandfor="p" command="toggle-popover">p</button>' +
@@ -10321,6 +10440,7 @@ test('a button runs its command at what its commandfor names, after a command ev
       'cmd:show-modal:open:true:true',
       'modal:true',
       'cmd:--Spin:custom:true:true',
+      'cmd:toggle-popover:bad:true:true',
       'open:true',
       'cmd:close:close:true:true',
       'open:false',
@@ -10335,6 +10455,93 @@ test('a button runs its command at what its commandfor names, after a command ev
       'cmd:toggle-popover:toggle:true:true',
       'pop:false',
     ].join('|'),
+  );
+});
+
+test('a command’s and a toggle’s source is the invoker, read retargeted out of a shadow tree, and a button in one can command its own host', async () => {
+  // HTML 4.10.6 and 6.12: the button's command composed, as Chromium has it,
+  // its source ending the path where it retargets to the next node; a
+  // reflected element in a tree around the button counts; and the show and
+  // hide a button makes, of a popover or a dialog, say it made them
+  const doc = await hosted(
+    '<div id="host"><template shadowrootmode="open">' +
+      '<button id="sb" type="button" command="--x">s</button>' +
+      '<div id="inner"><template shadowrootmode="open">' +
+      '<button id="nb" type="button" command="--y">n</button></template></div>' +
+      '</template></div>' +
+      '<div id="p" popover>p</div><button id="pb" popovertarget="p">pb</button>' +
+      '<button id="open" commandfor="d" command="show-modal">o</button>' +
+      '<dialog id="d"><button id="close" type="button" commandfor="d" command="close">c</button></dialog>' +
+      '<svg id="g"></svg><button id="sv" type="button" commandfor="g" command="show-popover">g</button>' +
+      '<p id="out"></p><script>' +
+      'var r = [], heard = [];' +
+      'function $(id) { return document.getElementById(id); }' +
+      'var host = $("host"), sb = host.shadowRoot.getElementById("sb"), inner = host.shadowRoot.getElementById("inner");' +
+      'var nb = inner.shadowRoot.getElementById("nb");' +
+      'document.addEventListener("command", function (e) { heard.push("doc:" + e.target.id); }, true);' +
+      'host.addEventListener("command", function (e) {' +
+      '  heard.push("host:" + (e.source === host) + ":" + e.composed + ":" + e.bubbles);' +
+      '}, true);' +
+      'host.shadowRoot.addEventListener("command", function (e) { heard.push("root:" + e.target.id); }, true);' +
+      'sb.commandForElement = host; r.push(sb.commandForElement === host); sb.click();' +
+      // one tree in from what it commands: heard up to that tree's root
+      'nb.commandForElement = inner; r.push(nb.commandForElement === inner); nb.click();' +
+      'r.push(heard.join(","));' +
+      // an element inside the button's tree's own shadow trees is none
+      'var deep = document.createElement("div"); inner.shadowRoot.appendChild(deep);' +
+      'sb.commandForElement = deep; r.push(sb.commandForElement);' +
+      // readonly, on the prototype, and retargeted once the event is over
+      'var made = new CommandEvent("command", { command: "--a", source: nb });' +
+      'r.push(Object.getOwnPropertyDescriptor(made, "command") === undefined,' +
+      '  typeof Object.getOwnPropertyDescriptor(CommandEvent.prototype, "source").get,' +
+      '  typeof Object.getOwnPropertyDescriptor(ToggleEvent.prototype, "newState").get,' +
+      '  made.source === host);' +
+      'try { new ToggleEvent("toggle", { source: 1 }); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'try { new ToggleEvent(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'r.push(new ToggleEvent("t", null).newState, new ToggleEvent("t", { newState: null }).newState,' +
+      '  new CommandEvent("c", { command: null }).command);' +
+      // a popover's command at an element of no HTML's is told nothing
+      'var g = $("g"), told = false; g.addEventListener("command", function () { told = true; });' +
+      '$("sv").click(); r.push(told);' +
+      'var toggles = [];' +
+      'for (const t of [$("p"), $("d")]) for (const n of ["beforetoggle", "toggle"])' +
+      '  t.addEventListener(n, function (e) { toggles.push(t.id + ":" + n + ":" + e.newState + ":" + (e.source ? e.source.id : null)); });' +
+      '$("pb").click();' +
+      'setTimeout(function () {' +
+      '  $("p").hidePopover();' +
+      '  setTimeout(function () {' +
+      '    $("open").click(); $("close").click();' +
+      '    setTimeout(function () {' +
+      '      r.push(toggles.join(","));' +
+      '      $("out").textContent = JSON.stringify(r);' +
+      '    }, 0);' +
+      '  }, 0);' +
+      '}, 0);' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.deepStrictEqual(
+    JSON.parse(await settled(doc, 'out', (t) => t !== '')),
+    [
+      true,
+      true,
+      'doc:host,host:true:true:false,root:inner',
+      null,
+      true,
+      'function',
+      'function',
+      true,
+      'TypeError',
+      'TypeError',
+      '',
+      'null',
+      'null',
+      false,
+      'p:beforetoggle:open:pb,p:toggle:open:pb,p:beforetoggle:closed:null,' +
+        'p:toggle:closed:null,d:beforetoggle:open:open,d:beforetoggle:closed:close,' +
+        'd:toggle:closed:close',
+    ],
+    doc.logs.join('\n'),
   );
 });
 
@@ -10588,6 +10795,31 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   );
   // a fragment the page navigated to is told to the host, as it was
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
+});
+
+test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
+  // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
+  // WPT's *_too_many_calls tests look for
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], kept = 0;' +
+      'for (var i = 0; i < 300; i++) {' +
+      '  var before = location.hash;' +
+      '  history.pushState(null, "", "#p" + i);' +
+      '  if (location.hash !== before) kept++;' +
+      '}' +
+      'r.push(kept, history.length);' +
+      'history.replaceState(1, ""); r.push(String(history.state));' +
+      'location.hash = "after"; r.push(location.hash);' +
+      // a state that cannot be cloned is still told, before the limit
+      'try { history.pushState(function () {}, ""); } catch (e) { r.push(e.name); }' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
+  );
 });
 
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
@@ -10855,6 +11087,48 @@ test('a srcdoc frame’s realm has its parent’s policies, its referrer policy 
   // sent with no Referer, as its parent's no-referrer has it
   assert.equal(own.referrer, null);
   assert.ok(!fetched.some((r) => r.url === 'https://other.test/x'));
+});
+
+test("a frame's document reads what its request was referred from, and a frame that sends itself on is referred from where it is", async () => {
+  // WPT's navigating-across-documents/source/ and the-history-interface/009:
+  // the page sending the frame is the referrer, and so is the frame sending
+  // itself, at the address its pushState left it at
+  const { text, fetched, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="self.html"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'onload = function () {' +
+      '  f.onload = function () {' +
+      '    document.getElementById("out").textContent = f.contentDocument.referrer;' +
+      '  };' +
+      '  f.contentWindow.location = "b.html";' +
+      '};' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'self.html':
+        '<!doctype html><script>onload = function () { setTimeout(function () {' +
+        'history.pushState(null, "", "pushed.html?1"); location.href = "next.html"; }, 0); };</script>',
+      'next.html': '<!doctype html><p>next</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    PAGE,
+    logs.join('\n'),
+  );
+  await until(
+    () => (fetched.some((r) => r.url.endsWith('/next.html')) ? 'y' : ''),
+    (t) => t !== '',
+    8000,
+  );
+  const next = fetched.find((r) => r.url.endsWith('/next.html'))!;
+  assert.equal(next.referrer, new URL('pushed.html?1', PAGE).href);
 });
 
 test('a srcdoc frame’s view asks for what it draws under its parent’s referrer policy, which it has no response of its own to say', async () => {
@@ -14736,6 +15010,55 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   assert.equal(
     doc.text('out'),
     'true|false|false|checked|true|a|false|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
+  // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
+  // option-selectedness-script-mutation, reset-form-2
+  const doc = await hosted(
+    '<form id="f"><select id="s"><option>x</option><option selected>x</option>' +
+      '<option>x</option></select></form><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = s.options;' +
+      // the IDL attribute takes the option itself, and leaves its attribute
+      'o[2].selected = true;' +
+      'r.push(s.selectedIndex, o[2].hasAttribute("selected"), o[1].hasAttribute("selected"), o[1].selected);' +
+      // a dirty option keeps its selectedness as its attribute changes
+      'o[2].setAttribute("selected", ""); o[2].removeAttribute("selected"); r.push(s.selectedIndex);' +
+      // a clean one follows its attribute, and takes the others' place
+      'o[0].setAttribute("selected", ""); r.push(s.selectedIndex, o[1].getAttribute("selected"));' +
+      // selectedIndex makes the one it picks dirty
+      's.selectedIndex = 1; o[1].removeAttribute("selected"); r.push(s.selectedIndex, o[1].defaultSelected);' +
+      'document.getElementById("f").reset(); r.push(s.selectedIndex, o[0].selected, o[0].defaultSelected);' +
+      // and an option of no select is its own; new Option() takes the fourth
+      'var lone = document.createElement("option"); lone.selected = true; r.push(lone.selected, lone.hasAttribute("selected"));' +
+      'lone.removeAttribute("selected"); r.push(lone.selected);' +
+      'var made = new Option("a", "a", true, false); r.push(made.selected, made.defaultSelected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      '2',
+      'false',
+      'true',
+      'false',
+      '2',
+      '0',
+      '',
+      '1',
+      'false',
+      '0',
+      'true',
+      'true',
+      'true',
+      'false',
+      'true',
+      'false',
+      'true',
+    ].join('|'),
     doc.logs.join('\n'),
   );
 });
