@@ -2817,7 +2817,9 @@ export function installRaster(
       const held = path.cmds.some((v) => !(v <= HUGE && v >= -HUGE))
         ? {
             ...path,
-            cmds: path.cmds.map((v) => (v > HUGE ? HUGE : v < -HUGE ? -HUGE : v)),
+            cmds: path.cmds.map((v) =>
+              v > HUGE ? HUGE : v < -HUGE ? -HUGE : v,
+            ),
           }
         : path;
       return inside(fillPolys(held, m), x, y, rule === 'evenodd');
