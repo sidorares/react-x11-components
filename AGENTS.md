@@ -4218,6 +4218,24 @@ typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
 
+**A selection is its document's, and a range in a shadow tree of that
+document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
+`rangeHere`). The engines add a range an editing host in a shadow root is
+selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
+whether the document is the node's shadow-including root, where they asked
+for its root. A frame's
+document that has no realm of its own has a selection of its own, which its
+window and its document answer, and no host draws: the frame's window had
+the page's, which took no range of the frame's document. And a `Range` a
+same-origin frame's realm made is of no class here, its nodes that realm's,
+so `addRange` takes it at its points into one of this realm's. Three things
+are load-bearing. **Anything new that hands out a document's selection goes
+through `selectionOf`**. **Anything that asks whether a selection can hold a
+node asks `_holds`**, never `getRootNode() === document`. And **a range
+copied from another realm is not the object handed in**, so `getRangeAt(0)`
+answers this realm's copy, where a browser, whose nodes are one object
+whatever realm reads them, answers the same range.
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the
@@ -4805,7 +4823,19 @@ closes a way out a DOM binding opens by accident:
   page builds on it: `cssText +=` needs the trailing `;`. An attribute is
   an accessor on its interface's prototype, never a field of the
   instance: GitHub's delegated-events takes `currentTarget`'s descriptor
-  off `Event.prototype` to shadow it on the event, and found none. The
+  off `Event.prototype` to shadow it on the event, and found none. What the
+  facade keeps of an instance is no enumerable key of it either, since a
+  browser's own enumerable keys are its `[LegacyUnforgeable]` attributes
+  alone: a node's are hidden as its wrapper is made, and an event's are
+  defined unenumerable as it is made (`keptBy`), as hiding them after is a
+  reconfiguration V8 takes its slow path for, some fifteen times the cost.
+  WPT's dispatcher sends what a remote context's function comes to as JSON,
+  and with an event's target one of its fields, the `pageshow` event every
+  back-forward cache test awaits came round to the window's `window` and
+  threw. **Anything new an event keeps goes through `keptBy`**: what `Event`
+  and `PageTransitionEvent` keep does, and the other events' fields do not
+  yet, so a `MouseEvent`'s view and a `MessageEvent`'s source still come
+  round to a circle. The
   global's methods are its interfaces' as well: Shady DOM, which YouTube
   forces, copies `addEventListener` off `EventTarget.prototype` and calls
   the copy on the window, which had its own and inherited none, so the
@@ -5328,6 +5358,15 @@ closes a way out a DOM binding opens by accident:
   of these. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in.
+- **A request the user agent makes for a page is the host's to make, never
+  the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
+  `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
+  (HTML 4.6.6), none of which a page's `fetch` may send that way, so the host
+  builds it and names the headers it set in `uaHeaders`, which neither a
+  preflight nor the `no-cors` check asks about. **A page's `uaHeaders` never
+  reach that check as the facade said them** (`agentHeaders`): what the facade
+  says is a page's to change, and taken as it came, any page could send any
+  header with no preflight.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's

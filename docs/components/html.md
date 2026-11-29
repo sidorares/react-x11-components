@@ -3783,6 +3783,14 @@ it, which is also where a view transition under way finds the window
 resized and is skipped; the host hears them through `HtmlPopup.onResize`. Not done:
 `moveTo` ([the design](../prd-popups.md#left-out)).
 
+**A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
+auditing), where the document's scripts run: each `http:` or `https:` URL in
+it is sent a POST of `PING` as `text/ping`, with `Ping-To` saying where the
+link went and `Ping-From` where it was (but to another origin from a secure
+document), no `Referer`, and the document's cookies, through `scripts.fetch`
+as the page's own requests go.
+Nothing waits on one or hears how it went.
+
 ### Mixed Content
 
 **A secure page's own requests to an insecure URL are refused** (Mixed
