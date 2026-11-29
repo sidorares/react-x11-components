@@ -8856,6 +8856,91 @@ export function installDom(
     },
   };
 
+  /** The proxy `wrap` hands out over a form's or a select's wrapper. */
+  const INDEXED_SELF = new WeakMap<object, Any>();
+  /**
+   * A form and a select are legacy platform objects with an indexed getter
+   * (HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]`, `select[i]`
+   * its `options[i]`, and a select takes an option set at an index, as its
+   * options do. Only a proxy over the wrapper makes that, and nothing here
+   * runs for a key that is no array index, so a read of a member costs a
+   * trap. Its own keys are its indices and a page's expandos, and not the
+   * facade's fields, which begin with `_`. A form's named properties are
+   * not here: they override its members (`[LegacyOverrideBuiltIns]`), which
+   * the facade reads itself.
+   */
+  const indexedProxy = (list: 'elements' | 'options'): ProxyHandler<Any> => {
+    const items = (target: Any): Any => {
+      const self = INDEXED_SELF.get(target) ?? target;
+      return REFLECT.get(target, list, self);
+    };
+    const at = (target: Any, key: string | symbol): Any => {
+      if (typeof key !== 'string') return undefined;
+      const index = listIndex(key);
+      return index < 0 ? undefined : items(target)[index];
+    };
+    return {
+      get(target: Any, key: string | symbol, receiver: Any): Any {
+        const item = at(target, key);
+        return item !== undefined ? item : REFLECT.get(target, key, receiver);
+      },
+      has(target: Any, key: string | symbol): boolean {
+        return at(target, key) !== undefined || REFLECT.has(target, key);
+      },
+      getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+        const item = at(target, key);
+        if (item !== undefined) {
+          return {
+            value: item,
+            writable: list === 'options',
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        return REFLECT.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target: Any, key: string | symbol, desc: Any): boolean {
+        if (typeof key === 'string' && listIndex(key) >= 0) return false;
+        return REFLECT.defineProperty(target, key, desc);
+      },
+      set(target: Any, key: string | symbol, value: Any, receiver: Any): boolean {
+        if (typeof key === 'string') {
+          const index = listIndex(key);
+          if (index >= 0) {
+            if (list === 'options' && receiver === INDEXED_SELF.get(target)) {
+              items(target)[index] = value;
+              return true;
+            }
+            if (index < items(target).length) return false;
+          }
+        }
+        return REFLECT.set(target, key, value, receiver);
+      },
+      deleteProperty(target: Any, key: string | symbol): boolean {
+        if (at(target, key) !== undefined) return false;
+        return REFLECT.deleteProperty(target, key);
+      },
+      ownKeys(target: Any): (string | symbol)[] {
+        const keys: (string | symbol)[] = [];
+        const length = items(target).length;
+        for (let i = 0; i < length; i += 1) keys[keys.length] = `${i}`;
+        for (const key of REFLECT.ownKeys(target)) {
+          if (
+            typeof key === 'string' &&
+            key[0] === '_' &&
+            REFLECT.getOwnPropertyDescriptor(target, key)?.configurable
+          ) {
+            continue;
+          }
+          keys[keys.length] = key;
+        }
+        return keys;
+      },
+    };
+  };
+  const FORM_PROXY = indexedProxy('elements');
+  const SELECT_PROXY = indexedProxy('options');
+
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
     enumerable: false,
   });
@@ -8941,6 +9026,16 @@ export function installDom(
     }
     if (Kind === Document || Kind === XMLDocument) {
       node = new Proxy(node, DOC_PROXY);
+    } else if (
+      type === 1 &&
+      (Kind === ELEMENT_CLASSES.form || Kind === ELEMENT_CLASSES.select)
+    ) {
+      const target = node;
+      node = new Proxy(
+        target,
+        Kind === ELEMENT_CLASSES.form ? FORM_PROXY : SELECT_PROXY,
+      );
+      INDEXED_SELF.set(target, node);
     }
     wrappers.set(id, node);
     return node;

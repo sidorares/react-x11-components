@@ -14538,6 +14538,53 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test('a form is its controls by index and a select its options, which it takes at an index too', async () => {
+  // WPT form-indexed-element, form-indexed-property-names,
+  // common-HTMLOptionsCollection(-add)
+  const doc = await hosted(
+    '<form id="f"><input id="a"><input type="image" id="img"><button id="b">b</button></form>' +
+      '<select id="s"><option>x</option><option>y</option></select>' +
+      '<p id="out"></p><script>' +
+      '"use strict"; var r = [], f = document.getElementById("f"), s = document.getElementById("s");' +
+      'r.push(f[0].id, f[1].id, f[2], f[-1], 0 in f, 2 in f, Object.getOwnPropertyNames(f).join(","));' +
+      'var d = Object.getOwnPropertyDescriptor(f, 0); r.push(d.writable, d.enumerable, d.configurable);' +
+      'try { delete f[0]; r.push("deleted"); } catch (e) { r.push(e.name); }' +
+      'try { f[0] = 1; r.push("set"); } catch (e) { r.push(e.name); }' +
+      'f.expando = 1; r.push(Object.getOwnPropertyNames(f).join(","));' +
+      'r.push(s[1].textContent, s.length); s[2] = new Option("z"); r.push(s.length, s[2].text);' +
+      's[0] = null; r.push(s.length, s[0].text, f instanceof HTMLFormElement, s instanceof HTMLSelectElement);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'a',
+      'b',
+      '',
+      '',
+      'true',
+      'false',
+      '0,1',
+      'false',
+      'true',
+      'true',
+      'TypeError',
+      'TypeError',
+      '0,1,expando',
+      'y',
+      '2',
+      '3',
+      'z',
+      '2',
+      'y',
+      'true',
+      'true',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a checkedness a script set before an input was a box is the box’s once it is one', async () => {
   // Vue's `v-model` sets `checked` as it makes a radio, ahead of its `type`,
   // so every radio on JSFiddle was unticked and its form sent none of them:
