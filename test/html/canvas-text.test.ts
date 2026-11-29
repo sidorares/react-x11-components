@@ -395,59 +395,66 @@ test('an OffscreenCanvas draws text, and a worker, with no fonts, carries on', a
   assert.strictEqual(await p.until('measured|'), 'true|20px sans-serif');
 });
 
-nodeTest('a glyph that reaches past half an em of its line is set with room for its ink', () => {
-  // WPT's CanvasTest draws its `D` a whole em before its origin, which a
-  // raster padded by half an em cut, so actualBoundingBoxLeft read 25 for 50
-  const pads: number[] = [];
-  const engine = {
-    layout: () => ({
-      width: 50,
-      lines: [{ baseline: 40 }],
-      coverage: ({ pad }: { pad: number }) => {
-        pads.push(pad);
-        const width = 50 + 2 * pad;
-        const height = 50 + 2 * pad;
-        const data = new Uint8Array(width * height);
-        for (let y = pad; y < pad + 40; y += 1) {
-          for (let x = Math.max(0, pad - 50); x < pad; x += 1) {
-            data[y * width + x] = 255;
+nodeTest(
+  'a glyph that reaches past half an em of its line is set with room for its ink',
+  () => {
+    // WPT's CanvasTest draws its `D` a whole em before its origin, which a
+    // raster padded by half an em cut, so actualBoundingBoxLeft read 25 for 50
+    const pads: number[] = [];
+    const engine = {
+      layout: () => ({
+        width: 50,
+        lines: [{ baseline: 40 }],
+        coverage: ({ pad }: { pad: number }) => {
+          pads.push(pad);
+          const width = 50 + 2 * pad;
+          const height = 50 + 2 * pad;
+          const data = new Uint8Array(width * height);
+          for (let y = pad; y < pad + 40; y += 1) {
+            for (let x = Math.max(0, pad - 50); x < pad; x += 1) {
+              data[y * width + x] = 255;
+            }
           }
-        }
-        return { width, height, data };
-      },
-    }),
-    match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
-  };
-  const style = {
-    fontSize: 50,
-    fontFamily: 'T',
-    fontWeight: 400,
-    fontStyle: 'normal',
-    fontStretch: 100,
-  } as unknown as ComputedStyle;
-  const text = new CanvasText({
-    fonts: () => engine as never,
-    cascade: () => ({ canvasFont: () => style }) as never,
-    styleOf: () => null,
-    webFonts: {
-      generation: 0,
-      match: () => ({ keys: [], found: false }),
-    } as never,
-  });
-  const setting = {
-    direction: 'ltr' as const,
-    letterSpacing: 0,
-    wordSpacing: 0,
-    kerning: 'auto',
-    caps: null,
-  };
-  const raster = text.raster('50px T', 'D', 50, setting, 0)!;
-  assert.deepStrictEqual(pads, [27, 102], 'set again with two ems of room');
-  let left = raster.width;
-  for (let y = 0; y < raster.height; y += 1) {
-    for (let x = 0; x < raster.width; x += 1) {
-      if (raster.data[y * raster.width + x] && x < left) left = x;
+          return { width, height, data };
+        },
+      }),
+      match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
+    };
+    const style = {
+      fontSize: 50,
+      fontFamily: 'T',
+      fontWeight: 400,
+      fontStyle: 'normal',
+      fontStretch: 100,
+    } as unknown as ComputedStyle;
+    const text = new CanvasText({
+      fonts: () => engine as never,
+      cascade: () => ({ canvasFont: () => style }) as never,
+      styleOf: () => null,
+      webFonts: {
+        generation: 0,
+        match: () => ({ keys: [], found: false }),
+      } as never,
+    });
+    const setting = {
+      direction: 'ltr' as const,
+      letterSpacing: 0,
+      wordSpacing: 0,
+      kerning: 'auto',
+      caps: null,
+    };
+    const raster = text.raster('50px T', 'D', 50, setting, 0)!;
+    assert.deepStrictEqual(pads, [27, 102], 'set again with two ems of room');
+    let left = raster.width;
+    for (let y = 0; y < raster.height; y += 1) {
+      for (let x = 0; x < raster.width; x += 1) {
+        if (raster.data[y * raster.width + x] && x < left) left = x;
+      }
     }
-  }
-  assert.strictEqual(raster.x - left, 50, 'the whole em of ink before its origin');
-});
+    assert.strictEqual(
+      raster.x - left,
+      50,
+      'the whole em of ink before its origin',
+    );
+  },
+);
