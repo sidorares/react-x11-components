@@ -20178,6 +20178,34 @@ test('a scroll timeline, and a CSS animation on one, are where the last frame ha
   );
 });
 
+test("a CSS animation that comes from a scroll timeline to the document's keeps its progress through its effect", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +
+      ' #s { overflow: hidden; width: 100px; height: 100px; scroll-timeline-name: --t }' +
+      ' #c { height: 200px } main { timeline-scope: --t }' +
+      ' #t { width: 0; height: 10px; animation: k 600s steps(10, end); animation-timeline: --t }</style>' +
+      '<main><div id="s"><div id="c"></div></div><div id="t"></div></main><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), t = document.getElementById("t");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      's.scrollTop = 30;' +
+      'frame(function () { frame(function () {' +
+      '  r.push(getComputedStyle(t).width);' +
+      '  t.style.animationTimeline = "auto";' +
+      '  frame(function () { frame(function () {' +
+      '    r.push(getComputedStyle(t).width);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // 30% of the way along the scroll, and 180 of its 600 seconds on the clock
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['130px', '130px'],
+    doc.logs.join('\n'),
+  );
+});
+
 for (const scale of [1, 2]) {
   test(`a view timeline's auto insets are its scroller's scroll-padding, and a sticky subject's range takes in where it is held, at scale ${scale}`, async () => {
     const doc = await hosted(

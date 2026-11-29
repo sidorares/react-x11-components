@@ -147,6 +147,10 @@ export interface ScrollRun {
   /** Its time as last sampled, null where its timeline was inactive and
    *  nothing held it: what `getAnimations()` reads it as. */
   at: number | null;
+  /** Where its effect ended as last sampled, in the timeline's
+   *  percentages: what its progress is of, should it come to the clock's
+   *  timeline (`AnimationTimeline.sample`). */
+  end?: number;
 }
 
 /**
@@ -464,6 +468,7 @@ export class AnimationTimeline {
             ? 0
             : timing.duration * timing.iterations;
         const end = Math.max(timing.delay + active, 0);
+        s.end = end;
         const activeAfter = Math.max(Math.min(timing.delay + active, end), 0);
         // at its scroller's end, the end of the active phase is in it:
         // it holds its end there as one that fills forwards would — where
@@ -498,6 +503,23 @@ export class AnimationTimeline {
         continue;
       }
       const timing = overTiming(timingAt(animations, i), run.timing);
+      // come from a scroll's timeline to the clock's, it keeps its progress
+      // through its effect, as a time of its timing on this one (Web
+      // Animations 2, 4.4.1, "setting the timeline of an animation")
+      if (run.scroll) {
+        const s = run.scroll;
+        delete run.scroll;
+        if (s.at !== null && s.end && s.end > 0) {
+          const active =
+            timing.duration === 0 || timing.iterations === 0
+              ? 0
+              : timing.duration * timing.iterations;
+          const end = Math.max(timing.delay + active, 0);
+          const time = end === Infinity ? 0 : (s.at / s.end) * end;
+          if (run.hold !== null) run.hold = time;
+          else run.start = now - time;
+        }
+      }
       clocked = true;
       // new, it waits at its start for the paint that first shows it
       if (fresh && this.startsAtPaint) {

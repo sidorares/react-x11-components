@@ -7874,6 +7874,9 @@ had it.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
+One whose `animation-timeline` comes to the document's keeps its progress
+through its effect, as that much of its timing on the clock (Web Animations 2,
+"setting the timeline of an animation"), where it started again from 0.
 A view timeline's `auto` inset, as `view()` and `view-timeline-inset` have it
 where none is given, is its scroll container's `scroll-padding` — the root's
 for the pane — and for a subject sticky positioning moves, or one in a sticky
