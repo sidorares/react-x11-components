@@ -653,7 +653,6 @@ export type ReplacedKind =
   /** An `<input type=color>`: a well with its colour in it, which the
    *  document draws whether or not the page styles it. */
   | 'color'
-  | 'hr'
   /** An `<iframe>`, `<video>`, `<embed>` or `<canvas>`: what it would
    *  show is never loaded or drawn, so it is a box of its size with nothing
    *  in it. */
@@ -5023,7 +5022,7 @@ class Builder {
 
     // sized by the UA sheet as Blink's is, and drawn by the document
     // (`paintColorWell`), which has no widget to put over it
-    if (replaced === 'hr' || replaced === 'color') return;
+    if (replaced === 'color') return;
     if (replaced === 'svg') {
       // its `em` is its own font size, in CSS pixels like the rest of it
       const scale = (this._options.scale ?? 1) * style.effectiveZoom;
@@ -7144,8 +7143,6 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'svg':
       // XHTML's `<svg:svg>` too, which `tagOf` names `svg`
       return 'svg';
-    case 'hr':
-      return 'hr';
     case 'iframe':
     case 'video':
     case 'embed':

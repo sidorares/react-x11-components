@@ -192,6 +192,38 @@ test('an hr with no width set is as wide as its line', async () => {
   assert.strictEqual(boxOf(el, 'b').width, 200);
 });
 
+test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
+  // HTML 15.3.11: a box of no content with a 1px inset border, a shaded
+  // one's `size` its height and a solid one's (`color`, `noshade`) its
+  // borders' twice; it hides its overflow, so it stands beside a float
+  const { node } = await render(
+    '<style>body{margin:0}hr{margin:0}</style>' +
+      '<hr id="a"><hr id="b" size="10"><hr id="c" size="1">' +
+      '<hr id="d" size="8" noshade>' +
+      '<div style="float:left;width:50px;height:50px"></div><hr id="e">',
+    400,
+  );
+  const el = view(node);
+  type Ruled = LaidBox & {
+    style: {
+      borderTopWidth: number;
+      borderBottomWidth: number;
+      borderTopStyle: string;
+    };
+  };
+  const box = (id: string) => boxOf(el, id) as Ruled;
+  const a = box('a');
+  assert.strictEqual(a.height, 2, 'two borders and nothing between');
+  assert.strictEqual(a.style.borderTopStyle, 'inset');
+  assert.strictEqual(box('b').height, 10, 'its size, borders and all');
+  assert.strictEqual(box('c').height, 1, 'its bottom border gone at 1');
+  const d = box('d');
+  assert.strictEqual(d.style.borderTopStyle, 'solid', 'noshade is solid');
+  assert.strictEqual(d.style.borderTopWidth, 4, 'each border half its size');
+  assert.strictEqual(box('e').x, 50, 'beside the float');
+  assert.strictEqual(box('e').width, 350);
+});
+
 test('align places a table, and <center> or an aligned cell centres the blocks in it', async () => {
   const { node } = await render(
     '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
@@ -683,7 +715,7 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
     style: {
       verticalAlign: string;
       borderTopWidth: number;
-      borderTopColor: string;
+      color: string;
     };
   };
   const box = (id: string) => boxOf(el, id) as Styled;
@@ -693,8 +725,9 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.strictEqual(box('m').style.verticalAlign, 'middle');
   const h = box('h');
   assert.strictEqual(h.x, 100, 'centred, as a browser centres a rule');
-  assert.strictEqual(h.style.borderTopWidth, 3);
-  assert.strictEqual(h.style.borderTopColor, '#ff0000');
+  // a coloured rule's borders are each half its size (HTML 15.3.11)
+  assert.strictEqual(h.style.borderTopWidth, 1.5);
+  assert.strictEqual(h.style.color, parseColor('#ff0000'));
   assert.strictEqual(box('l').x, 0);
 });
 
