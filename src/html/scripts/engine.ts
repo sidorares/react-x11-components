@@ -215,6 +215,8 @@ export interface EngineOptions {
 interface PageModule {
   readonly identifier: string;
   readonly status: string;
+  /** What it failed with, once its `status` is `errored`. */
+  readonly error?: unknown;
   /** What `import()` hands a page: its exports. */
   readonly namespace: object;
   link(
@@ -231,6 +233,8 @@ type ModuleClass = new (
   options: {
     context: VmContext;
     identifier: string;
+    lineOffset?: number;
+    columnOffset?: number;
     initializeImportMeta(
       meta: Record<string, unknown>,
       module: PageModule,
@@ -243,6 +247,16 @@ type ModuleClass = new (
   },
 ) => PageModule;
 const SourceTextModule = vm.SourceTextModule as ModuleClass | undefined;
+
+/** What became of a page's module script (`ScriptEngine.module`). */
+type ModuleResult = 'ran' | 'failed' | 'unfetched' | 'unparsed';
+
+/** Where an inline script's text starts in its document, a line and a
+ *  column from 1 each. */
+interface SourceAt {
+  line: number;
+  column: number;
+}
 
 /** `vm.SyntheticModule`, behind the same flag: a module whose exports the
  *  host sets, which a JSON or a text module is, its one export its value. */
@@ -920,11 +934,22 @@ export class ScriptEngine {
     /** A worker's own script, whose graph that did not parse or link is
      *  its `Worker`'s plain `error`, reported nowhere here: `unparsed`. */
     quiet = false,
-  ): Promise<'ran' | 'failed' | 'unfetched' | 'unparsed'> {
-    if (this._broken || this._disposed) return 'failed';
+    /** Where an inline one's text starts in its document, which its errors
+     *  and its stack number their lines and columns from. */
+    at?: SourceAt | null,
+    /** Told what became of it as soon as that is known, in the same turn as
+     *  what it threw was reported: its element's `load` follows its error at
+     *  once, before another script's turn comes between them. */
+    settled?: (result: ModuleResult) => void,
+  ): Promise<ModuleResult> {
+    const done = (result: ModuleResult): ModuleResult => {
+      settled?.(result);
+      return result;
+    };
+    if (this._broken || this._disposed) return done('failed');
     if (this._held) {
       await new Promise<void>((go) => this._held?.push(go));
-      if (this._broken || this._disposed) return 'failed';
+      if (this._broken || this._disposed) return done('failed');
     }
     let root: PageModule | null = null;
     try {
@@ -933,37 +958,50 @@ export class ScriptEngine {
       // and reports what it threw again (HTML's module map); an inline one
       // is at the document's, which it is no module of
       const known = external ? this._modules.get(url) : undefined;
-      if (known) root = await known.catch(() => null);
+      // one that did not parse is that module script, with that error, for
+      // every `<script>` and import of it after (HTML's "parse error" a
+      // module script keeps): only one that did not come is asked again
+      if (known) {
+        root = await known.catch((error: unknown) => {
+          if (UNFETCHED.has(error as object)) return null;
+          throw error;
+        });
+      }
       if (!root && !external) {
         const key = `${url}\u0000${code}`;
         root = this._prepared.get(key) ?? null;
         this._prepared.delete(key);
       }
       if (!root) {
-        root = this._compile(code, url);
+        try {
+          root = this._compile(code, url, at);
+        } catch (error) {
+          if (external) {
+            const failed = Promise.reject(error);
+            failed.catch(() => {});
+            this._modules.set(url, failed);
+          }
+          throw error;
+        }
         if (external) this._modules.set(url, Promise.resolve(root));
       }
       await this._link(root);
     } catch (error) {
       if (UNFETCHED.has(error as object)) {
         this._options.log('error', messageOf(error as Error));
-        return 'unfetched';
+        return done('unfetched');
       }
       if (quiet) {
         this._options.log('error', messageOf(error as Error));
-        return 'unparsed';
+        return done('unparsed');
       }
       // a module that did not parse or link: the runtime's error, reported
       // in the page as its own, of its kind — a link's is a `SyntaxError`
-      this._fault(
-        isHostError(error) && error.name === 'SyntaxError'
-          ? this._pageError(error.message, 'SyntaxError')
-          : error,
-      );
-      return 'failed';
+      this._fault(this._parseError(error));
+      return done('failed');
     }
-    if (this._disposed) return 'failed';
-    return this._evaluate(root) ? 'ran' : 'failed';
+    if (this._disposed) return done('failed');
+    return done(this._evaluate(root) ? 'ran' : 'failed');
   }
 
   /** Inline modules compiled as they were prepared (`prepareInline`), by
@@ -975,11 +1013,11 @@ export class ScriptEngine {
    * imports resolved, which a later import map then leaves as it was (HTML
    * 8.1.5.6). What does not parse or resolve is left for its run to report.
    */
-  prepareInline(code: string, base: string): void {
+  prepareInline(code: string, base: string, at?: SourceAt | null): void {
     if (!SourceTextModule || this._broken || this._disposed) return;
     let module: PageModule;
     try {
-      module = this._compile(code, base);
+      module = this._compile(code, base, at);
     } catch {
       return;
     }
@@ -1003,10 +1041,15 @@ export class ScriptEngine {
 
   /** A module, compiled in this context: `import.meta.url` its address,
    *  and an `import()` in it resolved against that. */
-  private _compile(code: string, url: string): PageModule {
+  private _compile(
+    code: string,
+    url: string,
+    at?: SourceAt | null,
+  ): PageModule {
     return new SourceTextModule!(code, {
       context: this._context,
       identifier: url,
+      ...(at && { lineOffset: at.line - 1, columnOffset: at.column - 1 }),
       initializeImportMeta: (meta, module) => {
         meta.url = module.identifier;
         meta.resolve = this._metaResolve(module.identifier);
@@ -1198,8 +1241,33 @@ export class ScriptEngine {
         this._importMap,
         this._resolved,
       );
-      return this._fetch(url, this._moduleType(type), dynamic);
+      const module = await this._fetch(url, this._moduleType(type), dynamic);
+      return module.status === 'errored' ? this._thrower(module) : module;
     };
+  }
+
+  /**
+   * A module whose evaluation threw, as another graph imports it: a module
+   * of the runtime's own with the names it exports, which throws what it
+   * threw, the same object, as the graph is evaluated (HTML's "run a module
+   * script", where Evaluate rethrows a dependency's remembered error). The
+   * runtime links no errored module into a graph, and refused one with an
+   * error of its own; HTML's Link has nothing to say of an evaluation
+   * error. One a graph, since what was evaluated is not linked again.
+   */
+  private _thrower(module: PageModule): PageModule {
+    if (!SyntheticModule) return module;
+    const error = errorOf(module);
+    const names = Reflect.ownKeys(module.namespace).filter(
+      (name): name is string => typeof name === 'string',
+    );
+    return new SyntheticModule(
+      names,
+      function () {
+        throw error;
+      },
+      { context: this._context, identifier: module.identifier },
+    );
   }
   private readonly _linker = this._linkerFor(false);
   private readonly _dynamicLinker = this._linkerFor(true);
@@ -1321,6 +1389,25 @@ export class ScriptEngine {
     return made;
   }
 
+  /** The page's own `SyntaxError`s for the runtime's, one each: a module
+   *  that did not parse or link reports the same error object to each
+   *  `<script>` of it and of what imports it, as WPT's `compilation-error`
+   *  tests hold a page to (`_parseError`). */
+  private readonly _parseErrors = new WeakMap<object, object>();
+
+  /** What a module that did not parse or link is reported with: the
+   *  runtime's error made the page's, of its kind — a link's is a
+   *  `SyntaxError` — once for each error the runtime threw. */
+  private _parseError(error: unknown): unknown {
+    if (!isHostError(error) || error.name !== 'SyntaxError') return error;
+    let made = this._parseErrors.get(error);
+    if (!made) {
+      made = this._pageError(error.message, 'SyntaxError');
+      this._parseErrors.set(error, made);
+    }
+    return made;
+  }
+
   private _pageError(
     message: string,
     kind: 'TypeError' | 'SyntaxError' = 'TypeError',
@@ -1364,7 +1451,10 @@ export class ScriptEngine {
     // script": its evaluation promise rejects with it each time)
     const before = this._evaluated.get(module);
     if (before) {
-      before.then(undefined, (error) => this._fault(error));
+      // reported now, before its element hears `load`, where what it threw
+      // is known already: a graph that has errored keeps its error
+      if (module.status === 'errored') this._fault(errorOf(module));
+      else before.then(undefined, (error) => this._fault(error));
       return true;
     }
     this.call('__task', null);
@@ -1380,6 +1470,15 @@ export class ScriptEngine {
       if (!this._depth && !this._disposed) this._options.settled();
     }
     this._evaluated.set(module, done);
+    // what it threw as it ran to its end, with no top-level `await` before
+    // it, is reported as it threw, in the same task, as a classic script's
+    // is (HTML's "run a module script", step 7): told a microtask later,
+    // its element's `load` came first
+    if (module.status === 'errored') {
+      done.catch(() => {});
+      this._fault(errorOf(module));
+      return true;
+    }
     done.then(
       () => {
         if (!this._disposed) this._options.settled();
@@ -2167,6 +2266,12 @@ interface EntryMark {
 
 /** The code of the error a `vm` timeout throws. */
 const TIMEOUT = 'ERR_SCRIPT_EXECUTION_TIMEOUT';
+
+/** What an errored module failed with: the runtime keeps it on the module,
+ *  the same object for each graph that reaches it (`vm.Module#error`). */
+function errorOf(module: PageModule): unknown {
+  return module.error;
+}
 
 /**
  * Whether a value is an error of the host's realm, asked without running

@@ -4792,6 +4792,17 @@ closes a way out a DOM binding opens by accident:
   graph's script the element's `error` and is reported to nothing else, where
   a module that did not parse or link is reported and is an external
   script's `load` (HTML's "execute the script element").
+  **A module script's error is one object, told in the turn it is known,
+  with its element's `load` straight after it** (`module`'s `settled`):
+  what a graph threw is read off the module as it errs (`errorOf`) and not
+  from its promise, which a microtask later let an `async` script's turn
+  come between an error and its `load`; one that did not parse stays in
+  `_modules` as that failure, and the runtime's `SyntaxError` is made the
+  page's once (`_parseError`), so every `<script>` of it and of what
+  imports it hears the same error. The runtime links no errored module into
+  another graph, so a graph that imports one is handed a module that throws
+  what it threw (`_thrower`), one a graph. **Anything new that reports what
+  a module script came to goes through `settled`.**
 - **What a page feature-detects or assigns is the IDL's, not the facade's
   reading of it.** A property a style has answers `in`
   (`isStyleProperty`, from `declaredProperties`): Vue 2 writes a name only

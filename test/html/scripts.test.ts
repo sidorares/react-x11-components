@@ -1277,6 +1277,41 @@ test('a module two scripts name runs once, and what it threw is reported for eac
   assert.ok(log.includes('error:undefined'), log);
 });
 
+test("a module's error is told before its element's load, one that did not parse is the same SyntaxError for every script of it, and an inline one's line is the document's", async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      'var errors = [];' +
+      "window.addEventListener('error', function (e) {" +
+      '  errors.push(e.error);' +
+      "  note('error:' + (e.error && e.error.name) + (e.filename.endsWith('/page.html') ? '@' + e.lineno : ''));" +
+      '});' +
+      "window.onload = function () { note('same:' + (errors[2] === errors[3] && errors[3] === errors[4])); note('load') };" +
+      '</script>' +
+      '<script type="module" src="throw.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="throw.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="bad.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="bad.js" onload="note(\'loaded\')"></script>' +
+      '<script type="module" src="imports-bad.js" onload="note(\'loaded\')"></script>' +
+      '</head><body>\n\n<script type="module">\nnoSuchName;\n</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/throw.js':
+          "var e = new Error('x'); e.name = 'Thrown'; throw e;",
+        'https://example.test/dir/bad.js': '%!#$@',
+        'https://example.test/dir/imports-bad.js': "import './bad.js';",
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('load'));
+  assert.equal(
+    log,
+    'error:Thrown loaded error:Thrown loaded' +
+      ' error:SyntaxError loaded error:SyntaxError loaded' +
+      ' error:SyntaxError loaded error:ReferenceError@4 same:true load',
+  );
+});
+
 test('a page sees what the parser puts in the document after its first script, as mutation records', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

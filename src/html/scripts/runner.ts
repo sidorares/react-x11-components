@@ -1034,7 +1034,11 @@ export class ScriptRunner {
     // step 33.2), so what it imports is resolved before an import map that
     // comes after it, which then cannot change it
     if (module && request.src === null) {
-      this.engine.prepareInline(request.text, queued.base);
+      this.engine.prepareInline(
+        request.text,
+        queued.base,
+        inlineAt(request.element),
+      );
     }
     if (request.src) {
       queued.source = request.src.startsWith('blob:')
@@ -1631,20 +1635,27 @@ export class ScriptRunner {
       // linked before it runs, its imports fetched; an inline one is at the
       // document's base URL as it was prepared (HTML 8.1.3.3, "script's
       // base URL"), which `import.meta.url` and its imports read
-      const ran = await this.engine.module(
+      await this.engine.module(
         code,
         request.src ?? queued.base,
         !!request.src,
+        false,
+        request.src ? null : inlineAt(request.element),
+        // as soon as it is known, before an `async` script's turn comes
+        // between what this one threw and its element's `load`
+        (ran) => {
+          if (this._disposed) return;
+          // a graph that did not all come is its element's `error`, inline
+          // or not; one that ran, or whose error was reported, an external
+          // one's `load`
+          if (ran === 'unfetched') {
+            this.engine.call('__fire', [element, 'error']);
+          } else if (request.src) this.engine.call('__fire', [element, 'load']);
+          // an inline one, which hears neither, holds the document's
+          // rendering until its graph has run (HTML 3.1.6)
+          else this.host.renderUnblock(request.element);
+        },
       );
-      if (this._disposed) return;
-      // a graph that did not all come is its element's `error`, inline or
-      // not; one that ran, or whose error was reported, an external one's
-      // `load`
-      if (ran === 'unfetched') this.engine.call('__fire', [element, 'error']);
-      else if (request.src) this.engine.call('__fire', [element, 'load']);
-      // an inline one, which hears neither, holds the document's rendering
-      // until its graph has run (HTML 3.1.6)
-      else this.host.renderUnblock(request.element);
       return;
     }
     // an inline script's file is its document, as a browser names it in a
@@ -1672,13 +1683,12 @@ export class ScriptRunner {
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns
-      const at = request.src ? null : sourcePositionOf(request.element);
       this.engine.exec(
         code,
         url,
         element,
         queued.muted,
-        at && { line: at.contentLine, column: at.contentColumn },
+        request.src ? null : inlineAt(request.element),
       );
     } finally {
       this.host.writing = null;
@@ -1778,6 +1788,13 @@ export class ScriptRunner {
       if (!this._disposed) this.engine.call('__shown', null);
     }
   }
+}
+
+/** Where an inline script's text starts in its document, which the parser
+ *  noted as it met it, or null for one a script made. */
+function inlineAt(element: Element): { line: number; column: number } | null {
+  const at = sourcePositionOf(element);
+  return at && { line: at.contentLine, column: at.contentColumn };
 }
 
 /** An address that matches `about:blank` (HTML 2.4.2): with a query or a
