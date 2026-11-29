@@ -1625,6 +1625,12 @@ export function installRaster(
     addColorStop(offset: Any, color: Any): void {
       const g = GRADIENTS.get(this);
       if (!g) throw new TypeError('Illegal invocation');
+      // both are required, which Web IDL refuses before either is read
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to execute 'addColorStop' on 'CanvasGradient': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
       const o = Number(offset);
       // a `double`: what is no finite number is Web IDL's to refuse
       if (!Number.isFinite(o)) {
