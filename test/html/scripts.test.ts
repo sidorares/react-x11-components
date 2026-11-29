@@ -10315,6 +10315,20 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
+  // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
+  const doc = await hosted(
+    '<div style="visibility: hidden"><dialog id="d">d</dialog></div><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.show(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.style.visibility = "hidden"; d.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'hidden|visible|hidden');
+});
+
 test('an anchor inside a popover anchors a popover inside it, and a box in the top layer has no offsetParent', async () => {
   // WPT anchor-in-popover: each popover's `offsetLeft` is from the initial
   // containing block, where Blink hangs a top layer box's layout object
