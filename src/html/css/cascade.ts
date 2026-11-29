@@ -203,10 +203,12 @@ import {
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
+  inkColor,
   keywordFontSize,
   legacyColor,
   parseColor,
   parseLength,
+  waitsForColor,
 } from './values.js';
 import {
   CustomProps,
@@ -1110,6 +1112,32 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
 ];
 
 /**
+ * A highlight's background, `own` where its rules set one and its parent's
+ * highlight's where they do not (CSS Pseudo 4, 3.5), with `currentColor`
+ * worked out to the highlight's own colour — `current`, the originating
+ * element's where no highlight up the chain sets one (3.6) — since a
+ * context takes no `currentColor`. One that waits for the colour is kept as
+ * it computed (`backgroundWaits`), and a highlight that inherits it works it
+ * out again with its own: a `<span>` whose `::selection` sets a colour, in
+ * a `div::selection { background: currentColor }`, is lit in that colour.
+ */
+function highlightBackground(
+  own: string | null | undefined,
+  parent: SelectionStyle | null,
+  current: string,
+): Pick<SelectionStyle, 'background' | 'backgroundWaits'> {
+  const given =
+    own !== undefined
+      ? own
+      : (parent?.backgroundWaits ?? parent?.background ?? null);
+  if (given === null) return { background: null };
+  if (given !== 'currentColor' && !waitsForColor(given)) {
+    return { background: given };
+  }
+  return { background: inkColor(given, current), backgroundWaits: given };
+}
+
+/**
  * What a `::selection` makes of the text it covers (CSS Pseudo 4, 3.2): the
  * colour the text is drawn in, null for its own, and the band under it,
  * null for none.
@@ -1117,6 +1145,10 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
 export interface SelectionStyle {
   color: string | null;
   background: string | null;
+  /** The background as it computed, where it is `currentColor` or waits for
+   *  it (a mix): what a highlight that inherits it works out again with its
+   *  own colour (`highlightBackground`). Absent for any other. */
+  backgroundWaits?: string;
   /** A custom highlight's own `text-decoration`, as a style whose
    *  `underline` and `lineThrough` are its lines and nothing it inherits:
    *  drawn over the text it lights (`paintHighlightRules`). Null or absent
@@ -9024,11 +9056,14 @@ export class Cascade {
     if (!color && !background) return parent;
     candidates.sort(byCascade);
     const own = this._computeStyle(el, style, false, candidates);
+    const ink = color ? own.color : (parent?.color ?? null);
     return {
-      color: color ? own.color : (parent?.color ?? null),
-      background: background
-        ? own.backgroundColor
-        : (parent?.background ?? null),
+      color: ink,
+      ...highlightBackground(
+        background ? own.backgroundColor : undefined,
+        parent,
+        ink ?? style.color,
+      ),
     };
   }
 
@@ -9087,11 +9122,14 @@ export class Cascade {
         ? { shadows: own.textShadow, color: own.color }
         : null;
     }
+    const ink = color ? own.color : (parent?.color ?? null);
     return {
-      color: color ? own.color : (parent?.color ?? null),
-      background: background
-        ? own.backgroundColor
-        : (parent?.background ?? null),
+      color: ink,
+      ...highlightBackground(
+        background ? own.backgroundColor : undefined,
+        parent,
+        ink ?? style.color,
+      ),
       decoration,
       shadow,
     };
