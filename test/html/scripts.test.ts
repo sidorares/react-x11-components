@@ -10245,6 +10245,7 @@ test('a command’s and a toggle’s source is the invoker, read retargeted out 
       '<div id="p" popover>p</div><button id="pb" popovertarget="p">pb</button>' +
       '<button id="open" commandfor="d" command="show-modal">o</button>' +
       '<dialog id="d"><button id="close" type="button" commandfor="d" command="close">c</button></dialog>' +
+      '<svg id="g"></svg><button id="sv" type="button" commandfor="g" command="show-popover">g</button>' +
       '<p id="out"></p><script>' +
       'var r = [], heard = [];' +
       'function $(id) { return document.getElementById(id); }' +
@@ -10269,6 +10270,12 @@ test('a command’s and a toggle’s source is the invoker, read retargeted out 
       '  typeof Object.getOwnPropertyDescriptor(ToggleEvent.prototype, "newState").get,' +
       '  made.source === host);' +
       'try { new ToggleEvent("toggle", { source: 1 }); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'try { new ToggleEvent(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'r.push(new ToggleEvent("t", null).newState, new ToggleEvent("t", { newState: null }).newState,' +
+      '  new CommandEvent("c", { command: null }).command);' +
+      // a popover's command at an element of no HTML's is told nothing
+      'var g = $("g"), told = false; g.addEventListener("command", function () { told = true; });' +
+      '$("sv").click(); r.push(told);' +
       'var toggles = [];' +
       'for (const t of [$("p"), $("d")]) for (const n of ["beforetoggle", "toggle"])' +
       '  t.addEventListener(n, function (e) { toggles.push(t.id + ":" + n + ":" + e.newState + ":" + (e.source ? e.source.id : null)); });' +
@@ -10298,6 +10305,11 @@ test('a command’s and a toggle’s source is the invoker, read retargeted out 
       'function',
       true,
       'TypeError',
+      'TypeError',
+      '',
+      'null',
+      'null',
+      false,
       'p:beforetoggle:open:pb,p:toggle:open:pb,p:beforetoggle:closed:null,' +
         'p:toggle:closed:null,d:beforetoggle:open:open,d:beforetoggle:closed:close,' +
         'd:toggle:closed:close',

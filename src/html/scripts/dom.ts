@@ -1351,9 +1351,17 @@ export function installDom(
      *  for anything else: read retargeted (`source`). */
     declare _sourceElement: Any;
     constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'ToggleEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      // a dictionary from null is the empty one, and a string member's
+      // null is "null"
+      init ??= {};
       super(type, init);
-      this._oldState = String(init.oldState ?? '');
-      this._newState = String(init.newState ?? '');
+      this._oldState = init.oldState === undefined ? '' : String(init.oldState);
+      this._newState = init.newState === undefined ? '' : String(init.newState);
       this._sourceElement = sourceInit(init, 'ToggleEvent');
     }
     get oldState(): string {
@@ -1380,9 +1388,10 @@ export function installDom(
           "Failed to construct 'CommandEvent': 1 argument required, but only 0 present.",
         );
       }
+      init ??= {};
       super(type, init);
       this._sourceElement = sourceInit(init, 'CommandEvent');
-      this._command = String(init?.command ?? '');
+      this._command = init.command === undefined ? '' : String(init.command);
     }
     get command(): string {
       return this._command;
@@ -15488,13 +15497,13 @@ export function installDom(
     }
     const command = commandStateOf(button);
     if (command === null) return true;
-    // valid for its target (step 5.2): a custom command or a popover's at
-    // anything, the popover's steps doing nothing where it is none, and a
-    // dialog's at a dialog alone
+    // valid for its target (step 5.2): a custom command at anything, a
+    // popover's at any HTML element, the popover's steps doing nothing
+    // where it is no popover, and a dialog's at a dialog alone
     const custom = command.startsWith('--');
     if (
       !custom &&
-      !command.endsWith('-popover') &&
+      !(command.endsWith('-popover') && target instanceof HTMLElement) &&
       !(target instanceof HTMLDialogElement)
     ) {
       return true;
