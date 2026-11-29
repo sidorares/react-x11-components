@@ -13320,6 +13320,99 @@ export function installDom(
         this._setAttr(attr, str(v));
       },
     );
+  /** The autofill field names by category (HTML 4.10.18.7.1, "autofill
+   *  processing model"), with the most tokens each may come with. */
+  const AUTOFILL_NORMAL = new Set(
+    (
+      'name honorific-prefix given-name additional-name family-name ' +
+      'honorific-suffix nickname organization-title username new-password ' +
+      'current-password one-time-code organization street-address ' +
+      'address-line1 address-line2 address-line3 address-level4 ' +
+      'address-level3 address-level2 address-level1 country country-name ' +
+      'postal-code cc-name cc-given-name cc-additional-name cc-family-name ' +
+      'cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type ' +
+      'transaction-currency transaction-amount language bday bday-day ' +
+      'bday-month bday-year sex url photo'
+    ).split(' '),
+  );
+  const AUTOFILL_CONTACT = new Set(
+    (
+      'tel tel-country-code tel-national tel-area-code tel-local ' +
+      'tel-local-prefix tel-local-suffix tel-extension email impp'
+    ).split(' '),
+  );
+  const autofillCategory = (field: string): [string, number] | null =>
+    field === 'off' || field === 'on'
+      ? [field, 1]
+      : AUTOFILL_NORMAL.has(field)
+        ? ['normal', 3]
+        : AUTOFILL_CONTACT.has(field)
+          ? ['contact', 4]
+          : field === 'webauthn'
+            ? ['credential', 5]
+            : null;
+  /** A control's IDL-exposed autofill value (HTML 4.10.18.7.1): its
+   *  `autocomplete` tokens normalized, section, mode, contact, field and
+   *  credential, or "" for any it does not take. */
+  const autofillValue = (el: Any): string => {
+    const value = attrValue(el, 'autocomplete');
+    if (value === null) return '';
+    const tokens = asciiLower(value)
+      .split(/[\t\n\f\r ]+/)
+      .filter((token) => token !== '');
+    if (!tokens.length) return '';
+    let index = tokens.length - 1;
+    let field = tokens[index];
+    let category = autofillCategory(field);
+    if (!category || tokens.length > category[1]) return '';
+    // an input of type hidden wears the autofill anchor mantle
+    const anchor = el instanceof HTMLInputElement && el.type === 'hidden';
+    if (category[0] === 'off' || category[0] === 'on') {
+      return anchor ? '' : field;
+    }
+    let exposed = field;
+    if (category[0] === 'credential') {
+      if (index === 0) return '';
+      index -= 1;
+      field = tokens[index];
+      category = autofillCategory(field);
+      if (!category || (category[0] !== 'normal' && category[0] !== 'contact')) {
+        return '';
+      }
+      exposed = `${field} webauthn`;
+    }
+    if (index === 0) return exposed;
+    if (
+      category[0] === 'contact' &&
+      ['home', 'work', 'mobile', 'fax', 'pager'].includes(tokens[index - 1])
+    ) {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    if (tokens[index - 1] === 'shipping' || tokens[index - 1] === 'billing') {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    if (tokens[index - 1].startsWith('section-')) {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    return '';
+  };
+  /** A control's `autocomplete`: its IDL-exposed autofill value, and set
+   *  as it is written. */
+  const AUTOFILL: Reflection = (attr) =>
+    accessor(
+      function () {
+        return autofillValue(this);
+      },
+      function (v) {
+        this._setAttr(attr, str(v));
+      },
+    );
   const USV_TEXT: Reflection = (attr) =>
     accessor(
       function () {
@@ -28827,7 +28920,7 @@ export function installDom(
       {
         accept: TEXT,
         alt: TEXT,
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         defaultChecked: named('checked', FLAG),
         dirName: TEXT,
         disabled: FLAG,
@@ -28888,7 +28981,7 @@ export function installDom(
     [
       HTMLSelectElement,
       {
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         disabled: FLAG,
         multiple: FLAG,
         name: TEXT,
@@ -28911,7 +29004,7 @@ export function installDom(
     [
       HTMLTextAreaElement,
       {
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         cols: unsigned(20, 'fallback'),
         dirName: TEXT,
         disabled: FLAG,
