@@ -1328,10 +1328,13 @@ function splitTransitionPart(
  * ancestor, where the argument starts at a sibling (Selectors 4, 4.5). So
  * it is given as an anchor (`has`).
  *
- * `:active` is not the pointer's here: nothing sets it (`setPointer` is
- * handed none), so a selector that tests only it never changes as the
- * pointer moves — Wikipedia's buttons' `:focus:not(:active)` among them.
- * A press that sets it would have to be counted here too.
+ * `:active` is the pointer's too: a press sets it on the element pressed
+ * and all around it (`HtmlViewNode.setActive`), a chain as the hover's is,
+ * and its compounds are found and reach as `:hover`'s do. A move of the
+ * pointer that presses nothing leaves its answers as they were, which
+ * `pointerChanged` finds, so a selector that tests only it costs a hover a
+ * look and no restyle — Wikipedia's buttons' `:focus:not(:active)` among
+ * them.
  *
  * The focus is the other state a change of reaches only some elements, and
  * `kind` says which is asked for: `FOCUS_STATE` finds the compounds that
@@ -1368,11 +1371,11 @@ export interface StateKind {
   own: RegExp;
 }
 
-/** The pointer's: `:hover`, and `:active`, which nothing sets. */
+/** The pointer's: `:hover`, and `:active`, which a press sets. */
 export const HOVER_STATE: StateKind = {
   mentions: /:(?:hover|active)/i,
-  any: /:hover(?![\w-])/i,
-  own: /^:hover$/i,
+  any: /:(?:hover|active)(?![\w-])/i,
+  own: /^:(?:hover|active)$/i,
 };
 
 /** The focus's: `:focus`, `:focus-visible` and `:focus-within`. */
@@ -2073,7 +2076,7 @@ function testsApart(arg: string, kind: StateKind): boolean {
   return false;
 }
 
-/** `:hover` anywhere in a selector. */
+/** `:hover` or `:active` anywhere in a selector. */
 const HOVER = HOVER_STATE.any;
 
 /** `:focus`, `:focus-visible` or `:focus-within` anywhere in a selector. */

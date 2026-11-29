@@ -988,6 +988,9 @@ export interface HandleInternals {
     element: Element,
     asks: { opacity: boolean; visibility: boolean },
   ): boolean;
+  /** Whether `:active` matches an element: a press or a held Space is
+   *  activating it or what it holds (`HtmlViewNode.setActive`). */
+  isActive?(element: Element): boolean;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -10300,12 +10303,16 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER;
+    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
       relativeSelector: false,
-      adapter: QUERY_ADAPTER,
+      adapter: {
+        ...QUERY_ADAPTER,
+        // what a press is activating, as the document styles it
+        isActive: (el: Element) => this._handle.isActive?.(el) === true,
+      },
     });
   }
   private _queryOpts: ReturnType<DomHost['_queryOptions']> | null = null;

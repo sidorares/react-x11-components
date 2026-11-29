@@ -1865,6 +1865,7 @@ export function makeHtmlHandle(
       nodeRef.current?.clientBoxOf(element) ?? null,
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
+    isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
     drawnAtViewport: (element: Element) =>
       nodeRef.current?.atViewport(element) ?? false,
     viewportMoves: (element: Element) =>
@@ -2462,6 +2463,43 @@ function useDocumentEvents(
       if (!go) ev.preventDefault();
     };
   const keyDown = key('keydown');
+  const keyUp = key('keyup');
+  /** Whether what is `:active` is so by a held Space, which a release of
+   *  the pointer leaves alone. */
+  const keyActive = React.useRef(false);
+  /**
+   * Space held on a button or a box activates it as a press does, and is
+   * `:active` until it comes up (HTML 4.16.3, "being activated"); another
+   * key — a Tab away — lets it go, as Chromium and Gecko do.
+   */
+  const spaceActive = (ev: X11KeyboardEvent<DrawnNode>, down: boolean) => {
+    const node = view.current;
+    if (!node) return;
+    const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    if (!space) {
+      if (down && keyActive.current) {
+        keyActive.current = false;
+        node.setActive(null);
+      }
+      return;
+    }
+    if (!down) {
+      if (keyActive.current) {
+        keyActive.current = false;
+        node.setActive(null);
+      }
+      return;
+    }
+    // what has the focus: a widget's or a stop's element, or the one a
+    // focus is owed to, which a key a script's `focus()` was just followed
+    // by reaches through the stand-in
+    const target =
+      forms.owed() ?? node.focusedElement ?? keyedAt(ev.target as DrawnNode);
+    if (!target || !activatedBySpace(target)) return;
+    keyActive.current = true;
+    // the element alone, as Chromium and Gecko have a key's activation
+    node.setActive(target, true);
+  };
   /** What a composition is at, told as a key is: where the focus is. */
   const composition =
     (type: 'compositionstart' | 'compositionupdate' | 'compositionend') =>
@@ -2549,6 +2587,10 @@ function useDocumentEvents(
         return;
       }
       barPress.current = false;
+      // what the primary button goes down on is `:active` until it comes
+      // up, whatever the page does with the press
+      if (ev.button === 1) node?.setActive(pointedAt(ev));
+      keyActive.current = false;
       if (!onDomEvent) return;
       const target = pointedAt(ev);
       if (!target) return;
@@ -2591,6 +2633,7 @@ function useDocumentEvents(
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
       released.current = null;
+      if (ev.button === 1 && !keyActive.current) view.current?.setActive(null);
       const f = finger.current;
       if (f) {
         const speed = fingerSpeed(ev.x, ev.y);
@@ -2616,6 +2659,7 @@ function useDocumentEvents(
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
       if (embedded.contains(ev.target as DrawnNode)) return;
+      spaceActive(ev, true);
       // a modifier alone, or a chord, is no move through the document:
       // Ctrl+C after a click leaves a script's focus without its ring
       if (!(ev.ctrlKey || ev.altKey || ev.metaKey || isModifierKey(ev))) {
@@ -2624,7 +2668,10 @@ function useDocumentEvents(
       keyDown(ev);
       clipboardKey(ev);
     },
-    onKeyUpCapture: key('keyup'),
+    onKeyUpCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
+      if (!embedded.contains(ev.target as DrawnNode)) spaceActive(ev, false);
+      keyUp(ev);
+    },
     onCompositionStartCapture: composition('compositionstart'),
     onCompositionUpdateCapture: composition('compositionupdate'),
     onCompositionEndCapture: composition('compositionend'),
@@ -2823,6 +2870,23 @@ function sharedAncestor(a: Element, b: Element): Element | null {
   }
   return null;
 }
+
+/** Whether Space activates an element, as it presses a button and ticks a
+ *  box: what it is `:active` while held on. */
+function activatedBySpace(el: Element): boolean {
+  const tag = tagOf(el);
+  if (tag === 'button') return true;
+  if (tag !== 'input') return false;
+  return SPACE_ACTIVATED.has((attr(el, 'type') ?? '').trim().toLowerCase());
+}
+const SPACE_ACTIVATED = new Set([
+  'submit',
+  'reset',
+  'button',
+  'image',
+  'checkbox',
+  'radio',
+]);
 
 /** The document's first element. */
 function rootElementOf(doc: Document): Element | null {
