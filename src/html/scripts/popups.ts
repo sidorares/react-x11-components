@@ -63,6 +63,10 @@ declare const URL: UrlClass;
 declare const TextEncoder: new () => { encode(text: string): Uint8Array };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
+/** What a realm adds to a frame's number in its parent's document to name
+ *  that frame as its sibling (`realmAt`), which the facade adds too. */
+const SIBLING = 2 ** 30;
+
 /** What the host's ops ask of a page's windows (`DomHost.windows`). */
 export interface WindowOps {
   /** A new window with an opener, and its number, or 0 where the host
@@ -908,6 +912,16 @@ export function windowOps(
       const there = slotById(-name)?.runner;
       return there && runner.slot
         ? { runner: there, from: -runner.slot.id }
+        : null;
+    }
+    // a frame of the parent's document, which a frame reaches through a
+    // parent of another origin's (`SIBLING` in the facade's `siblingOf`):
+    // each calls the other by its frame's number there
+    if (name >= SIBLING) {
+      const parent = runner.parentRealm;
+      const there = parent?.runner.frameRealm(name - SIBLING);
+      return there && parent
+        ? { runner: there, from: SIBLING + parent.from }
         : null;
     }
     if (name > 0) {

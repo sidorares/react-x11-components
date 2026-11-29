@@ -5313,6 +5313,16 @@ closes a way out a DOM binding opens by accident:
   another realm is an op on its number, refused on the host**, and a window
   moving between origins links or unlinks in `adopt`, so nothing keeps a global
   past it.
+- **A frame reaches the frames beside it through a parent of another origin
+  by their numbers in the parent's document** (`siblingOf`, `parentFrame`,
+  HTML 7.2.3.3). The parent's stub answers `length` and an index from the
+  host, which hands back the frame's number there; the window made of it is
+  made once a number, so a message's `source` is the window the page reached
+  it by. It posts as any window of another origin does, to `SIBLING` plus
+  the number (`realmAt`), and its `location` takes a set of `href` and
+  `replace()` and nothing else. An index past the parent's frames is a `SecurityError`, not
+  `undefined`, since the window is not same origin. **`SIBLING` is written in
+  the facade and in `popups.ts`, and the two must agree.**
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a

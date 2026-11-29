@@ -8772,6 +8772,35 @@ export class DomHost {
       }
       case 'documentOrigin':
         return this._origin();
+      // the frames of the document this one's frame is in, which a parent of
+      // another origin's still answers by index (HTML 7.2.3.3): how many,
+      // and the one at an index — -1 for this document's own frame, else its
+      // number there, which a message to it is addressed by (`realmAt`)
+      case 'parentFrames':
+        return this._parentFrames().length;
+      // a frame beside this one's sent elsewhere, as the parent sends it,
+      // but by no sandbox, which navigates no navigable but its own and
+      // those in it (HTML 7.6.5, the sandboxed navigation flag)
+      case 'siblingNavigate': {
+        const parent = this.frameParent;
+        const frame = parent?._nodes.get(Number(a));
+        if (
+          parent &&
+          frame instanceof Element &&
+          !(this.sandbox & SB_NAVIGATION) &&
+          !/^javascript:/i.test(text(b))
+        ) {
+          parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
+        }
+        return null;
+      }
+      case 'parentFrame': {
+        const at = this._parentFrames()[Number(a)];
+        if (!at || !this.frameParent) return 0;
+        return at === this._frameOf.get(this.document)
+          ? -1
+          : this.frameParent.idOf(at);
+      }
       // whether the document is a top-level traversable's, which only a
       // traversal there can be canceled in (HTML 7.2.6.10)
       case 'topLevel':
@@ -13186,6 +13215,24 @@ export class DomHost {
     if (source !== undefined && source !== 'client') return source;
     if (!this.workerScope && this._origin() === 'null') return null;
     return this.url;
+  }
+
+  /** The frames of the document this one's frame is in, in tree order: the
+   *  children its window's indices count. */
+  private _parentFrames(): Element[] {
+    const parent = this.frameParent?.document;
+    if (!parent) return [];
+    const out: Element[] = [];
+    const walk = (node: AnyNode): void => {
+      for (const child of (node as ParentNode).children ?? []) {
+        if (child.type !== 'tag') continue;
+        const el = child as Element;
+        if (el.name === 'iframe' || el.name === 'frame') out.push(el);
+        walk(el);
+      }
+    };
+    walk(parent);
+    return out;
   }
 
   /** This host's token, which its storage changes carry. */
