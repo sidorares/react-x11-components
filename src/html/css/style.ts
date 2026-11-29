@@ -1178,6 +1178,14 @@ export interface ComputedStyle {
    * reference written in the same tree (`Cascade._noteTree`).
    */
   anchorNamesTree: object | null;
+  /** The trees the rules that set `scroll-timeline-name`,
+   *  `view-timeline-name` and `animation-timeline` were written in, null
+   *  for the document's: a timeline's name is tree-scoped, and matches a
+   *  reference of its own tree or of one inside it (CSS Scoping 1, 3.5;
+   *  `namedTimeline`). */
+  scrollTimelineNameTree: object | null;
+  viewTimelineNameTree: object | null;
+  animationTimelineTree: object | null;
   positionAnchorTree: object | null;
   anchorScopeTree: object | null;
   anchorFunctionsTree: object | null;
@@ -2239,6 +2247,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     positionAnchorText: 'normal',
     anchorScope: 'none',
     anchorNamesTree: null,
+    scrollTimelineNameTree: null,
+    viewTimelineNameTree: null,
+    animationTimelineTree: null,
     positionAnchorTree: null,
     anchorScopeTree: null,
     anchorFunctionsTree: null,

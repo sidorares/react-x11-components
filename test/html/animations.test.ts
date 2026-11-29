@@ -60,6 +60,7 @@ import type { HtmlViewNode } from '../../src/html/node.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import { Html } from '../../src/index.js';
 import { holdClock } from '../held-clock.js';
+import { shadowRootOf } from '../../src/html/dom.js';
 import {
   FONTS,
   boxOf,
@@ -4414,6 +4415,49 @@ test('a named timeline is found through a timeline-scope, and from anywhere in t
   // the name: no timeline, and no effect
   assert.strictEqual(doc.style('outside').opacity, 1);
   assert.strictEqual(doc.style('stopped').opacity, 1);
+});
+
+test("a timeline name a shadow tree's rule declares is no name a reference outside it sees", async (t) => {
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+      '.sc{height:50px;overflow:auto} .sc>div{height:150px}' +
+      '#outer{scroll-timeline:--t} #other{scroll-timeline:--o}' +
+      '#target{animation:fade linear;animation-timeline:--t}</style>' +
+      '<div class="sc" id="outer"><div></div></div>' +
+      '<div class="sc" id="other"><div></div></div>' +
+      '<div class="sc" id="host"><template shadowrootmode="open">' +
+      '<style>:host{scroll-timeline:--t}' +
+      ' #own{animation:fade linear;animation-timeline:--t}' +
+      ' #doc{animation:fade linear;animation-timeline:--o}</style>' +
+      '<div id="own"></div><div id="doc"></div><slot></slot></template>' +
+      '<div><div id="target"></div></div></div>',
+  );
+  const scroll = async (id: string, y: number) => {
+    doc.el.scrollElementTo(findById(doc.el.document, id)!, { y });
+    await act();
+    for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+    await act();
+  };
+  await scroll('outer', 25);
+  await scroll('host', 75);
+  await scroll('other', 50);
+  // the document's `--t`, a quarter along, and not the host's, which only
+  // a reference in its tree sees
+  assert.strictEqual(doc.style('target').opacity, 0.25);
+  // and in the tree, its own `--t`, and the document's `--o` around it
+  const inTree = (id: string) => {
+    const root = shadowRootOf(findById(doc.el.document, 'host')!)!;
+    const tree = (
+      doc.el as unknown as {
+        _tree: { styles: Map<object, { style: ComputedStyle }> };
+      }
+    )._tree;
+    return tree.styles.get(findById(root, id)!)!.style.opacity;
+  };
+  assert.strictEqual(inTree('own'), 0.75);
+  assert.strictEqual(inTree('doc'), 0.5);
 });
 
 test('a named timeline an element stops declaring and another takes is followed, where the document finds it once for every animation in it', async (t) => {
