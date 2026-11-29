@@ -2557,6 +2557,8 @@ export function installRaster(
   };
 
   /** Whether a point is inside polygons by a rule. */
+  /** As far as a path's point is held for a test of what it holds. */
+  const HUGE = 1e150;
   const inside = (
     polys: number[][],
     x: number,
@@ -2807,7 +2809,18 @@ export function installRaster(
       );
     },
     contains(path, m, x, y, rule) {
-      return inside(fillPolys(path, m), x, y, rule === 'evenodd');
+      // a path made under a scale near the largest number reaches infinity,
+      // which any matrix makes NaN (0 * Infinity): held at a length no
+      // product of two of them overflows, it still holds what it held
+      // (WPT's 2d.path.isPointInPath.basic, under scale(Number.MAX_VALUE)).
+      // A command's code is small, and is held at itself
+      const held = path.cmds.some((v) => !(v <= HUGE && v >= -HUGE))
+        ? {
+            ...path,
+            cmds: path.cmds.map((v) => (v > HUGE ? HUGE : v < -HUGE ? -HUGE : v)),
+          }
+        : path;
+      return inside(fillPolys(held, m), x, y, rule === 'evenodd');
     },
     strokeContains(path, m, style, x, y) {
       return inside(strokePolys(path, m, style), x, y, false);
