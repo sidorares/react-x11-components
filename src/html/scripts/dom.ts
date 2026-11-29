@@ -812,37 +812,69 @@ export function installDom(
     }
     return false;
   };
+  /** What an event keeps is its own and unenumerable (`keptBy`), so its
+   *  own enumerable keys are a browser's, `isTrusted` alone: a page's
+   *  `JSON.stringify(event)` is `{"isTrusted":true}`. Kept as fields, the
+   *  target was one of them, and an event at a window was the window's
+   *  `window` round again: WPT's dispatcher sends what a function it runs
+   *  comes to as JSON, and `await window.pageShowPromise`, the `pageshow`
+   *  event, threw for every back-forward cache test. Defined so as it is
+   *  made, since one made enumerable and then hidden is a reconfiguration
+   *  V8 takes the slow path for, some fifteen times the cost (through
+   *  what was taken before page code ran, with a descriptor that inherits
+   *  nothing a page put on `Object.prototype`). */
+  const KEPT: PropertyDescriptor = Object.assign(Object.create(null), {
+    value: undefined,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  const defineKept = Reflect.defineProperty;
+  const keptBy = (event: Any, key: string, value: Any): void => {
+    KEPT.value = value;
+    defineKept(event, key, KEPT);
+    KEPT.value = undefined;
+  };
   class Event {
     /** Whether the user agent made it, which `isTrusted` reads: an
      *  accessor of the event's own, not the prototype's, one getter for
      *  every event (`[LegacyUnforgeable]`), as a page reads it with
      *  `getOwnPropertyDescriptor`. */
-    _trusted = false;
+    declare _trusted: boolean;
     declare isTrusted: boolean;
-    _type: string;
-    _bubbles: boolean;
-    _cancelable: boolean;
-    _composed: boolean;
-    _timeStamp: number;
-    _target: Any = null;
-    _currentTarget: Any = null;
-    _phase = NONE;
+    declare _type: string;
+    declare _bubbles: boolean;
+    declare _cancelable: boolean;
+    declare _composed: boolean;
+    declare _timeStamp: number;
+    declare _target: Any;
+    declare _currentTarget: Any;
+    declare _phase: number;
     /** DOM's canceled flag, which `defaultPrevented` reads. */
-    _canceled = false;
-    _stop = false;
-    _stopNow = false;
-    _passive = false;
-    _path: Any[] = [];
+    declare _canceled: boolean;
+    declare _stop: boolean;
+    declare _stopNow: boolean;
+    declare _passive: boolean;
+    declare _path: Any[];
     constructor(type: string, init: Any = {}) {
       if (arguments.length === 0) {
         throw new TypeError("Failed to construct 'Event': 1 argument required");
       }
       Object.defineProperty(this, 'isTrusted', TRUSTED_ACCESSOR);
-      this._type = String(type);
-      this._bubbles = !!init.bubbles;
-      this._cancelable = !!init.cancelable;
-      this._composed = !!init.composed;
-      this._timeStamp = now();
+      keptBy(this, '_trusted', false);
+      keptBy(this, '_type', String(type));
+      keptBy(this, '_bubbles', !!init.bubbles);
+      keptBy(this, '_cancelable', !!init.cancelable);
+      keptBy(this, '_composed', !!init.composed);
+      keptBy(this, '_timeStamp', now());
+      keptBy(this, '_target', null);
+      keptBy(this, '_currentTarget', null);
+      keptBy(this, '_phase', NONE);
+      keptBy(this, '_canceled', false);
+      keptBy(this, '_stop', false);
+      keptBy(this, '_stopNow', false);
+      keptBy(this, '_passive', false);
+      keptBy(this, '_path', []);
     }
     get type(): string {
       return this._type;
@@ -1172,10 +1204,10 @@ export function installDom(
   /** `pageshow` and `pagehide` (HTML 7.4.6.5): whether the document is
    *  kept to be shown again, which none is here. */
   class PageTransitionEvent extends Event {
-    _persisted: boolean;
+    declare _persisted: boolean;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this._persisted = !!init?.persisted;
+      keptBy(this, '_persisted', !!init?.persisted);
     }
     get persisted(): boolean {
       return this._persisted;

@@ -4805,7 +4805,19 @@ closes a way out a DOM binding opens by accident:
   page builds on it: `cssText +=` needs the trailing `;`. An attribute is
   an accessor on its interface's prototype, never a field of the
   instance: GitHub's delegated-events takes `currentTarget`'s descriptor
-  off `Event.prototype` to shadow it on the event, and found none. The
+  off `Event.prototype` to shadow it on the event, and found none. What the
+  facade keeps of an instance is no enumerable key of it either, since a
+  browser's own enumerable keys are its `[LegacyUnforgeable]` attributes
+  alone: a node's are hidden as its wrapper is made, and an event's are
+  defined unenumerable as it is made (`keptBy`), as hiding them after is a
+  reconfiguration V8 takes its slow path for, some fifteen times the cost.
+  WPT's dispatcher sends what a remote context's function comes to as JSON,
+  and with an event's target one of its fields, the `pageshow` event every
+  back-forward cache test awaits came round to the window's `window` and
+  threw. **Anything new an event keeps goes through `keptBy`**: what `Event`
+  and `PageTransitionEvent` keep does, and the other events' fields do not
+  yet, so a `MouseEvent`'s view and a `MessageEvent`'s source still come
+  round to a circle. The
   global's methods are its interfaces' as well: Shady DOM, which YouTube
   forces, copies `addEventListener` off `EventTarget.prototype` and calls
   the copy on the window, which had its own and inherited none, so the
