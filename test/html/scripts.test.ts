@@ -10157,8 +10157,8 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
 test('a button runs its command at what its commandfor names, after a command event the page may cancel, and a dialog form closes its dialog with its submitter’s value', async () => {
   // HTML 4.10.6 and 4.10.21.3, as Alloy CSS's example uses them with no
   // script of its own: `show-modal` and `close` at a dialog, `toggle-popover`
-  // at a popover, a custom command told and nothing more, and one HTML
-  // does not give a dialog not told at all
+  // at a popover, a custom command told and nothing more, and a popover's
+  // command at a dialog that is no popover told and doing nothing
   const doc = await hosted(
     '<button id="open" commandfor="d" command="SHOW-MODAL">open</button>' +
       '<button id="toggle" commandfor="p" command="toggle-popover">p</button>' +
@@ -10213,6 +10213,7 @@ test('a button runs its command at what its commandfor names, after a command ev
       'cmd:show-modal:open:true:true',
       'modal:true',
       'cmd:--Spin:custom:true:true',
+      'cmd:toggle-popover:bad:true:true',
       'open:true',
       'cmd:close:close:true:true',
       'open:false',

@@ -15488,12 +15488,16 @@ export function installDom(
     }
     const command = commandStateOf(button);
     if (command === null) return true;
+    // valid for its target (step 5.2): a custom command or a popover's at
+    // anything, the popover's steps doing nothing where it is none, and a
+    // dialog's at a dialog alone
     const custom = command.startsWith('--');
-    if (popoverType(target) === null && !custom) {
-      if (!(target instanceof HTMLDialogElement)) return true;
-      if (!['close', 'request-close', 'show-modal'].includes(command)) {
-        return true;
-      }
+    if (
+      !custom &&
+      !command.endsWith('-popover') &&
+      !(target instanceof HTMLDialogElement)
+    ) {
+      return true;
     }
     // composed, as Chromium has it: a button in a shadow tree reaches a
     // target outside it, and its event the document (the path stops where
