@@ -19694,6 +19694,36 @@ test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its 
   );
 });
 
+test('a TimelineTrigger holds what it is handed at its start until its timeline enters a range, and then plays it', async () => {
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }</style>' +
+      '<div id="s"><div id="c"><div id="u"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), u = document.getElementById("u");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'var trigger = new TimelineTrigger([{ timeline: new ScrollTimeline({ source: s }),' +
+      '  activationRangeStart: "50%", activationRangeEnd: "100%" }]);' +
+      'var a = new Animation(new KeyframeEffect(u, { opacity: [0, 1] }, 100000));' +
+      'trigger.addAnimation(a, "play-forwards", "reset");' +
+      'r.push(a.playState, a.currentTime, trigger.getAnimations().length, trigger.ranges[0].activationRangeStart);' +
+      'var other = new TimelineTrigger();' +
+      'try { other.addAnimation(a); } catch (e) { r.push(e.name); }' +
+      'frame(function () { s.scrollTop = 300; frame(function () { frame(function () {' +
+      '  r.push(a.playState);' +
+      '  s.scrollTop = 0; frame(function () { frame(function () {' +
+      '    r.push(a.playState, a.currentTime);' +
+      '    a.cancel(); r.push(trigger.getAnimations().length);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['paused', 0, 1, '50%', 'NotSupportedError', 'running', 'paused', 0, 0],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a scroll timeline is how far its source is scrolled, and an animation on it is drawn where the scroll has it', async () => {
   const doc = await hosted(
     '<style>#s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
