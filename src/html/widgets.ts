@@ -96,6 +96,7 @@ import {
   rangeValue,
   selectOf,
   setIndeterminate,
+  setSelectedness,
   setUserValidity,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
@@ -768,23 +769,22 @@ export function useForms(options: FormsOptions): Forms {
         : null;
     const toggle = several && !span && (ev.ctrlKey || ev.metaKey);
     if (!span) anchors.set(select, option);
+    // each option's content attribute kept apart, and what the user
+    // chose dirty (`setSelectedness`)
     const changes: HtmlChange[] = [];
-    options.forEach((o, i) => {
-      const was = attr(o, 'selected') ?? null;
-      const on = span
+    const wanted = options.map((o, i) => {
+      const was = attr(o, 'selected') !== undefined;
+      return span
         ? i >= span[0] && i <= span[1]
         : o === option
-          ? !toggle || was === null
-          : toggle && was !== null;
-      if (on === (was !== null)) return;
-      if (on) o.attribs.selected = '';
-      else delete o.attribs.selected;
-      changes.push({
-        type: 'attributes',
-        target: o,
-        attributeName: 'selected',
-        oldValue: was,
-      });
+          ? !toggle || !was
+          : toggle && was;
+    });
+    options.forEach((o, i) => {
+      if (!wanted[i]) changes.push(...setSelectedness(o, false, false));
+    });
+    options.forEach((o, i) => {
+      if (wanted[i]) changes.push(...setSelectedness(o, true, o === option));
     });
     if (!changes.length) return;
     changed(select, optionValue(option), changes);
@@ -2264,28 +2264,19 @@ const BARE_TRIGGER: Style = {
 /** A meter's bar outside its optimum: Chrome's amber and red. */
 const METER_INK = { suboptimum: '#e3a21a', 'even-less-good': '#d93025' };
 
-/** Select the option of a drop-down `<select>` whose value is `value`, and
- *  no other: what that did to them. */
+/** Select the option of a `<select>` whose value is `value`, and no other
+ *  (HTML 4.10.7, the `value` setter, and what the user picks): what that
+ *  did to them. The one chosen is dirty from then on, and each option's
+ *  content attribute is kept apart from its selectedness
+ *  (`setSelectedness`). */
 function setSelectedOption(el: Element, value: string): HtmlChange[] {
-  let found = false;
+  const options = optionElements(el);
+  const found = options.find((option) => optionValue(option) === value);
   const changes: HtmlChange[] = [];
-  for (const option of optionElements(el)) {
-    const oldValue = attr(option, 'selected') ?? null;
-    if (!found && optionValue(option) === value) {
-      option.attribs.selected = '';
-      found = true;
-    } else {
-      delete option.attribs.selected;
-    }
-    if ((attr(option, 'selected') ?? null) !== oldValue) {
-      changes.push({
-        type: 'attributes',
-        target: option,
-        attributeName: 'selected',
-        oldValue,
-      });
-    }
+  for (const option of options) {
+    if (option !== found) changes.push(...setSelectedness(option, false, false));
   }
+  if (found) changes.push(...setSelectedness(found, true, true));
   return changes;
 }
 
