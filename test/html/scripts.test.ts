@@ -20245,6 +20245,30 @@ test("a script's animation played on a scroll timeline becomes ready at the next
   );
 });
 
+test('a CSS animation first listed past the end of its view timeline is held at its end', async () => {
+  const doc = await hosted(
+    '<style>#s { position: relative; height: 200px; width: 200px; overflow: auto }' +
+      ' #v { position: absolute; top: 500px; width: 100px; height: 100px; view-timeline: --v }' +
+      ' #c { height: 1000px } @keyframes k { 0% { background-color: green } 100% { background-color: green } }' +
+      ' #t { width: 25px; height: 25px; background-color: transparent; animation: k; animation-timeline: --v }</style>' +
+      '<div id="s"><div id="v"><div id="t"></div></div><div id="c"></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'function next() { return new Promise(function (go) { requestAnimationFrame(function () { setTimeout(go, 30); }); }); }' +
+      '(async function () { await next(); await next(); s.scrollTop = 700; await next(); await next();' +
+      '  var a = document.getElementById("t").getAnimations()[0];' +
+      '  document.getElementById("out").textContent = JSON.stringify([a.playState, String(a.currentTime)]);' +
+      '})();' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // 400 past the start of the 300 its cover range runs over, held at the end
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['finished', '100%'],
+    doc.logs.join('\n'),
+  );
+});
+
 for (const scale of [1, 2]) {
   test(`a view timeline's auto insets are its scroller's scroll-padding, and a sticky subject's range takes in where it is held, at scale ${scale}`, async () => {
     const doc = await hosted(

@@ -7879,6 +7879,8 @@ timeline boundary has it.
 It is styled again when a scroll or a layout moves its timeline, and asks for
 no frame of the clock's; between frames it is where the last frame's scroll
 had it.
+One a page lists between frames past the end of its timeline's range is held
+at its end there, as a frame would hold it, where it read the scroll's time.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
