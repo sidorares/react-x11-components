@@ -6442,6 +6442,17 @@ a drawing came out whole. reactmelbourne.com's grain, a full-window rect at
 group took the fade. Every alpha the drawing sets is a fraction of the one
 it was lent at, and what it reads back is what it set.
 
+**`:active` is the pointer's state as `:hover` is** (`setActive`,
+`HOVER_STATE`): what a primary press, or Space held on a button or a box, is
+activating, every element around it in the flat tree, and a label's control
+with what is around that. Its compounds are found, and reach, as `:hover`'s
+do, and its rules are in the pointer's index, so a press restyles in place
+what the chain's change reaches and a hover that presses nothing restyles
+nothing for it. **Anything that hands the cascade the pointer's state builds
+it with `_pointerState`**, which carries the active chain: one written with
+an empty set of its own takes `:active` off at the next hover. A page's
+query asks the handle (`isActive`), since the query adapter is the host's.
+
 **A pointer move costs what it changed, and a scroll costs no hover at
 all.** Three things, and each is a rule for whatever is added to the
 cascade or the box tree next. A hover is restyled where it happened
