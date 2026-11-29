@@ -421,9 +421,16 @@ export class CanvasText {
     if (!fonts || !style) return null;
     this._want(font, text);
     const layout = this._layout(fonts, style, text, size, setting);
-    const pad = Math.ceil(size / 2 + stroke) + 2;
-    const covered = layout.coverage?.({ pad });
+    let pad = Math.ceil(size / 2 + stroke) + 2;
+    let covered = layout.coverage?.({ pad });
     if (!covered) return null;
+    // a glyph that reaches past half an em of its line, as WPT's CanvasTest
+    // `D` reaches a whole em before its origin, is set again with room for
+    // it, or its ink is cut at the raster's edge
+    if (touchesEdge(covered.data, covered.width, covered.height)) {
+      pad = Math.ceil(size * 2 + stroke) + 2;
+      covered = layout.coverage?.({ pad }) ?? covered;
+    }
     const lengths = this._lengths(fonts, style, size);
     const advance = this._advance(fonts, style, layout, text, size, setting);
     return {
@@ -441,6 +448,18 @@ export class CanvasText {
       advance,
     };
   }
+}
+
+/** Whether any of a coverage's edge pixels is covered. */
+function touchesEdge(data: Uint8Array, width: number, height: number): boolean {
+  const last = (height - 1) * width;
+  for (let x = 0; x < width; x += 1) {
+    if (data[x] || data[last + x]) return true;
+  }
+  for (let y = 0; y < height; y += 1) {
+    if (data[y * width] || data[y * width + width - 1]) return true;
+  }
+  return false;
 }
 
 /**
