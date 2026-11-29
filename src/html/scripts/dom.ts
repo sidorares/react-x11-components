@@ -17281,12 +17281,19 @@ export function installDom(
     const [width, height, x0, y0, w, h] = size.split(',').map(Number);
     let shown = PLACEHOLDER_FRAMES.get(canvas);
     if (!shown || shown.width !== width || shown.height !== height) {
-      shown = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      shown = {
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      };
       PLACEHOLDER_FRAMES.set(canvas, shown);
     }
     for (let y = 0; y < h && y0 + y < height; y += 1) {
       const row = pixels.subarray(y * w * 4, (y + 1) * w * 4);
-      shown.data.set(row.subarray(0, Math.max(0, width - x0) * 4), ((y0 + y) * width + x0) * 4);
+      shown.data.set(
+        row.subarray(0, Math.max(0, width - x0) * 4),
+        ((y0 + y) * width + x0) * 4,
+      );
     }
   };
   /** A canvas's `width` or `height` attribute (HTML 4.12.5): a valid
@@ -34685,7 +34692,11 @@ export function installDom(
       call('canvasPut', idOf(to.placeholder), str(frame.s), str(frame.d));
       // and is what the page reads of it: a page that draws its placeholder
       // waits for the worker's first frame so, and read nothing for good
-      placeholderFrame(to.placeholder, str(frame.s), bytesOfBase64(str(frame.d)));
+      placeholderFrame(
+        to.placeholder,
+        str(frame.s),
+        bytesOfBase64(str(frame.d)),
+      );
     } else if (to.route) {
       to.route.across.send(
         JSON.stringify({ k: to.route.token, s: frame.s, d: frame.d }),
