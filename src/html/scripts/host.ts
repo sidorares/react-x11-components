@@ -876,6 +876,14 @@ export interface HandleInternals {
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
+  /** And its timeline, as a page set it: `document`, `none`, or a scroll
+   *  or a view timeline of an element (`HtmlViewNode.timelineAnimation`). */
+  timelineAnimation(
+    key: number,
+    kind: string,
+    el: Element | null,
+    axis: string,
+  ): void;
   /** And one on a scroll's timeline, held, run from a start time or
    *  aligned to its range (`HtmlViewNode.seekScrolled`). */
   seekScrolled(
@@ -8459,6 +8467,14 @@ export class DomHost {
       // and its `rangeStart` or `rangeEnd`
       case 'rangeAnimation':
         this._handle.rangeAnimation?.(Number(a), b === true, String(c));
+        return null;
+      case 'timelineAnimation':
+        this._handle.timelineAnimation?.(
+          Number(a),
+          String(b),
+          c ? this._element(c) : null,
+          String(d),
+        );
         return null;
       case 'seekAnimation':
         this._handle.seekAnimation?.(

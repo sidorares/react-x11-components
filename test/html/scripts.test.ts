@@ -20273,6 +20273,40 @@ test("a CSS animation that comes from a scroll timeline to the document's keeps 
   );
 });
 
+test('a timeline a page sets on a CSS animation stands over its animation-timeline, and none holds it where it is', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +
+      ' .s { overflow: hidden; width: 100px; height: 100px } .s > div { height: 200px }' +
+      ' #a { scroll-timeline-name: --a } #b { scroll-timeline-name: --b } main { timeline-scope: --a, --b }' +
+      ' .t { width: 0; height: 10px; animation: k 1000s linear; animation-timeline: --a }</style>' +
+      '<main><div class="s" id="a"><div></div></div><div class="s" id="b"><div></div></div>' +
+      '<div class="s" id="c"><div></div></div><div class="t" id="t"></div><div class="t" id="u"></div></main>' +
+      '<p id="out"></p><script>' +
+      'var r = [], t = document.getElementById("t"), u = document.getElementById("u");' +
+      'document.getElementById("a").scrollTop = 20; document.getElementById("b").scrollTop = 40;' +
+      'document.getElementById("c").scrollTop = 80;' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function w() { r.push(getComputedStyle(t).width, getComputedStyle(u).width); }' +
+      'frame(function () { frame(function () {' +
+      '  w();' +
+      '  t.getAnimations()[0].timeline = new ScrollTimeline({ source: document.getElementById("c") });' +
+      '  u.getAnimations()[0].timeline = null;' +
+      '  frame(function () {' +
+      '    w(); t.style.animationTimeline = u.style.animationTimeline = "--b";' +
+      '    frame(function () {' +
+      '      w();' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [...['120px', '120px'], ...['180px', '120px'], ...['180px', '120px']],
+    doc.logs.join('\n'),
+  );
+});
+
 for (const scale of [1, 2]) {
   test(`a view timeline's auto insets are its scroller's scroll-padding, and a sticky subject's range takes in where it is held, at scale ${scale}`, async () => {
     const doc = await hosted(

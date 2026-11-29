@@ -12809,6 +12809,40 @@ export class HtmlViewNode extends Node {
     if (this._timeline.rangeAnimation(key, end, edge)) this._scheduleFrame();
   }
 
+  /**
+   * A page's `timeline` on a CSS animation (CSS Animations 2, 4.2), which
+   * stands over its `animation-timeline` from then on: `document`, `none`
+   * — which holds it where it is — or a scroll timeline of `el` or a view timeline of it as a subject,
+   * along `axis` (`AnimationTimeline.timelineAnimation`).
+   */
+  timelineAnimation(
+    key: number,
+    kind: string,
+    el: Element | null,
+    axis: string,
+  ): void {
+    if (!this._animating()) return;
+    const along = (
+      axis === 'inline' || axis === 'x' || axis === 'y' ? axis : 'block'
+    ) as 'block' | 'inline' | 'x' | 'y';
+    if (kind === 'none') {
+      this._timeline.now = animationClock.now();
+      if (this._timeline.timelineAnimation(key, null)) this._scheduleFrame();
+      return;
+    }
+    const ref: TimelineRef | null =
+      kind === 'document'
+        ? { kind: 'auto' }
+        : kind === 'scroll' && el
+          ? { kind: 'source', source: el, axis: along }
+          : kind === 'view' && el
+            ? { kind: 'subject', subject: el, axis: along }
+            : null;
+    if (!ref) return;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.timelineAnimation(key, ref)) this._scheduleFrame();
+  }
+
   /** And one on a scroll's timeline, whose time is a percentage of it:
    *  held at `time`, running from the start time `time`, or aligned to its
    *  range again, at `rate` (`AnimationTimeline.seekScrolled`). */
@@ -12919,6 +12953,13 @@ export class HtmlViewNode extends Node {
       view = false;
       axis = ref.axis;
       scrollerKind = ref.scroller;
+    } else if (ref.kind === 'source' || ref.kind === 'subject') {
+      // a page's: of the element it names, not the animated one's
+      subject = (ref.kind === 'source' ? ref.source : ref.subject) as Element;
+      declaredBy = undefined;
+      view = ref.kind === 'subject';
+      axis = ref.axis;
+      scrollerKind = view ? 'nearest' : 'self';
     } else if (ref.kind === 'view') {
       view = true;
       axis = ref.axis;
@@ -16748,12 +16789,27 @@ export class HtmlViewNode extends Node {
       const i = a.index;
       const at = <T>(list: readonly T[]): T => list[i % list.length];
       const timing = overTiming(timingAt(lists, i), a.run.timing);
-      const ref = style.animationTimeline.length
-        ? at(style.animationTimeline)
-        : ({ kind: 'auto' } as TimelineRef);
+      const ref =
+        a.run.timeline ??
+        (style.animationTimeline.length
+          ? at(style.animationTimeline)
+          : ({ kind: 'auto' } as TimelineRef));
       let timeline: CssAnimationInfo['timeline'] = { kind: 'document' };
       if (ref.kind === 'none') timeline = { kind: 'none' };
-      else if (ref.kind === 'scroll') {
+      else if (ref.kind === 'source') {
+        timeline = {
+          kind: 'scroll',
+          source: ref.source as Element,
+          axis: ref.axis,
+        };
+      } else if (ref.kind === 'subject') {
+        timeline = {
+          kind: 'view',
+          subject: ref.subject as Element,
+          axis: ref.axis,
+          inset: ['auto', 'auto'],
+        };
+      } else if (ref.kind === 'scroll') {
         const box = boxes.get(el);
         const found =
           ref.scroller === 'self' || !box
