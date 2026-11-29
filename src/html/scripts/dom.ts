@@ -16861,7 +16861,12 @@ export function installDom(
     const setHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
     const allowed = (key: PropertyKey): PropertyDescriptor | undefined =>
       key === 'href'
-        ? { get: undefined, set: setHref, enumerable: false, configurable: true }
+        ? {
+            get: undefined,
+            set: setHref,
+            enumerable: false,
+            configurable: true,
+          }
         : key === 'replace'
           ? {
               value: replace,
