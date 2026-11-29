@@ -7887,6 +7887,8 @@ as a page's `pause()` does: played again, it is where the scroll has it.
 A timeline a page's script sets on one (`animation.timeline`) stands over
 its `animation-timeline` from then on, and `null` holds it where it was
 (CSS Animations 2, 4.2).
+A CSS animation a page holds reads as its `timeline` the one its style names
+now, a name found or lost since `getAnimations()` listed it.
 One whose `animation-timeline` comes to the document's keeps its progress
 through its effect, as that much of its timing on the clock (Web Animations 2,
 "setting the timeline of an animation"), where it started again from 0.
