@@ -19364,7 +19364,8 @@ export function installDom(
         // a filter list or `none`, kept as it was written; anything else,
         // a CSS-wide keyword among them, is ignored
         if (name === 'filter') {
-          if (call('canvasFilter', str(v)) === true) this._state.filter = str(v);
+          if (call('canvasFilter', str(v)) === true)
+            this._state.filter = str(v);
           return;
         }
         if (name === 'letterSpacing' || name === 'wordSpacing') {
