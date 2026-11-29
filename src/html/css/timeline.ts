@@ -592,8 +592,11 @@ export class AnimationTimeline {
       if (!rule) continue;
       if (!inherits) inherits = animatesInherited(rule);
       const time = run.hold ?? rate * (now - run.start);
-      // waiting for its paint it has not started, and owes nothing yet
-      if (!run.pending) this._animationAt(el, pseudo, run, timing, time);
+      // waiting for its paint it has not started, and owes nothing yet; nor
+      // waiting for its trigger's first action, which starts it
+      if (!run.pending && run.trig?.state !== 'initial') {
+        this._animationAt(el, pseudo, run, timing, time);
+      }
       // run out, and its end not told yet: drawn as it ends
       const at = progressAt(
         this._endsHeld.has(run) ? filledForwards(timing) : timing,

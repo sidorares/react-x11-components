@@ -19630,6 +19630,34 @@ test('getAnimations() styles what a script changed before it lists, and a range 
   );
 });
 
+test('a CSS animation that waits for its trigger reads paused, and tells no event until the trigger plays it', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px }' +
+      ' #v { height: 20px; timeline-trigger: --t view() contain }' +
+      ' #t { height: 10px; animation: k 10s linear both; animation-trigger: --t play-once }</style>' +
+      '<div id="s"><div class="gap"></div><div id="v"></div><div class="gap"></div></div>' +
+      '<div id="t"></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), t = document.getElementById("t");' +
+      't.addEventListener("animationstart", function () { r.push("start"); });' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () { frame(function () {' +
+      '  var a = t.getAnimations()[0]; r.push(a.playState);' +
+      '  s.scrollTop = 350;' +
+      '  frame(function () { frame(function () {' +
+      '    r.push(a.playState);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['paused', 'start', 'running'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +
