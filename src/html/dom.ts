@@ -442,6 +442,86 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
  *  it goes, where nothing around it says so (`namespaceOf`). */
 export const MADE_AS_HTML = new WeakSet<Element>();
 
+/** Whether the parser has made a `<math>` in this process: until it has, no
+ *  element the parser made is MathML's (`isMathMLElement`), and nothing
+ *  walks up the tree to say so. */
+let mathSeen = false;
+/** What `isMathMLElement` worked out, for the tree as it was then. */
+let mathMemo = new WeakMap<Element, boolean>();
+let mathMemoAt = -1;
+
+/**
+ * Whether an element is MathML's (DOM 4.9, HTML 13.2.6.5): what it says, or,
+ * for one the parser made, where it stands — under a `<math>`, with no
+ * MathML text point (`<mi>`, `<mo>`, `<mn>`, `<ms>`, `<mtext>`) or HTML
+ * `<annotation-xml>` between. Kept by element until the tree changes, and
+ * worked out from the parent's answer, so a document with a formula in it
+ * walks each element once a change and not once a rule: the MathML user
+ * agent sheet asks it of every element (`:-rx-mathml`).
+ */
+export function isMathMLElement(el: Element): boolean {
+  const said = el.namespace;
+  if (said !== undefined) return said === MATHML_NS;
+  if (!mathSeen) return false;
+  if (mathMemoAt !== generation) {
+    mathMemo = new WeakMap();
+    mathMemoAt = generation;
+  }
+  const known = mathMemo.get(el);
+  if (known !== undefined) return known;
+  // the ancestors not worked out yet, nearest first, then each from its
+  // parent's answer down
+  const chain: Element[] = [];
+  for (let at: Element | null = el; at;) {
+    if (mathMemo.has(at)) break;
+    chain.push(at);
+    const parent: AnyNode | null = at.parent;
+    at = parent && isElement(parent) ? parent : null;
+  }
+  let answer = false;
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const at = chain[i];
+    answer = mathmlHere(at);
+    mathMemo.set(at, answer);
+  }
+  return answer;
+}
+
+/** `isMathMLElement` for an element whose parent is worked out already. */
+function mathmlHere(el: Element): boolean {
+  const said = el.namespace;
+  if (said !== undefined) return said === MATHML_NS;
+  if (MADE_AS_HTML.has(el)) return false;
+  const name = el.name.toLowerCase();
+  const parent: AnyNode | null = el.parent;
+  const up = parent && isElement(parent) ? parent : null;
+  if (name === 'math' || name === 'svg') {
+    // a `<math>` starts MathML outside SVG, and an `<svg>` in MathML is
+    // MathML's but where an `<annotation-xml>` holds it (`rootNamespace`)
+    if (!up) return name === 'math';
+    if (name === 'svg') {
+      return (
+        mathMemo.get(up) === true &&
+        !mathTextPoint(up) &&
+        up.name.toLowerCase() !== 'annotation-xml'
+      );
+    }
+    return namespaceIn(up) === undefined || namespaceIn(up) === MATHML_NS;
+  }
+  if (!up || mathMemo.get(up) !== true) return false;
+  return !mathTextPoint(up);
+}
+
+/** A MathML element whose content is HTML's (13.2.6.5). */
+function mathTextPoint(el: Element): boolean {
+  const name = el.name.toLowerCase();
+  return (
+    MATHML_POINTS.has(name) ||
+    (name === 'annotation-xml' &&
+      HTML_ENCODINGS.has((el.attribs.encoding ?? '').toLowerCase()))
+  );
+}
+
 /**
  * An element's namespace (DOM 4.9): what it says, or where it stands, as the
  * HTML parser keeps none for all but what `MARKED` names. '' for none, which
@@ -6096,6 +6176,7 @@ class DocumentParser extends Parser {
         name === 'svg' ? IN_SVG : name === 'math' ? IN_MATHML : NOT_FOREIGN,
       );
     }
+    if (name === 'math') mathSeen = true;
     this._made = name;
     cbs.onopentag(name, attribs);
     cbs.place = null;
@@ -6132,6 +6213,7 @@ class DocumentParser extends Parser {
     if (FRAMED.has(name)) {
       foreignContext.unshift(frameOf(name, around, stack[0], attribs));
     }
+    if (name === 'math') mathSeen = true;
     stack.unshift(name);
     this._made = name;
     cbs.onopentag(name, attribs);

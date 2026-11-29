@@ -1,0 +1,453 @@
+// <Html> — MathML (MathML Core): its styling, the layout of each element, and
+// what it draws besides its text. What no face decides is asserted with any
+// faces (`mspace`, the dictionary's spaces, which child goes where); what a
+// face's MATH table does, against the numbers Chrome 142 gives for the same
+// markup in STIX Two Math, where that face is installed.
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import React from 'react';
+import { cleanup, renderX11, screen } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
+import { Html } from '../../src/index.js';
+import type { Box } from '../../src/html/layout/boxes.js';
+import {
+  MATH_GLYPH_DRAWN,
+  MATH_MARKS,
+  MATH_ROLES,
+} from '../../src/html/layout/math-boxes.js';
+import { mathFontScale } from '../../src/html/css/mathml.js';
+import { parseMathTable } from '../../src/html/math-table.js';
+import { FONTS, boxOf, metric, render, view } from './harness.js';
+
+afterEach(cleanup);
+
+const h = React.createElement;
+
+function boxIn(node: DrawnNode, id: string): Box {
+  return boxOf(view(node), id) as unknown as Box;
+}
+
+const right = (b: Box) => b.x + b.width;
+const bottom = (b: Box) => b.y + b.height;
+
+/** How far `font-size: math` scales a script `levels` down from 0 in the
+ *  harness, whose `math` family falls back to its sans-serif face: Arial on a
+ *  Mac, with no MATH table, and DejaVu Sans on Linux, whose table says 80%
+ *  and 60%. Read from the face's file, as the cascade reads its table. */
+function harnessScale(levels: number): number {
+  const path = FONTS?.['sans-serif'];
+  let scales: { script: number; scriptScript: number } | null = null;
+  if (path) {
+    const bytes = readFileSync(path);
+    const sfnt = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < sfnt.getUint16(4); i += 1) {
+      const record = 12 + i * 16;
+      if (bytes.toString('latin1', record, record + 4) !== 'MATH') continue;
+      const at = sfnt.getUint32(record + 8);
+      const table = parseMathTable(
+        bytes.subarray(at, at + sfnt.getUint32(record + 12)),
+        1000,
+      );
+      if (table) {
+        scales = {
+          script: table.constants.scriptPercentScaleDown / 100,
+          scriptScript: table.constants.scriptScriptPercentScaleDown / 100,
+        };
+      }
+    }
+  }
+  return mathFontScale(0, levels, scales);
+}
+
+test('math-depth scales a script by the face’s own fraction, or 0.71 a level', () => {
+  // no MATH table: 0.71 a level, either way
+  assert.equal(mathFontScale(0, 1, null), 0.71);
+  assert.ok(Math.abs(mathFontScale(0, 2, null) - 0.71 ** 2) < 1e-12);
+  assert.ok(Math.abs(mathFontScale(2, 0, null) - 1 / 0.71 ** 2) < 1e-12);
+  // a table's scriptPercentScaleDown and scriptScriptPercentScaleDown take
+  // the first two levels down, and each one past them is 0.71
+  const scales = { script: 0.7, scriptScript: 0.5 };
+  assert.equal(mathFontScale(0, 1, scales), 0.7);
+  assert.equal(mathFontScale(0, 2, scales), 0.5);
+  assert.ok(Math.abs(mathFontScale(1, 2, scales) - 0.5 / 0.7) < 1e-12);
+  assert.ok(Math.abs(mathFontScale(0, 3, scales) - 0.5 * 0.71) < 1e-12);
+});
+
+test('a MATH table is read: constants, variants and assemblies', () => {
+  // a table with a header, MathConstants and MathVariants for one glyph
+  const bytes = new Uint8Array(512);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 1); // version 1.0
+  view.setUint16(4, 10); // MathConstants
+  view.setUint16(6, 0); // no MathGlyphInfo
+  view.setUint16(8, 300); // MathVariants
+  view.setInt16(10, 70); // scriptPercentScaleDown
+  view.setInt16(12, 50); // scriptScriptPercentScaleDown
+  view.setUint16(16, 1300); // displayOperatorMinHeight
+  view.setInt16(10 + 8 + 1 * 4, 250); // axisHeight
+  view.setInt16(10 + 8 + 51 * 4, 60); // radicalDegreeBottomRaisePercent
+  // MathVariants: overlap 20, vertical coverage of glyph 7
+  const v = 300;
+  view.setUint16(v, 20);
+  view.setUint16(v + 2, 40); // vertical coverage
+  view.setUint16(v + 6, 1); // one vertical construction
+  view.setUint16(v + 10, 60); // its offset
+  view.setUint16(v + 40, 1); // coverage format 1
+  view.setUint16(v + 42, 1);
+  view.setUint16(v + 44, 7);
+  const c = v + 60;
+  view.setUint16(c, 20); // assembly at +20
+  view.setUint16(c + 2, 1); // one variant
+  view.setUint16(c + 4, 8);
+  view.setUint16(c + 6, 1500);
+  const a = c + 20;
+  view.setUint16(a + 4, 2); // two parts
+  view.setUint16(a + 6, 9);
+  view.setUint16(a + 8, 100);
+  view.setUint16(a + 10, 100);
+  view.setUint16(a + 12, 500);
+  view.setUint16(a + 14, 0);
+  view.setUint16(a + 16, 10);
+  view.setUint16(a + 18, 100);
+  view.setUint16(a + 20, 100);
+  view.setUint16(a + 22, 400);
+  view.setUint16(a + 24, 1); // an extender
+  const table = parseMathTable(bytes, 1000)!;
+  assert.ok(table);
+  assert.equal(table.constants.scriptPercentScaleDown, 70);
+  assert.equal(table.constants.displayOperatorMinHeight, 1300);
+  assert.equal(table.constants.axisHeight, 250);
+  assert.equal(table.constants.radicalDegreeBottomRaisePercent, 60);
+  assert.equal(table.minConnectorOverlap, 20);
+  const built = table.construction(7, true)!;
+  assert.deepEqual(built.variants, [{ glyph: 8, advance: 1500 }]);
+  assert.equal(built.assembly!.parts.length, 2);
+  assert.equal(built.assembly!.parts[1].extender, true);
+  assert.equal(table.construction(7, false), null);
+  assert.equal(table.construction(6, true), null);
+});
+
+metric('a formula is a box of its own, its elements MathML’s', async () => {
+  const { node } = await render(
+    '<p>a <math id=m><mrow id=r><mi id=x>x</mi><mo>+</mo><mn>1</mn></mrow></math> b</p>' +
+      '<math id=b display=block><mi>y</mi></math>',
+  );
+  const math = boxIn(node, 'm');
+  assert.equal(math.style.math, true);
+  assert.equal(math.style.display, 'inline-block', 'inline math is atomic');
+  assert.equal(boxIn(node, 'b').style.display, 'block', 'display=block');
+  assert.equal(MATH_ROLES.get(math), 'row');
+  assert.equal(MATH_ROLES.get(boxIn(node, 'x')), 'token');
+  assert.equal(boxIn(node, 'r').style.display, 'block', 'block math within');
+  assert.ok(math.width > 0 && math.height > 0);
+});
+
+metric('display: math on an element that is not MathML is flow', async () => {
+  const { node } = await render(
+    '<div id=b style="display: block math">a<br>b</div>' +
+      '<span id=i style="display: inline math">c</span>' +
+      '<math><mrow id=r></mrow></math>',
+  );
+  for (const [id, display] of [
+    ['b', 'block'],
+    ['i', 'inline'],
+  ]) {
+    const box = boxIn(node, id);
+    assert.equal(box.style.math, false, id);
+    assert.equal(box.style.display, display, id);
+    assert.equal(MATH_ROLES.get(box), undefined, id);
+  }
+  assert.equal(boxIn(node, 'r').style.math, true);
+});
+
+metric(
+  'an mspace is the size its attributes say, its height above the baseline',
+  async () => {
+    const { node } = await render(
+      '<div style="font-size:20px"><math>' +
+        '<mspace id=a width=30px height=12px depth=8px style="background:red"/>' +
+        '<mspace id=b width=10px height=4px depth=0px />' +
+        '</math></div>',
+    );
+    const a = boxIn(node, 'a');
+    const b = boxIn(node, 'b');
+    assert.equal(a.width, 30);
+    assert.equal(a.height, 20);
+    assert.equal(b.width, 10);
+    assert.equal(b.height, 4);
+    // both on the same baseline: a's 12px above it, b's 4px
+    assert.ok(Math.abs(a.y + 12 - (b.y + 4)) < 0.01, `${a.y} ${b.y}`);
+    assert.equal(b.x, right(a), 'side by side');
+  },
+);
+
+metric(
+  'an infix operator has its dictionary’s spaces either side, a prefix none',
+  async () => {
+    const { node } = await render(
+      '<div style="font-size:18px"><math>' +
+        '<mspace id=a width=10px height=10px /><mo id=plus>+</mo><mspace id=b width=10px height=10px />' +
+        '</math><math><mo id=minus>-</mo><mn id=c>1</mn></math></div>',
+    );
+    const a = boxIn(node, 'a');
+    const plus = boxIn(node, 'plus');
+    const b = boxIn(node, 'b');
+    // `+` is infix, 4/18 em either side: 4px at 18px
+    assert.ok(Math.abs(plus.x - right(a) - 4) < 0.01, `${plus.x - right(a)}`);
+    assert.ok(Math.abs(b.x - right(plus) - 4) < 0.01, `${b.x - right(plus)}`);
+    // `-` first of two is prefix, with no space either side (an `<mspace>`
+    // would not count, being space-like, and leave it infix)
+    const minus = boxIn(node, 'minus');
+    const c = boxIn(node, 'c');
+    assert.ok(Math.abs(c.x - right(minus)) < 0.01, `${c.x - right(minus)}`);
+  },
+);
+
+metric('lspace and rspace on an operator are its spaces', async () => {
+  const { node } = await render(
+    '<math><mspace id=a width=10px height=10px /><mo id=o lspace=7px rspace=3px>+</mo>' +
+      '<mspace id=b width=10px height=10px /></math>',
+  );
+  const o = boxIn(node, 'o');
+  assert.ok(Math.abs(o.x - right(boxIn(node, 'a')) - 7) < 0.01);
+  assert.ok(Math.abs(boxIn(node, 'b').x - right(o) - 3) < 0.01);
+});
+
+metric(
+  'a fraction stacks its numerator over its denominator, centred, over a bar',
+  async () => {
+    const { node } = await render(
+      '<math><mfrac id=f><mspace id=n width=30px height=10px depth=2px /><mspace id=d width=10px height=10px depth=2px /></mfrac></math>',
+    );
+    const f = boxIn(node, 'f');
+    const n = boxIn(node, 'n');
+    const d = boxIn(node, 'd');
+    assert.ok(bottom(n) <= d.y, 'the numerator above the denominator');
+    const centre = (b: Box) => b.x + b.width / 2;
+    assert.ok(Math.abs(centre(n) - centre(d)) < 0.01, 'centred on each other');
+    // the UA sheet's 1px either side
+    assert.equal(f.width, 32);
+    const marks = MATH_MARKS.get(f)!;
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0].kind, 'rect');
+    const bar = marks[0] as Extract<(typeof marks)[0], { kind: 'rect' }>;
+    assert.equal(bar.width, 30, 'the bar as wide as the content box');
+    const barTop = f.y + bar.y;
+    assert.ok(
+      barTop >= bottom(n) && barTop + bar.height <= d.y,
+      'between them',
+    );
+  },
+);
+
+metric('linethickness="0" draws no bar', async () => {
+  const { node } = await render(
+    '<math><mfrac id=f linethickness=0><mi>a</mi><mi>b</mi></mfrac></math>',
+  );
+  assert.equal(MATH_MARKS.get(boxIn(node, 'f')), undefined);
+});
+
+metric(
+  'a script is smaller, a superscript raised and a subscript lowered',
+  async () => {
+    const { node } = await render(
+      '<div style="font-size:20px"><math><msubsup id=s><mi id=b>x</mi><mi id=sub>i</mi><mi id=sup>n</mi></msubsup></math></div>',
+    );
+    const base = boxIn(node, 'b');
+    const sub = boxIn(node, 'sub');
+    const sup = boxIn(node, 'sup');
+    assert.equal(base.style.fontSize, 20);
+    assert.ok(
+      Math.abs(sub.style.fontSize - 20 * harnessScale(1)) < 0.01,
+      `a script at ${sub.style.fontSize}`,
+    );
+    assert.equal(sup.style.fontSize, sub.style.fontSize);
+    assert.ok(sub.x >= right(base) - 0.01 && sup.x >= right(base) - 0.01);
+    assert.ok(bottom(sub) > bottom(base), 'the subscript hangs below');
+    assert.ok(sup.y < base.y, 'the superscript reaches above');
+  },
+);
+
+metric(
+  'siblings alike in every attribute are styled by where they stand',
+  async () => {
+    // an `<mroot>`'s base and its index are two `<mn>`s with no attribute,
+    // whose user agent declarations differ by their place alone
+    const { node } = await render(
+      '<div style="font-size:100px"><math><mroot><mn id=b>0</mn><mn id=i>1</mn></mroot>' +
+        '<msub><mn id=sb>0</mn><mn id=ss>1</mn></msub>' +
+        '<mover accent=true><mn id=ob>0</mn><mn id=oa>1</mn></mover></math></div>',
+    );
+    const one = boxIn(node, 'ss').style.fontSize;
+    assert.equal(boxIn(node, 'b').style.fontSize, 100);
+    assert.ok(
+      Math.abs(one - 100 * harnessScale(1)) < 0.01,
+      `one level down: ${one}`,
+    );
+    const two = boxIn(node, 'i').style.fontSize;
+    assert.ok(
+      Math.abs(two - 100 * harnessScale(2)) < 0.01,
+      `two levels down: ${two}`,
+    );
+    assert.equal(boxIn(node, 'sb').style.fontSize, 100);
+    // what a script holds is at its depth, as it inherits it
+    const { node: nested } = await render(
+      '<div style="font-size:100px"><math><msup><mi>x</mi><mrow><mi id=n>n</mi></mrow></msup></math></div>',
+    );
+    assert.equal(boxIn(nested, 'n').style.mathDepth, 1);
+    assert.ok(Math.abs(boxIn(nested, 'n').style.fontSize - one) < 0.01);
+    // an accent is its base's size: `font-size: inherit` over `math`
+    assert.equal(boxIn(node, 'oa').style.fontSize, 100);
+    assert.equal(boxIn(node, 'oa').style.mathDepth, 1);
+  },
+);
+
+metric('a child’s margins are in the ink its parent stacks by', async () => {
+  const child = (id: string, margins: string) =>
+    `<mspace id=${id} width=20px height=40px depth=30px style="margin:${margins}" />`;
+  const { node } = await render(
+    '<math><mfrac id=a>' +
+      child('an', '20px 0 25px') +
+      child('ad', '20px 0 25px') +
+      '</mfrac></math>' +
+      '<math><mfrac id=b><mspace width=20px height=60px depth=55px /><mspace width=20px height=60px depth=55px /></mfrac></math>',
+  );
+  assert.ok(Math.abs(boxIn(node, 'a').height - boxIn(node, 'b').height) < 0.01);
+});
+
+metric('text in an mrow is not rendered, and a float is none', async () => {
+  // (HTML in one cannot be parsed: a `<span>` ends the formula)
+  const { node } = await render(
+    '<math><mrow id=r>stray text <mi id=x style="float:left">x</mi> more</mrow></math>',
+  );
+  const r = boxIn(node, 'r');
+  assert.equal(r.children.length, 1);
+  assert.equal(r.children[0], boxIn(node, 'x'));
+  assert.equal(boxIn(node, 'x').isFloat, false);
+});
+
+metric('mtd lays its children out in a row, by columnspan', async () => {
+  const { node } = await render(
+    '<math><mtable><mtr><mtd id=a columnspan=2><mi>a</mi><mi>b</mi></mtd></mtr>' +
+      '<mtr><mtd id=c><mi>c</mi></mtd><mtd id=d><mi>d</mi></mtd></mtr></mtable></math>',
+  );
+  const a = boxIn(node, 'a');
+  const c = boxIn(node, 'c');
+  const d = boxIn(node, 'd');
+  assert.equal(MATH_ROLES.get(a), 'cell');
+  assert.ok(Math.abs(a.x - c.x) < 0.01 && Math.abs(right(a) - right(d)) < 0.01);
+  const [x, y] = a.children;
+  assert.ok(Math.abs(x.y + x.height - (y.y + y.height)) < 2, 'side by side');
+  assert.ok(y.x >= right(x) - 0.01);
+});
+
+// --- against Chrome, in STIX Two Math ---------------------------------------
+
+const STIX = '/System/Library/Fonts/Supplemental/STIXTwoMath.otf';
+const stix = FONTS && existsSync(STIX) ? test : test.skip;
+
+async function renderMath(body: string) {
+  await renderX11(
+    h(
+      'box',
+      { style: { width: 800, flexDirection: 'column' } },
+      h(Html, {
+        source: `<!doctype html><body style="margin:0;font:20px serif">${body}`,
+        partial: false,
+        'data-testname': 'doc',
+      }),
+    ),
+    {
+      width: 800,
+      height: 300,
+      fonts: { ...FONTS!, serif: FONTS!['sans-serif'], math: STIX },
+    },
+  );
+  return screen.getByTestName('doc') as DrawnNode;
+}
+
+/** Within half a pixel of what Chrome lays the same markup out at. */
+function near(box: Box, [x, y, width, height]: number[], what: string): void {
+  const got = [box.x, box.y, box.width, box.height];
+  const want = [x, y, width, height];
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(
+      Math.abs(got[i] - want[i]) < 0.5,
+      `${what}: [${got.map((v) => v.toFixed(2))}] for [${want}]`,
+    );
+  }
+}
+
+stix(
+  'a formula is laid out as Chrome lays it out, in STIX Two Math',
+  async () => {
+    const node = await renderMath(
+      '<math id=m><msqrt id=s><mi id=y>y</mi></msqrt><mi id=x>x</mi><mo id=o>+</mo>' +
+        '<msup id=sp><mi>x</mi><mn id=e>2</mn></msup><msub id=sb><mi>a</mi><mn>1</mn></msub>' +
+        '<munderover id=uo><mo id=sum>&#x2211;</mo><mi>i</mi><mi>n</mi></munderover>' +
+        '<mrow id=r><mo id=lp>(</mo><mfrac id=f><mi>a</mi><mi>b</mi></mfrac><mo id=rp>)</mo></mrow></math>',
+    );
+    // Chrome's boxes for the same formula, 13.89px into its line there
+    const m = boxIn(node, 'm');
+    const at = (id: string, r: number[]) =>
+      near(boxIn(node, id), [r[0] - 13.89 + m.x, r[1] + m.y, r[2], r[3]], id);
+    at('m', [13.89, 0, 175.88, 38.11]);
+    at('s', [13.89, 10.17, 34.44, 25.28]);
+    at('y', [29.77, 14.77, 10.2, 14.14]);
+    at('x', [48.33, 14.77, 11.19, 9.45]);
+    at('o', [63.95, 13.06, 14.41, 11.95]);
+    at('sp', [82.8, 8.02, 18.92, 16.2]);
+    at('e', [93.98, 8.02, 6.94, 9.02]);
+    at('sb', [101.72, 14.53, 18.84, 13.88]);
+    at('uo', [123.89, 6.41, 27.45, 25.95]);
+    at('sum', [123.89, 8.59, 18.73, 20.58]);
+    at('r', [154.67, 0, 35.09, 38.11]);
+    at('lp', [154.67, 0, 12.66, 38.11]);
+    at('f', [167.33, 5.75, 9.78, 30.28]);
+    at('rp', [177.11, 0, 12.66, 38.11]);
+    // a stretched operator draws its glyphs, and no text
+    assert.ok(MATH_GLYPH_DRAWN.has(boxIn(node, 'lp')));
+    assert.ok(!MATH_GLYPH_DRAWN.has(boxIn(node, 'o')));
+  },
+);
+
+stix(
+  'a brace stretches over its base, and an integral’s limits sit by its italic correction',
+  async () => {
+    const node = await renderMath(
+      '<math display=block><mover id=v><mrow id=b><mi>a</mi><mo>+</mo><mi>b</mi><mo>+</mo>' +
+        '<mi>c</mi></mrow><mo id=o>&#x23DE;</mo></mover></math>' +
+        '<math display=block><msubsup id=s><mo id=i>&#x222B;</mo><mn id=z>0</mn>' +
+        '<mi id=n>&#x221E;</mi></msubsup><mi>x</mi></math>',
+    );
+    // Chrome's boxes, from the corner of each formula's outermost element
+    const from = (corner: string) => {
+      const c = boxIn(node, corner);
+      return (id: string, r: number[]) =>
+        near(boxIn(node, id), [r[0] + c.x, r[1] + c.y, r[2], r[3]], id);
+    };
+    const v = from('v');
+    v('v', [0, 0, 76.33, 25.75]);
+    v('b', [0, 10.84, 76.33, 14.91]);
+    // the brace is built from its parts to the base's width, which Chrome
+    // draws and does not report as the operator's: its box is the glyph's
+    const brace = boxIn(node, 'o');
+    assert.ok(
+      Math.abs(brace.y - boxIn(node, 'v').y - 1.36) < 0.5,
+      `o.y ${brace.y}`,
+    );
+    assert.ok(Math.abs(brace.height - 5.98) < 0.5, `o.height ${brace.height}`);
+    const glyphs = MATH_MARKS.get(brace)?.find(
+      (mark) => mark.kind === 'glyphs',
+    );
+    assert.ok(glyphs && glyphs.kind === 'glyphs');
+    assert.ok(glyphs.glyphs.length > 2, 'an assembly, not one variant');
+    assert.ok(Math.abs(glyphs.width - 76.33) < 0.5, `brace ${glyphs.width}`);
+    const s = from('s');
+    s('s', [0, 0, 34.77, 51.8]);
+    s('i', [0, 1.56, 20.63, 46.91]);
+    s('z', [9.82, 42.67, 6.94, 9.13]);
+    s('n', [20.62, 0, 13.34, 6.16]);
+  },
+);

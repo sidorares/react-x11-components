@@ -254,6 +254,7 @@ import {
   stepsKey,
 } from './css/filter.js';
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
+import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore } from './filters.js';
 
 export interface Rect {
@@ -1620,6 +1621,7 @@ export function paintDocument(
   if (!canFill(ctx)) return;
   // whether any box's paint asks whether it is a vertical flow's
   framed.any = tree.vertical;
+  if (tree.mathml) mathml.any = true;
   brokenZIndex.any = tree.positionedInline;
   // what is painted before a box that changes at every frame, drawn from a
   // surface where nothing else has changed, and none of it painted again
@@ -1732,6 +1734,7 @@ export function paintCapture(
 ): void {
   if (!canFill(ctx)) return;
   framed.any = tree.vertical;
+  if (tree.mathml) mathml.any = true;
   brokenZIndex.any = tree.positionedInline;
   ctx.save();
   const backdrop: BackdropPaint = {
@@ -3485,6 +3488,7 @@ export function paintLiftedBox(
 ): void {
   if (!canFill(ctx)) return;
   framed.any = tree.vertical;
+  if (tree.mathml) mathml.any = true;
   brokenZIndex.any = tree.positionedInline;
   // where the document draws it: at the viewport, for one fixed to it or in
   // one that is (`atViewport`)
@@ -3530,6 +3534,7 @@ export function paintCover(
 ): void {
   if (!canFill(ctx)) return;
   framed.any = tree.vertical;
+  if (tree.mathml) mathml.any = true;
   brokenZIndex.any = tree.positionedInline;
   const inner: PaintOptions = {
     ...options,
@@ -8333,7 +8338,10 @@ function paintFlow(
   paintLater(ctx, floats, options, true);
   // a hidden box's text is drawn in no ink, so that a visible element's in
   // it is drawn (`runFor`)
-  if (box.lines) paintLines(ctx, box, options);
+  if (box.lines && !(mathml.any && MATH_GLYPH_DRAWN.has(box))) {
+    paintLines(ctx, box, options);
+  }
+  if (mathml.any) paintMathMarks(ctx, box, options);
   const outlines: Later = { boxes: [], clips: [] };
   paintFlowLines(ctx, box, options, NO_CLIPS, part, outlines);
   // the outlines of the blocks in the flow over all of its lines, and under
@@ -8556,7 +8564,10 @@ function paintFlowLines(
           painting = was;
         }
       }
-      if (child.lines) paintLines(ctx, child, options);
+      if (child.lines && !(mathml.any && MATH_GLYPH_DRAWN.has(child))) {
+        paintLines(ctx, child, options);
+      }
+      if (mathml.any) paintMathMarks(ctx, child, options);
       paintFlowLines(
         ctx,
         child,
@@ -8572,6 +8583,45 @@ function paintFlowLines(
       outlines.boxes.push(child);
       outlines.clips.push(clips);
     }
+  }
+}
+
+/**
+ * What a MathML box draws besides its text, after it (MathML Core, 3.1.4):
+ * a fraction's bar and a radical's overbar as rectangles, and a radical's
+ * sign or an operator stretched or set large as its glyphs' outlines, by
+ * id, in the box's colour, where the box is visible.
+ */
+function paintMathMarks(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  const marks = MATH_MARKS.get(box);
+  if (!marks || box.style.visibility !== 'visible') return;
+  const ox = box.x + options.originX;
+  const oy = box.y + options.originY;
+  ctx.fillStyle = box.style.color;
+  for (const mark of marks) {
+    if (mark.kind === 'rect') {
+      ctx.fillRect(ox + mark.x, oy + mark.y, mark.width, mark.height);
+      continue;
+    }
+    if (!ctx.beginPath || !ctx.moveTo || !ctx.lineTo || !ctx.fill) continue;
+    ctx.beginPath();
+    for (const glyph of mark.glyphs) {
+      const gx = ox + mark.x + glyph.x;
+      const gy = oy + mark.y + glyph.y;
+      for (const poly of mark.face.outline(glyph.id, mark.size)) {
+        if (poly.length < 6) continue;
+        ctx.moveTo(gx + poly[0], gy + poly[1]);
+        for (let i = 2; i < poly.length; i += 2) {
+          ctx.lineTo(gx + poly[i], gy + poly[i + 1]);
+        }
+        ctx.closePath?.();
+      }
+    }
+    ctx.fill('nonzero');
   }
 }
 

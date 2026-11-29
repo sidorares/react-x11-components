@@ -125,6 +125,15 @@ const THREAD_SETUP = new URL('./wpt-hosts.ts', import.meta.url).href;
 // Mac the faces it is metric-compatible with.
 const LIBERATION = '/usr/share/fonts/truetype/liberation';
 const MAC = '/System/Library/Fonts/Supplemental';
+/** The face `font-family: math` is, which a formula is set in where it names
+ *  none (MathML Core's UA sheet): STIX Two Math, as Chrome sets one on a
+ *  Mac, or Latin Modern Math where a TeX distribution has it. */
+const MATH_FONT = [
+  `${MAC}/STIXTwoMath.otf`,
+  '/usr/share/fonts/opentype/stix/STIXTwoMath-Regular.otf',
+  '/usr/share/texmf/fonts/opentype/public/lm-math/latinmodern-math.otf',
+  '/usr/share/fonts/opentype/latinmodern-math/latinmodern-math.otf',
+].find((file) => existsSync(file));
 const FONTS: Record<string, string> = existsSync(LIBERATION)
   ? {
       serif: `${LIBERATION}/LiberationSerif-Regular.ttf`,
@@ -136,6 +145,7 @@ const FONTS: Record<string, string> = existsSync(LIBERATION)
       'sans-serif': `${MAC}/Arial.ttf`,
       monospace: `${MAC}/Courier New.ttf`,
     };
+if (MATH_FONT) FONTS.math = MATH_FONT;
 
 const PALETTE = {
   text: '#000000',

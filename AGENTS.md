@@ -9294,6 +9294,76 @@ makes the room and keeps the marks by their `LineText`
 `text-emphasis-style` are read from the passive records, though they are
 laid out by.
 
+**A formula is laid out in the box tree's blocks, by MathML Core's
+algorithm for each element** (`layout/math.ts`, `layout/math-boxes.ts`). A
+MathML element of `display: math`, `inline math` or `block math` is a block
+or an atomic inline to everything else here — `ComputedStyle.math` beside
+`display`, as `grid` is beside `flex` — and the builder gives its box a role
+(`MATH_ROLES`); `layoutBoxAt` hands a box with one to `layoutMathAt`, which
+lays its children out where its content starts, reads their margin boxes'
+metrics and moves each where its parent's algorithm puts it (`settle`). So
+paint, hit testing, the selection and `getBoundingClientRect` are a block's,
+and what a formula draws besides text is a mark (`MATH_MARKS`) painted after
+the box's lines (`paintMathMarks`). Seven things are load-bearing.
+
+- **Its width is what its layout came to** (`MATH_WIDTHS`, which
+  `intrinsicWidth` answers first), and its baseline where its layout put it
+  (`MATH_BASELINES`, which `ownBaseline`, `firstBaselineIn` and
+  `lastBaselineIn` answer first): a formula wraps nowhere, and a line and a
+  table row align it by its alphabetic baseline. **A token's text is a
+  block's line** (`layoutFlowAt`, guarded by `flowing`, so the hook does not
+  take it back), laid out at its widest and then at that width, and its box
+  is its glyphs' ink about their baseline, as in Chromium. Anything that
+  reads either map of a token clears it first, as `tokenContent` does, or it
+  reads its last layout's.
+- **The user agent's MathML rules are code** (`mathmlUserAgent` in
+  `css/mathml.ts`): nearly all of them are of an element's parent and its
+  place among its siblings, which as rules would be universal ones every
+  element of every document is asked. A list is one candidate of the user
+  agent's, under every rule of the HTML sheet. A MathML element shares no
+  style by its key (`_shareable`), and a style shared by the rules matched
+  says which list it had (`mathmlListId`): `<mroot>`'s base and index are
+  two `<mn>`s alike in every attribute. **A child added or taken out
+  restyles what its MathML parent holds** (`bits |= CHANGES_BELOW` in the
+  change scope), since no selector says where a child stands.
+- **`font-size: math` is decided by the declaration that wins**
+  (`sizeIsMath` in the first pass), with `math-depth` applied there too, and
+  `math-depth` inherits through `inherit()` like every inherited field: a
+  `font-size: inherit` after it, an accent's, takes it back, and an element
+  with no depth of its own is at its parent's.
+- **What MathML is is `isMathMLElement`** (`dom.ts`), worked out once an
+  element from its parent's answer, and nothing until the parser has made a
+  `<math>` (`mathSeen`). Past that, every gate is a flag a tree with a
+  formula sets: `mathml.any` for layout and paint, `mathBuilt.any` for the
+  fix-up, `tree.mathml` for the faces. **Anything new that asks a box for
+  its role asks behind one.**
+- **The constants are the first available font's MATH table**
+  (`math-table.ts`), read through the fontkit font an ntk face carries
+  (`fk._getTableStream`, which inflates a WOFF's): no engine here reads the
+  table, and a face that carries no fontkit font, CoreText's or
+  DirectWrite's, is measured by MathML Core's fallbacks and stretches
+  nothing. That reach is the one this keeps into a library's privates; a
+  public way for ntk to hand over a table's bytes would retire it.
+- **A formula asks for its face whatever text it holds** (a space added to
+  what `WebFonts.request` is handed where `tree.mathml`), since a formula of
+  `<mspace>`s is measured by its font's table all the same, and **a face's
+  arrival builds a tree with a formula whole** (`_takeFaces`), since its
+  constants move every box, text or none.
+- **Where Chromium and MathML Core differ, this is Chromium's**, held by
+  `test/html/mathml.test.ts`'s numbers from Chrome in STIX Two Math: no gap
+  for a slanted child's italic correction in a row and none of a token's
+  glyph's; a stretchy operator, and a radical's sign, as wide as the widest
+  form it can take whatever it is stretched to (`preferredWidth`); a child's
+  margins in the ink its parent stacks by; a glyph assembly whose open ends
+  fall short of the least connector overlap, as every face's do; a script
+  over or under a plain base as near as the bar's gap, with no floor. The
+  operator dictionary is
+  generated from WPT's `operator-dictionary.json`
+  (`scripts/mathml-operators.mjs`), which is MathML Core's Figure 29, the
+  same dictionary its compact Figures 25 to 27 encode: a test that expects
+  an entry of MathML 3's that Core dropped (U+223F's spaces, in
+  `mo-lspace-rspace`) fails here as it does in Chrome.
+
 **The isolated mode is designed and not built.** `<Html isolated>` — a child
 process rendering into an XEmbed window — is specified in `docs/prd-html.md`,
 including why the seams stay the parent's and why `handle.document` would

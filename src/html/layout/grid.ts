@@ -2,6 +2,7 @@
 // takes. Shared by the table layout, which sizes the columns, and the
 // collapsing border model, which resolves the borders along every edge of
 // the grid — the two have to agree on where a cell is.
+import { MATH_ROLES } from './math-boxes.js';
 import type { Box } from './boxes.js';
 
 export interface Cell {
@@ -143,7 +144,14 @@ export function gridOf(
     for (const box of rows[r].children) {
       if (box.kind !== 'table-cell') continue;
       while (taken(r, c)) c += 1;
-      const colSpan = Math.max(1, spanAttr(box, 'colspan'));
+      // a MathML cell spans by `columnspan` (MathML Core, 3.5.3)
+      const colSpan = Math.max(
+        1,
+        spanAttr(
+          box,
+          MATH_ROLES.get(box) === 'cell' ? 'columnspan' : 'colspan',
+        ),
+      );
       const rowSpan = Math.min(rowSpanAttr(box) || Infinity, groupEnd - r);
       cells.push({ box, row: r, column: c, colSpan, rowSpan });
       for (let dr = 0; dr < rowSpan; dr += 1) {
