@@ -20245,6 +20245,30 @@ test("a script's animation played on a scroll timeline becomes ready at the next
   );
 });
 
+test('a CSS animation first listed past the end of its view timeline is held at its end', async () => {
+  const doc = await hosted(
+    '<style>#s { position: relative; height: 200px; width: 200px; overflow: auto }' +
+      ' #v { position: absolute; top: 500px; width: 100px; height: 100px; view-timeline: --v }' +
+      ' #c { height: 1000px } @keyframes k { 0% { background-color: green } 100% { background-color: green } }' +
+      ' #t { width: 25px; height: 25px; background-color: transparent; animation: k; animation-timeline: --v }</style>' +
+      '<div id="s"><div id="v"><div id="t"></div></div><div id="c"></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'function next() { return new Promise(function (go) { requestAnimationFrame(function () { setTimeout(go, 30); }); }); }' +
+      '(async function () { await next(); await next(); s.scrollTop = 700; await next(); await next();' +
+      '  var a = document.getElementById("t").getAnimations()[0];' +
+      '  document.getElementById("out").textContent = JSON.stringify([a.playState, String(a.currentTime)]);' +
+      '})();' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // 400 past the start of the 300 its cover range runs over, held at the end
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['finished', '100%'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS animation that comes from a scroll timeline to the document's keeps its progress through its effect", async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +
@@ -20303,6 +20327,49 @@ test('a timeline a page sets on a CSS animation stands over its animation-timeli
   assert.deepEqual(
     JSON.parse(text || 'null'),
     [...['120px', '120px'], ...['180px', '120px'], ...['180px', '120px']],
+    doc.logs.join('\n'),
+  );
+});
+
+test("a CSS animation's getKeyframes() lists its timeline offsets, placed on a scroll timeline and nowhere on the document's", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { cover 100% { opacity: 1 } cover 0% { opacity: 0; margin-left: 0 } 50% { opacity: 0.5 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' .t { height: 10px; margin-left: 10px; animation: k auto linear both }' +
+      ' #b { animation-timeline: scroll() }</style>' +
+      '<div id="s"><div id="c"><div class="t" id="a"></div><div class="t" id="b"></div></div></div><p id="out"></p><script>' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function list(id) { return document.getElementById(id).getAnimations()[0].effect.getKeyframes().map(function (f) {' +
+      '  var keys = Object.keys(f).filter(function (k) { return !/^(offset|computedOffset|easing|composite)$/.test(k); }).sort();' +
+      '  return [typeof f.offset === "object" ? f.offset.rangeName + " " + f.offset.offset : f.offset,' +
+      '    f.computedOffset, f.easing, f.composite, keys.join(" ")]; }); }' +
+      'frame(function () { frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify([list("a"), list("b")]);' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      // the document's: what the 50% frame sets from and to the element's
+      // own, and the timeline offsets after, in the rule's order
+      [
+        [0, 0, 'linear', 'replace', 'opacity'],
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'opacity'],
+        ['cover 100%', null, 'linear', 'auto', 'opacity'],
+        ['cover 0%', null, 'linear', 'auto', 'marginLeft opacity'],
+      ],
+      // a scroll timeline's: each its percentage of it, in that order, and
+      // an implicit 100% for what nothing sets there
+      [
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'marginLeft'],
+        ['cover 0%', 0, 'linear', 'auto', 'marginLeft opacity'],
+        ['cover 100%', 1, 'linear', 'auto', 'opacity'],
+      ],
+    ],
     doc.logs.join('\n'),
   );
 });

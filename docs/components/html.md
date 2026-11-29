@@ -7879,6 +7879,8 @@ timeline boundary has it.
 It is styled again when a scroll or a layout moves its timeline, and asks for
 no frame of the clock's; between frames it is where the last frame's scroll
 had it.
+One a page lists between frames past the end of its timeline's range is held
+at its end there, as a frame would hold it, where it read the scroll's time.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
@@ -7907,6 +7909,16 @@ where that offset is in the animation's range, before 0 or past 1 where it is
 outside it, and the frames around it are spaced as though it were not there;
 on any other timeline it is placed nowhere and draws nothing, and
 `getKeyframes()` reads it back as given with a `computedOffset` of null.
+A CSS animation's `getKeyframes()` lists its timeline offsets after its other
+frames, in order of where they are placed, a later one of an offset and an
+easing merged into an earlier one where the later one is; on a scroll
+timeline each is that percentage of the timeline, and in an attachment range
+of no length it is NaN.
+The frames at 0% and 100% the animation makes up hold only what no frame
+sets there or beyond, and are left out where that is nothing; on a
+progress-based timeline a timeline offset's frame counts, at its own
+percentage where its place is unresolved.
+A frame with no timing function of its own reads the animation's.
 A timeline's `block` and `inline` are its scroller's, in the scroller's
 writing mode, and the viewport's in the document's principal one; a
 `scroll(nearest)` or a `view()` resolves its axis against the nearest scroll
@@ -8050,6 +8062,10 @@ A trigger is defined by `timeline-trigger` — a name, a source, an activation
 range and after a `/` an active range — or its longhands
 (`timeline-trigger-name`, `-source`, `-activation-range` and its `-start` and
 `-end`, `-active-range` and its, and `timeline-trigger-range`).
+A script's `el.style` takes each of them only as its grammar has it and keeps
+it as Chromium writes it, and sets `timeline-trigger` and the two range
+shorthands as their longhands, which it reads back as the shorthand where
+their lists are as long as each other.
 Its source is `view()`, the element's view progress timeline in the nearest
 scroll container, or in the pane for the root, with an axis and insets;
 `auto`, which is `view()`; or `scroll()`, a scroller's progress, `nearest`,
