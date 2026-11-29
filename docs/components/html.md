@@ -7879,9 +7879,17 @@ timeline boundary has it.
 It is styled again when a scroll or a layout moves its timeline, and asks for
 no frame of the clock's; between frames it is where the last frame's scroll
 had it.
+One a page lists between frames past the end of its timeline's range is held
+at its end there, as a frame would hold it, where it read the scroll's time.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
+A timeline a page's script sets on one (`animation.timeline`) stands over
+its `animation-timeline` from then on, and `null` holds it where it was
+(CSS Animations 2, 4.2).
+One whose `animation-timeline` comes to the document's keeps its progress
+through its effect, as that much of its timing on the clock (Web Animations 2,
+"setting the timeline of an animation"), where it started again from 0.
 A view timeline's `auto` inset, as `view()` and `view-timeline-inset` have it
 where none is given, is its scroll container's `scroll-padding` — the root's
 for the pane — and for a subject sticky positioning moves, or one in a sticky
@@ -7901,6 +7909,16 @@ where that offset is in the animation's range, before 0 or past 1 where it is
 outside it, and the frames around it are spaced as though it were not there;
 on any other timeline it is placed nowhere and draws nothing, and
 `getKeyframes()` reads it back as given with a `computedOffset` of null.
+A CSS animation's `getKeyframes()` lists its timeline offsets after its other
+frames, in order of where they are placed, a later one of an offset and an
+easing merged into an earlier one where the later one is; on a scroll
+timeline each is that percentage of the timeline, and in an attachment range
+of no length it is NaN.
+The frames at 0% and 100% the animation makes up hold only what no frame
+sets there or beyond, and are left out where that is nothing; on a
+progress-based timeline a timeline offset's frame counts, at its own
+percentage where its place is unresolved.
+A frame with no timing function of its own reads the animation's.
 A timeline's `block` and `inline` are its scroller's, in the scroller's
 writing mode, and the viewport's in the document's principal one; a
 `scroll(nearest)` or a `view()` resolves its axis against the nearest scroll
@@ -8037,6 +8055,8 @@ then plays, pauses, plays backwards or goes back to its start as the actions
 after the name say: `play`, `play-once`, `play-forwards`, `play-backwards`,
 `pause`, `reset`, `replay` and `none`, the first on activation and the second,
 where there is one, on deactivation.
+While it waits for its trigger's first action a page reads it as paused, and
+it tells no `animationstart` until that action plays it.
 An entry hears one trigger, with one action or two (csswg-drafts#12399), and
 the list repeats as the other animation lists do; the `animation` shorthand
 sets it back to `none`.
@@ -8044,6 +8064,10 @@ A trigger is defined by `timeline-trigger` — a name, a source, an activation
 range and after a `/` an active range — or its longhands
 (`timeline-trigger-name`, `-source`, `-activation-range` and its `-start` and
 `-end`, `-active-range` and its, and `timeline-trigger-range`).
+A script's `el.style` takes each of them only as its grammar has it and keeps
+it as Chromium writes it, and sets `timeline-trigger` and the two range
+shorthands as their longhands, which it reads back as the shorthand where
+their lists are as long as each other.
 Its source is `view()`, the element's view progress timeline in the nearest
 scroll container, or in the pane for the root, with an axis and insets;
 `auto`, which is `view()`; or `scroll()`, a scroller's progress, `nearest`,
@@ -8061,6 +8085,11 @@ It is asked after each layout and each scroll, an element's or the pane's.
 An animation hears the last element in the document's order to define the
 name, but one defined inside an element whose `trigger-scope` names it, or is
 `all`, is heard only inside that element.
+A script's `TimelineTrigger` is the same over a timeline it is handed, a
+document's timeline being always inside its ranges: `addAnimation()` holds an
+animation at its start until the trigger first acts, each action is what the
+animation's own methods do, an animation hears one trigger, and `cancel()`
+takes it off.
 A triggered animation is not lifted onto a layer, since a trigger can turn it
 back at any time.
 Not done: a timeline named by `scroll-timeline-name` or `view-timeline-name`

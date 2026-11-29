@@ -5740,9 +5740,19 @@ export function installDom(
     );
     if (!raw) return [];
     return (JSON.parse(raw) as Any[]).map((frame) => {
+      // a timeline offset as a `TimelineRangeOffset`, its percentage a
+      // `CSSUnitValue`
       const out: Any = {
-        offset: frame.offset,
-        computedOffset: frame.offset,
+        offset:
+          frame.offset && typeof frame.offset === 'object'
+            ? {
+                rangeName: frame.offset.rangeName,
+                offset: new CSSUnitValue(frame.offset.pct, 'percent'),
+              }
+            : frame.offset,
+        // an unresolved one, NaN, crosses as `'nan'`
+        computedOffset:
+          frame.computed === 'nan' ? NaN : (frame.computed ?? null),
         easing: frame.easing,
         composite: frame.composite,
       };
@@ -6520,6 +6530,188 @@ export function installDom(
       return ((at - from) / (to - from)) * 100;
     }
   }
+  /**
+   * A script's timeline trigger (CSS Animation Triggers 1, the
+   * `TimelineTrigger` interface): a timeline and, for each range of it, an
+   * activation range and an active range, the activation range where none is
+   * given. It is active once its timeline enters an activation range and
+   * until the timeline leaves that range's active range, and a document's
+   * timeline, which has no ranges, is always inside them. An animation
+   * attached with an action for each is held paused at its start until the
+   * trigger first does something to it, and what each action does is what
+   * the page's own method does (`_act`). An animation hears one trigger.
+   */
+  const ACTIONS = [
+    'none',
+    'play',
+    'play-forwards',
+    'play-backwards',
+    'play-once',
+    'pause',
+    'reset',
+    'replay',
+  ];
+  const liveTimelineTriggers = new Set<Any>();
+  const triggerOfAnimation = new WeakMap<Any, Any>();
+  class TimelineTrigger {
+    _ranges: {
+      text: Record<string, string>;
+      activation: [RangeEdge, RangeEdge];
+      active: [RangeEdge, RangeEdge];
+    }[] = [];
+    _timeline: Any;
+    _active = false;
+    _attached: { animation: Any; on: string; off: string }[] = [];
+    constructor(options: Any = [{}]) {
+      const list: Any[] = Array.isArray(options)
+        ? options
+        : options && typeof options === 'object'
+          ? [options]
+          : [{}];
+      if (!list.length) list.push({});
+      this._timeline = list[0]?.timeline ?? documentTimeline;
+      if (!(this._timeline instanceof AnimationTimeline)) {
+        throw new TypeError(
+          "Failed to construct 'TimelineTrigger': Failed to read the 'timeline' property: Failed to convert value to 'AnimationTimeline'.",
+        );
+      }
+      for (const o of list) {
+        const text: Record<string, string> = {};
+        const edge = (key: string, end: boolean): RangeEdge | null => {
+          const v = o?.[key];
+          if (v === undefined) return null;
+          text[key] = String(v);
+          return rangeEdgeOf(v, end);
+        };
+        const activation: [RangeEdge, RangeEdge] = [
+          edge('activationRangeStart', false) ?? 'normal',
+          edge('activationRangeEnd', true) ?? 'normal',
+        ];
+        const active: [RangeEdge, RangeEdge] = [
+          edge('activeRangeStart', false) ?? activation[0],
+          edge('activeRangeEnd', true) ?? activation[1],
+        ];
+        this._ranges.push({ text, activation, active });
+      }
+    }
+    get timeline(): Any {
+      return this._timeline;
+    }
+    get ranges(): Any[] {
+      return this._ranges.map((r) => ({ ...r.text }));
+    }
+    getAnimations(): Any[] {
+      return this._attached.map((a) => a.animation);
+    }
+    addAnimation(animation: Any, on: Any = 'play', off: Any = 'none'): void {
+      if (!(animation instanceof Animation)) {
+        throw new TypeError(
+          "Failed to execute 'addAnimation' on 'TimelineTrigger': parameter 1 is not of type 'Animation'.",
+        );
+      }
+      const activate = String(on);
+      const deactivate = String(off);
+      for (const a of [activate, deactivate]) {
+        if (!ACTIONS.includes(a)) {
+          throw new TypeError(
+            `Failed to execute 'addAnimation' on 'TimelineTrigger': The provided value '${a}' is not a valid enum value of type AnimationAction.`,
+          );
+        }
+      }
+      const held = triggerOfAnimation.get(animation);
+      if (held && held !== this) {
+        throw new DOMException(
+          "Failed to execute 'addAnimation' on 'TimelineTrigger': The animation is attached to another trigger.",
+          'NotSupportedError',
+        );
+      }
+      if (held === this) return;
+      triggerOfAnimation.set(animation, this);
+      const entry = { animation, on: activate, off: deactivate, played: false };
+      this._attached.push(entry);
+      liveTimelineTriggers.add(this);
+      wantFrame();
+      this._active = this._inside(false);
+      if (this._active) this._act(entry, activate);
+      else {
+        // held at its start until the trigger first does something to it
+        animation.pause();
+        animation.currentTime = 0;
+      }
+    }
+    removeAnimation(animation: Any): void {
+      const at = this._attached.findIndex((a) => a.animation === animation);
+      if (at < 0) return;
+      this._attached.splice(at, 1);
+      triggerOfAnimation.delete(animation);
+      if (!this._attached.length) liveTimelineTriggers.delete(this);
+    }
+    /** Whether the timeline is inside an activation range, or, where the
+     *  trigger is active, still inside the active range. */
+    _inside(active: boolean): boolean {
+      const tl = this._timeline;
+      if (!tl || tl._monotonic) return true;
+      const t = tl._time();
+      // an inactive timeline, as one whose subject went, changes nothing
+      if (t === null) return active;
+      return this._ranges.some((r) => {
+        const [a, b] = active ? r.active : r.activation;
+        const from = tl._rangeAt(a, false);
+        const to = tl._rangeAt(b, true);
+        return t >= from && t <= to;
+      });
+    }
+    /** A frame: the actions its state changing owes. */
+    _frame(): void {
+      const now = this._inside(this._active);
+      if (now === this._active) return;
+      this._active = now;
+      for (const entry of [...this._attached]) {
+        this._act(entry, now ? entry.on : entry.off);
+      }
+    }
+    /** An action on an attached animation, as the page's methods do it. */
+    _act(entry: Any, action: string): void {
+      const a = entry.animation;
+      const playAt = (rate: number): void => {
+        if (a.playbackRate !== rate) a.updatePlaybackRate(rate);
+        a.play();
+        entry.played = true;
+      };
+      switch (action) {
+        case 'play':
+          if (a.playState !== 'finished') a.play();
+          entry.played = true;
+          return;
+        case 'play-forwards':
+          playAt(1);
+          return;
+        case 'play-backwards':
+          playAt(-1);
+          return;
+        case 'play-once':
+          if (!entry.played) playAt(a.playbackRate < 0 ? -1 : 1);
+          return;
+        case 'pause':
+          if (a.playState === 'running') a.pause();
+          return;
+        case 'reset':
+          a.pause();
+          a.currentTime = 0;
+          return;
+        case 'replay':
+          a.currentTime = 0;
+          a.play();
+          entry.played = true;
+          return;
+      }
+    }
+  }
+  /** A frame of every script trigger with an animation on it. */
+  const frameTimelineTriggers = (): void => {
+    for (const trigger of [...liveTimelineTriggers]) trigger._frame();
+  };
+
   /** An interface's attributes as Web IDL has them (3.7.6): enumerable,
    *  and a getter and a setter that throw for what is no instance of it,
    *  its own prototype among them. */
@@ -6980,6 +7172,10 @@ export function installDom(
     for (const animation of [...scrollLinked]) {
       if (animation._frame()) moved = true;
     }
+    // and the triggers a script made, which act on what they hold as the
+    // timelines have it now
+    frameTimelineTriggers();
+    if (liveTimelineTriggers.size) moved = true;
     quietFrames = moved ? 0 : quietFrames + 1;
     // and the CSS animations' and transitions' events each document owes,
     // this one's and then its frames', dispatched here: "update animations
@@ -7700,6 +7896,8 @@ export function installDom(
     }
     /** Web Animations 1, 4.4.13, "cancel an animation". */
     cancel(): void {
+      // which takes it off a trigger it is attached to
+      triggerOfAnimation.get(this)?.removeAnimation(this);
       if (this.playState !== 'idle') {
         this._resetPending();
         this._finishedSettle?.reject(
@@ -8238,6 +8436,27 @@ export function installDom(
         super.timeline = v;
       });
       this._detached = true;
+      // and the cascade's run, which draws it, runs on it from then on
+      const tl = super.timeline;
+      const view = tl instanceof ViewTimeline;
+      const el = view
+        ? tl.subject
+        : tl instanceof ScrollTimeline
+          ? tl.source
+          : null;
+      call(
+        'timelineAnimation',
+        this._key,
+        tl === null
+          ? 'none'
+          : view
+            ? 'view'
+            : tl instanceof ScrollTimeline
+              ? 'scroll'
+              : 'document',
+        el?._id ?? 0,
+        tl?.axis ?? 'block',
+      );
       this._ownWaiting();
     }
     /** Its state as the cascade has it now (`followStyle`). */
@@ -8633,6 +8852,14 @@ export function installDom(
       if (info.paused) {
         a._hold = scroll.at ?? a._cur();
         a._start = null;
+      } else {
+        // and held at its end where the scroll is past it, as a frame's
+        // update of its finished state holds it (Web Animations 1, 4.4.11):
+        // listed between frames, one past its end read where the scroll was.
+        // Brought to the cascade's run afresh, it is held at its end and at
+        // no time it had before.
+        a._previous = null;
+        a._updateFinished(false, false);
       }
     } else if (info.paused) {
       a._start = null;
@@ -50526,6 +50753,7 @@ export function installDom(
     DocumentTimeline,
     ScrollTimeline,
     ViewTimeline,
+    TimelineTrigger,
     Animation,
     CSSAnimation,
     CSSTransition,

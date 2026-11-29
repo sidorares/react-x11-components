@@ -127,6 +127,12 @@ export interface Running {
   /** What a page's `rangeStart` and `rangeEnd` set, over its
    *  `animation-range` (`AnimationTimeline.rangeAnimation`). */
   range?: { start?: RangeEdge; end?: RangeEdge };
+  /** The timeline a page's script set, over its `animation-timeline`
+   *  from then on (`AnimationTimeline.timelineAnimation`). */
+  timeline?: TimelineRef;
+  /** The timeline it was last sampled on, which one a page took away holds
+   *  it on (`timelineAnimation`). */
+  seenTimeline?: TimelineRef;
 }
 
 /**
@@ -147,6 +153,10 @@ export interface ScrollRun {
   /** Its time as last sampled, null where its timeline was inactive and
    *  nothing held it: what `getAnimations()` reads it as. */
   at: number | null;
+  /** Where its effect ended as last sampled, in the timeline's
+   *  percentages: what its progress is of, should it come to the clock's
+   *  timeline (`AnimationTimeline.sample`). */
+  end?: number;
 }
 
 /**
@@ -393,7 +403,10 @@ export class AnimationTimeline {
       if (run.pageCancelled) continue;
       // one on a scroll's timeline, or on none, is where the scroll has
       // it, and its clock is no part of it
-      const ref = timelines.length ? timelines[i % timelines.length] : null;
+      const ref =
+        run.timeline ??
+        (timelines.length ? timelines[i % timelines.length] : null);
+      run.seenTimeline = ref ?? { kind: 'auto' };
       if (ref && ref.kind !== 'auto') {
         const p =
           ref.kind === 'none'
@@ -464,6 +477,7 @@ export class AnimationTimeline {
             ? 0
             : timing.duration * timing.iterations;
         const end = Math.max(timing.delay + active + (timing.endDelay ?? 0), 0);
+        s.end = end;
         const activeAfter = Math.max(Math.min(timing.delay + active, end), 0);
         // at its scroller's end, the end of the active phase is in it:
         // it holds its end there as one that fills forwards would — where
@@ -498,6 +512,26 @@ export class AnimationTimeline {
         continue;
       }
       const timing = overTiming(timingAt(animations, i), run.timing);
+      // come from a scroll's timeline to the clock's, it keeps its progress
+      // through its effect, as a time of its timing on this one (Web
+      // Animations 2, 4.4.1, "setting the timeline of an animation")
+      if (run.scroll) {
+        const s = run.scroll;
+        delete run.scroll;
+        if (s.at !== null && s.end && s.end > 0) {
+          const active =
+            timing.duration === 0 || timing.iterations === 0
+              ? 0
+              : timing.duration * timing.iterations;
+          const end = Math.max(
+            timing.delay + active + (timing.endDelay ?? 0),
+            0,
+          );
+          const time = end === Infinity ? 0 : (s.at / s.end) * end;
+          if (run.hold !== null) run.hold = time;
+          else run.start = now - time;
+        }
+      }
       clocked = true;
       // new, it waits at its start for the paint that first shows it
       if (fresh && this.startsAtPaint) {
@@ -558,8 +592,11 @@ export class AnimationTimeline {
       if (!rule) continue;
       if (!inherits) inherits = animatesInherited(rule);
       const time = run.hold ?? rate * (now - run.start);
-      // waiting for its paint it has not started, and owes nothing yet
-      if (!run.pending) this._animationAt(el, pseudo, run, timing, time);
+      // waiting for its paint it has not started, and owes nothing yet; nor
+      // waiting for its trigger's first action, which starts it
+      if (!run.pending && run.trig?.state !== 'initial') {
+        this._animationAt(el, pseudo, run, timing, time);
+      }
       // run out, and its end not told yet: drawn as it ends
       const at = progressAt(
         this._endsHeld.has(run) ? filledForwards(timing) : timing,
@@ -1775,6 +1812,33 @@ export class AnimationTimeline {
     return null;
   }
 
+  /**
+   * A page set a CSS animation's `timeline` (CSS Animations 2, 4.2): it
+   * runs on that one from then on whatever `animation-timeline` comes to,
+   * an `auto` the clock's, and null none: held where it is, as Web
+   * Animations 1, 4.4.1 holds an animation that loses its timeline, on the
+   * one it had. It is restyled at the next frame. The element it is on, or
+   * null where no run under way has the key.
+   */
+  timelineAnimation(key: number, timeline: TimelineRef | null): object | null {
+    for (const [el, targets] of this._targets) {
+      for (const target of targets.values()) {
+        for (const run of target.running) {
+          if (!run || RUN_KEYS.get(run) !== key) continue;
+          if (timeline === null) {
+            run.timeline = run.seenTimeline ?? { kind: 'auto' };
+            run.pagePaused = true;
+            if (run.scroll) run.scroll.hold ??= run.scroll.at;
+          } else run.timeline = timeline;
+          this._sought.add(el);
+          target.next = 0;
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
   /** A page cancelled a CSS animation (`CSSAnimation.cancel()`):
    *  `animationcancel`, and it draws nothing until the style names it
    *  again. The element it is on, or null. */
@@ -1862,6 +1926,17 @@ export class AnimationTimeline {
 /** Whether two `animation-timeline` entries name one timeline, as two
  *  styles computed apart hold it. */
 function sameRef(a: TimelineRef, b: TimelineRef): boolean {
+  // a page's holds an element, which is no JSON
+  if (a.kind === 'source' || a.kind === 'subject') {
+    return (
+      a.kind === b.kind &&
+      a.axis === (b as typeof a).axis &&
+      (a.kind === 'source'
+        ? a.source === (b as typeof a).source
+        : a.subject === (b as { subject: object }).subject)
+    );
+  }
+  if (b.kind === 'source' || b.kind === 'subject') return false;
   return JSON.stringify(a) === JSON.stringify(b);
 }
 

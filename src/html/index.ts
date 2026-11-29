@@ -1944,6 +1944,8 @@ export function makeHtmlHandle(
     timeAnimation: (key, timing) => nodeRef.current?.timeAnimation(key, timing),
     rangeAnimation: (key, end, edge) =>
       nodeRef.current?.rangeAnimation(key, end, edge),
+    timelineAnimation: (key, kind, el, axis) =>
+      nodeRef.current?.timelineAnimation(key, kind, el, axis),
     seekScrolled: (key, mode, time, rate, overrides) =>
       nodeRef.current?.seekScrolled(key, mode, time, rate, overrides),
     viewAdjust: (element, vertical, insets) =>

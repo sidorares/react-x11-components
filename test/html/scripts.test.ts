@@ -19630,6 +19630,34 @@ test('getAnimations() styles what a script changed before it lists, and a range 
   );
 });
 
+test('a CSS animation that waits for its trigger reads paused, and tells no event until the trigger plays it', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px }' +
+      ' #v { height: 20px; timeline-trigger: --t view() contain }' +
+      ' #t { height: 10px; animation: k 10s linear both; animation-trigger: --t play-once }</style>' +
+      '<div id="s"><div class="gap"></div><div id="v"></div><div class="gap"></div></div>' +
+      '<div id="t"></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), t = document.getElementById("t");' +
+      't.addEventListener("animationstart", function () { r.push("start"); });' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () { frame(function () {' +
+      '  var a = t.getAnimations()[0]; r.push(a.playState);' +
+      '  s.scrollTop = 350;' +
+      '  frame(function () { frame(function () {' +
+      '    r.push(a.playState);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['paused', 'start', 'running'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +
@@ -19662,6 +19690,36 @@ test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its 
     '2|true|true|fade|2000|3|true|running|true|true|10px|normal|true|' +
       'fade|auto|2s|10px|""|2s linear 3 fade|' +
       'spin|auto|1s linear 1s 2 reverse forwards paused spin|1s|""',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a TimelineTrigger holds what it is handed at its start until its timeline enters a range, and then plays it', async () => {
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }</style>' +
+      '<div id="s"><div id="c"><div id="u"></div></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), u = document.getElementById("u");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'var trigger = new TimelineTrigger([{ timeline: new ScrollTimeline({ source: s }),' +
+      '  activationRangeStart: "50%", activationRangeEnd: "100%" }]);' +
+      'var a = new Animation(new KeyframeEffect(u, { opacity: [0, 1] }, 100000));' +
+      'trigger.addAnimation(a, "play-forwards", "reset");' +
+      'r.push(a.playState, a.currentTime, trigger.getAnimations().length, trigger.ranges[0].activationRangeStart);' +
+      'var other = new TimelineTrigger();' +
+      'try { other.addAnimation(a); } catch (e) { r.push(e.name); }' +
+      'frame(function () { s.scrollTop = 300; frame(function () { frame(function () {' +
+      '  r.push(a.playState);' +
+      '  s.scrollTop = 0; frame(function () { frame(function () {' +
+      '    r.push(a.playState, a.currentTime);' +
+      '    a.cancel(); r.push(trigger.getAnimations().length);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['paused', 0, 1, '50%', 'NotSupportedError', 'running', 'paused', 0, 0],
     doc.logs.join('\n'),
   );
 });
@@ -20241,6 +20299,135 @@ test("a script's animation played on a scroll timeline becomes ready at the next
   assert.deepEqual(
     JSON.parse(text || 'null'),
     ['0%', true, '0%', '50%'],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS animation first listed past the end of its view timeline is held at its end', async () => {
+  const doc = await hosted(
+    '<style>#s { position: relative; height: 200px; width: 200px; overflow: auto }' +
+      ' #v { position: absolute; top: 500px; width: 100px; height: 100px; view-timeline: --v }' +
+      ' #c { height: 1000px } @keyframes k { 0% { background-color: green } 100% { background-color: green } }' +
+      ' #t { width: 25px; height: 25px; background-color: transparent; animation: k; animation-timeline: --v }</style>' +
+      '<div id="s"><div id="v"><div id="t"></div></div><div id="c"></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s");' +
+      'function next() { return new Promise(function (go) { requestAnimationFrame(function () { setTimeout(go, 30); }); }); }' +
+      '(async function () { await next(); await next(); s.scrollTop = 700; await next(); await next();' +
+      '  var a = document.getElementById("t").getAnimations()[0];' +
+      '  document.getElementById("out").textContent = JSON.stringify([a.playState, String(a.currentTime)]);' +
+      '})();' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // 400 past the start of the 300 its cover range runs over, held at the end
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['finished', '100%'],
+    doc.logs.join('\n'),
+  );
+});
+
+test("a CSS animation that comes from a scroll timeline to the document's keeps its progress through its effect", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +
+      ' #s { overflow: hidden; width: 100px; height: 100px; scroll-timeline-name: --t }' +
+      ' #c { height: 200px } main { timeline-scope: --t }' +
+      ' #t { width: 0; height: 10px; animation: k 600s steps(10, end); animation-timeline: --t }</style>' +
+      '<main><div id="s"><div id="c"></div></div><div id="t"></div></main><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), t = document.getElementById("t");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      's.scrollTop = 30;' +
+      'frame(function () { frame(function () {' +
+      '  r.push(getComputedStyle(t).width);' +
+      '  t.style.animationTimeline = "auto";' +
+      '  frame(function () { frame(function () {' +
+      '    r.push(getComputedStyle(t).width);' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // 30% of the way along the scroll, and 180 of its 600 seconds on the clock
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['130px', '130px'],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a timeline a page sets on a CSS animation stands over its animation-timeline, and none holds it where it is', async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { from { width: 100px } to { width: 200px } }' +
+      ' .s { overflow: hidden; width: 100px; height: 100px } .s > div { height: 200px }' +
+      ' #a { scroll-timeline-name: --a } #b { scroll-timeline-name: --b } main { timeline-scope: --a, --b }' +
+      ' .t { width: 0; height: 10px; animation: k 1000s linear; animation-timeline: --a }</style>' +
+      '<main><div class="s" id="a"><div></div></div><div class="s" id="b"><div></div></div>' +
+      '<div class="s" id="c"><div></div></div><div class="t" id="t"></div><div class="t" id="u"></div></main>' +
+      '<p id="out"></p><script>' +
+      'var r = [], t = document.getElementById("t"), u = document.getElementById("u");' +
+      'document.getElementById("a").scrollTop = 20; document.getElementById("b").scrollTop = 40;' +
+      'document.getElementById("c").scrollTop = 80;' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function w() { r.push(getComputedStyle(t).width, getComputedStyle(u).width); }' +
+      'frame(function () { frame(function () {' +
+      '  w();' +
+      '  t.getAnimations()[0].timeline = new ScrollTimeline({ source: document.getElementById("c") });' +
+      '  u.getAnimations()[0].timeline = null;' +
+      '  frame(function () {' +
+      '    w(); t.style.animationTimeline = u.style.animationTimeline = "--b";' +
+      '    frame(function () {' +
+      '      w();' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }); }); }); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [...['120px', '120px'], ...['180px', '120px'], ...['180px', '120px']],
+    doc.logs.join('\n'),
+  );
+});
+
+test("a CSS animation's getKeyframes() lists its timeline offsets, placed on a scroll timeline and nowhere on the document's", async () => {
+  const doc = await hosted(
+    '<style>@keyframes k { cover 100% { opacity: 1 } cover 0% { opacity: 0; margin-left: 0 } 50% { opacity: 0.5 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' .t { height: 10px; margin-left: 10px; animation: k auto linear both }' +
+      ' #b { animation-timeline: scroll() }</style>' +
+      '<div id="s"><div id="c"><div class="t" id="a"></div><div class="t" id="b"></div></div></div><p id="out"></p><script>' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function list(id) { return document.getElementById(id).getAnimations()[0].effect.getKeyframes().map(function (f) {' +
+      '  var keys = Object.keys(f).filter(function (k) { return !/^(offset|computedOffset|easing|composite)$/.test(k); }).sort();' +
+      '  return [typeof f.offset === "object" ? f.offset.rangeName + " " + f.offset.offset : f.offset,' +
+      '    f.computedOffset, f.easing, f.composite, keys.join(" ")]; }); }' +
+      'frame(function () { frame(function () {' +
+      '  document.getElementById("out").textContent = JSON.stringify([list("a"), list("b")]);' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      // the document's: what the 50% frame sets from and to the element's
+      // own, and the timeline offsets after, in the rule's order
+      [
+        [0, 0, 'linear', 'replace', 'opacity'],
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'opacity'],
+        ['cover 100%', null, 'linear', 'auto', 'opacity'],
+        ['cover 0%', null, 'linear', 'auto', 'marginLeft opacity'],
+      ],
+      // a scroll timeline's: each its percentage of it, in that order, and
+      // an implicit 100% for what nothing sets there
+      [
+        [0.5, 0.5, 'linear', 'auto', 'opacity'],
+        [1, 1, 'linear', 'replace', 'marginLeft'],
+        ['cover 0%', 0, 'linear', 'auto', 'marginLeft opacity'],
+        ['cover 100%', 1, 'linear', 'auto', 'opacity'],
+      ],
+    ],
     doc.logs.join('\n'),
   );
 });

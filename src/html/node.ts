@@ -12809,6 +12809,40 @@ export class HtmlViewNode extends Node {
     if (this._timeline.rangeAnimation(key, end, edge)) this._scheduleFrame();
   }
 
+  /**
+   * A page's `timeline` on a CSS animation (CSS Animations 2, 4.2), which
+   * stands over its `animation-timeline` from then on: `document`, `none`
+   * — which holds it where it is — or a scroll timeline of `el` or a view timeline of it as a subject,
+   * along `axis` (`AnimationTimeline.timelineAnimation`).
+   */
+  timelineAnimation(
+    key: number,
+    kind: string,
+    el: Element | null,
+    axis: string,
+  ): void {
+    if (!this._animating()) return;
+    const along = (
+      axis === 'inline' || axis === 'x' || axis === 'y' ? axis : 'block'
+    ) as 'block' | 'inline' | 'x' | 'y';
+    if (kind === 'none') {
+      this._timeline.now = animationClock.now();
+      if (this._timeline.timelineAnimation(key, null)) this._scheduleFrame();
+      return;
+    }
+    const ref: TimelineRef | null =
+      kind === 'document'
+        ? { kind: 'auto' }
+        : kind === 'scroll' && el
+          ? { kind: 'source', source: el, axis: along }
+          : kind === 'view' && el
+            ? { kind: 'subject', subject: el, axis: along }
+            : null;
+    if (!ref) return;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.timelineAnimation(key, ref)) this._scheduleFrame();
+  }
+
   /** And one on a scroll's timeline, whose time is a percentage of it:
    *  held at `time`, running from the start time `time`, or aligned to its
    *  range again, at `rate` (`AnimationTimeline.seekScrolled`). */
@@ -12919,6 +12953,13 @@ export class HtmlViewNode extends Node {
       view = false;
       axis = ref.axis;
       scrollerKind = ref.scroller;
+    } else if (ref.kind === 'source' || ref.kind === 'subject') {
+      // a page's: of the element it names, not the animated one's
+      subject = (ref.kind === 'source' ? ref.source : ref.subject) as Element;
+      declaredBy = undefined;
+      view = ref.kind === 'subject';
+      axis = ref.axis;
+      scrollerKind = view ? 'nearest' : 'self';
     } else if (ref.kind === 'view') {
       view = true;
       axis = ref.axis;
@@ -16537,7 +16578,8 @@ export class HtmlViewNode extends Node {
     name: string,
   ):
     | {
-        offset: number;
+        offset: number | { rangeName: string; pct: number };
+        computed: number | null;
         easing: string;
         composite: 'auto' | 'replace';
         values: Record<string, string>;
@@ -16547,21 +16589,49 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     const rule = cascade?.keyframes(name) ?? null;
     if (!rule) return null;
-    const frames: {
-      offset: number;
+    type Frame = {
+      offset: number | { rangeName: string; pct: number };
+      computed: number | null;
       easing: string;
       composite: 'auto' | 'replace';
       values: Record<string, string>;
-    }[] = [];
+    };
+    const {
+      place,
+      progress,
+      easing: animationEasing,
+    } = this._timelineOffsetsOf(element, pseudo, name);
+    const frames: Frame[] = [];
+    const placed: Frame[] = [];
+    // placed in the iteration: not nowhere (null), nor unresolved (NaN)
+    const placedAt = (f: Frame): boolean =>
+      f.computed !== null && !Number.isNaN(f.computed);
+    // where a frame counts for the implicit frames: its offset, or on a
+    // progress-based timeline a timeline offset's place, at its own
+    // percentage where that is unresolved; nowhere on the document's
+    const counts = (f: Frame): number | null =>
+      typeof f.offset === 'number'
+        ? f.offset
+        : !progress
+          ? null
+          : placedAt(f)
+            ? f.computed
+            : f.offset.pct / 100;
     const animated = new Set<string>();
     for (const frame of rule.frames) {
-      const easing = frame.easing ?? 'ease';
+      const easing = frame.easing ?? animationEasing;
       for (const offset of frame.offsets) {
         let into = frames.find(
           (f) => f.offset === offset && f.easing === easing,
         );
         if (!into) {
-          into = { offset, easing, composite: 'auto', values: {} };
+          into = {
+            offset,
+            computed: offset,
+            easing,
+            composite: 'auto',
+            values: {},
+          };
           frames.push(into);
         }
         for (const d of frame.declarations) {
@@ -16569,36 +16639,135 @@ export class HtmlViewNode extends Node {
           animated.add(d.prop);
         }
       }
-    }
-    frames.sort((a, b) => a.offset - b.offset);
-    // the values it runs from and to where the rule has no frame there:
-    // the style under its animations
-    let record: Record<string, string> | undefined;
-    const underlying = (): Record<string, string> => {
-      record ??= this._underlyingRecord(element, pseudo) ?? {};
-      const out: Record<string, string> = {};
-      for (const prop of animated) {
-        if (record[prop] !== undefined) out[prop] = record[prop];
+      // a timeline offset's frame merged into an earlier one of the same
+      // offset and easing goes where the later one is (CSS Animations 2,
+      // 4.3), and is placed in the iteration only on a view timeline
+      for (const range of frame.ranges ?? []) {
+        const at = placed.findIndex(
+          (f) =>
+            typeof f.offset === 'object' &&
+            f.offset.rangeName === range.name &&
+            f.offset.pct === range.pct &&
+            f.easing === easing,
+        );
+        const was = at < 0 ? null : placed.splice(at, 1)[0];
+        const into: Frame = {
+          offset: { rangeName: range.name, pct: range.pct },
+          computed: place?.(range) ?? null,
+          easing,
+          composite: 'auto',
+          values: { ...was?.values },
+        };
+        for (const d of frame.declarations) {
+          into.values[d.prop] = d.value;
+          if (progress) animated.add(d.prop);
+        }
+        placed.push(into);
       }
-      return out;
+    }
+    frames.sort((a, b) => (a.offset as number) - (b.offset as number));
+    // in the order of where they are placed, those placed nowhere last
+    const order = placed.map((f, k) => [f, k] as const);
+    const key = (f: Frame): number => (placedAt(f) ? f.computed! : Infinity);
+    order.sort(([a, i], [b, k]) => key(a) - key(b) || i - k || 0);
+    // what it runs from and to where no frame sets a property there: the
+    // style under its animations, of those properties alone, and no frame
+    // where every one is set there (CSS Animations 1, 3)
+    let record: Record<string, string> | undefined;
+    const implicit = (at: number): Frame | null => {
+      const set = new Set<string>();
+      for (const f of [...frames, ...placed]) {
+        const c = counts(f);
+        if (c === null || (at === 0 ? c > 0 : c < 1)) continue;
+        for (const prop of Object.keys(f.values)) set.add(prop);
+      }
+      const values: Record<string, string> = {};
+      let any = false;
+      for (const prop of animated) {
+        if (set.has(prop)) continue;
+        record ??= this._underlyingRecord(element, pseudo) ?? {};
+        if (record[prop] === undefined) continue;
+        values[prop] = record[prop];
+        any = true;
+      }
+      return any
+        ? {
+            offset: at,
+            computed: at,
+            easing: animationEasing,
+            composite: 'replace',
+            values,
+          }
+        : null;
     };
-    if (!frames.some((f) => f.offset === 0)) {
-      frames.unshift({
-        offset: 0,
-        easing: 'ease',
-        composite: 'replace',
-        values: underlying(),
-      });
+    const first = implicit(0);
+    const last = implicit(1);
+    if (first) frames.unshift(first);
+    if (last) frames.push(last);
+    return [...frames, ...order.map(([f]) => f)];
+  }
+
+  /**
+   * Where a timeline offset is in the iteration of an element's CSS
+   * animation of `name` (Scroll-driven Animations 1, 4.4): on a view
+   * timeline, that offset of its named range within the animation's
+   * attachment range; null on any other, or where the range has no length.
+   */
+  private _timelineOffsetsOf(
+    element: Element,
+    pseudo: string,
+    name: string,
+  ): {
+    place: ((range: { name: string; pct: number }) => number) | null;
+    /** Whether its timeline is progress-based, active or not. */
+    progress: boolean;
+    easing: string;
+  } {
+    const none = { place: null, progress: false, easing: 'ease' };
+    const tree = this._tree;
+    if (!tree) return none;
+    const a = this._timeline
+      .cssAnimations()
+      .find((r) => r.el === element && r.pseudo === pseudo && r.name === name);
+    if (!a) return none;
+    const style =
+      pseudo === ''
+        ? tree.styles.get(element)?.style
+        : pseudo === 'before' || pseudo === 'after'
+          ? generatedStyle(this._pseudoBoxOf(tree, element, pseudo))
+          : null;
+    if (!style) return none;
+    const at = <T>(list: readonly T[]): T | undefined =>
+      list.length ? list[a.index % list.length] : undefined;
+    const ease = at(style.animations.easings);
+    const easing = ease ? easingText(ease) : 'ease';
+    const ref = at(style.animationTimeline);
+    if (!ref || ref.kind === 'auto' || ref.kind === 'none') {
+      return { place: null, progress: false, easing };
     }
-    if (!frames.some((f) => f.offset === 1)) {
-      frames.push({
-        offset: 1,
-        easing: 'ease',
-        composite: 'replace',
-        values: underlying(),
-      });
-    }
-    return frames;
+    const p = this._timelineProgress(element, pseudo, ref);
+    if (!p) return { place: null, progress: true, easing };
+    const edgeAt = p.edgeAt ?? ((e: RangeEdge) => (e === RANGE_END ? 100 : 0));
+    const start = a.run.range?.start ?? at(style.animationRangeStart);
+    const end = a.run.range?.end ?? at(style.animationRangeEnd);
+    const from = start ? edgeAt(start) : 0;
+    const to = end ? edgeAt(end) : 100;
+    const span = to - from;
+    // a scroll timeline's ranges are each the whole of it; a range of no
+    // length leaves every offset unresolved
+    return {
+      easing,
+      progress: true,
+      place: (range) => {
+        const there = p.view
+          ? edgeAt({
+              name: range.name as RangeName,
+              offset: { pct: range.pct },
+            })
+          : range.pct;
+        return span > 0 ? (there - from) / span : NaN;
+      },
+    };
   }
 
   /** An element's style under its animations, or a view transition's
@@ -16748,12 +16917,27 @@ export class HtmlViewNode extends Node {
       const i = a.index;
       const at = <T>(list: readonly T[]): T => list[i % list.length];
       const timing = overTiming(timingAt(lists, i), a.run.timing);
-      const ref = style.animationTimeline.length
-        ? at(style.animationTimeline)
-        : ({ kind: 'auto' } as TimelineRef);
+      const ref =
+        a.run.timeline ??
+        (style.animationTimeline.length
+          ? at(style.animationTimeline)
+          : ({ kind: 'auto' } as TimelineRef));
       let timeline: CssAnimationInfo['timeline'] = { kind: 'document' };
       if (ref.kind === 'none') timeline = { kind: 'none' };
-      else if (ref.kind === 'scroll') {
+      else if (ref.kind === 'source') {
+        timeline = {
+          kind: 'scroll',
+          source: ref.source as Element,
+          axis: ref.axis,
+        };
+      } else if (ref.kind === 'subject') {
+        timeline = {
+          kind: 'view',
+          subject: ref.subject as Element,
+          axis: ref.axis,
+          inset: ['auto', 'auto'],
+        };
+      } else if (ref.kind === 'scroll') {
         const box = boxes.get(el);
         const found =
           ref.scroller === 'self' || !box
@@ -16810,12 +16994,19 @@ export class HtmlViewNode extends Node {
         direction: timing.direction,
         fill: timing.fill,
         easing: easingText(at(lists.easings)),
-        paused: a.run.pagePaused ?? at(lists.playStates) === 'paused',
+        // held as it is drawn: by its play state or the page, or by a
+        // trigger it waits for or that paused it
+        paused:
+          (a.run.pagePaused ?? at(lists.playStates) === 'paused') ||
+          (!!a.run.trig &&
+            a.run.trig.state !== 'playing' &&
+            a.run.trig.state !== 'finished'),
         stylePaused: at(lists.playStates) === 'paused',
         ...(a.run.pagePaused !== undefined ? { pageSet: true } : null),
         ...(a.run.pending ? { waiting: true } : null),
         ...(a.run.pageCancelled ? { cancelled: true } : null),
-        currentTime: a.run.hold ?? now - a.run.start,
+        currentTime:
+          a.run.hold ?? (a.run.trig?.rate ?? 1) * (now - a.run.start),
         // on a scroll's, where the scroll has it
         ...(timeline.kind === 'scroll' || timeline.kind === 'view'
           ? {
