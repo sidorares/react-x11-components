@@ -874,6 +874,52 @@ test('a frame of another origin is sent to no javascript: URL, and stays on its 
   );
 });
 
+test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
+  // HTML 7.2.3.3: a window of another origin is still indexed, an index
+  // past its frames is a SecurityError, and what it holds crosses origins
+  // as any window does
+  const s = await scene(
+    page(`
+      for (const src of ['${PROVIDER}a', 'https://third.test/b']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+      let up = 0;
+      addEventListener('message', () => {
+        if (++up === 2) frames[0].postMessage('go', '*');
+      });
+    `),
+    {
+      [`${PROVIDER}a`]: page(`
+        addEventListener('message', (e) => {
+          if (e.data !== 'go') {
+            console.log('heard', e.data, e.source === parent.frames[1]);
+            return;
+          }
+          const sib = parent.frames[1];
+          const refuses = (go) => { try { go(); return 'read'; } catch (x) { return x.name; } };
+          console.log('reach', parent.length, parent.frames[0] === window,
+            sib === parent.frames[1], refuses(() => sib.document),
+            refuses(() => sib.location.href), refuses(() => parent.frames[2]));
+          sib.postMessage('hi', '*');
+        });
+        parent.postMessage('up', '*');
+      `),
+      ['https://third.test/b']: page(`
+        addEventListener('message', (e) => e.source.postMessage('back ' + e.data, '*'));
+        parent.postMessage('up', '*');
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}a] reach`),
+    '2 true true SecurityError SecurityError SecurityError',
+  );
+  assert.equal(await s.until(`[frame ${PROVIDER}a] heard`), 'back hi true');
+});
+
 test("a frame of another origin's location is a replace and an href to set, and every other reach a SecurityError", async () => {
   const s = await scene(
     page(`

@@ -54340,6 +54340,110 @@ export function installDom(
     crossLinked.delete(Number(id));
     return true;
   });
+  /** What is added to a frame's number in the parent's document to name it
+   *  as this frame's sibling, to the host (`realmAt` in `popups.ts`). */
+  const SIBLING = 2 ** 30;
+  /** The windows of the frames beside this one's, by their numbers in the
+   *  parent's document, each made once, so a message's source is the window
+   *  a page reached the frame by. */
+  const siblings = new Map<number, Any>();
+  /**
+   * The window of a frame of the parent's document, reached through a parent
+   * of another origin's (`parentFrame`): this realm's own for its own frame,
+   * and for any other one a window of another origin, which posts to it by
+   * its number there and has a location to send it elsewhere, and nothing
+   * else (HTML 7.2.3.3).
+   */
+  const siblingAt = (index: number): Any => {
+    const id = Number(call('parentFrame', index));
+    if (id === -1) return G;
+    return id ? siblingOf(id) : undefined;
+  };
+  const siblingOf = (id: number): Any => {
+    let made = siblings.get(id);
+    if (made) return made;
+    const blocked = (): Any =>
+      new DOMException(
+        `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
+        'SecurityError',
+      );
+    const go = (url: Any): void => void call('siblingNavigate', id, str(url));
+    const place = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'replace') return go;
+          if (key === 'then' || typeof key === 'symbol') return undefined;
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key !== 'href') throw blocked();
+          go(value);
+          return true;
+        },
+      },
+    );
+    const allowed: Any = {
+      postMessage: postAcross(SIBLING + id),
+      closed: false,
+      length: 0,
+      opener: null,
+      close() {},
+      focus() {},
+      blur() {},
+    };
+    made = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'window' || key === 'self' || key === 'frames') {
+            return made;
+          }
+          if (key === 'parent' || key === 'top') return parentLink?.window;
+          if (key === 'location') return place;
+          if (Object.prototype.hasOwnProperty.call(allowed, key)) {
+            return allowed[key as string];
+          }
+          if (
+            key === 'then' ||
+            key === Symbol.toStringTag ||
+            key === Symbol.hasInstance ||
+            key === Symbol.isConcatSpreadable
+          ) {
+            return undefined;
+          }
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key !== 'location') throw blocked();
+          go(value);
+          return true;
+        },
+        has: (_t, key) =>
+          key in allowed ||
+          ['window', 'self', 'frames', 'parent', 'top', 'location'].includes(
+            key as string,
+          ),
+        ownKeys: () => Reflect.ownKeys(allowed),
+        getOwnPropertyDescriptor(_t, key) {
+          const found = Reflect.getOwnPropertyDescriptor(allowed, key);
+          if (found) found.configurable = true;
+          return found;
+        },
+        defineProperty() {
+          throw blocked();
+        },
+        deleteProperty() {
+          throw blocked();
+        },
+        getPrototypeOf: () => null,
+        preventExtensions: () => false,
+      },
+    );
+    proxiedFrames.set(made, null);
+    siblings.set(id, made);
+    return made;
+  };
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
@@ -54356,7 +54460,10 @@ export function installDom(
       const allowed: Any = {
         postMessage: postAcross(0),
         closed: false,
-        length: 0,
+        // its frames, this one's among them (`parentFrames`)
+        get length() {
+          return Number(call('parentFrames'));
+        },
         opener: null,
         close() {},
         focus() {},
@@ -54368,6 +54475,12 @@ export function installDom(
           get(_t, key) {
             if (key === 'window' || key === 'self' || key === 'frames') {
               return window;
+            }
+            // a frame of its document's, by index, as a window of another
+            // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
+            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) {
+              const at = siblingAt(Number(key));
+              if (at !== undefined) return at;
             }
             if (key === 'parent' || key === 'top') return window;
             if (key === 'location') {
@@ -54477,7 +54590,9 @@ export function installDom(
         ? WINDOWS!.proxyOf(-from)
         : from === 0
           ? (parentLink?.window ?? null)
-          : frameProxyOf(wrap(from));
+          : from >= SIBLING
+            ? siblingOf(from - SIBLING)
+            : frameProxyOf(wrap(from));
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });
