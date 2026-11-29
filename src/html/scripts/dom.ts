@@ -8643,6 +8643,14 @@ export function installDom(
       if (info.paused) {
         a._hold = scroll.at ?? a._cur();
         a._start = null;
+      } else {
+        // and held at its end where the scroll is past it, as a frame's
+        // update of its finished state holds it (Web Animations 1, 4.4.11):
+        // listed between frames, one past its end read where the scroll was.
+        // Brought to the cascade's run afresh, it is held at its end and at
+        // no time it had before.
+        a._previous = null;
+        a._updateFinished(false, false);
       }
     } else if (info.paused) {
       a._start = null;
