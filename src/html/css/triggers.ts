@@ -96,9 +96,16 @@ export type TriggerSource =
 
 /** The parts of a view progress timeline a range is named by. */
 export type RangeName =
-  'cover' | 'contain' | 'entry' | 'exit' | 'entry-crossing' | 'exit-crossing';
+  | 'cover'
+  | 'contain'
+  | 'entry'
+  | 'exit'
+  | 'entry-crossing'
+  | 'exit-crossing'
+  | 'scroll';
 
 const RANGE_NAMES = new Set<string>([
+  'scroll',
   'cover',
   'contain',
   'entry',
@@ -516,6 +523,11 @@ export interface ViewPlace {
    *  from how the subject actually moves, and `up` and `down` are not
    *  read. */
   stickies?: readonly StickyLimit[];
+  /** How far the scroller is scrolled from its origin, and how far it can
+   *  be: the `scroll` range is all of that (Scroll-driven Animations 1,
+   *  3.4.1). */
+  scrolled?: number;
+  scrollMax?: number;
 }
 
 /**
@@ -623,6 +635,10 @@ export function viewEdgeAt(edge: RangeEdge, place: ViewPlace): number {
   let from: number;
   let to: number;
   switch (edge.name ?? 'cover') {
+    case 'scroll':
+      from = -(place.scrolled ?? 0);
+      to = (place.scrollMax ?? 0) - (place.scrolled ?? 0);
+      break;
     case 'cover':
       from = enters;
       to = leaves;
