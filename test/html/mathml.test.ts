@@ -229,7 +229,11 @@ metric(
     const sub = boxIn(node, 'sub');
     const sup = boxIn(node, 'sup');
     assert.equal(base.style.fontSize, 20);
-    assert.ok(Math.abs(sub.style.fontSize - 20 * 0.71) < 0.01);
+    // the face's own scale where `math` finds one with a MATH table, as
+    // fontconfig does on Linux, and 0.71 where it does not
+    const scale = sub.style.fontSize / 20;
+    assert.ok(scale > 0.5 && scale < 0.8, `a script at ${scale}`);
+    assert.equal(sup.style.fontSize, sub.style.fontSize);
     assert.ok(sub.x >= right(base) - 0.01 && sup.x >= right(base) - 0.01);
     assert.ok(bottom(sub) > bottom(base), 'the subscript hangs below');
     assert.ok(sup.y < base.y, 'the superscript reaches above');
@@ -246,18 +250,20 @@ metric(
         '<msub><mn id=sb>0</mn><mn id=ss>1</mn></msub>' +
         '<mover accent=true><mn id=ob>0</mn><mn id=oa>1</mn></mover></math></div>',
     );
+    // a level down and two, by whatever scale the face says (`mathFontScale`
+    // is held to its numbers above)
+    const one = boxIn(node, 'ss').style.fontSize;
     assert.equal(boxIn(node, 'b').style.fontSize, 100);
-    assert.ok(
-      Math.abs(boxIn(node, 'i').style.fontSize - 100 * 0.71 ** 2) < 0.01,
-    );
+    assert.ok(one > 50 && one < 80, `one level down: ${one}`);
+    const two = boxIn(node, 'i').style.fontSize;
+    assert.ok(two > 25 && two < one - 5, `two levels down: ${two}`);
     assert.equal(boxIn(node, 'sb').style.fontSize, 100);
-    assert.ok(Math.abs(boxIn(node, 'ss').style.fontSize - 71) < 0.01);
     // what a script holds is at its depth, as it inherits it
     const { node: nested } = await render(
       '<div style="font-size:100px"><math><msup><mi>x</mi><mrow><mi id=n>n</mi></mrow></msup></math></div>',
     );
     assert.equal(boxIn(nested, 'n').style.mathDepth, 1);
-    assert.ok(Math.abs(boxIn(nested, 'n').style.fontSize - 71) < 0.01);
+    assert.ok(Math.abs(boxIn(nested, 'n').style.fontSize - one) < 0.01);
     // an accent is its base's size: `font-size: inherit` over `math`
     assert.equal(boxIn(node, 'oa').style.fontSize, 100);
     assert.equal(boxIn(node, 'oa').style.mathDepth, 1);
