@@ -13812,7 +13812,14 @@ function placeOnPath(
     }
   }
   let ref: { x: number; y: number; w: number; h: number };
-  if (!cb || (outOfFlow && style.position === 'fixed' && !cb.parent)) {
+  // `containingBlockFor` answers the root's box for the initial containing
+  // block, which is the viewport's size at the document's corner
+  if (
+    !cb ||
+    (outOfFlow &&
+      !cb.parent &&
+      !containsOutOfFlow(cb, style.position === 'fixed'))
+  ) {
     ref = { x: 0, y: 0, w: viewportWidth, h: viewportHeight };
   } else {
     ref = { x: cb.x, y: cb.y, w: cb.width, h: cb.height };

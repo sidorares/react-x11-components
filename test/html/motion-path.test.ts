@@ -122,7 +122,8 @@ test('a box is drawn and measured where its path puts it', async () => {
     PAGE +
       '<div style="position:relative;width:200px;height:200px">' +
       '<div id="a" style="width:20px;height:20px;background:#008000;' +
-      "offset-path:path('m 0 0 h 100');offset-distance:50px\"></div>" +
+      "transform-origin:0 0;offset-path:path('m 0 0 h 100');" +
+      'offset-distance:50px"></div>' +
       '<div id="b" style="position:absolute;top:0;left:0;width:20px;' +
       'height:20px;background:#008000;offset-path:circle(80px at 100px 100px);' +
       'offset-distance:25%;offset-rotate:0deg"></div></div>',
@@ -159,7 +160,8 @@ test('a path is laid down in CSS pixels on a display of two device ones', async 
   const { node } = await render2x(
     PAGE +
       '<div id="a" style="width:20px;height:20px;background:#008000;' +
-      "offset-path:path('m 0 0 h 100');offset-distance:50%\"></div>",
+      "transform-origin:0 0;offset-path:path('m 0 0 h 100');" +
+      'offset-distance:50%"></div>',
   );
   const el = view(node);
   assert.deepStrictEqual(el.elementRect(findById(el.document, 'a')!), {
