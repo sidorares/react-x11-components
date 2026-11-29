@@ -5038,6 +5038,30 @@ export function installDom(
     'alternate-reverse',
   ];
 
+  /** A delay as a page hands it: a number of milliseconds, or a
+   *  `CSSUnitValue` — a time, or a percentage, which is of the span a
+   *  progress-based timeline runs the effect over (Web Animations 2, 4.2),
+   *  kept as the value it was handed. */
+  const delayOf = (v: Any, bad: () => never): Any => {
+    if (v instanceof CSSUnitValue) {
+      const n = Number(v.value);
+      if (!Number.isFinite(n)) bad();
+      if (v.unit === 'percent') return v;
+      if (v.unit === 'ms') return n;
+      if (v.unit === 's') return n * 1000;
+      bad();
+    }
+    const n = Number(v);
+    if (!Number.isFinite(n)) bad();
+    return n;
+  };
+  /** A delay's percentage, or null where it is a time. */
+  const delayPercent = (v: Any): number | null =>
+    v instanceof CSSUnitValue ? Number(v.value) : null;
+  /** A delay's milliseconds, 0 for a percentage, which no monotonic
+   *  timeline has a span for. */
+  const delayMs = (v: Any): number => (v instanceof CSSUnitValue ? 0 : v);
+
   /**
    * An effect's timing, from what a page hands `animate()`, a
    * `KeyframeEffect` or `updateTiming()` laid over what it was: a number
@@ -5069,14 +5093,12 @@ export function installDom(
       throw new TypeError(`Failed to execute 'updateTiming': ${what}`);
     };
     if (options.delay !== undefined) {
-      const v = Number(options.delay);
-      if (!Number.isFinite(v)) bad('delay must be finite');
-      t.delay = v;
+      t.delay = delayOf(options.delay, () => bad('delay must be finite'));
     }
     if (options.endDelay !== undefined) {
-      const v = Number(options.endDelay);
-      if (!Number.isFinite(v)) bad('endDelay must be finite');
-      t.endDelay = v;
+      t.endDelay = delayOf(options.endDelay, () =>
+        bad('endDelay must be finite'),
+      );
     }
     if (options.fill !== undefined) {
       const v = String(options.fill);
@@ -5505,8 +5527,8 @@ export function installDom(
     _norm(): Any {
       const t = this._timing;
       const base = {
-        delay: t.delay,
-        endDelay: t.endDelay,
+        delay: delayMs(t.delay),
+        endDelay: delayMs(t.endDelay),
         fill: t.fill,
         iterationStart: t.iterationStart,
         iterations: t.iterations,
@@ -5519,29 +5541,37 @@ export function installDom(
       const span = this._animation?._span() ?? null;
       if (span === null) return base;
       base.progressBased = true;
-      // an infinite duration fills the span as `auto` does
+      // a delay that is a percentage is that much of the span, and what is
+      // left of it is shared out among the parts that are times
+      const startPct = delayPercent(t.delay);
+      const endPct = delayPercent(t.endDelay);
+      const start = startPct === null ? 0 : (span * startPct) / 100;
+      const end = endPct === null ? 0 : (span * endPct) / 100;
+      const left = span - start - end;
+      base.delay = start;
+      base.endDelay = end;
+      // an infinite duration fills the span as `auto` does, less the
+      // delays that are percentages
       if (t.duration === 'auto' || t.duration === Infinity) {
-        base.delay = 0;
-        base.endDelay = 0;
         base.duration =
-          t.iterations > 0 && t.iterations !== Infinity
-            ? span / t.iterations
+          t.iterations > 0 && t.iterations !== Infinity && left > 0
+            ? left / t.iterations
             : 0;
         return base;
       }
-      const total = Math.max(
-        t.delay + repeated(t.duration, t.iterations) + t.endDelay,
+      const timed = Math.max(
+        delayMs(t.delay) +
+          repeated(t.duration, t.iterations) +
+          delayMs(t.endDelay),
         0,
       );
-      if (!(total > 0) || total === Infinity) {
-        base.delay = 0;
-        base.endDelay = 0;
+      if (!(timed > 0) || timed === Infinity || !(left > 0)) {
         base.duration = 0;
         return base;
       }
-      const k = span / total;
-      base.delay = t.delay * k;
-      base.endDelay = t.endDelay * k;
+      const k = left / timed;
+      base.delay += delayMs(t.delay) * k;
+      base.endDelay += delayMs(t.endDelay) * k;
       base.duration = t.duration * k;
       return base;
     }
@@ -8267,8 +8297,12 @@ export function installDom(
         if (given[k] !== undefined) keys.add(k);
       }
       const set: Record<string, Any> = {};
-      for (const k of TIMING_OVERRIDES) {
-        if (given[k] !== undefined) set[k] = t[k];
+      for (const k of [...TIMING_OVERRIDES, 'endDelay']) {
+        if (given[k] === undefined) continue;
+        // a percentage crosses as `{ percent }`
+        const pct =
+          k === 'delay' || k === 'endDelay' ? delayPercent(t[k]) : null;
+        set[k] = pct === null ? t[k] : { percent: pct };
       }
       if (Object.keys(set).length) {
         call('timeAnimation', this._key, JSON.stringify(set));
@@ -8419,7 +8453,10 @@ export function installDom(
     const t = timingOf(
       {
         duration: info.duration,
-        delay: info.delay,
+        delay:
+          typeof info.delay?.percent === 'number'
+            ? new CSSUnitValue(info.delay.percent, 'percent')
+            : info.delay,
         iterations: info.iterations ?? Infinity,
         direction: info.direction,
         fill: info.fill,

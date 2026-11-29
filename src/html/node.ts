@@ -12735,11 +12735,21 @@ export class HtmlViewNode extends Node {
       return;
     }
     const over: TimingOverride = {};
-    const { duration, delay, iterations, direction, fill } = given;
+    const { duration, delay, endDelay, iterations, direction, fill } = given;
     if (duration === 'auto' || typeof duration === 'number') {
       over.duration = duration;
     }
+    // a delay is milliseconds, or `{ percent }` of a scroll's span
+    const percent = (v: unknown): number | undefined => {
+      const p = (v as { percent?: unknown } | null)?.percent;
+      return typeof p === 'number' ? p : undefined;
+    };
     if (typeof delay === 'number') over.delay = delay;
+    else if (percent(delay) !== undefined) over.delayPercent = percent(delay);
+    if (typeof endDelay === 'number') over.endDelay = endDelay;
+    else if (percent(endDelay) !== undefined) {
+      over.endDelayPercent = percent(endDelay);
+    }
     // `Infinity` crosses as null, which JSON has for it
     if (typeof iterations === 'number' || iterations === null) {
       over.iterations = iterations ?? Infinity;
@@ -16792,7 +16802,10 @@ export class HtmlViewNode extends Node {
         name: a.name,
         index: i,
         duration: timing.auto ? 'auto' : timing.duration,
-        delay: timing.delay,
+        delay:
+          timing.delayPercent === undefined
+            ? timing.delay
+            : { percent: timing.delayPercent },
         iterations: timing.iterations,
         direction: timing.direction,
         fill: timing.fill,
@@ -20775,7 +20788,8 @@ export interface CssAnimationInfo {
   name: string;
   index: number;
   duration: number | 'auto';
-  delay: number;
+  /** Milliseconds, or a percentage a page set of a scroll's span. */
+  delay: number | { percent: number };
   iterations: number;
   direction: string;
   fill: string;

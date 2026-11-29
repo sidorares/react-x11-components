@@ -993,6 +993,13 @@ export interface Timing {
   /** Milliseconds before the first starts; less than none starts it part
    *  of the way through. */
   delay: number;
+  /** Milliseconds after the last ends before it is over; a page's
+   *  `updateTiming()` sets it, which no longhand does. */
+  endDelay?: number;
+  /** A delay a page set as a percentage, of the span a scroll's timeline
+   *  runs it over (Web Animations 2, 4.2), where `delay` is then 0. */
+  delayPercent?: number;
+  endDelayPercent?: number;
   /** How many iterations: `Infinity` for ever, and a fraction ends part of
    *  the way through one. */
   iterations: number;
@@ -1025,6 +1032,9 @@ export function timingAt(animations: Animations, index: number): Timing {
 export interface TimingOverride {
   duration?: number | 'auto';
   delay?: number;
+  delayPercent?: number;
+  endDelay?: number;
+  endDelayPercent?: number;
   iterations?: number;
   direction?: AnimationDirection;
   fill?: FillMode;
@@ -1038,7 +1048,22 @@ export function overTiming(timing: Timing, over?: TimingOverride): Timing {
     out.duration = over.duration === 'auto' ? 0 : over.duration;
     out.auto = over.duration === 'auto';
   }
-  if (over.delay !== undefined) out.delay = over.delay;
+  if (over.delay !== undefined) {
+    out.delay = over.delay;
+    delete out.delayPercent;
+  }
+  if (over.delayPercent !== undefined) {
+    out.delay = 0;
+    out.delayPercent = over.delayPercent;
+  }
+  if (over.endDelay !== undefined) {
+    out.endDelay = over.endDelay;
+    delete out.endDelayPercent;
+  }
+  if (over.endDelayPercent !== undefined) {
+    out.endDelay = 0;
+    out.endDelayPercent = over.endDelayPercent;
+  }
   if (over.iterations !== undefined) out.iterations = over.iterations;
   if (over.direction !== undefined) out.direction = over.direction;
   if (over.fill !== undefined) out.fill = over.fill;
@@ -1071,7 +1096,7 @@ export function progressAt(
 } {
   const { duration, delay, iterations, direction, fill } = timing;
   const active = duration === 0 || iterations === 0 ? 0 : duration * iterations;
-  const end = Math.max(delay + active, 0);
+  const end = Math.max(delay + active + (timing.endDelay ?? 0), 0);
   const beforeActive = Math.max(Math.min(delay, end), 0);
   const activeAfter = Math.max(Math.min(delay + active, end), 0);
   const phase: Phase =
