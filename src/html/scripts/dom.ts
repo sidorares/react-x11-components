@@ -17263,6 +17263,32 @@ export function installDom(
   /** The `<canvas>`es that handed their control to an `OffscreenCanvas`
    *  (`transferControlToOffscreen`), whose bitmap they show from then on. */
   const placeholders = new WeakSet<object>();
+  /** What a placeholder shows, which is what a page reads of it: the
+   *  `OffscreenCanvas` it handed its control to, where that is this
+   *  realm's, or the frames one across a thread sent it (`canvasFrame`). */
+  const PLACEHOLDER_OF = new WeakMap<object, Any>();
+  const PLACEHOLDER_FRAMES = new WeakMap<
+    object,
+    { width: number; height: number; data: Uint8ClampedArray }
+  >();
+  /** A frame's rectangle, `width,height,x,y,w,h`, put into what a
+   *  placeholder shows; a frame of another size makes it anew. */
+  const placeholderFrame = (
+    canvas: Any,
+    size: string,
+    pixels: Uint8Array,
+  ): void => {
+    const [width, height, x0, y0, w, h] = size.split(',').map(Number);
+    let shown = PLACEHOLDER_FRAMES.get(canvas);
+    if (!shown || shown.width !== width || shown.height !== height) {
+      shown = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      PLACEHOLDER_FRAMES.set(canvas, shown);
+    }
+    for (let y = 0; y < h && y0 + y < height; y += 1) {
+      const row = pixels.subarray(y * w * 4, (y + 1) * w * 4);
+      shown.data.set(row.subarray(0, Math.max(0, width - x0) * 4), ((y0 + y) * width + x0) * 4);
+    }
+  };
   /** A canvas's `width` or `height` attribute (HTML 4.12.5): a valid
    *  non-negative integer, or its default. */
   /** A canvas's `width` or `height`, an `unsigned long` that reflects its
@@ -17316,6 +17342,12 @@ export function installDom(
    *  canvas, so one the document does not show held none: jspaint draws its
    *  shapes on such a canvas and copies them, and a pencil left no mark. */
   const canvasBitmap = (canvas: Any): Any => {
+    if (placeholders.has(canvas)) {
+      const source = PLACEHOLDER_OF.get(canvas);
+      if (source && !source._detached) return canvasBitmap(source);
+      const shown = PLACEHOLDER_FRAMES.get(canvas);
+      if (shown) return shown;
+    }
     const state = canvasState(canvas);
     if (state.rec) nativeSync(canvas, state, 0, 0, state.width, state.height);
     const gl = state.kind === 'webgl' || state.kind === 'webgl2';
@@ -20557,6 +20589,7 @@ export function installDom(
       const offscreen = new OffscreenCanvas(this.width, this.height);
       offscreen._placeholder = this;
       placeholders.add(this);
+      PLACEHOLDER_OF.set(this, offscreen);
       dirtyCanvases.delete(this);
       return offscreen;
     }
@@ -34650,6 +34683,9 @@ export function installDom(
     }
     if (to.placeholder) {
       call('canvasPut', idOf(to.placeholder), str(frame.s), str(frame.d));
+      // and is what the page reads of it: a page that draws its placeholder
+      // waits for the worker's first frame so, and read nothing for good
+      placeholderFrame(to.placeholder, str(frame.s), bytesOfBase64(str(frame.d)));
     } else if (to.route) {
       to.route.across.send(
         JSON.stringify({ k: to.route.token, s: frame.s, d: frame.d }),

@@ -5142,7 +5142,9 @@ closes a way out a DOM binding opens by accident:
   the `<canvas>` that handed it its control (`transferControlToOffscreen`):
   this realm's, or across the thread it was transferred over, as a frame,
   `{ k, s, d }`, that the realm with the placeholder puts (`canvasRoutes`,
-  `canvasFrame`). **Anything new that can make a canvas's bitmap show or
+  `canvasFrame`), and keeps: a page reads its placeholder as what it shows
+  (`PLACEHOLDER_OF`, `PLACEHOLDER_FRAMES`, in `canvasBitmap`), and drew it,
+  waiting for a worker's first frame, for good. **Anything new that can make a canvas's bitmap show or
   stop showing answers in `canvasShown`**, which `markCanvas` asks first:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
