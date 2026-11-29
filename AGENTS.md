@@ -2072,6 +2072,16 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
+**Tab's order is not the document's where a popover is showing**
+(`popoverOrder`, HTML 6.6.3). A popover shown with an invoker is a focus
+navigation scope of its own, the popover first, and goes straight after its
+invoker and what that holds, wherever it is in the document, one inside
+another as they nest. The stops stay in the document's order, which the
+binary search for a place that is no stop stands on, and `stepFrom` reorders
+them as it is asked; so **anything new that walks the stops for Tab goes
+through `stepFrom`**, or a menu's items are reached where the menu is in the
+markup and not after its button.
+
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
 is kept where every realm of the page reads it: set by a script's `focus()` (a
@@ -2098,6 +2108,15 @@ the document it is in, whatever it lands on, a microtask after it is told, once
 core's own focus has moved for it (`dispatch`): a press beside a frame's editor
 takes the focus out of the frame. **Anything new that moves the focus between
 documents goes through `focusCameTo`.**
+
+**A radio button group is one stop for Tab** (`radiosPassed`, HTML
+4.10.5.1.18): its checked button where that is a focusable area, else its
+first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
+A group is its buttons of one name in one form, or in no form in one tree,
+as `radioGroup` has it, and checkedness is the `checked` attribute where the
+document draws it, as `:checked` reads it. So **anything new that keeps a
+radio's checkedness anywhere else tells `radiosPassed`**, or Tab stops at a
+button the user left unchecked.
 
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the
