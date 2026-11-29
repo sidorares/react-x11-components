@@ -1251,6 +1251,44 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><script>' +
+      'var r = [];' +
+      'var f = document.createRange().createContextualFragment("<p><script>r.push(\'fragment\')<\\/script></p>");' +
+      'r.push("made");' +
+      'document.body.appendChild(f);' +
+      'r.push("in");' +
+      'var d = document.createElement("div");' +
+      'd.innerHTML = "<script>r.push(\'inner\')<\\/script>";' +
+      'document.body.appendChild(d);' +
+      'note(r.join(","));' +
+      '</script></body></html>',
+  );
+  assert.equal(await rootLog(doc, (t) => t.length > 0), 'made,fragment,in');
+});
+
+test("an external script createContextualFragment parsed runs in order as soon as it can, holding the page's load and not its DOMContentLoaded", async () => {
+  let release!: (code: string) => void;
+  const held = new Promise<string>((go) => (release = go));
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      "document.addEventListener('DOMContentLoaded', function () { note('dcl') });" +
+      "window.addEventListener('load', function () { note('load') });" +
+      '</script></head><body><script>' +
+      'var f = document.createRange().createContextualFragment(\'<script defer src="late.js"><\\/script>\');' +
+      'document.body.appendChild(f);' +
+      '</script></body></html>',
+    { scripts: { 'https://example.test/dir/late.js': held } },
+  );
+  assert.equal(await rootLog(doc, (t) => t.includes('dcl'), 2000), 'dcl');
+  release("note('ran');");
+  assert.equal(await rootLog(doc, (t) => t.includes('load')), 'dcl ran load');
+});
+
 test('a module two scripts name runs once, and what it threw is reported for each', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -5445,6 +5483,26 @@ test('a buffer a message transfers is detached once the message is copied, and i
   ]);
 });
 
+test('a message posted as undefined is heard as undefined, by a port and a window, and a page-made one reads it as null', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var out = document.getElementById("out");' +
+      'var c = new MessageChannel();' +
+      'c.port1.onmessage = function (e) { r.push("port " + (e.data === undefined)); c.port1.onmessage = null; postMessage(undefined, "*"); };' +
+      'addEventListener("message", function (e) {' +
+      '  r.push("window " + (e.data === undefined));' +
+      '  r.push("made " + (new MessageEvent("message", { data: undefined }).data === null));' +
+      '  out.textContent = r.join("|");' +
+      '});' +
+      'c.port2.postMessage(undefined);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('made')),
+    'port true|window true|made true',
+  );
+});
+
 test('messages are tasks of their own, and a clone is a copy of what can be copied', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -9027,6 +9085,80 @@ test('getSelection() is a Selection, which no page makes, and setting it to what
   );
 });
 
+test('a selection takes a range in a shadow tree of its document, and none of another document or of no Range', async () => {
+  // the engines add a range an editing host in a shadow root is selected
+  // by (WPT's editing/other/delete-in-inline-editing-host-under-shadow-root),
+  // and collapse and setBaseAndExtent take what the document is a
+  // shadow-including ancestor of (Selection API 2)
+  const doc = await hosted(
+    '<div id="h"></div><p id="t">text</p><p id="out"></p><script>' +
+      'var r = [], s = getSelection();' +
+      'var root = document.getElementById("h").attachShadow({ mode: "open" });' +
+      'var span = document.createElement("span"); span.textContent = "abc"; root.appendChild(span);' +
+      'var range = document.createRange(); range.setStart(span.firstChild, 1); range.setEnd(span.firstChild, 2);' +
+      's.addRange(range);' +
+      'r.push(s.rangeCount, s.getRangeAt(0) === range, s.anchorNode === span.firstChild, s.toString());' +
+      's.collapse(span.firstChild, 3); r.push(s.rangeCount, s.anchorOffset, s.isCollapsed);' +
+      's.setBaseAndExtent(span.firstChild, 2, span.firstChild, 0); r.push(s.direction, s.toString());' +
+      // a base and an extent in two trees are one range of neither
+      's.setBaseAndExtent(span.firstChild, 0, document.getElementById("t").firstChild, 2); r.push(s.toString());' +
+      's.removeAllRanges();' +
+      'var other = document.implementation.createHTMLDocument("");' +
+      'var far = other.createRange(); far.selectNodeContents(other.body);' +
+      's.addRange(far); r.push(s.rangeCount);' +
+      'try { s.addRange({}); r.push("added"); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '1|true|true|b|1|3|true|backward|ab|ab|0|TypeError',
+  );
+});
+
+test("a frame's selection takes a range the page's realm made at its points, and a frame with no realm has a selection of its own", async () => {
+  // WPT's editing helpers make a range with the page's
+  // `document.createRange()` and add it to the frame's selection: with a
+  // realm, a `Range` of no class there, taken at its points
+  // (typing-around-link-element-*?target=DesignMode); with none, the
+  // frame's window had the page's selection, which took no range of the
+  // frame's document (editing/run/undo-redo)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="own" srcdoc="<p id=p>frame</p><script>var own = 1;</script>"></iframe>' +
+      '<iframe id="bare" srcdoc="<p id=p>bare</p>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var seen = 0;' +
+      'function report() {' +
+      '  if (++seen < 2) return;' +
+      '  var r = [];' +
+      '  var fw = document.getElementById("own").contentWindow, fd = fw.document;' +
+      '  var p = fd.getElementById("p"), range = document.createRange();' +
+      '  range.setStart(p.firstChild, 1); range.setEnd(p.firstChild, 3);' +
+      '  var s = fw.getSelection(); s.removeAllRanges(); s.addRange(range);' +
+      '  r.push(s.rangeCount, s.anchorNode === p.firstChild, s.anchorOffset, s.toString(), getSelection().rangeCount);' +
+      '  var bw = document.getElementById("bare").contentWindow, bd = bw.document, q = bd.getElementById("p");' +
+      '  var b = bw.getSelection();' +
+      '  r.push(b !== getSelection(), bd.getSelection() === b, document.getSelection() === getSelection());' +
+      '  var near = document.createRange(); near.setStart(q.firstChild, 0); near.setEnd(q.firstChild, 2);' +
+      '  getSelection().addRange(near); r.push(getSelection().rangeCount);' +
+      '  b.addRange(near); r.push(b.rangeCount, b.getRangeAt(0) === near, b.toString(), getSelection().rangeCount);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}' +
+      'document.getElementById("own").onload = report;' +
+      'document.getElementById("bare").onload = report;' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '1|true|1|ra|0|true|true|true|0|1|true|ba|0',
+    logs.join('\n'),
+  );
+});
+
 test('a host that delegates its focus hands it to the first focusable thing in its tree, and activeElement is retargeted', async () => {
   const doc = await hosted(
     '<div id="h"><input id="slotted"></div><p id="out"></p><script>' +
@@ -9926,6 +10058,32 @@ test('showModal puts a dialog in the top layer: :modal matches it, it is centred
   assert.equal(doc.view.computedStyle(doc.byId('d'))?.position, 'absolute');
 });
 
+test('what a modal dialog blocks takes no focus from a script, and does again once the dialog is taken out', async () => {
+  // WPT remove-dialog-should-unblock-document, inert-node-is-unfocusable
+  const doc = await hosted(
+    '<dialog id="d"><button id="in">in</button></dialog>' +
+      '<input id="page"><span id="span" tabindex="0">s</span>' +
+      '<div inert><input id="walled"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], d = document.getElementById("d");' +
+      'function tried(id) { var el = document.getElementById(id), got = false;' +
+      '  el.addEventListener("focus", function () { got = true; }); el.focus();' +
+      '  r.push(id + ":" + got + ":" + (document.activeElement && document.activeElement.id)); }' +
+      'd.showModal();' +
+      'tried("page"); tried("span"); tried("in");' +
+      'd.remove();' +
+      'tried("page"); tried("walled");' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    'page:false:in|span:false:in|in:false:in|page:true:page|walled:false:page',
+  );
+});
+
 test('a modal dialog anchored to a box in the document is placed against it, and follows it as the pane scrolls', async () => {
   // WPT anchor-position-top-layer-001: fixed to the viewport in the top
   // layer, and moved with its anchor by the pane's scroll (CSS Anchor
@@ -10430,6 +10588,26 @@ test('a page that changes its history in a burst is held to 200 changes in 10 se
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
+  );
+});
+
+test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
+  // whatwg/html#9343: the empty string is the document's URL, parsed
+  // against nothing; a space is parsed, and loses the fragment
+  const doc = await hosted(
+    '<base href="/elsewhere/"><p id="out"></p><script>' +
+      'var r = [];' +
+      'location.hash = "test";' +
+      'history.pushState(null, "", ""); r.push(location.pathname, location.hash);' +
+      'history.replaceState(null, "", ""); r.push(location.pathname, location.hash, history.length);' +
+      'history.pushState(null, "", " "); r.push(location.pathname, location.hash);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  const path = new URL(PAGE).pathname;
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [path, '#test', path, '#test', '2', '/elsewhere/', ''].join('|'),
   );
 });
 
@@ -14559,6 +14737,35 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   assert.equal(
     doc.text('out'),
     'true|false|false|checked|true|a|false|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an output is a labelable control whose value is its text, its default kept from a script and put back by a reset, and no constraint validates it', async () => {
+  // WPT the-output-element/, labelable-elements, resetting-a-form
+  const doc = await hosted(
+    '<form id="f"><output id="o" for="a b" name="n">5</output></form>' +
+      '<label id="l1" for="o">o</label><label id="l2" for="h">h</label>' +
+      '<label id="l3"><progress id="p"></progress></label>' +
+      '<input type="hidden" id="h"><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'r.push(o.type, o.value, o.defaultValue, o.form.id, String(o.htmlFor), o.willValidate);' +
+      'o.value = "x"; r.push(o.value, o.defaultValue, o.textContent);' +
+      'o.defaultValue = "d"; r.push(o.value, o.defaultValue);' +
+      'document.getElementById("f").reset(); r.push(o.value, o.defaultValue);' +
+      'o.defaultValue = "e"; r.push(o.textContent);' +
+      'o.setCustomValidity("bad"); r.push(o.validity.customError, o.validity.valid, JSON.stringify(o.validationMessage), o.matches(":invalid"));' +
+      'r.push(o.labels.length && o.labels[0].id, document.getElementById("l1").control === o);' +
+      'r.push(String(document.getElementById("l2").control), String(document.getElementById("h").labels));' +
+      'r.push(document.getElementById("p").labels[0].id);' +
+      'var fs = document.createElement("fieldset"), lg = document.createElement("legend");' +
+      'fs.appendChild(lg); r.push(lg.form); document.getElementById("f").appendChild(fs); r.push(lg.form.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'output|5|5|f|a b|false|x|5|x|x|d|d|d|e|true|false|""|false|l1|true|null|null|l3||f',
     doc.logs.join('\n'),
   );
 });
@@ -20969,6 +21176,50 @@ test("a frame's document that declares a refresh is sent where it says once its 
       6000,
     ),
     'load a.html|replace b.html|load b.html|reload b.html',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's document answered with a Refresh header is sent where it says, and each document says what referred it", async () => {
+  // HTML 7.4.6.1: a `Refresh` header is a declarative refresh as a
+  // `<meta http-equiv=refresh>` is, ahead of any the document has, and one
+  // that is no directive leaves the `<meta>` to say; the document a refresh
+  // sends the frame to was referred by the one it left, and the first by
+  // the page (WPT's attr-meta-http-equiv-refresh/parsing); a `<meta>` taken
+  // out in the frame's `load` refreshes all the same (remove-from-document)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><iframe id="g" src="c.html"></iframe>' +
+      '<iframe id="k" src="d.html"></iframe><p id="out"></p><script>' +
+      'var r = [];' +
+      '["f", "g", "k"].forEach(function (id) {' +
+      '  var f = document.getElementById(id);' +
+      '  f.onload = function () {' +
+      '    var d = f.contentDocument, m = d.querySelector("meta");' +
+      '    if (m) m.remove();' +
+      '    r.push(id + " " + d.body.textContent + " " + d.referrer.replace(/^.*\\//, ""));' +
+      '    if (r.length === 6) document.getElementById("out").textContent = r.sort().join("|");' +
+      '  };' +
+      '});' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>c</p>',
+      'd.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>d</p>',
+    },
+    false,
+    {},
+    { 'a.html': [['refresh', '0; url=b.html']], 'c.html': [['refresh', 'x']] },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'f a page.html|f b a.html|g b c.html|g c page.html|k b d.html|k d page.html',
     logs.join('\n'),
   );
 });
