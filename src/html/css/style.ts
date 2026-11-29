@@ -13033,7 +13033,12 @@ export type TimelineRef =
   | { kind: 'auto' | 'none' }
   | { kind: 'name'; name: string }
   | { kind: 'scroll'; scroller: 'nearest' | 'root' | 'self'; axis: Axis }
-  | { kind: 'view'; axis: Axis; inset: readonly [Len, Len] };
+  | { kind: 'view'; axis: Axis; inset: readonly [Len, Len] }
+  // what a page's script set as a CSS animation's `timeline`, which no
+  // style says: a `ScrollTimeline` of a source and a `ViewTimeline` of a
+  // subject (`AnimationTimeline.timelineAnimation`)
+  | { kind: 'source'; source: object; axis: Axis }
+  | { kind: 'subject'; subject: object; axis: Axis };
 type Axis = 'block' | 'inline' | 'x' | 'y';
 
 const AUTO_TIMELINES: readonly TimelineRef[] = [{ kind: 'auto' }];

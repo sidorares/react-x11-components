@@ -7884,6 +7884,9 @@ at its end there, as a frame would hold it, where it read the scroll's time.
 Its start time is where its range starts, or ends played backwards, and
 `animation-play-state: paused` holds it where it is while the scroll moves on,
 as a page's `pause()` does: played again, it is where the scroll has it.
+A timeline a page's script sets on one (`animation.timeline`) stands over
+its `animation-timeline` from then on, and `null` holds it where it was
+(CSS Animations 2, 4.2).
 A CSS animation a page holds reads as its `timeline` the one its style names
 now, a name found or lost since `getAnimations()` listed it.
 One whose `animation-timeline` comes to the document's keeps its progress
@@ -8054,6 +8057,8 @@ then plays, pauses, plays backwards or goes back to its start as the actions
 after the name say: `play`, `play-once`, `play-forwards`, `play-backwards`,
 `pause`, `reset`, `replay` and `none`, the first on activation and the second,
 where there is one, on deactivation.
+While it waits for its trigger's first action a page reads it as paused, and
+it tells no `animationstart` until that action plays it.
 An entry may hear several triggers, `--a play --b pause`, and the list repeats
 as the other animation lists do; the `animation` shorthand sets it back to
 `none`.
@@ -8079,6 +8084,11 @@ It is asked after each layout and each scroll, an element's or the pane's.
 An animation hears the last element in the document's order to define the
 name, but one defined inside an element whose `trigger-scope` names it, or is
 `all`, is heard only inside that element.
+A script's `TimelineTrigger` is the same over a timeline it is handed, a
+document's timeline being always inside its ranges: `addAnimation()` holds an
+animation at its start until the trigger first acts, each action is what the
+animation's own methods do, an animation hears one trigger, and `cancel()`
+takes it off.
 A triggered animation is not lifted onto a layer, since a trigger can turn it
 back at any time.
 Not done: a timeline named by `scroll-timeline-name` or `view-timeline-name`
