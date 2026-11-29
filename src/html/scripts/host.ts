@@ -3286,6 +3286,9 @@ export class DomHost {
    *  that document's origin: which shares its `document.domain` with it,
    *  as it shares the origin (`_originRoot`). */
   creatorDocument: Document | null = null;
+  /** Told as a planned navigation's task is queued and as it runs: the
+   *  document's `load` waits for it (its runner's). */
+  onLoadDelayed: ((on: boolean) => void) | null = null;
   /** This document's opaque origin, where it has one: `'null'` is what it
    *  serializes to, and this is which it is. */
   private readonly _opaqueOwn = {};
@@ -3733,6 +3736,25 @@ export class DomHost {
   onFrames(listener: () => void): () => void {
     this._s.frameListeners.add(listener);
     return () => this._s.frameListeners.delete(listener);
+  }
+
+  /**
+   * A frame of this document's whose document runs in a realm of its own
+   * pushed an entry (HTML 7.4.2.3.3) — of its own document's, `state`, or
+   * of the next one it goes to, `away` — or goes to another in place of its
+   * entry, `replace`: what the history its top-level traversable keeps
+   * counts as the frame's (`__frameStepped`), with the entry's address, a
+   * task later, since the frame's realm is in an op.
+   */
+  frameStepped(
+    frame: Element,
+    kind: 'state' | 'away' | 'replace',
+    url: string,
+  ): void {
+    setTimeout(() => {
+      if (this._disposed || !this.entries) return;
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+    }, 0);
   }
 
   /** A frame's document has come to the end of its load in its own realm
@@ -8772,6 +8794,25 @@ export class DomHost {
       }
       case 'documentOrigin':
         return this._origin();
+      // a navigation planned as a task, before which the document's `load`
+      // may not be told (`ScriptRunner`'s load delay)
+      case 'loadDelayed':
+        this.onLoadDelayed?.(a === true);
+        return null;
+      // this document's realm pushed an entry, and it is a frame's: a step
+      // of the history above it (`frameStepped`)
+      case 'frameStepped': {
+        const frame = this._frameOf.get(this.document);
+        const kind = text(a);
+        if (frame && this.frameParent) {
+          this.frameParent.frameStepped(
+            frame,
+            kind === 'away' || kind === 'replace' ? kind : 'state',
+            text(b),
+          );
+        }
+        return null;
+      }
       // whether the document is a top-level traversable's, which only a
       // traversal there can be canceled in (HTML 7.2.6.10)
       case 'topLevel':

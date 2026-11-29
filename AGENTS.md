@@ -5432,6 +5432,21 @@ closes a way out a DOM binding opens by accident:
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
   and its window's `navigation` answers for a document that is gone.
+- **A frame whose document runs in a realm of its own is still one with the
+  history above it** (`__frameStepped`, `DomHost.frameStepped`). Its realm
+  keeps no joint history, so what it does to its own session is told up: a
+  push of its own document's entry (`jointPush`), and a navigation to another
+  document (`navigateTo`), as a step or as the place of its last entry. The
+  realm that keeps the history counts the step as the frame's (`unseenSteps`)
+  and keeps an entry for it (`forgottenEntries`), which a session it later
+  keeps for the frame starts with: the step a push of the frame's own brought
+  it by is the first entry's (`selfArrivals`). So **anything new by which a
+  frame's realm writes its history goes through one of those two**, or
+  `history.length` above it does not count it. And **a document that goes to
+  another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
+  7.4.2.2): it tells no `load` at its window or its frame, which is why a
+  navigation planned as a task holds the load until it has run
+  (`loadDelayed`, a form's submission).
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the

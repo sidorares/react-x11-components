@@ -356,7 +356,15 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     const win = windowOf(id);
     if (href) {
       call('windowInitiates', id);
-      win.location.href = href;
+      // a window of this origin-domain is sent there as `window.open()`
+      // sends one, which pushes while it loads where its `location` would
+      // replace (`__openNavigate`); another origin's has its location set
+      let open: Any = null;
+      try {
+        open = Reflect.get(win, '__openNavigate');
+      } catch {}
+      if (typeof open === 'function') open(href);
+      else win.location.href = href;
     }
     return win;
   };

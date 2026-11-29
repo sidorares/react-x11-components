@@ -282,6 +282,9 @@ function FrameDocument({
       if (!post && to.includes('#') && scripts.runner?.()?.host.url === to) {
         return;
       }
+      // the document it leaves loads no further, and tells no `load` (HTML
+      // 7.4.2.2, "navigate")
+      scripts.runner?.()?.abortLoad();
       host.navigateFrame(frame, to, post ?? null);
     },
     reload: () => {
@@ -417,6 +420,8 @@ function FrameDocument({
         });
       } else outer.navigate(to, 'tab');
     } else if (where === 'here') {
+      // a link or a form of the document's own goes on as `navigate` does
+      if (realm) scripts.runner?.()?.abortLoad();
       host.navigateFrame(frame, to, post, referrerPolicy);
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
