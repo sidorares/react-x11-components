@@ -5087,8 +5087,7 @@ class Builder {
     // (`makeFrame`): a vertical one in a horizontal flow is as tall as a
     // horizontal one is wide, as all three engines size it (WPT's
     // css-writing-modes/forms/text-input-block-size)
-    const across =
-      verticalMode(style.writingMode) !== this._inOrthogonal(into);
+    const across = verticalMode(style.writingMode) !== this._inOrthogonal(into);
     box.intrinsic = {
       width: across ? size.height : size.width,
       height: across ? size.width : size.height,

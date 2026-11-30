@@ -3937,11 +3937,21 @@ metric(
     const v = 'style="writing-mode:vertical-lr"';
     const { node } = await render(
       '<style>body{font:16px serif}</style>' +
-        '<div><input id="h"></div><div><input id="v" ' + v + '></div>' +
-        '<div><textarea id="th"></textarea></div><div><textarea id="tv" ' + v + '></textarea></div>' +
-        '<div><input type="submit" id="bh"></div><div><input type="submit" id="bv" ' + v + '></div>' +
-        '<div><meter id="mh"></meter></div><div><meter id="mv" ' + v + '></meter></div>' +
-        '<div><progress id="ph"></progress></div><div><progress id="pv" ' + v + '></progress></div>',
+        '<div><input id="h"></div><div><input id="v" ' +
+        v +
+        '></div>' +
+        '<div><textarea id="th"></textarea></div><div><textarea id="tv" ' +
+        v +
+        '></textarea></div>' +
+        '<div><input type="submit" id="bh"></div><div><input type="submit" id="bv" ' +
+        v +
+        '></div>' +
+        '<div><meter id="mh"></meter></div><div><meter id="mv" ' +
+        v +
+        '></meter></div>' +
+        '<div><progress id="ph"></progress></div><div><progress id="pv" ' +
+        v +
+        '></progress></div>',
       600,
     );
     await act();
