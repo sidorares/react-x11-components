@@ -2700,6 +2700,148 @@ test('font sets back all it cannot say, and those it cannot say inherit', async 
   );
 });
 
+test('the longhands font cannot say read back as all three engines compute them', async () => {
+  // Chrome's answers, which Firefox and WebKit share where they have the
+  // property (CSS Fonts 4)
+  const cases: [own: string, prop: string, want: string][] = [
+    ['', 'font-variation-settings', 'normal'],
+    [
+      `font-variation-settings: "wght" 850`,
+      'font-variation-settings',
+      '"wght" 850',
+    ],
+    // each tag once, its last value, in the order of the tags
+    [
+      `font-variation-settings: 'wght' 400, 'opsz' 144, 'wdth' 125, 'wght' 1`,
+      'font-variation-settings',
+      '"opsz" 144, "wdth" 125, "wght" 1',
+    ],
+    [
+      `font-variation-settings: "XHGT" calc(0.7)`,
+      'font-variation-settings',
+      '"XHGT" 0.7',
+    ],
+    [
+      `font-variation-settings: "wght" sign(1em - 1px)`,
+      'font-variation-settings',
+      '"wght" 1',
+    ],
+    ['', 'font-size-adjust', 'none'],
+    ['font-size-adjust: ex-height 0.5', 'font-size-adjust', '0.5'],
+    [
+      'font-size-adjust: cap-height calc(0.5 + 1)',
+      'font-size-adjust',
+      'cap-height 1.5',
+    ],
+    [
+      'font-size-adjust: cap-height calc(-0.5)',
+      'font-size-adjust',
+      'cap-height 0',
+    ],
+    ['font-size-adjust: cap-height 0.5', 'font-size-adjust', 'cap-height 0.5'],
+    ['', 'font-variant-east-asian', 'normal'],
+    [
+      'font-variant-east-asian: ruby full-width traditional',
+      'font-variant-east-asian',
+      'traditional full-width ruby',
+    ],
+    ['font-variant-emoji: emoji', 'font-variant-emoji', 'emoji'],
+    ['', 'font-optical-sizing', 'auto'],
+    ['font-optical-sizing: none', 'font-optical-sizing', 'none'],
+    ['', 'font-language-override', 'normal'],
+    [`font-language-override: "ENG "`, 'font-language-override', '"ENG"'],
+    [
+      'font-variant-alternates: historical-forms',
+      'font-variant-alternates',
+      'historical-forms',
+    ],
+    // and the shorthand that stands for three of them, in its order
+    [
+      'font-variant: emoji jis78 small-caps',
+      'font-variant',
+      'small-caps jis78 emoji',
+    ],
+    ['font-variant: tabular-nums', 'font-variant', 'tabular-nums'],
+    // `font-synthesis` from its longhands, and the longhand it lacked
+    ['', 'font-synthesis', 'weight style small-caps position'],
+    ['font-synthesis: none', 'font-synthesis', 'none'],
+    [
+      'font-synthesis: oblique-only position',
+      'font-synthesis',
+      'oblique-only position',
+    ],
+    ['font-synthesis: weight', 'font-synthesis-style', 'none'],
+    [
+      'font-synthesis-position: none',
+      'font-synthesis',
+      'weight style small-caps',
+    ],
+    ['font-synthesis-position: normal', 'font-synthesis-position', 'auto'],
+    [
+      'font-synthesis: style oblique-only',
+      'font-synthesis',
+      'weight style small-caps position',
+    ],
+    // `font-width`, `font-stretch`'s own name now, and a calculation held
+    // to nought
+    ['font-width: ultra-condensed', 'font-width', '50%'],
+    ['font-width: ultra-condensed', 'font-stretch', '50%'],
+    ['font-stretch: calc(-100%)', 'font-width', '0%'],
+  ];
+  const { node } = await render(
+    cases
+      .map(
+        ([own], i) =>
+          `<div id="f${i}" style="${own.replace(/"/g, '&quot;')}">a</div>`,
+      )
+      .join(''),
+  );
+  const el = view(node);
+  cases.forEach(([own, prop, want], i) => {
+    const style = el.computedStyle(findById(el.document, `f${i}`)!) as
+      Record<string, string> | undefined;
+    assert.strictEqual(style?.[prop], want, `${prop} of ${own}`);
+  });
+  // and a `from-font` the font's own aspect, as the font sets it, which a
+  // child inherits as that number (CSS Fonts 5, 2.5)
+  const { node: other } = await render(
+    '<div id="f" style="font: 100px serif; font-size-adjust: from-font">' +
+      '<p id="c" style="font-size-adjust: inherit; font-size: 20px">a</p></div>',
+  );
+  const read = (id: string) =>
+    (
+      view(other).computedStyle(findById(view(other).document, id)!) as Record<
+        string,
+        string
+      >
+    )['font-size-adjust'];
+  assert.match(read('f'), /^0\.\d+$/);
+  assert.strictEqual(read('c'), read('f'));
+});
+
+test('the longhands font cannot say inherit their computed values', async () => {
+  const { node } = await render(
+    `<div style="font-variation-settings: 'wght' 500; font-size-adjust: cap-height 0.4; font-synthesis: none">` +
+      `<div id="a">a</div><div id="b" style="font-size-adjust: inherit; font: 12px serif">b</div></div>`,
+  );
+  const el = view(node);
+  const a = el.computedStyle(findById(el.document, 'a')!) as Record<
+    string,
+    string
+  >;
+  const b = el.computedStyle(findById(el.document, 'b')!) as Record<
+    string,
+    string
+  >;
+  assert.strictEqual(a['font-variation-settings'], '"wght" 500');
+  assert.strictEqual(a['font-size-adjust'], 'cap-height 0.4');
+  assert.strictEqual(a['font-synthesis'], 'none');
+  // `font` sets them back, all but `font-synthesis`, which is no longhand
+  // of it here
+  assert.strictEqual(b['font-variation-settings'], 'normal');
+  assert.strictEqual(b['font-size-adjust'], 'none');
+});
+
 test('font reads the host’s family where no sheet named one, in CSS pixels whatever the zoom', async () => {
   const { node } = await render(
     '<style>#p::before { content: "x"; font: italic 700 12px/2 Inter, serif }' +

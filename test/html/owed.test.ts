@@ -1217,3 +1217,44 @@ metric(
     }
   },
 );
+
+metric(
+  "a length read from the root's face follows it, whatever the element's own face",
+  async (t) => {
+    // WPT's css-fonts/rex-in-monospace.html and its kin: the parent's face
+    // and the element's own are neither the root's, which arrives
+    holdClock(t, owedClock);
+    const faces = heldFaces();
+    const { el } = await renderScrolled(
+      `<!doctype html><html style="font: 20px Web, serif"><head><style>${FACES}
+      body { font: inherit }</style></head>
+      <body><div style="font-family: monospace; font-size: 1.5em">${[
+        'rex',
+        'rcap',
+        'rch',
+        'ric',
+        'rlh',
+      ]
+        .map(
+          (unit) =>
+            `<div id="${unit}" style="font-family: sans-serif; font-size: 1${unit}">Text.</div>`,
+        )
+        .join('')}</div></body></html>`,
+      200,
+      320,
+      { onResource: faces.onResource },
+    );
+    await act();
+    const sizes = () =>
+      ['rex', 'rcap', 'rch', 'ric', 'rlh'].map(
+        (id) => el.computedStyle(byId(el, id))?.['font-size'],
+      );
+    const before = sizes();
+    await faces.arrive('regular.ttf');
+    await runOwed(el);
+    const after = sizes();
+    assert.notDeepStrictEqual(after, before, 'the face moved them');
+    await assertWhole(el, 'as a build from nothing has them');
+    assert.deepStrictEqual(sizes(), after);
+  },
+);

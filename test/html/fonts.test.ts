@@ -6,6 +6,8 @@ import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { featuresOf } from '../../src/html/layout/inline.js';
+import { fontAxes } from '../../src/html/layout/axes.js';
+import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import {
@@ -621,3 +623,71 @@ metric(
     assert.strictEqual(asked.filter((a) => a === 'warm 600 normal').length, 1);
   },
 );
+
+test("a root-relative size is the root's under a monospace parent, which scales only what is relative to it", async () => {
+  // WPT's css-fonts/rlh-in-monospace.html: the generic monospace sets a
+  // size relative to the parent's smaller (`FIXED_SIZE`), and an `rlh` or
+  // an `rem` is no such size
+  const { node } = await render(
+    '<div style="font-family: monospace; font-size: 1.5em">' +
+      '<p id="rlh" style="font-family: sans-serif; font-size: 1rlh">a</p>' +
+      '<p id="rem" style="font-family: sans-serif; font-size: 2rem">a</p></div>' +
+      '<p id="rlh2" style="font-family: sans-serif; font-size: 1rlh">a</p>' +
+      '<p id="rem2" style="font-family: sans-serif; font-size: 2rem">a</p>',
+  );
+  const size = (id: string) =>
+    (boxOf(view(node), id) as unknown as { style: { fontSize: number } }).style
+      .fontSize;
+  assert.strictEqual(size('rlh'), size('rlh2'));
+  assert.strictEqual(size('rem'), size('rem2'));
+});
+
+test("a face's font-feature-settings sets its text, under the features the text's style asks for", async () => {
+  // CSS Fonts 4, 4.8 and 7.2: the descriptor's features first, and what
+  // the element's own style says of a feature over them
+  const sheet = parseStylesheet(
+    `@font-face { font-family: a; src: url(a.woff); font-feature-settings: "liga" off, "smcp", "salt" 2, "liga" 1 }
+     @font-face { font-family: b; src: url(b.woff); font-feature-settings: "liga" off; font-feature-settings: banana }
+     @font-face { font-family: c; src: url(c.woff); font-feature-settings: normal }`,
+  );
+  assert.deepStrictEqual(sheet.fontFaces[0].features, {
+    liga: 1,
+    smcp: 1,
+    salt: 2,
+  });
+  // a value that is none leaves the one before it
+  assert.deepStrictEqual(sheet.fontFaces[1].features, { liga: 0 });
+  assert.strictEqual(sheet.fontFaces[2].features, undefined);
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { features?: unknown }[]) {
+      seen.push(...content.map((r) => r.features));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  const face = sheet.fontFaces[0].features!;
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: () => ({ family: 'a', variations: null, features: face }),
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const own = Object.freeze({ smcp: 0 });
+  laid.layout(
+    [
+      { text: 'x', family: 'a' },
+      { text: 'y', family: 'a', features: own },
+      { text: 'z', family: 'a', features: own },
+    ],
+    {},
+    {},
+  );
+  assert.strictEqual(seen[0], face);
+  assert.deepStrictEqual(seen[1], { liga: 1, smcp: 0, salt: 2 });
+  // one object for the pair, as the engine compares runs' features
+  assert.strictEqual(seen[1], seen[2]);
+});
