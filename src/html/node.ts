@@ -159,6 +159,7 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
   readsFace,
+  readsRootFace,
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
@@ -2277,6 +2278,13 @@ export class HtmlViewNode extends Node {
     };
     const readers = new Set<Element>();
     const parents = new Map<Element, ComputedStyle | undefined>();
+    let rootFace: ComputedStyle | undefined;
+    for (const [el, { style }] of tree.styles) {
+      if (isRootElement(el)) {
+        rootFace = style;
+        break;
+      }
+    }
     for (const [el, { style }] of tree.styles) {
       take(style);
       if (!affects || !readsFace(style)) continue;
@@ -2287,6 +2295,11 @@ export class HtmlViewNode extends Node {
         parents.set(el, above);
       }
       if (affects(style) || (above && affects(above))) readers.add(el);
+      // a root-relative unit of the root's face, which neither the
+      // element's face nor its parent's has to be
+      else if (rootFace && readsRootFace(style) && affects(rootFace)) {
+        readers.add(el);
+      }
     }
     for (const style of anonymousMade(tree.anonymous)) take(style);
     if (tree.impliedHtml) take(tree.impliedHtml);
