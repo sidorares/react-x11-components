@@ -341,6 +341,7 @@ export {
   encodingOf,
   htmlTextDecoder,
   readyFor,
+  sniffDocumentEncoding,
   sniffEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
