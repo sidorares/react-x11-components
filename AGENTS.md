@@ -5856,6 +5856,11 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
+  as it is hidden is not told, nor the focus of the same element as it is
+  shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
+  as a kept document hides or shows is dropped there, never held for
+  `pageshow`.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
@@ -5983,11 +5988,7 @@ closes a way out a DOM binding opens by accident:
   and its worker each held one exclusive lock. So **anything new that a
   page's documents and workers share by origin is kept in the page process,
   and what a kept document could hold up in it carries `frozen` and
-  `evict`**. **A kept document keeps its focus**: the blur `<Html>` reports as it is
-  hidden is not told, nor the focus of the same element as it is shown
-  (`DomHost.dispatch`, `_keptFocus`), so anything new `<Html>` reports as a
-  kept document hides or shows is dropped there too, never held for
-  `pageshow`. A kept document shown again
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
