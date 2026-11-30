@@ -128,6 +128,10 @@ export function drawingMask(
   const box = (which: MaskClip): ShapeBox =>
     clock.referenceBox(el, root, svgBox(which), own);
   const out: ShapeMaskLayer[] = [];
+  // the layers that are an image fetched from elsewhere, which a copy
+  // cannot draw: each is left out, as an image that fails to load is
+  // (CSS Masking 1, 7.1), and where every layer is one the mask is none
+  let fetched = 0;
   // the bottom layer first, as the copy paints them
   for (let i = count - 1; i >= 0; i -= 1) {
     const image = layers.images[i];
@@ -139,7 +143,8 @@ export function drawingMask(
     if (url !== null) {
       // a `<mask>` in the document, over the element's fill box; a fetched
       // image is no layer yet
-      if (url[0] === '#') {
+      if (url[0] !== '#') fetched += 1;
+      else {
         const mode = nth(layers.modes, i);
         out.push({
           clip,
@@ -173,6 +178,16 @@ export function drawingMask(
       tiles,
       ...linearLine(gradient, xs.size, ys.size, scale, ctx.color, luminance),
     });
+  }
+  // a mask of nothing but images from elsewhere masks nothing, as an
+  // image that fails to load is ignored (css-masking/mask-image/
+  // bad-mask-image-svg-2, mask-image-svg-loading-error)
+  if (
+    !out.length &&
+    fetched &&
+    fetched === layers.images.filter(Boolean).length
+  ) {
+    return 'none';
   }
   return out.length
     ? `${MASK_LAYERS}${JSON.stringify({ layers: out } satisfies ShapeMask)}`

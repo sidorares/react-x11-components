@@ -1870,6 +1870,34 @@ metric(
 );
 
 metric(
+  "a drawing's element whose mask is images from elsewhere alone is drawn whole, as an image that fails to load is ignored",
+  async () => {
+    // WPT bad-mask-image-svg-2, -3 and mask-image-svg-loading-error: since
+    // a drawing's element took its CSS mask (#2239), a layer it cannot draw
+    // hid it, where every engine ignores a layer that fails to load
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.u{mask-image:url("invalid://nonexistent")}' +
+        '.s{mask-image:image-set(url("invalid://nonexistent"))}' +
+        '.g{mask-image:url("invalid://x"),linear-gradient(#000 50%,transparent 50%)}' +
+        '</style><svg width="60" height="20">' +
+        '<rect class="u" width="20" height="20" fill="#00ff00"/>' +
+        '<rect class="s" x="20" width="20" height="20" fill="#00ff00"/>' +
+        '<rect class="g" x="40" width="20" height="20" fill="#0000ff"/>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'a url() alone' });
+    await expectPixel(ctx, 30, 10, '#00ff00', { message: 'an image-set()' });
+    await expectPixel(ctx, 50, 5, '#0000ff', {
+      message: 'beside a gradient, the gradient masks',
+    });
+    await expectPixel(ctx, 50, 15, '#ffffff', { message: 'its clear half' });
+  },
+);
+
+metric(
   "a group's stroke-box is what it holds with their strokes, through their transforms",
   async () => {
     // SVG 2, 8.10: a container's stroke bounding box is the union of what
