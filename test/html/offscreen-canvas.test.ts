@@ -435,3 +435,25 @@ nodeTest(
     assert.deepEqual([...png.data], [...rgba]);
   },
 );
+
+test('a bitmap too large to make rejects with InvalidStateError, where the allocation threw', async () => {
+  // WPT's createImageBitmap-sizeOverflow and -invalid-args: a RangeError of
+  // the typed array's own was what the page was handed
+  const p = await page(
+    '<script>' +
+      LOG +
+      'function why(p) { return p.then(function (b) { return "made " + b.width; }, function (e) { return e.name + (e instanceof DOMException ? "" : "!"); }); }' +
+      'var src = new OffscreenCanvas(20, 20);' +
+      'Promise.all([' +
+      '  why(createImageBitmap(src, 0, 0, 100000000, 100000000)),' +
+      '  why(createImageBitmap(new ImageData(20, 20), { resizeWidth: 2122252543 })),' +
+      '  why(createImageBitmap(new ImageData(20, 20), 4294967400, 10, 10, 10)),' +
+      '  why(createImageBitmap(src, { resizeWidth: 16384, resizeHeight: 2 })),' +
+      ']).then(function (r) { log("big", r.join(",")); });' +
+      '</script>',
+  );
+  assert.equal(
+    await p.until('big|'),
+    'InvalidStateError,InvalidStateError,made 10,made 16384',
+  );
+});
