@@ -50345,8 +50345,10 @@ export function installDom(
     // a command's paragraph and line break are a rich host's, as Chromium
     // and Gecko make them (WPT's plaintext-only/insertParagraph and
     // insertLineBreak): a key's stay the line feed it types
-    insertlinebreak: (host, value) => void richCommand('insertlinebreak', value),
-    insertparagraph: (host, value) => void richCommand('insertparagraph', value),
+    insertlinebreak: (host, value) =>
+      void richCommand('insertlinebreak', value),
+    insertparagraph: (host, value) =>
+      void richCommand('insertparagraph', value),
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
