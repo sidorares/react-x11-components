@@ -5921,6 +5921,12 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **A kept document's timers stop where they are** (`pauseTimers`,
+  `resumeTimers`): HTML's timer steps wait until the document has been fully
+  active for the timeout, so a timer waits, once shown, what it had left as it
+  went, and the time it was kept counts for nothing — WPT's
+  `back-forward-cache/timers.html`. **Anything new the host arms for a page on
+  the wall clock is paused with the document**, or it comes due early.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -5983,13 +5989,7 @@ closes a way out a DOM binding opens by accident:
   and its worker each held one exclusive lock. So **anything new that a
   page's documents and workers share by origin is kept in the page process,
   and what a kept document could hold up in it carries `frozen` and
-  `evict`**. **A kept document's timers stop where they are** (`pauseTimers`,
-  `resumeTimers`): HTML's timer steps wait until the document has been fully
-  active for the timeout, so a timer waits, once shown, what it had left as it
-  went, and the time it was kept counts for nothing — WPT's
-  `back-forward-cache/timers.html`. **Anything new the host arms for a page on
-  the wall clock is paused with the document**, or it comes due early. A kept
-  document shown again
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
