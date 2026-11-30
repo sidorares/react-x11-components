@@ -226,19 +226,21 @@ metric(
     const start = fills[3];
     const [p] = baselines('plain');
     const descent = plain.y + plain.h - p;
-    assert.ok(descent > 1, `an untrimmed span reaches below: ${descent}`);
+    // A fill lands on whole device pixels and a baseline may not, so each
+    // edge is held to within a pixel, and the descent to more than two.
+    assert.ok(descent > 2, `an untrimmed span reaches below: ${descent}`);
     const bs = baselines('both');
     assert.equal(both.length, 2, 'a fragment a line');
     both.forEach((f, i) => {
       assert.ok(
-        Math.abs(f.y + f.h - bs[i]) < 0.01,
+        Math.abs(f.y + f.h - bs[i]) < 1,
         `line ${i}: to the baseline, ${f.y + f.h} and ${bs[i]}`,
       );
-      assert.ok(Math.abs(f.y - plain.y - (bs[i] - p)) < 0.01, 'the top kept');
+      assert.ok(Math.abs(f.y - plain.y - (bs[i] - p)) < 1, 'the top kept');
     });
     const [s] = baselines('start');
     assert.ok(
-      Math.abs(start.y + start.h - s - descent) < 0.01,
+      Math.abs(start.y + start.h - s - descent) < 1,
       'trim-start keeps the bottom',
     );
     assert.equal(
