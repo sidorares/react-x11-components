@@ -1706,6 +1706,10 @@ export class HtmlViewNode extends Node {
   /** The text the fragment's text directives name, `::target-text`
    *  (`_seekTargetText`); null where it has none. */
   private _targetText: TargetText | null = null;
+  /** The fragment the document's own script last went to
+   *  (`fragmentShown`), with the document it went there in. */
+  private _shownFragment: { document: Document; fragment: string } | null =
+    null;
   /** Where the pointer last moved to, in logical window pixels, while it
    *  is over the document or what is mounted beside it
    *  (`defaultMouseMove`, `pointerBeside`). */
@@ -3090,9 +3094,16 @@ export class HtmlViewNode extends Node {
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
     if (this._urls.setBase(base)) this._invalidate(Stale.Style);
-    const { fragment, directive } = splitFragment(
-      url && hash >= 0 ? url.slice(hash + 1) : '',
-    );
+    // the fragment the document's own script went to, over the prop's, for
+    // as long as the document is the one it went there in
+    const shown = this._shownFragment;
+    const at =
+      shown && shown.document === this._source.document
+        ? shown.fragment
+        : url && hash >= 0
+          ? url.slice(hash + 1)
+          : '';
+    const { fragment, directive } = splitFragment(at);
     const target = indicatedElement(this._source.document, fragment);
     if (target !== this._target) {
       this._target = target;
@@ -3101,6 +3112,24 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /**
+   * The page's script went to a fragment of the document (HTML 7.4.2.3.3,
+   * "navigate to a fragment"): the host tells it here, the directive the
+   * page's URL no longer has included, since the `baseUrl` prop is the URL
+   * the document was loaded at and a host need not follow its fragments.
+   * `:target` and `::target-text` go by it from now on, and a new text
+   * directive is sought afresh, as one in the URL the document came with is.
+   */
+  fragmentShown(url: string): void {
+    const hash = url.indexOf('#');
+    this._shownFragment = {
+      document: this._source.document,
+      fragment: hash >= 0 ? url.slice(hash + 1) : '',
+    };
+    this._updateBase();
+    this._seekTargetText();
   }
 
   /**

@@ -45902,6 +45902,17 @@ export function installDom(
     // a fragment is a fragment navigation as a link's is (HTML 7.4.2.2,
     // "navigate": no document resource); a POST is another document
     const fragment = !options.form?.formData && fragmentOf(from, url);
+    // a fragment directive is the user agent's, and no part of the URL the
+    // document goes to (HTML, "remove the fragment directive"): `#:~:text=a`
+    // is `#`, and the directive is the host's to seek (`fragmentShown`)
+    let directed: string | null = null;
+    if (fragment) {
+      const at = url.indexOf(':~:', url.indexOf('#'));
+      if (at >= 0) {
+        directed = url;
+        url = url.slice(0, at);
+      }
+    }
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
@@ -45949,6 +45960,11 @@ export function installDom(
           ),
         );
         scrollToFragment(s.ctx.doc(), to);
+        // what the document draws as `:target` and `::target-text` is the
+        // fragment it is at now, which only the host can tell its view
+        if (s.ctx.doc() === document) {
+          call('fragmentShown', to === url && directed ? directed : to);
+        }
         queueHashChange(s, from, to);
       }
       // the host hears of a fragment as it did, once it is the document's
