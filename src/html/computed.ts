@@ -1788,8 +1788,48 @@ function cssomAt(
     );
   }
   logicalProperties(out, style);
-  (out as Longhands)[READ_FROM] = [style, scale];
-  return Object.setPrototypeOf(out, COMPOSED);
+  return fastRecord(out, [style, scale]);
+}
+
+type MakeRecord = new (
+  from: Record<string, string>,
+  read: [ComputedStyle, number],
+  key: symbol,
+) => Record<string, string>;
+
+/** A constructor for each list of keys a record has. */
+const RECORDS = new Map<string, MakeRecord>();
+
+/**
+ * The record, copied into an object V8 keeps fast. An object made from a
+ * literal is a dictionary past some 250 keys whatever the literal holds:
+ * V8 holds what is added after a literal to as many keys as the literal
+ * has, and a literal of 128 keys is a dictionary itself. A constructor that
+ * sets every key on `this` is laid out with room for some 250 in the
+ * object and as many again after, so `cssomAt` writes into what it likes,
+ * and what a page reads is made here. There is a constructor for each list
+ * of keys, which comes to one, since every record has the same keys.
+ */
+function fastRecord(
+  out: Record<string, string>,
+  read: [ComputedStyle, number],
+): Record<string, string> {
+  const keys = Object.keys(out);
+  const list = keys.join('\n');
+  let Make = RECORDS.get(list);
+  if (!Make) {
+    Make = new Function(
+      'from',
+      'read',
+      'key',
+      keys
+        .map((k) => `this[${JSON.stringify(k)}] = from[${JSON.stringify(k)}];`)
+        .join('\n') + '\nthis[key] = read;',
+    ) as unknown as MakeRecord;
+    Make.prototype = COMPOSED;
+    RECORDS.set(list, Make);
+  }
+  return new Make(out, read, READ_FROM);
 }
 
 /** The physical sides a style's flow puts at `LOGICAL_SIDES`' four. */
