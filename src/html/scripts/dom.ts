@@ -43598,8 +43598,9 @@ export function installDom(
     upcoming?: Map<string, Tracker>;
     /** Set as a traversal goes on to another document (`traverseAway`):
      *  the document is leaving, so it is no source of a traversal any more,
-     *  and what it asked for after that one takes no step (HTML 7.4.1,
-     *  "traverse the history by a delta", sourceDocument fully active).
+     *  and what its realm asked for after that one takes no step (HTML
+     *  7.4.1, "traverse the history by a delta", sourceDocument fully
+     *  active).
      *  Taken off as it is shown again (`reseedSession`). */
     leaving?: boolean;
     /** Set while its frame's removal is told (`abortDetached`): the document
@@ -45658,10 +45659,11 @@ export function installDom(
       for (const [k, upcoming] of s.upcoming ?? []) {
         if (upcoming === tracker) s.upcoming!.delete(k);
       }
-      // a document gone since — its frame taken out, or left for another
-      // by a traversal before this one — takes no step, and fires no
-      // `navigate`; its promises were rejected as it went
-      if (!s.ctx.active() || tracker?.aborted || s.leaving) return;
+      // a document gone since — its frame taken out — or a document that
+      // asked and was left by a traversal before this one takes no step,
+      // and fires no `navigate`; its promises were rejected as it went
+      if (!s.ctx.active() || tracker?.aborted || pageSession.session.leaving)
+        return;
       const target = s.entries.find((e) => e.key === key);
       if (!target) {
         tracker?.fail(
@@ -45862,7 +45864,12 @@ export function installDom(
   const traverseBy = (s: Session, delta: number): void => {
     if (jointOn) {
       queueTraversal(() => {
-        if (s.leaving || pageSession.session.leaving) return;
+        // the document that asked, which is this realm's, has been left by
+        // a traversal before this one, so this one takes no step, as
+        // Chrome, Edge and Firefox drop it (`traverse_the_history_2`);
+        // asked of a frame's history by a page that stays, the two compose
+        // (`cross-document-traversal-cross-document-traversal`)
+        if (pageSession.session.leaving) return;
         const steps = jointSteps();
         const index = steps.indexOf(usedStep(steps)) + delta;
         const step = steps[index];
