@@ -1025,8 +1025,10 @@ export function windowOps(
       }
     },
     named(name) {
-      // a tab's name outlives its document; a frame's is its element's
+      // a tab's name outlives its document, and a frame's too: the next
+      // document either shows is named so (HTML 7.3.1, target name)
       if (!runner.frame) slotOf(runner).name = name;
+      else runner.host.shared.frameNames.set(runner.frame, name);
     },
     disown() {
       if (runner.slot) runner.slot.opener = null;

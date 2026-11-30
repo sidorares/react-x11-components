@@ -689,15 +689,32 @@ element's `charset` and then its document's.
 A host that has a document's bytes finds its encoding with `sniffEncoding`,
 which is HTML's sniffing algorithm: a byte order mark, then the label the
 transport gave, then a `<meta>` in the first kilobyte, then the parent's
-encoding and windows-1252, as a browser falls back. It adds one step of its
-own, before the parent: a document with no label that is valid UTF-8 and is not
-ASCII is UTF-8, where Chrome shows its bytes as windows-1252. `HtmlNetwork.html`
-does all of this and answers with the name it found. A host streaming a
-document asks `sniffEncoding` of its first kilobyte, and `htmlTextDecoder` for
-a decoder that takes the rest a chunk at a time:
+encoding, then what the bytes read best in, and windows-1252, as a browser
+falls back.
+A document that names nothing and has bytes past ASCII is decoded in every
+legacy encoding a browser detects, and the text each comes to is scored for how
+much it reads like a language that encoding is written in, as Firefox's
+chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, KOI8-U,
+IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
+windows-1252 wins every tie, so a page of English with a © in it stays there.
+A page that names no encoding and is in UTF-8 is UTF-8 only where its first
+byte past ASCII is past its first kilobyte, as every browser has it: one that
+is not ASCII from the start is shown as windows-1252, which the standard asks
+for, since a user agent should not detect UTF-8.
+A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
+The detection answers nothing where nothing reads better than windows-1252
+does, so one stray character is never taken for Cyrillic.
+Nor is ISO-2022-JP, which is ASCII to look at and which browsers no longer
+detect.
+`HtmlNetwork.html` does all of this and answers with the name it found.
+The detection needs the codecs loaded, so a host that has a document's bytes
+asks `sniffDocumentEncoding`, which loads them only for a page that names no
+encoding and is not ASCII.
+A host streaming a document asks it of its first kilobyte, and
+`htmlTextDecoder` for a decoder that takes the rest a chunk at a time:
 
 ```tsx
-const charset = sniffEncoding(head, response.charset);
+const charset = await sniffDocumentEncoding(head, response.charset);
 const decoder = await htmlTextDecoder(charset);
 let source = decoder.decode(head, { stream: true });
 ```
@@ -5811,7 +5828,25 @@ in the order Chromium has it, which is what WPT holds a browser to:
   pressed, where `touch-action` lets it pan that way, becomes a pan (see
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
-  among it. `touchstart` and the rest of Touch Events are not told.
+  among it.
+- A finger is told as Touch Events too, each after the pointer's event it
+  goes with, as Chromium orders them: `touchstart` after `pointerdown`,
+  `touchmove` after `pointermove`, `touchend` after `pointerup` and before
+  the mouse's events of a tap, and `touchcancel` after the `pointercancel`
+  of a pan.
+  They go to what the finger first pressed, with the one touch, numbered 0.
+  A `touchstart` or a `touchmove` is cancelable only where a listener on its
+  way is not passive, as DOM 2.7's default makes one on the window, the
+  document, its root and its body.
+  A cancelled `touchstart` or `touchend` keeps the tap's mouse events and its
+  `click` back.
+  The move that would make the finger a pan is told as a `touchmove` first,
+  and a page that cancels it keeps the finger a press to its release, as
+  Chromium tells a touch before it scrolls.
+  Where Chromium goes on telling a panned touch's moves, uncancelable, and
+  its `touchend`, this ends it with the `touchcancel`.
+  `Touch`, `TouchList` and `TouchEvent` are there, and `ontouchstart` is not,
+  as on Chrome on a desktop with no touch screen.
 - No pointer lock is to be had: core has nothing that confines or hides a
   pointer. `requestPointerLock()` is told as a failure, with a
   `pointerlockerror` and a rejected promise, and `exitPointerLock()` does
@@ -10630,7 +10665,9 @@ an area larger than the snapport, it stops short of where such an area out
 of the snapport would come into it, unless that area's own place is nearer.
 On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
-an area of no width shows where it touches the snapport. On both axes a
+an area of no width shows where it touches the snapport.
+An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
 one axis and another's on the other. Where several areas
@@ -10646,7 +10683,7 @@ end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
 at once. A scroll that brings an element into view — `scrollIntoView`, the
-URL's fragment, the scroll `focus()` makes — lines the element up as its
+URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
 element as the containers it has come through show it, clipped by their
@@ -10658,7 +10695,9 @@ the selection ends on, from the line breaks before it and the field's
 element the containers around it already show scrolls nothing, and leaves
 what each was snapped to; one they show in part is brought to its nearest
 edge, and one out of sight is centred, as Chromium brings a focused
-element into view. A key typed in a field brings the field into view the
+element into view.
+A snap container a focus scrolls comes to rest at the snap position nearest where it brought the element, as Chromium and Firefox have it, and does not line the element up as `scrollIntoView` does.
+A key typed in a field brings the field into view the
 same way as little as shows it, inside each container's `scroll-padding`.
 A container scrolls as far as its `scrollHeight` less its `clientHeight`,
 each on the pixel grid, so content that ends a fraction of a pixel down
@@ -10670,7 +10709,7 @@ and 6.2): a heading `scroll-margin-top: 12px` under a page's
 `scroll-padding-top: 30px` comes to rest 42px below the top. A target in a
 sticky box stuck in the container is lined up in the whole scrollport,
 since no scroll takes it clear of the padding. The area each axis lined up is kept by its
-element, and a layout that moves it scrolls the container with it — the
+element, and a layout that moves it scrolls the container with it, and so does a restyle that moves it with no layout, a `transform` — the
 viewport as far as the document reaches after that layout; where the
 snapport can no longer show the areas both axes lined up, the container
 keeps the focused one, then the URL's target, then the block axis's, and
@@ -10735,8 +10774,11 @@ are: each a `SnapEvent` whose `snapTargetBlock` and `snapTargetInline` are
 the elements lined up on its block and inline axes — a pseudo-element's
 owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
-bubbles. What a container snapped to as it was first laid out is what it
+bubbles.
+A snap from one of an element's pseudo-elements to another, its `::before` to its `::after`, is a change of area and is told, with the element as its target both times.
+What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
+A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 
 **A scroll container starts at its initial target** (CSS Scroll Snap 2,
 3.1): the first box in tree order with `scroll-initial-target: nearest` of

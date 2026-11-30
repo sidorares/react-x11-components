@@ -541,8 +541,8 @@ metric(
     const a = doc.byId('a');
     assert.deepStrictEqual(
       api.controlSelection(a),
-      { start: 14, end: 14, direction: 'none' },
-      'a caret at the end of the text, where nothing set one',
+      { start: 0, end: 0, direction: 'none' },
+      'a caret at the start of the text, where nothing set one, as a browser has it',
     );
     assert.strictEqual(api.controlSelection(doc.byId('p')), null);
     const field = textbox();
@@ -954,8 +954,8 @@ test("a sheet's <link rel=preload> asks for the sheet and is told a load or an e
   };
   assert.deepStrictEqual(
     asked,
-    ['stylesheet:s.css', 'stylesheet:x.css'],
-    'an image and a font are asked for nothing',
+    ['stylesheet:s.css', 'image:i.png', 'font:f.woff2', 'stylesheet:x.css'],
+    'an image and a font are asked for as what they preload',
   );
   const loads = () => doc.told(['load', 'error']);
   assert.deepStrictEqual(loads(), [], 'all on their way');
@@ -1005,7 +1005,7 @@ test("a sheet's <link rel=preload> asks for the sheet and is told a load or an e
     },
   ]);
   await settle();
-  assert.deepStrictEqual(asked.length, 2, 'asked for nothing more');
+  assert.deepStrictEqual(asked.length, 4, 'asked for nothing more');
   assert.deepStrictEqual(loads().slice(2), ['load:t', 'load:u']);
 });
 

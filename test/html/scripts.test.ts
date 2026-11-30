@@ -321,6 +321,7 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
     });
@@ -983,6 +984,19 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script xlink:href="ext.js"></script></svg>' +
+      '<script>r.push("after");</script>' +
+      '<svg><script xlink:href="">r.push("inline");</script></svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>',
+    { scripts: { 'https://example.test/dir/ext.js': 'r.push("external");' } },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -1439,6 +1453,43 @@ test('script blocking=render holds animation frames until it loads, then paint t
   );
 });
 
+test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
+  // Paint Timing 1: a gradient is paint and no content, whitespace is
+  // neither, and text that is not displayed is not painted
+  const doc = await hosted(
+    '<html id="root"><head><style>' +
+      '#text { display: none } .on #text { display: block }' +
+      '#paint { width: 50px; height: 50px;' +
+      '  background-image: linear-gradient(orange, blue) }' +
+      '</style><script>' +
+      ROOT_NOTE +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function names() {' +
+      '  return performance.getEntriesByType("paint").map(function (e) {' +
+      '    return e.name;' +
+      '  }).join(",");' +
+      '}' +
+      'addEventListener("load", function () { frames(3, function () {' +
+      '  note("before:" + names());' +
+      '  document.body.className = "on";' +
+      '  frames(3, function () {' +
+      '    var e = performance.getEntriesByName("first-contentful-paint")[0];' +
+      '    note("after:" + names() + ":" + (e.paintTime === e.startTime) +' +
+      '      ":" + e.presentationTime + ":" + ("paintTime" in e.toJSON()));' +
+      '  });' +
+      '}) });' +
+      '</script></head><body><div id="paint"></div><div>   </div>' +
+      '<div id="text">TEXT</div></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('after')),
+    'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
@@ -1775,6 +1826,67 @@ test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the pr
     'TypeError',
     'TypeError',
     'get marginTop',
+    true,
+    'TypeError',
+  ]);
+});
+
+test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page reads and sets as their grammars take them, and the counter is written by', async () => {
+  // WPT css-counter-styles/cssom and counter-style-at-rule/*-syntax: each
+  // descriptor serialized, one its grammar refuses left out, a name no
+  // counter style may take no rule; a setter that its grammar refuses,
+  // or that would change the system's algorithm, does nothing, and one
+  // it takes writes the rule again in its sheet
+  const doc = await hosted(
+    '<style>@counter-style foo { system: fixed; symbols: A "B" C; pad: "0" 2;' +
+      ' additive-symbols: 1 X; range: 0 -1; speak-as: none; prefix: url(a.png) }' +
+      '@counter-style decimal { system: cyclic; symbols: X }' +
+      '#c::before { content: counter(n, foo) } #c { counter-reset: n 1; display: inline-block }' +
+      '</style><p id="out">-</p><span id="c"></span><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var w = function () { return document.getElementById("c").getBoundingClientRect().width; };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSCounterStyleRule, rule.constructor.name,' +
+      '  rule.type, CSSRule.COUNTER_STYLE_RULE, rule.name, rule.system, rule.symbols, rule.pad,' +
+      '  rule.additiveSymbols, rule.range, rule.speakAs, rule.prefix, rule.cssText);' +
+      'var narrow = w();' +
+      'rule.symbols = "WWWWWW"; r.push(rule.symbols, w() > narrow);' +
+      'rule.symbols = "initial"; rule.system = "cyclic"; rule.name = "none";' +
+      'r.push(rule.symbols, rule.system, rule.name);' +
+      'rule.system = "fixed 3"; rule.name = "bar"; rule.range = "infinite 10, 5 infinite";' +
+      'r.push(rule.system, rule.range, rule.cssText, sheet.cssRules[0] === rule);' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } };' +
+      'var d = Object.getOwnPropertyDescriptor(CSSCounterStyleRule.prototype, "additiveSymbols");' +
+      'r.push(idl(function () { new CSSCounterStyleRule(); }), d.enumerable, !!d.set,' +
+      '  idl(function () { return CSSCounterStyleRule.prototype.name; }));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  // three rules: foo, and the two style rules; @counter-style decimal is none
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    'CSSCounterStyleRule',
+    11,
+    11,
+    'foo',
+    'fixed',
+    'A "B" C',
+    '2 "0"',
+    '1 X',
+    '',
+    '',
+    'url("a.png")',
+    '@counter-style foo { system: fixed; symbols: A "B" C; additive-symbols: 1 X; prefix: url("a.png"); pad: 2 "0"; }',
+    'WWWWWW',
+    true,
+    'WWWWWW',
+    'fixed',
+    'foo',
+    'fixed 3',
+    'infinite 10, 5 infinite',
+    '@counter-style bar { system: fixed 3; symbols: WWWWWW; additive-symbols: 1 X; prefix: url("a.png"); range: infinite 10, 5 infinite; pad: 2 "0"; }',
+    true,
+    'TypeError',
+    true,
     true,
     'TypeError',
   ]);
@@ -4065,6 +4177,36 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
     heard: ['1:https://example.test'],
     order: ['free:null', 'first:exclusive', '2:1', 'second:exclusive'],
   });
+});
+
+test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
+  // a worker's thread had a table of its own, so a page and its worker
+  // could both hold one exclusive lock
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onmessage = function (e) {" +' +
+      "  \"  if (e.data === 'try') navigator.locks.request('w', { ifAvailable: true }, function (l) { postMessage('try:' + l); });\" +" +
+      "  \"  if (e.data === 'query') navigator.locks.query().then(function (q) { postMessage('held:' + q.held.map(function (h) { return h.name; }).join()); });\" +" +
+      "  \"  if (e.data === 'wait') navigator.locks.request('w', function (l) { postMessage('got:' + l.mode); });\" +" +
+      '  "};";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'var heard = [];' +
+      'var release;' +
+      'navigator.locks.request("w", function () { return new Promise(function (go) { release = go; }); });' +
+      'w.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (heard.length === 1) w.postMessage("query");' +
+      '  else if (heard.length === 2) { w.postMessage("wait"); setTimeout(function () { heard.push("released"); release(); }, 50); }' +
+      '  else document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      'w.postMessage("try");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
@@ -9814,9 +9956,9 @@ test('a focus a script asks for is told before focus() returns: a control just p
       // a button put in this task has no stop yet
       '  var b = document.createElement("button"); b.id = "b"; b.textContent = "b"; document.body.appendChild(b);' +
       '  b.focus(); log.push("focused b:" + (document.activeElement === b));' +
-      // a modal dialog with nothing to focus takes the focus from what had
-      // it, and gives it back as it closes, in the same task
-      '  dt.focus(); d.showModal(); d.close();' +
+      // a modal dialog with nothing to focus takes the focus itself from
+      // what had it, and gives it back as it closes, in the same task
+      '  dt.focus(); d.showModal(); log.push("dialog:" + (document.activeElement === d)); d.close();' +
       '  log.push("back:" + (document.activeElement === dt));' +
       '  document.getElementById("out").textContent = JSON.stringify(log);' +
       '});</script>',
@@ -9824,7 +9966,15 @@ test('a focus a script asks for is told before focus() returns: a control just p
   for (let i = 0; i < 40 && !doc.text('out'); i += 1) await settle(20);
   assert.deepEqual(
     JSON.parse(doc.text('out') || 'null'),
-    ['in:b', 'focused b:true', 'in:dt', 'in:dt', 'back:true'],
+    [
+      'in:b',
+      'focused b:true',
+      'in:dt',
+      'in:d',
+      'dialog:true',
+      'in:dt',
+      'back:true',
+    ],
     doc.logs.join('\n'),
   );
 });
@@ -10315,6 +10465,105 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
+  // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
+  const doc = await hosted(
+    '<div style="visibility: hidden"><dialog id="d">d</dialog></div><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.show(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.style.visibility = "hidden"; d.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'hidden|visible|hidden');
+});
+
+test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
+  // WPT popover-active-document, dialog-active-document,
+  // popover-move-documents: "check popover validity" and showModal()'s
+  // fully active document, and the expected document after the events
+  const doc = await hosted(
+    '<iframe id="f" srcdoc="<p>f</p>"></iframe><div id="p" popover></div>' +
+      '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const tried = (f) => { try { f(); return "shown"; } catch (e) { return e.name; } };' +
+      'const away = document.implementation.createHTMLDocument();' +
+      'const q = away.createElement("div"); q.popover = "auto"; away.body.append(q);' +
+      'const d = away.createElement("dialog"); away.body.append(d);' +
+      'seen.push(tried(() => q.showPopover()), q.matches(":popover-open"));' +
+      'seen.push(tried(() => d.showModal()), d.open);' +
+      'const p2 = document.createElement("div"); p2.popover = "auto"; document.body.append(p2);' +
+      'const shown = document.createElement("dialog"); document.body.append(shown);' +
+      'p2.showPopover(); shown.show(); seen.push(p2.matches(":popover-open")); shown.close();' +
+      'const p = document.getElementById("p"), f = document.getElementById("f");' +
+      'const moved = () => {' +
+      '  if (!f.contentDocument || !f.contentDocument.body) return setTimeout(moved, 10);' +
+      '  p.addEventListener("beforetoggle", () => f.contentDocument.body.append(p), { once: true });' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'moved();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'InvalidStateError,false,InvalidStateError,false,false,InvalidStateError,false',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
+  // WPT popover-removal-hides: HTML's popover removing steps hide it as
+  // "hide popover" does, so a child shown from an invoker in it goes too
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const make = (type, parent = document.body) => { const p = document.createElement("div"); p.popover = type; parent.append(p); return p; };' +
+      'const open = (p) => p.matches(":popover-open");' +
+      'for (const type of ["auto", "hint"]) {' +
+      '  const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      '  const child = make(type); parent.showPopover(); child.showPopover({ source: invoker });' +
+      '  child.addEventListener("beforetoggle", () => seen.push("told"));' +
+      '  parent.remove(); seen.push(open(parent), open(child));' +
+      '  child.showPopover(); seen.push(open(child)); child.hidePopover();' +
+      '}' +
+      'const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      'const child = make("auto"); parent.showPopover(); child.showPopover({ source: invoker });' +
+      'child.remove(); seen.push(open(child), open(parent));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,false,told,true,told,false,false,told,true,told,false,true',
+  );
+});
+
+test('a showing popover whose type changes is hidden, with its beforetoggle, and keeps the type that handler set', async () => {
+  // WPT popover-attribute-basic, popover-focus: HTML's popover attribute
+  // change steps hide it, even where the change takes the attribute away
+  const doc = await hosted(
+    '<div id="p" popover></div><p id="out"></p><script>' +
+      'const seen = [];' +
+      'const open = () => p.matches(":popover-open");' +
+      'p.showPopover(); p.setAttribute("popover", "invalid"); seen.push(open());' +
+      'p.showPopover(); p.popover = "manual"; seen.push(open());' +
+      'p.popover = "auto"; seen.push(open());' +
+      'p.showPopover(); p.removeAttribute("popover"); seen.push(open());' +
+      'p.popover = "auto"; p.showPopover();' +
+      'p.addEventListener("beforetoggle", (e) => { seen.push(e.newState); p.popover = "hint"; }, { once: true });' +
+      'p.popover = "manual"; seen.push(open(), p.popover);' +
+      'p.popover = undefined; seen.push(p.hasAttribute("popover"));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,true,false,false,closed,false,hint,false',
+  );
+});
+
 test('an anchor inside a popover anchors a popover inside it, and a box in the top layer has no offsetParent', async () => {
   // WPT anchor-in-popover: each popover's `offsetLeft` is from the initial
   // containing block, where Blink hangs a top layer box's layout object
@@ -10730,6 +10979,21 @@ test('a modal dialog with nothing in it to focus keeps the keys in the document,
   await settle();
   assert.equal(doc.byId('d').attribs.open, undefined);
   assert.equal(doc.text('out'), 'closed');
+});
+
+test('a dialog with nothing in it to focus is focused itself, shown or modal, and is the activeElement', async () => {
+  // WPT dialog-showModal, show-modal-focusing-steps, dialog-focus-shadow:
+  // HTML 4.11.4.2's dialog focusing steps fall back on the dialog
+  const doc = await hosted(
+    '<dialog id="m"><p>m</p></dialog><dialog id="s"><p>s</p></dialog><p id="out"></p><script>' +
+      'var m = document.getElementById("m"), s = document.getElementById("s"), r = [];' +
+      'm.showModal(); r.push(document.activeElement.id, m.matches(":focus")); m.close();' +
+      's.show(); r.push(document.activeElement.id); s.close();' +
+      'r.push(document.activeElement === document.body);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'm|true|s|true');
 });
 
 test('a dialog open by its attribute is one of the open dialogs, and of its window close watchers, so Escape closes it where its closedby lets it and passes over one it does not', async () => {
@@ -12565,6 +12829,30 @@ test("a script's change to a container's custom property is what its style() que
   );
 });
 
+test('a form has its controls and its images by name, a RadioNodeList where a name has several, and past names', async () => {
+  // WPT form-nameditem, form-named-items-non-descendant (HTML 4.10.3)
+  const doc = await hosted(
+    '<form id="f"><input name="user" value="u"><input type="radio" name="r" value="a">' +
+      '<input type="radio" name="r" value="b"><img id="pic"><input type="image" name="go"></form>' +
+      '<table><form id="g"><tr><td><img name="far"></table></form>' +
+      '<input name="later" form="f"><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), g = document.getElementById("g"), r = [];' +
+      'r.push(f.user.value, f.r.length, f.r instanceof RadioNodeList, f.pic.id, f.go === undefined);' +
+      'var d = Object.getOwnPropertyDescriptor(f, "user"); r.push(d.writable, d.enumerable, "user" in f);' +
+      'r.push(f.later.name, g.far.localName);' +
+      // a member is the form's own, whatever a control is called
+      'r.push(typeof f.submit, f.nothing === undefined);' +
+      'var u = f.user; u.name = "renamed"; r.push(f.user === u, f.renamed === u);' +
+      'u.remove(); r.push(f.user === undefined);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'u|2|true|pic|true|false|false|true|later|img|function|true|true|true|true',
+  );
+});
+
 test('a text field’s selection is what a script set, kept to its value, and told as select; a type with none says null and refuses one', async () => {
   const doc = await hosted(
     '<p id="out"></p><input id="i" value="hello"><textarea id="t">abc</textarea><input id="n" type="number" value="5">' +
@@ -12585,6 +12873,26 @@ test('a text field’s selection is what a script set, kept to its value, and to
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '0|5|none|2|2|backward|5|2|2|b||InvalidStateError|true',
+  );
+});
+
+test('a text field nothing selected in has its caret at its start, and a value that changes moves it to the end', async () => {
+  // WPT defaultSelection, selection-start-end-extra: a browser's caret
+  // starts at 0, in a widget and in a field with none
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" value="foo"><textarea id="t">foo</textarea><script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t"), r = [];' +
+      'var away = document.createElement("textarea"); away.defaultValue = "123";' +
+      'function at(f) { r.push(f.selectionStart + "-" + f.selectionEnd); }' +
+      'at(i); at(t); at(away);' +
+      'i.value = "foo"; t.value = "foo"; at(i); at(t);' +
+      'i.value = "Foo"; t.value = "Foo"; away.value = "abcdef"; at(i); at(t); at(away);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0-0|0-0|0-0|0-0|0-0|3-3|3-3|6-6',
   );
 });
 
@@ -13129,6 +13437,33 @@ metric(
     await settle();
     assert.equal(doc.text('out'), 'click a true true');
     assert.deepEqual(doc.links, [], 'the link was not followed');
+  },
+);
+
+metric(
+  'a submission is planned, and one the same form plans before it runs takes its place',
+  async () => {
+    // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
+    // planned navigation, so a submit() in a click handler gives way to
+    // the button's own submission, and the last of a submit handler's wins
+    const doc = await hosted(
+      '<form id="f" action="/go"><input name="n" id="n" value="v1">' +
+        '<input type="submit" id="s" value="Go"></form>' +
+        '<form id="g" action="/to"><input name="m" id="m" value="w1">' +
+        '<input type="submit" id="t" value="To"></form><script>' +
+        "var f = document.getElementById('f'), n = document.getElementById('n');" +
+        "f.addEventListener('click', function () { n.value = 'v2'; f.submit(); n.value = 'v3'; });" +
+        "var g = document.getElementById('g'), m = document.getElementById('m');" +
+        "g.addEventListener('submit', function (e) { e.preventDefault();" +
+        "  m.value = 'w2'; g.submit(); m.value = 'w3'; g.submit(); m.value = 'w4'; });" +
+        "document.getElementById('s').click(); document.getElementById('t').click();" +
+        '</script>',
+    );
+    await settle();
+    assert.deepEqual(
+      doc.submitted.map((s) => s.url),
+      ['https://example.test/go?n=v3', 'https://example.test/to?m=w3'],
+    );
   },
 );
 
@@ -17117,6 +17452,36 @@ metric(
 );
 
 metric(
+  "a script's fragment navigation lights its text directive in ::target-text, and is the document's :target",
+  async () => {
+    // the directive is the user agent's (HTML, "remove the fragment
+    // directive"): the page reads `#`, and the view seeks the text, as for
+    // a URL the document came with; a fragment after it is `:target`
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } .mark { background-color: #ffff00; color: #000000 }' +
+        ' #sec:target { background-color: #00ff00 }' +
+        ' #ref3 { background-color: #00ff00 }' +
+        '</style>' +
+        '<p id="t">one two three</p>' +
+        '<p id="ref">one <span class="mark">two</span> three</p>' +
+        '<p id="sec">sec</p><p id="ref3">sec</p>' +
+        '<p id="out"></p><script>' +
+        'location.hash = "#:~:text=two";' +
+        'document.getElementById("out").textContent = "[" + location.hash + "]";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === '[]');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'the text directive');
+    assert.notEqual(await differing(doc, 'sec', 'ref3'), 0, 'no :target yet');
+    doc.run('location.hash = "#sec"');
+    await settle(40);
+    assert.equal(await differing(doc, 'sec', 'ref3'), 0, ':target');
+  },
+);
+
+metric(
   "a highlight's text-decoration and text-shadow are drawn as the element's would be, its container units the container's",
   async () => {
     // CSS Pseudo 4, 3.6: the lines and the shadows a ::highlight() sets are
@@ -18552,6 +18917,31 @@ test("el.style keeps scroll snapping's values as their grammars take them, and g
   );
 });
 
+test("a snap from a container's ::before to its ::after is a change of area, told with the container as its target", async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT snap-events-with-pseudo-target): the event
+  // names a pseudo-element's area by the element it is of, and still tells
+  // a snap from one of its pseudo-elements to another
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' #s::before, #s::after { content: ""; display: block; height: 50px; scroll-snap-align: start }' +
+      ' #s::after { margin-top: 100px; height: 200px } .space { height: 400px }</style>' +
+      '<div id="s"><div class="space"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push((e.snapTargetBlock && e.snapTargetBlock.id) + "@" + s.scrollTop); });' +
+      's.addEventListener("scrollend", function () {' +
+      ' document.getElementById("out").textContent = r.join("|"); });' +
+      'requestAnimationFrame(function () { s.scrollTo(0, 560); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    's@560',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a snap container tells scrollsnapchanging as it scrolls to another area and scrollsnapchange before its scrollend, with the area it snaps to', async () => {
   const doc = await hosted(
     '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
@@ -18576,6 +18966,32 @@ test('a snap container tells scrollsnapchanging as it scrolls to another area an
   );
 });
 
+test('a snap container a restyle snaps to other targets where nothing scrolls tells scrollsnapchange, to none as it stops snapping and back as it snaps again', async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT scrollsnapchange-after-layout-change): a
+  // layout change that changes the snap targets with no scroll has no
+  // scrollend to tell it, and is told at the next rendering update
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' .a { height: 100px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="a" id="a1"></div><div class="a" id="a2"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push(e.snapTargetBlock && e.snapTargetBlock.id); step(); });' +
+      'var steps = [function () { s.style.scrollSnapType = "none"; },' +
+      ' function () { s.style.scrollSnapType = "y mandatory"; },' +
+      ' function () { document.getElementById("out").textContent = r.join("|") + "|" + s.scrollTop; }];' +
+      'function step() { requestAnimationFrame(function () { steps.shift()(); }); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(step); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|a1|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('scrollIntoView lines up the element outset by its scroll-margin in the scrollport inset by scroll-padding, in a container and in the viewport', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html style="scroll-padding-top: 30px"><body style="margin: 0">' +
@@ -18595,6 +19011,30 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '275|235|1058',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
+  // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
+  // shown in part is brought to its nearest edge and one out of sight
+  // centred, and the container snaps from there
+  const doc = await hosted(
+    '<style>#s { width: 100px; height: 50px; overflow-x: scroll; scroll-snap-type: x mandatory; white-space: nowrap; font-size: 0 }' +
+      ' .c { display: inline-block; width: 32px; height: 40px; margin-right: 8px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="c"></div><div class="c"></div><div class="c" id="c2" tabindex="-1"></div>' +
+      '<div class="c" id="c3" tabindex="-1"></div><div class="c"></div><div class="c"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("c2").focus(); r.push(s.scrollLeft);' +
+      'document.getElementById("c3").focus(); r.push(s.scrollLeft);' +
+      's.scrollLeft = 0; document.getElementById("c3").scrollIntoView(); r.push(s.scrollLeft);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|80|120',
     doc.logs.join('\n'),
   );
 });
@@ -22215,6 +22655,31 @@ test("a frame running its own realm tells its document's readystatechange, its f
   );
 });
 
+test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
+  // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
+  // run, and the page's load waits for it (WPT's
+  // iframe_javascript_url_initial_insertion)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0;</script>' +
+      '<iframe id="f" src="javascript:parent.ran++, \'<b>made</b>\'"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      '  var at = ran; setTimeout(function () {' +
+      '    var d = document.getElementById("f").contentDocument;' +
+      '    document.getElementById("out").textContent =' +
+      '      at + "|" + d.URL + "|" + d.body.textContent; }, 50); });</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1|about:blank|made',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,
@@ -22454,6 +22919,37 @@ test('a frame runs in a realm of its own, linked to the page: its window, its pa
     logs.join('\n'),
   );
   assert.equal(text('f', 'got'), '21:true:https://example.test');
+});
+
+test("a frame's about:blank a script wrote a script into runs it in a realm of its own: a global one script declares for the next, and a message listener", async () => {
+  // WPT's security-features harness writes its listener into a frame's first
+  // document with open, write and close; filled as the page realm's, the
+  // written scripts never ran and the page waited for an answer for good
+  const written =
+    '<!DOCTYPE html><html><head><script>var libValue = 1;</script>' +
+    '<script>addEventListener("message", function (e) {' +
+    '  parent.postMessage([e.data, typeof libValue, window !== parent, document.body !== null].join(","), "*");' +
+    '});</script></head><body></body></html>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'var r = [];' +
+      'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
+      'f.onload = function () {' +
+      '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
+      '  f.contentDocument.open(); f.contentDocument.write(' +
+      JSON.stringify(written).replace(/<\//g, '<\\/') +
+      '); f.contentDocument.close();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {},
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('ping'),
+  );
+  assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
 });
 
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {
