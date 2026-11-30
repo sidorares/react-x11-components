@@ -50325,9 +50325,10 @@ export function installDom(
   };
   /** The editing host the selection is in, where it is `plaintext-only`:
    *  one that edits text alone, which the editing specification knows
-   *  nothing of. Its deletes are the specification's, which join blocks as
-   *  a rich host's do; its inserts are the text and the line feeds a key
-   *  puts in; and it has no formatting, as Chromium has it. */
+   *  nothing of. Its deletes, and the paragraphs and line breaks a command
+   *  inserts, are the specification's, as a rich host's are; the text and
+   *  the line feeds a key puts in are text; and it has no formatting, as
+   *  Chromium has it. */
   const plainHost = (): Any => {
     const node = selection.anchorNode;
     const host = node ? editingHostOf(node) : null;
@@ -50341,8 +50342,11 @@ export function installDom(
   const PLAIN_COMMANDS: Record<string, (host: Any, value: string) => void> = {
     delete: (host, value) => void richCommand('delete', value),
     forwarddelete: (host, value) => void richCommand('forwarddelete', value),
-    insertlinebreak: (host) => edit(host, 'insertLineBreak', null, null, false),
-    insertparagraph: (host) => edit(host, 'insertParagraph', null, null, false),
+    // a command's paragraph and line break are a rich host's, as Chromium
+    // and Gecko make them (WPT's plaintext-only/insertParagraph and
+    // insertLineBreak): a key's stay the line feed it types
+    insertlinebreak: (host, value) => void richCommand('insertlinebreak', value),
+    insertparagraph: (host, value) => void richCommand('insertparagraph', value),
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
