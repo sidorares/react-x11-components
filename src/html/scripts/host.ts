@@ -1393,6 +1393,9 @@ const FRAME_SIZE = { width: 300, height: 150 };
  *  (`_loadsFrame`): a document that frames itself is refused before this, and a
  *  chain of others' stops here. */
 const MAX_FRAME_DEPTH = 32;
+/** An address whose document is a blank one or a `srcdoc`, with a query or
+ *  a fragment or neither: of the origin of what made it (HTML 7.1.1). */
+const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
  *  or an `::after`, and the highlights (`highlightKey`). */
@@ -11690,7 +11693,7 @@ export class DomHost {
       if (!holder) break;
       const flags = this._s.sandboxes.get(doc) ?? 0;
       const at = this._frameAt.get(holder) ?? 'about:blank';
-      const blank = at === 'about:blank' || at === 'about:srcdoc';
+      const blank = BLANK_OR_SRCDOC.test(at);
       out.push(
         flags & SB_ORIGIN
           ? 'null'
@@ -11726,7 +11729,9 @@ export class DomHost {
   /** Whether an address is the page's own origin's: `about:blank` is the
    *  origin of the document that made it (HTML 7.1.1). */
   private _sameOrigin(url: string): boolean {
-    if (url === 'about:blank' || url === 'about:srcdoc') return true;
+    // with a query or a fragment as much as without: a fragment a frame's
+    // `location.hash` or `pushState` gave its blank is still that blank
+    if (BLANK_OR_SRCDOC.test(url)) return true;
     // an opaque origin is no other, a `file:` page's frame included, as
     // Chromium and Firefox have them
     const origin = this._origin();
@@ -11985,6 +11990,13 @@ export class DomHost {
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
     // it is
+    // an `about:blank` with a query or a fragment is a blank document as much
+    // as one with neither, at that address, and nothing to fetch
+    let blankAt: string | null = null;
+    if (src && /^about:blank(?:[?#]|$)/i.test(src)) {
+      blankAt = src;
+      src = null;
+    }
     const foreign = !!src && !blob && !this._sameOrigin(src);
     // a cross-origin document breaks the contiguous same-origin joint the
     // Navigation API shows: forget the window and session this realm kept
@@ -11995,7 +12007,7 @@ export class DomHost {
     }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
-        if (src) this._frameAt.set(frame, src);
+        if (src ?? blankAt) this._frameAt.set(frame, (src ?? blankAt)!);
         // an `<iframe>` whose first document is `about:blank` runs its load
         // event steps as it is put in (HTML 4.8.5, "process the iframe
         // attributes" with initialInsertion), before the script that put it
@@ -12022,6 +12034,7 @@ export class DomHost {
           // opaque URL another origin to the policy (HTML 7.4.2.2)
           const referrer = this._frameReferrer(frame, 'about:blank');
           this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+          if (blankAt) this._frameAt.set(frame, blankAt);
         }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing
