@@ -7840,6 +7840,7 @@ export class DomHost {
         if (!this._documents.has(doc as Document)) {
           throw new DomError('InvalidStateError', 'Not a document of its own.');
         }
+        if (this._writtenLive(doc as Document, text(b))) return null;
         this._fill(doc as Document, text(b));
         this._wroteFrame(doc as Document);
         return null;
@@ -12593,6 +12594,43 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+  }
+
+  /**
+   * A frame's document a script wrote with a script in it, made a document
+   * of a realm of its own, as one loaded with a script is (`_frameLoaded`):
+   * the same document, so what the page holds of it holds, its scripts left
+   * to run and its frame's `load` told by the realm that runs them. Filled
+   * as the page realm's, a written `about:blank` ran nothing: what a page
+   * wrote into one to listen for the page's messages never heard any, and
+   * WPT's security-features tests waited for good. False where the frame
+   * draws no frames, is sandboxed out of scripts, already shows a document
+   * of a realm, or the markup has no script, which is filled as before.
+   */
+  private _writtenLive(doc: Document, markup: string): boolean {
+    const frame = this._frameOf.get(doc);
+    if (!frame || this._frames.get(frame) !== doc) return false;
+    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
+    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
+    if ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) return false;
+    const kids = this._htmlTree(markup, true);
+    const probe = new Document(kids);
+    const scripted = hasScripts(probe);
+    for (const kid of kids) DomUtils.removeElement(kid);
+    if (!scripted) {
+      for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
+        this.inert.add(el);
+      }
+    }
+    this._replaceAll(doc, kids);
+    if (!scripted) {
+      this._wroteFrame(doc);
+      return true;
+    }
+    this._s.realms.add(doc);
+    this._framesShown.delete(frame);
+    this._s.framesChanged();
+    return true;
   }
 
   /**

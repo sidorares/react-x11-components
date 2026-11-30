@@ -22753,6 +22753,37 @@ test('a frame runs in a realm of its own, linked to the page: its window, its pa
   assert.equal(text('f', 'got'), '21:true:https://example.test');
 });
 
+test("a frame's about:blank a script wrote a script into runs it in a realm of its own: a global one script declares for the next, and a message listener", async () => {
+  // WPT's security-features harness writes its listener into a frame's first
+  // document with open, write and close; filled as the page realm's, the
+  // written scripts never ran and the page waited for an answer for good
+  const written =
+    '<!DOCTYPE html><html><head><script>var libValue = 1;</script>' +
+    '<script>addEventListener("message", function (e) {' +
+    '  parent.postMessage([e.data, typeof libValue, window !== parent, document.body !== null].join(","), "*");' +
+    '});</script></head><body></body></html>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'var r = [];' +
+      'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
+      'f.onload = function () {' +
+      '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
+      '  f.contentDocument.open(); f.contentDocument.write(' +
+      JSON.stringify(written).replace(/<\//g, '<\\/') +
+      '); f.contentDocument.close();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {},
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('ping'),
+  );
+  assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
+});
+
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {
   const frame = (name: string): string =>
     `<!doctype html><script>parent.postMessage("${name}", "*")</script>`;
