@@ -5689,8 +5689,10 @@ function luminanceImage(image: unknown): unknown {
  * The options a mask layer is painted with: one whose image is a
  * `url(#id)` is the `<mask>` it names in the document, drawn over the box
  * (CSS Masking 1, 7.1), and a transparent layer where it names none, as
- * an image that cannot be had is (7.2); and a luminance layer's images
- * handed over as their luminance. A `url(#id)` layer's drawing is the
+ * an image that cannot be had is (7.2); one whose url names a `<mask>` in
+ * an SVG document by its fragment is that `<mask>`, the same way, where
+ * it names anything else it is the image; and a luminance layer's images
+ * handed over as their luminance. A `<mask>` layer's drawing is the
  * `<mask>` composited by the layer's mode already, so is not made one again.
  */
 function maskLayerOptions(
@@ -5701,12 +5703,32 @@ function maskLayerOptions(
   const url = urlOf(layer.backgroundImage);
   const images = options.backgroundImageFor;
   if (url === null || url[0] !== '#') {
-    if (!LUMINANCE_LAYERS.has(layer) || !images) return options;
+    if (url === null || !images) return options;
+    const luminance = LUMINANCE_LAYERS.has(layer);
+    // a fragment may name a `<mask>` in the document the url is of
+    if (!luminance && !url.includes('#')) return options;
     return {
       ...options,
       backgroundImageFor: (asked, at) => {
         const loaded = images(asked, at);
-        return loaded && { ...loaded, image: luminanceImage(loaded.image) };
+        if (!loaded) return loaded;
+        if (asked === url && loaded.image instanceof SvgDrawing) {
+          const named = loaded.image.maskNamed();
+          if (named) {
+            // whose `mask-type` is its own document's to say, not the rules'
+            return maskElementImage(
+              box,
+              layer,
+              options,
+              null,
+              named.mask,
+              named.ids,
+            );
+          }
+        }
+        return luminance
+          ? { ...loaded, image: luminanceImage(loaded.image) }
+          : loaded;
       },
     };
   }
@@ -5714,35 +5736,55 @@ function maskLayerOptions(
     ...options,
     backgroundImageFor: (asked, at) => {
       if (asked !== url) return images?.(asked, at) ?? null;
-      const mask = documentIds(box)?.get(decodeURIComponent(url.slice(1)));
+      const ids = documentIds(box);
+      const mask = ids?.get(decodeURIComponent(url.slice(1)));
       if (!mask || mask.name.toLowerCase() !== 'mask') return null;
-      // in the box's CSS pixels, its border box's
-      const unit = (options.scale ?? 1) * box.style.effectiveZoom;
-      const width = box.width / unit;
-      const height = frameHeight(box) / unit;
-      if (!(width > 0 && height > 0)) return null;
-      const mode = LAYER_MODES.get(layer);
-      // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
-      // a rule may set as well as the attribute (CSS Masking 1, 7.3.1)
-      const type =
-        mode === 'alpha' || mode === 'luminance'
-          ? mode
-          : (options.maskType?.(mask) ?? null);
-      const generation = treeGeneration();
-      let kept = MASK_DRAWINGS.get(mask);
-      if (!kept || kept.generation !== generation) {
-        kept = { generation, drawings: new Map() };
-        MASK_DRAWINGS.set(mask, kept);
-      }
-      const key = `${width} ${height} ${type}`;
-      let image = kept.drawings.get(key);
-      if (!image) {
-        image = maskDrawing(mask, documentIds(box)!, width, height, type);
-        kept.drawings.set(key, image);
-      }
-      return { image, width, height, ratio: width / height };
+      return maskElementImage(
+        box,
+        layer,
+        options,
+        options.maskType,
+        mask,
+        ids!,
+      );
     },
   };
+}
+
+/** A `<mask>` drawn as a mask layer's image over a box's border box, in
+ *  its CSS pixels (`maskDrawing`), made once a size and a mode; null where
+ *  the box has no area. `ids` is the mask's document's, which what it
+ *  names is found in. */
+function maskElementImage(
+  box: Box,
+  layer: ComputedStyle,
+  options: PaintOptions,
+  typer: MaskTyper | null | undefined,
+  mask: Element,
+  ids: ReadonlyMap<string, Element>,
+): { image: unknown; width: number; height: number; ratio: number } | null {
+  const unit = (options.scale ?? 1) * box.style.effectiveZoom;
+  const width = box.width / unit;
+  const height = frameHeight(box) / unit;
+  if (!(width > 0 && height > 0)) return null;
+  const mode = LAYER_MODES.get(layer);
+  // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
+  // a rule may set as well as the attribute (CSS Masking 1, 7.3.1)
+  const type =
+    mode === 'alpha' || mode === 'luminance' ? mode : (typer?.(mask) ?? null);
+  const generation = treeGeneration();
+  let kept = MASK_DRAWINGS.get(mask);
+  if (!kept || kept.generation !== generation) {
+    kept = { generation, drawings: new Map() };
+    MASK_DRAWINGS.set(mask, kept);
+  }
+  const key = `${width} ${height} ${type}`;
+  let image = kept.drawings.get(key);
+  if (!image) {
+    image = maskDrawing(mask, ids, width, height, type);
+    kept.drawings.set(key, image);
+  }
+  return { image, width, height, ratio: width / height };
 }
 
 /** The mask layers whose `mask-clip` is `no-clip`: painted as far as the
@@ -6224,10 +6266,11 @@ function paintContent(
   }
   if (visible) paintOwnBackground(ctx, box, options);
   // `content-visibility: hidden` skips what the box holds, its own
-  // background, borders and outline drawn (CSS Containment 2, 4)
+  // background, borders and outline drawn (CSS Containment 2, 4): of a
+  // replaced element, its picture, as Blink, Gecko and WebKit leave an
+  // image, a drawing, a canvas and a video undrawn
   if (
     box.style.contentVisibility === 'hidden' &&
-    box.kind !== 'replaced' &&
     contained(box, CONTAIN_SIZE)
   ) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);

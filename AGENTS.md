@@ -2250,6 +2250,12 @@ and an element in it answers `elementRect` with null, as one under
 `display: none`, which a page's own `display` won: a mega menu that keeps
 its closed panels so drew every panel at once.
 
+**A replaced element it applies to draws its box and none of its picture**
+(`paintContent`), as Blink, Gecko and WebKit leave an image, a drawing, a
+canvas and a frame undrawn, and nothing is mounted over its box
+(`skipsPicture`): a video's player, a frame's document, which goes on
+running unseen.
+
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is
 built as a box with its label in it and drawn by the document, its press
@@ -4060,6 +4066,18 @@ as the rule for buttons already says, or an aligned container keeps its
 content where its old height put it. `establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
 
+**A passive property that has a computed form keeps that form in its
+record** (`PassiveProperty.computed`, `passive-properties.ts`). `take` is
+what `el.style` keeps, the specified value, and the cascade hands what it
+took to `computed` with the element's unit context, after `font-size`, so
+`getComputedStyle` reads `offset-position: right 3em` as `100% 120px` and
+`offset-rotate: reverse` as `auto 180deg`. What the record keeps is what
+inherits and what anything reading the record later parses, so **anything
+that reads a passive record reads the computed form**: a keyword is a
+percentage and an `em` is pixels there. A `<position>` is one value, two,
+or four, and its parts are split at the top level (`topLevel`), since a
+`calc()` holds spaces.
+
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
 and the field holds that, whatever it was written in. Where its computed
@@ -5165,6 +5183,13 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+- **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
+  are own properties of the object, fixed in place, beside `valueOf` and
+  `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
+  and that takes no end to what it holds. So **anything new on `Location` is
+  defined on `locationOwn`, configurable until the loop after the interfaces
+  fixes it, and calls `isLocation(this)` first**, which is what WPT's
+  `location-non-configurable-toString-valueOf` and its kin read.
 - **An `on…` handler is a listener in the place it was first set in**
   (HTML 8.1.8.1): `activateHandler` puts a slot in the target's
   `_listeners` as it comes to be something, `invoke` runs it there, and
@@ -6748,7 +6773,12 @@ all three engines do: a width that is no keyword, capitals other than
 `small-caps`, and anything but the initial value of what it only sets back.
 Longhands no text is set by here are held for that alone, a bit each of
 `fontUnsaid` (`UNSAID_FONT`), since `font` sets them back as it does the rest.
-**Anything new that holds a longhand of `font` is set back by
+What each computes to is beside the bit, by its name (`fontUnsaidText`,
+`unsaidText`), which `getComputedStyle` reads: a calculation the number it
+comes to, a list of variations a tag each, sorted, as all three engines write
+it. **A bit and its text change together** (`withUnsaid`), in the longhand's
+case, in `font-variant`'s, in `font`'s and in an `inherit`, or a page reads a
+value the bit says is not there. **Anything new that holds a longhand of `font` is set back by
 `applyFontShorthand`, inherits by `INHERIT_TARGETS.font` or `UNSAID_BITS`, and
 is asked in `fontText`**, or a page reads a font it did not set, and hands a
 canvas none. `font` is no item of a computed style's list, which is of
@@ -8753,6 +8783,18 @@ rule's text goes through `cssRulesOf`**, or a rule with a broken string holds
 every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
+
+**A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
+the cascade by the renderer's** (`counterStyleDescriptorText`,
+`counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
+`symbols: url(a.png)` is a value a page reads back, and the cascade, which
+draws no image in a counter, takes the descriptor for none. A setter writes
+the rule again in its sheet (`replaceRule`), which is the restyle, and does
+nothing where its grammar refuses the value, where `system` would change its
+algorithm (`fixed 3` is `fixed`'s, `extends` any style's), or where a rule
+that counted would count no more (`counterStyleDescriptorsWork`). **Anything
+new a descriptor takes goes in both**, or a page reads back what nothing
+draws by, or the other way round.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,

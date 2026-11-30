@@ -393,8 +393,11 @@ export class CanvasText {
     const size = style.fontSize;
     const lengths = this._lengths(fonts, style, size);
     if (!text) return { ...lengths, width: 0 };
-    const layout = this._layout(fonts, style, text, size, setting);
-    const width = this._advance(fonts, style, layout, text, size, setting);
+    let width = 0;
+    for (const piece of onOneLine(text)) {
+      const layout = this._layout(fonts, style, piece, size, setting);
+      width += this._advance(fonts, style, layout, piece, size, setting);
+    }
     return { ...lengths, width };
   }
 
@@ -437,6 +440,9 @@ export class CanvasText {
     setting: TextSetting,
     stroke: number,
   ): TextRaster | null {
+    const pieces = onOneLine(text);
+    if (pieces.length > 1)
+      return this._rasters(font, pieces, size, setting, stroke);
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
@@ -468,6 +474,60 @@ export class CanvasText {
       y: pad + (layout.lines?.[0]?.baseline ?? lengths.ascent),
       advance,
     };
+  }
+
+  /** The rasters of a string's pieces (`onOneLine`) side by side on their
+   *  baseline, in the order the direction sets them. */
+  private _rasters(
+    font: string,
+    pieces: string[],
+    size: number,
+    setting: TextSetting,
+    stroke: number,
+  ): TextRaster | null {
+    const parts: TextRaster[] = [];
+    for (const piece of pieces) {
+      const part = this.raster(font, piece, size, setting, stroke);
+      if (!part) return null;
+      parts.push(part);
+    }
+    if (setting.direction === 'rtl') parts.reverse();
+    let above = 0;
+    let below = 0;
+    let left = 0;
+    let right = 0;
+    let at = 0;
+    for (const part of parts) {
+      above = Math.max(above, part.y);
+      below = Math.max(below, part.height - part.y);
+      left = Math.max(left, part.x - at);
+      right = Math.max(right, at + part.width - part.x);
+      at += part.advance;
+    }
+    const x = Math.ceil(left);
+    const y = Math.ceil(above);
+    const width = x + Math.ceil(right);
+    const height = y + Math.ceil(below);
+    const data = new Uint8Array(width * height);
+    at = 0;
+    for (const part of parts) {
+      const ox = Math.round(x + at - part.x);
+      const oy = y - Math.round(part.y);
+      for (let row = 0; row < part.height; row += 1) {
+        const ty = oy + row;
+        if (ty < 0 || ty >= height) continue;
+        for (let col = 0; col < part.width; col += 1) {
+          const v = part.data[row * part.width + col];
+          const tx = ox + col;
+          if (!v || tx < 0 || tx >= width) continue;
+          const i = ty * width + tx;
+          if (v > data[i]) data[i] = v;
+        }
+      }
+      at += part.advance;
+    }
+    const advance = parts.reduce((sum, part) => sum + part.advance, 0);
+    return { ...parts[0], width, height, data, x, y, advance };
   }
 }
 
@@ -507,6 +567,21 @@ function smallCapsRuns<R extends { text: string; size?: number }>(
   cut();
   return out;
 }
+
+/**
+ * A string cut after each character UAX #14 breaks a line at whatever
+ * follows — a line tabulation, a next line, a line or paragraph separator —
+ * which the engine would set on a line of its own. A context's text is one
+ * line (HTML 4.12.5.1.8, which takes only the ASCII white space for a
+ * space), so each piece is set alone and put after the one before, the
+ * character drawn as its glyph.
+ */
+function onOneLine(text: string): string[] {
+  return MANDATORY.test(text) ? text.split(AFTER_MANDATORY) : [text];
+}
+
+const MANDATORY = /[\v\x85\u2028\u2029]/;
+const AFTER_MANDATORY = /(?<=[\v\x85\u2028\u2029])/;
 
 /**
  * The OpenType language system a BCP 47 tag is set in, which a font's

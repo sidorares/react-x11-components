@@ -809,9 +809,13 @@ export function parseStretch(
   if (v.endsWith('%') && NUMBER_RE.test(v.slice(0, -1))) {
     pct = Number(v.slice(0, -1));
   } else if (MATH.test(v)) {
-    // `calc(50% + 25%)`, which comes to a percentage and nothing more
+    // `calc(50% + 25%)`, which comes to a percentage and nothing more,
+    // and below nought comes to nought, as a math function in a range
+    // does (CSS Values 4, 10.12)
     const len = parseMath(v, () => null);
-    if (len !== null && isPct(len) && !len.of && !len.px) pct = len.pct;
+    if (len !== null && isPct(len) && !len.of && !len.px) {
+      pct = Math.max(0, len.pct);
+    }
   }
   return pct !== null && Number.isFinite(pct) && pct >= 0 ? pct : null;
 }

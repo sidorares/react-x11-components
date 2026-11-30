@@ -372,6 +372,10 @@ export function installDom(
     'blockPriority',
     'blockNames',
     'blockText',
+    'counterStyle',
+    'counterStyleValue',
+    'counterStyleName',
+    'counterStyleWorks',
     'shadowRoot',
     'shadowHost',
     'shadowFlags',
@@ -1152,8 +1156,22 @@ export function installDom(
   class SubmitEvent extends Event {
     readonly submitter: Any;
     constructor(type: string, init: Any = {}) {
+      // WebIDL's: a type is required, a missing or null dictionary is an
+      // empty one, and a submitter is an HTMLElement or null
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to construct 'SubmitEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      init ??= {};
+      const submitter = init.submitter ?? null;
+      if (submitter !== null && !(submitter instanceof HTMLElement)) {
+        throw new TypeError(
+          "Failed to construct 'SubmitEvent': member submitter is not of type 'HTMLElement'.",
+        );
+      }
       super(type, init);
-      this.submitter = init.submitter ?? null;
+      this.submitter = submitter;
     }
   }
   /** HTML 4.10.21.4: what a form's entry list is told as it is made. */
@@ -1163,6 +1181,11 @@ export function installDom(
       if (arguments.length < 2 || !init || init.formData === undefined) {
         throw new TypeError(
           "Failed to construct 'FormDataEvent': required member formData is undefined.",
+        );
+      }
+      if (!(init.formData instanceof FormData)) {
+        throw new TypeError(
+          "Failed to construct 'FormDataEvent': member formData is not of type 'FormData'.",
         );
       }
       super(type, init);
@@ -16892,6 +16915,31 @@ export function installDom(
       submitForm(this, null, false);
     }
     requestSubmit(submitter?: Any): void {
+      // a submitter is a submit button, and one this form owns (HTML
+      // 4.10.3, requestSubmit())
+      if (submitter !== undefined && submitter !== null) {
+        if (!(submitter instanceof HTMLElement)) {
+          throw new TypeError(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': parameter 1 is not of type 'HTMLElement'.",
+          );
+        }
+        const type = (submitter as Any).type;
+        const submits =
+          (submitter instanceof HTMLButtonElement && type === 'submit') ||
+          (submitter instanceof HTMLInputElement &&
+            (type === 'submit' || type === 'image'));
+        if (!submits) {
+          throw new TypeError(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.",
+          );
+        }
+        if ((submitter as Any).form !== this) {
+          throw new DOMException(
+            "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.",
+            'NotFoundError',
+          );
+        }
+      }
       if (firingSubmission.has(this)) return;
       const id = submitter ? idOf(submitter) : 0;
       firingSubmission.add(this);
@@ -17653,11 +17701,12 @@ export function installDom(
       configurable: true,
       enumerable: true,
     });
-    let name = frame.getAttribute('name') ?? '';
+    // its navigable's, which outlives the document (`frameName`), and
+    // nothing once its frame is out of the document and it has none
     Object.defineProperty(win, 'name', {
-      get: () => name,
+      get: () => (frame.isConnected ? str(call('frameName', frame._id)) : ''),
       set: (v: Any) => {
-        name = str(v);
+        if (frame.isConnected) call('frameName', frame._id, str(v));
       },
       configurable: true,
     });
@@ -25027,6 +25076,7 @@ export function installDom(
     static readonly KEYFRAMES_RULE = 7;
     static readonly KEYFRAME_RULE = 8;
     static readonly NAMESPACE_RULE = 10;
+    static readonly COUNTER_STYLE_RULE = 11;
     static readonly SUPPORTS_RULE = 12;
     _type = 0;
     _text: string;
@@ -26101,6 +26151,171 @@ export function installDom(
     override set cssText(_v: Any) {}
   }
   idlAttributes(CSSPositionTryRule);
+  /** What a `CSSCounterStyleRule` keeps of its text: its name and its
+   *  descriptors, each as the host serializes it. */
+  type CounterStyleParts = {
+    name: string;
+    descriptors: Record<string, string>;
+  };
+  /** The order a counter style's descriptors are written in. */
+  const COUNTER_DESCRIPTORS = [
+    'system',
+    'symbols',
+    'additive-symbols',
+    'negative',
+    'prefix',
+    'suffix',
+    'range',
+    'pad',
+    'fallback',
+    'speak-as',
+  ];
+  /** A system's algorithm, which no setter may change (CSS Counter Styles
+   *  3, 9): `fixed 3` is `fixed`'s, and `extends` any style's. */
+  const counterAlgorithm = (system: string | undefined): string =>
+    (system || 'symbolic').split(' ')[0];
+  /**
+   * An `@counter-style` rule (CSS Counter Styles 3, 9): its name and its
+   * descriptors, read from its text as the host's grammar takes them. A
+   * setter that its grammar takes, and that leaves the rule one its system
+   * can count with, writes the rule again in its sheet, which the cascade
+   * reads it from; any other does nothing.
+   */
+  class CSSCounterStyleRule extends CSSRule {
+    override _type = 11;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): CounterStyleParts {
+      const json = call('counterStyle', this._text);
+      return typeof json === 'string'
+        ? (JSON.parse(json) as CounterStyleParts)
+        : {
+            name: preludeOf(this._text)
+              .replace(/^@counter-style/i, '')
+              .trim(),
+            descriptors: {},
+          };
+    }
+    _write(parts: CounterStyleParts): void {
+      const body = COUNTER_DESCRIPTORS.filter(
+        (name) => parts.descriptors[name] !== undefined,
+      )
+        .map((name) => `${name}: ${parts.descriptors[name]};`)
+        .join(' ');
+      replaceRule(
+        this,
+        `@counter-style ${parts.name} { ${body ? `${body} ` : ''}}`,
+      );
+    }
+    _descriptor(name: string): string {
+      return this._parts().descriptors[name] ?? '';
+    }
+    _set(name: string, v: Any): void {
+      const value = call('counterStyleValue', name, str(v));
+      if (typeof value !== 'string') return;
+      const parts = this._parts();
+      const was = parts.descriptors;
+      if (
+        name === 'system' &&
+        counterAlgorithm(value) !== counterAlgorithm(was.system)
+      ) {
+        return;
+      }
+      const next = { ...was, [name]: value };
+      // a value that leaves its system without the symbols it needs
+      if (
+        call('counterStyleWorks', JSON.stringify(was)) === true &&
+        call('counterStyleWorks', JSON.stringify(next)) !== true
+      ) {
+        return;
+      }
+      this._write({ name: parts.name, descriptors: next });
+    }
+    override get cssText(): string {
+      const parts = this._parts();
+      const body = COUNTER_DESCRIPTORS.filter(
+        (name) => parts.descriptors[name] !== undefined,
+      )
+        .map((name) => `${name}: ${parts.descriptors[name]};`)
+        .join(' ');
+      return `@counter-style ${parts.name} { ${body ? `${body} ` : ''}}`;
+    }
+    override set cssText(_v: Any) {}
+    get name(): string {
+      return this._parts().name;
+    }
+    set name(v: Any) {
+      const name = str(v);
+      if (call('counterStyleName', name) !== true) return;
+      this._write({ ...this._parts(), name: name.trim() });
+    }
+    get system(): string {
+      return this._descriptor('system');
+    }
+    set system(v: Any) {
+      this._set('system', v);
+    }
+    get symbols(): string {
+      return this._descriptor('symbols');
+    }
+    set symbols(v: Any) {
+      this._set('symbols', v);
+    }
+    get additiveSymbols(): string {
+      return this._descriptor('additive-symbols');
+    }
+    set additiveSymbols(v: Any) {
+      this._set('additive-symbols', v);
+    }
+    get negative(): string {
+      return this._descriptor('negative');
+    }
+    set negative(v: Any) {
+      this._set('negative', v);
+    }
+    get prefix(): string {
+      return this._descriptor('prefix');
+    }
+    set prefix(v: Any) {
+      this._set('prefix', v);
+    }
+    get suffix(): string {
+      return this._descriptor('suffix');
+    }
+    set suffix(v: Any) {
+      this._set('suffix', v);
+    }
+    get range(): string {
+      return this._descriptor('range');
+    }
+    set range(v: Any) {
+      this._set('range', v);
+    }
+    get pad(): string {
+      return this._descriptor('pad');
+    }
+    set pad(v: Any) {
+      this._set('pad', v);
+    }
+    get speakAs(): string {
+      return this._descriptor('speak-as');
+    }
+    set speakAs(v: Any) {
+      this._set('speak-as', v);
+    }
+    get fallback(): string {
+      return this._descriptor('fallback');
+    }
+    set fallback(v: Any) {
+      this._set('fallback', v);
+    }
+  }
+  idlAttributes(CSSCounterStyleRule);
   /** A container condition's parts at its top level: a group in
    *  parentheses, a function, or a word, each as written. */
   const conditionParts = (
@@ -26364,7 +26579,10 @@ export function installDom(
       !/^--\S+$/.test(preludeOf(text).slice('@position-try'.length).trim())) ||
     // a `@keyframes` names an identifier or a string (CSS Animations 1, 3)
     (/^@(?:-[a-z]+-)?keyframes(?![\w-])/i.test(text) &&
-      !keyframesNameValid(conditionOf(text)));
+      !keyframesNameValid(conditionOf(text))) ||
+    // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
+    (/^@counter-style(?![\w-])/i.test(text) &&
+      call('counterStyleName', conditionOf(text)) !== true);
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
    *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
    *  `@layer a, b;` has no block and an empty list. */
@@ -26399,6 +26617,7 @@ export function installDom(
     'font-face': CSSFontFaceRule,
     keyframes: CSSKeyframesRule,
     'position-try': CSSPositionTryRule,
+    'counter-style': CSSCounterStyleRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
   };
@@ -32136,44 +32355,70 @@ export function installDom(
     G.FinalizationRegistry = PageFinalizationRegistry;
   }
 
-  /** `location`, over the host's address for the document. */
-  const location: Any = {
+  /** What `location` stands over: its members are its own, as
+   *  `[LegacyUnforgeable]` has them, each checking it is called on it. */
+  const locationOwn: Any = {
     get href(): string {
+      isLocation(this);
       return String(call('location'));
     },
     set href(v: Any) {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(v))), false);
     },
     assign(url: Any): void {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(url))), false);
     },
     replace(url: Any): void {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(url))), true);
     },
     // another document, which unloads this one — but `navigate` fires first
     // (HTML 7.2.4 / 7.2.6.10), as `navigation.reload()` does, so a handler
     // may intercept or cancel it (WPT navigate-destination-getState-reload)
     reload(): void {
+      isLocation(this);
       void navigation.reload();
     },
     toString(): string {
-      return this.href;
+      isLocation(this);
+      return String(call('location'));
     },
   };
+  /** `location`, over the host's address for the document: an immutable
+   *  prototype, and no `Location` stops taking properties (HTML 7.2.4,
+   *  [[SetPrototypeOf]] and [[PreventExtensions]]). */
+  const location: Any = new Proxy(locationOwn, {
+    setPrototypeOf: (t, proto) => proto === Reflect.getPrototypeOf(t),
+    preventExtensions: () => false,
+  });
+  /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
+   *  but this realm's `location`, a `TypeError`. */
+  function isLocation(self: Any): void {
+    if (self !== location && self !== locationOwn) {
+      throw new TypeError('Illegal invocation');
+    }
+  }
   /** Whether this is a `srcdoc` a sandbox took its origin from, which a
    *  realm is for as long as it lives. */
   let opaqueSrcdoc: boolean | null = null;
   for (const part of URL_PARTS) {
-    Object.defineProperty(location, part, {
+    // `URL`'s parts but its credentials, and `origin` read-only (HTML 7.2.4)
+    if (part === 'username' || part === 'password') continue;
+    Object.defineProperty(locationOwn, part, {
       get(): string {
+        isLocation(this);
         // a sandbox's `srcdoc` goes by its page's address here, and an
         // `about:srcdoc` has no origin to read from one
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(this.href)?.[part] ?? '';
+        return urlParts(String(call('location')))?.[part] ?? '';
       },
       set(v: Any) {
+        isLocation(this);
+        if (part === 'protocol') protocolSettable(v);
         if (part === 'hash') {
           const hash = str(v).replace(/^#?/, '#');
           // an empty fragment set on an address with none is no change,
@@ -32187,8 +32432,27 @@ export function installDom(
         }
       },
       enumerable: true,
+      // fixed with the rest once the object is made (`[LegacyUnforgeable]`)
+      configurable: true,
     });
   }
+  Object.defineProperty(locationOwn, 'origin', { set: undefined });
+
+  /** Whether a scheme can be set on a `Location`: its `protocol` setter
+   *  throws a `SyntaxError` where the value with a colon after it fails the
+   *  URL parser's scheme start state (HTML 7.2.4), which `URL`'s setter
+   *  ignores. Tabs and newlines are removed first, as the parser does. */
+  const protocolSettable = (v: Any): void => {
+    const scheme = str(v)
+      .replace(/[\t\n\r]/g, '')
+      .split(':')[0];
+    if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) {
+      throw new DOMException(
+        `'${str(v)}' is an invalid or illegal URL scheme.`,
+        'SyntaxError',
+      );
+    }
+  };
 
   /** A location's `ancestorOrigins` (HTML 7.2.4): its document's list, as a
    *  `DOMStringList` that stays one object while the list is the same. */
@@ -51584,6 +51848,7 @@ export function installDom(
     CSSKeyframeRule,
     CSSViewTransitionRule,
     CSSPositionTryRule,
+    CSSCounterStyleRule,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
@@ -52289,8 +52554,35 @@ export function installDom(
       value: name,
       configurable: true,
     });
-    Object.setPrototypeOf(object, Interface.prototype);
+    Object.setPrototypeOf(
+      object === location ? locationOwn : object,
+      Interface.prototype,
+    );
     define(name, Interface);
+  }
+  // every member of a `Location` is its own and stays as it is
+  // (`[LegacyUnforgeable]`), with `valueOf` and `@@toPrimitive` beside them
+  // that no page can put back (HTML 7.2.4, "Location object setup")
+  Object.defineProperty(locationOwn, 'valueOf', {
+    value: Object.prototype.valueOf,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  Object.defineProperty(locationOwn, Symbol.toPrimitive, {
+    value: undefined,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  for (const key of Reflect.ownKeys(locationOwn)) {
+    const d = Object.getOwnPropertyDescriptor(locationOwn, key)!;
+    d.configurable = false;
+    if ('value' in d) {
+      d.writable = false;
+      if (typeof key === 'string' && key !== 'valueOf') d.enumerable = true;
+    }
+    Object.defineProperty(locationOwn, key, d);
   }
   // `storage` is `Navigator`'s attribute, on the prototype it has now
   placeStorage();
