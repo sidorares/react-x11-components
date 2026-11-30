@@ -984,27 +984,6 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
-test('a deferred script runs once the document is interactive, and before DOMContentLoaded', async () => {
-  const doc = await hosted(
-    '<p id="out"></p><script>var r = [];' +
-      'document.onreadystatechange = function () { r.push(document.readyState); };' +
-      'document.addEventListener("DOMContentLoaded", function () { r.push("dcl");' +
-      '  document.getElementById("out").textContent = r.join("|"); });</script>' +
-      '<script id="d" defer src="d.js"></script>' +
-      '<script>document.getElementById("d").removeAttribute("defer");</script>',
-    {
-      scripts: {
-        'https://example.test/dir/d.js':
-          'r.push("deferred " + document.readyState);',
-      },
-    },
-  );
-  assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
-    'interactive|deferred interactive|dcl',
-  );
-});
-
 test("a script written into a frame's document it opened runs as write reads it, and one with a source holds the parse until it has run", async () => {
   const doc = await hosted(
     '<p id="out"></p><iframe id="f"></iframe><script>' +
@@ -1583,6 +1562,27 @@ test('a deferred script and a module wait for the parse to end, and find what fo
   assert.equal(
     await settled(doc, 'b', (t) => t.includes('module')),
     'b defer module',
+  );
+});
+
+test('a deferred script runs once the document is interactive, and before DOMContentLoaded', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'document.onreadystatechange = function () { r.push(document.readyState); };' +
+      'document.addEventListener("DOMContentLoaded", function () { r.push("dcl");' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>' +
+      '<script id="d" defer src="d.js"></script>' +
+      '<script>document.getElementById("d").removeAttribute("defer");</script>',
+    {
+      scripts: {
+        'https://example.test/dir/d.js':
+          'r.push("deferred " + document.readyState);',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'interactive|deferred interactive|dcl',
   );
 });
 
