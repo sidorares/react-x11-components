@@ -271,6 +271,51 @@ test('a wheel or touch listener on the page as a whole is passive, and isTrusted
   ]);
 });
 
+test('Touch, TouchList and TouchEvent are a page’s, and a TouchEvent it makes is not cancelable', async () => {
+  // Touch Events 2 (WPT's synthetic-events-cancelable): a page makes a
+  // `Touch` with an identifier and a target, no `TouchList`, and a
+  // `TouchEvent` of touches; the window has no `ontouchstart`, as Chrome on
+  // a desktop with no touch screen has it, which pages read as one
+  const out = await inPage(
+    `var box = document.getElementById('box');
+     var t = new Touch({ identifier: 3, target: box, clientX: 4, force: 0.1 });
+     var e = new TouchEvent('touchstart', { touches: [t], changedTouches: [t], ctrlKey: true });
+     var errors = [];
+     try { new Touch({ target: box }); } catch (x) { errors.push(x.name); }
+     try { new TouchList(); } catch (x) { errors.push(x.name); }
+     try { new TouchEvent('x', { touches: [1] }); } catch (x) { errors.push(x.name); }
+     var seen = null;
+     addEventListener('touchstart', function (ev) { ev.preventDefault(); seen = ev.defaultPrevented; });
+     var go = dispatchEvent(new TouchEvent('touchstart'));
+     return [t.identifier, t.target === box, t.clientX, t.force === Math.fround(0.1),
+       t.touchType, e.cancelable, e.touches.length, e.touches[0] === t,
+       e.touches.item(0) === t, e.touches.item(1), e.targetTouches.length,
+       [...e.changedTouches].length, e.ctrlKey, e.getModifierState('Control'),
+       e instanceof UIEvent, errors, seen, go, 'ontouchstart' in window];`,
+  );
+  assert.deepEqual(out, [
+    3,
+    true,
+    4,
+    true,
+    'direct',
+    false,
+    1,
+    true,
+    true,
+    null,
+    0,
+    1,
+    true,
+    true,
+    true,
+    ['TypeError', 'TypeError', 'TypeError'],
+    false,
+    true,
+    false,
+  ]);
+});
+
 test('a node has no own enumerable property, so copying a node’s keys makes no alias of it', async () => {
   // video.js ingests a `<video-js>` with `Object.keys(el).forEach(k =>
   // tech[k] = el[k])`: with `_id` among the keys the new `<video>` was the

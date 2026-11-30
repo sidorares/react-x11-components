@@ -3280,3 +3280,42 @@ test('a line-clamp container with no clamp point in it neither grows to hold its
   );
   assert.ok(clips.length > 0, 'cut at the content box foot');
 });
+
+metric(
+  "a text's decorations cast its shadows, each with its glyphs",
+  async () => {
+    // a shadow is of the glyphs and their decorations (CSS Text Decoration
+    // 3, 4): under the run of spaces, where no glyph casts one, the
+    // underline's shadow lands 12px below the underline, and a line
+    // through's 12px below it
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff} p{margin:0;' +
+        'font:20px/40px sans-serif;white-space:pre;color:#000000;' +
+        'text-shadow:0 12px 0 #0000ff}</style>' +
+        '<p style="text-decoration:underline">a          b</p>' +
+        '<p style="text-decoration:line-through">a          b</p>',
+    );
+    const column = await pixelsIn(result.ctx, {
+      x: 60,
+      y: 0,
+      width: 1,
+      height: 80,
+    });
+    const rows = (pick: (r: number, g: number, b: number) => boolean) => {
+      const out: number[] = [];
+      for (let y = 0; y < 80; y += 1) {
+        const [r, g, b] = column.slice(y * 4, y * 4 + 3);
+        if (pick(r, g, b)) out.push(y);
+      }
+      return out;
+    };
+    const black = rows((r, g, b) => r < 64 && g < 64 && b < 64);
+    const blue = rows((r, g, b) => r < 64 && g < 64 && b > 192);
+    const under = black.filter((y) => y < 40);
+    const through = black.filter((y) => y >= 40);
+    assert.ok(under.length && through.length, `rules at ${black}`);
+    for (const y of [...under, ...through]) {
+      assert.ok(blue.includes(y + 12), `no shadow 12px under ${y}: ${blue}`);
+    }
+  },
+);
