@@ -1306,6 +1306,45 @@ metric(
 );
 
 metric(
+  "a url() to a <clipPath> lays its shapes down through its transform and theirs",
+  async () => {
+    // CSS Masking 1, 8.2: the element's own `transform`, and each shape's,
+    // in its user units, before objectBoundingBox makes them fractions of
+    // the box. Both were dropped, so a diamond of a hundred units scaled by
+    // scale(0.01) was a hundred boxes wide and clipped nothing (WPT's
+    // hit-test/clip-path-element-objectboundingbox-001)
+    const { node } = await render(
+      '<style>body{margin:0}div{width:100px;height:100px}</style>' +
+        '<div id="d" style="background:#800000;clip-path:url(#diamond)"></div>' +
+        '<div id="r" style="background:#008000;clip-path:url(#moved)"></div>' +
+        '<svg width="0" height="0">' +
+        '<clipPath id="diamond" clipPathUnits="objectBoundingBox" ' +
+        'transform="scale(0.01, 0.01)">' +
+        '<polygon points="50,0 100,50 50,100 0,50"/></clipPath>' +
+        '<clipPath id="moved"><rect width="50" height="50" ' +
+        'transform="translate(50 50)"/></clipPath></svg>',
+    );
+    const el = view(node);
+    const [d, r] = ['d', 'r'].map((id) => boxOf(el, id));
+    const { fills } = await pathsOf(el, {
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 300,
+    });
+    const winding = (color: string, x: number, y: number) => {
+      const fill = fills.find((f) => f.style === parseColor(color));
+      assert.ok(fill, `${color} is drawn`);
+      return windingAt(fill.clips[fill.clips.length - 1], x, y);
+    };
+    assert.ok(winding('#800000', d.x + 50, d.y + 50), 'in the diamond');
+    assert.ok(!winding('#800000', d.x + 20, d.y + 20), 'not its corner');
+    assert.ok(winding('#008000', r.x + 75, r.y + 75), 'where the rect moved');
+    assert.ok(!winding('#008000', r.x + 25, r.y + 25), 'not where it was');
+  },
+);
+
+metric(
   'a clip-path circle() or ellipse() reaches the closest or the farthest corner',
   async () => {
     // CSS Shapes 1, 3.1.1: `closest-corner` and `farthest-corner` are each
