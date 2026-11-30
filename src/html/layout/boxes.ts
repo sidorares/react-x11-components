@@ -4553,7 +4553,12 @@ class Builder {
       }
       return;
     }
-    if (isRelative(style) || style.translate || style.transform) {
+    if (
+      isRelative(style) ||
+      style.translate ||
+      style.transform ||
+      style.motion
+    ) {
       this._relative = true;
     }
     if (outOfPlane(style)) this._tilted = true;
@@ -4715,7 +4720,8 @@ class Builder {
       }
     }
     // a translation is moved by the same pass
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     if (style.readingFlow !== 'normal') this._readingFlow = true;
     if (style.anchorNames !== null || mayAnchorImplicitly(style)) {
@@ -5428,7 +5434,8 @@ class Builder {
   private _backdrop(el: Element, elementStyle: ComputedStyle, into: Box): void {
     const style = this._options.cascade.backdropStyleFor(el, elementStyle);
     if (style.display === 'none') return;
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     const box = new Box(boxKindFor(style.display), null, style);
     box.pseudo = 'backdrop';
@@ -5453,7 +5460,8 @@ class Builder {
     const tree = this._options.transition?.(el, into.style);
     if (!tree || tree.style.display === 'none') return;
     const make = (style: ComputedStyle, parent: Box, key: string): Box => {
-      if (style.translate || style.transform) this._relative = true;
+      if (style.translate || style.transform || style.motion)
+        this._relative = true;
       if (outOfPlane(style)) this._tilted = true;
       const box = new Box(boxKindFor(style.display), null, style);
       box.pseudo = 'view-transition';
@@ -5551,7 +5559,8 @@ class Builder {
       }
     }
     // a translation is moved by the same pass
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     // a `::before` or an `::after` is an anchor as its element is, and is
     // anchored to its element as its implicit anchor

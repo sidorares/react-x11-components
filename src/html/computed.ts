@@ -543,6 +543,7 @@ function transformMatrixText(
     rotate: null,
     scale: null,
     perspective: null,
+    motion: null,
   };
   const solid = matrix4Of(only, box.width, box.height);
   const planar =
