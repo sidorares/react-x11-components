@@ -42,7 +42,8 @@ export async function runTests(
   env: Record<string, string> = {},
 ): Promise<Outcome[]> {
   const server = createServer((request, response) => {
-    const body = pages[(request.url ?? '').slice(1)];
+    // a page by its path: a variant's query is the page's to read
+    const body = pages[(request.url ?? '').slice(1).split(/[?#]/)[0]];
     response.writeHead(body === undefined ? 404 : 200, {
       'content-type': request.url?.endsWith('.js')
         ? 'text/javascript'

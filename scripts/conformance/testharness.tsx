@@ -1465,6 +1465,21 @@ async function render(
   return { page, pixels: last, source: doc.source };
 }
 
+/**
+ * Where a reftest's reference is loaded from: resolved against the test,
+ * with the test's variant after it, as WPT's manifest makes a variant's
+ * references (`tools/manifest/sourcefile.py`, `ref[0] + variant`). A
+ * reference that reads its variant — `support/variant-class.js` puts each
+ * `?class=` on the root — rendered with none was every variant's reference
+ * rendered as the plain one, and a `?class=vrl` test compared its vertical
+ * rendering with a horizontal reference.
+ */
+function referenceUrl(test: string, url: string, href: string): string {
+  const at = test.search(/[?#]/);
+  const variant = at < 0 ? '' : test.slice(at);
+  return new URL(href, url).href + variant;
+}
+
 async function runReftest(test: string, source: string): Promise<Outcome> {
   const started = performance.now();
   const url = urlFor(test);
@@ -1480,7 +1495,7 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
       ms: ms(),
     };
   }
-  const refShot = await render(new URL(ref.href, url).href, 10000);
+  const refShot = await render(referenceUrl(test, url, ref.href), 10000);
   if (!refShot.pixels) {
     return {
       test,
