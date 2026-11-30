@@ -11759,6 +11759,17 @@ export class DomHost {
       ? null
       : ((frame.name === 'object' ? frame.attribs.data : frame.attribs.src) ??
         '');
+    // an `<object>`'s `data` is fetched, and a `javascript:` URL is a
+    // network error to a fetch: it shows its fallback, and hears no `load`
+    // (HTML 4.8.7, "determine what the object element represents")
+    if (
+      frame.name === 'object' &&
+      raw !== null &&
+      /^javascript:/i.test(raw.trim())
+    ) {
+      this._frameDone(frame);
+      return;
+    }
     if (navigated && raw !== null && /^javascript:/i.test(raw.trim())) {
       this._frameDone(frame);
       this._javascriptSent(frame, this._resolve(raw.trim()));
@@ -12410,7 +12421,13 @@ export class DomHost {
   /** A frame put in, loaded where it is in the document and has no
    *  document yet. */
   private _frameIn(frame: Element): void {
-    if (isForeign(frame) || (frame.name === 'object' && !frame.attribs.data)) {
+    // and one whose `data` is a `javascript:` URL, a network error to it,
+    // shows its fallback (`_loadFrame`)
+    if (
+      isForeign(frame) ||
+      (frame.name === 'object' &&
+        (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data)))
+    ) {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
