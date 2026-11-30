@@ -632,6 +632,10 @@ function Tab(props: {
   const [session] = useState(
     () => new HtmlSessionHistory(undefined, { backForwardCache: BFCACHE }),
   );
+  // the address of the entry shown, which a fragment the page went to
+  // itself moves with no new document: what `baseUrl` hands `<Html>` for
+  // `:target`, as the example browser's tab hands it the entry's address
+  const [entryUrl, setEntryUrl] = useState<string | null>(null);
   const [win, setWin] = useState<{ docs: WindowDoc[]; shown: number }>({
     docs: popup
       ? // the `about:blank` it opened with, which no session has
@@ -738,13 +742,24 @@ function Tab(props: {
   useEffect(() => {
     // the first document came in before this listened
     setWin((w) => follow(w, session, mounted.current));
-    return session.onChange(() =>
-      setWin((w) => follow(w, session, mounted.current)),
-    );
+    setEntryUrl(session.current?.url ?? null);
+    return session.onChange(() => {
+      setWin((w) => follow(w, session, mounted.current));
+      setEntryUrl(session.current?.url ?? null);
+    });
   }, []);
   if (!docs.length) return null;
-  const html = ({ n, doc }: WindowDoc): React.ReactElement => {
+  const html = ({ n, doc, number }: WindowDoc): React.ReactElement => {
     const visible = n === shown;
+    // the entry's address where it is this document's and differs only in
+    // its fragment: the document's own address otherwise
+    const at =
+      visible &&
+      entryUrl &&
+      session.current?.document === number &&
+      entryUrl.split('#')[0] === doc.baseUrl.split('#')[0]
+        ? entryUrl
+        : doc.baseUrl;
     const resources = network.resources(doc.baseUrl);
     const onResource = (request: ResourceRequest) => {
       if (request.kind === 'script') {
@@ -899,7 +914,7 @@ function Tab(props: {
       contentType: doc.contentType,
       charset: doc.charset,
       partial: false,
-      baseUrl: doc.baseUrl,
+      baseUrl: at,
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
