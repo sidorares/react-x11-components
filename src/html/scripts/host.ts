@@ -11684,7 +11684,8 @@ export class DomHost {
         : '';
     const masked =
       policy === 'no-referrer' ||
-      (policy === 'same-origin' && (origin === 'null' || origin !== parentOrigin));
+      (policy === 'same-origin' &&
+        (origin === 'null' || origin !== parentOrigin));
     const list = masked
       ? ['null', ...above.map((o) => (o === parentOrigin ? 'null' : o))]
       : [parentOrigin, ...above];
