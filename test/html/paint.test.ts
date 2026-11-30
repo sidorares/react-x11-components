@@ -1630,6 +1630,34 @@ metric(
 );
 
 metric(
+  'a mask layer of mask-clip no-clip shows what the box holds past its border box',
+  async () => {
+    // CSS Masking 1, 7.6: no-clip paints the layer as far as the element
+    // draws, its tiles placed in its origin box all the same; it was taken
+    // for border-box, and a child past the border box was cut (WPT
+    // mask-clip-1, mask-clip-7)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div.m{position:relative;' +
+        'width:20px;height:20px;background:#ff0000;' +
+        'mask-image:linear-gradient(#000000,#000000)}' +
+        '#n{mask-clip:no-clip}div.c{position:absolute;left:0;top:0;' +
+        'width:40px;height:20px;background:#0000ff}</style>' +
+        '<div class="m" id="n"><div class="c"></div></div>' +
+        '<div class="m" id="b"><div class="c"></div></div>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 30, 10, '#0000ff', {
+      message: 'no-clip: the child past the border box shows',
+    });
+    await expectPixel(ctx, 30, 30, '#ffffff', {
+      message: 'border-box: it is cut there',
+    });
+    await expectPixel(ctx, 10, 30, '#0000ff', { message: 'and shows inside' });
+  },
+);
+
+metric(
   'a mask-image url(#id) is the <mask> it names in the document',
   async () => {
     // CSS Masking 1, 7.1: the mask's content drawn over the box, in its
