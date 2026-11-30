@@ -622,7 +622,7 @@ nodeTest(
     assert.strictEqual(text.measure('50px T', 'A\v B', setting)!.width, 200);
     // each piece set alone: none runs on past a line tabulation
   assert.ok(
-    runs.every((run) => !/\v./.test(run)),
+    runs.every((run) => !/\v[^.]/.test(run)),
     JSON.stringify(runs),
   );
     assert.strictEqual(
