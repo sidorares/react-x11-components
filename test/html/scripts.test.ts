@@ -984,21 +984,6 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
-test("Image's prototype is its interface's and fixed, and an area's toString reads its own href", async () => {
-  const doc = await hosted(
-    '<p id="out"></p><script>var d = Object.getOwnPropertyDescriptor(Image, "prototype");' +
-      'var a = document.createElement("area"); a.setAttribute("href", "x");' +
-      'var href = a.href; Object.defineProperty(a, "href", { get: function () { throw 1; } });' +
-      'var threw = false; try { HTMLAreaElement.prototype.toString.call({}); } catch (e) { threw = e instanceof TypeError; }' +
-      'document.getElementById("out").textContent = [Image.prototype === HTMLImageElement.prototype,' +
-      '  d.writable, d.enumerable, d.configurable, a.toString() === href, threw].join("|");</script>',
-  );
-  assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
-    'true|false|false|false|true|true',
-  );
-});
-
 test("a script written into a frame's document it opened runs as write reads it, and one with a source holds the parse until it has run", async () => {
   const doc = await hosted(
     '<p id="out"></p><iframe id="f"></iframe><script>' +
@@ -5041,6 +5026,21 @@ test('the window has what scripts read of it: name, crypto, text encodings, Imag
       't',
       'true',
     ].join('|'),
+  );
+});
+
+test("Image's prototype is its interface's and fixed, and an area's toString reads its own href", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var d = Object.getOwnPropertyDescriptor(Image, "prototype");' +
+      'var a = document.createElement("area"); a.setAttribute("href", "x");' +
+      'var href = a.href; Object.defineProperty(a, "href", { get: function () { throw 1; } });' +
+      'var threw = false; try { HTMLAreaElement.prototype.toString.call({}); } catch (e) { threw = e instanceof TypeError; }' +
+      'document.getElementById("out").textContent = [Image.prototype === HTMLImageElement.prototype,' +
+      '  d.writable, d.enumerable, d.configurable, a.toString() === href, threw].join("|");</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|false|false|false|true|true',
   );
 });
 
