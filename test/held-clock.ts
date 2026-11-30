@@ -13,8 +13,8 @@
 // the limit on how long a response may go with nothing arriving
 // (`stallClock` in ../src/html/network.ts) and a page's own timers, which its
 // DTMF tones are played on (`timerClock` in ../src/html/scripts/host.ts). Each
-// waits on a timer for its next step, and all but the blink, the limit and the
-// page's timers read the time as they go. A runner slow enough to spend a
+// waits on a timer for its next step, and all but the blink and the limit read
+// the time as they go. A runner slow enough to spend a
 // step's wait inside one `await` finds the step already taken, and each has
 // failed that way. Held, a step is taken when a `frame()` the test takes
 // brings the time to it.

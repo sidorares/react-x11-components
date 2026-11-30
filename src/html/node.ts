@@ -96,7 +96,8 @@ import {
   loadsLazily,
   madeByParser,
   heldSheet,
-  isStylePreload,
+  preloadCors,
+  preloadKind,
   NON_RENDERED,
   ShadowRoot,
   shadowRootAround,
@@ -159,6 +160,7 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
   readsFace,
+  readsRootFace,
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
@@ -236,6 +238,7 @@ import {
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
@@ -259,6 +262,7 @@ import type { ContainerSize, ScrollStates } from './css/containers.js';
 import {
   BOX_RAISES,
   buildBoxes,
+  buildSkipped,
   buildSubtrees,
   canRebuild,
   inLightTree,
@@ -354,6 +358,8 @@ import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
+import { FRAMED_VIDEOS, paintTimingOf } from './paint-timing.js';
+import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -404,6 +410,7 @@ import {
   initialPlace,
   lineUp,
   linesUp,
+  restsAt,
   resnap,
   snapTo,
 } from './layout/snap.js';
@@ -544,6 +551,7 @@ import {
   stackLayers,
   stacksLayers,
   brokenZIndex,
+  svgDraws,
   topLayerBoxes,
 } from './paint.js';
 import type {
@@ -761,6 +769,10 @@ export interface HtmlViewProps {
    *  ends is held at its end until its `animationend` is taken
    *  (`holdsEnds`). */
   onCssEventsOwed?: () => void;
+  /** A snap container a layout or a restyle snapped to other targets
+   *  where nothing scrolled it owes a `scrollsnapchange` its page hears at
+   *  its next rendering update (`takeSnapsLaidOut`). */
+  onSnapsOwed?: () => void;
   /** What an `<img>` came to, for the image it asks for now (`askImage`):
    *  what a page hears as the element's `load` or `error`. An image told
    *  of is watched, one in no document with the rest, and a host with no
@@ -1012,6 +1024,7 @@ export function registerHtmlView(): void {
       'onViewportScroll',
       'onPaint',
       'onCssEventsOwed',
+      'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
       'caretBlink',
@@ -1698,6 +1711,10 @@ export class HtmlViewNode extends Node {
   /** The text the fragment's text directives name, `::target-text`
    *  (`_seekTargetText`); null where it has none. */
   private _targetText: TargetText | null = null;
+  /** The fragment the document's own script last went to
+   *  (`fragmentShown`), with the document it went there in. */
+  private _shownFragment: { document: Document; fragment: string } | null =
+    null;
   /** Where the pointer last moved to, in logical window pixels, while it
    *  is over the document or what is mounted beside it
    *  (`defaultMouseMove`, `pointerBeside`). */
@@ -2277,6 +2294,13 @@ export class HtmlViewNode extends Node {
     };
     const readers = new Set<Element>();
     const parents = new Map<Element, ComputedStyle | undefined>();
+    let rootFace: ComputedStyle | undefined;
+    for (const [el, { style }] of tree.styles) {
+      if (isRootElement(el)) {
+        rootFace = style;
+        break;
+      }
+    }
     for (const [el, { style }] of tree.styles) {
       take(style);
       if (!affects || !readsFace(style)) continue;
@@ -2287,6 +2311,11 @@ export class HtmlViewNode extends Node {
         parents.set(el, above);
       }
       if (affects(style) || (above && affects(above))) readers.add(el);
+      // a root-relative unit of the root's face, which neither the
+      // element's face nor its parent's has to be
+      else if (rootFace && readsRootFace(style) && affects(rootFace)) {
+        readers.add(el);
+      }
     }
     for (const style of anonymousMade(tree.anonymous)) take(style);
     if (tree.impliedHtml) take(tree.impliedHtml);
@@ -2857,7 +2886,7 @@ export class HtmlViewNode extends Node {
     const tag = tagOf(el);
     const props = this._props();
     let url: string | null | undefined;
-    let kind: 'image' | 'stylesheet' | 'script';
+    let kind: 'image' | 'stylesheet' | 'script' | 'font';
     let destination: SpeculativeDestination;
     let cors: ResourceCors | undefined;
     if (tag === 'img') {
@@ -2885,14 +2914,28 @@ export class HtmlViewNode extends Node {
       const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
       const href = attr(el, 'href');
       // as the scan has it (`scanElements`): a sheet's link that is asked
-      // for, or a sheet's preload where it is no sheet's link
+      // for, or a preload where it is no sheet's link, asked for as what it
+      // preloads (`preloadKind`)
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       const sheet = !!applies && applies !== 'no';
-      if (!sheet && (applies || !isStylePreload(el))) return;
+      const preload = applies ? null : preloadKind(el);
+      if (!href || (!sheet && !preload)) return;
       url = href;
-      kind = 'stylesheet';
-      destination = 'style';
+      if (preload === 'image') {
+        url = corsKeyed(href, preloadCors(el));
+        kind = 'image';
+        destination = 'image';
+      } else if (preload === 'script' || preload === 'font') {
+        const mode = preloadCors(el);
+        const base = this._urls.base;
+        if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+        kind = preload;
+        destination = preload;
+      } else {
+        kind = 'stylesheet';
+        destination = 'style';
+      }
     } else if (tag === 'script') {
       const type = scriptTypeOf(el);
       const module = type === 'module';
@@ -2943,9 +2986,10 @@ export class HtmlViewNode extends Node {
       ...(referrerPolicy && { referrerPolicy }),
       ...(cors && { cors }),
     };
-    if (kind === 'script') {
-      // a script is the engine's to keep, which asks for it by the same
-      // URL as its element is met: a host's cache answers that
+    if (kind === 'script' || kind === 'font') {
+      // a script is the engine's to keep, and a face the fonts', which ask
+      // for it by the same URL as its element is met: a host's cache
+      // answers that
       try {
         const answer = props.onResource?.(request);
         if (
@@ -3070,9 +3114,16 @@ export class HtmlViewNode extends Node {
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
     if (this._urls.setBase(base)) this._invalidate(Stale.Style);
-    const { fragment, directive } = splitFragment(
-      url && hash >= 0 ? url.slice(hash + 1) : '',
-    );
+    // the fragment the document's own script went to, over the prop's, for
+    // as long as the document is the one it went there in
+    const shown = this._shownFragment;
+    const at =
+      shown && shown.document === this._source.document
+        ? shown.fragment
+        : url && hash >= 0
+          ? url.slice(hash + 1)
+          : '';
+    const { fragment, directive } = splitFragment(at);
     const target = indicatedElement(this._source.document, fragment);
     if (target !== this._target) {
       this._target = target;
@@ -3081,6 +3132,24 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /**
+   * The page's script went to a fragment of the document (HTML 7.4.2.3.3,
+   * "navigate to a fragment"): the host tells it here, the directive the
+   * page's URL no longer has included, since the `baseUrl` prop is the URL
+   * the document was loaded at and a host need not follow its fragments.
+   * `:target` and `::target-text` go by it from now on, and a new text
+   * directive is sought afresh, as one in the URL the document came with is.
+   */
+  fragmentShown(url: string): void {
+    const hash = url.indexOf('#');
+    this._shownFragment = {
+      document: this._source.document,
+      fragment: hash >= 0 ? url.slice(hash + 1) : '',
+    };
+    this._updateBase();
+    this._seekTargetText();
   }
 
   /**
@@ -3183,12 +3252,22 @@ export class HtmlViewNode extends Node {
       const tag = tagOf(el);
       const url = tag === 'link' ? attr(el, 'href') : imageUrlOf(el);
       if (!url) continue;
-      // a sheet a `<link rel=preload>` fetches is nobody's yet: its
-      // arrival changes nothing, until a sheet's link asks for it too
+      const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload === 'script' || preload === 'font') {
+        this._askPreload(el, url, preload);
+        continue;
+      }
+      // what a `<link rel=preload>` fetches is nobody's yet: its arrival
+      // changes nothing, until a sheet's link or an image asks for it too
       if (tag !== 'img' || !this._waitsLazily(el, url)) {
         this._resources.request(
-          { url, kind: tag === 'link' ? 'stylesheet' : 'image', element: el },
-          isStylePreload(el),
+          {
+            url: preload === 'image' ? corsKeyed(url, preloadCors(el)) : url,
+            kind:
+              tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
+            element: el,
+          },
+          !!preload,
           this._waited.has(el) && 'lazily',
         );
       }
@@ -3198,6 +3277,63 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+  }
+
+  /** What each `<link rel=preload>` of a script or a font was last asked
+   *  for, and what that came to. */
+  private _preloadsAsked = new WeakMap<
+    Element,
+    { href: string; state: 'pending' | 'ready' | 'failed' }
+  >();
+
+  /**
+   * Ask for what a `<link rel=preload>` of a script or a font preloads, as
+   * the script or the face it stands in for asks (`preloadKind`): through
+   * the host, whose cache the element finds it in, since the engine keeps
+   * a script and the fonts keep a face, and not in the store. Once an
+   * `href`, and told as it settles (`_tellSheets`).
+   */
+  private _askPreload(el: Element, url: string, kind: 'script' | 'font'): void {
+    if (this._preloadsAsked.get(el)?.href === url) return;
+    const entry = {
+      href: url,
+      state: 'pending' as 'pending' | 'ready' | 'failed',
+    };
+    this._preloadsAsked.set(el, entry);
+    const cors = preloadCors(el);
+    const base = this._urls.base;
+    const request: ResourceRequest = {
+      url: this._urls.resolve(url),
+      kind,
+      element: el,
+      ...(cors && {
+        cors: { origin: base ? originOf(base) : 'null', mode: cors },
+      }),
+    };
+    const settle = (ok: boolean) => {
+      if (this.destroyed || this._preloadsAsked.get(el) !== entry) return;
+      entry.state = ok ? 'ready' : 'failed';
+      this._tellSheets();
+    };
+    let answer: unknown;
+    try {
+      answer = this._props().onResource?.(request) ?? null;
+    } catch {
+      answer = null;
+    }
+    Promise.resolve(answer).then(
+      (result) => settle(!!result),
+      () => settle(false),
+    );
+  }
+
+  /** What a script's or a font's preload came to, as the store's states. */
+  private _preloadOutcome(
+    el: Element,
+    href: string,
+  ): 'pending' | 'ready' | 'failed' | null {
+    const asked = this._preloadsAsked.get(el);
+    return asked?.href === href ? asked.state : null;
   }
 
   // --- what an `<img>` came to --------------------------------------------
@@ -5061,7 +5197,7 @@ export class HtmlViewNode extends Node {
    * where the host declined it, it failed, or an import of it did. Once an
    * `href`: a link given another is told again. A microtask later, as
    * `onParsed` is: this runs inside a layout. A sheet's preload is told
-   * as its sheet settles (`isStylePreload`), which waits for no restyle,
+   * as what it fetches settles (`preloadKind`), which waits for no restyle,
    * since nothing reads it.
    */
   private _tellSheets(): void {
@@ -5101,11 +5237,17 @@ export class HtmlViewNode extends Node {
       // `href` as any sheet is: one a page's `onload` gives the media it
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
-      if (!held && !isStylePreload(el)) continue;
+      const preload = held ? null : preloadKind(el);
+      if (!held && !preload) continue;
       const href = attr(el, 'href')!;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
-      const state = this._resources.state(href);
+      const state =
+        preload === 'script' || preload === 'font'
+          ? this._preloadOutcome(el, href)
+          : this._resources.state(
+              preload === 'image' ? corsKeyed(href, preloadCors(el)) : href,
+            );
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
       (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
@@ -5664,6 +5806,12 @@ export class HtmlViewNode extends Node {
               this._scale,
               this._partOf,
             ),
+        });
+        this._skipOptions = () => ({
+          ...options(),
+          kept: null,
+          transition: null,
+          transitionScopes: null,
         });
         const boxes = () => buildBoxes(this._source.document, options());
         // Where every change the build is for said which elements its boxes
@@ -6401,6 +6549,88 @@ export class HtmlViewNode extends Node {
    */
   renderBlocked(): boolean {
     return this._renderBlocked();
+  }
+
+  /**
+   * What the document has painted as Paint Timing asks it
+   * (`paint-timing.ts`): 0 nothing, 1 something paintable, 2 something
+   * paintable that is contentful. Laid out first, since a page's frame asks
+   * it before the paint that draws what its script changed; null with no
+   * document. The page's realm asks it at each rendering opportunity until
+   * its first contentful paint is marked, and is woken after a paint that
+   * moved it (`DomHost.renderingMoved`).
+   */
+  paintTiming(): PaintTimingState | null {
+    if (this._renderBlocked()) return 0;
+    this._prepare(this.abs.width || 1);
+    this._followViewport();
+    const tree = this._tree;
+    if (!tree) return null;
+    let options: PaintOptions | null = null;
+    // what the viewport shows, in the document's coordinates: the pane
+    // that scrolls the element, cut to the window, which is all a paint
+    // reaches where nothing scrolls it
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const view = {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
+      height:
+        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+    };
+    const meets = (a: Rect, b: Rect): boolean =>
+      a.x < b.x + b.width &&
+      b.x < a.x + a.width &&
+      a.y < b.y + b.height &&
+      b.y < a.y + a.height;
+    return paintTimingOf(tree, {
+      viewportWidth: this.abs.width,
+      drawn: (rect, box) => throughTransforms(rect, box),
+      loaded: (url) => this._resources.image(url, false) !== null,
+      shows: (box, drawn) => {
+        const el = box.el;
+        switch (box.replaced) {
+          case 'image': {
+            const url =
+              CONTENT_IMAGES.get(box) ?? (el ? this._imageUrl(el) : undefined);
+            if (url === undefined) return false;
+            return (
+              this._resources.animation(url) !== null ||
+              this._resources.image(url, storedAsWritten(box.style)) !== null
+            );
+          }
+          case 'frame':
+            if (el && tagOf(el) === 'video') return FRAMED_VIDEOS.has(el);
+            // a canvas's picture is read as it is asked for, which a WebGL
+            // one owes a read of the GPU for: asked only where the
+            // viewport shows it, as a paint would ask
+            return (
+              !!el &&
+              tagOf(el) === 'canvas' &&
+              meets(drawn, view) &&
+              (this._props().canvasImage?.(el) ?? null) !== null
+            );
+          case 'svg':
+            // with what the paint has of the tree: its shapes' styles
+            options ??= {
+              ...this._paintOptions(null, null),
+              shapeStyler: tree.shapeStyler,
+              maskType: tree.maskType,
+              drawingUnits: tree.drawingUnits,
+            };
+            return svgDraws(box, options);
+          case 'input':
+          case 'textarea':
+            return !!el && /\S/.test(fieldValue(el, typedText));
+          default:
+            return false;
+        }
+      },
+    });
   }
 
   private _renderBlocked(): boolean {
@@ -9019,6 +9249,10 @@ export class HtmlViewNode extends Node {
     this._settle();
     const tree = this._tree;
     if (!tree) return null;
+    // what `content-visibility: hidden` skips is rendered, and draws no
+    // text (CSS Containment 2, 4.1): not its text content, as an element
+    // nothing renders has
+    if (!tree.styles.has(element) && this._skipperOf(tree, element)) return '';
     return renderedText(element, {
       tree,
       styleOf: (el) => tree.styles.get(el)?.style ?? null,
@@ -9313,7 +9547,7 @@ export class HtmlViewNode extends Node {
       return cssomStyle(own, this._scale, null, computed, true);
     }
     if (pseudo && pseudo !== 'file-selector-button') return null;
-    let box = this._ownBoxOf(tree, element);
+    let box = this._measuredBoxOf(tree, element)?.box ?? null;
     // a box a script's animation has resized since it was laid out is laid
     // out again first: the box answers its used size, and a page that seeks
     // an animation and reads the height in one task reads where it went,
@@ -9984,10 +10218,9 @@ export class HtmlViewNode extends Node {
 
   /** `elementRect`, in the layout there is — or its first fragment's. */
   private _rectOf(element: Element, first = false): Rect | null {
-    const tree = this._tree;
-    const box = tree ? this._ownBoxOf(tree, element) : null;
-    const rect = tree && box ? this._drawnRect(tree, box, first) : null;
-    return rect && this._moveToViewport(box!, rect);
+    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const rect = found ? this._drawnRect(found.tree, found.box, first) : null;
+    return rect && this._moveToViewport(found!.box, rect);
   }
 
   /**
@@ -10169,8 +10402,9 @@ export class HtmlViewNode extends Node {
    */
   offsetRect(element: Element): OffsetRect | null {
     this._settleRead();
-    const tree = this._tree;
-    const box = tree ? this._ownBoxOf(tree, element) : null;
+    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const tree = found?.tree;
+    const box = found?.box;
     const own = tree && box ? this._laidOutAt(tree, box) : null;
     if (!tree || !box || !own) return null;
     const s = this._scale;
@@ -12282,6 +12516,149 @@ export class HtmlViewNode extends Node {
    *  whatever is boxed under its name (`_ownBoxOf`). */
   private _boxedAsContents(element: Element): boolean {
     return this._styleOf(element)?.display === 'contents';
+  }
+
+  /**
+   * The build options of the last build, for a tree of what a
+   * `content-visibility: hidden` box holds (`_skippedBoxOf`).
+   */
+  private _skipOptions: (() => BuildOptions) | null = null;
+
+  /** The trees `_skippedBoxOf` laid out, by the hidden element, for as long
+   *  as the tree and what its boxes were laid out as stand. */
+  private _skippedTrees: {
+    tree: BoxTree;
+    geometry: number;
+    at: number;
+    of: Map<Element, BoxTree | null>;
+  } | null = null;
+
+  /**
+   * An element's own box, or where nothing is drawn for it because a
+   * `content-visibility: hidden` box around it skips what it holds, the
+   * box a layout of what that box holds gives it (`_skippedBoxOf`), with
+   * the tree it is in. What a page's script measures goes through this:
+   * the skipped content is still laid out for a read of it, as a browser
+   * lays it out when it is asked (CSS Containment 2, 4.1) — a rect, the
+   * offsets, a client box, a used size. Nothing else does: the content
+   * takes no press, no focus and no part in the text.
+   */
+  private _measuredBoxOf(
+    tree: BoxTree,
+    element: Element,
+  ): { tree: BoxTree; box: Box } | null {
+    const own = this._ownBoxOf(tree, element);
+    if (own) return { tree, box: own };
+    if (this._boxedAsContents(element)) return null;
+    return this._skippedBoxOf(tree, element);
+  }
+
+  /**
+   * The box an element in what a `content-visibility: hidden` box skips
+   * has in a tree of its own (`buildSkipped`): what the nearest such
+   * ancestor holds, built in the document's cascade with the skipping
+   * taken off and laid out at the size the ancestor's box came to, then
+   * moved to where that box is and hung from its parent, in no list of
+   * it, so that what reads up from a box — a containing block, an offset
+   * parent, a transform — reads the document's. Built only as a read asks
+   * and kept until the boxes move (`_geometry`). Null where nothing skips
+   * the element, or the ancestor has no box either.
+   */
+  private _skippedBoxOf(
+    tree: BoxTree,
+    element: Element,
+  ): { tree: BoxTree; box: Box } | null {
+    if (!this._cascade || !this._skipOptions) return null;
+    const holder = this._skipperOf(tree, element);
+    if (!holder) return null;
+    const found = this._measuredBoxOf(tree, holder);
+    if (!found || found.box.el !== holder) return null;
+    const at = treeGeneration();
+    let kept = this._skippedTrees;
+    if (
+      kept?.tree !== tree ||
+      kept.geometry !== this._geometry ||
+      kept.at !== at
+    ) {
+      kept = this._skippedTrees = {
+        tree,
+        geometry: this._geometry,
+        at,
+        of: new Map(),
+      };
+    }
+    let side = kept.of.get(holder);
+    if (side === undefined) {
+      side = this._layOutSkipped(found.box, holder);
+      kept.of.set(holder, side);
+    }
+    if (!side) return null;
+    const box = boxFor(side.root, element);
+    return box ? { tree: side, box } : null;
+  }
+
+  /**
+   * The nearest element around `element` whose `content-visibility:
+   * hidden` skips what it holds, where that is why the element has no box:
+   * null where it has one, or none for another reason.
+   */
+  private _skipperOf(tree: BoxTree, element: Element): Element | null {
+    // up to the nearest element with a box, which skips what it holds or
+    // the element has none for another reason — a `display: none` — and
+    // only then the styles of what is between, which a page's read of a
+    // closed dialog's contents would otherwise work out at every read
+    const boxes = this._firstBoxesOf(tree);
+    const between: Element[] = [];
+    let holder: Element | null = null;
+    for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
+      const box = boxes.get(at);
+      if (!box) {
+        between.push(at);
+        continue;
+      }
+      if (box.style.contentVisibility !== 'hidden') return null;
+      holder = at;
+      break;
+    }
+    if (!holder) return null;
+    for (const at of between) {
+      if (this._styleOf(at)?.contentVisibility === 'hidden') return at;
+    }
+    return holder;
+  }
+
+  /** What `holder`'s box `box` skips, laid out where the box is
+   *  (`_skippedBoxOf`). */
+  private _layOutSkipped(box: Box, holder: Element): BoxTree | null {
+    const style = this._styleOf(holder);
+    if (!style || !containmentApplies(box, CONTAIN_SIZE)) return null;
+    // a frame's turned sides are no style the cascade gives (`framedStyle`)
+    if (this._tree?.vertical) return null;
+    const parent = flatParentOf(holder);
+    const parentStyle =
+      (parent && this._styleOf(parent)) ?? this._tree!.root.style;
+    const side = buildSkipped(
+      holder,
+      style,
+      parentStyle,
+      box.width,
+      box.height,
+      this._skipOptions!(),
+    );
+    setScrollOffsets(side, this._scrollOffsets, this._scale);
+    // the layouts the document's pass made, without beginning a pass of
+    // them (`_layoutFonts`), which would leave the next one none to keep
+    const engine = this._fonts();
+    const fonts =
+      engine && this._layouts?.engine === engine
+        ? this._layouts.fonts
+        : this._layoutFonts();
+    layoutDocument(side, fonts, box.width, box.height, this._scale);
+    const stand = side.root.children.find((b) => b.el === holder);
+    if (!stand) return null;
+    translate(stand, box.x - stand.x, box.y - stand.y);
+    stand.parent = box.parent;
+    return side;
   }
 
   private _boxOf(tree: BoxTree, element: Element): Box | null {
@@ -16105,13 +16482,13 @@ export class HtmlViewNode extends Node {
 
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this.abs.width || 1);
-    let box = this._scrollerOf(element);
+    let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
     if (!box) return null;
     // how far what it holds reaches, where what it holds waits: a handler
     // that reads `scrollTop` of what holds none of it settles nothing
     if (this._owes(box)) {
       this._settle();
-      box = this._scrollerOf(element);
+      box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
       if (!box) return null;
     }
     const state = scrollStateOf(box);
@@ -16152,7 +16529,7 @@ export class HtmlViewNode extends Node {
   } | null {
     this._settle();
     const tree = this._tree;
-    const box = tree ? this._ownBoxOf(tree, element) : null;
+    const box = tree ? this._measuredBoxOf(tree, element)?.box : null;
     if (!box || box.kind === 'inline') return null;
     const s = this._scale;
     // what it holds reaches as far as it reaches, scroll container or not
@@ -16299,7 +16676,7 @@ export class HtmlViewNode extends Node {
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
-    if (!box) return null;
+    if (!box) return this._scrollSkipped(element, to);
     this._scrolledBy.add(element);
     const state = scrollStateOf(box);
     const s = this._scale;
@@ -17236,16 +17613,55 @@ export class HtmlViewNode extends Node {
         ? this._viewportStyle()
         : this._scrollerOf(of as Element)?.style;
     const vertical = !!style && style.writingMode !== 'horizontal-tb';
-    const block = (vertical ? keys?.x : keys?.y)?.el ?? null;
-    const inline = (vertical ? keys?.y : keys?.x)?.el ?? null;
-    const id = (el: Element | null) => (el ? this._snapIds.get(el) : 0);
+    const blockKey = (vertical ? keys?.x : keys?.y) ?? null;
+    const inlineKey = (vertical ? keys?.y : keys?.x) ?? null;
+    const block = blockKey?.el ?? null;
+    const inline = inlineKey?.el ?? null;
     for (const el of [block, inline]) {
       if (el && !this._snapIds.has(el)) {
         this._snapIds.set(el, ++this._snapIdNext);
       }
     }
-    return { block, inline, key: `${id(block)},${id(inline)}` };
+    // an area is told as its element, a pseudo-element's as the one it is
+    // of, and a snap from its `::before` to its `::after` is still a change
+    // of area (CSS Scroll Snap 2, 6.1)
+    const id = (k: SnapKey | null) =>
+      k ? `${this._snapIds.get(k.el)}${k.pseudo ? `:${k.pseudo}` : ''}` : 0;
+    return { block, inline, key: `${id(blockKey)},${id(inlineKey)}` };
   }
+  /**
+   * The snap containers, by element and the viewport's by the document,
+   * whose targets a layout or a restyle changed where it did not scroll
+   * them: each owes a `scrollsnapchange` no `scrollend` will tell (CSS
+   * Scroll Snap 2, 6.1), which the realm's next scroll steps take
+   * (`takeSnapsLaidOut`). One that scrolled is told at its `scrollend`.
+   */
+  private _snapsLaidOut = new Set<Element | Document>();
+  private _noteSnapLaidOut(
+    of: Element | Document,
+    was: string,
+    moves: boolean,
+  ): void {
+    if (moves) {
+      this._snapsLaidOut.delete(of);
+      return;
+    }
+    if (this._snapTargets(of).key === was) return;
+    this._snapsLaidOut.add(of);
+    // and a rendering update to tell it at, where the page asks for none
+    this._props().onSnapsOwed?.();
+  }
+  /** Those containers, the viewport as null, since this was last asked. */
+  takeSnapsLaidOut(): (Element | null)[] {
+    if (!this._snapsLaidOut.size) return [];
+    const doc = this._source.document;
+    const out = [...this._snapsLaidOut].map((of) =>
+      of === doc ? null : (of as Element),
+    );
+    this._snapsLaidOut.clear();
+    return out;
+  }
+
   /** A number for each element a snap event has named, for its key. */
   private _snapIds = new WeakMap<Element, number>();
   private _snapIdNext = 0;
@@ -17442,7 +17858,12 @@ export class HtmlViewNode extends Node {
         const key = keys[axis];
         if (!key) return false;
         const box = snapBox(snap, key);
-        return !box || !linesUp(snap, box, axis, axis === 'x' ? y : x);
+        if (!box || !linesUp(snap, box, axis, axis === 'x' ? y : x)) {
+          return true;
+        }
+        // and one a restyle moved, by a transform or an inset, that it
+        // no longer rests at (CSS Scroll Snap 1, 5.4)
+        return !restsAt(snap, box, axis, axis === 'x' ? x : y);
       });
     for (const [el, keys] of this._snapped) {
       if (el === this._source.document) {
@@ -17459,11 +17880,24 @@ export class HtmlViewNode extends Node {
           pane.scrollY,
           snapBoxes(snap, keys, this._focus.element ?? null),
         );
+        const was = this._snapTargets(el).key;
         this._noteViewportSnap(at);
+        const moves =
+          Math.abs(at.x - pane.scrollX) >= 0.5 ||
+          Math.abs(at.y - pane.scrollY) >= 0.5;
+        this._noteSnapLaidOut(el, was, moves);
         this._scrollPaneTo(pane, at.x, at.y);
         continue;
       }
       const box = this._scrollerOf(el as Element);
+      if (box && !box.style.scrollSnapType && (keys.x || keys.y)) {
+        // no snap container now: snapped to nothing, which its next
+        // `scrollsnapchange` tells (CSS Scroll Snap 2, 6.1)
+        const was = this._snapTargets(el).key;
+        this._snapped.set(el, { x: null, y: null });
+        this._noteSnapLaidOut(el, was, false);
+        continue;
+      }
       const snap = box && this._snapContainerOf(box);
       if (!box || !snap) continue;
       const state = scrollStateOf(box);
@@ -17474,10 +17908,12 @@ export class HtmlViewNode extends Node {
         state.y,
         snapBoxes(snap, keys, this._focus.element ?? null),
       );
+      const was = this._snapTargets(el).key;
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
-      if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
-        this._layoutScroll(box, at.x / s, at.y / s);
-      }
+      const moves =
+        Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5;
+      this._noteSnapLaidOut(el, was, moves);
+      if (moves) this._layoutScroll(box, at.x / s, at.y / s);
     }
     // a mandatory container must be at rest at a snap position, whether or
     // not a script scrolled it — the viewport too, where the root is one
@@ -18113,6 +18549,44 @@ export class HtmlViewNode extends Node {
   }
 
   /** An element's box, where it is a scroll container. */
+  /** A scroll container `content-visibility: hidden` skips, as a page's
+   *  read of it lays it out (`_skippedBoxOf`). */
+  private _skippedScrollerOf(element: Element): Box | null {
+    const tree = this._tree;
+    const found = tree && this._skippedBoxOf(tree, element);
+    return found && isScroller(found.box) ? found.box : null;
+  }
+
+  /**
+   * A page's scroll of a scroll container `content-visibility: hidden`
+   * skips: its offset kept as any container's is, which the layout of what
+   * is skipped applies (`_layOutSkipped`), and the boxes of that layout
+   * moved to it, as nothing draws them. Null where no such container is.
+   */
+  private _scrollSkipped(
+    element: Element,
+    to: { x?: number; y?: number },
+  ): ScrollOffset | null {
+    const box = this._skippedScrollerOf(element);
+    if (!box) return null;
+    this._scrolledBy.add(element);
+    const s = this._scale;
+    const was = scrollStateOf(box);
+    const at = scrollContent(
+      box,
+      to.x === undefined ? was.x : to.x * s + was.originX,
+      to.y === undefined ? was.y : to.y * s + was.originY,
+      translate,
+    );
+    const offset = {
+      x: (at.x - was.originX) / s,
+      y: (at.y - was.originY) / s,
+    };
+    if (offset.x || offset.y) this._scrollOffsets.set(element, offset);
+    else this._scrollOffsets.delete(element);
+    return offset;
+  }
+
   private _scrollerOf(element: Element): Box | null {
     const tree = this._tree;
     if (!tree) return null;
@@ -22896,7 +23370,8 @@ function changesCascade(
         ((name === 'href' ||
           name === 'media' ||
           name === 'disabled' ||
-          name === 'title') &&
+          name === 'title' ||
+          name === 'type') &&
           isSheetLink(el))
       );
     case 'meta':
@@ -25344,9 +25819,10 @@ function snapAreasIn(container: Box, at: SnapPlace): SnapArea[] {
   const out: SnapArea[] = [];
   const walk = (b: Box): void => {
     for (const child of b.children) {
-      if (canBeArea(child) && holdsArea(container, child)) {
-        const area = areaAt(child, at);
-        if (area) out.push(area);
+      if (canBeArea(child)) {
+        const axes = holdsArea(container, child);
+        const area = axes && areaAt(child, at);
+        if (area) out.push(axes === 'xy' ? area : { ...area, only: axes });
       }
       walk(child);
     }
@@ -25368,9 +25844,11 @@ function areaIn(
   if (!canBeArea(box, anyAlign)) return null;
   let a = box.parent;
   while (a && a !== container) a = a.parent;
-  if (!a || !holdsArea(container, box)) return null;
+  const axes = a && holdsArea(container, box);
+  if (!axes) return null;
   const area = areaAt(box, at);
-  return area ? [area] : null;
+  if (!area) return null;
+  return [axes === 'xy' ? area : { ...area, only: axes }];
 }
 
 /** Whether a box can be a snap area: an element's or a pseudo-element's,
@@ -25386,14 +25864,24 @@ function canBeArea(box: Box, anyAlign = false): boolean {
   );
 }
 
-/** Whether a container is a box's nearest scroll container on its
- *  containing blocks: one positioned past a scroll container inside it is
- *  its own. */
-function holdsArea(container: Box, box: Box): boolean {
+/**
+ * On which axes a container is a box's nearest scroll container on its
+ * containing blocks: one positioned past a scroll container inside it is
+ * its own. A scroll container between them that scrolls on one axis alone
+ * — the other `clip` — takes the box on that axis and leaves it the outer
+ * one's on the other (CSS Overflow 4, single-axis scroll containers; CSS
+ * Scroll Snap 1, 5.1). Null where it is none of the container's.
+ */
+function holdsArea(container: Box, box: Box): 'x' | 'y' | 'xy' | null {
+  let x = true;
+  let y = true;
   for (let a = box.parent; a && a !== container; a = a.parent) {
-    if (isScroller(a) && scrollMoves(a, box)) return false;
+    if (!isScroller(a) || !scrollMoves(a, box)) continue;
+    if (scrollsAlong(a.style, 'x')) x = false;
+    if (scrollsAlong(a.style, 'y')) y = false;
+    if (!x && !y) return null;
   }
-  return true;
+  return x && y ? 'xy' : x ? 'x' : 'y';
 }
 
 function areaAt(box: Box, at: SnapPlace): SnapArea | null {

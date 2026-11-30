@@ -971,3 +971,271 @@ function anonymous(name: string): CounterStyleRule | undefined {
   ANONYMOUS.set(name, rule);
   return rule;
 }
+
+// --- `CSSCounterStyleRule` ----------------------------------------------------
+
+/** The descriptors a `CSSCounterStyleRule` has (CSS Counter Styles 3, 9),
+ *  in the order its text is written. */
+export const COUNTER_STYLE_DESCRIPTORS = [
+  'system',
+  'symbols',
+  'additive-symbols',
+  'negative',
+  'prefix',
+  'suffix',
+  'range',
+  'pad',
+  'fallback',
+  'speak-as',
+] as const;
+
+/** Whether a name is one an `@counter-style` rule may take (3): an
+ *  identifier, other than `none`, the CSS-wide keywords and the styles no
+ *  rule may define again. */
+export function counterStyleNameAllowed(name: string): boolean {
+  const words = name.trim().split(/\s+/);
+  if (words.length !== 1 || !words[0]) return false;
+  const tokens = tokenize(words[0]);
+  if (tokens?.length !== 1 || tokens[0].kind !== 'ident') return false;
+  const ident = tokens[0].name;
+  return (
+    !FIXED_NAMES.has(ident.toLowerCase()) &&
+    !/^none$/i.test(ident) &&
+    !CSS_WIDE.test(ident)
+  );
+}
+
+/** An identifier written so it reads back as itself (CSSOM 2.1,
+ *  "serialize an identifier"). */
+function identText(name: string): string {
+  let out = '';
+  const chars = [...name];
+  chars.forEach((c, i) => {
+    const code = c.codePointAt(0)!;
+    if (code === 0) out += '�';
+    else if (
+      (code >= 1 && code <= 0x1f) ||
+      code === 0x7f ||
+      (/\d/.test(c) && (i === 0 || (i === 1 && chars[0] === '-')))
+    ) {
+      out += `\\${code.toString(16)} `;
+    } else if (i === 0 && c === '-' && chars.length === 1) out += '\\-';
+    else if (code >= 0x80 || /[\w-]/.test(c)) out += c;
+    else out += `\\${c}`;
+  });
+  return out;
+}
+
+/** A string as CSSOM writes one: in double quotes. */
+function stringText(text: string): string {
+  return `"${text.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`;
+}
+
+/** A token written again, a function's arguments after a comma and a
+ *  space each. */
+function tokenText(token: Token): string {
+  switch (token.kind) {
+    case 'string':
+      return stringText(token.text);
+    case 'url':
+      return `url(${stringText(token.url)})`;
+    case 'image-set':
+      return token.text;
+    case 'ident':
+      return identText(token.name);
+    case 'number':
+      return String(token.value);
+    case 'function':
+      return `${token.name}(${token.args
+        .map((arg) => arg.map(tokenText).join(' '))
+        .join(', ')})`;
+  }
+}
+
+/** The functions an `<image>` is (CSS Images 3, 2). */
+const IMAGE_FUNCTIONS =
+  /^(?:(?:-webkit-)?(?:repeating-)?(?:linear|radial|conic)-gradient|image|cross-fade|element|paint)$/i;
+
+/** A `<symbol>` as it is written in the OM: a string, an identifier other
+ *  than a CSS-wide keyword, or an image — which counts as one here,
+ *  though no counter draws it. */
+function symbolText(token: Token | undefined): string | null {
+  if (!token) return null;
+  if (token.kind === 'string' || token.kind === 'url') return tokenText(token);
+  if (token.kind === 'image-set') return token.text;
+  if (token.kind === 'ident') {
+    return CSS_WIDE.test(token.name) ? null : identText(token.name);
+  }
+  if (token.kind === 'function' && IMAGE_FUNCTIONS.test(token.name)) {
+    return tokenText(token);
+  }
+  return null;
+}
+
+/** A `<counter-style-name>`: a `<custom-ident>` other than `none`. */
+function counterNameText(token: Token | undefined): string | null {
+  if (token?.kind !== 'ident') return null;
+  if (/^none$/i.test(token.name) || CSS_WIDE.test(token.name)) return null;
+  return identText(token.name);
+}
+
+/** A non-negative `<integer>` and a symbol, in either order, as `N sym`. */
+function weightedText(tokens: Token[] | null): string | null {
+  if (tokens?.length !== 2) return null;
+  const [a, b] = tokens;
+  const [n, s] = a.kind === 'number' ? [a, b] : [b, a];
+  const symbol = symbolText(s);
+  if (
+    n.kind !== 'number' ||
+    !Number.isInteger(n.value) ||
+    n.value < 0 ||
+    symbol === null
+  ) {
+    return null;
+  }
+  return `${n.value} ${symbol}`;
+}
+
+/**
+ * A descriptor's value as a `CSSCounterStyleRule` serializes it (CSS
+ * Counter Styles 3, 9), or null where the descriptor's grammar refuses it.
+ * Each value is read by the grammar alone: whether the rule's system has
+ * the symbols it needs is the rule's to ask (`counterStyleRule`).
+ */
+export function counterStyleDescriptorText(
+  prop: string,
+  value: string,
+): string | null {
+  const name = prop.trim().toLowerCase();
+  if (name === 'additive-symbols') {
+    const out: string[] = [];
+    let last = Infinity;
+    for (const part of splitTopLevelCommas(integers(value, true))) {
+      const text = weightedText(tokenize(part));
+      if (text === null) return null;
+      const weight = Number(text.slice(0, text.indexOf(' ')));
+      if (weight >= last) return null;
+      last = weight;
+      out.push(text);
+    }
+    return out.length ? out.join(', ') : null;
+  }
+  if (name === 'range') {
+    if (value.trim().toLowerCase() === 'auto') return 'auto';
+    const out: string[] = [];
+    for (const part of splitTopLevelCommas(integers(value, false))) {
+      const tokens = tokenize(part);
+      if (tokens?.length !== 2) return null;
+      const bound = (token: Token): number | 'infinite' | null => {
+        if (token.kind === 'ident' && token.name.toLowerCase() === 'infinite') {
+          return 'infinite';
+        }
+        return token.kind === 'number' && Number.isInteger(token.value)
+          ? token.value
+          : null;
+      };
+      const lo = bound(tokens[0]);
+      const hi = bound(tokens[1]);
+      if (lo === null || hi === null) return null;
+      if (typeof lo === 'number' && typeof hi === 'number' && lo > hi) {
+        return null;
+      }
+      out.push(`${lo} ${hi}`);
+    }
+    return out.length ? out.join(', ') : null;
+  }
+  const tokens = tokenize(
+    name === 'pad' ? integers(value, true) : integers(value, false),
+  );
+  if (!tokens?.length) return null;
+  switch (name) {
+    case 'system': {
+      const first = tokens[0];
+      if (first.kind !== 'ident') return null;
+      const kind = first.name.toLowerCase();
+      if (kind === 'extends') {
+        const target = tokens.length === 2 ? counterNameText(tokens[1]) : null;
+        return target === null ? null : `extends ${target}`;
+      }
+      if (kind === 'fixed') {
+        if (tokens.length === 1) return 'fixed';
+        const n = tokens[1];
+        if (
+          tokens.length > 2 ||
+          n.kind !== 'number' ||
+          !Number.isInteger(n.value)
+        ) {
+          return null;
+        }
+        return `fixed ${n.value}`;
+      }
+      return tokens.length === 1 &&
+        /^(?:cyclic|numeric|alphabetic|symbolic|additive)$/.test(kind)
+        ? kind
+        : null;
+    }
+    case 'symbols': {
+      const out = tokens.map(symbolText);
+      return out.every((s): s is string => s !== null) ? out.join(' ') : null;
+    }
+    case 'negative': {
+      if (tokens.length > 2) return null;
+      const out = tokens.map(symbolText);
+      return out.every((s): s is string => s !== null) ? out.join(' ') : null;
+    }
+    case 'prefix':
+    case 'suffix':
+      return tokens.length === 1 ? symbolText(tokens[0]) : null;
+    case 'pad':
+      return weightedText(tokens);
+    case 'fallback':
+      return tokens.length === 1 ? counterNameText(tokens[0]) : null;
+    case 'speak-as': {
+      if (tokens.length !== 1 || tokens[0].kind !== 'ident') return null;
+      const word = tokens[0].name.toLowerCase();
+      if (/^(?:auto|bullets|numbers|words|spell-out)$/.test(word)) return word;
+      return counterNameText(tokens[0]);
+    }
+  }
+  return null;
+}
+
+/**
+ * An `@counter-style` rule read for its `CSSCounterStyleRule`: its name,
+ * and each descriptor its block gives a value the grammar takes, the last
+ * such of a name standing, serialized. Null where the name is no counter
+ * style's, which leaves the rule out of `cssRules`.
+ */
+export function counterStyleRuleParts(
+  prelude: string,
+  declarations: readonly Declaration[],
+): { name: string; descriptors: Record<string, string> } | null {
+  if (!counterStyleNameAllowed(prelude)) return null;
+  const descriptors: Record<string, string> = {};
+  for (const { prop, value } of declarations) {
+    const name = prop.toLowerCase();
+    if (!(COUNTER_STYLE_DESCRIPTORS as readonly string[]).includes(name)) {
+      continue;
+    }
+    const text = counterStyleDescriptorText(name, value);
+    if (text !== null) descriptors[name] = text;
+  }
+  return { name: prelude.trim(), descriptors };
+}
+
+/** Whether descriptors, as `counterStyleRuleParts` serializes them, make a
+ *  rule its system can count with (3.1, 3.8). */
+export function counterStyleDescriptorsWork(
+  descriptors: Record<string, string>,
+): boolean {
+  return (
+    counterStyleRule(
+      'x',
+      Object.entries(descriptors).map(([prop, value]) => ({
+        prop,
+        value,
+        important: false,
+      })) as Declaration[],
+    ) !== null
+  );
+}

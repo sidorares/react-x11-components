@@ -1091,6 +1091,9 @@ interface Filled {
   /** Where each unit of a row of boxes side by side was set, where a
    *  break fell inside the row (`Parallel`). */
   lanes: Map<Unit, LanePlace>;
+  /** How far down the strip what cannot break hangs out of each column
+   *  it stands first in. */
+  hang: number[];
 }
 
 /**
@@ -1184,6 +1187,7 @@ function fill(
   const shifts: { y: number; shift: number }[] = [];
   const taken: Taken[] = [];
   const lanes = new Map<Unit, LanePlace>();
+  const hang: number[] = [];
   const roomed = new Set<number>();
   /** Where to break, for a break before a group: before it, or, where a
    *  break there is avoided (`break-before` or `break-after: avoid`), at
@@ -1469,6 +1473,14 @@ function fill(
       // to break before it: the edge hangs out (where Blink breaks before
       // the edge, as a last resort)
       over = true;
+      // what cannot break and hangs out takes the boxes it is in on with
+      // it: their piece in the column goes as far down as it does, as
+      // Blink grows a fragment over monolithic content that overflows its
+      // fragmentainer (WPT's css-break/flexbox/monolithic-overflow-003)
+      if (!group.block && !group.sliced) {
+        const c = starts.length - 1;
+        hang[c] = Math.max(hang[c] ?? -Infinity, group.end);
+      }
       i += 1;
       goesOn = false;
       continue;
@@ -1530,7 +1542,18 @@ function fill(
     at = shunned(at);
     next(at, groups[at].top, false);
   }
-  return { starts, tops, cut, shortage, over, lifts, ats, taken, lanes };
+  return {
+    starts,
+    tops,
+    cut,
+    shortage,
+    over,
+    lifts,
+    ats,
+    taken,
+    lanes,
+    hang,
+  };
 }
 
 /** The lines of a block that a line is among, in order: the groups about
@@ -2089,6 +2112,7 @@ export function layoutColumns(
     room: (c) => at[c] + heightOf(c) - lifts[c] - (breaks?.[c + 1]?.drop ?? 0),
     breaks,
     lanes: done.lanes.size ? done.lanes : undefined,
+    hang: done.hang.length ? done.hang : undefined,
   });
   const main = placing(tops);
   // a box whose room a break took some of: what it holds stands where the
@@ -2875,6 +2899,8 @@ interface Placing {
   lanes?: Map<Unit, LanePlace>;
   lane?: Map<number, number>;
   base?: Placing;
+  /** How far down the strip what cannot break hangs out of each column. */
+  hang?: number[];
 }
 
 /** The columns as a lane of a row of boxes side by side has them: each
@@ -3182,8 +3208,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       if (c > first && !toRowEnd && to.tops[c] >= end - EPS) break;
       if (own && c > first && left <= EPS) break;
       const from = c === first ? was.y : to.tops[c];
-      const until =
-        c === last ? end : toRowEnd ? to.room(c) : Math.min(end, to.room(c));
+      // past the column's foot where what cannot break in the box hangs
+      // out of it
+      const hung = to.hang?.[c];
+      const foot =
+        hung !== undefined && hung > to.room(c) && hung > from && hung <= end
+          ? hung
+          : to.room(c);
+      const until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
       let y = from + to.dy(c);
       let height = Math.max(0, until - from);
       if (to.breaks) {
