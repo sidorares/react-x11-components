@@ -4067,6 +4067,36 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
+  // a worker's thread had a table of its own, so a page and its worker
+  // could both hold one exclusive lock
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onmessage = function (e) {" +' +
+      "  \"  if (e.data === 'try') navigator.locks.request('w', { ifAvailable: true }, function (l) { postMessage('try:' + l); });\" +" +
+      "  \"  if (e.data === 'query') navigator.locks.query().then(function (q) { postMessage('held:' + q.held.map(function (h) { return h.name; }).join()); });\" +" +
+      "  \"  if (e.data === 'wait') navigator.locks.request('w', function (l) { postMessage('got:' + l.mode); });\" +" +
+      '  "};";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'var heard = [];' +
+      'var release;' +
+      'navigator.locks.request("w", function () { return new Promise(function (go) { release = go; }); });' +
+      'w.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (heard.length === 1) w.postMessage("query");' +
+      '  else if (heard.length === 2) { w.postMessage("wait"); setTimeout(function () { heard.push("released"); release(); }, 50); }' +
+      '  else document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      'w.postMessage("try");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
   // Google's sign-in page aborts a request whose body is on the way, and
   // the body's read rejected with nothing to catch it
