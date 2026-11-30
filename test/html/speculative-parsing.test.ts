@@ -427,8 +427,8 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
     HEAD +
       '<script src=plain.js type=text/plain></script><script src=nm.js nomodule></script>' +
       '<link href=norel.css><link rel="stylesheet" href=disabled.css disabled>' +
-      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
-      '<link rel=preload as=style href=ps.css>' +
+      '<link rel=preload as=fetch href=pf.json><link rel=preload href=pnone.js>' +
+      '<link rel=preload as=image href=pm.png media="not all">' +
       '<body><img src=lazy.png loading=lazy><img data-src=data.png>' +
       '<picture><source srcset=plain.png type=text/plain><img></picture>' +
       '<picture><source srcset=nomatch.png media="not all"><img></picture>' +
@@ -436,8 +436,47 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
       '<template><img src=template.png></template>',
     { held },
   );
-  // a preload is asked for where it is a sheet's, as the parse asks for it
-  assert.deepEqual(doc.speculated(), ['stylesheet ps.css']);
+  assert.deepEqual(doc.speculated(), []);
+});
+
+test('a preload is asked for ahead of the parse as what it preloads', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
+      '<link rel=preload as=style href=ps.css>' +
+      '<link rel=preload as=font href=pf.woff2 crossorigin>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'font pf.woff2',
+    'image pi.png',
+    'script ps.js',
+    'stylesheet ps.css',
+  ]);
+  const font = doc.asked.find((r) => r.speculative && r.kind === 'font')!;
+  assert.equal(font.cors?.mode, 'anonymous', 'by CORS, as its element says');
+});
+
+test('what the parse itself makes asks for what a preload preloads', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    // no script before them, so the parse waits at nothing and reads none
+    // of them ahead
+    '<!doctype html><html id=root><head>' +
+      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
+      '<link rel=preload as=font href=pf.woff2 crossorigin>' +
+      '<link rel=preload as=fetch href=pf.json>',
+    { held },
+  );
+  const asked = doc.asked.filter((r) => !r.speculative);
+  const of = (end: string) => asked.filter((r) => r.url.endsWith(end));
+  assert.equal(of('pi.png').length, 1);
+  assert.equal(of('pi.png')[0].kind, 'image');
+  assert.equal(of('ps.js')[0]?.kind, 'script');
+  assert.equal(of('pf.woff2')[0]?.kind, 'font');
+  assert.equal(of('pf.woff2')[0]?.cors?.mode, 'anonymous');
+  assert.equal(of('pf.json').length, 0, 'nothing here asks for a fetch');
 });
 
 test('a speculative request goes by the <base> and the <meta name=referrer> before it, and by CORS where its element says', async () => {
@@ -529,4 +568,15 @@ test('nothing is read ahead where the response says no linked resource is worth 
     },
   );
   assert.deepEqual(doc.speculated(), []);
+});
+
+test('a stylesheet link whose type is no CSS is not asked for ahead of the parse', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=stylesheet href=plain.css type=text/plain>' +
+      '<link rel=stylesheet href=css.css type="text/css; charset=utf-8">',
+    { held },
+  );
+  assert.deepEqual(doc.speculated(), ['stylesheet css.css']);
 });
