@@ -1505,6 +1505,12 @@ export interface ComputedStyle {
    *  (`css/motion.ts`), which is one of its transforms, between `scale` and
    *  `transform`; null where `offset-path` is `none`. */
   motion: Motion | null;
+  /** `offset-path` as written, which the motion is laid down from: the
+   *  passive record holds its serialization, whose numbers are rounded as
+   *  a browser rounds them to read back, and a path a hair off draws a few
+   *  pixels apart from the same path written exactly; null where the
+   *  record is as written. */
+  offsetPathText: string | null;
   /** `transform-origin`: the point a transform turns and scales about,
    *  from the border box's top left, a percentage of its width and height. */
   transformOrigin: [Len, Len];
@@ -2367,6 +2373,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scale: null,
     transform: null,
     motion: null,
+    offsetPathText: null,
     transformOrigin: [{ pct: 50 }, { pct: 50 }],
     transformOriginZ: 0,
     perspective: null,
@@ -3191,6 +3198,10 @@ export function applyDeclaration(
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const kept = passive.computed ? passive.computed(taken, ctx) : taken;
     style[key] = { ...style[key], [name]: kept };
+    if (name === 'offset-path') {
+      const text = value.trim();
+      style.offsetPathText = text === kept ? null : text;
+    }
     if (name === 'column-height' || name === 'column-wrap') {
       columnRows(style, ctx);
     }
@@ -11575,6 +11586,7 @@ function inheritOne(
     if (v === undefined) delete next[name];
     else next[name] = v;
     style[key] = next;
+    if (name === 'offset-path') style.offsetPathText = parent.offsetPathText;
     if (name === 'column-height' || name === 'column-wrap') {
       style.columnHeight = parent.columnHeight;
       style.columnWrap = parent.columnWrap;
@@ -11831,7 +11843,11 @@ function motionOf(
   if (ctx) motionUnits = ctx;
   const units = ctx ?? motionUnits;
   const p = style.passive;
-  const written = p['offset-path'];
+  const kept = p['offset-path'];
+  const written =
+    kept === undefined || kept === 'none'
+      ? kept
+      : (style.offsetPathText ?? kept);
   if (written === undefined || written === 'none' || !units) {
     style.motion = written === undefined ? null : (parent?.motion ?? null);
     if (written === 'none') style.motion = null;
