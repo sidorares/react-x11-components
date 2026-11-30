@@ -160,7 +160,18 @@ function spacingText(
 }
 
 function px(device: number, scale: number): string {
-  return `${num(device / scale)}px`;
+  return `${digits6(device / scale)}px`;
+}
+
+/** A length as Chrome writes one: six significant digits, so a quarter of
+ *  a sixteenth of a pixel is kept (`10.4375px`), and a fraction of float
+ *  noise is not. Past a million it goes by `num`, where `%.6g` would write
+ *  an exponent no page expects of a length. */
+function digits6(n: number): string {
+  if (!Number.isFinite(n) || Math.abs(n) >= 1e6) return num(n);
+  if (Math.abs(n) < 1e-6) return '0';
+  const r = Number(n.toPrecision(6));
+  return Object.is(r, -0) || r === 0 ? '0' : String(r);
 }
 
 /** A computed length: pixels, a percentage, `calc()` of the two, `auto`. */
