@@ -1221,6 +1221,20 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** A `navigator.locks` op where this realm's locks are another thread's:
+   *  a worker's, whose page process holds the origin's (`page-channels.ts`),
+   *  which tells it what it was granted and what was stolen as
+   *  `__lockGranted` and `__lockStolen`. `client` is this realm's, which
+   *  its requests and releases go by. */
+  locks?(
+    origin: string,
+    client: string,
+    op: 'request' | 'release' | 'query',
+    id: number,
+    name: string,
+    exclusive: boolean,
+    flags: string,
+  ): Primitive;
   userAgent: string;
   language: string;
   /** The label of the encoding the host decoded the document from. */
@@ -2714,6 +2728,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
+  readonly frozen?: boolean;
 }
 
 /**
@@ -3091,6 +3107,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** The document in the back-forward cache let go of, with the page it is
+   *  in (`ScriptRunner._letGo`): what it holds another asked about. */
+  letGo: (() => void) | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -9645,6 +9664,17 @@ export class DomHost {
       // a page's `navigator.locks` (`page-channels.ts`)
       case 'lockRequest':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'request',
+            Number(a),
+            text(b),
+            c === true,
+            text(d),
+          );
+        }
         return requestLock(
           this._origin(),
           {
@@ -9654,17 +9684,40 @@ export class DomHost {
             client: this._lockClient,
             granted: this._lockGranted,
             stolen: this._lockStolen,
+            frozen: () => !!this.entries?.frozen,
+            evict: () => this.letGo?.(),
           },
           text(d).includes('i'),
           text(d).includes('s'),
         );
       case 'lockRelease':
-        if (!this.originless) {
-          releaseLock(this._origin(), Number(a), this._lockClient);
-        }
+        if (this.originless) return null;
+        if (this._seams.locks) {
+          const origin = this._origin();
+          this._seams.locks(
+            origin,
+            this._lockClient,
+            'release',
+            Number(a),
+            '',
+            false,
+            '',
+          );
+        } else releaseLock(this._origin(), Number(a), this._lockClient);
         return null;
       case 'lockQuery':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'query',
+            0,
+            '',
+            false,
+            '',
+          );
+        }
         return queryLocks(this._origin());
       case 'lockClient':
         return this._lockClient;
