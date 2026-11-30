@@ -6663,6 +6663,14 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
 
+**A `@font-face`'s descriptors are read by their own grammar, and no
+property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
+A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
+`declarationsIn` holds a declaration to its property, which refused `font-weight: auto` and every range, and kept `src: local(A) dummy()`.
+`FontFace`'s `style`, `weight` and `stretch` write what the rule wrote (`FontFaceRule.written`), a range in the order written, where what matching reads is in order and an oblique an italic.
+The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
+So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+
 **`font` reads what the shorthand can say, and nothing where it cannot.**
 `fontText` (`computed.ts`) writes it from what `font-family` and `font-size`
 answer, and reads `''` where a longhand holds a value it has no way to say, as

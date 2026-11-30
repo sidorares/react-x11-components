@@ -19,6 +19,10 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
+import {
+  faceDescriptor,
+  faceDescriptorName,
+} from '../css/font-face-descriptors.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
 import { parseFilter } from '../css/filter.js';
@@ -2225,6 +2229,63 @@ function declarationPriority(
 ): string {
   const found = standingDeclaration(declarationsIn(block), name);
   return found?.important ? 'important' : '';
+}
+
+/** A `@font-face` block's descriptors (`font-face-descriptors.ts`): each
+ *  in the form it reads back, under the name it is kept by, what is none
+ *  of its grammar dropped and the last of each name standing. A
+ *  descriptor takes no `!important`, which drops it. */
+function faceDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out = new Map<
+    string,
+    { prop: string; value: string; important: boolean }
+  >();
+  // read as written: a descriptor's grammar is its own, and no property's
+  // (`declarationsIn` holds each to its property's)
+  for (const d of block ? parseDeclarations(block) : []) {
+    if (d.important) continue;
+    const prop = faceDescriptorName(d.prop);
+    const value = faceDescriptor(prop, d.value);
+    if (value === null) continue;
+    out.delete(prop);
+    out.set(prop, { prop, value: value ?? d.value, important: false });
+  }
+  return [...out.values()];
+}
+
+/** `getPropertyValue` of a `@font-face`'s descriptor. */
+function faceDeclarationValue(
+  block: string | null | undefined,
+  name: string,
+): string {
+  const prop = faceDescriptorName(name);
+  return faceDeclarations(block).find((d) => d.prop === prop)?.value ?? '';
+}
+
+/** A `@font-face` block with a descriptor set, or null where the value is
+ *  none of its grammar; an empty one removes it. */
+function withFaceDescriptor(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+): string | null {
+  const prop = faceDescriptorName(name);
+  const raw = value.trim();
+  const said = raw ? faceDescriptor(prop, raw) : '';
+  if (said === null) return null;
+  const decls = faceDeclarations(block);
+  const at = decls.findIndex((d) => d.prop === prop);
+  const kept = decls.filter((d) => d.prop !== prop);
+  if (raw) {
+    kept.splice(at < 0 ? kept.length : at, 0, {
+      prop,
+      value: said ?? raw,
+      important: false,
+    });
+  }
+  return serializeDeclarations(kept);
 }
 
 /** The properties a block declares, in order, joined by commas. */
@@ -6081,17 +6142,27 @@ export class DomHost {
       // the same of a rule's block, handed over as its text, which the
       // facade writes back to the rule itself (`replaceRule`)
       case 'blockValue':
-        return declarationValue(text(a), text(b));
+        return c === 'font-face'
+          ? faceDeclarationValue(text(a), text(b))
+          : declarationValue(text(a), text(b));
       case 'blockPriority':
-        return declarationPriority(text(a), text(b));
+        return c === 'font-face' ? '' : declarationPriority(text(a), text(b));
       case 'blockNames':
-        return declarationNames(text(a));
+        return b === 'font-face'
+          ? faceDeclarations(text(a))
+              .map((d) => d.prop)
+              .join(',')
+          : declarationNames(text(a));
       // the style fields a property sets, joined by commas, a shorthand's
       // its longhands': what replacing an animation counts properties by
       case 'longhands':
         return fieldsOfProperty(text(a)).join(',');
       case 'blockText':
-        return declarationText(text(a));
+        return b === 'font-face'
+          ? serializeDeclarations(faceDeclarations(text(a)))
+          : declarationText(text(a));
+      case 'faceBlockSet':
+        return withFaceDescriptor(text(a), text(b), text(c));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
       // a keyframe's block, without what no keyframe takes: the animation
