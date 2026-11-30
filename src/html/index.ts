@@ -1870,6 +1870,8 @@ export function makeHtmlHandle(
       nodeRef.current?.atViewport(element) ?? false,
     viewportMoves: (element: Element) =>
       nodeRef.current?.viewportMoves(element) ?? 'xy',
+    elementRects: (element: Element) =>
+      nodeRef.current?.elementRects(element) ?? null,
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     scrollGestureOwed: (element: Element | null) =>

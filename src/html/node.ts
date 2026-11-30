@@ -8734,6 +8734,23 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where each of an element's fragments is drawn, in the coordinates
+   * `elementRect` answers in (`getClientRects()`, CSSOM View 6.1): a box's
+   * border box, or its pieces where columns break it, and an inline box's
+   * fragment on each line it is on. Null where it has no box.
+   */
+  elementRects(element: Element): Rect[] | null {
+    this._settleRead();
+    const tree = this._tree;
+    const box = tree ? this._ownBoxOf(tree, element) : null;
+    const fragments = tree && box ? this._fragmentsOf(tree, box) : null;
+    if (!fragments) return null;
+    return fragments.each.map((r) =>
+      this._moveToViewport(box!, throughTransforms(r, box)),
+    );
+  }
+
+  /**
    * Where an element a `<foreignObject>` holds was laid out, in the object's
    * user units from its corner, with the object: null for one in no object.
    * It is in no box of the document's, and what the drawing's matrices do
@@ -10036,7 +10053,7 @@ export class HtmlViewNode extends Node {
   private _fragmentsOf(
     tree: BoxTree,
     box: Box,
-  ): { first: Rect; all: Rect } | null {
+  ): { first: Rect; all: Rect; each: Rect[] } | null {
     // a `<br>` is a break on a line, and no block: where the line has it
     if (box.kind !== 'inline' && box.kind !== 'text' && box.kind !== 'break') {
       const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
@@ -10048,9 +10065,15 @@ export class HtmlViewNode extends Node {
         return {
           first: { x: p.x, y: p.y, width: p.width, height: p.height },
           all: rect,
+          each: pieces.map((q) => ({
+            x: q.x,
+            y: q.y,
+            width: q.width,
+            height: q.height,
+          })),
         };
       }
-      return { first: rect, all: rect };
+      return { first: rect, all: rect, each: [rect] };
     }
     const bands: Rect[] = [];
     const fonts = this._layouts?.fonts ?? null;
@@ -10105,14 +10128,14 @@ export class HtmlViewNode extends Node {
         width: 0,
         height: band.height,
       };
-      return { first: rect, all: rect };
+      return { first: rect, all: rect, each: [rect] };
     }
     if (bands.length) {
       let all = bands[0];
       for (let i = 1; i < bands.length; i += 1) {
         all = unionRect(all, bands[i]);
       }
-      return { first: bands[0], all };
+      return { first: bands[0], all, each: bands };
     }
     // on no line, where its block has none: text set at no size takes
     // no room and gets no box, and CSS puts it on lines of no height
@@ -10147,7 +10170,7 @@ export class HtmlViewNode extends Node {
       }
       rect = empty[0];
     }
-    return { first: rect, all: rect };
+    return { first: rect, all: rect, each: [rect] };
   }
 
   /**

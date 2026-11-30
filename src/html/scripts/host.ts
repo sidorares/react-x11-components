@@ -996,6 +996,10 @@ export interface HandleInternals {
    *  viewport, and for a fixed box anchored to something in the document,
    *  those it follows its anchor on (`HtmlViewNode.viewportMoves`). */
   viewportMoves?(element: Element): string;
+  /** Each of an element's fragments, in `elementRect`'s coordinates
+   *  (`HtmlViewNode.elementRects`): `getClientRects()`. Null where it has
+   *  no box. */
+  elementRects?(element: Element): Rect[] | null;
   /** An element's padding box and its top and left borders, in CSS
    *  pixels, where it is no scroll container, as `clientWidth` and its
    *  kin read it; null where its box is none or inline
@@ -1947,6 +1951,7 @@ const NODE_READS = new Set([
   'pickFiles',
   'pointerHover',
   'rect',
+  'rects',
   'reset',
   'scrollElement',
   'scrollInsets',
@@ -7939,6 +7944,16 @@ export class DomHost {
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
         return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+      }
+      // each fragment, flat, four numbers a rectangle; '' where the element
+      // has one alone, or none, which `rect` answers for
+      case 'rects': {
+        this.flush();
+        const rects = this._handle.elementRects?.(this._element(a));
+        if (!rects || rects.length < 2) return '';
+        return rects
+          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
+          .join(',');
       }
       // the axes a scroll of the viewport moves an element on: none for one
       // fixed to it, or in one that is, but those a fixed box follows its

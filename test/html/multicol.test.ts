@@ -3209,3 +3209,37 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
 });
+
+test("an element broken across columns has a client rect a fragment: a block's pieces, an inline box's lines", async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      '#c{columns:3;column-gap:10px;width:290px;column-fill:auto;height:40px;' +
+      'font:20px/1 monospace;orphans:1;widows:1}</style></head><body>' +
+      '<div id="c"><div id="b" style="height:100px"></div></div>' +
+      '<div style="columns:2;column-gap:0;width:100px;column-fill:auto;height:40px;' +
+      'font:20px/1 monospace;orphans:1;widows:1">' +
+      '<span id="s">ab ab ab ab</span></div></body></html>',
+    400,
+  );
+  const el = view(node);
+  const rects = (id: string) =>
+    el
+      .elementRects(findById(el.document, id) as never)!
+      .map((r) => [r.x, r.y, r.width, r.height].map(Math.round));
+  assert.deepStrictEqual(rects('b'), [
+    [0, 0, 90, 40],
+    [100, 0, 90, 40],
+    [200, 0, 90, 20],
+  ]);
+  const s = rects('s');
+  assert.equal(s.length, 4, JSON.stringify(s));
+  assert.deepStrictEqual(
+    s.map(([x, y]) => [x, y - s[0][1]]),
+    [
+      [0, 0],
+      [0, 20],
+      [50, 0],
+      [50, 20],
+    ],
+  );
+});
