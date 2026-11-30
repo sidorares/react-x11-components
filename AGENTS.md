@@ -8836,6 +8836,14 @@ shadow, are drawn from a copy of ntk's layout whose runs are cut at the
 highlight's characters (`cutRun`, `inColours`, `onlyOf`), since ntk's text
 shadow sets each run on a whole pixel and a cast glyph came out a pixel
 aside; other engines cast, clipped to the bands.
+A highlight's background is handed to paint as a colour a context takes,
+never `currentColor`: the cascade works it out with the highlight's own
+colour, the originating element's where no highlight up the chain sets one
+(`highlightBackground`), and keeps the colour as it computed
+(`backgroundWaits`) for a highlight that inherits it to work out again with
+its own. **Anything new a highlight hands paint in a colour goes through
+the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
+drawn blank.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
