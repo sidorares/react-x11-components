@@ -6784,7 +6784,8 @@ function standsUpright(style: ComputedStyle): boolean {
   return (
     (style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr') &&
-    (style.textOrientation === 'upright' || style.textCombineUpright)
+    (style.textOrientation === 'upright' ||
+      style.textCombineUpright !== 'none')
   );
 }
 
