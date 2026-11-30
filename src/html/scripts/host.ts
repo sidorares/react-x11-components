@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
   faceDescriptor,
@@ -1075,6 +1076,10 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** What the document has painted, as Paint Timing marks it: 0 nothing,
+   *  1 something paintable, 2 something contentful, null with no document
+   *  (`HtmlViewNode.paintTiming`). */
+  paintTiming?(): 0 | 1 | 2 | null;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -4184,6 +4189,10 @@ export class DomHost {
     this.entries.call('__selectionMoved', null);
   }
   private _selectionHeard = false;
+  /** Whether the page's frame has its first contentful paint still to
+   *  mark (`paintTiming`), and what it was last answered. */
+  private _paintsOwed = false;
+  private _paintsSeen: 0 | 1 | 2 = 0;
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
   private _slotsWatched = false;
@@ -4200,6 +4209,17 @@ export class DomHost {
 
   renderingMoved(): void {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
+    // what the page's first paints are marked by, which only a paint
+    // moves, and nothing else wakes a frame for
+    if (this._paintsOwed) {
+      const state = this._handle.paintTiming?.() ?? 0;
+      if (state > this._paintsSeen) {
+        this._paintsSeen = state;
+        this._viewportsWoken = true;
+        this.entries.call('__rendering', null);
+        return;
+      }
+    }
     for (const [id, was] of this._viewports) {
       if (this._viewportKey(id) === was) continue;
       this._viewportsWoken = true;
@@ -8544,6 +8564,17 @@ export class DomHost {
           this._renderBlocking.blocked(a === true) ||
           this._handle.renderBlocked() === true
         );
+      // what the document has painted, as Paint Timing has it: what the
+      // page's frame marks its first paint and its first contentful paint
+      // by, and the host asks again after each paint until both are marked
+      // — `a` is true once it has, which asks nothing
+      case 'paintTiming': {
+        this._paintsOwed = a !== true;
+        if (a === true) return null;
+        const state = this._handle.paintTiming?.() ?? null;
+        this._paintsSeen = state ?? 0;
+        return state;
+      }
       // what a render-blocking element fetches settled
       case 'renderUnblock': {
         const node = this._nodes.get(Number(a));
@@ -8899,6 +8930,12 @@ export class DomHost {
       case 'mediaState': {
         const el = this._element(a);
         const name = text(b);
+        // a video has a frame to show (`mediaReady`): contentful to Paint
+        // Timing from then on
+        if (name === 'framed') {
+          if (el && tagOf(el) === 'video') FRAMED_VIDEOS.add(el);
+          return null;
+        }
         if (name === 'paused' || name === 'muted') {
           this._handle.setMediaState(el, { [name]: c === true });
           // `:muted` reads it, told as an attribute nothing has

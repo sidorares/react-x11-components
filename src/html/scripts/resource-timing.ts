@@ -53,6 +53,9 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     buffer(): unknown[];
     /** An entry the host made of a fetch the document made. */
     add(record: Record<string, unknown>): void;
+    /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
+     *  marked at a rendering update's time. */
+    paint(name: string, paintTime: number): unknown;
   };
 } {
   'use strict';
@@ -338,6 +341,35 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   tag(PerformanceMeasure.prototype, 'PerformanceMeasure');
   Object.defineProperty(PerformanceMeasure, 'length', { value: 0 });
 
+  /** Paint Timing 1: a first paint or a first contentful paint, with the
+   *  PaintTimingMixin's times. Its `presentationTime` is null, since
+   *  nothing says when the window server shows a frame, so its
+   *  `startTime` is its `paintTime`. */
+  class PerformancePaintTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get paintTime(): number {
+      return slotOf(this, 'paintTime').paintTime;
+    }
+    get presentationTime(): number | null {
+      return slotOf(this, 'presentationTime').presentationTime;
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      json.paintTime = this.paintTime;
+      json.presentationTime = this.presentationTime;
+      return json;
+    }
+  }
+  for (const name of ['paintTime', 'presentationTime', 'toJSON']) {
+    Object.defineProperty(PerformancePaintTiming.prototype, name, {
+      enumerable: true,
+    });
+  }
+  tag(PerformancePaintTiming.prototype, 'PerformancePaintTiming');
+  Object.defineProperty(PerformancePaintTiming, 'length', { value: 0 });
+
   /** User Timing 3, 3.1.3, "convert a mark to a timestamp". */
   const markTime = (mark: Any): number => {
     if (typeof mark === 'number') {
@@ -536,6 +568,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceEntry,
       PerformanceMark,
       PerformanceMeasure,
+      PerformancePaintTiming,
       PerformanceResourceTiming,
       PerformanceServerTiming,
     },
@@ -569,6 +602,18 @@ export function installResourceTiming(D: ResourceTimingDeps): {
         });
         addToBuffer(entry);
         D.queue(entry);
+      },
+      paint(name, paintTime) {
+        const entry = new PerformancePaintTiming(KEY);
+        slots.set(entry, {
+          name,
+          entryType: 'paint',
+          startTime: paintTime,
+          duration: 0,
+          paintTime,
+          presentationTime: null,
+        });
+        return entry;
       },
     },
   };

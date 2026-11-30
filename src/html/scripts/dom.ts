@@ -7146,29 +7146,44 @@ export function installDom(
       // no view yet
     }
   };
-  /** First paint timing entries, once a rendering opportunity runs. */
-  let paintsNoted = false;
+  /**
+   * Paint Timing 1, 4.1 "mark paint timing", at each rendering opportunity
+   * until the first contentful paint is marked: the host says what the
+   * document has painted (`HtmlViewNode.paintTiming`) — nothing, something
+   * paintable, something contentful — and a paint that moves it wakes a
+   * frame (`DomHost.renderingMoved`). An entry's `paintTime` is the
+   * rendering update's; its `presentationTime` is null, since nothing says
+   * when the window server shows the frame, so its `startTime` is the
+   * `paintTime`.
+   */
+  let firstPaintMarked = false;
+  let contentfulPaintMarked = false;
+  const markPaint = (name: string, paintTime: number): void => {
+    noteEntry(resourceTiming.internals.paint(name, paintTime));
+  };
   const notePaints = (): void => {
-    if (paintsNoted) return;
-    paintsNoted = true;
-    const startTime = now();
-    for (const name of ['first-paint', 'first-contentful-paint'] as const) {
-      noteEntry(
-        Object.assign(Object.create(PerformancePaintTiming.prototype), {
-          name,
-          entryType: 'paint',
-          startTime,
-          duration: 0,
-          toJSON() {
-            return {
-              name: this.name,
-              entryType: this.entryType,
-              startTime: this.startTime,
-              duration: this.duration,
-            };
-          },
-        }),
-      );
+    if (contentfulPaintMarked) return;
+    let state: unknown;
+    try {
+      state = call('paintTiming', false);
+    } catch {
+      // no view yet: nothing is painted
+      return;
+    }
+    if (state !== 1 && state !== 2) return;
+    const paintTime = now();
+    if (!firstPaintMarked) {
+      firstPaintMarked = true;
+      markPaint('first-paint', paintTime);
+    }
+    if (state === 2) {
+      contentfulPaintMarked = true;
+      markPaint('first-contentful-paint', paintTime);
+      try {
+        call('paintTiming', true);
+      } catch {
+        // no view
+      }
     }
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
@@ -23010,8 +23025,15 @@ export function installDom(
     if (ready <= was) return;
     ask.ready = ready;
     mediaSync(el);
-    // its first frame is in: the document's `load` no longer waits for it
+    // its first frame is in: the document's `load` no longer waits for it,
+    // and a video shows it, which Paint Timing counts as contentful
     if (ready >= 2) mediaDelay(el, false);
+    if (ready >= 2 && was < 2 && el instanceof HTMLVideoElement) {
+      call('mediaState', el._id, 'framed', true);
+      // which no paint follows, since nothing moved: the frame that marks
+      // it is asked for here
+      if (!contentfulPaintMarked) wantFrame();
+    }
     // a `<source>` that loaded ends the selection: no pointer moves again
     if (ask.selection) {
       ask.selection = null;
@@ -36021,12 +36043,6 @@ export function installDom(
     framePerformances.set(doc, made);
     return made;
   };
-  /** Paint Timing 1: `performance.getEntriesByType('paint')` entries. */
-  class PerformancePaintTiming {
-    constructor() {
-      throw new TypeError('Illegal constructor');
-    }
-  }
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
       'mark',
@@ -37953,6 +37969,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
+    'PerformancePaintTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -51801,7 +51819,6 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
-    PerformancePaintTiming,
     MessageEvent,
     MessageChannel,
     MessagePort,
