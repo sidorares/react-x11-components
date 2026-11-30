@@ -132,6 +132,11 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** The value on each axis `font-variation-settings` names (CSS Fonts 4,
+   *  7.7), which the engine sets the face at, over what the weight and the
+   *  width set a face of the document's at (`axes.ts`); absent for
+   *  `normal`. */
+  variations?: Readonly<Record<string, number>>;
   /** The emphasis marks drawn over or under each character (CSS Text
    *  Decoration 3, 3): `emphasisOf`'s, which `emphasisMark` reads back. */
   emphasis?: string;
@@ -8060,6 +8065,11 @@ export function runFor(
   }
   const features = featuresOf(style);
   if (features) run.features = features;
+  // and the axes the page set, one object a value, as the engine compares
+  // them (`axes.ts` puts them over what a face of the document's is set at)
+  if (style.fontVariationSettings) {
+    run.variations = style.fontVariationSettings;
+  }
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
   // (CSS 2.1 11.2): drawn in no ink, it is laid out as it was
