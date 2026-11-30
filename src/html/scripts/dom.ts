@@ -21727,6 +21727,9 @@ export function installDom(
    * one at a quality above `low` is bilinear, premultiplied, where `low`
    * and `pixelated` take the nearest pixel.
    */
+  /** The most pixels an `ImageBitmap` holds: 2^28, a canvas of 16384 by
+   *  16384, as Chrome bounds one. */
+  const BITMAP_MOST_PIXELS = 268435456;
   const croppedPixels = (
     from: Pixels,
     crop: number[] | null,
@@ -21747,6 +21750,15 @@ export function installDom(
       rw !== undefined ? rw : rh !== undefined ? Math.ceil((sw * rh) / sh) : sw;
     const height =
       rh !== undefined ? rh : rw !== undefined ? Math.ceil((sh * rw) / sw) : sh;
+    // a bitmap no larger than a canvas may be: past it the user agent
+    // cannot make one, and the promise rejects (HTML 8.10.1, "If ... cannot
+    // be allocated"), where the allocation threw a RangeError of its own
+    if (width * height > BITMAP_MOST_PIXELS) {
+      throw new DOMException(
+        "Failed to execute 'createImageBitmap': The ImageBitmap could not be allocated.",
+        'InvalidStateError',
+      );
+    }
     const data = new Uint8ClampedArray(width * height * 4);
     const flip = options.imageOrientation === 'flipY';
     const quality = options.resizeQuality ?? 'low';
@@ -21919,19 +21931,25 @@ export function installDom(
               return;
             }
             const bytes = bytesOfBase64(data);
-            const cut = croppedPixels(
-              {
-                data: new Uint8ClampedArray(
-                  bytes.buffer,
-                  bytes.byteOffset,
-                  bytes.length,
-                ),
-                width,
-                height,
-              },
-              crop,
-              options,
-            );
+            let cut: Pixels;
+            try {
+              cut = croppedPixels(
+                {
+                  data: new Uint8ClampedArray(
+                    bytes.buffer,
+                    bytes.byteOffset,
+                    bytes.length,
+                  ),
+                  width,
+                  height,
+                },
+                crop,
+                options,
+              );
+            } catch (error) {
+              reject(error);
+              return;
+            }
             resolve(makeBitmap(cut.width, cut.height, cut.data));
           });
           call('imageDecode', id, base64OfBytes(image._bytes));
