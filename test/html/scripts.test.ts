@@ -1780,6 +1780,67 @@ test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the pr
   ]);
 });
 
+test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page reads and sets as their grammars take them, and the counter is written by', async () => {
+  // WPT css-counter-styles/cssom and counter-style-at-rule/*-syntax: each
+  // descriptor serialized, one its grammar refuses left out, a name no
+  // counter style may take no rule; a setter that its grammar refuses,
+  // or that would change the system's algorithm, does nothing, and one
+  // it takes writes the rule again in its sheet
+  const doc = await hosted(
+    '<style>@counter-style foo { system: fixed; symbols: A "B" C; pad: "0" 2;' +
+      ' additive-symbols: 1 X; range: 0 -1; speak-as: none; prefix: url(a.png) }' +
+      '@counter-style decimal { system: cyclic; symbols: X }' +
+      '#c::before { content: counter(n, foo) } #c { counter-reset: n 1; display: inline-block }' +
+      '</style><p id="out">-</p><span id="c"></span><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var w = function () { return document.getElementById("c").getBoundingClientRect().width; };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSCounterStyleRule, rule.constructor.name,' +
+      '  rule.type, CSSRule.COUNTER_STYLE_RULE, rule.name, rule.system, rule.symbols, rule.pad,' +
+      '  rule.additiveSymbols, rule.range, rule.speakAs, rule.prefix, rule.cssText);' +
+      'var narrow = w();' +
+      'rule.symbols = "WWWWWW"; r.push(rule.symbols, w() > narrow);' +
+      'rule.symbols = "initial"; rule.system = "cyclic"; rule.name = "none";' +
+      'r.push(rule.symbols, rule.system, rule.name);' +
+      'rule.system = "fixed 3"; rule.name = "bar"; rule.range = "infinite 10, 5 infinite";' +
+      'r.push(rule.system, rule.range, rule.cssText, sheet.cssRules[0] === rule);' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } };' +
+      'var d = Object.getOwnPropertyDescriptor(CSSCounterStyleRule.prototype, "additiveSymbols");' +
+      'r.push(idl(function () { new CSSCounterStyleRule(); }), d.enumerable, !!d.set,' +
+      '  idl(function () { return CSSCounterStyleRule.prototype.name; }));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  // three rules: foo, and the two style rules; @counter-style decimal is none
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    'CSSCounterStyleRule',
+    11,
+    11,
+    'foo',
+    'fixed',
+    'A "B" C',
+    '2 "0"',
+    '1 X',
+    '',
+    '',
+    'url("a.png")',
+    '@counter-style foo { system: fixed; symbols: A "B" C; additive-symbols: 1 X; prefix: url("a.png"); pad: 2 "0"; }',
+    'WWWWWW',
+    true,
+    'WWWWWW',
+    'fixed',
+    'foo',
+    'fixed 3',
+    'infinite 10, 5 infinite',
+    '@counter-style bar { system: fixed 3; symbols: WWWWWW; additive-symbols: 1 X; prefix: url("a.png"); range: infinite 10, 5 infinite; pad: 2 "0"; }',
+    true,
+    'TypeError',
+    true,
+    true,
+    'TypeError',
+  ]);
+});
+
 test('a @keyframes rule is a CSSKeyframesRule of CSSKeyframeRules, with a name it took and what a keyframe takes, which a page edits and the document animates by', async () => {
   // WPT css-animations/parsing: a name that is no identifier, or a
   // reserved one, drops the rule; a selector outside 0% to 100% drops its
