@@ -5438,6 +5438,16 @@ closes a way out a DOM binding opens by accident:
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
   converts them with `convertPixels`**, as `getImageData`, `putImageData`,
   `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
+  **A draw under a context's `filter` is painted on a layer of its own**
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  `source-over`, no clip and no shadow, the filter run over what it covers
+  and as far as the filter reaches past it, on the host by `<Html>`'s own
+  filter pass (`canvasFilterRun`), and the layer composited as an image
+  with the context's alpha, operator, shadow and clip, which come after
+  the filter. So **anything new that draws through `_paint` gets the
+  filter**, and one that must not — `clearRect` — says so (`unfiltered`);
+  a fast path that writes pixels itself, as `fillRect`'s does, steps aside
+  where there is a filter.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
