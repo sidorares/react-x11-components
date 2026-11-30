@@ -20574,7 +20574,11 @@ export function installDom(
       return metrics;
     }
     setLineDash(segments: Any): void {
-      this._dash = Array.from(segments ?? [], Number);
+      // a value that is not finite, or below 0, leaves the dash as it was,
+      // and an odd list is said twice over (HTML 4.12.5.1.5)
+      const dash = Array.from(segments ?? [], Number);
+      if (dash.some((n) => !isFinite(n) || n < 0)) return;
+      this._dash = dash.length % 2 ? [...dash, ...dash] : dash;
     }
     getLineDash(): number[] {
       return this._dash.slice();

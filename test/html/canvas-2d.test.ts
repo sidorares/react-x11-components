@@ -658,6 +658,29 @@ test('a large opaque fill, a ring and a copy of a canvas keep to a clip and to w
   assert.deepEqual(out.copy[4], [255, 255, 255, 255]);
 });
 
+test('a line dash keeps what it was for a value that is not finite or below 0, and says an odd list twice', async () => {
+  // WPT's manual/line-styles/setLineDash
+  const out = await inPage(
+    `x.setLineDash([1, 2, 3, 4]); var seen = [];
+     [[Infinity], [NaN], [-1], [1, -1]].forEach(function (d) {
+       x.setLineDash(d); seen.push(x.getLineDash().join());
+     });
+     x.setLineDash([5, 10, 15]); seen.push(x.getLineDash().join());
+     x.setLineDash(['1', 2]); seen.push(x.getLineDash().join());
+     x.setLineDash([]); seen.push(x.getLineDash().join());
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    '1,2,3,4',
+    '1,2,3,4',
+    '1,2,3,4',
+    '1,2,3,4',
+    '5,10,15,5,10,15',
+    '1,2',
+    '',
+  ]);
+});
+
 test("a context's filter runs over what a draw paints, before its alpha, its shadow and its clip", async () => {
   // WPT's manual/filters/canvas-filter-*: the filter was kept and ran over
   // nothing
