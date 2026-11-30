@@ -1729,6 +1729,41 @@ test('what overflows a flex item in a flex box that fits its column goes on into
   ]);
 });
 
+test('the items of a grid row are each broken on their own account, and the row grows by what the breaks push on', async () => {
+  // Chromium's: the row is 130px laid out whole, and 100px and 60px broken
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="width:100px;height:100px;columns:2;column-gap:0">' +
+      '<div style="display:grid;grid-template-columns:25px 25px;grid-template-rows:auto 40px">' +
+      '<div id="a" style="line-height:0"><i style="display:inline-block;width:25px;height:80px"></i>' +
+      '<i style="display:inline-block;width:25px;height:50px"></i></div>' +
+      '<div id="b" style="line-height:0"><i style="display:inline-block;width:25px;height:60px"></i>' +
+      '<i style="display:inline-block;width:25px;height:60px"></i></div>' +
+      '<div id="c" style="grid-column:1 / span 2"></div></div></div></body></html>',
+    300,
+  );
+  const el = view(node);
+  const pieces = (id: string) =>
+    (COLUMN_PIECES.get(boxOf(el, id) as never) ?? [boxOf(el, id)]).map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]);
+  // each breaks before its own line that does not fit, and both go on to
+  // where the row ends
+  assert.deepStrictEqual(pieces('a'), [
+    [0, 0, 25, 100],
+    [50, 0, 25, 60],
+  ]);
+  assert.deepStrictEqual(pieces('b'), [
+    [25, 0, 25, 100],
+    [75, 0, 25, 60],
+  ]);
+  // and the next row goes on under it
+  assert.deepStrictEqual(pieces('c'), [[50, 60, 50, 40]]);
+});
+
 test('a grid breaks between its rows', async () => {
   // grid-item-fragmentation: the second row does not fit after the first
   const { node } = await render(
@@ -3208,41 +3243,6 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   assert.strictEqual(box.style.columnCount, 65535);
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
-});
-
-test('the items of a grid row are each broken on their own account, and the row grows by what the breaks push on', async () => {
-  // Chromium's: the row is 130px laid out whole, and 100px and 60px broken
-  const { node } = await render(
-    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
-      '<div style="width:100px;height:100px;columns:2;column-gap:0">' +
-      '<div style="display:grid;grid-template-columns:25px 25px;grid-template-rows:auto 40px">' +
-      '<div id="a" style="line-height:0"><i style="display:inline-block;width:25px;height:80px"></i>' +
-      '<i style="display:inline-block;width:25px;height:50px"></i></div>' +
-      '<div id="b" style="line-height:0"><i style="display:inline-block;width:25px;height:60px"></i>' +
-      '<i style="display:inline-block;width:25px;height:60px"></i></div>' +
-      '<div id="c" style="grid-column:1 / span 2"></div></div></div></body></html>',
-    300,
-  );
-  const el = view(node);
-  const pieces = (id: string) =>
-    (COLUMN_PIECES.get(boxOf(el, id) as never) ?? [boxOf(el, id)]).map((p) => [
-      p.x,
-      p.y,
-      p.width,
-      p.height,
-    ]);
-  // each breaks before its own line that does not fit, and both go on to
-  // where the row ends
-  assert.deepStrictEqual(pieces('a'), [
-    [0, 0, 25, 100],
-    [50, 0, 25, 60],
-  ]);
-  assert.deepStrictEqual(pieces('b'), [
-    [25, 0, 25, 100],
-    [75, 0, 25, 60],
-  ]);
-  // and the next row goes on under it
-  assert.deepStrictEqual(pieces('c'), [[50, 60, 50, 40]]);
 });
 
 test("an element broken across columns has a client rect a fragment: a block's pieces, an inline box's lines", async () => {
