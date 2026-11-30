@@ -2673,6 +2673,24 @@ const SHORTHANDS: Record<string, Composer> = {
   'font-variant-caps': (_, style) => fontVariantPartText(style, 'caps'),
   'font-variant-numeric': (_, style) => fontVariantPartText(style, 'numeric'),
   'font-variant-position': (_, style) => fontVariantPartText(style, 'position'),
+  // the longhands `font` sets that no text is set by here, at what they
+  // computed to (`unsaidText`) or their initial values
+  // CSS Fonts 4's name for `font-stretch`
+  'font-width': (_, style) => `${num(style.fontStretch)}%`,
+  'font-variant-east-asian': (_, style) =>
+    style.fontUnsaidText['font-variant-east-asian'] ?? 'normal',
+  'font-variant-alternates': (_, style) =>
+    style.fontUnsaidText['font-variant-alternates'] ?? 'normal',
+  'font-variant-emoji': (_, style) =>
+    style.fontUnsaidText['font-variant-emoji'] ?? 'normal',
+  'font-size-adjust': (_, style) =>
+    style.fontUnsaidText['font-size-adjust'] ?? 'none',
+  'font-variation-settings': (_, style) =>
+    style.fontUnsaidText['font-variation-settings'] ?? 'normal',
+  'font-optical-sizing': (_, style) =>
+    style.fontUnsaidText['font-optical-sizing'] ?? 'auto',
+  'font-language-override': (_, style) =>
+    style.fontUnsaidText['font-language-override'] ?? 'normal',
   'list-style-image': (_, style) => {
     const url = style.listStyleImage ? urlOf(style.listStyleImage) : null;
     return url === null ? 'none' : urlText(url);
@@ -2692,6 +2710,18 @@ const SHORTHANDS: Record<string, Composer> = {
       .filter(Boolean)
       .join(' ') || 'auto',
   'column-rule': (_, style, scale) => ruleText(style.columnRule, style, scale),
+  // each kind whose longhand is `auto`, in the order CSS Fonts 4, 7.6
+  // lists them, and `oblique-only` for the style's own
+  'font-synthesis': (all) => {
+    const words: string[] = [];
+    if (all['font-synthesis-weight'] === 'auto') words.push('weight');
+    const style = all['font-synthesis-style'];
+    if (style === 'auto') words.push('style');
+    else if (style === 'oblique-only') words.push('oblique-only');
+    if (all['font-synthesis-small-caps'] === 'auto') words.push('small-caps');
+    if (all['font-synthesis-position'] === 'auto') words.push('position');
+    return words.join(' ') || 'none';
+  },
   'row-rule': (_, style, scale) => ruleText(style.rowRule, style, scale),
   rule: (_, style, scale) => {
     const column = ruleText(style.columnRule, style, scale);
