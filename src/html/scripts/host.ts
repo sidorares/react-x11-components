@@ -2756,6 +2756,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each frame's navigable's name (HTML 7.3.1, target name), where its
+   *  window set one or its `name` attribute changed: what the next document
+   *  it shows is named, whichever realm runs it. Its `name` attribute until
+   *  then (`DomHost.frameName`). */
+  readonly frameNames = new WeakMap<Element, string>();
   readonly inert = new WeakSet<Element>();
   /** The domain `document.domain` was set to (HTML 7.5.2), by the document
    *  whose origin it is (`DomHost._originRoot`): two documents are of one
@@ -7468,6 +7473,14 @@ export class DomHost {
           !/^javascript:/i.test(src)
         );
       }
+      // a frame's navigable's name, which its window reads and sets
+      case 'frameName': {
+        const frame = this._element(a);
+        if (b !== undefined && b !== null) {
+          this._s.frameNames.set(frame, text(b));
+        }
+        return this.frameName(frame);
+      }
       case 'frameDocument': {
         const doc = this._frameDocument(this._element(a));
         return doc ? this.idOf(doc) : 0;
@@ -10128,6 +10141,14 @@ export class DomHost {
       });
       if (target instanceof Element)
         this._renderBlocking.changed(target, name!);
+      // a frame's `name` set is its navigable's name (HTML 4.8.5)
+      if (
+        name === 'name' &&
+        target instanceof Element &&
+        (target.name === 'iframe' || target.name === 'frame')
+      ) {
+        this._s.frameNames.set(target, target.attribs.name ?? '');
+      }
       if (
         target instanceof Element &&
         target.name === 'details' &&
@@ -11662,6 +11683,12 @@ export class DomHost {
       this._loadFrame(frame, false, null, inserted);
     }
     return this._reaches(frame) ? doc : null;
+  }
+
+  /** A frame's navigable's name: what its windows set, else its element's
+   *  `name` (HTML 7.3.1). */
+  frameName(frame: Element): string {
+    return this._s.frameNames.get(frame) ?? frame.attribs.name ?? '';
   }
 
   /** Whether a frame's document is of this document's origin: where it was
