@@ -562,6 +562,38 @@ test('on X11, multiply and screen blend a box with what is under it', async (t) 
   await at(60, 30, '#000000', 'and the page beside it is black');
 });
 
+test('a stacking context is a group what blends in it meets, a turned one too', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // CSS Compositing 1, 3.2: every stacking context isolates what blends in
+  // it, not only `isolation: isolate`. A `difference` over a page's grey in
+  // a `z-index` box, with nothing of its own under it there, came out the
+  // grey's difference, and so did one in a box drawn through a matrix
+  const blender =
+    '<div style="width:40px;height:20px;background:#ffff00;' +
+    'mix-blend-mode:difference"></div>';
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<body style="margin:0;background:#808080">' +
+          `<div style="position:relative;z-index:1;height:20px">${blender}</div>` +
+          `<div style="transform:scale(1.01);transform-origin:0 0;height:20px">${blender}</div>` +
+          blender +
+          '</body>',
+        partial: false,
+      }),
+    ),
+    { width: 240, height: 100, fonts: FONTS },
+  );
+  const at = (x: number, y: number, want: string, message: string) =>
+    expectPixel(result.ctx, x, y, want, { tolerance: 2, message });
+  await at(10, 10, '#ffff00', 'in its context it meets nothing, and is itself');
+  await at(10, 30, '#ffff00', 'and in a transformed one');
+  await at(10, 50, '#7f7f80', 'at the root it meets the body’s grey');
+});
+
 /** Surfaces whose contexts record the colour of each fill made on them. */
 function fillingSurfaces(made: { fills: string[] }[]) {
   return () => {

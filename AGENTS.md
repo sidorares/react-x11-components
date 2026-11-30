@@ -8662,6 +8662,18 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**What blends meets the stacking context it is in, and nothing behind it**
+(`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
+isolated group, not only one with `isolation: isolate`, so one that holds a
+box that blends is painted on a surface of its own and drawn over what is
+behind it, whichever way it is painted: `paintGroup`, and
+`paintGroupThrough` for one drawn through a matrix. A box that blends is a
+stacking context itself, so it is in its context's layer lists, and those
+are all the check reads. **Anything new that paints a stacking context
+other than through those two asks `isolatesBlending` too**, or what blends
+in it reaches through to the page. The root box is left out: its group is
+the root element group, which holds the canvas's background.
+
 **A gradient's stops are handed over as CSS mixes them** (`addStops`):
 premultiplied, where canvas — and CoreGraphics — mixes them straight, and
 a stop of no alpha faded a colour through grey. Anything new that adds
