@@ -2250,6 +2250,12 @@ and an element in it answers `elementRect` with null, as one under
 `display: none`, which a page's own `display` won: a mega menu that keeps
 its closed panels so drew every panel at once.
 
+**A replaced element it applies to draws its box and none of its picture**
+(`paintContent`), as Blink, Gecko and WebKit leave an image, a drawing, a
+canvas and a frame undrawn, and nothing is mounted over its box
+(`skipsPicture`): a video's player, a frame's document, which goes on
+running unseen.
+
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is
 built as a box with its label in it and drawn by the document, its press
@@ -2698,7 +2704,10 @@ things are load-bearing.
 - **A length read from a face is computed again** (`readsFace`, `_exOf`,
   `_chOf`, `_lineHeightOf`): anything new that reads a face as a style is
   computed sets `_faceRead`, or `max-width: 65ch` stays the old face's. Such
-  an element waits with its box, in `_stylesOwed` until then.
+  an element waits with its box, in `_stylesOwed` until then. One is asked
+  again where its own face or its parent's took the arrival, and where it read
+  the root's (`ROOT_FACE`, `readsRootFace`): an `rex` under a monospace
+  parent stayed the fallback's, since neither face it has is the root's.
 - **A box built from a face is built again** (`READS_FACE_AS_BUILT`): a
   widget's size and a drawing's text are read as the boxes are built, so a
   kept box would keep them. Anything new the builder reads of a face joins
@@ -4047,6 +4056,14 @@ in**, which a grid's first baseline does not read and its last does. In a
 vertical writing mode a `last baseline` keeps its fallback, the end: its
 baselines across the page are no line's yet.
 
+**An inline-level box's `baseline-source` picks which of those it sits on**
+(`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
+`alignmentLast`, and `auto` is the box's own default, an inline block's last
+line's and an inline flex box's first. The legacy rule that stands a block
+container that clips on its bottom margin edge is `auto`'s alone, and
+`vertical-align` sets the property back to `auto` (`applyDeclaration`), since
+it is its shorthand.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
@@ -4059,6 +4076,18 @@ new that sets a block's height once it is laid out calls `centreButton`**,
 as the rule for buttons already says, or an aligned container keeps its
 content where its old height put it. `establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
+
+**A passive property that has a computed form keeps that form in its
+record** (`PassiveProperty.computed`, `passive-properties.ts`). `take` is
+what `el.style` keeps, the specified value, and the cascade hands what it
+took to `computed` with the element's unit context, after `font-size`, so
+`getComputedStyle` reads `offset-position: right 3em` as `100% 120px` and
+`offset-rotate: reverse` as `auto 180deg`. What the record keeps is what
+inherits and what anything reading the record later parses, so **anything
+that reads a passive record reads the computed form**: a keyword is a
+percentage and an `em` is pixels there. A `<position>` is one value, two,
+or four, and its parts are split at the top level (`topLevel`), since a
+`calc()` holds spaces.
 
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
@@ -4300,6 +4329,28 @@ name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
 passive makes a `wheel` cancelable. Anything new that `invoke` hears under
 another name is counted there too, or a page's listener reads an event it
 cannot cancel.
+
+**A finger is a pointer and a touch** (`touchEvent` in `pointers.ts`). What a
+backend says is a finger's (`pointerType: 'touch'`, which react-x11's Wayland
+seat sets and the conformance runner's `touch` source copies) is told as
+Pointer Events and as Touch Events, each touch event after the pointer's it
+goes with, as Chromium orders them, and at what the finger first pressed
+wherever it is now. Four things are load-bearing. **A user's `touchstart`
+and `touchmove` are cancelable only where `cancelableOnWay` says a listener
+may cancel them**, as its `wheel` is: a page's passive listener reads
+`cancelable` false, which is what lets a browser scroll without waiting for
+it. **Anything new that lands the user's touch somewhere goes through
+`touchEvent`**, which keeps that. **The move that would pan is the page's
+first**: the host tells it as a `touchmove` (`touchMoved`) before
+`touchPan`, which answers true where nothing can scroll, and a page that
+cancels it keeps the finger a press; the `pointermove` of that move tells no
+second `touchmove` (`touchMoveTold`). And **a pan
+ends the touch with a `touchcancel`**: the host tells the page no more of a
+finger that panned, not even its release, so without it a page is left with
+a touch that never ends. Chromium goes on telling such a touch's moves,
+uncancelable, and its `touchend`. The window has no `ontouchstart`, as
+Chrome has none on a desktop with no touch screen: pages read that property
+as a touch device.
 
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
@@ -4632,6 +4683,15 @@ Two things it changed elsewhere, both extractions rather than copies:
 - **`src/internal/text.ts`** is `src/richtext/internal.ts` promoted, now that
   two directories need the code-point/code-unit conversions. Exactly the
   promotion path "Layout" describes for `src/internal/`.
+
+**A text's shadow is its glyphs and its decorations together, one shadow
+at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
+shadow draws the layout and then its underlines and lines through
+clear of the window, so the grey shadow's line is under the green shadow's
+glyphs, as every engine stacks them; drawn as a pass of their own, every
+decoration's shadow was under every glyph's. **Anything new a text draws
+that is no glyph — a mark, a rule — is drawn in each shadow there**, through
+the same `rules` callback, or a shadowed text casts none of it.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
@@ -5143,6 +5203,13 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+- **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
+  are own properties of the object, fixed in place, beside `valueOf` and
+  `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
+  and that takes no end to what it holds. So **anything new on `Location` is
+  defined on `locationOwn`, configurable until the loop after the interfaces
+  fixes it, and calls `isLocation(this)` first**, which is what WPT's
+  `location-non-configurable-toString-valueOf` and its kin read.
 - **An `on…` handler is a listener in the place it was first set in**
   (HTML 8.1.8.1): `activateHandler` puts a slot in the target's
   `_listeners` as it comes to be something, `invoke` runs it there, and
@@ -5950,7 +6017,18 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. A kept document shown again
+  hears it, as HTML, Chrome and Safari have it. **What a kept document holds
+  that another document asks about lets it go**: a lock it, or a worker of
+  it, holds or waits for, which another's contended request or a `query()`
+  reaches, is taken out at once and the page evicted (`evictFrozen`, the
+  `frozen` and `evict` every `LockRequest` carries), as Chromium does and
+  WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  That stands on a worker's locks being in the page process's table
+  (`HostSeams.locks`): a worker's thread had a table of its own, and a page
+  and its worker each held one exclusive lock. So **anything new that a
+  page's documents and workers share by origin is kept in the page process,
+  and what a kept document could hold up in it carries `frozen` and
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
@@ -6715,7 +6793,12 @@ all three engines do: a width that is no keyword, capitals other than
 `small-caps`, and anything but the initial value of what it only sets back.
 Longhands no text is set by here are held for that alone, a bit each of
 `fontUnsaid` (`UNSAID_FONT`), since `font` sets them back as it does the rest.
-**Anything new that holds a longhand of `font` is set back by
+What each computes to is beside the bit, by its name (`fontUnsaidText`,
+`unsaidText`), which `getComputedStyle` reads: a calculation the number it
+comes to, a list of variations a tag each, sorted, as all three engines write
+it. **A bit and its text change together** (`withUnsaid`), in the longhand's
+case, in `font-variant`'s, in `font`'s and in an `inherit`, or a page reads a
+value the bit says is not there. **Anything new that holds a longhand of `font` is set back by
 `applyFontShorthand`, inherits by `INHERIT_TARGETS.font` or `UNSAID_BITS`, and
 is asked in `fontText`**, or a page reads a font it did not set, and hands a
 canvas none. `font` is no item of a computed style's list, which is of
@@ -8720,6 +8803,18 @@ rule's text goes through `cssRulesOf`**, or a rule with a broken string holds
 every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
+
+**A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
+the cascade by the renderer's** (`counterStyleDescriptorText`,
+`counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
+`symbols: url(a.png)` is a value a page reads back, and the cascade, which
+draws no image in a counter, takes the descriptor for none. A setter writes
+the rule again in its sheet (`replaceRule`), which is the restyle, and does
+nothing where its grammar refuses the value, where `system` would change its
+algorithm (`fixed 3` is `fixed`'s, `extends` any style's), or where a rule
+that counted would count no more (`counterStyleDescriptorsWork`). **Anything
+new a descriptor takes goes in both**, or a page reads back what nothing
+draws by, or the other way round.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
