@@ -1427,6 +1427,20 @@ export function installDom(
       this.snapTargetInline = init?.snapTargetInline ?? null;
     }
   }
+  /** What a `content-visibility: auto` element's skipping came to (CSS
+   *  Containment 2, 4.2). */
+  class ContentVisibilityAutoStateChangeEvent extends Event {
+    readonly skipped: boolean;
+    constructor(type: Any, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'ContentVisibilityAutoStateChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      this.skipped = !!init?.skipped;
+    }
+  }
   /** A media query list's `change` (CSSOM View 4.2): its query, and what
    *  it answers now. */
   class MediaQueryListEvent extends Event {
@@ -50878,6 +50892,7 @@ export function installDom(
     ToggleEvent,
     CommandEvent,
     SnapEvent,
+    ContentVisibilityAutoStateChangeEvent,
     AnimationPlaybackEvent,
     AnimationEffect,
     KeyframeEffect,
@@ -55319,6 +55334,16 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      // a `content-visibility: auto` element's skipping, told with the
+      // events of the same update (`HtmlViewNode._autoRelevance`)
+      if (e.type === 'contentvisibilityautostatechange') {
+        const changed = new ContentVisibilityAutoStateChangeEvent(e.type, {
+          skipped: e.name === 'skipped',
+        });
+        changed.isTrusted = true;
+        dispatch(target, changed);
+        continue;
+      }
       const ev = String(e.type).startsWith('animation')
         ? new AnimationEvent(e.type, {
             bubbles: true,

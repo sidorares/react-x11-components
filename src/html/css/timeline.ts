@@ -2054,7 +2054,10 @@ export interface CssEventRecord {
     | 'animationstart'
     | 'animationiteration'
     | 'animationend'
-    | 'animationcancel';
+    | 'animationcancel'
+    // a `content-visibility: auto` element's skipping, its `name`
+    // `skipped` or empty (`HtmlViewNode._autoRelevance`)
+    | 'contentvisibilityautostatechange';
   /** The longhand a transition is of, or an animation's name. */
   name: string;
   elapsed: number;

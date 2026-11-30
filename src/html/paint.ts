@@ -187,6 +187,7 @@ import {
   MOVED_OFF_LINES,
   SHADOWED_TEXT,
   SHAPE_STYLES,
+  AUTO_SKIPPED,
   SHIFTED_LINES,
   STICKY_SIZES,
   TEXT_RAISES,
@@ -6161,8 +6162,8 @@ function paintContent(
   // `content-visibility: hidden` skips what the box holds, its own
   // background, borders and outline drawn (CSS Containment 2, 4)
   if (
-    box.style.contentVisibility === 'hidden' &&
-    box.kind !== 'replaced' &&
+    ((box.style.contentVisibility === 'hidden' && box.kind !== 'replaced') ||
+      AUTO_SKIPPED.has(box)) &&
     contained(box, CONTAIN_SIZE)
   ) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);

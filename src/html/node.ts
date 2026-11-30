@@ -236,6 +236,7 @@ import {
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
@@ -258,6 +259,7 @@ import {
 import type { ContainerSize, ScrollStates } from './css/containers.js';
 import {
   BOX_RAISES,
+  autoSeen,
   buildBoxes,
   buildSubtrees,
   canRebuild,
@@ -5642,6 +5644,7 @@ export class HtmlViewNode extends Node {
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
+          autoSkips: (el) => this._autoSkipped.get(el) === true,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -18583,7 +18586,77 @@ export class HtmlViewNode extends Node {
     this._notePaneScroll();
     if (this._owed.size) this._followOwed();
     if (this._lazyWaits) this._askNear();
+    if (autoSeen.any) this._autoRelevance();
     this._props().onPaint?.();
+  }
+
+  /** Whether each `content-visibility: auto` element skips what it holds,
+   *  as the last paint found it (`_autoRelevance`); one not in it has had
+   *  no paint find it yet, and skips nothing. */
+  private _autoSkipped = new Map<Element, boolean>();
+
+  /**
+   * Whether each `content-visibility: auto` element is relevant to the
+   * user, as a paint finds it (CSS Containment 2, 4.2): near the viewport
+   * — within half of it on either axis, as Blink takes it — or holding the
+   * focus, or in the top layer. One that is not skips what it holds as
+   * `hidden` does (`autoSkips`), and each that came to skip or to stop is
+   * built again and told so, a `contentvisibilityautostatechange` with
+   * the events of the page's next rendering update — the first time a
+   * paint finds it too, whichever way it came out.
+   */
+  private _autoRelevance(): void {
+    const tree = this._tree;
+    const viewport = this._fromOrigin(this._viewportAt());
+    if (!tree || !viewport) return;
+    const near = {
+      x: viewport.x - viewport.width / 2,
+      y: viewport.y - viewport.height / 2,
+      width: viewport.width * 2,
+      height: viewport.height * 2,
+    };
+    const seen = new Set<Element>();
+    const rebuild = new Set<Element>();
+    const top = new Set(topLayerBoxes(tree.root));
+    for (const box of autoBoxesOf(tree)) {
+      const el = box.el!;
+      seen.add(el);
+      let relevant = this._focus.within.has(el) || top.has(box);
+      if (!relevant) {
+        const fragments = this._fragmentsOf(tree, box);
+        const rect = fragments && throughTransforms(fragments.all, box);
+        relevant =
+          !!rect &&
+          rect.x <= near.x + near.width &&
+          rect.x + rect.width >= near.x &&
+          rect.y <= near.y + near.height &&
+          rect.y + rect.height >= near.y;
+      }
+      const was = this._autoSkipped.get(el);
+      if (was === !relevant) continue;
+      this._autoSkipped.set(el, !relevant);
+      if (was !== undefined || !relevant) rebuild.add(el);
+      this._cssEventsLeft.push({
+        el,
+        pseudo: '',
+        type: 'contentvisibilityautostatechange',
+        name: relevant ? '' : 'skipped',
+        elapsed: 0,
+        key: -1,
+        at: 0,
+      });
+      this._oweCssEvents();
+    }
+    // one taken out of the document forgets, and is told nothing
+    for (const el of this._autoSkipped.keys()) {
+      if (!seen.has(el)) this._autoSkipped.delete(el);
+    }
+    // a build is no paint's to make: the next frame's
+    if (rebuild.size) {
+      void Promise.resolve().then(() =>
+        this._invalidate(Stale.Boxes, rebuild, true, rebuild),
+      );
+    }
   }
 
   /** Where the pane around the element was scrolled to at the last paint
@@ -25590,3 +25663,29 @@ function boxText(box: Box): string {
   for (const child of box.children) out += boxText(child);
   return out;
 }
+
+/** The boxes of the `content-visibility: auto` elements size containment
+ *  applies to in a tree (`_autoRelevance`), found once a tree. */
+function autoBoxesOf(tree: BoxTree): Box[] {
+  let found = AUTO_BOXES.get(tree);
+  if (found) return found;
+  found = [];
+  const stack: Box[] = [tree.root];
+  while (stack.length) {
+    const box = stack.pop()!;
+    if (
+      box.el &&
+      box.style.contentVisibility === 'auto' &&
+      containmentApplies(box, CONTAIN_SIZE)
+    ) {
+      found.push(box);
+    }
+    for (let i = box.children.length - 1; i >= 0; i -= 1) {
+      stack.push(box.children[i]);
+    }
+  }
+  AUTO_BOXES.set(tree, found);
+  return found;
+}
+
+const AUTO_BOXES = new WeakMap<BoxTree, Box[]>();

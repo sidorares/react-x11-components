@@ -1552,6 +1552,10 @@ export interface BuildOptions {
    *  in a view of its own over its box, where it is a drawing that an image
    *  could otherwise show (`DomHost.framed`). */
   framed?(el: Element): boolean;
+  /** Whether a `content-visibility: auto` element skips what it holds now,
+   *  as it is not relevant to the user (CSS Containment 2, 4.2): the view's
+   *  to say, from the boxes the last layout placed (`_autoRelevance`). */
+  autoSkips?(el: Element): boolean;
   /** Whether the size an element's box takes is still to come, whatever
    *  it shows meanwhile — the one it chose before, where that is in: the
    *  box it is built with waits for it (`BoxTree.awaiting`). Not whether
@@ -1580,6 +1584,15 @@ export interface BuildOptions {
     height: number;
   };
 }
+
+/** The boxes of `content-visibility: auto` elements that skip what they
+ *  hold as a build made them (`autoSkips`), which paint skips as it skips
+ *  `hidden`'s. */
+export const AUTO_SKIPPED = new WeakSet<Box>();
+
+/** Whether a build has made a box of a `content-visibility: auto` element,
+ *  ever: what a view looks for them after a paint behind. */
+export const autoSeen = { any: false };
 
 /** Build the box tree for a document. */
 export function buildBoxes(
@@ -4927,9 +4940,26 @@ class Builder {
     // size containment says anyway. `hidden="until-found"` asks for it
     // (HTML 15.3.1), and a menu that keeps every panel it has not opened
     // that way, under a `display: block` of its own, drew all of them.
-    const skips =
+    let skips =
       style.contentVisibility === 'hidden' &&
       containmentApplies(box, CONTAIN_SIZE);
+    // and `auto` where the element is not relevant to the user, which the
+    // view says (`autoSkips`): skipped as `hidden` skips, and size-contained
+    // while it is (CSS Containment 2, 4.2)
+    if (
+      style.contentVisibility === 'auto' &&
+      containmentApplies(box, CONTAIN_SIZE)
+    ) {
+      autoSeen.any = true;
+      if (this._options.autoSkips?.(el)) {
+        skips = true;
+        const contained = copyStyle(style);
+        contained.contain |= CONTAIN_SIZE;
+        contained.containFromVisibility |= CONTAIN_SIZE & ~style.contain;
+        box.style = contained;
+        AUTO_SKIPPED.add(box);
+      }
+    }
     if (drawnButton) {
       // its label, and none of what an element's content would be: an
       // `<input>` has no `::before` or `::after` and no children. One
