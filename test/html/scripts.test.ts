@@ -5050,6 +5050,21 @@ test('the window has what scripts read of it: name, crypto, text encodings, Imag
   );
 });
 
+test("Image's prototype is its interface's and fixed, and an area's toString reads its own href", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var d = Object.getOwnPropertyDescriptor(Image, "prototype");' +
+      'var a = document.createElement("area"); a.setAttribute("href", "x");' +
+      'var href = a.href; Object.defineProperty(a, "href", { get: function () { throw 1; } });' +
+      'var threw = false; try { HTMLAreaElement.prototype.toString.call({}); } catch (e) { threw = e instanceof TypeError; }' +
+      'document.getElementById("out").textContent = [Image.prototype === HTMLImageElement.prototype,' +
+      '  d.writable, d.enumerable, d.configurable, a.toString() === href, threw].join("|");</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|false|false|false|true|true',
+  );
+});
+
 test("the window inherits EventTarget's methods, and they are its own however they are called", async () => {
   // Shady DOM, which YouTube forces, copies them from the prototypes under
   // names of its own and calls the copies on the window: the window had

@@ -13851,16 +13851,31 @@ export function installDom(
       this.textContent = v;
     }
     override toString(): string {
-      return (this as Any).href;
+      return hyperlinkString(this, HTMLAnchorElement);
     }
   }
   /** An image map's area: a hyperlink as an `<a>` is, but no `<a>`, with
    *  none of the `name`, `text` or `rev` one has. */
   class HTMLAreaElement extends HTMLElement {
     override toString(): string {
-      return (this as Any).href;
+      return hyperlinkString(this, HTMLAreaElement);
     }
   }
+  /** A hyperlink's stringifier (Web IDL 3.7.6, "stringifier"): of one of
+   *  its interface's and nothing else, its `href` as the interface's own
+   *  getter reads it, whatever a page put on the object over it. */
+  const hyperlinkString = (link: Any, Kind: Any): string => {
+    if (!(link instanceof Kind)) {
+      throw new TypeError(
+        "Illegal invocation: 'toString' called on an object that does not implement the interface.",
+      );
+    }
+    for (let at = Kind.prototype; at; at = Object.getPrototypeOf(at)) {
+      const own = Object.getOwnPropertyDescriptor(at, 'href');
+      if (own?.get) return str(own.get.call(link));
+    }
+    return '';
+  };
   // HTMLHyperlinkElementUtils is a mixin, each interface's own: each part
   // but the origin set as well, which sets the `href` to the address with
   // it, and nothing where the link has none (HTML 4.6.6)
@@ -52948,6 +52963,16 @@ export function installDom(
     return audio;
   } as Any;
   Audio.prototype = HTMLAudioElement.prototype;
+  // a `[LegacyFactoryFunction]`'s `prototype` is its interface's, and
+  // neither writable, enumerable nor configurable (Web IDL 3.7.2), as a
+  // class's is
+  for (const made of [Image, Option, Audio]) {
+    Object.defineProperty(made, 'prototype', {
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+  }
   define('Image', Image);
   define('Option', Option);
   define('Audio', Audio);
