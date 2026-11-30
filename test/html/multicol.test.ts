@@ -3209,3 +3209,26 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
 });
+
+test('a box positioned in a multicol container whose rows the columns about it cut is set on in those columns', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      '.m{column-count:2;column-fill:auto;column-gap:0}</style></head><body>' +
+      '<div class="m" style="height:100px;width:100px">' +
+      '<div class="m" style="width:50px"><div style="position:relative;height:200px">' +
+      '<div id="a" style="position:absolute;width:25px;height:350px"></div>' +
+      '</div></div></div></body></html>',
+    300,
+  );
+  const el = view(node);
+  const rects = el
+    .elementRects(findById(el.document, 'a') as never)!
+    .map((r) => [r.x, r.y, r.width, r.height]);
+  // the inner columns' second row is in the outer second column
+  assert.deepStrictEqual(rects, [
+    [0, 0, 25, 100],
+    [25, 0, 25, 100],
+    [50, 0, 25, 100],
+    [75, 0, 25, 50],
+  ]);
+});

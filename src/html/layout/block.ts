@@ -158,6 +158,7 @@ import {
   setStripPlace,
   columnsSet,
   cutIntoColumns,
+  intoOuterColumns,
   stripReach,
   moveColumns,
   stripOf,
@@ -2185,6 +2186,7 @@ function layoutDocumentPass(
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
       );
+      intoOuterColumns(box, strip.geometry);
     }
     if (finish && ctx.positioned.length > found) {
       if (found > i + 1) {

@@ -9160,6 +9160,12 @@ break before a box's first unit is one before every box it is first in, a
 break after its last is one before the next sibling of each it is last
 in, and a forced break inside a box that cannot break is none. Size
 containment is monolithic (`whole`), as CSS Containment 2, 3.1 has it.
+**What is positioned in a multicol container whose rows the columns about
+it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):
+it is laid out after the flow, against the strip, by which time
+`moveNested` has moved the rest of the container. So **anything new that
+cuts an out-of-flow box into columns after the flow calls it after**, or
+the box stands in one column past the foot of the outer one.
 
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
