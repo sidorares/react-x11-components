@@ -1040,6 +1040,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** The element the first text directive of the document's URL matched
+   *  in (`HtmlViewNode.textFragmentElement`). */
+  textFragmentElement?(): Element | null;
   /** Whether an element is a scrollable region, which `focus()` takes and
    *  Tab does not (`HtmlViewNode.scrollableRegion`). */
   scrollableRegion?(element: Element): boolean;
@@ -8566,6 +8569,14 @@ export class DomHost {
       // and scrolled, an axis left where it is where it is not a number:
       // by `true` for a relative scroll, or for the element a scroll into
       // view brings into view by its id, which a snap lines up
+      // the element the URL's first text directive matched in, which a
+      // navigation to the fragment scrolls into view: 0 for none
+      case 'textFragment': {
+        // no flush: one at the end of the parse moved when a document is
+        // first laid out and snapped, where nothing names text
+        const el = this._handle.textFragmentElement?.() ?? null;
+        return el && documentHolding(el) === this.document ? this.idOf(el) : 0;
+      }
       case 'scrollElement': {
         this.flush();
         const x = typeof b === 'number' && Number.isFinite(b) ? b : undefined;

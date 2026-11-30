@@ -3188,6 +3188,24 @@ export class HtmlViewNode extends Node {
    * ranges, which outlive the tree, and lit at every paint in
    * `::target-text` (`_litRanges`).
    */
+  /**
+   * The element the first text directive of the document's URL matched in,
+   * the one holding where its range starts (URL Fragment Text Directives,
+   * 3.5.1): what a navigation to the fragment scrolls into view, centred.
+   * Sought first, laid out; null where none matched.
+   */
+  textFragmentElement(): Element | null {
+    // nothing to lay out for where the URL has no text directive
+    if (!this._targetText?.directives.length) return null;
+    this._prepare(this.abs.width || 1);
+    this._seekTargetText();
+    const range = this._targetText?.ranges.find(Boolean);
+    if (!range) return null;
+    let at: AnyNode | null = range.sc;
+    while (at && !isElement(at)) at = at.parent;
+    return at && isElement(at) ? at : null;
+  }
+
   private _seekTargetText(): void {
     const t = this._targetText;
     const tree = this._tree;
