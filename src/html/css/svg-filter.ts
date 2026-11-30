@@ -1,0 +1,1846 @@
+// An SVG `<filter>` (Filter Effects 1, 9), run over pixels: what
+// `filter: url(#f)` and `filter="url(#f)"` come to where no context runs a
+// filter graph itself, and none does — ntk's has no filters at all, and the
+// native ones take canvas's `filter`, which names no `<filter>` of a page's.
+//
+// So it is two halves. `compileFilter` reads the `<filter>` element and its
+// primitives once, for the element it filters: the filter region and each
+// primitive's subregion in device pixels, from the filter's and the
+// primitives' units, the element's bounding box and the matrix its user
+// space is drawn through; its inputs by name; and each primitive's
+// attributes as numbers. `runFilter` runs that over the pixels of the
+// element as drawn unfiltered — the filter region's, read back — and hands
+// back the result, also the region's. It is pure, and asserted with no
+// display.
+//
+// Inside, an image is a plane of premultiplied RGBA, each channel 0 to 1,
+// the size of the filter region, tagged with the colour space it is in:
+// each primitive works in its `color-interpolation-filters` space, linearRGB
+// unless it says sRGB, and its inputs are converted to it as they are read.
+// A result is nothing outside its subregion.
+//
+// What is left out: a transform through which the user space is turned or
+// skewed is taken by its scale along each axis, and `feImage` of an element
+// draws only what `FilterHooks.image` hands over.
+
+import type { Element } from 'domhandler';
+import { rgbaOf } from './color.js';
+import { blurPass } from './filter.js';
+
+/** A rectangle, in whatever units the caller says. */
+export interface FRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Where an element's filter is worked out: its user space as it is drawn
+ *  and what its units are of. */
+export interface FilterSpace {
+  /** User units to device pixels: a, b, c, d, e, f. */
+  matrix: readonly number[];
+  /** The element's bounding box in user units, null where it has none. */
+  bbox: FRect | null;
+  /** The viewport a percentage in user space is of, in user units. */
+  viewport: readonly [number, number];
+  /** The element's `color`, which `currentColor` is. */
+  color: string;
+  /** What the element's `font-size` is, for an `em` in a length. */
+  em?: number;
+}
+
+/** What a run asks the caller for. */
+export interface FilterHooks {
+  /** What an `feImage` shows, drawn into its subregion: straight RGBA the
+   *  filter region's size, or null for nothing. */
+  image?(prim: CompiledPrimitive, region: DeviceRect): StraightPixels | null;
+}
+
+/** An integer rectangle of device pixels. */
+export interface DeviceRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Straight RGBA bytes, as `getImageData` hands them over. */
+export interface StraightPixels {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+type Space = 'srgb' | 'linear';
+
+/** A primitive, read: its kind, its inputs, where it is drawn, and its
+ *  attributes as it uses them. */
+export interface CompiledPrimitive {
+  kind: string;
+  element: Element;
+  /** Its inputs: a standard input's name, a result's index among the
+   *  primitives before it, or null for the one before (or SourceGraphic
+   *  for the first). */
+  inputs: (string | number | null)[];
+  /** Its subregion, in device pixels, inside the filter region. */
+  sub: DeviceRect;
+  /** The space it works in. */
+  space: Space;
+  /** Whether what it makes depends on something no page may read: what it
+   *  takes from the element, or a colour of `currentColor`. */
+  taintsItself: boolean;
+  /** Its own numbers, by name. */
+  params: Record<string, unknown>;
+}
+
+/** A filter, read for one element. */
+export interface CompiledFilter {
+  /** The filter region, in device pixels. */
+  region: DeviceRect;
+  primitives: CompiledPrimitive[];
+  /** The scale along each axis user units are drawn at. */
+  sx: number;
+  sy: number;
+  /** User units to device pixels, as `FilterSpace.matrix`. */
+  matrix: readonly number[];
+  /** Units of the primitives: what a length of theirs is a share of. */
+  primitiveBox: FRect | null;
+  /** Device pixels a primitive's length across and down comes to:
+   *  the scale, times the box's side under `objectBoundingBox`. */
+  ux: number;
+  uy: number;
+  /** A key for what it comes to, for a cache. */
+  key: string;
+  /** Where what each `feImage` of an element shows is read below the
+   *  source, a region's height apart, in this order (`runGraph`): the ids
+   *  they name. */
+  stacked?: string[];
+}
+
+const STANDARD = new Set([
+  'SourceGraphic',
+  'SourceAlpha',
+  'BackgroundImage',
+  'BackgroundAlpha',
+  'FillPaint',
+  'StrokePaint',
+]);
+
+/** The primitives this runs, and how many inputs each takes. */
+const PRIMITIVES: Record<string, number> = {
+  feblend: 2,
+  fecolormatrix: 1,
+  fecomponenttransfer: 1,
+  fecomposite: 2,
+  feconvolvematrix: 1,
+  fediffuselighting: 1,
+  fedisplacementmap: 2,
+  fedropshadow: 1,
+  feflood: 0,
+  fegaussianblur: 1,
+  feimage: 0,
+  femerge: -1,
+  femorphology: 1,
+  feoffset: 1,
+  fespecularlighting: 1,
+  fetile: 1,
+  feturbulence: 0,
+};
+
+function attr(el: Element, name: string): string | undefined {
+  // an XML parse keeps SVG's camelCase, an HTML one lowercases it
+  return el.attribs[name] ?? el.attribs[name.toLowerCase()];
+}
+
+function tagOf(el: Element): string {
+  const name = el.name;
+  const colon = name.indexOf(':');
+  return (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+}
+
+function elementChildren(el: Element): Element[] {
+  const out: Element[] = [];
+  for (const c of el.children) {
+    if ((c as Element).type === 'tag' || (c as Element).type === 'script') {
+      out.push(c as Element);
+    }
+  }
+  return out;
+}
+
+/** A property an element sets in its `style` attribute, or as a
+ *  presentation attribute: the first wins. */
+export function propertyOf(el: Element, name: string): string | undefined {
+  const style = el.attribs.style;
+  if (style && style.includes(name)) {
+    const re = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]*)`, 'i');
+    const m = re.exec(style);
+    if (m) {
+      const v = m[1].replace(/!\s*important\s*$/i, '').trim();
+      if (v) return v;
+    }
+  }
+  const v = attr(el, name);
+  return v === undefined ? undefined : v.trim();
+}
+
+/** `color-interpolation-filters` as it inherits down to `el`. */
+function spaceOf(el: Element): Space {
+  for (let at: Element | null = el; at; at = at.parent as Element | null) {
+    if (!at.attribs) break;
+    const v = propertyOf(at, 'color-interpolation-filters')?.toLowerCase();
+    if (v === 'srgb') return 'srgb';
+    if (v === 'linearrgb' || v === 'auto') return 'linear';
+  }
+  return 'linear';
+}
+
+function numbers(value: string | undefined): number[] {
+  if (value === undefined) return [];
+  const out: number[] = [];
+  for (const part of value.trim().split(/[\s,]+/)) {
+    if (!part) continue;
+    const n = Number(part);
+    if (!Number.isFinite(n)) return [];
+    out.push(n);
+  }
+  return out;
+}
+
+function number(value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  const n = Number(value.trim());
+  return Number.isFinite(n) && value.trim() !== '' ? n : fallback;
+}
+
+/** A length of a filter's or a primitive's rectangle: a number, or a
+ *  length in a unit, or a percentage, as a share of `of` where `byBox` and
+ *  of the viewport's `along` otherwise. Undefined for none, or one that
+ *  does not read. */
+function regionLength(
+  value: string | undefined,
+  byBox: boolean,
+  along: number,
+  em: number,
+): number | undefined {
+  if (value === undefined) return undefined;
+  const v = value.trim();
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|ex|pt|pc|in|cm|mm)?$/i.exec(
+    v,
+  );
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = (m[2] ?? '').toLowerCase();
+  if (unit === '%') return byBox ? n / 100 : (n / 100) * along;
+  // a length in a unit under `objectBoundingBox` is that many of the box,
+  // as Chrome and Firefox read it
+  switch (unit) {
+    case '':
+    case 'px':
+      return n;
+    case 'em':
+      return n * em;
+    case 'ex':
+      return n * em * 0.5;
+    case 'pt':
+      return (n * 4) / 3;
+    case 'pc':
+      return n * 16;
+    case 'in':
+      return n * 96;
+    case 'cm':
+      return (n * 96) / 2.54;
+    case 'mm':
+      return (n * 96) / 25.4;
+  }
+  return undefined;
+}
+
+/** The `<filter>` that holds the primitives `filter` draws: itself, or the
+ *  first one up its `href`s that has any (Filter Effects 1, 9.4), and
+ *  what each attribute comes to along that chain. */
+function filterChain(
+  filter: Element,
+  lookup: (id: string) => Element | null,
+): Element[] {
+  const chain: Element[] = [filter];
+  for (let at = filter; chain.length < 8; ) {
+    const href = attr(at, 'href') ?? attr(at, 'xlink:href');
+    if (!href || !href.trim().startsWith('#')) break;
+    const next = lookup(href.trim().slice(1));
+    if (!next || tagOf(next) !== 'filter' || chain.includes(next)) break;
+    chain.push(next);
+    at = next;
+  }
+  return chain;
+}
+
+function chainAttr(chain: Element[], name: string): string | undefined {
+  for (const el of chain) {
+    const v = attr(el, name);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** A colour as straight sRGB 0 to 1, `currentColor` as `color`. */
+function colour(
+  value: string | undefined,
+  fallback: string,
+  current: string,
+): { rgba: [number, number, number, number]; current: boolean } {
+  const v = (value ?? fallback).trim();
+  const usesCurrent = /currentcolor/i.test(v);
+  const resolved = usesCurrent ? v.replace(/currentcolor/gi, current) : v;
+  return {
+    rgba: rgbaOf(resolved) ?? rgbaOf(fallback) ?? [0, 0, 0, 1],
+    current: usesCurrent,
+  };
+}
+
+function scaleOf(m: readonly number[]): [number, number] {
+  return [Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])];
+}
+
+/** A user rectangle's device box, rounded out to whole pixels. */
+function deviceBox(m: readonly number[], r: FRect): DeviceRect {
+  const xs = [
+    m[0] * r.x + m[2] * r.y + m[4],
+    m[0] * (r.x + r.width) + m[2] * r.y + m[4],
+    m[0] * r.x + m[2] * (r.y + r.height) + m[4],
+    m[0] * (r.x + r.width) + m[2] * (r.y + r.height) + m[4],
+  ];
+  const ys = [
+    m[1] * r.x + m[3] * r.y + m[5],
+    m[1] * (r.x + r.width) + m[3] * r.y + m[5],
+    m[1] * r.x + m[3] * (r.y + r.height) + m[5],
+    m[1] * (r.x + r.width) + m[3] * (r.y + r.height) + m[5],
+  ];
+  // a hair inside, so an edge on a pixel's boundary in floating point does
+  // not take the pixel beyond it
+  const x0 = Math.floor(Math.min(...xs) + 1e-6);
+  const y0 = Math.floor(Math.min(...ys) + 1e-6);
+  const x1 = Math.ceil(Math.max(...xs) - 1e-6);
+  const y1 = Math.ceil(Math.max(...ys) - 1e-6);
+  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+}
+
+function intersect(a: DeviceRect, b: DeviceRect): DeviceRect {
+  const x0 = Math.max(a.x, b.x);
+  const y0 = Math.max(a.y, b.y);
+  const x1 = Math.min(a.x + a.width, b.x + b.width);
+  const y1 = Math.min(a.y + a.height, b.y + b.height);
+  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+}
+
+function union(a: DeviceRect, b: DeviceRect): DeviceRect {
+  const x0 = Math.min(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const x1 = Math.max(a.x + a.width, b.x + b.width);
+  const y1 = Math.max(a.y + a.height, b.y + b.height);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** The most pixels a filter region may hold, past which it is cut. */
+const MOST_PIXELS = 4096 * 4096;
+
+/**
+ * The filter `filter` comes to for an element drawn in `space` (Filter
+ * Effects 1, 9.4–9.6): `'none'` where it leaves the element undrawn — a
+ * region of no area, a filter with no primitive, a primitive this does not
+ * know — and null where it is no filter at all, which draws the element as
+ * it is.
+ */
+export function compileFilter(
+  filter: Element,
+  space: FilterSpace,
+  lookup: (id: string) => Element | null,
+): CompiledFilter | 'none' | null {
+  if (tagOf(filter) !== 'filter') return null;
+  const chain = filterChain(filter, lookup);
+  const own = Number.parseFloat(chainAttr(chain, 'font-size') ?? '');
+  const em = Number.isFinite(own) && own > 0 ? own : (space.em ?? 16);
+  const [vw, vh] = space.viewport;
+  const m = space.matrix;
+  const [sx, sy] = scaleOf(m);
+  const filterByBox =
+    (chainAttr(chain, 'filterUnits') ?? '').trim() !== 'userSpaceOnUse';
+  const primByBox =
+    (chainAttr(chain, 'primitiveUnits') ?? '').trim() === 'objectBoundingBox';
+  const bbox = space.bbox;
+  if ((filterByBox || primByBox) && (!bbox || !(bbox.width > 0 && bbox.height > 0))) {
+    // nothing for the units to be a share of: the element is not drawn
+    return 'none';
+  }
+  const read = (name: string, fallback: number, along: number): number =>
+    regionLength(chainAttr(chain, name), filterByBox, along, em) ?? fallback;
+  let fx = read('x', filterByBox ? -0.1 : -0.1 * vw, vw);
+  let fy = read('y', filterByBox ? -0.1 : -0.1 * vh, vh);
+  let fw = read('width', filterByBox ? 1.2 : 1.2 * vw, vw);
+  let fh = read('height', filterByBox ? 1.2 : 1.2 * vh, vh);
+  if (!(fw > 0 && fh > 0)) return 'none';
+  if (filterByBox) {
+    fx = bbox!.x + fx * bbox!.width;
+    fy = bbox!.y + fy * bbox!.height;
+    fw *= bbox!.width;
+    fh *= bbox!.height;
+  }
+  const userRegion: FRect = { x: fx, y: fy, width: fw, height: fh };
+  let region = deviceBox(m, userRegion);
+  if (region.width * region.height > MOST_PIXELS) {
+    const k = Math.sqrt(MOST_PIXELS / (region.width * region.height));
+    region = {
+      x: region.x,
+      y: region.y,
+      width: Math.floor(region.width * k),
+      height: Math.floor(region.height * k),
+    };
+  }
+  if (!(region.width > 0 && region.height > 0)) return 'none';
+  const holder = chain.find((el) => elementChildren(el).some(isPrimitive)) ?? filter;
+  const prims: CompiledPrimitive[] = [];
+  const named = new Map<string, number>();
+  const primUnits = primByBox ? bbox : null;
+  for (const el of elementChildren(holder)) {
+    const kind = tagOf(el);
+    if (!kind.startsWith('fe')) continue;
+    const arity = PRIMITIVES[kind];
+    if (arity === undefined) {
+      // a primitive this does not know draws nothing of the element, as
+      // one in error does (Filter Effects 1, 9.3)
+      if (/^fe(func|distantlight|pointlight|spotlight|mergenode)/.test(kind)) {
+        continue;
+      }
+      return 'none';
+    }
+    const ref = (name: string): string | number | null => {
+      const v = attr(el, name)?.trim();
+      if (!v) return null;
+      if (STANDARD.has(v)) return v;
+      const at = named.get(v);
+      // a name no result before it has is the one before (Chrome's and
+      // Firefox's reading of Filter Effects 1, 9.3: "a reference to a
+      // non-existent result … the previous result")
+      return at === undefined ? null : at;
+    };
+    let inputs: (string | number | null)[] = [];
+    if (kind === 'femerge') {
+      for (const node of elementChildren(el)) {
+        if (tagOf(node) !== 'femergenode') continue;
+        const v = attr(node, 'in')?.trim();
+        if (!v) inputs.push(null);
+        else if (STANDARD.has(v)) inputs.push(v);
+        else inputs.push(named.get(v) ?? null);
+      }
+    } else if (arity >= 1) {
+      inputs = arity === 2 ? [ref('in'), ref('in2')] : [ref('in')];
+    }
+    // resolve "the one before" now, so a run need not
+    const index = prims.length;
+    inputs = inputs.map((input) =>
+      input === null ? (index === 0 ? 'SourceGraphic' : index - 1) : input,
+    );
+    // the default subregion: the inputs' union, or the region where an
+    // input is standard, there is none, or it is a tile (9.7)
+    let sub: DeviceRect;
+    if (
+      !inputs.length ||
+      kind === 'fetile' ||
+      inputs.some((input) => typeof input === 'string')
+    ) {
+      sub = region;
+    } else {
+      sub = prims[inputs[0] as number].sub;
+      for (const input of inputs.slice(1)) {
+        sub = union(sub, prims[input as number].sub);
+      }
+    }
+    sub = subregionOf(el, sub, region, userRegion, primUnits, m, em, vw, vh);
+    const params = paramsOf(el, kind, space);
+    if (params === null) return 'none';
+    prims.push({
+      kind,
+      element: el,
+      inputs,
+      sub: intersect(sub, region),
+      space: kind === 'feimage' ? 'srgb' : spaceOf(el),
+      taintsItself: params.tainted === true,
+      params,
+    });
+    const result = attr(el, 'result')?.trim();
+    if (result) named.set(result, index);
+  }
+  if (!prims.length) return 'none';
+  return {
+    region,
+    primitives: prims,
+    sx,
+    sy,
+    matrix: m,
+    primitiveBox: primUnits,
+    ux: sx * (primUnits ? primUnits.width : 1),
+    uy: sy * (primUnits ? primUnits.height : 1),
+    key: `${region.x},${region.y},${region.width},${region.height}|${m.join(',')}|${bbox ? `${bbox.x},${bbox.y},${bbox.width},${bbox.height}` : ''}`,
+  };
+}
+
+function isPrimitive(el: Element): boolean {
+  return tagOf(el).startsWith('fe');
+}
+
+/** A primitive's `x`, `y`, `width` and `height`, as a device rectangle:
+ *  each the default's where it says nothing (Filter Effects 1, 9.7). */
+function subregionOf(
+  el: Element,
+  fallback: DeviceRect,
+  region: DeviceRect,
+  userRegion: FRect,
+  byBox: FRect | null,
+  m: readonly number[],
+  em: number,
+  vw: number,
+  vh: number,
+): DeviceRect {
+  const names = ['x', 'y', 'width', 'height'] as const;
+  const given = names.map((name, i) => {
+    const raw = attr(el, name);
+    if (raw === undefined) return undefined;
+    // a percentage of a primitive's is of the filter region (9.7)
+    const along = i % 2 === 0 ? vw : vh;
+    const v = regionLength(raw, byBox !== null, along, em);
+    if (v === undefined) return undefined;
+    if (byBox) {
+      return i === 0
+        ? byBox.x + v * byBox.width
+        : i === 1
+          ? byBox.y + v * byBox.height
+          : v * (i === 2 ? byBox.width : byBox.height);
+    }
+    return v;
+  });
+  if (given.every((v) => v === undefined)) return fallback;
+  // what is not given is the default's, in user units
+  const inv = invert(m);
+  const corner = inv ? apply(inv, fallback.x, fallback.y) : [userRegion.x, userRegion.y];
+  const far = inv
+    ? apply(inv, fallback.x + fallback.width, fallback.y + fallback.height)
+    : [userRegion.x + userRegion.width, userRegion.y + userRegion.height];
+  const x = given[0] ?? Math.min(corner[0], far[0]);
+  const y = given[1] ?? Math.min(corner[1], far[1]);
+  const w = given[2] ?? Math.abs(far[0] - corner[0]);
+  const h = given[3] ?? Math.abs(far[1] - corner[1]);
+  if (!(w > 0 && h > 0)) return { x: region.x, y: region.y, width: 0, height: 0 };
+  return deviceBox(m, { x, y, width: w, height: h });
+}
+
+function invert(m: readonly number[]): number[] | null {
+  const det = m[0] * m[3] - m[1] * m[2];
+  if (!det) return null;
+  return [
+    m[3] / det,
+    -m[1] / det,
+    -m[2] / det,
+    m[0] / det,
+    (m[2] * m[5] - m[3] * m[4]) / det,
+    (m[1] * m[4] - m[0] * m[5]) / det,
+  ];
+}
+
+function apply(m: readonly number[], x: number, y: number): [number, number] {
+  return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+}
+
+/** A light source's numbers, from the first light element in a lighting
+ *  primitive. */
+interface Light {
+  kind: 'distant' | 'point' | 'spot' | 'none';
+  azimuth: number;
+  elevation: number;
+  x: number;
+  y: number;
+  z: number;
+  px: number;
+  py: number;
+  pz: number;
+  exponent: number;
+  cone: number | null;
+}
+
+function paramsOf(
+  el: Element,
+  kind: string,
+  space: FilterSpace,
+): Record<string, unknown> | null {
+  const p: Record<string, unknown> = {};
+  const current = space.color;
+  switch (kind) {
+    case 'feflood':
+    case 'fedropshadow': {
+      const c = colour(propertyOf(el, 'flood-color'), 'black', current);
+      const opacity = floodOpacity(propertyOf(el, 'flood-opacity'));
+      p.rgba = [c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3] * opacity];
+      p.tainted = c.current;
+      if (kind === 'fedropshadow') {
+        p.dx = number(attr(el, 'dx'), 2);
+        p.dy = number(attr(el, 'dy'), 2);
+        const sd = numbers(attr(el, 'stdDeviation'));
+        p.sdx = sd.length ? sd[0] : 2;
+        p.sdy = sd.length > 1 ? sd[1] : sd.length ? sd[0] : 2;
+      }
+      break;
+    }
+    case 'feoffset':
+      p.dx = number(attr(el, 'dx'), 0);
+      p.dy = number(attr(el, 'dy'), 0);
+      break;
+    case 'fegaussianblur': {
+      const sd = numbers(attr(el, 'stdDeviation'));
+      p.sdx = sd.length ? sd[0] : 0;
+      p.sdy = sd.length > 1 ? sd[1] : sd.length ? sd[0] : 0;
+      p.edge = (attr(el, 'edgeMode') ?? 'none').trim();
+      break;
+    }
+    case 'fecolormatrix': {
+      const type = (attr(el, 'type') ?? 'matrix').trim();
+      const values = numbers(attr(el, 'values'));
+      p.matrix = colourMatrix(type, values, attr(el, 'values') !== undefined);
+      break;
+    }
+    case 'fecomponenttransfer': {
+      const funcs: (TransferFunction | null)[] = [null, null, null, null];
+      for (const node of elementChildren(el)) {
+        const t = tagOf(node);
+        const at = ['fefuncr', 'fefuncg', 'fefuncb', 'fefunca'].indexOf(t);
+        if (at < 0) continue;
+        funcs[at] = transferOf(node);
+      }
+      p.funcs = funcs;
+      break;
+    }
+    case 'fecomposite': {
+      p.op = (attr(el, 'operator') ?? 'over').trim();
+      p.k = ['k1', 'k2', 'k3', 'k4'].map((k) => number(attr(el, k), 0));
+      break;
+    }
+    case 'feblend':
+      p.mode = (attr(el, 'mode') ?? 'normal').trim().toLowerCase();
+      break;
+    case 'femorphology': {
+      p.op = (attr(el, 'operator') ?? 'erode').trim();
+      const r = numbers(attr(el, 'radius'));
+      p.rx = r.length ? r[0] : 0;
+      p.ry = r.length > 1 ? r[1] : r.length ? r[0] : 0;
+      break;
+    }
+    case 'fedisplacementmap':
+      p.scale = number(attr(el, 'scale'), 0);
+      p.xc = channel(attr(el, 'xChannelSelector'));
+      p.yc = channel(attr(el, 'yChannelSelector'));
+      break;
+    case 'feconvolvematrix': {
+      const order = numbers(attr(el, 'order'));
+      const ox = order.length ? order[0] : 3;
+      const oy = order.length > 1 ? order[1] : ox;
+      if (!(Number.isInteger(ox) && Number.isInteger(oy) && ox > 0 && oy > 0)) {
+        return null;
+      }
+      const kernel = numbers(attr(el, 'kernelMatrix'));
+      if (kernel.length !== ox * oy) return null;
+      let divisor = number(attr(el, 'divisor'), 0);
+      if (divisor === 0) {
+        divisor = kernel.reduce((a, b) => a + b, 0) || 1;
+      }
+      const tx = number(attr(el, 'targetX'), Math.floor(ox / 2));
+      const ty = number(attr(el, 'targetY'), Math.floor(oy / 2));
+      if (tx < 0 || tx >= ox || ty < 0 || ty >= oy) return null;
+      p.ox = ox;
+      p.oy = oy;
+      p.kernel = kernel;
+      p.divisor = divisor;
+      p.bias = number(attr(el, 'bias'), 0);
+      p.tx = tx;
+      p.ty = ty;
+      p.edge = (attr(el, 'edgeMode') ?? 'duplicate').trim();
+      p.preserveAlpha = (attr(el, 'preserveAlpha') ?? 'false').trim() === 'true';
+      break;
+    }
+    case 'fediffuselighting':
+    case 'fespecularlighting': {
+      const c = colour(propertyOf(el, 'lighting-color'), 'white', current);
+      p.rgba = c.rgba;
+      p.tainted = c.current;
+      p.surfaceScale = number(attr(el, 'surfaceScale'), 1);
+      p.kd = number(attr(el, 'diffuseConstant'), 1);
+      p.ks = number(attr(el, 'specularConstant'), 1);
+      p.exp = number(attr(el, 'specularExponent'), 1);
+      p.light = lightOf(el);
+      break;
+    }
+    case 'fetile':
+      break;
+    case 'feturbulence': {
+      const freq = numbers(attr(el, 'baseFrequency'));
+      const bx = freq.length ? freq[0] : 0;
+      const by = freq.length > 1 ? freq[1] : bx;
+      const octaves = number(attr(el, 'numOctaves'), 1);
+      // a negative frequency is an error, which Chrome and Firefox read
+      // as none at all (9.21)
+      const invalid = bx < 0 || by < 0;
+      p.bx = invalid ? 0 : bx;
+      p.by = invalid ? 0 : by;
+      p.octaves = octaves;
+      p.seed = number(attr(el, 'seed'), 0);
+      p.stitch = (attr(el, 'stitchTiles') ?? 'noStitch').trim() === 'stitch';
+      p.fractal = (attr(el, 'type') ?? 'turbulence').trim() === 'fractalNoise';
+      break;
+    }
+    case 'feimage':
+      p.href = (attr(el, 'href') ?? attr(el, 'xlink:href') ?? '').trim();
+      p.fit = (attr(el, 'preserveAspectRatio') ?? 'xMidYMid meet').trim();
+      // what an element shows is the element's
+      p.tainted = String(p.href).startsWith('#');
+      break;
+    case 'femerge':
+      break;
+  }
+  return p;
+}
+
+function floodOpacity(value: string | undefined): number {
+  if (value === undefined) return 1;
+  const v = value.trim();
+  const n = v.endsWith('%') ? Number(v.slice(0, -1)) / 100 : Number(v);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+}
+
+function channel(value: string | undefined): number {
+  return Math.max(0, 'RGBA'.indexOf((value ?? 'A').trim()));
+}
+
+/** A 4 by 5 matrix, row by row, over straight RGBA 0 to 1. */
+function colourMatrix(type: string, v: number[], given: boolean): number[] {
+  const identity = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+  switch (type) {
+    case 'saturate': {
+      const s = given ? (v.length === 1 ? v[0] : NaN) : 1;
+      if (!Number.isFinite(s)) return identity;
+      return [
+        0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0, 0,
+        0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0, 0,
+        0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0, 0,
+        0, 0, 0, 1, 0,
+      ];
+    }
+    case 'hueRotate': {
+      const deg = given ? (v.length === 1 ? v[0] : NaN) : 0;
+      if (!Number.isFinite(deg)) return identity;
+      const a = (deg * Math.PI) / 180;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      return [
+        0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0, 0,
+        0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283, 0, 0,
+        0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0, 0,
+        0, 0, 0, 1, 0,
+      ];
+    }
+    case 'luminanceToAlpha':
+      return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0, 0];
+    default:
+      return v.length === 20 ? v : identity;
+  }
+}
+
+type TransferFunction = (c: number) => number;
+
+function transferOf(node: Element): TransferFunction | null {
+  const type = (attr(node, 'type') ?? '').trim();
+  switch (type) {
+    case 'table': {
+      const t = numbers(attr(node, 'tableValues'));
+      if (!t.length) return null;
+      const n = t.length - 1;
+      if (n === 0) return () => t[0];
+      return (c) => {
+        const k = Math.min(n - 1, Math.floor(c * n));
+        return t[k] + (c * n - k) * (t[k + 1] - t[k]);
+      };
+    }
+    case 'discrete': {
+      const t = numbers(attr(node, 'tableValues'));
+      if (!t.length) return null;
+      const n = t.length;
+      return (c) => t[Math.min(n - 1, Math.floor(c * n))];
+    }
+    case 'linear': {
+      const slope = number(attr(node, 'slope'), 1);
+      const intercept = number(attr(node, 'intercept'), 0);
+      return (c) => slope * c + intercept;
+    }
+    case 'gamma': {
+      const amplitude = number(attr(node, 'amplitude'), 1);
+      const exponent = number(attr(node, 'exponent'), 1);
+      const offset = number(attr(node, 'offset'), 0);
+      return (c) => amplitude * Math.pow(c, exponent) + offset;
+    }
+  }
+  return null;
+}
+
+function lightOf(el: Element): Light {
+  const light: Light = {
+    kind: 'none',
+    azimuth: 0,
+    elevation: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    px: 0,
+    py: 0,
+    pz: 0,
+    exponent: 1,
+    cone: null,
+  };
+  for (const node of elementChildren(el)) {
+    const t = tagOf(node);
+    if (t === 'fedistantlight') {
+      light.kind = 'distant';
+      light.azimuth = number(attr(node, 'azimuth'), 0);
+      light.elevation = number(attr(node, 'elevation'), 0);
+    } else if (t === 'fepointlight' || t === 'fespotlight') {
+      light.kind = t === 'fepointlight' ? 'point' : 'spot';
+      light.x = number(attr(node, 'x'), 0);
+      light.y = number(attr(node, 'y'), 0);
+      light.z = number(attr(node, 'z'), 0);
+      light.px = number(attr(node, 'pointsAtX'), 0);
+      light.py = number(attr(node, 'pointsAtY'), 0);
+      light.pz = number(attr(node, 'pointsAtZ'), 0);
+      light.exponent = number(attr(node, 'specularExponent'), 1);
+      const cone = attr(node, 'limitingConeAngle');
+      light.cone = cone === undefined ? null : number(cone, 90);
+    } else continue;
+    break;
+  }
+  return light;
+}
+
+// ---------------------------------------------------------------------------
+// Running
+
+/** An image the region's size: premultiplied RGBA, 0 to 1. */
+interface Plane {
+  data: Float32Array;
+  space: Space;
+  tainted: boolean;
+}
+
+const TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i += 1) {
+  const c = i / 255;
+  TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function toLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function toSrgb(c: number): number {
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
+
+/** `plane` in `space`, a copy where it was in the other. */
+function inSpace(plane: Plane, space: Space): Plane {
+  if (plane.space === space) return plane;
+  const conv = space === 'linear' ? toLinear : toSrgb;
+  const src = plane.data;
+  const out = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i += 4) {
+    const a = src[i + 3];
+    if (!(a > 0)) continue;
+    out[i] = conv(src[i] / a) * a;
+    out[i + 1] = conv(src[i + 1] / a) * a;
+    out[i + 2] = conv(src[i + 2] / a) * a;
+    out[i + 3] = a;
+  }
+  return { data: out, space, tainted: plane.tainted };
+}
+
+/** Everything outside `sub` set to nothing, in place. */
+function clipTo(data: Float32Array, W: number, H: number, sub: DeviceRect, region: DeviceRect): void {
+  const x0 = sub.x - region.x;
+  const y0 = sub.y - region.y;
+  const x1 = x0 + sub.width;
+  const y1 = y0 + sub.height;
+  for (let y = 0; y < H; y += 1) {
+    const inside = y >= y0 && y < y1;
+    for (let x = 0; x < W; x += 1) {
+      if (inside && x >= x0 && x < x1) continue;
+      const i = (y * W + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = data[i + 3] = 0;
+    }
+  }
+}
+
+/**
+ * `compiled` run over `source`, the element drawn unfiltered over the
+ * filter region (straight RGBA, as read back): the region's pixels
+ * filtered, straight RGBA again.
+ */
+export function runFilter(
+  compiled: CompiledFilter,
+  source: StraightPixels,
+  hooks: FilterHooks = {},
+): StraightPixels {
+  const { region } = compiled;
+  const W = region.width;
+  const H = region.height;
+  const n = W * H * 4;
+  const src = new Float32Array(n);
+  const s = source.data;
+  if (source.width === W && source.height === H) {
+    for (let i = 0; i < n; i += 4) {
+      const a = s[i + 3] / 255;
+      if (!(a > 0)) continue;
+      src[i] = (s[i] / 255) * a;
+      src[i + 1] = (s[i + 1] / 255) * a;
+      src[i + 2] = (s[i + 2] / 255) * a;
+      src[i + 3] = a;
+    }
+  }
+  const sourceGraphic: Plane = { data: src, space: 'srgb', tainted: true };
+  let sourceAlpha: Plane | null = null;
+  const empty = (): Plane => ({ data: new Float32Array(n), space: 'srgb', tainted: false });
+  const results: Plane[] = [];
+  const input = (ref: string | number | null, space: Space): Plane => {
+    let plane: Plane;
+    if (typeof ref === 'number') plane = results[ref];
+    else if (ref === 'SourceGraphic' || ref === null) plane = sourceGraphic;
+    else if (ref === 'SourceAlpha') {
+      if (!sourceAlpha) {
+        const a = new Float32Array(n);
+        for (let i = 3; i < n; i += 4) a[i] = src[i];
+        sourceAlpha = { data: a, space: 'srgb', tainted: true };
+      }
+      plane = sourceAlpha;
+      // alpha alone is the same in either space
+      return { ...plane, space };
+    } else {
+      // BackgroundImage and the paints: nothing (9.3), and tainted
+      plane = { ...empty(), tainted: true };
+      return { ...plane, space };
+    }
+    return inSpace(plane, space);
+  };
+  for (const prim of compiled.primitives) {
+    const out = run(prim, compiled, input, W, H, hooks);
+    clipTo(out.data, W, H, prim.sub, region);
+    results.push(out);
+  }
+  const last = inSpace(results[results.length - 1], 'srgb');
+  const data = new Uint8ClampedArray(n);
+  const f = last.data;
+  for (let i = 0; i < n; i += 4) {
+    const a = f[i + 3];
+    if (!(a > 0)) continue;
+    const k = 255 / a;
+    data[i] = f[i] * k;
+    data[i + 1] = f[i + 1] * k;
+    data[i + 2] = f[i + 2] * k;
+    data[i + 3] = a * 255;
+  }
+  return { width: W, height: H, data };
+}
+
+type Input = (ref: string | number | null, space: Space) => Plane;
+
+function run(
+  prim: CompiledPrimitive,
+  c: CompiledFilter,
+  input: Input,
+  W: number,
+  H: number,
+  hooks: FilterHooks,
+): Plane {
+  const p = prim.params;
+  const space = prim.space;
+  const n = W * H * 4;
+  const inputs = prim.inputs.map((ref) => input(ref, space));
+  const tainted = prim.taintsItself || inputs.some((plane) => plane.tainted);
+  const made = (data: Float32Array, at: Space = space): Plane => ({
+    data,
+    space: at,
+    tainted,
+  });
+  switch (prim.kind) {
+    case 'feflood': {
+      const rgba = p.rgba as number[];
+      const out = new Float32Array(n);
+      const a = rgba[3];
+      const conv = space === 'linear' ? toLinear : (v: number) => v;
+      const r = conv(rgba[0]) * a;
+      const g = conv(rgba[1]) * a;
+      const b = conv(rgba[2]) * a;
+      for (let i = 0; i < n; i += 4) {
+        out[i] = r;
+        out[i + 1] = g;
+        out[i + 2] = b;
+        out[i + 3] = a;
+      }
+      return made(out);
+    }
+    case 'feoffset': {
+      const dx = Math.round((p.dx as number) * c.ux);
+      const dy = Math.round((p.dy as number) * c.uy);
+      return made(shift(inputs[0].data, W, H, dx, dy));
+    }
+    case 'fegaussianblur': {
+      const out = inputs[0].data.slice();
+      gaussian(out, W, H, (p.sdx as number) * c.ux, (p.sdy as number) * c.uy, prim, c);
+      return made(out);
+    }
+    case 'fedropshadow': {
+      const src = inputs[0].data;
+      const shadow = new Float32Array(n);
+      const rgba = p.rgba as number[];
+      const conv = space === 'linear' ? toLinear : (v: number) => v;
+      const r = conv(rgba[0]);
+      const g = conv(rgba[1]);
+      const b = conv(rgba[2]);
+      for (let i = 0; i < n; i += 4) {
+        const a = src[i + 3] * rgba[3];
+        shadow[i] = r * a;
+        shadow[i + 1] = g * a;
+        shadow[i + 2] = b * a;
+        shadow[i + 3] = a;
+      }
+      gaussian(shadow, W, H, (p.sdx as number) * c.ux, (p.sdy as number) * c.uy, prim, c);
+      const moved = shift(
+        shadow,
+        W,
+        H,
+        Math.round((p.dx as number) * c.ux),
+        Math.round((p.dy as number) * c.uy),
+      );
+      // the input over its shadow
+      for (let i = 0; i < n; i += 4) {
+        const k = 1 - src[i + 3];
+        moved[i] = src[i] + moved[i] * k;
+        moved[i + 1] = src[i + 1] + moved[i + 1] * k;
+        moved[i + 2] = src[i + 2] + moved[i + 2] * k;
+        moved[i + 3] = src[i + 3] + moved[i + 3] * k;
+      }
+      return made(moved);
+    }
+    case 'fecolormatrix': {
+      const m = p.matrix as number[];
+      const src = inputs[0].data;
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i += 4) {
+        const a = src[i + 3];
+        const r = a > 0 ? src[i] / a : 0;
+        const g = a > 0 ? src[i + 1] / a : 0;
+        const b = a > 0 ? src[i + 2] / a : 0;
+        const r1 = clamp(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4]);
+        const g1 = clamp(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9]);
+        const b1 = clamp(m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14]);
+        const a1 = clamp(m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]);
+        out[i] = r1 * a1;
+        out[i + 1] = g1 * a1;
+        out[i + 2] = b1 * a1;
+        out[i + 3] = a1;
+      }
+      return made(out);
+    }
+    case 'fecomponenttransfer': {
+      const funcs = p.funcs as (TransferFunction | null)[];
+      const src = inputs[0].data;
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i += 4) {
+        const a = src[i + 3];
+        let r = a > 0 ? src[i] / a : 0;
+        let g = a > 0 ? src[i + 1] / a : 0;
+        let b = a > 0 ? src[i + 2] / a : 0;
+        let a1 = a;
+        if (funcs[0]) r = clamp(funcs[0](r));
+        if (funcs[1]) g = clamp(funcs[1](g));
+        if (funcs[2]) b = clamp(funcs[2](b));
+        if (funcs[3]) a1 = clamp(funcs[3](a));
+        out[i] = r * a1;
+        out[i + 1] = g * a1;
+        out[i + 2] = b * a1;
+        out[i + 3] = a1;
+      }
+      return made(out);
+    }
+    case 'fecomposite':
+      return made(composite(inputs[0].data, inputs[1].data, p.op as string, p.k as number[]));
+    case 'feblend':
+      return made(blend(inputs[0].data, inputs[1].data, p.mode as string));
+    case 'femerge': {
+      const out = new Float32Array(n);
+      for (const plane of inputs) {
+        const d = plane.data;
+        for (let i = 0; i < n; i += 4) {
+          const k = 1 - d[i + 3];
+          out[i] = d[i] + out[i] * k;
+          out[i + 1] = d[i + 1] + out[i + 1] * k;
+          out[i + 2] = d[i + 2] + out[i + 2] * k;
+          out[i + 3] = d[i + 3] + out[i + 3] * k;
+        }
+      }
+      return made(out);
+    }
+    case 'fetile': {
+      const ref = prim.inputs[0];
+      const from =
+        typeof ref === 'number' ? c.primitives[ref].sub : c.region;
+      return made(tile(inputs[0].data, W, H, from, prim.sub, c.region));
+    }
+    case 'femorphology':
+      return made(
+        morphology(
+          inputs[0].data,
+          W,
+          H,
+          p.op as string,
+          (p.rx as number) * c.ux,
+          (p.ry as number) * c.uy,
+        ),
+      );
+    case 'fedisplacementmap': {
+      const pic = inputs[0];
+      // `in` is used as it is, in its own space; only `in2` is read in the
+      // primitive's (9.13)
+      const raw = input(prim.inputs[0], inputs[0].space);
+      const map = inputs[1];
+      // a tainted map moves nothing (9.13, the restrictions)
+      if (map.tainted || !(p.scale as number)) {
+        return { data: raw.data.slice(), space: raw.space, tainted: raw.tainted };
+      }
+      return {
+        data: displace(raw.data, map.data, W, H, (p.scale as number) * c.ux, (p.scale as number) * c.uy, p.xc as number, p.yc as number),
+        space: raw.space,
+        tainted: pic.tainted,
+      };
+    }
+    case 'feconvolvematrix':
+      return made(convolve(inputs[0].data, W, H, p, prim, c));
+    case 'fediffuselighting':
+    case 'fespecularlighting':
+      return made(lighting(inputs[0].data, W, H, p, prim, c));
+    case 'feturbulence':
+      return made(p.invalid ? new Float32Array(n) : turbulence(W, H, p, c));
+    case 'feimage': {
+      const pic = hooks.image?.(prim, c.region);
+      const out = new Float32Array(n);
+      if (pic && pic.width === W && pic.height === H) {
+        const d = pic.data;
+        for (let i = 0; i < n; i += 4) {
+          const a = d[i + 3] / 255;
+          out[i] = (d[i] / 255) * a;
+          out[i + 1] = (d[i + 1] / 255) * a;
+          out[i + 2] = (d[i + 2] / 255) * a;
+          out[i + 3] = a;
+        }
+      }
+      return { data: out, space: 'srgb', tainted };
+    }
+  }
+  return made(new Float32Array(n));
+}
+
+function clamp(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function shift(src: Float32Array, W: number, H: number, dx: number, dy: number): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < H; y += 1) {
+    const sy = y - dy;
+    if (sy < 0 || sy >= H) continue;
+    for (let x = 0; x < W; x += 1) {
+      const sx = x - dx;
+      if (sx < 0 || sx >= W) continue;
+      const i = (y * W + x) * 4;
+      const j = (sy * W + sx) * 4;
+      out[i] = src[j];
+      out[i + 1] = src[j + 1];
+      out[i + 2] = src[j + 2];
+      out[i + 3] = src[j + 3];
+    }
+  }
+  return out;
+}
+
+/** A Gaussian over premultiplied RGBA in place, of a deviation across and
+ *  one down, within the primitive's subregion. */
+function gaussian(
+  data: Float32Array,
+  W: number,
+  H: number,
+  sdx: number,
+  sdy: number,
+  prim: CompiledPrimitive,
+  c: CompiledFilter,
+): void {
+  if (!(sdx > 0) && !(sdy > 0)) return;
+  if (sdx < 0 || sdy < 0) {
+    data.fill(0);
+    return;
+  }
+  const x0 = prim.sub.x - c.region.x;
+  const y0 = prim.sub.y - c.region.y;
+  const w = prim.sub.width;
+  const h = prim.sub.height;
+  if (!(w > 0 && h > 0)) return;
+  const long = Math.max(w, h);
+  const line = new Float64Array(long);
+  const spare = new Float64Array(long);
+  if (sdx > 0) {
+    const pass = blurPass(sdx);
+    for (let ch = 0; ch < 4; ch += 1) {
+      for (let y = y0; y < y0 + h; y += 1) {
+        for (let x = 0; x < w; x += 1) line[x] = data[(y * W + x0 + x) * 4 + ch];
+        const out = pass(line, spare, w);
+        for (let x = 0; x < w; x += 1) data[(y * W + x0 + x) * 4 + ch] = out[x];
+      }
+    }
+  }
+  if (sdy > 0) {
+    const pass = blurPass(sdy);
+    for (let ch = 0; ch < 4; ch += 1) {
+      for (let x = x0; x < x0 + w; x += 1) {
+        for (let y = 0; y < h; y += 1) line[y] = data[((y0 + y) * W + x) * 4 + ch];
+        const out = pass(line, spare, h);
+        for (let y = 0; y < h; y += 1) data[((y0 + y) * W + x) * 4 + ch] = out[y];
+      }
+    }
+  }
+}
+
+function composite(a: Float32Array, b: Float32Array, op: string, k: number[]): Float32Array {
+  const n = a.length;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 4) {
+    const aa = a[i + 3];
+    const ab = b[i + 3];
+    let fa: number;
+    let fb: number;
+    switch (op) {
+      case 'in':
+        fa = ab;
+        fb = 0;
+        break;
+      case 'out':
+        fa = 1 - ab;
+        fb = 0;
+        break;
+      case 'atop':
+        fa = ab;
+        fb = 1 - aa;
+        break;
+      case 'xor':
+        fa = 1 - ab;
+        fb = 1 - aa;
+        break;
+      case 'lighter':
+        fa = 1;
+        fb = 1;
+        break;
+      case 'arithmetic':
+        for (let ch = 0; ch < 4; ch += 1) {
+          out[i + ch] = clamp(
+            k[0] * a[i + ch] * b[i + ch] + k[1] * a[i + ch] + k[2] * b[i + ch] + k[3],
+          );
+        }
+        // premultiplied: no colour past its alpha
+        for (let ch = 0; ch < 3; ch += 1) {
+          if (out[i + ch] > out[i + 3]) out[i + ch] = out[i + 3];
+        }
+        continue;
+      default:
+        fa = 1;
+        fb = 1 - aa;
+    }
+    for (let ch = 0; ch < 4; ch += 1) {
+      out[i + ch] = Math.min(1, a[i + ch] * fa + b[i + ch] * fb);
+    }
+  }
+  return out;
+}
+
+function blend(a: Float32Array, b: Float32Array, mode: string): Float32Array {
+  // `in` is the source over `in2`, the backdrop (9.10)
+  const n = a.length;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 4) {
+    const as = a[i + 3];
+    const ab = b[i + 3];
+    const ao = as + ab - as * ab;
+    out[i + 3] = ao;
+    const cs = [as > 0 ? a[i] / as : 0, as > 0 ? a[i + 1] / as : 0, as > 0 ? a[i + 2] / as : 0];
+    const cb = [ab > 0 ? b[i] / ab : 0, ab > 0 ? b[i + 1] / ab : 0, ab > 0 ? b[i + 2] / ab : 0];
+    const mixed = blendColour(mode, cs, cb);
+    for (let ch = 0; ch < 3; ch += 1) {
+      const blended = (1 - ab) * cs[ch] + ab * mixed[ch];
+      // the source over the backdrop, its colour the blend
+      out[i + ch] = as * blended + ab * cb[ch] * (1 - as);
+    }
+  }
+  return out;
+}
+
+function lum(c: number[]): number {
+  return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+}
+
+function clipColour(c: number[]): number[] {
+  const l = lum(c);
+  const lo = Math.min(...c);
+  const hi = Math.max(...c);
+  let out = c;
+  if (lo < 0) out = out.map((v) => l + ((v - l) * l) / (l - lo));
+  if (hi > 1) out = out.map((v) => l + ((v - l) * (1 - l)) / (hi - l));
+  return out;
+}
+
+function setLum(c: number[], l: number): number[] {
+  const d = l - lum(c);
+  return clipColour(c.map((v) => v + d));
+}
+
+function sat(c: number[]): number {
+  return Math.max(...c) - Math.min(...c);
+}
+
+function setSat(c: number[], s: number): number[] {
+  const out = [0, 0, 0];
+  const order = [0, 1, 2].sort((x, y) => c[x] - c[y]);
+  const [lo, mid, hi] = order;
+  if (c[hi] > c[lo]) {
+    out[mid] = ((c[mid] - c[lo]) * s) / (c[hi] - c[lo]);
+    out[hi] = s;
+  }
+  out[lo] = 0;
+  return out;
+}
+
+function blendColour(mode: string, s: number[], b: number[]): number[] {
+  const each = (f: (cs: number, cb: number) => number) => [0, 1, 2].map((k) => f(s[k], b[k]));
+  switch (mode) {
+    case 'multiply':
+      return each((cs, cb) => cs * cb);
+    case 'screen':
+      return each((cs, cb) => cs + cb - cs * cb);
+    case 'overlay':
+      return each((cs, cb) => hardLight(cb, cs));
+    case 'darken':
+      return each(Math.min);
+    case 'lighten':
+      return each(Math.max);
+    case 'color-dodge':
+      return each((cs, cb) => (cb === 0 ? 0 : cs === 1 ? 1 : Math.min(1, cb / (1 - cs))));
+    case 'color-burn':
+      return each((cs, cb) => (cb === 1 ? 1 : cs === 0 ? 0 : 1 - Math.min(1, (1 - cb) / cs)));
+    case 'hard-light':
+      return each(hardLight);
+    case 'soft-light':
+      return each((cs, cb) => {
+        if (cs <= 0.5) return cb - (1 - 2 * cs) * cb * (1 - cb);
+        const d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : Math.sqrt(cb);
+        return cb + (2 * cs - 1) * (d - cb);
+      });
+    case 'difference':
+      return each((cs, cb) => Math.abs(cs - cb));
+    case 'exclusion':
+      return each((cs, cb) => cs + cb - 2 * cs * cb);
+    case 'hue':
+      return setLum(setSat(s, sat(b)), lum(b));
+    case 'saturation':
+      return setLum(setSat(b, sat(s)), lum(b));
+    case 'color':
+      return setLum(s, lum(b));
+    case 'luminosity':
+      return setLum(b, lum(s));
+    default:
+      return s;
+  }
+}
+
+function hardLight(cs: number, cb: number): number {
+  return cs <= 0.5 ? cb * 2 * cs : cb + (2 * cs - 1) - cb * (2 * cs - 1);
+}
+
+function tile(
+  src: Float32Array,
+  W: number,
+  H: number,
+  from: DeviceRect,
+  to: DeviceRect,
+  region: DeviceRect,
+): Float32Array {
+  const out = new Float32Array(src.length);
+  if (!(from.width > 0 && from.height > 0)) return out;
+  const fx = from.x - region.x;
+  const fy = from.y - region.y;
+  for (let y = to.y - region.y; y < to.y - region.y + to.height; y += 1) {
+    if (y < 0 || y >= H) continue;
+    const ty = fy + ((((y - fy) % from.height) + from.height) % from.height);
+    for (let x = to.x - region.x; x < to.x - region.x + to.width; x += 1) {
+      if (x < 0 || x >= W) continue;
+      const tx = fx + ((((x - fx) % from.width) + from.width) % from.width);
+      if (tx < 0 || tx >= W || ty < 0 || ty >= H) continue;
+      const i = (y * W + x) * 4;
+      const j = (ty * W + tx) * 4;
+      out[i] = src[j];
+      out[i + 1] = src[j + 1];
+      out[i + 2] = src[j + 2];
+      out[i + 3] = src[j + 3];
+    }
+  }
+  return out;
+}
+
+function morphology(
+  src: Float32Array,
+  W: number,
+  H: number,
+  op: string,
+  rx: number,
+  ry: number,
+): Float32Array {
+  // a negative radius is an error, and one of nothing leaves it as it is
+  // (9.17) — Chrome reads a radius of nothing as no change and a negative
+  // one as transparent
+  if (rx < 0 || ry < 0) return new Float32Array(src.length);
+  if (rx === 0 && ry === 0) return src.slice();
+  const kx = Math.round(rx);
+  const ky = Math.round(ry);
+  const dilate = op === 'dilate';
+  const pass = (from: Float32Array, horizontal: boolean, r: number): Float32Array => {
+    const out = new Float32Array(from.length);
+    for (let y = 0; y < H; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const i = (y * W + x) * 4;
+        for (let ch = 0; ch < 4; ch += 1) {
+          let best = dilate ? 0 : 1;
+          for (let k = -r; k <= r; k += 1) {
+            const xx = horizontal ? x + k : x;
+            const yy = horizontal ? y : y + k;
+            const v =
+              xx < 0 || xx >= W || yy < 0 || yy >= H ? 0 : from[(yy * W + xx) * 4 + ch];
+            best = dilate ? Math.max(best, v) : Math.min(best, v);
+          }
+          out[i + ch] = best;
+        }
+      }
+    }
+    return out;
+  };
+  return pass(pass(src, true, kx), false, ky);
+}
+
+function displace(
+  src: Float32Array,
+  map: Float32Array,
+  W: number,
+  H: number,
+  scaleX: number,
+  scaleY: number,
+  xc: number,
+  yc: number,
+): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const i = (y * W + x) * 4;
+      const a = map[i + 3];
+      // the map's colour unpremultiplied, its alpha as it is
+      const get = (ch: number) => (ch === 3 ? a : a > 0 ? map[i + ch] / a : 0);
+      const dx = scaleX * (get(xc) - 0.5);
+      const dy = scaleY * (get(yc) - 0.5);
+      const sx = Math.floor(x + dx + 0.5);
+      const sy = Math.floor(y + dy + 0.5);
+      if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+      const j = (sy * W + sx) * 4;
+      out[i] = src[j];
+      out[i + 1] = src[j + 1];
+      out[i + 2] = src[j + 2];
+      out[i + 3] = src[j + 3];
+    }
+  }
+  return out;
+}
+
+function convolve(
+  src: Float32Array,
+  W: number,
+  H: number,
+  p: Record<string, unknown>,
+  prim: CompiledPrimitive,
+  c: CompiledFilter,
+): Float32Array {
+  const out = new Float32Array(src.length);
+  const ox = p.ox as number;
+  const oy = p.oy as number;
+  const kernel = p.kernel as number[];
+  const divisor = p.divisor as number;
+  const bias = p.bias as number;
+  const tx = p.tx as number;
+  const ty = p.ty as number;
+  const edge = p.edge as string;
+  const preserve = p.preserveAlpha as boolean;
+  // the edge is the subregion's (9.12)
+  const x0 = prim.sub.x - c.region.x;
+  const y0 = prim.sub.y - c.region.y;
+  const x1 = x0 + prim.sub.width;
+  const y1 = y0 + prim.sub.height;
+  const at = (x: number, y: number, ch: number): number => {
+    if (x < x0 || x >= x1 || y < y0 || y >= y1) {
+      if (edge === 'none') return 0;
+      if (edge === 'wrap') {
+        const w = x1 - x0;
+        const h = y1 - y0;
+        x = x0 + ((((x - x0) % w) + w) % w);
+        y = y0 + ((((y - y0) % h) + h) % h);
+      } else {
+        x = Math.min(x1 - 1, Math.max(x0, x));
+        y = Math.min(y1 - 1, Math.max(y0, y));
+      }
+    }
+    if (x < 0 || x >= W || y < 0 || y >= H) return 0;
+    return src[(y * W + x) * 4 + ch];
+  };
+  for (let y = Math.max(0, y0); y < Math.min(H, y1); y += 1) {
+    for (let x = Math.max(0, x0); x < Math.min(W, x1); x += 1) {
+      const i = (y * W + x) * 4;
+      const alpha = src[i + 3];
+      const sums = [0, 0, 0, 0];
+      for (let j = 0; j < oy; j += 1) {
+        for (let k = 0; k < ox; k += 1) {
+          const weight = kernel[(oy - 1 - j) * ox + (ox - 1 - k)];
+          const xx = x - tx + k;
+          const yy = y - ty + j;
+          if (preserve) {
+            const a = at(xx, yy, 3);
+            for (let ch = 0; ch < 3; ch += 1) {
+              sums[ch] += (a > 0 ? at(xx, yy, ch) / a : 0) * weight;
+            }
+          } else {
+            for (let ch = 0; ch < 4; ch += 1) sums[ch] += at(xx, yy, ch) * weight;
+          }
+        }
+      }
+      if (preserve) {
+        for (let ch = 0; ch < 3; ch += 1) {
+          out[i + ch] = clamp(sums[ch] / divisor + bias) * alpha;
+        }
+        out[i + 3] = alpha;
+      } else {
+        const a = clamp(sums[3] / divisor + bias);
+        out[i + 3] = a;
+        for (let ch = 0; ch < 3; ch += 1) {
+          // the bias is added to premultiplied colour as it is, as
+          // Chrome has it, and no channel is past its alpha
+          out[i + ch] = Math.min(a, clamp(sums[ch] / divisor + bias));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function lighting(
+  src: Float32Array,
+  W: number,
+  H: number,
+  p: Record<string, unknown>,
+  prim: CompiledPrimitive,
+  c: CompiledFilter,
+): Float32Array {
+  const out = new Float32Array(src.length);
+  const light = p.light as Light;
+  const rgba = p.rgba as number[];
+  const conv = prim.space === 'linear' ? toLinear : (v: number) => v;
+  const colour = [conv(rgba[0]), conv(rgba[1]), conv(rgba[2])];
+  const specular = prim.kind === 'fespecularlighting';
+  // with no light, nothing is lit: transparent black for a specular, and
+  // black for a diffuse (Chrome's)
+  if (light.kind === 'none') {
+    if (!specular) for (let i = 3; i < out.length; i += 4) out[i] = 1;
+    return out;
+  }
+  const ss = p.surfaceScale as number;
+  const m = c.matrix;
+  const toDevice = (x: number, y: number) => apply(m, x, y);
+  const alphaAt = (x: number, y: number) => {
+    x = Math.min(W - 1, Math.max(0, x));
+    y = Math.min(H - 1, Math.max(0, y));
+    return src[(y * W + x) * 4 + 3];
+  };
+  const zScale = (c.sx + c.sy) / 2;
+  let lx = 0;
+  let ly = 0;
+  let lz = 0;
+  let sdir = [0, 0, 0];
+  if (light.kind === 'distant') {
+    const az = (light.azimuth * Math.PI) / 180;
+    const el = (light.elevation * Math.PI) / 180;
+    lx = Math.cos(az) * Math.cos(el);
+    ly = Math.sin(az) * Math.cos(el);
+    lz = Math.sin(el);
+  }
+  const [px, py] = toDevice(light.x, light.y);
+  const pz = light.z * zScale;
+  if (light.kind === 'spot') {
+    const [tx, ty] = toDevice(light.px, light.py);
+    const d = [tx - px, ty - py, light.pz * zScale - pz];
+    const len = Math.hypot(d[0], d[1], d[2]) || 1;
+    sdir = [d[0] / len, d[1] / len, d[2] / len];
+  }
+  const cosCone =
+    light.cone === null ? -2 : Math.cos((Math.min(90, Math.abs(light.cone)) * Math.PI) / 180);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      // Sobel, as 9.14's table has it at the edges (clamped neighbours)
+      const nx =
+        -ss *
+        0.25 *
+        (alphaAt(x + 1, y - 1) + 2 * alphaAt(x + 1, y) + alphaAt(x + 1, y + 1) -
+          alphaAt(x - 1, y - 1) - 2 * alphaAt(x - 1, y) - alphaAt(x - 1, y + 1));
+      const ny =
+        -ss *
+        0.25 *
+        (alphaAt(x - 1, y + 1) + 2 * alphaAt(x, y + 1) + alphaAt(x + 1, y + 1) -
+          alphaAt(x - 1, y - 1) - 2 * alphaAt(x, y - 1) - alphaAt(x + 1, y - 1));
+      const nlen = Math.hypot(nx, ny, 1);
+      const N = [nx / nlen, ny / nlen, 1 / nlen];
+      const z = ss * alphaAt(x, y);
+      let L = [lx, ly, lz];
+      let lc = colour;
+      if (light.kind !== 'distant') {
+        const gx = x + c.region.x + 0.5;
+        const gy = y + c.region.y + 0.5;
+        const v = [px - gx, py - gy, pz - z];
+        const len = Math.hypot(v[0], v[1], v[2]) || 1;
+        L = [v[0] / len, v[1] / len, v[2] / len];
+        if (light.kind === 'spot') {
+          const minus = -(L[0] * sdir[0] + L[1] * sdir[1] + L[2] * sdir[2]);
+          if (minus < cosCone || minus <= 0) {
+            lc = [0, 0, 0];
+          } else {
+            const k = Math.pow(minus, light.exponent);
+            lc = colour.map((v) => v * k);
+          }
+        }
+      }
+      const i = (y * W + x) * 4;
+      if (specular) {
+        const Hv = [L[0], L[1], L[2] + 1];
+        const hl = Math.hypot(Hv[0], Hv[1], Hv[2]) || 1;
+        const nh = (N[0] * Hv[0] + N[1] * Hv[1] + N[2] * Hv[2]) / hl;
+        const k = (p.ks as number) * Math.pow(Math.max(0, nh), p.exp as number);
+        const r = clamp(k * lc[0]);
+        const g = clamp(k * lc[1]);
+        const b = clamp(k * lc[2]);
+        const a = Math.max(r, g, b);
+        out[i] = r;
+        out[i + 1] = g;
+        out[i + 2] = b;
+        out[i + 3] = a;
+      } else {
+        const nl = N[0] * L[0] + N[1] * L[1] + N[2] * L[2];
+        const k = (p.kd as number) * Math.max(0, nl);
+        out[i] = clamp(k * lc[0]);
+        out[i + 1] = clamp(k * lc[1]);
+        out[i + 2] = clamp(k * lc[2]);
+        out[i + 3] = 1;
+      }
+    }
+  }
+  return out;
+}
+
+// feTurbulence, as Filter Effects 1, 9.21's reference code has it.
+const BSize = 0x100;
+const BM = 0xff;
+const PerlinN = 0x1000;
+const RAND_m = 2147483647;
+const RAND_a = 16807;
+const RAND_q = 127773;
+const RAND_r = 2836;
+
+function setupSeed(seed: number): number {
+  if (seed <= 0) seed = -(seed % (RAND_m - 1)) + 1;
+  if (seed > RAND_m - 1) seed = RAND_m - 1;
+  return seed;
+}
+
+function random(seed: number): number {
+  seed = RAND_a * (seed % RAND_q) - RAND_r * Math.floor(seed / RAND_q);
+  if (seed <= 0) seed += RAND_m;
+  return seed;
+}
+
+interface Lattice {
+  latticeSelector: Int32Array;
+  gradient: Float64Array[][];
+}
+
+function initLattice(lSeed: number): Lattice {
+  const latticeSelector = new Int32Array(BSize + BSize + 2);
+  const gradient: Float64Array[][] = [0, 1, 2, 3].map(() =>
+    Array.from({ length: BSize + BSize + 2 }, () => new Float64Array(2)),
+  );
+  lSeed = setupSeed(lSeed);
+  for (let k = 0; k < 4; k += 1) {
+    for (let i = 0; i < BSize; i += 1) {
+      latticeSelector[i] = i;
+      for (let j = 0; j < 2; j += 1) {
+        lSeed = random(lSeed);
+        gradient[k][i][j] = ((lSeed % (BSize + BSize)) - BSize) / BSize;
+      }
+      const g = gradient[k][i];
+      const s = Math.sqrt(g[0] * g[0] + g[1] * g[1]);
+      g[0] /= s;
+      g[1] /= s;
+    }
+  }
+  for (let i = BSize - 1; i > 0; i -= 1) {
+    const k = latticeSelector[i];
+    lSeed = random(lSeed);
+    const j = lSeed % BSize;
+    latticeSelector[i] = latticeSelector[j];
+    latticeSelector[j] = k;
+  }
+  for (let i = 0; i < BSize + 2; i += 1) {
+    latticeSelector[BSize + i] = latticeSelector[i];
+    for (let k = 0; k < 4; k += 1) {
+      gradient[k][BSize + i][0] = gradient[k][i][0];
+      gradient[k][BSize + i][1] = gradient[k][i][1];
+    }
+  }
+  return { latticeSelector, gradient };
+}
+
+interface Stitch {
+  width: number;
+  height: number;
+  wrapX: number;
+  wrapY: number;
+}
+
+function noise2(
+  lat: Lattice,
+  ch: number,
+  vx: number,
+  vy: number,
+  stitch: Stitch | null,
+): number {
+  const sCurve = (t: number) => t * t * (3 - 2 * t);
+  const lerp = (t: number, a: number, b: number) => a + t * (b - a);
+  let t = vx + PerlinN;
+  let bx0 = Math.trunc(t) & BM;
+  let bx1 = (bx0 + 1) & BM;
+  const rx0 = t - Math.trunc(t);
+  const rx1 = rx0 - 1;
+  t = vy + PerlinN;
+  let by0 = Math.trunc(t) & BM;
+  let by1 = (by0 + 1) & BM;
+  const ry0 = t - Math.trunc(t);
+  const ry1 = ry0 - 1;
+  if (stitch) {
+    if (bx0 >= stitch.wrapX) bx0 -= stitch.width;
+    if (bx1 >= stitch.wrapX) bx1 -= stitch.width;
+    if (by0 >= stitch.wrapY) by0 -= stitch.height;
+    if (by1 >= stitch.wrapY) by1 -= stitch.height;
+  }
+  bx0 &= BM;
+  bx1 &= BM;
+  by0 &= BM;
+  by1 &= BM;
+  const ls = lat.latticeSelector;
+  const i = ls[bx0];
+  const j = ls[bx1];
+  const b00 = ls[i + by0];
+  const b10 = ls[j + by0];
+  const b01 = ls[i + by1];
+  const b11 = ls[j + by1];
+  const sx = sCurve(rx0);
+  const sy = sCurve(ry0);
+  const g = lat.gradient[ch];
+  let q = g[b00];
+  let u = rx0 * q[0] + ry0 * q[1];
+  q = g[b10];
+  let v = rx1 * q[0] + ry0 * q[1];
+  const a = lerp(sx, u, v);
+  q = g[b01];
+  u = rx0 * q[0] + ry1 * q[1];
+  q = g[b11];
+  v = rx1 * q[0] + ry1 * q[1];
+  const b = lerp(sx, u, v);
+  return lerp(sy, a, b);
+}
+
+function turbulence(
+  W: number,
+  H: number,
+  p: Record<string, unknown>,
+  c: CompiledFilter,
+): Float32Array {
+  const out = new Float32Array(W * H * 4);
+  const lat = initLattice(Math.round(p.seed as number));
+  const octaves = Math.floor(p.octaves as number);
+  const fractal = p.fractal as boolean;
+  const bx = p.bx as number;
+  const by = p.by as number;
+  const inv = invert(c.matrix);
+  if (!inv) return out;
+  // the tile, for stitching, is the primitive's subregion in user units
+  const region = c.region;
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const [ux, uy] = apply(inv, region.x + x + 0.5, region.y + y + 0.5);
+      const i = (y * W + x) * 4;
+      for (let ch = 0; ch < 4; ch += 1) {
+        let sum = 0;
+        let fx = bx;
+        let fy = by;
+        let ratio = 1;
+        for (let o = 0; o < octaves; o += 1) {
+          const v = noise2(lat, ch, ux * fx, uy * fy, null);
+          sum += (fractal ? v : Math.abs(v)) / ratio;
+          fx *= 2;
+          fy *= 2;
+          ratio *= 2;
+        }
+        const value = fractal ? (sum + 1) / 2 : sum;
+        out[i + ch] = clamp(value);
+      }
+      // what it makes is straight colour; a plane is premultiplied
+      const a = out[i + 3];
+      out[i] *= a;
+      out[i + 1] *= a;
+      out[i + 2] *= a;
+    }
+  }
+  return out;
+}
+
+/** `compiled` moved by (`dx`, `dy`) device pixels: what it is for pixels
+ *  whose corner is not the device's. */
+export function shiftedFilter(
+  compiled: CompiledFilter,
+  dx: number,
+  dy: number,
+): CompiledFilter {
+  const move = (r: DeviceRect): DeviceRect => ({ ...r, x: r.x + dx, y: r.y + dy });
+  const m = compiled.matrix;
+  return {
+    ...compiled,
+    region: move(compiled.region),
+    primitives: compiled.primitives.map((p) => ({ ...p, sub: move(p.sub) })),
+    matrix: [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy],
+  };
+}

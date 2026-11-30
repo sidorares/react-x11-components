@@ -7815,6 +7815,7 @@ function filteredImageOf(
   if (typeof image === 'string')
     return { url: image, density: 1, filter: list };
   if ('url' in image) return { ...image, filter: list };
+  if (list.some((f) => f.fn === 'url')) return image;
   const colour = colourFilter(list);
   if (!colour) return image;
   if (colour.steps || colour.blur > 0) return undefined;

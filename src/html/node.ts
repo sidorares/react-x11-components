@@ -19987,6 +19987,7 @@ export class HtmlViewNode extends Node {
       drawingKept: (key, width, height, draw) =>
         this._drawingKept(key, width, height, draw as (ctx: unknown) => void),
       sprites: this._spriteSource,
+      svgBox: (el) => bboxOf(el, this._svgMeasureNow()),
       filters: (this._filtered ??= new FilterStore(
         this.app,
         this._filterArrived,
