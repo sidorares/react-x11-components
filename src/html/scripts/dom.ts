@@ -45902,6 +45902,17 @@ export function installDom(
     // a fragment is a fragment navigation as a link's is (HTML 7.4.2.2,
     // "navigate": no document resource); a POST is another document
     const fragment = !options.form?.formData && fragmentOf(from, url);
+    // a fragment directive is the user agent's, and no part of the URL the
+    // document goes to (HTML, "remove the fragment directive"): `#:~:text=a`
+    // is `#`, and the directive is the host's to seek (`fragmentShown`)
+    let directed: string | null = null;
+    if (fragment) {
+      const at = url.indexOf(':~:', url.indexOf('#'));
+      if (at >= 0) {
+        directed = url;
+        url = url.slice(0, at);
+      }
+    }
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
@@ -45949,6 +45960,11 @@ export function installDom(
           ),
         );
         scrollToFragment(s.ctx.doc(), to);
+        // what the document draws as `:target` and `::target-text` is the
+        // fragment it is at now, which only the host can tell its view
+        if (s.ctx.doc() === document) {
+          call('fragmentShown', to === url && directed ? directed : to);
+        }
         queueHashChange(s, from, to);
       }
       // the host hears of a fragment as it did, once it is the document's
@@ -54942,13 +54958,34 @@ export function installDom(
   entry('__freeze', () => {
     const [swap] = input() ?? [];
     const s = pageSession.session;
-    abortOngoing(s);
+    // the navigation that took the document to another is left as it is,
+    // never to settle, as `__unload` leaves it: shown again, the document
+    // has no navigation under way, and a `pushState` then aborts nothing
+    // (WPT's `dangling-navigate-event-after-bfcache-restore`); anything
+    // else still under way is aborted
+    if (s.ongoing?.away) s.ongoing = null;
+    else abortOngoing(s);
     s.transition = null;
     hideTree(
       document,
       windowTarget,
       swap && typeof swap === 'object' ? () => firePageSwap(swap) : undefined,
     );
+    // the outbound view transition `pageswap` was handed is skipped as the
+    // document is kept: what it captured is the next document's, and a
+    // document not fully active runs none (CSS View Transitions 2; WPT's
+    // `old_vt_promises_bfcache`, whose `ready` rejects and `finished`
+    // resolves before the page is shown again)
+    const active = activeOf(document);
+    if (active) {
+      skipTransition(
+        active,
+        new DOMException(
+          'The document went into the back-forward cache',
+          'InvalidStateError',
+        ),
+      );
+    }
     return true;
   });
   // the document is shown again from the host's back-forward cache, its

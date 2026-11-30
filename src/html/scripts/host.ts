@@ -782,6 +782,10 @@ export interface HandleInternals {
   selectionKey(): string;
   /** What is under a pointer that did not move is `:hover` now. */
   hoverAgain(): void;
+  /** The page's document went to a fragment of itself, a fragment
+   *  directive and all: what `:target` and `::target-text` go by from now
+   *  on (`HtmlViewNode.fragmentShown`). */
+  fragmentShown?(url: string): void;
   /** `:hover` is on what has the pointer's capture, whatever it is over. */
   hoverOn(element: Element | null): void;
   /** A point of the page in an element's own coordinates
@@ -2870,6 +2874,9 @@ export class DomShared {
  * one comes due early by the wall clock.
  */
 export const timerClock = {
+  now(): number {
+    return performance.now();
+  },
   arm(step: () => void, ms: number): unknown {
     return setTimeout(step, ms);
   },
@@ -2901,6 +2908,11 @@ export class DomHost {
    *  (`adoptedSheet`). */
   private _adoptedSheets = new Map<number, AdoptedSheet>();
   private _timers = new Map<number, unknown>();
+  /** When each timer armed now comes due, and its step, by its id: what a
+   *  freeze takes off the clock (`pauseTimers`). */
+  private _due = new Map<number, { at: number; fire: () => void }>();
+  /** What each timer had left as the document was frozen, while it is. */
+  private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
   /** What a page's `MediaSource`s were appended (`clips.ts`), and the files
    *  the player is handed them in. */
@@ -3065,6 +3077,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** What had the focus as the document went into the back-forward cache,
+   *  until something else is told of the focus (`dispatch`). */
+  private _keptFocus: Element | null = null;
   /** The document in the back-forward cache let go of, with the page it is
    *  in (`ScriptRunner._letGo`): what it holds another asked about. */
   letGo: (() => void) | null = null;
@@ -3293,6 +3308,22 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
+    // a document's fully active state changes, its focused area of the
+    // document will stay the same"): the blur `<Html>` reports as it is
+    // hidden is never told, nor the focus of the same element as it is
+    // shown again (WPT's `back-forward-cache/focus.html`)
+    if (event.type === 'focusout' || event.type === 'focusin') {
+      if (this.entries?.frozen) {
+        if (event.type === 'focusout') this._keptFocus = event.target;
+        return true;
+      }
+      const kept = this._keptFocus;
+      this._keptFocus = null;
+      if (event.type === 'focusin' && kept && event.target === kept) {
+        return true;
+      }
+    }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
     // this document, whose view core's focus never went into, hears it in
@@ -4689,6 +4720,47 @@ export class DomHost {
     this._leaving = true;
   }
 
+  private _arm(id: number, fire: () => void, ms: number): void {
+    if (this._paused) {
+      // armed while frozen, by a task under way as the document went
+      this._paused.set(id, ms);
+      this._due.set(id, { at: 0, fire });
+      return;
+    }
+    this._timers.set(id, timerClock.arm(fire, ms));
+    this._due.set(id, { at: timerClock.now() + ms, fire });
+  }
+
+  /**
+   * The document is frozen for the back-forward cache, and its timers stop
+   * where they are: HTML's timer initialisation steps wait until the document
+   * has been fully active for the timeout, so what a timer has left as the
+   * document goes is what it waits once it is shown again (`resumeTimers`),
+   * and the time it was kept counts for nothing. WPT's
+   * `back-forward-cache/timers.html` holds a timer to that.
+   */
+  pauseTimers(): void {
+    if (this._paused) return;
+    const now = timerClock.now();
+    this._paused = new Map();
+    for (const [id, handle] of this._timers) {
+      timerClock.disarm(handle);
+      this._paused.set(id, Math.max(0, (this._due.get(id)?.at ?? now) - now));
+    }
+    this._timers.clear();
+  }
+
+  /** It is shown again, and each timer waits what it had left. */
+  resumeTimers(): void {
+    const paused = this._paused;
+    if (!paused) return;
+    this._paused = null;
+    for (const [id, left] of paused) {
+      const due = this._due.get(id);
+      if (due) this._arm(id, due.fire, left);
+    }
+  }
+
   /** The document is frozen for the back-forward cache, and its WebTransport
    *  sessions go (`PageTransports.contextCleanup`). */
   contextCleanup(): void {
@@ -4736,6 +4808,8 @@ export class DomHost {
     }
     for (const timer of this._timers.values()) timerClock.disarm(timer);
     this._timers.clear();
+    this._due.clear();
+    this._paused = null;
     for (const fetch of this._fetches.values()) fetch.abort();
     this._fetches.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
@@ -9194,6 +9268,11 @@ export class DomHost {
         return this.url;
       // the document's address changed by its own history. Never to another
       // origin: this is what every check of a document's origin reads
+      // the page's document went to a fragment of itself: its view draws
+      // `:target` and seeks the text directives there (`fragmentShown`)
+      case 'fragmentShown':
+        this._seams.handle.fragmentShown?.(text(a));
+        return null;
       case 'setLocation': {
         const to = text(a);
         if (originOf(to) !== originOf(this.url)) {
@@ -9575,11 +9654,14 @@ export class DomHost {
         const fire = () => {
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
-          if (repeat) this._timers.set(id, timerClock.arm(fire, ms));
-          else this._timers.delete(id);
+          if (repeat) this._arm(id, fire, ms);
+          else {
+            this._timers.delete(id);
+            this._due.delete(id);
+          }
           this.entries?.call('__timer', [id]);
         };
-        this._timers.set(id, timerClock.arm(fire, ms));
+        this._arm(id, fire, ms);
         return null;
       }
       case 'clearTimer': {
@@ -9588,6 +9670,8 @@ export class DomHost {
           timerClock.disarm(timer);
           this._timers.delete(Number(a));
         }
+        this._due.delete(Number(a));
+        this._paused?.delete(Number(a));
         return null;
       }
       // --- observers

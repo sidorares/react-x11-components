@@ -5917,6 +5917,11 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
+  as it is hidden is not told, nor the focus of the same element as it is
+  shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
+  as a kept document hides or shows is dropped there, never held for
+  `pageshow`.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
@@ -5980,6 +5985,11 @@ closes a way out a DOM binding opens by accident:
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
   stepped by the browser alone, was the bug.
+- **What a document had under way as it went into the back-forward cache is
+  settled at the freeze** (`__freeze`): the navigation that took it away is
+  left pending, never to settle, as `__unload` leaves it, so a `pushState`
+  once it is shown aborts nothing; and its outbound view transition is
+  skipped, its `ready` rejected and its `finished` resolved.
 - **A navigable navigates, traverses and changes its history 200 times in 10
   seconds at most** (`rateLimited`), as Chrome and Firefox take HTML's
   "optionally return" in 7.4.2.2 and 7.4.3: past that, each is ignored with
@@ -5988,6 +5998,12 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **A kept document's timers stop where they are** (`pauseTimers`,
+  `resumeTimers`): HTML's timer steps wait until the document has been fully
+  active for the timeout, so a timer waits, once shown, what it had left as it
+  went, and the time it was kept counts for nothing — WPT's
+  `back-forward-cache/timers.html`. **Anything new the host arms for a page on
+  the wall clock is paused with the document**, or it comes due early.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -8699,6 +8715,15 @@ is taken off before anything reads the fragment: `_updateBase` splits it
 the URL a page's `location` reads. **Anything new that reads `baseUrl`'s
 fragment splits it the same way**, or `#sec:~:text=a` names an element
 called `sec:~:text=a`.
+The `baseUrl` prop is the URL the document was loaded at, and a host need
+not follow its fragments: the conformance runner does not. So where the
+page's script goes to a fragment of its own document (`location.hash`,
+`location.href = '#…'`), the facade takes the directive off the URL it
+commits and tells the host the fragment it went to, directive and all
+(`fragmentShown`), and `_updateBase` goes by that over the prop's for as
+long as the document is that one. **Anything new that moves the page's
+document to a fragment of itself tells `fragmentShown`**, or `:target` and
+`::target-text` stay at the fragment it was loaded with.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
