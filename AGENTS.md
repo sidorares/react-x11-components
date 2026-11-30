@@ -4056,6 +4056,14 @@ in**, which a grid's first baseline does not read and its last does. In a
 vertical writing mode a `last baseline` keeps its fallback, the end: its
 baselines across the page are no line's yet.
 
+**An inline-level box's `baseline-source` picks which of those it sits on**
+(`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
+`alignmentLast`, and `auto` is the box's own default, an inline block's last
+line's and an inline flex box's first. The legacy rule that stands a block
+container that clips on its bottom margin edge is `auto`'s alone, and
+`vertical-align` sets the property back to `auto` (`applyDeclaration`), since
+it is its shorthand.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that

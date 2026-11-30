@@ -425,6 +425,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         ? items.join(', ')
         : null;
     }),
+    // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
+    // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
+    'baseline-source': own('auto', keyword('auto', 'first', 'last')),
     'baseline-shift': own('0px', (v) => {
       const w = v.trim().toLowerCase();
       if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
