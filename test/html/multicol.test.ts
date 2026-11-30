@@ -1689,6 +1689,28 @@ test('the items of a flex row are each cut where the columns end', async () => {
   ]);
 });
 
+test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="width:100px;height:100px;columns:2;column-gap:0;column-fill:auto">' +
+      '<div style="display:flex;flex-wrap:wrap;height:100px">' +
+      '<div style="height:20px;width:50px"></div>' +
+      '<div id="i" style="width:50px;line-height:0">' +
+      '<div style="contain:size;height:20px"></div>' +
+      '<div style="contain:size;height:100px"></div></div></div></div></body></html>',
+    300,
+  );
+  const rects = (COLUMN_PIECES.get(boxOf(view(node), 'i') as never) ?? []).map(
+    (p) => [p.x, p.y, p.width, p.height],
+  );
+  // the second line's item goes on to the foot of the first column, and
+  // what does not fit in it goes on in the second
+  assert.deepStrictEqual(rects, [
+    [0, 20, 50, 80],
+    [50, 0, 50, 100],
+  ]);
+});
+
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
   // single-line-row-flex-fragmentation-002: an item 10px tall whose content
   // runs 190px past it, in a flex box of a height of its own. The content
@@ -3208,28 +3230,6 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   assert.strictEqual(box.style.columnCount, 65535);
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
-});
-
-test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
-  const { node } = await render(
-    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
-      '<div style="width:100px;height:100px;columns:2;column-gap:0;column-fill:auto">' +
-      '<div style="display:flex;flex-wrap:wrap;height:100px">' +
-      '<div style="height:20px;width:50px"></div>' +
-      '<div id="i" style="width:50px;line-height:0">' +
-      '<div style="contain:size;height:20px"></div>' +
-      '<div style="contain:size;height:100px"></div></div></div></div></body></html>',
-    300,
-  );
-  const rects = (COLUMN_PIECES.get(boxOf(view(node), 'i') as never) ?? []).map(
-    (p) => [p.x, p.y, p.width, p.height],
-  );
-  // the second line's item goes on to the foot of the first column, and
-  // what does not fit in it goes on in the second
-  assert.deepStrictEqual(rects, [
-    [0, 20, 50, 80],
-    [50, 0, 50, 100],
-  ]);
 });
 
 test("an element broken across columns has a client rect a fragment: a block's pieces, an inline box's lines", async () => {
