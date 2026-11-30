@@ -1085,6 +1085,33 @@ test('a document shown again reads the session as it is now: its entries, how it
   );
 });
 
+test('the navigation that took a kept document away never settles, and a pushState once it is shown aborts nothing', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'navigation.addEventListener("navigateerror", function () { say("navigateerror"); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'navigation.navigate("b.html").finished.then(function () { say("finished"); }, function () { say("rejected"); });',
+  );
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  doc.run('history.pushState(null, "", "#dummy");');
+  await settle(100);
+  const said = doc.logs.filter((l) =>
+    ['a navigateerror', 'a finished', 'a rejected'].includes(l),
+  );
+  assert.deepEqual(said, [], doc.logs.join('\n'));
+});
+
 test('a kept document that too much is asked of while it waits is let go, and a step back loads it again', async () => {
   const doc = await tab(
     { 'a.html': page('a'), 'b.html': page('b') },
