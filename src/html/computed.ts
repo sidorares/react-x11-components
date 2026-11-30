@@ -152,6 +152,16 @@ function float6(n: number): string {
   return `${digits.replace(/\.?0+$/, '')}e${sign}${size}`;
 }
 
+/** `aspect-ratio`'s computed value (CSS Sizing 4, 7.1): `auto`, a ratio
+ *  of both its numbers, a lone one over 1, or both, `auto` first. */
+function aspectRatioText(
+  ratio: { auto: boolean; width: number; height: number } | null,
+): string {
+  if (!ratio) return 'auto';
+  const text = `${float6(ratio.width)} / ${float6(ratio.height)}`;
+  return ratio.auto ? `auto ${text}` : text;
+}
+
 /** CSS pixels from device ones. */
 /** `letter-spacing` or `word-spacing` as its computed value keeps it (CSS
  *  Text 4, 7.2 and 7.3): a length, a percentage of the font's size, or
@@ -1448,6 +1458,7 @@ function cssomAt(
     'list-style-position': style.listStylePosition,
     'word-break': style.wordBreak,
     'object-fit': style.objectFit,
+    'aspect-ratio': aspectRatioText(style.aspectRatioWritten),
     'object-position': `${len(style.objectPositionX, scale)} ${len(style.objectPositionY, scale)}`,
     'text-align-last': style.textAlignLast,
     'text-indent':
