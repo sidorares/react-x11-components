@@ -711,6 +711,30 @@ test('one border shape is a stroke along it, as wide as the border, over a backg
   assert.strictEqual(square(55, 55), red);
 });
 
+test("a border shape's stroke and its shadow's spread are mitred at a corner", async () => {
+  const blue = parseColor('#0000ff');
+  const green = parseColor('#00ff00');
+  // a square on the half-border box, 90x90 at 45,45, stroked 10px wide:
+  // out to the box's corner at 40,40, as SVG's default join draws it
+  // (WPT's border-shape-shadow), where a round join left it empty
+  const ink = await shapedAt(
+    'inset(0)',
+    'box-shadow:0 0 0 10px #00ff00;background:none',
+  );
+  assert.strictEqual(ink(41, 41), blue, 'the stroke, out to its corner');
+  assert.strictEqual(ink(31, 31), green, 'the spread, out to its corner');
+  assert.strictEqual(ink(29, 29), null);
+  // a corner too sharp for the miter limit is bevelled
+  const sharp = await shapedAt(
+    'polygon(0 0, 100% 10%, 0 20%)',
+    'background:none',
+  );
+  // the tip at 135,54 is 11 degrees: its miter would reach 50px past it,
+  // ten times half the width
+  assert.strictEqual(sharp(132, 54), blue, 'the stroke at the tip');
+  assert.strictEqual(sharp(150, 54), null, 'bevelled, not mitred');
+});
+
 test('two border shapes fill the area between them in the border colour', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');
