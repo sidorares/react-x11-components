@@ -351,6 +351,10 @@ export interface FontFaceRule {
    *  face is set with, under what the text's own style asks for (CSS Fonts
    *  4, 7.2's precedence); absent for `normal`. */
   features?: Readonly<Record<string, number>>;
+  /** `font-variation-settings` (CSS Fonts 4, 4.9): the point on the
+   *  face's axes text in it is set at, under what the text's own style
+   *  asks for (7.2); absent for `normal`. */
+  variations?: Readonly<Record<string, number>>;
 }
 
 export type FontFaceSource =
@@ -3564,6 +3568,7 @@ function parseFontFace(
   let stretch: [number, number] | null = null;
   let unicodeRange: [number, number][] | null = null;
   let features: Readonly<Record<string, number>> | null = null;
+  let variations: Readonly<Record<string, number>> | null = null;
   const metrics: Pick<
     FontFaceRule,
     'sizeAdjust' | 'ascentOverride' | 'descentOverride' | 'lineGapOverride'
@@ -3610,6 +3615,9 @@ function parseFontFace(
     } else if (d.prop === 'font-feature-settings') {
       const read = faceFeatures(d.value);
       if (read !== undefined) features = read;
+    } else if (d.prop === 'font-variation-settings') {
+      const read = faceVariations(d.value);
+      if (read !== undefined) variations = read;
     }
   }
   if (!family || src === null) return null;
@@ -3637,6 +3645,7 @@ function parseFontFace(
     }),
     ...(Object.keys(written).length && { written }),
     ...(features && { features }),
+    ...(variations && { variations }),
   };
 }
 
@@ -3656,6 +3665,27 @@ function faceFeatures(
     if (!m) return undefined;
     const said = (m[3] ?? 'on').toLowerCase();
     out[m[2]] = said === 'on' ? 1 : said === 'off' ? 0 : Number(said);
+  }
+  return Object.freeze(out);
+}
+
+/** A `font-variation-settings` descriptor: the value on each axis it
+ *  names, the last of a tag standing; null for `normal`, undefined for what
+ *  is none. */
+function faceVariations(
+  value: string,
+): Readonly<Record<string, number>> | null | undefined {
+  const v = value.trim();
+  if (v.toLowerCase() === 'normal') return null;
+  const out: Record<string, number> = {};
+  for (const part of splitTopLevel(v, ',')) {
+    const m =
+      /^(["'])([\x20-\x7e]{4})\1\s+(-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?)$/i.exec(
+        part.trim(),
+      );
+    if (!m) return undefined;
+    delete out[m[2]];
+    out[m[2]] = Number(m[3]);
   }
   return Object.freeze(out);
 }

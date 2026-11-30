@@ -133,6 +133,10 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
+   *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
+   *  any other run, and for an `oblique` that says none, which is 14deg. */
+  angle?: number;
   /** The value on each axis `font-variation-settings` names (CSS Fonts 4,
    *  7.7), which the engine sets the face at, over what the weight and the
    *  width set a face of the document's at (`axes.ts`); absent for
@@ -8190,6 +8194,9 @@ export function runFor(
   if (style.fontStyle !== 'normal') {
     const slant = slantOf(style);
     if (slant !== 'italic') run.slant = slant as 'oblique' | 'italic-only';
+    if (slant === 'oblique' && style.fontStyleAngle !== null) {
+      run.angle = style.fontStyleAngle;
+    }
   }
   // set only where there are marks, which few runs have
   if (style.passiveInherited['text-emphasis-style']) {

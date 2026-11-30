@@ -305,6 +305,7 @@ export const RUN_FIELDS = [
   'inline',
   'stretch',
   'slant',
+  'angle',
   'emphasis',
   'hyphen',
   'variations',
@@ -350,6 +351,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.inline === b.inline &&
     a.stretch === b.stretch &&
     a.slant === b.slant &&
+    a.angle === b.angle &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations
@@ -386,6 +388,7 @@ function sameStyle(
     a.inline === b.inline &&
     a.stretch === b.stretch &&
     a.slant === b.slant &&
+    a.angle === b.angle &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations

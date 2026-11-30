@@ -743,3 +743,87 @@ test("a face's font-feature-settings sets its text, under the features the text'
   // one object for the pair, as the engine compares runs' features
   assert.strictEqual(seen[1], seen[2]);
 });
+
+test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
+  // css-fonts/variations/slnt-variable, font-slant-1, ital-variable and
+  // font-face-style-*-variable, font-variation-settings-descriptor-*: since
+  // the page's own axes reached the engine (#2237), their references
+  // slanted and the tests' obliques, which reached no axis, did not
+  const { variationsOf } = await import('../../src/html/fonts.js');
+  const rule = (css: string) =>
+    parseStylesheet(`@font-face { font-family: f; src: url(f.ttf); ${css} }`)
+      .fontFaces![0];
+  const face = (css: string, axes: { slnt?: boolean; ital?: boolean }) =>
+    ({
+      rule: rule(css),
+      state: 'ready',
+      local: null,
+      wght: null,
+      wdth: null,
+      slnt: axes.slnt ? [-20, 20] : null,
+      ital: !!axes.ital,
+    }) as never;
+  const slanted = face('', { slnt: true });
+  assert.deepStrictEqual(variationsOf(slanted, 400, 100, 'oblique', 10), {
+    slnt: -10,
+  });
+  assert.deepStrictEqual(
+    variationsOf(slanted, 400, 100, 'oblique', null),
+    { slnt: -14 },
+    'an oblique that says no angle is 14deg',
+  );
+  assert.deepStrictEqual(
+    variationsOf(slanted, 400, 100, 'italic', null),
+    { slnt: -14 },
+    'and so is an italic, with no ital axis',
+  );
+  assert.strictEqual(variationsOf(slanted, 400, 100, 'normal', null), null);
+  assert.deepStrictEqual(
+    variationsOf(
+      face('font-style: oblique 0deg 10deg', { slnt: true }),
+      400,
+      100,
+      'italic',
+      null,
+    ),
+    { slnt: -10 },
+    "held to the rule's range",
+  );
+  assert.deepStrictEqual(
+    variationsOf(
+      face('font-style: oblique -15deg 15deg', { slnt: true }),
+      400,
+      100,
+      'oblique',
+      -14,
+    ),
+    { slnt: 14 },
+    'a backslant',
+  );
+  assert.deepStrictEqual(
+    variationsOf(
+      face('font-style: italic', { slnt: true, ital: true }),
+      400,
+      100,
+      'italic',
+      null,
+    ),
+    { ital: 1 },
+  );
+  assert.deepStrictEqual(
+    variationsOf(
+      face("font-variation-settings: 'slnt' -20, 'wght' 600", { slnt: true }),
+      400,
+      100,
+      'oblique',
+      5,
+    ),
+    { slnt: -20, wght: 600 },
+    "the rule's own point over the style's",
+  );
+  assert.strictEqual(
+    variationsOf(face('', { slnt: true }), 400, 100, 'oblique', 3),
+    variationsOf(face('', { slnt: true }), 400, 100, 'oblique', 3),
+    'one object a point',
+  );
+});
