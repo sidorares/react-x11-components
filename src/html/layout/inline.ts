@@ -5757,10 +5757,7 @@ function alignmentLast(box: Box): number | null {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, line.y + line.baseline);
   }
-  // a fieldset's is its content's, past its rendered legend, as its first is
-  const legend = renderedLegend(box);
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
-    if (box.children[i] === legend) continue;
     const found = alignmentLast(box.children[i]);
     if (found !== null) return heldIn(box, found);
   }

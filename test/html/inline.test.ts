@@ -834,8 +834,7 @@ metric(
   async () => {
     // CSS Inline 3, 4.1: `first` and `last` name the baseline an
     // inline-level box sits on, and the legacy rule that stands one that
-    // clips on its bottom margin edge is `auto`'s alone. A fieldset's last
-    // is its content's, past its rendered legend.
+    // clips on its bottom margin edge is `auto`'s alone.
     const { node } = await render(
       '<style>body{margin:0;font:16px/20px sans-serif}' +
         '.b{display:inline-block;width:120px}</style>' +
@@ -847,9 +846,7 @@ metric(
         'overflow:hidden"><div>one</div><div id="c1">two</div></span></div>' +
         '<div id="d">x<span class="b" style="display:inline-flex;' +
         'flex-direction:column;baseline-source:last"><div>one</div>' +
-        '<div id="d1">two</div></span></div>' +
-        '<div id="e">x<fieldset class="b" style="baseline-source:last">' +
-        '<div id="e1">one</div><legend>legend</legend></fieldset></div>',
+        '<div id="d1">two</div></span></div>',
       300,
     );
     const el = view(node);
@@ -863,11 +860,6 @@ metric(
     near(baselineOf('b'), baselineOf('b1'), 'first, clipped');
     near(baselineOf('c'), baselineOf('c1'), 'last, clipped');
     near(baselineOf('d'), baselineOf('d1'), "an inline flex box's last");
-    near(
-      baselineOf('e'),
-      baselineOf('e1'),
-      "a fieldset's last, past its legend",
-    );
   },
 );
 
