@@ -697,9 +697,13 @@ much it reads like a language that encoding is written in, as Firefox's
 chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, KOI8-U,
 IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
 windows-1252 wins every tie, so a page of English with a © in it stays there.
-UTF-8 is never detected: the standard says a user agent should not, and a
-browser shows a network page in UTF-8 that names no encoding as windows-1252,
-which this does too.
+A page that names no encoding and is in UTF-8 is UTF-8 only where its first
+byte past ASCII is past its first kilobyte, as every browser has it: one that
+is not ASCII from the start is shown as windows-1252, which the standard asks
+for, since a user agent should not detect UTF-8.
+A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
+The detection answers nothing where nothing reads better than windows-1252
+does, so one stray character is never taken for Cyrillic.
 Nor is ISO-2022-JP, which is ASCII to look at and which browsers no longer
 detect.
 `HtmlNetwork.html` does all of this and answers with the name it found.
@@ -10679,7 +10683,7 @@ end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
 at once. A scroll that brings an element into view — `scrollIntoView`, the
-URL's fragment, the scroll `focus()` makes — lines the element up as its
+URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
 element as the containers it has come through show it, clipped by their
@@ -10691,7 +10695,9 @@ the selection ends on, from the line breaks before it and the field's
 element the containers around it already show scrolls nothing, and leaves
 what each was snapped to; one they show in part is brought to its nearest
 edge, and one out of sight is centred, as Chromium brings a focused
-element into view. A key typed in a field brings the field into view the
+element into view.
+A snap container a focus scrolls comes to rest at the snap position nearest where it brought the element, as Chromium and Firefox have it, and does not line the element up as `scrollIntoView` does.
+A key typed in a field brings the field into view the
 same way as little as shows it, inside each container's `scroll-padding`.
 A container scrolls as far as its `scrollHeight` less its `clientHeight`,
 each on the pixel grid, so content that ends a fraction of a pixel down
@@ -10703,7 +10709,7 @@ and 6.2): a heading `scroll-margin-top: 12px` under a page's
 `scroll-padding-top: 30px` comes to rest 42px below the top. A target in a
 sticky box stuck in the container is lined up in the whole scrollport,
 since no scroll takes it clear of the padding. The area each axis lined up is kept by its
-element, and a layout that moves it scrolls the container with it — the
+element, and a layout that moves it scrolls the container with it, and so does a restyle that moves it with no layout, a `transform` — the
 viewport as far as the document reaches after that layout; where the
 snapport can no longer show the areas both axes lined up, the container
 keeps the focused one, then the URL's target, then the block axis's, and
@@ -10768,7 +10774,9 @@ are: each a `SnapEvent` whose `snapTargetBlock` and `snapTargetInline` are
 the elements lined up on its block and inline axes — a pseudo-element's
 owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
-bubbles. What a container snapped to as it was first laid out is what it
+bubbles.
+A snap from one of an element's pseudo-elements to another, its `::before` to its `::after`, is a change of area and is told, with the element as its target both times.
+What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
 A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 

@@ -96,7 +96,8 @@ import {
   loadsLazily,
   madeByParser,
   heldSheet,
-  isStylePreload,
+  preloadCors,
+  preloadKind,
   NON_RENDERED,
   ShadowRoot,
   shadowRootAround,
@@ -357,6 +358,8 @@ import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
+import { FRAMED_VIDEOS, paintTimingOf } from './paint-timing.js';
+import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -407,6 +410,7 @@ import {
   initialPlace,
   lineUp,
   linesUp,
+  restsAt,
   resnap,
   snapTo,
 } from './layout/snap.js';
@@ -547,6 +551,7 @@ import {
   stackLayers,
   stacksLayers,
   brokenZIndex,
+  svgDraws,
   topLayerBoxes,
 } from './paint.js';
 import type {
@@ -1706,6 +1711,10 @@ export class HtmlViewNode extends Node {
   /** The text the fragment's text directives name, `::target-text`
    *  (`_seekTargetText`); null where it has none. */
   private _targetText: TargetText | null = null;
+  /** The fragment the document's own script last went to
+   *  (`fragmentShown`), with the document it went there in. */
+  private _shownFragment: { document: Document; fragment: string } | null =
+    null;
   /** Where the pointer last moved to, in logical window pixels, while it
    *  is over the document or what is mounted beside it
    *  (`defaultMouseMove`, `pointerBeside`). */
@@ -2877,7 +2886,7 @@ export class HtmlViewNode extends Node {
     const tag = tagOf(el);
     const props = this._props();
     let url: string | null | undefined;
-    let kind: 'image' | 'stylesheet' | 'script';
+    let kind: 'image' | 'stylesheet' | 'script' | 'font';
     let destination: SpeculativeDestination;
     let cors: ResourceCors | undefined;
     if (tag === 'img') {
@@ -2905,14 +2914,28 @@ export class HtmlViewNode extends Node {
       const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
       const href = attr(el, 'href');
       // as the scan has it (`scanElements`): a sheet's link that is asked
-      // for, or a sheet's preload where it is no sheet's link
+      // for, or a preload where it is no sheet's link, asked for as what it
+      // preloads (`preloadKind`)
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       const sheet = !!applies && applies !== 'no';
-      if (!sheet && (applies || !isStylePreload(el))) return;
+      const preload = applies ? null : preloadKind(el);
+      if (!href || (!sheet && !preload)) return;
       url = href;
-      kind = 'stylesheet';
-      destination = 'style';
+      if (preload === 'image') {
+        url = corsKeyed(href, preloadCors(el));
+        kind = 'image';
+        destination = 'image';
+      } else if (preload === 'script' || preload === 'font') {
+        const mode = preloadCors(el);
+        const base = this._urls.base;
+        if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+        kind = preload;
+        destination = preload;
+      } else {
+        kind = 'stylesheet';
+        destination = 'style';
+      }
     } else if (tag === 'script') {
       const type = scriptTypeOf(el);
       const module = type === 'module';
@@ -2963,9 +2986,10 @@ export class HtmlViewNode extends Node {
       ...(referrerPolicy && { referrerPolicy }),
       ...(cors && { cors }),
     };
-    if (kind === 'script') {
-      // a script is the engine's to keep, which asks for it by the same
-      // URL as its element is met: a host's cache answers that
+    if (kind === 'script' || kind === 'font') {
+      // a script is the engine's to keep, and a face the fonts', which ask
+      // for it by the same URL as its element is met: a host's cache
+      // answers that
       try {
         const answer = props.onResource?.(request);
         if (
@@ -3090,9 +3114,16 @@ export class HtmlViewNode extends Node {
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
     if (this._urls.setBase(base)) this._invalidate(Stale.Style);
-    const { fragment, directive } = splitFragment(
-      url && hash >= 0 ? url.slice(hash + 1) : '',
-    );
+    // the fragment the document's own script went to, over the prop's, for
+    // as long as the document is the one it went there in
+    const shown = this._shownFragment;
+    const at =
+      shown && shown.document === this._source.document
+        ? shown.fragment
+        : url && hash >= 0
+          ? url.slice(hash + 1)
+          : '';
+    const { fragment, directive } = splitFragment(at);
     const target = indicatedElement(this._source.document, fragment);
     if (target !== this._target) {
       this._target = target;
@@ -3101,6 +3132,24 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /**
+   * The page's script went to a fragment of the document (HTML 7.4.2.3.3,
+   * "navigate to a fragment"): the host tells it here, the directive the
+   * page's URL no longer has included, since the `baseUrl` prop is the URL
+   * the document was loaded at and a host need not follow its fragments.
+   * `:target` and `::target-text` go by it from now on, and a new text
+   * directive is sought afresh, as one in the URL the document came with is.
+   */
+  fragmentShown(url: string): void {
+    const hash = url.indexOf('#');
+    this._shownFragment = {
+      document: this._source.document,
+      fragment: hash >= 0 ? url.slice(hash + 1) : '',
+    };
+    this._updateBase();
+    this._seekTargetText();
   }
 
   /**
@@ -3203,12 +3252,22 @@ export class HtmlViewNode extends Node {
       const tag = tagOf(el);
       const url = tag === 'link' ? attr(el, 'href') : imageUrlOf(el);
       if (!url) continue;
-      // a sheet a `<link rel=preload>` fetches is nobody's yet: its
-      // arrival changes nothing, until a sheet's link asks for it too
+      const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload === 'script' || preload === 'font') {
+        this._askPreload(el, url, preload);
+        continue;
+      }
+      // what a `<link rel=preload>` fetches is nobody's yet: its arrival
+      // changes nothing, until a sheet's link or an image asks for it too
       if (tag !== 'img' || !this._waitsLazily(el, url)) {
         this._resources.request(
-          { url, kind: tag === 'link' ? 'stylesheet' : 'image', element: el },
-          isStylePreload(el),
+          {
+            url: preload === 'image' ? corsKeyed(url, preloadCors(el)) : url,
+            kind:
+              tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
+            element: el,
+          },
+          !!preload,
           this._waited.has(el) && 'lazily',
         );
       }
@@ -3218,6 +3277,63 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+  }
+
+  /** What each `<link rel=preload>` of a script or a font was last asked
+   *  for, and what that came to. */
+  private _preloadsAsked = new WeakMap<
+    Element,
+    { href: string; state: 'pending' | 'ready' | 'failed' }
+  >();
+
+  /**
+   * Ask for what a `<link rel=preload>` of a script or a font preloads, as
+   * the script or the face it stands in for asks (`preloadKind`): through
+   * the host, whose cache the element finds it in, since the engine keeps
+   * a script and the fonts keep a face, and not in the store. Once an
+   * `href`, and told as it settles (`_tellSheets`).
+   */
+  private _askPreload(el: Element, url: string, kind: 'script' | 'font'): void {
+    if (this._preloadsAsked.get(el)?.href === url) return;
+    const entry = {
+      href: url,
+      state: 'pending' as 'pending' | 'ready' | 'failed',
+    };
+    this._preloadsAsked.set(el, entry);
+    const cors = preloadCors(el);
+    const base = this._urls.base;
+    const request: ResourceRequest = {
+      url: this._urls.resolve(url),
+      kind,
+      element: el,
+      ...(cors && {
+        cors: { origin: base ? originOf(base) : 'null', mode: cors },
+      }),
+    };
+    const settle = (ok: boolean) => {
+      if (this.destroyed || this._preloadsAsked.get(el) !== entry) return;
+      entry.state = ok ? 'ready' : 'failed';
+      this._tellSheets();
+    };
+    let answer: unknown;
+    try {
+      answer = this._props().onResource?.(request) ?? null;
+    } catch {
+      answer = null;
+    }
+    Promise.resolve(answer).then(
+      (result) => settle(!!result),
+      () => settle(false),
+    );
+  }
+
+  /** What a script's or a font's preload came to, as the store's states. */
+  private _preloadOutcome(
+    el: Element,
+    href: string,
+  ): 'pending' | 'ready' | 'failed' | null {
+    const asked = this._preloadsAsked.get(el);
+    return asked?.href === href ? asked.state : null;
   }
 
   // --- what an `<img>` came to --------------------------------------------
@@ -5081,7 +5197,7 @@ export class HtmlViewNode extends Node {
    * where the host declined it, it failed, or an import of it did. Once an
    * `href`: a link given another is told again. A microtask later, as
    * `onParsed` is: this runs inside a layout. A sheet's preload is told
-   * as its sheet settles (`isStylePreload`), which waits for no restyle,
+   * as what it fetches settles (`preloadKind`), which waits for no restyle,
    * since nothing reads it.
    */
   private _tellSheets(): void {
@@ -5121,11 +5237,17 @@ export class HtmlViewNode extends Node {
       // `href` as any sheet is: one a page's `onload` gives the media it
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
-      if (!held && !isStylePreload(el)) continue;
+      const preload = held ? null : preloadKind(el);
+      if (!held && !preload) continue;
       const href = attr(el, 'href')!;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
-      const state = this._resources.state(href);
+      const state =
+        preload === 'script' || preload === 'font'
+          ? this._preloadOutcome(el, href)
+          : this._resources.state(
+              preload === 'image' ? corsKeyed(href, preloadCors(el)) : href,
+            );
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
       (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
@@ -6427,6 +6549,88 @@ export class HtmlViewNode extends Node {
    */
   renderBlocked(): boolean {
     return this._renderBlocked();
+  }
+
+  /**
+   * What the document has painted as Paint Timing asks it
+   * (`paint-timing.ts`): 0 nothing, 1 something paintable, 2 something
+   * paintable that is contentful. Laid out first, since a page's frame asks
+   * it before the paint that draws what its script changed; null with no
+   * document. The page's realm asks it at each rendering opportunity until
+   * its first contentful paint is marked, and is woken after a paint that
+   * moved it (`DomHost.renderingMoved`).
+   */
+  paintTiming(): PaintTimingState | null {
+    if (this._renderBlocked()) return 0;
+    this._prepare(this.abs.width || 1);
+    this._followViewport();
+    const tree = this._tree;
+    if (!tree) return null;
+    let options: PaintOptions | null = null;
+    // what the viewport shows, in the document's coordinates: the pane
+    // that scrolls the element, cut to the window, which is all a paint
+    // reaches where nothing scrolls it
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const view = {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
+      height:
+        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+    };
+    const meets = (a: Rect, b: Rect): boolean =>
+      a.x < b.x + b.width &&
+      b.x < a.x + a.width &&
+      a.y < b.y + b.height &&
+      b.y < a.y + a.height;
+    return paintTimingOf(tree, {
+      viewportWidth: this.abs.width,
+      drawn: (rect, box) => throughTransforms(rect, box),
+      loaded: (url) => this._resources.image(url, false) !== null,
+      shows: (box, drawn) => {
+        const el = box.el;
+        switch (box.replaced) {
+          case 'image': {
+            const url =
+              CONTENT_IMAGES.get(box) ?? (el ? this._imageUrl(el) : undefined);
+            if (url === undefined) return false;
+            return (
+              this._resources.animation(url) !== null ||
+              this._resources.image(url, storedAsWritten(box.style)) !== null
+            );
+          }
+          case 'frame':
+            if (el && tagOf(el) === 'video') return FRAMED_VIDEOS.has(el);
+            // a canvas's picture is read as it is asked for, which a WebGL
+            // one owes a read of the GPU for: asked only where the
+            // viewport shows it, as a paint would ask
+            return (
+              !!el &&
+              tagOf(el) === 'canvas' &&
+              meets(drawn, view) &&
+              (this._props().canvasImage?.(el) ?? null) !== null
+            );
+          case 'svg':
+            // with what the paint has of the tree: its shapes' styles
+            options ??= {
+              ...this._paintOptions(null, null),
+              shapeStyler: tree.shapeStyler,
+              maskType: tree.maskType,
+              drawingUnits: tree.drawingUnits,
+            };
+            return svgDraws(box, options);
+          case 'input':
+          case 'textarea':
+            return !!el && /\S/.test(fieldValue(el, typedText));
+          default:
+            return false;
+        }
+      },
+    });
   }
 
   private _renderBlocked(): boolean {
@@ -17409,15 +17613,21 @@ export class HtmlViewNode extends Node {
         ? this._viewportStyle()
         : this._scrollerOf(of as Element)?.style;
     const vertical = !!style && style.writingMode !== 'horizontal-tb';
-    const block = (vertical ? keys?.x : keys?.y)?.el ?? null;
-    const inline = (vertical ? keys?.y : keys?.x)?.el ?? null;
-    const id = (el: Element | null) => (el ? this._snapIds.get(el) : 0);
+    const blockKey = (vertical ? keys?.x : keys?.y) ?? null;
+    const inlineKey = (vertical ? keys?.y : keys?.x) ?? null;
+    const block = blockKey?.el ?? null;
+    const inline = inlineKey?.el ?? null;
     for (const el of [block, inline]) {
       if (el && !this._snapIds.has(el)) {
         this._snapIds.set(el, ++this._snapIdNext);
       }
     }
-    return { block, inline, key: `${id(block)},${id(inline)}` };
+    // an area is told as its element, a pseudo-element's as the one it is
+    // of, and a snap from its `::before` to its `::after` is still a change
+    // of area (CSS Scroll Snap 2, 6.1)
+    const id = (k: SnapKey | null) =>
+      k ? `${this._snapIds.get(k.el)}${k.pseudo ? `:${k.pseudo}` : ''}` : 0;
+    return { block, inline, key: `${id(blockKey)},${id(inlineKey)}` };
   }
   /**
    * The snap containers, by element and the viewport's by the document,
@@ -17648,7 +17858,12 @@ export class HtmlViewNode extends Node {
         const key = keys[axis];
         if (!key) return false;
         const box = snapBox(snap, key);
-        return !box || !linesUp(snap, box, axis, axis === 'x' ? y : x);
+        if (!box || !linesUp(snap, box, axis, axis === 'x' ? y : x)) {
+          return true;
+        }
+        // and one a restyle moved, by a transform or an inset, that it
+        // no longer rests at (CSS Scroll Snap 1, 5.4)
+        return !restsAt(snap, box, axis, axis === 'x' ? x : y);
       });
     for (const [el, keys] of this._snapped) {
       if (el === this._source.document) {
