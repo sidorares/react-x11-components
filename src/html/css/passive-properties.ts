@@ -189,9 +189,7 @@ const RAY_SIZES =
 /** `ray()`'s arguments in their canonical order (CSS Motion Path 1,
  *  2.1.1) — the angle, a size but the default `closest-side`, `contain`,
  *  and `at` its position — each once, or null. */
-function rayParts(
-  inner: string,
-): {
+function rayParts(inner: string): {
   angle: string;
   size: string | null;
   contain: boolean;
