@@ -1630,6 +1630,34 @@ metric(
 );
 
 metric(
+  'a mask layer of mask-clip no-clip shows what the box holds past its border box',
+  async () => {
+    // CSS Masking 1, 7.6: no-clip paints the layer as far as the element
+    // draws, its tiles placed in its origin box all the same; it was taken
+    // for border-box, and a child past the border box was cut (WPT
+    // mask-clip-1, mask-clip-7)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div.m{position:relative;' +
+        'width:20px;height:20px;background:#ff0000;' +
+        'mask-image:linear-gradient(#000000,#000000)}' +
+        '#n{mask-clip:no-clip}div.c{position:absolute;left:0;top:0;' +
+        'width:40px;height:20px;background:#0000ff}</style>' +
+        '<div class="m" id="n"><div class="c"></div></div>' +
+        '<div class="m" id="b"><div class="c"></div></div>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 30, 10, '#0000ff', {
+      message: 'no-clip: the child past the border box shows',
+    });
+    await expectPixel(ctx, 30, 30, '#ffffff', {
+      message: 'border-box: it is cut there',
+    });
+    await expectPixel(ctx, 10, 30, '#0000ff', { message: 'and shows inside' });
+  },
+);
+
+metric(
   'a mask-image url(#id) is the <mask> it names in the document',
   async () => {
     // CSS Masking 1, 7.1: the mask's content drawn over the box, in its
@@ -1659,6 +1687,48 @@ metric(
     });
     await expectPixel(ctx, 35, 50, '#ff0000', {
       message: 'black and opaque, by the alpha the layer asks for',
+    });
+  },
+);
+
+metric(
+  "a mask-image url's fragment that names a <mask> in its SVG document is that mask",
+  async () => {
+    // CSS Masking 1, 7.1: the image's document read for the element its
+    // fragment names; it was drawn as the image, which a <mask> in its
+    // <defs> draws nothing of, so the box was masked away (WPT
+    // mask-image-1c, mask-image-url-remote-mask). A fragment that names no
+    // <mask> is still the image.
+    const masks =
+      `<svg ${SVG_NS} width="40" height="20"><defs>` +
+      '<mask id="m" maskContentUnits="objectBoundingBox">' +
+      '<rect width="0.5" height="1" fill="#ffffff"/></mask>' +
+      '<mask id="a" mask-type="alpha"><rect x="20" width="20" height="20"/>' +
+      '</mask></defs><rect id="r" width="10" height="20"/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:20px;' +
+        'background:#ff0000;mask-repeat:no-repeat}' +
+        '#m{mask-image:url(m.svg#m)}#a{mask-image:url(m.svg#a)}' +
+        '#r{mask-image:url(m.svg#r)}</style>' +
+        '<div id="m"></div><div id="a"></div><div id="r"></div>',
+      // the harness answers by the URL as asked, its fragment and all
+      {
+        'm.svg#m': svgBytes(masks),
+        'm.svg#a': svgBytes(masks),
+        'm.svg#r': svgBytes(masks),
+      },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 15, 10, '#ff0000', {
+      message: "the mask's white half, in fractions of the box",
+    });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'its other half' });
+    await expectPixel(ctx, 30, 30, '#ff0000', {
+      message: 'by its own mask-type',
+    });
+    await expectPixel(ctx, 10, 30, '#ffffff', { message: 'past its rect' });
+    await expectPixel(ctx, 5, 50, '#ff0000', {
+      message: 'a fragment that names no mask is the image',
     });
   },
 );
