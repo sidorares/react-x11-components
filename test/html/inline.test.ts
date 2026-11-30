@@ -194,6 +194,33 @@ test('inline-blocks in an element that does not wrap stay on one line, wider tha
   assert.ok(boxOf(wrapping, 'b').y > boxOf(wrapping, 'a').y, 'two lines');
 });
 
+test('the break before an inline-block is the white-space of what holds it and what is before it', async () => {
+  // CSS Text 3, 5.1: the nearest box around both says. Two inline-blocks,
+  // each in a `pre` span, in a block that wraps may be broken between (WPT's
+  // `line-breaking-030`); in one `pre` span they may not
+  const row = (html: string) =>
+    render(`<div style="width:60px">${html}</div>`, 400);
+  const block = (id: string) =>
+    `<span id="${id}" style="display:inline-block;width:60px;height:20px"></span>`;
+  const apart = view(
+    (
+      await row(
+        `<span style="white-space:pre">${block('a')}</span>` +
+          `<span style="white-space:pre">${block('b')}</span>`,
+      )
+    ).node,
+  );
+  assert.ok(boxOf(apart, 'b').y > boxOf(apart, 'a').y, 'two lines');
+  const together = view(
+    (
+      await row(
+        `<span style="white-space:pre">${block('a')}${block('b')}</span>`,
+      )
+    ).node,
+  );
+  assert.strictEqual(boxOf(together, 'b').y, boxOf(together, 'a').y, 'one');
+});
+
 metric(
   'text set at no size still makes a line, which its block is not empty for',
   async () => {
