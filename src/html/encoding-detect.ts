@@ -9,9 +9,11 @@
 // has scores by how often it is written; a letter it has not, a symbol inside
 // a word, a C1 control, a run of accented letters with nothing plain between
 // them and a capital in the middle of a word cost. The best score wins, and
-// windows-1252, the fallback, wins every tie. Nothing here detects UTF-8: the
-// standard says a user agent should not, and every browser leaves a network
-// document that names none in a legacy encoding.
+// windows-1252, the fallback, wins every tie and anything that scores
+// nothing. UTF-8 is detected only where browsers detect it: a page that is
+// valid UTF-8 and whose first byte past ASCII is past its first kilobyte, which
+// a browser has rendered none of before it sees one. A page in UTF-8 that is
+// not ASCII from the start is in a legacy encoding, as every browser has it.
 //
 // It is reached only through `encoding-codecs.ts`, so it loads with the
 // decoders it needs, and only for a document whose bytes are not all ASCII
@@ -21,6 +23,25 @@ import { decoderFor } from './encoding-codecs.js';
 /** How far into a document the scoring reads: enough of any page's text to
  *  say which script it is in, and no more of a long one. */
 const READ = 64 * 1024;
+
+/** How far into a document a browser looks before it renders: a page that is
+ *  ASCII so far and then valid UTF-8 is UTF-8. */
+const LATE = 1024;
+
+declare const TextDecoder: new (
+  label?: string,
+  options?: { fatal?: boolean },
+) => { decode(bytes?: Uint8Array, options?: { stream?: boolean }): string };
+
+/** Bytes that are valid UTF-8 as far as they go. */
+function validUtf8(bytes: Uint8Array, cut: boolean): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: cut });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A language's letters past ASCII, lower case, by how often each is written:
  *  three is common, one is rare. */
@@ -409,19 +430,25 @@ function decodeAll(
 /**
  * The encoding a document that names none reads best in, or null where its
  * bytes say nothing: all ASCII, or nothing reading better than windows-1252.
- * Never UTF-8.
+ * UTF-8 only where it starts past the first kilobyte.
  */
 export function detectEncoding(all: Uint8Array): string | null {
   const cut = all.length > READ;
   const bytes = cut ? all.subarray(0, READ) : all;
-  let ascii = true;
+  let first = -1;
   for (let i = 0; i < bytes.length; i += 1) {
     if (bytes[i] >= 0x80) {
-      ascii = false;
+      first = i;
       break;
     }
   }
-  if (ascii) return null;
+  if (first < 0) return null;
+  // valid UTF-8 is UTF-8 where a browser had seen a kilobyte of ASCII before
+  // it, which it renders none of first: WPT's text-box-trim tests write a █
+  // past their first kilobyte, which every browser draws. From the start it is
+  // windows-1252, and no legacy encoding, which text in one is almost never
+  // valid UTF-8 for and whose letters UTF-8's lead bytes would make up
+  if (validUtf8(bytes, cut)) return first >= LATE ? 'UTF-8' : null;
   let best: string | null = null;
   let bestScore = -Infinity;
   const consider = (name: string, score: number): void => {
@@ -447,5 +474,7 @@ export function detectEncoding(all: Uint8Array): string | null {
     }
     consider(name, score);
   }
-  return best === 'windows-1252' ? null : best;
+  // what reads no better than nothing is no evidence of anything: one █ in
+  // UTF-8 is windows-1251's в–€, which scores nothing in any language
+  return best === 'windows-1252' || bestScore <= 0 ? null : best;
 }

@@ -1959,6 +1959,10 @@ export class ScriptEngine {
     this._held ??= [];
   }
 
+  /** Told as the engine thaws, before anything it held runs: what the
+   *  host stopped with the document goes on (`DomHost.resumeTimers`). */
+  onThaw: (() => void) | null = null;
+
   /** Whether the document is frozen (`freeze`). */
   get frozen(): boolean {
     return this._held !== null;
@@ -1974,6 +1978,7 @@ export class ScriptEngine {
     if (!held) return;
     this._held = null;
     this._heldKeys.clear();
+    this.onThaw?.();
     first?.();
     for (let i = 0; i < held.length; i++) {
       if (this._broken || this._disposed) return;
