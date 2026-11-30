@@ -342,6 +342,10 @@ export interface FontFaceRule {
   ascentOverride?: number;
   descentOverride?: number;
   lineGapOverride?: number;
+  /** `font-feature-settings` (CSS Fonts 4, 4.8): the features text in the
+   *  face is set with, under what the text's own style asks for (CSS Fonts
+   *  4, 7.2's precedence); absent for `normal`. */
+  features?: Readonly<Record<string, number>>;
 }
 
 export type FontFaceSource =
@@ -3554,6 +3558,7 @@ function parseFontFace(
   let oblique = false;
   let stretch: [number, number] | null = null;
   let unicodeRange: [number, number][] | null = null;
+  let features: Readonly<Record<string, number>> | null = null;
   const metrics: Pick<
     FontFaceRule,
     'sizeAdjust' | 'ascentOverride' | 'descentOverride' | 'lineGapOverride'
@@ -3588,6 +3593,9 @@ function parseFontFace(
       if (range !== undefined) stretch = range;
     } else if (d.prop === 'unicode-range') {
       unicodeRange = unicodeRanges(d.value) ?? unicodeRange;
+    } else if (d.prop === 'font-feature-settings') {
+      const read = faceFeatures(d.value);
+      if (read !== undefined) features = read;
     }
   }
   if (!family || src === null) return null;
@@ -3613,7 +3621,28 @@ function parseFontFace(
     ...(metrics.lineGapOverride !== undefined && {
       lineGapOverride: metrics.lineGapOverride,
     }),
+    ...(features && { features }),
   };
+}
+
+/** A face's `font-feature-settings`: each tag's value, `on` 1 and `off`
+ *  0, the last of a tag's standing; null for `normal`, and undefined for
+ *  what is none, which leaves the descriptor before it. */
+function faceFeatures(
+  value: string,
+): Readonly<Record<string, number>> | null | undefined {
+  const v = value.trim();
+  if (v.toLowerCase() === 'normal') return null;
+  const out: Record<string, number> = {};
+  for (const part of splitTopLevel(v, ',')) {
+    const m = /^(["'])([\x20-\x7e]{4})\1(?:\s+(on|off|\d+))?$/i.exec(
+      part.trim(),
+    );
+    if (!m) return undefined;
+    const said = (m[3] ?? 'on').toLowerCase();
+    out[m[2]] = said === 'on' ? 1 : said === 'off' ? 0 : Number(said);
+  }
+  return Object.freeze(out);
 }
 
 /** The entries of a `src`, those that are none left out. */
