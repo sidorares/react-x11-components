@@ -119,7 +119,7 @@ import {
   htmlTextDecoder,
   readyFor,
   sniffCharset,
-  sniffEncoding,
+  sniffDocumentEncoding,
   sniffXmlEncoding,
   threadTransport,
   useHtmlClipboard,
@@ -2394,7 +2394,7 @@ async function loadDocument(
   }
   const charset = isXmlType(response.type)
     ? sniffXmlEncoding(head, response.charset)
-    : sniffEncoding(head, response.charset);
+    : await sniffDocumentEncoding(head, response.charset);
   const at = landedAt(response.url, target);
   const decoder = await htmlTextDecoder(charset);
   if (signal.aborted) return;
