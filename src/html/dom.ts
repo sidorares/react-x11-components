@@ -350,7 +350,7 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
@@ -2379,6 +2379,16 @@ export class HtmlSource {
     this._made = [];
     this._handler.inserted = this._made;
     return made;
+  }
+
+  /** Note what the parser puts in the tree from here on, for `takeMade`,
+   *  where it would only from the first script it waits at: a frame's
+   *  document a script opened, which a host parses into a tree of its own
+   *  and tells of every node (`DomHost._frameWrite`). */
+  recordMade(): void {
+    if (this._made) return;
+    this._made = [];
+    this._handler.inserted = this._made;
   }
 
   /** The tree grew: anything kept by the revision is stale. */
