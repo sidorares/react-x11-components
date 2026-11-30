@@ -22215,6 +22215,31 @@ test("a frame running its own realm tells its document's readystatechange, its f
   );
 });
 
+test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
+  // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
+  // run, and the page's load waits for it (WPT's
+  // iframe_javascript_url_initial_insertion)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0;</script>' +
+      '<iframe id="f" src="javascript:parent.ran++, \'<b>made</b>\'"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      '  var at = ran; setTimeout(function () {' +
+      '    var d = document.getElementById("f").contentDocument;' +
+      '    document.getElementById("out").textContent =' +
+      '      at + "|" + d.URL + "|" + d.body.textContent; }, 50); });</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1|about:blank|made',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,

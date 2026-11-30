@@ -11433,11 +11433,17 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
-    // never from inside the op that sent it
+    // never from inside the op that sent it, and before the document's
+    // `load`, which waits for it (`navigateToJavascript`)
+    this.onLoadDelayed?.(true);
     setTimeout(() => {
-      if (this._disposed || this._frames.get(frame) !== doc) return;
-      if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-      else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      try {
+        if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
+        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      } finally {
+        this.onLoadDelayed?.(false);
+      }
     }, 0);
   }
 
@@ -11763,6 +11769,18 @@ export class DomHost {
       this._frameDone(frame);
       this._javascriptSent(frame, this._resolve(raw.trim()));
       return;
+    }
+    // and by its first one too, which still shows its `about:blank` and
+    // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
+    // `javascript:` URL is navigated to whether or not it is the first)
+    if (
+      !navigated &&
+      frame.name !== 'object' &&
+      raw !== null &&
+      /^javascript:/i.test(raw.trim()) &&
+      this._frames.has(frame)
+    ) {
+      this._javascriptSent(frame, this._resolve(raw.trim()));
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
