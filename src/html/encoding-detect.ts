@@ -32,6 +32,8 @@ interface Language {
   cased: boolean;
   /** Hebrew written in visual order, its final letters at a word's start. */
   visual?: boolean;
+  /** Letters it writes only at a word's start, which cost anywhere else. */
+  initial?: string;
 }
 
 function language(tiers: [string, string, string], own = false, cased = true) {
@@ -53,7 +55,9 @@ const L = {
   sv: language(['åäö', '', 'é']),
   da: language(['æøå', '', 'é']),
   fi: language(['äö', '', 'åšž']),
-  is: language(['áéíóúýþæöð', '', '']),
+  // Icelandic's þ starts a word, where Turkish's ş, the same byte, is in
+  // the middle of one
+  is: { ...language(['áéíóúýþæöð', '', '']), initial: 'þ' },
   ga: language(['áéíóú', '', '']),
   et: language(['õäöü', '', 'šž']),
   pl: language(['ąćęłńóśźż', '', '']),
@@ -186,8 +190,9 @@ function scoreText(text: string, lang: Language): number {
     if (isLetter(c)) {
       const low = lower(c);
       const weight = lang.letters.get(low);
-      if (weight === undefined) score -= 3;
-      else {
+      if (weight === undefined || (lang.initial?.includes(low) && !wordStart)) {
+        score -= 3;
+      } else {
         score += weight;
         word += weight;
         seen.add(low);
