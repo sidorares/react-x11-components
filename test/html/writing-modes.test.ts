@@ -1911,3 +1911,30 @@ metric(
     assert.strictEqual(near[0] - far[0], 99);
   },
 );
+
+test('a floated image in a vertical-lr flow is put back across with the floats beside it', async () => {
+  // A float is put back across the formatting context it is in, a replaced
+  // one as much as a block (`floatsPutBack`): left standing, the floated
+  // images of a `vertical-lr` box were in the columns `vertical-rl` would
+  // give them (WPT's css-writing-modes/float-contiguous-vlr-003)
+  const { node } = await render(
+    '<style>body{margin:0}#v{writing-mode:vertical-lr;height:250px}' +
+      'canvas{float:left}</style><div id="v">' +
+      '<canvas id="a" width="100" height="100"></canvas>' +
+      '<canvas id="b" width="100" height="100"></canvas>' +
+      '<canvas id="c" width="100" height="100"></canvas></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const r = rectOf(el, id);
+    return [r.x, r.y];
+  };
+  assert.deepStrictEqual(
+    [at('a'), at('b'), at('c')],
+    [
+      [0, 0],
+      [0, 100],
+      [100, 0],
+    ],
+  );
+});

@@ -129,6 +129,9 @@ export interface ScriptProps {
   /** The document owes CSS events, which the page takes at its next
    *  rendering update. `<Html>`'s `onCssEventsOwed`. */
   cssEventsOwed?: () => void;
+  /** A snap container owes a `scrollsnapchange` no scroll tells, which the
+   *  page hears at its next rendering update. `<Html>`'s `onSnapsOwed`. */
+  snapsOwed?: () => void;
   /** What an `<img>` came to, which the page hears at the element.
    *  `<Html>`'s `onImage`. */
   imageSettled?: (element: Element, outcome: 'load' | 'error') => void;
@@ -717,6 +720,7 @@ export function useScripts(
     (element: Element) => runner.current?.elementScrolled(element),
     [],
   );
+  const snapsOwed = useCallback(() => runner.current?.snapsOwed(), []);
   const cssEventsOwed = useCallback(() => {
     if (runner.current) runner.current.cssEventsOwed(null);
     else if (early.current.document) early.current.css = true;
@@ -821,6 +825,7 @@ export function useScripts(
     painted,
     onElementScroll,
     cssEventsOwed,
+    snapsOwed,
     imageSettled,
     mediaEvent,
     canvasImage,

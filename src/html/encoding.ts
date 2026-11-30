@@ -177,23 +177,6 @@ export function metaEncoding(bytes: Uint8Array): string | null {
   return null;
 }
 
-/**
- * Whether `bytes`, as far as they go, hold anything but ASCII and are valid
- * UTF-8: what says text with no label is UTF-8 in spite of having none.
- */
-function plainlyUtf8(bytes: Uint8Array): boolean {
-  if (bytes.every((byte) => byte < 0x80)) return false;
-  try {
-    // a host streaming a document looks at its first kilobyte or so, which
-    // may stop in the middle of a character
-    const stream = bytes.length >= 1024;
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** The encoding an XML document's declaration names, in its first bytes. */
 export function xmlEncoding(bytes: Uint8Array): string | null {
   const head = String.fromCharCode(...bytes.subarray(0, 256));
@@ -201,13 +184,28 @@ export function xmlEncoding(bytes: Uint8Array): string | null {
   return named ? encodingOf(named[1]) : null;
 }
 
+/** What a document names of its own encoding, or null: a byte order mark,
+ *  what the transport said, a `<meta>`. */
+function declaredEncoding(
+  bytes: Uint8Array,
+  transport?: string | null,
+): string | null {
+  return (
+    bomEncoding(bytes) ??
+    (transport ? encodingOf(transport) : null) ??
+    metaEncoding(bytes)
+  );
+}
+
 /**
  * HTML's "encoding sniffing algorithm", as a document's bytes are first
  * looked at: a byte order mark, then what the transport named, then a
  * `<meta>`, then the encoding of the document that framed it where there is
- * one, and windows-1252, as a browser falls back. All but one step of that is
- * the standard's: a document with no label that is valid UTF-8 and is not
- * ASCII is UTF-8, where Chrome would show its bytes as windows-1252.
+ * one, then what the bytes read best in (`detectEncoding`, step 8, which
+ * answers UTF-8 only for a page ASCII through its first kilobyte), and
+ * windows-1252, as a browser falls back. The
+ * detection runs only where the codecs are loaded: `sniffDocumentEncoding`
+ * loads them where it would.
  */
 export function sniffEncoding(
   bytes: Uint8Array,
@@ -215,13 +213,30 @@ export function sniffEncoding(
   parent?: string | null,
 ): string {
   return (
-    bomEncoding(bytes) ??
-    (transport ? encodingOf(transport) : null) ??
-    metaEncoding(bytes) ??
-    (plainlyUtf8(bytes) ? 'UTF-8' : null) ??
+    declaredEncoding(bytes, transport) ??
     (parent && parent !== 'replacement' ? parent : null) ??
+    codecs?.detectEncoding(bytes) ??
     'windows-1252'
   );
+}
+
+/** `sniffEncoding`, with the codecs loaded first where a document names no
+ *  encoding and has a byte past ASCII for it to detect from:
+ *  one that names its own, or is ASCII, waits for nothing. */
+export async function sniffDocumentEncoding(
+  bytes: Uint8Array,
+  transport?: string | null,
+  parent?: string | null,
+): Promise<string> {
+  if (
+    !codecs &&
+    !(parent && parent !== 'replacement') &&
+    declaredEncoding(bytes, transport) === null &&
+    bytes.some((byte) => byte >= 0x80)
+  ) {
+    await loadEncodings();
+  }
+  return sniffEncoding(bytes, transport, parent);
 }
 
 /** The same of an XML document: its declaration where HTML reads a `<meta>`,

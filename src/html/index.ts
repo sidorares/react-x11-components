@@ -50,14 +50,7 @@ import type {} from 'react-x11/jsx-runtime';
 import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
 import { useFontPrewarm } from '../internal/prewarm.js';
 import { hx } from './hx.js';
-import {
-  attr,
-  flatParentOf,
-  isElement,
-  isModal,
-  isXmlType,
-  tagOf,
-} from './dom.js';
+import { attr, flatParentOf, isElement, isXmlType, tagOf } from './dom.js';
 import { focusableElement } from './focus.js';
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
@@ -348,6 +341,7 @@ export {
   encodingOf,
   htmlTextDecoder,
   readyFor,
+  sniffDocumentEncoding,
   sniffEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
@@ -1615,6 +1609,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     embedderScheme: props._embedderScheme,
     frameElement: props._frameElement,
     onCssEventsOwed: props._onCssEventsOwed,
+    onSnapsOwed: props._onSnapsOwed,
     onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
@@ -1872,6 +1867,7 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportMoves(element) ?? 'xy',
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
+    takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],
@@ -1887,6 +1883,7 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
+    paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -1897,6 +1894,7 @@ export function makeHtmlHandle(
       nodeRef.current?.mountsEmbedded(element) ?? null,
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
+    fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
       nodeRef.current?.pointIn(how, element, x, y) ?? null,
@@ -2215,15 +2213,24 @@ function documentInteraction(
       // one with nothing mounted yet to take it is told it has it next
       // (`told`), and shows as this ask says
       if (!took && !focusableElement(el)) now.forms.scriptFocus(null);
-      // A modal dialog with nothing in it that takes the focus takes it
-      // itself (HTML 4.11.4.2, the dialog focusing steps), where nothing of
-      // the page around it may keep it: the document does, so the keys —
-      // Escape, which closes the dialog — still reach it.
-      if (!took && isModal(el) && root.current) {
-        root.current.focus();
-        // and what had it hears it go now, so that its getting it back
-        // when the dialog closes, in the same task, is news to it
+      // A dialog with nothing in it that takes the focus takes it itself
+      // (HTML 4.11.4.2, the dialog focusing steps), and is the page's
+      // `activeElement`, as a browser's is. No widget or stop is mounted
+      // for one, so the focus is held as it is for an element still to
+      // mount one (`told`): the keys — Escape, which closes a modal one —
+      // come through the document and are told at the dialog.
+      if (
+        !took &&
+        tagOf(el) === 'dialog' &&
+        attr(el, 'open') !== undefined &&
+        root.current
+      ) {
+        // what had it hears it go now, so that its getting it back when
+        // the dialog closes, in the same task, is news to it
         now.forms.letGo();
+        now.forms.focused(el, true);
+        now.forms.owe(el);
+        now.stops.hold();
         return true;
       }
       return took;
@@ -2349,13 +2356,16 @@ function useDocumentEvents(
   const barPress = React.useRef(false);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
-   *  as it lets go, and whether it has become a pan — which no click, no
-   *  link and no more of the page's events come of. */
+   *  as it lets go, whether it has become a pan — which no click, no
+   *  link and no more of the page's events come of — and whether the page
+   *  cancelled the `touchmove` that would have made it one, which keeps it
+   *  a press to its release. */
   const finger = React.useRef<{
     x: number;
     y: number;
     samples: [number, number, number][];
     panning: boolean;
+    held?: boolean;
   } | null>(null);
   /** Whether the last press was a finger's that panned. */
   const panned = React.useRef(false);
@@ -2541,11 +2551,19 @@ function useDocumentEvents(
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
     if (!f.panning) {
+      if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
+      // the page hears the move that would pan first, as its `touchmove`,
+      // and may keep it a press, as Chromium tells a touch before it
+      // scrolls (Touch Events 2, 8)
+      const target = pressed.current;
+      if (onDomEvent && target && !fire('touchmove', target, mouse(ev))) {
+        f.held = true;
+        return false;
+      }
       // the whole way from the press, as the content follows the finger
       if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
       f.panning = true;
-      const target = pressed.current;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
     }

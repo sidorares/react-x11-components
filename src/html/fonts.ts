@@ -108,6 +108,7 @@
 // unregistered — the font manager has no way to. A session that visits many
 // sites keeps their faces, one registration per distinct declaration.
 import { loadFont, openFont } from 'react-x11';
+import { faceDescriptor } from './css/font-face-descriptors.js';
 import type { Element } from 'domhandler';
 
 import { faceMatching } from './css/parse.js';
@@ -616,7 +617,7 @@ export class WebFonts implements FontFamilies {
       for (const group of this._groups.values()) {
         for (const face of group.faces) {
           if (face.state !== 'ready') continue;
-          if (metricsOf(face.rule)) this._active = true;
+          if (metricsOf(face.rule) || face.rule.features) this._active = true;
           // a `local()` face of a range is marked in its lists, as one of
           // other metrics is, and the mark is `setting`'s to take out
           if (face.local !== null && group.ranges) this._active = true;
@@ -890,8 +891,9 @@ export class WebFonts implements FontFamilies {
         const family = face.name === first ? list : leading(face.name, list);
         const variations = variationsOf(face, weight, stretch);
         const metrics = metricsOf(face.rule);
-        if (family !== list || variations || metrics) {
-          setting = { family, variations, metrics };
+        const features = face.rule.features ?? null;
+        if (family !== list || variations || metrics || features) {
+          setting = { family, variations, metrics, features };
         }
       } else if (names.length > 1 && this._groups.has(names[1])) {
         // the system's family a `local()` came to, and after it the name
@@ -963,9 +965,13 @@ export class WebFonts implements FontFamilies {
       out.push({
         key,
         family: rule.family,
-        style: rule.style,
-        weight: spanText(rule.weight, ''),
-        stretch: rule.stretch ? spanText(rule.stretch, '%') : 'normal',
+        style: writtenAs('font-style', rule.written?.style) ?? rule.style,
+        weight:
+          writtenAs('font-weight', rule.written?.weight) ??
+          spanText(rule.weight, ''),
+        stretch:
+          writtenAs('font-stretch', rule.written?.stretch) ??
+          (rule.stretch ? spanText(rule.stretch, '%') : 'normal'),
         unicodeRange: rule.unicodeRange
           ? rule.unicodeRange.map(([lo, hi]) => rangeText(lo, hi)).join(', ')
           : 'U+0-10FFFF',
@@ -1537,6 +1543,13 @@ const STATUS: Readonly<Record<Face['state'], DocumentFontFace['status']>> = {
 
 /** A descriptor's range as `FontFace` serializes it: one value where both
  *  ends are one. */
+/** A matching descriptor as a rule wrote it, serialized as `FontFace`'s
+ *  attribute is: its bounds in the order written. */
+function writtenAs(name: string, value: string | undefined): string | null {
+  if (value === undefined) return null;
+  return faceDescriptor(name, value) ?? null;
+}
+
 function spanText([lo, hi]: [number, number], unit: string): string {
   return lo === hi ? `${lo}${unit}` : `${lo}${unit} ${hi}${unit}`;
 }
@@ -1575,6 +1588,9 @@ export interface FaceSetting {
   family: string;
   variations: Variations | null;
   metrics?: FaceMetrics | null;
+  /** The features the face's rule sets text with (`font-feature-settings`
+   *  in `@font-face`), which a run's own go over (`axes.ts`). */
+  features?: Readonly<Record<string, number>> | null;
 }
 
 /**
