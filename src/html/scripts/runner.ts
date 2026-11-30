@@ -1554,6 +1554,7 @@ export class ScriptRunner {
   private _freezeAll(): void {
     for (const seat of this._seats.values()) seat.runner._freezeAll();
     this.engine.freeze();
+    this.host.pauseTimers();
     this.host.contextCleanup();
     this._workers?.freeze();
   }
@@ -1576,6 +1577,7 @@ export class ScriptRunner {
     if (this._disposed || !this.engine.frozen) return;
     for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
+    this.host.resumeTimers();
     this.engine.thaw(() => {
       let seed: unknown = null;
       try {
@@ -1589,6 +1591,7 @@ export class ScriptRunner {
   private _thawAll(): void {
     for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
+    this.host.resumeTimers();
     this.engine.thaw();
   }
 

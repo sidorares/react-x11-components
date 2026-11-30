@@ -2819,6 +2819,9 @@ export class DomShared {
  * one comes due early by the wall clock.
  */
 export const timerClock = {
+  now(): number {
+    return performance.now();
+  },
   arm(step: () => void, ms: number): unknown {
     return setTimeout(step, ms);
   },
@@ -2850,6 +2853,11 @@ export class DomHost {
    *  (`adoptedSheet`). */
   private _adoptedSheets = new Map<number, AdoptedSheet>();
   private _timers = new Map<number, unknown>();
+  /** When each timer armed now comes due, and its step, by its id: what a
+   *  freeze takes off the clock (`pauseTimers`). */
+  private _due = new Map<number, { at: number; fire: () => void }>();
+  /** What each timer had left as the document was frozen, while it is. */
+  private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
   /** What a page's `MediaSource`s were appended (`clips.ts`), and the files
    *  the player is handed them in. */
@@ -4614,6 +4622,47 @@ export class DomHost {
     this._leaving = true;
   }
 
+  private _arm(id: number, fire: () => void, ms: number): void {
+    if (this._paused) {
+      // armed while frozen, by a task under way as the document went
+      this._paused.set(id, ms);
+      this._due.set(id, { at: 0, fire });
+      return;
+    }
+    this._timers.set(id, timerClock.arm(fire, ms));
+    this._due.set(id, { at: timerClock.now() + ms, fire });
+  }
+
+  /**
+   * The document is frozen for the back-forward cache, and its timers stop
+   * where they are: HTML's timer initialisation steps wait until the document
+   * has been fully active for the timeout, so what a timer has left as the
+   * document goes is what it waits once it is shown again (`resumeTimers`),
+   * and the time it was kept counts for nothing. WPT's
+   * `back-forward-cache/timers.html` holds a timer to that.
+   */
+  pauseTimers(): void {
+    if (this._paused) return;
+    const now = timerClock.now();
+    this._paused = new Map();
+    for (const [id, handle] of this._timers) {
+      timerClock.disarm(handle);
+      this._paused.set(id, Math.max(0, (this._due.get(id)?.at ?? now) - now));
+    }
+    this._timers.clear();
+  }
+
+  /** It is shown again, and each timer waits what it had left. */
+  resumeTimers(): void {
+    const paused = this._paused;
+    if (!paused) return;
+    this._paused = null;
+    for (const [id, left] of paused) {
+      const due = this._due.get(id);
+      if (due) this._arm(id, due.fire, left);
+    }
+  }
+
   /** The document is frozen for the back-forward cache, and its WebTransport
    *  sessions go (`PageTransports.contextCleanup`). */
   contextCleanup(): void {
@@ -4661,6 +4710,8 @@ export class DomHost {
     }
     for (const timer of this._timers.values()) timerClock.disarm(timer);
     this._timers.clear();
+    this._due.clear();
+    this._paused = null;
     for (const fetch of this._fetches.values()) fetch.abort();
     this._fetches.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
@@ -9388,11 +9439,14 @@ export class DomHost {
         const fire = () => {
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
-          if (repeat) this._timers.set(id, timerClock.arm(fire, ms));
-          else this._timers.delete(id);
+          if (repeat) this._arm(id, fire, ms);
+          else {
+            this._timers.delete(id);
+            this._due.delete(id);
+          }
           this.entries?.call('__timer', [id]);
         };
-        this._timers.set(id, timerClock.arm(fire, ms));
+        this._arm(id, fire, ms);
         return null;
       }
       case 'clearTimer': {
@@ -9401,6 +9455,8 @@ export class DomHost {
           timerClock.disarm(timer);
           this._timers.delete(Number(a));
         }
+        this._due.delete(Number(a));
+        this._paused?.delete(Number(a));
         return null;
       }
       // --- observers
