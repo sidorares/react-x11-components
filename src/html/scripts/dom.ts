@@ -278,6 +278,14 @@ export function installDom(
       if (takesNotes) takeReactions();
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
+      if (
+        afterPopoverOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterPopoverOp();
+      }
     } else if (
       customElementsDefined &&
       !copying &&
@@ -479,6 +487,9 @@ export function installDom(
   /** What an op that changes the tree is followed by, where something waits
    *  to hear that a frame left the document (`abortDetached`). */
   let afterMutation: (() => void) | null = null;
+  /** What an op that changes the tree is followed by while a popover shows
+   *  in a stack: a popover taken out takes those above it (`popoversGone`). */
+  let afterPopoverOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -1018,6 +1029,9 @@ export function installDom(
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
   } = UI_EVENTS;
   /** A viewport point in an element's own coordinates, as the host works
    *  it out through what is around it (`MouseEvent`'s `offsetX`). */
@@ -1678,6 +1692,7 @@ export function installDom(
     'mouseout',
     'mouseenter',
     'mouseleave',
+    'touchmove',
   ]);
   let movesHeard = false;
   let selectionHeard = false;
@@ -9099,6 +9114,10 @@ export function installDom(
   const POINTERS: Any = pointersApi({
     PointerEvent,
     MouseEvent,
+    TouchEvent,
+    touch: (init) => UI_EVENTS.touch(init),
+    touchList: (touches) => UI_EVENTS.touchList(touches),
+    cancelableOnWay: (target, type) => cancelableOnWay(target, type),
     dispatch,
     call,
     wrap: (id) => wrap(id),
@@ -14534,6 +14553,13 @@ export function installDom(
         'InvalidStateError',
       );
     }
+    // a document with no window has no top layer to show it in (HTML 4.11.4)
+    if (!documentFullyActive(el.ownerDocument)) {
+      throw new DOMException(
+        "Failed to execute 'showModal' on 'HTMLDialogElement': The document is not fully active.",
+        'InvalidStateError',
+      );
+    }
     // a dialog showing as a popover is in the top layer as one already
     if (popoverShowing(el)) {
       throw new DOMException(
@@ -14579,6 +14605,9 @@ export function installDom(
       this.setAttribute('open', '');
       dialogOpened(this);
       dialogState(this).previous = focusedIn(document);
+      // a dialog shown closes the popovers it is not in, as a modal one
+      // does (HTML 4.11.4.2, the show() method's steps)
+      hidePopoversUntil(topmostPopoverAncestor(this, null), false, true);
       focusDialog(this);
     }
     showModal(): void {
@@ -16039,6 +16068,7 @@ export function installDom(
     el: Any,
     expectShowing: boolean,
     raise: boolean,
+    expectedDocument: Any = null,
   ): boolean => {
     if (popoverType(el) === null && !typeChanging.has(el)) {
       if (!raise) return false;
@@ -16055,6 +16085,19 @@ export function installDom(
     // one being hidden may be out of the document already
     if (!expectShowing && !el.isConnected) {
       return fail('Invalid on disconnected popover elements.');
+    }
+    // nor shown in a document with no window to show it in (HTML 6.12,
+    // "check popover validity" step 4): createHTMLDocument()'s
+    if (!expectShowing && !documentFullyActive(el.ownerDocument)) {
+      return fail(
+        'Invalid for popovers within documents that are not fully active.',
+      );
+    }
+    // and not one its events moved to another document
+    if (expectedDocument && el.ownerDocument !== expectedDocument) {
+      return fail(
+        'Invalid when the document changes while showing or hiding a popover element.',
+      );
     }
     if (el instanceof HTMLDialogElement && isModalDialog(el)) {
       return fail('Invalid on popover elements that are modal dialogs.');
@@ -16226,10 +16269,11 @@ export function installDom(
       return;
     }
     if (!popoverValid(el, false, raise)) return;
+    const doc = el.ownerDocument;
     showingPopover = true;
     try {
       if (!beforeToggle(el, 'closed', 'open', source)) return;
-      if (!popoverValid(el, false, raise)) return;
+      if (!popoverValid(el, false, raise, doc)) return;
       const original = popoverType(el);
       let effective = original;
       let ancestor: Any = null;
@@ -16255,7 +16299,7 @@ export function installDom(
         }
         return;
       }
-      if (!popoverValid(el, false, raise)) return;
+      if (!popoverValid(el, false, raise, doc)) return;
       const restore = topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
@@ -16269,6 +16313,9 @@ export function installDom(
       if (!popoverShowing(el)) return;
       const state = popoverState(el);
       state.mode = effective;
+      if (effective === 'auto' || effective === 'hint') {
+        afterPopoverOp = popoversGone;
+      }
       if (effective === 'auto') autoPopovers.push(el);
       else if (effective === 'hint') {
         hintPopovers.push(el);
@@ -16377,6 +16424,34 @@ export function installDom(
       if (!nested) state.hiding = false;
       hidingPopovers -= 1;
     }
+  };
+  /** HTML's popover removing steps, for what is above one in its stack:
+   *  the host hides a popover taken out of the document, and this hides,
+   *  firing nothing, the popovers its stack had above it, and the hints
+   *  that hung off an auto one (HTML 6.12, "hide popover" given false,
+   *  false, false). */
+  const popoversGone = (): void => {
+    const quiet = (gone: Any): void => {
+      const state = popoverState(gone);
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
+      state.trigger = null;
+      state.mode = null;
+    };
+    for (const stack of [autoPopovers, hintPopovers]) {
+      const cut = stack.findIndex((at) => !popoverShowing(at));
+      if (cut < 0) continue;
+      const taken = stack.splice(cut);
+      if (stack === autoPopovers && taken.includes(hintStackParent)) {
+        taken.push(...hintPopovers.splice(0));
+        hintStackParent = null;
+      }
+      for (const at of taken.reverse()) {
+        if (popoverShowing(at)) hidePopoverOf(at, false, false, false);
+        else quiet(at);
+      }
+    }
+    if (!autoPopovers.length && !hintPopovers.length) afterPopoverOp = null;
   };
   /** Whether an element a script set as `el`'s reflected element still
    *  counts (HTML 2.6.1, "get the attr-associated element"): it is a
@@ -16751,6 +16826,9 @@ export function installDom(
   }
 
   class HTMLFieldSetElement extends FormControl {
+    get type(): string {
+      return 'fieldset';
+    }
     get elements(): Any {
       return heldList(this, 'elements', () =>
         liveCollection(() => wrapAll(call('query', this._id, CONTROLS, true))),
@@ -24445,6 +24523,24 @@ export function installDom(
         ? frameProxyOf(this)
         : null;
     }
+  }
+  // a listed element (HTML 4.10.2), with a form owner and the constraint
+  // validation members, never a candidate for constraint validation: a
+  // form control's, with no labels, since an object is no labelable one
+  for (const name of [
+    'form',
+    'willValidate',
+    'validationMessage',
+    'validity',
+    'checkValidity',
+    'reportValidity',
+    'setCustomValidity',
+  ]) {
+    Object.defineProperty(
+      HTMLObjectElement.prototype,
+      name,
+      Object.getOwnPropertyDescriptor(FormControl.prototype, name)!,
+    );
   }
   class HTMLEmbedElement extends HTMLElement {
     /** The only way in to what an `<embed>` holds, which has no
@@ -37641,6 +37737,9 @@ export function installDom(
     'KeyboardEvent',
     'CompositionEvent',
     'TextEvent',
+    'Touch',
+    'TouchList',
+    'TouchEvent',
     'BeforeUnloadEvent',
     'PopStateEvent',
     'HashChangeEvent',
@@ -51138,6 +51237,9 @@ export function installDom(
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
     SubmitEvent,
     FormDataEvent,
     CustomEvent,
@@ -53388,6 +53490,10 @@ export function installDom(
         const v = viewport();
         const dbl = e.type === 'dblclick';
         const Kind = dbl ? MouseEvent : PointerEvent;
+        // a tap whose touch was cancelled is no click (Touch Events 2, 8)
+        if (e.type === 'click' && e.detail !== 0 && !POINTERS.tapKept()) {
+          return false;
+        }
         target = POINTERS.clicked(target);
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
@@ -53431,6 +53537,10 @@ export function installDom(
         return POINTERS.press(e, target, mods);
       case 'mousemove':
         return POINTERS.move(e, target, mods);
+      // the move that would make a finger's press a pan, told as a touch
+      // before the host pans
+      case 'touchmove':
+        return POINTERS.touchMoved(e, target, mods);
       // a finger's press that became a pan
       case 'pointercancel':
         POINTERS.cancel(e, target, mods);
