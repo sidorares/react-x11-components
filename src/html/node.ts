@@ -410,6 +410,7 @@ import {
   initialPlace,
   lineUp,
   linesUp,
+  restsAt,
   resnap,
   snapTo,
 } from './layout/snap.js';
@@ -17857,7 +17858,12 @@ export class HtmlViewNode extends Node {
         const key = keys[axis];
         if (!key) return false;
         const box = snapBox(snap, key);
-        return !box || !linesUp(snap, box, axis, axis === 'x' ? y : x);
+        if (!box || !linesUp(snap, box, axis, axis === 'x' ? y : x)) {
+          return true;
+        }
+        // and one a restyle moved, by a transform or an inset, that it
+        // no longer rests at (CSS Scroll Snap 1, 5.4)
+        return !restsAt(snap, box, axis, axis === 'x' ? x : y);
       });
     for (const [el, keys] of this._snapped) {
       if (el === this._source.document) {
