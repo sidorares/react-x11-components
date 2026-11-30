@@ -4067,6 +4067,36 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
+  // a worker's thread had a table of its own, so a page and its worker
+  // could both hold one exclusive lock
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onmessage = function (e) {" +' +
+      "  \"  if (e.data === 'try') navigator.locks.request('w', { ifAvailable: true }, function (l) { postMessage('try:' + l); });\" +" +
+      "  \"  if (e.data === 'query') navigator.locks.query().then(function (q) { postMessage('held:' + q.held.map(function (h) { return h.name; }).join()); });\" +" +
+      "  \"  if (e.data === 'wait') navigator.locks.request('w', function (l) { postMessage('got:' + l.mode); });\" +" +
+      '  "};";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'var heard = [];' +
+      'var release;' +
+      'navigator.locks.request("w", function () { return new Promise(function (go) { release = go; }); });' +
+      'w.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (heard.length === 1) w.postMessage("query");' +
+      '  else if (heard.length === 2) { w.postMessage("wait"); setTimeout(function () { heard.push("released"); release(); }, 50); }' +
+      '  else document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      'w.postMessage("try");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
   // Google's sign-in page aborts a request whose body is on the way, and
   // the body's read rejected with nothing to catch it
@@ -10323,6 +10353,67 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
+  // WPT popover-active-document, dialog-active-document,
+  // popover-move-documents: "check popover validity" and showModal()'s
+  // fully active document, and the expected document after the events
+  const doc = await hosted(
+    '<iframe id="f" srcdoc="<p>f</p>"></iframe><div id="p" popover></div>' +
+      '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const tried = (f) => { try { f(); return "shown"; } catch (e) { return e.name; } };' +
+      'const away = document.implementation.createHTMLDocument();' +
+      'const q = away.createElement("div"); q.popover = "auto"; away.body.append(q);' +
+      'const d = away.createElement("dialog"); away.body.append(d);' +
+      'seen.push(tried(() => q.showPopover()), q.matches(":popover-open"));' +
+      'seen.push(tried(() => d.showModal()), d.open);' +
+      'const p2 = document.createElement("div"); p2.popover = "auto"; document.body.append(p2);' +
+      'const shown = document.createElement("dialog"); document.body.append(shown);' +
+      'p2.showPopover(); shown.show(); seen.push(p2.matches(":popover-open")); shown.close();' +
+      'const p = document.getElementById("p"), f = document.getElementById("f");' +
+      'const moved = () => {' +
+      '  if (!f.contentDocument || !f.contentDocument.body) return setTimeout(moved, 10);' +
+      '  p.addEventListener("beforetoggle", () => f.contentDocument.body.append(p), { once: true });' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'moved();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'InvalidStateError,false,InvalidStateError,false,false,InvalidStateError,false',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
+  // WPT popover-removal-hides: HTML's popover removing steps hide it as
+  // "hide popover" does, so a child shown from an invoker in it goes too
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const make = (type, parent = document.body) => { const p = document.createElement("div"); p.popover = type; parent.append(p); return p; };' +
+      'const open = (p) => p.matches(":popover-open");' +
+      'for (const type of ["auto", "hint"]) {' +
+      '  const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      '  const child = make(type); parent.showPopover(); child.showPopover({ source: invoker });' +
+      '  child.addEventListener("beforetoggle", () => seen.push("told"));' +
+      '  parent.remove(); seen.push(open(parent), open(child));' +
+      '  child.showPopover(); seen.push(open(child)); child.hidePopover();' +
+      '}' +
+      'const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      'const child = make("auto"); parent.showPopover(); child.showPopover({ source: invoker });' +
+      'child.remove(); seen.push(open(child), open(parent));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,false,told,true,told,false,false,told,true,told,false,true',
+  );
+});
+
 test('a showing popover whose type changes is hidden, with its beforetoggle, and keeps the type that handler set', async () => {
   // WPT popover-attribute-basic, popover-focus: HTML's popover attribute
   // change steps hide it, even where the change takes the attribute away
@@ -12656,6 +12747,26 @@ test('a text field’s selection is what a script set, kept to its value, and to
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '0|5|none|2|2|backward|5|2|2|b||InvalidStateError|true',
+  );
+});
+
+test('a text field nothing selected in has its caret at its start, and a value that changes moves it to the end', async () => {
+  // WPT defaultSelection, selection-start-end-extra: a browser's caret
+  // starts at 0, in a widget and in a field with none
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" value="foo"><textarea id="t">foo</textarea><script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t"), r = [];' +
+      'var away = document.createElement("textarea"); away.defaultValue = "123";' +
+      'function at(f) { r.push(f.selectionStart + "-" + f.selectionEnd); }' +
+      'at(i); at(t); at(away);' +
+      'i.value = "foo"; t.value = "foo"; at(i); at(t);' +
+      'i.value = "Foo"; t.value = "Foo"; away.value = "abcdef"; at(i); at(t); at(away);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0-0|0-0|0-0|0-0|0-0|3-3|3-3|6-6',
   );
 });
 
