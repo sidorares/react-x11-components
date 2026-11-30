@@ -9054,8 +9054,12 @@ export class Cascade {
   ): SelectionStyle | null {
     const index = this._highlights.get(name);
     if (!index || !index.size || !index.reaches(el)) return parent;
-    const candidates: Candidate[] = [];
+    let candidates: Candidate[] = [];
     this._matchInto(index, el, candidates);
+    // the UA sheet's look, `::target-text`'s, is where the chain starts and
+    // no more (CSS Pseudo 4, 3.5): matched on every element, it took the
+    // place of what an author's `p::target-text` hands a `<span>` in it
+    if (parent) candidates = candidates.filter((c) => !fromUserAgent(c.origin));
     let color = false;
     let background = false;
     let decorated = false;
