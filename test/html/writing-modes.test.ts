@@ -544,6 +544,25 @@ test("an inline-block's and an inline-table's baseline in a vertical-lr line are
   );
 });
 
+test('an absolute horizontal box in a vertical-lr root is a frame of its own, its lines across the page', async () => {
+  // A box out of the flow in a `vertical-lr` flow's frame is placed after
+  // the frame is put back across (`placedAfterReflection`), so it holds a
+  // frame that turns back what the flow turned, as one in `vertical-rl`
+  // does: laid out turned with the flow, its text ran down the page (WPT's
+  // css-writing-modes/sizing-orthog-vlr-in-htb-001, whose reference is so)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<!doctype html><style>html{writing-mode:${mode}}body{margin:0}` +
+        'p{position:absolute;writing-mode:horizontal-tb;top:10px;left:20px;' +
+        'margin:0;font:10px/1 monospace}</style><p id="p">aaa bbb ccc</p>',
+    );
+    const r = rectOf(view(node), 'p');
+    assert.deepStrictEqual([r.x, r.y, r.height], [20, 10, 10], mode);
+    assert.ok(r.width > 50, `${mode}: its line runs across: ${r.width}`);
+    cleanup();
+  }
+});
+
 test('a horizontal block in a vertical-lr flow is a frame of its own too, and holds its lines', async () => {
   // the flow is put back across after it is laid out (`reflectFrame`),
   // which moves the horizontal block whole and nothing in its own frame
