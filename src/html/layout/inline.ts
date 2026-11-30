@@ -5457,6 +5457,9 @@ function ownBaseline(box: Box): number | null {
     );
   }
   const button = isButton(box);
+  // `baseline-source` names the first or the last (CSS Inline 3, 4.1), and
+  // the legacy rule for a box that clips is `auto`'s alone
+  const source = passiveValue(box.style.passive, 'baseline-source');
   if (
     box.kind === 'replaced' ||
     // a box that clips sits on its bottom margin edge, for legacy reasons
@@ -5466,20 +5469,27 @@ function ownBaseline(box: Box): number | null {
     // is an `overflow: hidden` inline flex box of one icon, and stood its
     // whole height on the baseline, the line under it the strut's descent
     // taller. Nor a `<button>`, which sits on its label clipped or not
-    (scrolls(box.style) && box.kind !== 'flex' && !button) ||
+    (source === 'auto' &&
+      scrolls(box.style) &&
+      box.kind !== 'flex' &&
+      !button) ||
     // layout containment keeps its baseline in (CSS Containment 2, 3.3)
     box.style.contain & CONTAIN_LAYOUT
   ) {
     return null;
   }
   const baseline =
-    box.kind === 'table'
-      ? tableBaseline(box)
-      : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
-        // inline block sits on its last line's
-        box.kind === 'flex'
-        ? firstBaselineIn(box)
-        : lastBaselineIn(box);
+    source === 'first'
+      ? firstBaselineIn(box)
+      : source === 'last'
+        ? alignmentLast(box)
+        : box.kind === 'table'
+          ? tableBaseline(box)
+          : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
+            // inline block sits on its last line's
+            box.kind === 'flex'
+            ? firstBaselineIn(box)
+            : lastBaselineIn(box);
   if (baseline === null) return null;
   return box.marginTop + (putBack(box, baseline) - box.y);
 }
@@ -7659,7 +7669,7 @@ function withRoom(
 /** The share of the size a synthesized small capital is set at, rounded to
  *  a whole pixel as Blink rounds it (`SimpleFontData`'s scaled font data):
  *  CSS Fonts 4 (6.2) leaves the size to the user agent. */
-const SMALL_CAPS_SCALE = 0.7;
+export const SMALL_CAPS_SCALE = 0.7;
 
 /**
  * Small capitals a face does not have, made of its capitals set smaller
@@ -7919,7 +7929,11 @@ const WITHOUT_CAPS = new WeakMap<
  * engine's layout rather than of the font's tables, which a CoreText face
  * does not hand over. Kept per face.
  */
-function hasSmallCaps(fonts: FontsLike, run: TextRun, all: boolean): boolean {
+export function hasSmallCaps(
+  fonts: FontsLike,
+  run: Pick<TextRun, 'family' | 'weight' | 'style'>,
+  all: boolean,
+): boolean {
   let known = SMALL_CAPS.get(fonts);
   if (!known) SMALL_CAPS.set(fonts, (known = new Map()));
   const key = `${run.family}|${run.weight}|${run.style}|${all}`;

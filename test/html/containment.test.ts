@@ -610,6 +610,34 @@ test('contain: size lays a box out as though it held nothing', async () => {
   assert.deepStrictEqual(size('f'), [80, 40]);
 });
 
+test('inline-size containment leaves a replaced element nothing across and its own size down', async () => {
+  // as Blink, Gecko and WebKit size them (WPT's
+  // contain-inline-size-replaced): no natural width and no ratio, its
+  // natural height its own; in a vertical writing mode the other way
+  const { el } = await renderWithBytes(
+    '<style>body{margin:0} .c{contain:inline-size;display:block}</style>' +
+      '<canvas id="a" class="c"></canvas>' +
+      '<img id="b" class="c" src="r.png">' +
+      '<canvas id="c" class="c" style="contain-intrinsic-width:30px"></canvas>' +
+      '<div style="writing-mode:vertical-rl;height:400px">' +
+      '<canvas id="d" class="c"></canvas><img id="e" class="c" src="r.png">' +
+      '</div>',
+    { 'r.png': RED_PNG },
+  );
+  await waitFor(() =>
+    assert.strictEqual((boxOf(el, 'b') as ReplacedBox).replaced, 'image'),
+  );
+  const size = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.width, r.height];
+  };
+  assert.deepStrictEqual(size('a'), [0, 150]);
+  assert.deepStrictEqual(size('b'), [0, 10]);
+  assert.deepStrictEqual(size('c'), [30, 150]);
+  assert.deepStrictEqual(size('d'), [300, 0]);
+  assert.deepStrictEqual(size('e'), [10, 0]);
+});
+
 test("layout containment keeps a box's baselines in, for a flex box, a grid, a table and a block around it", async () => {
   // CSS Containment 2, 3.3: it has none to whatever aligns it, which takes
   // its bottom edge. Every place is Chromium's, less the fonts
@@ -744,6 +772,25 @@ test("contain computes to what was declared, with nothing of content-visibility'
     'inline-size style',
   ]);
 });
+
+metric(
+  'content-visibility: hidden leaves the picture of a replaced element undrawn, and its ground',
+  async () => {
+    // Blink, Gecko and WebKit draw the box of an image with
+    // `content-visibility: hidden` and none of the image (CSS Containment
+    // 2, 4): WPT's content-visibility-021
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}img{display:block;width:20px;' +
+        'height:20px;background:#0000ff;padding:5px}</style>' +
+        '<img src="r.png" style="content-visibility:hidden"><img src="r.png">',
+      { 'r.png': RED_PNG },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 2, 2, '#0000ff', { message: 'its ground' });
+    await expectPixel(ctx, 15, 15, '#0000ff', { message: 'and no picture' });
+    await expectPixel(ctx, 15, 45, '#ff0000', { message: 'one shown' });
+  },
+);
 
 test("containment keeps the body's background to the body", async () => {
   // it was the canvas's: the whole document red around a 50px body

@@ -255,6 +255,22 @@ test('a disabled link asks for nothing, and an alternate sheet with a title is a
     await colourOf('<link rel="alternate stylesheet" href="c.css">'),
     `${red} c.css`,
   );
+  // a styling language that is not CSS is not fetched (HTML 4.6.7.13), and
+  // CSS with parameters, or an empty type, is CSS
+  const plain = await colourOf(
+    '<link rel="stylesheet" href="d.css" type="text/plain">',
+  );
+  assert.ok(!plain.includes('d.css') && !plain.startsWith(red), plain);
+  assert.strictEqual(
+    await colourOf(
+      '<link rel="stylesheet" href="e.css" type=" Text/CSS; charset=utf-8">',
+    ),
+    `${red} e.css`,
+  );
+  assert.strictEqual(
+    await colourOf('<link rel="stylesheet" href="f.css" type="">'),
+    `${red} f.css`,
+  );
 });
 
 test('a stylesheet handed over as bytes is decoded as CSS says', () => {

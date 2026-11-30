@@ -20,6 +20,8 @@ import {
   SINGLE_BYTE,
 } from './encoding-tables.js';
 
+export { detectEncoding } from './encoding-detect.js';
+
 declare const URL: new (
   url: string,
   base?: string,
