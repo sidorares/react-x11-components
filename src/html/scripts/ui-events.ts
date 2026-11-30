@@ -1,6 +1,7 @@
 // UI Events' and Pointer Events' interfaces as a page's scripts see them:
 // `UIEvent`, `FocusEvent`, `MouseEvent`, `PointerEvent`, `WheelEvent`,
-// `KeyboardEvent`, `InputEvent`, `CompositionEvent` and `TextEvent`.
+// `KeyboardEvent`, `InputEvent`, `CompositionEvent` and `TextEvent`, and Touch
+// Events' `Touch`, `TouchList` and `TouchEvent`.
 //
 // **This function is source text**, as `installDom` is (`dom.ts`): the engine
 // hands it to the context through `Function.prototype.toString()`, so it
@@ -47,6 +48,13 @@ export interface UIEventInternals {
   InputEvent: unknown;
   CompositionEvent: unknown;
   TextEvent: unknown;
+  Touch: unknown;
+  TouchList: unknown;
+  TouchEvent: unknown;
+  /** A finger's `Touch`, as the user agent makes one (`pointers.ts`). */
+  touch(init: unknown): unknown;
+  /** A `TouchList` of what it is handed, which only the user agent makes. */
+  touchList(touches: unknown[]): unknown;
   /** Give the interfaces their attributes' shape: `idlAttributes` is made
    *  after they are. */
   shape(idlAttributes: (Interface: unknown) => void): void;
@@ -861,6 +869,227 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     }
   }
 
+  /** Touch Events 2: a finger's point. A page may make one (`TouchInit`'s
+   *  `identifier` and `target` are required), and the user agent's says
+   *  where the finger is as it was told. */
+  class Touch {
+    _identifier: number;
+    _target: Any;
+    _screenX: number;
+    _screenY: number;
+    _clientX: number;
+    _clientY: number;
+    _pageX: number;
+    _pageY: number;
+    _radiusX: number;
+    _radiusY: number;
+    _rotationAngle: number;
+    _force: number;
+    _altitudeAngle: number;
+    _azimuthAngle: number;
+    _touchType: string;
+    constructor(init: Any) {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to construct 'Touch': 1 argument required, but only 0 present.",
+        );
+      }
+      const d = dict(init, 'Touch');
+      if (d.identifier === undefined) {
+        throw new TypeError(
+          "Failed to construct 'Touch': Failed to read the 'identifier' property from 'TouchInit': Required member is undefined.",
+        );
+      }
+      if (d.target === undefined) {
+        throw new TypeError(
+          "Failed to construct 'Touch': Failed to read the 'target' property from 'TouchInit': Required member is undefined.",
+        );
+      }
+      if (!isTarget(d.target)) {
+        throw new TypeError(
+          "Failed to construct 'Touch': Failed to read the 'target' property from 'TouchInit': Failed to convert value to 'EventTarget'.",
+        );
+      }
+      this._identifier = long(d.identifier);
+      this._target = d.target;
+      this._screenX = double(d.screenX ?? 0, 'Touch');
+      this._screenY = double(d.screenY ?? 0, 'Touch');
+      this._clientX = double(d.clientX ?? 0, 'Touch');
+      this._clientY = double(d.clientY ?? 0, 'Touch');
+      this._pageX = double(d.pageX ?? 0, 'Touch');
+      this._pageY = double(d.pageY ?? 0, 'Touch');
+      this._radiusX = Math.fround(double(d.radiusX ?? 0, 'Touch'));
+      this._radiusY = Math.fround(double(d.radiusY ?? 0, 'Touch'));
+      this._rotationAngle = Math.fround(double(d.rotationAngle ?? 0, 'Touch'));
+      this._force = Math.fround(double(d.force ?? 0, 'Touch'));
+      this._altitudeAngle = double(d.altitudeAngle ?? 0, 'Touch');
+      this._azimuthAngle = double(d.azimuthAngle ?? 0, 'Touch');
+      const type = d.touchType === undefined ? 'direct' : String(d.touchType);
+      if (type !== 'direct' && type !== 'stylus') {
+        throw new TypeError(
+          `Failed to construct 'Touch': Failed to read the 'touchType' property from 'TouchInit': The provided value '${type}' is not a valid enum value of type TouchType.`,
+        );
+      }
+      this._touchType = type;
+    }
+    get identifier(): number {
+      return this._identifier;
+    }
+    get target(): Any {
+      return this._target;
+    }
+    get screenX(): number {
+      return this._screenX;
+    }
+    get screenY(): number {
+      return this._screenY;
+    }
+    get clientX(): number {
+      return this._clientX;
+    }
+    get clientY(): number {
+      return this._clientY;
+    }
+    get pageX(): number {
+      return this._pageX;
+    }
+    get pageY(): number {
+      return this._pageY;
+    }
+    get radiusX(): number {
+      return this._radiusX;
+    }
+    get radiusY(): number {
+      return this._radiusY;
+    }
+    get rotationAngle(): number {
+      return this._rotationAngle;
+    }
+    get force(): number {
+      return this._force;
+    }
+    get altitudeAngle(): number {
+      return this._altitudeAngle;
+    }
+    get azimuthAngle(): number {
+      return this._azimuthAngle;
+    }
+    get touchType(): string {
+      return this._touchType;
+    }
+  }
+
+  const TOUCH_LIST = Symbol('TouchList');
+  /** A list of touches, which no page makes. It never changes, so its
+   *  indices are read-only own properties from the start, as a legacy
+   *  platform object's indexed getter has them. */
+  class TouchList {
+    _items: Any[];
+    constructor(...made: Any[]) {
+      if (made[0] !== TOUCH_LIST) throw new TypeError('Illegal constructor');
+      this._items = made[1];
+      for (let i = 0; i < this._items.length; i++) {
+        Object.defineProperty(this, i, {
+          value: this._items[i],
+          enumerable: true,
+          writable: false,
+          configurable: true,
+        });
+      }
+    }
+    get length(): number {
+      return this._items.length;
+    }
+    item(index: Any): Any {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'item' on 'TouchList': 1 argument required, but only 0 present.",
+        );
+      }
+      return this._items[ulong(index)] ?? null;
+    }
+  }
+  // an interface with an indexed getter and a `length` iterates as an
+  // array does (Web IDL 3.7.9.1)
+  Object.defineProperty(TouchList.prototype, Symbol.iterator, {
+    value: Array.prototype.values,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+  const touchList = (touches: Any[]): Any => new TouchList(TOUCH_LIST, touches);
+  /** A `sequence<Touch>` of a `TouchEventInit`'s. */
+  const touchesOf = (v: Any, member: string): Any => {
+    if (v === undefined) return touchList([]);
+    if (v === null || typeof v !== 'object' || !(Symbol.iterator in v)) {
+      throw new TypeError(
+        `Failed to construct 'TouchEvent': Failed to read the '${member}' property from 'TouchEventInit': The provided value cannot be converted to a sequence.`,
+      );
+    }
+    const list = [...v];
+    for (const t of list) {
+      if (!(t instanceof Touch)) {
+        throw new TypeError(
+          `Failed to construct 'TouchEvent': Failed to read the '${member}' property from 'TouchEventInit': Failed to convert value to 'Touch'.`,
+        );
+      }
+    }
+    return touchList(list);
+  };
+
+  class TouchEvent extends UIEvent {
+    _touches: Any;
+    _targetTouches: Any;
+    _changedTouches: Any;
+    _ctrlKey: boolean;
+    _shiftKey: boolean;
+    _altKey: boolean;
+    _metaKey: boolean;
+    _modifiers: number;
+    constructor(type: string, init: Any = {}) {
+      need(arguments.length, 'TouchEvent');
+      const d = dict(init, 'TouchEvent');
+      super(type, d);
+      this._touches = touchesOf(d.touches, 'touches');
+      this._targetTouches = touchesOf(d.targetTouches, 'targetTouches');
+      this._changedTouches = touchesOf(d.changedTouches, 'changedTouches');
+      this._ctrlKey = !!d.ctrlKey;
+      this._shiftKey = !!d.shiftKey;
+      this._altKey = !!d.altKey;
+      this._metaKey = !!d.metaKey;
+      this._modifiers = modifierBits(d);
+    }
+    get touches(): Any {
+      return this._touches;
+    }
+    get targetTouches(): Any {
+      return this._targetTouches;
+    }
+    get changedTouches(): Any {
+      return this._changedTouches;
+    }
+    get altKey(): boolean {
+      return this._altKey;
+    }
+    get metaKey(): boolean {
+      return this._metaKey;
+    }
+    get ctrlKey(): boolean {
+      return this._ctrlKey;
+    }
+    get shiftKey(): boolean {
+      return this._shiftKey;
+    }
+    getModifierState(key: string): boolean {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'getModifierState' on 'TouchEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      return modifierHeld(this, key);
+    }
+  }
+
   constants(WheelEvent, {
     DOM_DELTA_PIXEL: 0,
     DOM_DELTA_LINE: 1,
@@ -879,6 +1108,8 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
   operations(InputEvent, ['getTargetRanges']);
   operations(CompositionEvent, ['initCompositionEvent']);
   operations(TextEvent, ['initTextEvent']);
+  operations(TouchList, ['item']);
+  operations(TouchEvent, ['getModifierState']);
 
   const INTERFACES = [
     UIEvent,
@@ -890,6 +1121,9 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
   ];
   return {
     UIEvent,
@@ -901,6 +1135,11 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     InputEvent,
     CompositionEvent,
     TextEvent,
+    Touch,
+    TouchList,
+    TouchEvent,
+    touch: (init) => new Touch(init),
+    touchList: (touches) => touchList(touches),
     shape: (idlAttributes) => {
       for (const Interface of INTERFACES) idlAttributes(Interface);
     },
