@@ -1118,6 +1118,10 @@ export interface HandleInternals {
     y: number,
     target?: Element | null,
     relative?: boolean,
+    /** Where a relative scroll began, as the page has it, in CSS pixels
+     *  from the viewport's corner: ahead of the pane, which a scroll made
+     *  earlier in the task may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number };
   /** Where the viewport is scrolled, in CSS pixels, and a scroll of it
    *  where it snaps: what a frame's document with no realm of its own has
@@ -8556,10 +8560,27 @@ export class DomHost {
         const x = Math.max(0, (Number(a) || 0) + (at.originX ?? 0));
         const y = Math.max(0, (Number(b) || 0) + (at.originY ?? 0));
         const target = typeof c === 'number' ? this._element(c) : null;
+        // relative where `d` is true, or where it is where the scroll
+        // began as the page reads it
+        const relative = d === true || typeof d === 'string';
+        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const from =
+          began && began.every(Number.isFinite)
+            ? {
+                x: Math.max(0, began[0] + (at.originX ?? 0)),
+                y: Math.max(0, began[1] + (at.originY ?? 0)),
+              }
+            : undefined;
         // against the style the page has now, as a scroll is (CSSOM View
         // 4, "perform a scroll" runs after the style is up to date)
         this.flush();
-        const to = this._handle.snapViewport?.(x, y, target, d === true) ?? {
+        const to = this._handle.snapViewport?.(
+          x,
+          y,
+          target,
+          relative,
+          from,
+        ) ?? {
           x,
           y,
         };

@@ -10672,7 +10672,9 @@ can be scrolled to is as far as it can go that way. A scroll with a
 direction — `scrollBy`, the scroll keys, the wheel once it has rested on the
 container — rests only at a place ahead of where it began, the one nearest
 where it would have gone: a step from one snap position goes on to the next,
-however near the last. A page — PageDown, PageUp, Space, Shift+Space — takes
+however near the last.
+A page's `scrollBy()` of the viewport goes from where the page has it, which a scroll it made earlier in the same task may not have moved the pane to yet.
+A page — PageDown, PageUp, Space, Shift+Space — takes
 a place within a snapport of where it began before any farther, so that it
 skips no area, and goes farther only where none is that near; Home and End
 go to the place nearest the end. None of them passes over a place of an area

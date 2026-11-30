@@ -12098,7 +12098,9 @@ export function installDom(
           ok(x) ? x : pageScrollX(v),
           ok(y) ? y : pageScrollY(v),
           undefined,
-          relative,
+          // relative, from where it began as the page reads it, which the
+          // pane a scroll earlier in the task asked to move may not be at
+          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
         );
         return;
       }
