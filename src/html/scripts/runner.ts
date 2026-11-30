@@ -464,6 +464,8 @@ export class ScriptRunner {
     });
     this.host.entries = this.engine;
     this.host.letGo = () => this._letGo();
+    // a kept document's timers wait what they had left once it is shown
+    this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
@@ -1578,7 +1580,6 @@ export class ScriptRunner {
     if (this._disposed || !this.engine.frozen) return;
     for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
-    this.host.resumeTimers();
     this.engine.thaw(() => {
       let seed: unknown = null;
       try {
@@ -1592,7 +1593,6 @@ export class ScriptRunner {
   private _thawAll(): void {
     for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
-    this.host.resumeTimers();
     this.engine.thaw();
   }
 
