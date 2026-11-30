@@ -105,6 +105,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
+import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { cornerInset, cornerReach } from './css/corner-shape.js';
 import {
@@ -10366,6 +10367,10 @@ function clipSourceOf(
   const unit = bounding ? 1000 : url.scale;
   const polys: number[][] = [];
   let rule: FillRule | null = null;
+  // the `<clipPath>`'s own transform, and each shape's within it, in its
+  // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
+  // `scale(0.01)` into a box's fractions was a hundred boxes wide
+  const own = svgTransformMatrix(source.attribs.transform ?? '');
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
     const el = child as Element;
@@ -10376,7 +10381,17 @@ function clipSourceOf(
     rule ??= /evenodd/i.test(el.attribs['clip-rule'] ?? el.attribs.style ?? '')
       ? 'evenodd'
       : 'nonzero';
+    const shape = svgTransformMatrix(el.attribs.transform ?? '');
+    const m = own && shape ? multiply(own, shape) : (own ?? shape);
     for (const poly of read) {
+      if (m) {
+        for (let i = 0; i + 1 < poly.length; i += 2) {
+          const x = poly[i];
+          const y = poly[i + 1];
+          poly[i] = m[0] * x + m[2] * y + m[4] * unit;
+          poly[i + 1] = m[1] * x + m[3] * y + m[5] * unit;
+        }
+      }
       if (bounding) {
         for (let i = 0; i + 1 < poly.length; i += 2) {
           poly[i] = (poly[i] / unit) * w;
