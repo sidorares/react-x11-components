@@ -10683,7 +10683,7 @@ end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
 at once. A scroll that brings an element into view — `scrollIntoView`, the
-URL's fragment, the scroll `focus()` makes — lines the element up as its
+URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
 element as the containers it has come through show it, clipped by their
@@ -10695,7 +10695,9 @@ the selection ends on, from the line breaks before it and the field's
 element the containers around it already show scrolls nothing, and leaves
 what each was snapped to; one they show in part is brought to its nearest
 edge, and one out of sight is centred, as Chromium brings a focused
-element into view. A key typed in a field brings the field into view the
+element into view.
+A snap container a focus scrolls comes to rest at the snap position nearest where it brought the element, as Chromium and Firefox have it, and does not line the element up as `scrollIntoView` does.
+A key typed in a field brings the field into view the
 same way as little as shows it, inside each container's `scroll-padding`.
 A container scrolls as far as its `scrollHeight` less its `clientHeight`,
 each on the pixel grid, so content that ends a fraction of a pixel down
