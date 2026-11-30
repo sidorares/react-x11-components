@@ -4894,8 +4894,8 @@ export function applyDeclaration(
     }
     case 'mask-clip':
     case '-webkit-mask-clip': {
-      const clips = layerValues(value, (part) =>
-        part.toLowerCase() === 'no-clip' ? 'border-box' : maskBox(part),
+      const clips = layerValues(value, (part): MaskClip | null =>
+        part.trim().toLowerCase() === 'no-clip' ? 'no-clip' : maskBox(part),
       );
       if (clips) style.mask = { ...style.mask, clips };
       return;
@@ -7229,15 +7229,36 @@ export interface MaskLayers {
   sizes: readonly ComputedStyle['backgroundSize'][];
   positions: readonly (readonly [Len, Len])[];
   /** The box a layer is placed in, and the one it is painted in: the
-   *  border box unless a layer says (7.5, 7.6). */
-  origins: readonly VisualBox[];
-  clips: readonly VisualBox[];
+   *  border box unless a layer says (7.5, 7.6), kept by the names they
+   *  were written with — an SVG box is a box of its own to a drawing's
+   *  element, and `getComputedStyle` reads the name — and `no-clip`,
+   *  which paints a layer as far as the element draws. */
+  origins: readonly MaskBox[];
+  clips: readonly MaskClip[];
   /** How each layer is composited with the layers below it (7.8). */
   composites: readonly MaskComposite[];
   /** Each layer's image as it was written, for `getComputedStyle`, null
    *  for `none`; and its mode, which nothing here draws by (7.3). */
   imageTexts: readonly (string | null)[];
   modes: readonly MaskMode[];
+}
+
+/** A `<coord-box>` (CSS Masking 1, 7.5): a `<visual-box>`, or one of the
+ *  SVG boxes, which an HTML element reads as its content box and its
+ *  border box (`htmlMaskBox`). */
+export type MaskBox = VisualBox | 'fill-box' | 'stroke-box' | 'view-box';
+
+/** What `mask-clip` takes (7.6): a box, or `no-clip`. */
+export type MaskClip = MaskBox | 'no-clip';
+
+/** The box of an HTML element a mask's box names: its content box for
+ *  `fill-box`, its border box for `stroke-box` and `view-box` (7.5). */
+export function htmlMaskBox(box: MaskClip): VisualBox {
+  if (box === 'fill-box') return 'content-box';
+  if (box === 'stroke-box' || box === 'view-box' || box === 'no-clip') {
+    return 'border-box';
+  }
+  return box;
 }
 
 /** A `mask-mode` keyword (CSS Masking 1, 7.3). */
@@ -7292,13 +7313,13 @@ function maskImageOf(
   return backgroundImageOf(text, ctx);
 }
 
-/** A `<geometry-box>` as an HTML element has it (CSS Masking 1, 7.5): the
- *  SVG boxes are its content box and its border box. */
-function maskBox(text: string): VisualBox | null {
+/** A `<coord-box>` (CSS Masking 1, 7.5), by its name: what it is to an
+ *  HTML element is worked out where the layer is painted
+ *  (`htmlMaskBox`). */
+function maskBox(text: string): MaskBox | null {
   const v = text.trim().toLowerCase();
   if (isVisualBox(v)) return v;
-  if (v === 'fill-box') return 'content-box';
-  if (v === 'stroke-box' || v === 'view-box') return 'border-box';
+  if (v === 'fill-box' || v === 'stroke-box' || v === 'view-box') return v;
   return null;
 }
 
@@ -7320,8 +7341,8 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
     repeats: [] as BackgroundRepeat[],
     sizes: [] as ComputedStyle['backgroundSize'][],
     positions: [] as [Len, Len][],
-    origins: [] as VisualBox[],
-    clips: [] as VisualBox[],
+    origins: [] as MaskBox[],
+    clips: [] as MaskClip[],
     composites: [] as MaskComposite[],
     imageTexts: [] as (string | null)[],
     modes: [] as MaskMode[],
@@ -7331,11 +7352,11 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
     let image: BackgroundImage = null;
     let repeat = NO_MASK.repeats[0];
     let size: ComputedStyle['backgroundSize'] = 'auto';
-    let position: [Len, Len] = [0, 0];
+    let position: [Len, Len] = [{ pct: 0 }, { pct: 0 }];
     let composite: MaskComposite = 'add';
     let imageText: string | null = null;
     let mode: MaskMode = 'match-source';
-    const boxes: VisualBox[] = [];
+    const boxes: MaskBox[] = [];
     let seen = 0;
     const once = (bit: number): boolean => {
       if (seen & bit) return false;
@@ -7360,8 +7381,12 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
         repeat = read;
         i += pair ? 2 : 1;
       } else if (maskBox(v) || v === 'no-clip') {
-        if (boxes.length === 2 || (v === 'no-clip' && !once(4))) return null;
-        boxes.push(maskBox(v) ?? 'border-box');
+        // `no-clip` is the clip, and a box beside it, before or after, the
+        // origin (7.10)
+        if (v === 'no-clip') {
+          if (!once(4) || boxes.length === 2) return null;
+        } else if (boxes.length === (seen & 4 ? 1 : 2)) return null;
+        else boxes.push(maskBox(v)!);
         i += 1;
       } else if (/^(?:add|subtract|intersect|exclude)$/.test(v)) {
         if (!once(8)) return null;
@@ -7408,7 +7433,9 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
     out.sizes.push(size);
     out.positions.push(position);
     out.origins.push(boxes[0] ?? 'border-box');
-    out.clips.push(boxes[1] ?? boxes[0] ?? 'border-box');
+    out.clips.push(
+      seen & 4 ? 'no-clip' : (boxes[1] ?? boxes[0] ?? 'border-box'),
+    );
     out.composites.push(composite);
     out.imageTexts.push(imageText);
     out.modes.push(mode);
@@ -7634,7 +7661,8 @@ export const NO_MASK: MaskLayers = {
   images: [null],
   repeats: [REPEAT],
   sizes: ['auto'],
-  positions: [[0, 0]],
+  // `0% 0%`, which a page reads, and which places a layer where `0 0` does
+  positions: [[{ pct: 0 }, { pct: 0 }]],
   origins: ['border-box'],
   clips: ['border-box'],
   composites: ['add'],

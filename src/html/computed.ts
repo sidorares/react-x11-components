@@ -167,7 +167,18 @@ function spacingText(
 }
 
 function px(device: number, scale: number): string {
-  return `${num(device / scale)}px`;
+  return `${digits6(device / scale)}px`;
+}
+
+/** A length as Chrome writes one: six significant digits, so a quarter of
+ *  a sixteenth of a pixel is kept (`10.4375px`), and a fraction of float
+ *  noise is not. Past a million it goes by `num`, where `%.6g` would write
+ *  an exponent no page expects of a length. */
+function digits6(n: number): string {
+  if (!Number.isFinite(n) || Math.abs(n) >= 1e6) return num(n);
+  if (Math.abs(n) < 1e-6) return '0';
+  const r = Number(n.toPrecision(6));
+  return Object.is(r, -0) || r === 0 ? '0' : String(r);
 }
 
 /** A computed length: pixels, a percentage, `calc()` of the two, `auto`. */
@@ -2256,6 +2267,48 @@ function gridAreaText(style: ComputedStyle): string {
   return parts.slice(0, count).join(' / ');
 }
 
+/**
+ * The `mask` shorthand as Chrome writes a computed one (CSS Masking 1,
+ * 7.10): a layer a comma group, each longhand left out where it has its
+ * initial value — but a position before a size that is not `auto` — the
+ * origin and the clip written once where they are one box, and the origin
+ * left out beside `no-clip` where it is the border box. A layer of nothing
+ * but initial values is `none`.
+ */
+function maskText(style: ComputedStyle, scale: number): string {
+  const mask = style.mask;
+  const nth = <T>(list: readonly T[], i: number): T => list[i % list.length];
+  const layers: string[] = [];
+  for (let i = 0; i < mask.images.length; i += 1) {
+    const parts: string[] = [];
+    const image = mask.imageTexts[i] ?? null;
+    if (image !== null) parts.push(backgroundImageText(image));
+    const [x, y] = nth(mask.positions, i);
+    const at = `${len(x, scale)} ${len(y, scale)}`;
+    const size = backgroundSizeText(nth(mask.sizes, i), scale);
+    const sized = size !== 'auto' && size !== 'auto auto';
+    if (sized || !/^0(?:px|%)? 0(?:px|%)?$/.test(at)) {
+      parts.push(/^0(?:px|%)? 0(?:px|%)?$/.test(at) ? '0% 0%' : at);
+      if (sized) parts.push('/', size);
+    }
+    const repeat = repeatText(nth(mask.repeats, i));
+    if (repeat !== 'repeat') parts.push(repeat);
+    const origin = nth(mask.origins, i);
+    const clip = nth(mask.clips, i);
+    if (clip === 'no-clip') {
+      if (origin !== 'border-box') parts.push(origin);
+      parts.push(clip);
+    } else if (origin !== clip) parts.push(origin, clip);
+    else if (origin !== 'border-box') parts.push(origin);
+    const composite = nth(mask.composites, i);
+    if (composite !== 'add') parts.push(composite);
+    const mode = nth(mask.modes, i);
+    if (mode !== 'match-source') parts.push(mode);
+    layers.push(parts.join(' ') || 'none');
+  }
+  return layers.join(', ');
+}
+
 function repeatText([x, y]: BackgroundRepeat): string {
   if (x === y) return x;
   if (x === 'repeat' && y === 'no-repeat') return 'repeat-x';
@@ -2395,8 +2448,8 @@ function textDecorationText(
  * reads used values where `margin-top` does, and reads '' where those cannot
  * be said in it (CSSOM 6.7.2).
  *
- * Not here, and so read as a browser with no such property reads them: `mask`
- * and `border-image`, whose images a style keeps in no form a page can read,
+ * Not here, and so read as a browser with no such property reads them:
+ * `border-image`, whose image a style keeps in no form a page can read,
  * `grid` and `grid-template`, whose tracks resolve to what a layout came to,
  * and what a style holds nothing of.
  */
@@ -2535,6 +2588,7 @@ const SHORTHANDS: Record<string, Composer> = {
     style.mask.positions
       .map(([x, y]) => `${len(x, scale)} ${len(y, scale)}`)
       .join(', '),
+  mask: (_, style, scale) => maskText(style, scale),
   'mask-origin': (_, style) => style.mask.origins.join(', '),
   'mask-clip': (_, style) => style.mask.clips.join(', '),
   'mask-composite': (_, style) => style.mask.composites.join(', '),
