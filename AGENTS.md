@@ -5983,10 +5983,7 @@ closes a way out a DOM binding opens by accident:
   and its worker each held one exclusive lock. So **anything new that a
   page's documents and workers share by origin is kept in the page process,
   and what a kept document could hold up in it carries `frozen` and
-  `evict`**. **A kept document is told nothing of what others did meanwhile** where the
-  event goes only to fully active documents: a `storage` event of a change
-  made while it was kept is dropped, not held (`_storageChanged`). A kept
-  document shown again
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
@@ -6005,6 +6002,10 @@ closes a way out a DOM binding opens by accident:
   overtakes goes at once**, and so does the one a reload makes again, or
   it comes into the session after the document that overtook it — which is
   why the browser numbers a document only as it comes in, never ahead.
+- **A kept document is told nothing of what others did meanwhile** where the
+  event goes only to fully active documents: a `storage` event of a change
+  made while it was kept is dropped, not held for `pageshow`
+  (`_storageChanged`, HTML 12.2.1).
 - **A service worker is the registry's, and a realm only holds what stands for
   it** (`sw-registry.ts` on the host, `serviceworkers.ts` in a realm). A worker
   outlives every document, and a navigation has to reach one with no realm there
