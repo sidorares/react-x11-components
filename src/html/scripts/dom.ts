@@ -25027,7 +25027,9 @@ export function installDom(
    *  from its text and written back as they change, which edits the rule
    *  in its sheet (`replaceRule`). A rule inside another, whose sheet that
    *  does not edit, changes only its own text. */
-  const ruleStyleOf = (rule: Any, properties = true): Any => {
+  const ruleStyleOf = (rule: Any, properties = true, kind = ''): Any => {
+    // what kind of block it is, where its declarations are descriptors of
+    // a grammar of their own: a `@font-face`'s
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
       replaceRule(
@@ -25036,18 +25038,21 @@ export function installDom(
       );
     return writableStyle(
       {
-        value: (name) => String(call('blockValue', block(), name) ?? ''),
-        priority: (name) => String(call('blockPriority', block(), name) ?? ''),
+        value: (name) => String(call('blockValue', block(), name, kind) ?? ''),
+        priority: (name) =>
+          String(call('blockPriority', block(), name, kind) ?? ''),
         set: (name, value, priority) => {
-          const next = call('blockSet', block(), name, value, priority);
+          const next = kind
+            ? call('faceBlockSet', block(), name, value, priority)
+            : call('blockSet', block(), name, value, priority);
           if (typeof next === 'string') write(next);
         },
         names: () =>
-          String(call('blockNames', block()) ?? '')
+          String(call('blockNames', block(), kind) ?? '')
             .split(',')
             .filter(Boolean),
-        text: () => String(call('blockText', block()) ?? ''),
-        setText: (text) => write(String(call('blockText', text) ?? '')),
+        text: () => String(call('blockText', block(), kind) ?? ''),
+        setText: (text) => write(String(call('blockText', text, kind) ?? '')),
         rule,
       },
       properties,
@@ -25554,7 +25559,13 @@ export function installDom(
     override _type = 5;
     _style: Any = null;
     get style(): Any {
-      return (this._style ??= ruleStyleOf(this, false));
+      return (this._style ??= ruleStyleOf(this, false, 'font-face'));
+    }
+    // its descriptors as they read back, which drops what is none of their
+    // grammar (CSSOM 6.4.4)
+    override get cssText(): string {
+      const body = this.style.cssText as string;
+      return `@font-face { ${body ? `${body} ` : ''}}`;
     }
     set style(v: Any) {
       this.style.cssText = v;
