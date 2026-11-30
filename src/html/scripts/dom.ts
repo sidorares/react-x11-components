@@ -53056,6 +53056,10 @@ export function installDom(
         return POINTERS.press(e, target, mods);
       case 'mousemove':
         return POINTERS.move(e, target, mods);
+      // the move that would make a finger's press a pan, told as a touch
+      // before the host pans
+      case 'touchmove':
+        return POINTERS.touchMoved(e, target, mods);
       // a finger's press that became a pan
       case 'pointercancel':
         POINTERS.cancel(e, target, mods);

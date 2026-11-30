@@ -5823,9 +5823,11 @@ in the order Chromium has it, which is what WPT holds a browser to:
   document, its root and its body.
   A cancelled `touchstart` or `touchend` keeps the tap's mouse events and its
   `click` back.
+  The move that would make the finger a pan is told as a `touchmove` first,
+  and a page that cancels it keeps the finger a press to its release, as
+  Chromium tells a touch before it scrolls.
   Where Chromium goes on telling a panned touch's moves, uncancelable, and
-  its `touchend`, this ends it with the `touchcancel`; and a cancelled
-  `touchmove` does not keep the finger from panning.
+  its `touchend`, this ends it with the `touchcancel`.
   `Touch`, `TouchList` and `TouchEvent` are there, and `ontouchstart` is not,
   as on Chrome on a desktop with no touch screen.
 - No pointer lock is to be had: core has nothing that confines or hides a

@@ -288,8 +288,34 @@ test('a finger that pans ends its touch with a touchcancel after the pointer’s
     'pointerdown@r3',
     'touchstart@r3 false 1,1,1,r3,0,true',
     'touchmove@r3 false 1,1,1,r3,0,true',
+    // the move past the slop is heard as a touch before the pan
+    'touchmove@r3 false 1,1,1,r3,0,true',
     'pointercancel@r3',
     'touchcancel@r3 false 0,0,1,r3,0,true',
+  ]);
+});
+
+test('a cancelled touchmove keeps the finger a press, which the page goes on hearing, and a touch is told once a move', async () => {
+  // Chromium tells the move that would scroll to the page first, and a
+  // page that cancels it keeps the page where it is
+  const p = await page(
+    LIST.replace('scroll-snap-type:y mandatory', '') +
+      `<script>let n = 0; r3.addEventListener('touchmove', (e) => { console.log('touchmove ' + e.cancelable); if (++n === 1) e.preventDefault(); }, { passive: false });</script>` +
+      LOGS(['pointermove', 'pointercancel', 'pointerup']),
+  );
+  await p.swipe([
+    [50, 150],
+    [50, 120],
+    [50, 80],
+  ]);
+  await p.step(100);
+  assert.equal(scrollTop(p, 's'), 0, 'nothing panned');
+  assert.deepEqual(p.log, [
+    'touchmove true',
+    'pointermove:touch@r3',
+    'pointermove:touch@r3',
+    'touchmove true',
+    'pointerup:touch@r3',
   ]);
 });
 

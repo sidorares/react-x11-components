@@ -93,6 +93,11 @@ export interface PointerInternals {
   held(): number;
   /** The drag has the pointer from here (Pointer Events 3, 5.1.2). */
   dragged(target: unknown): void;
+  /** A finger's move that would make it a pan, told as its `touchmove`
+   *  alone before the host pans; whether its default goes on. The
+   *  `pointermove` of the same move, where the host does not pan, tells no
+   *  second `touchmove`. */
+  touchMoved(e: unknown, target: unknown, mods: unknown): boolean;
   /** A finger's press became a pan, which the page hears no more of
    *  (Pointer Events 3, 5.1.4, "suppressing a pointer event stream"). */
   cancel(e: unknown, target: unknown, mods: unknown): void;
@@ -146,6 +151,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the last finger's `touchstart` or `touchend` was cancelled,
      *  which takes the click its tap would make. */
     tapCancelled: boolean;
+    /** Whether the finger's move now under way was told as a `touchmove`
+     *  already (`touchMoved`). */
+    touchMoveTold: boolean;
   } = {
     held: 0,
     pending: null,
@@ -159,6 +167,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     touch: false,
     touchTarget: null,
     tapCancelled: false,
+    touchMoveTold: false,
   };
 
   /** What the pointer is over, once a kind: the element, and it and every
@@ -435,7 +444,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   const press = (e: Any, target: Any, mods: Any): boolean => {
     inDocumentOf(target);
     state.touch = e.pointerType === 'touch';
-    if (e.type === 'mousedown') state.tapCancelled = false;
+    if (e.type === 'mousedown') {
+      state.tapCancelled = false;
+      state.touchMoveTold = false;
+    }
     if (state.touch) return touched(e, target, mods);
     const button = e.button ?? 0;
     const bit = bitOf(button);
@@ -673,7 +685,11 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     const event = atPointer('pointermove', at, more);
     event._samples = samplesOf(e, at, event, 'pointermove', by);
     const go = dispatch(hit, event);
-    if (touch) return touchEvent('touchmove', at, true) && go;
+    if (touch) {
+      const told = state.touchMoveTold;
+      state.touchMoveTold = false;
+      return (told || touchEvent('touchmove', at, true)) && go;
+    }
     if (state.quiet || deps.disabled(hit)) return go;
     return dispatch(
       stillHere(hit),
@@ -708,6 +724,13 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     },
     menuOpened: () => {
       state.held &= ~bitOf(2);
+    },
+    touchMoved: (e, target, mods) => {
+      if (!state.held || !state.touchTarget) return true;
+      inDocumentOf(target);
+      const at = pointAt({ ...(e as Any), button: 0 }, mods);
+      state.touchMoveTold = true;
+      return touchEvent('touchmove', at, true);
     },
     tapKept: () => {
       const kept = !state.tapCancelled;
@@ -747,6 +770,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       );
       // the finger is the page's no more: its touch ends here
       touchEvent('touchcancel', at, false);
+      state.touchMoveTold = false;
       state.held = 0;
       state.pending = null;
       state.quiet = false;

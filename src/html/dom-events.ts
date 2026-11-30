@@ -41,6 +41,9 @@ export type HtmlDomEventType =
   // a finger's press that the user's pan took over: the page hears no
   // more of it (Pointer Events 3, 5.1.4)
   | 'pointercancel'
+  // a finger's move that would start a pan, told first as the page's
+  // `touchmove`, which a page cancels to keep the finger from panning
+  | 'touchmove'
   // what is under a pointer that did not move changed, and the pointer left
   // the document
   | 'mouseover'
