@@ -10,7 +10,7 @@
 // Float coordinates are absolute for the same reason, which is what lets the
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
-import type { Element } from 'domhandler';
+import type { AnyNode, Document, Element } from 'domhandler';
 import {
   implicitAnchorOf,
   isInputButton,
@@ -215,6 +215,7 @@ import {
   caretX,
   emptyLinePoint,
   faceExtentOf,
+  edgeMetric,
   featuresOf,
   isButton,
   joinsBefore,
@@ -227,14 +228,14 @@ import {
   widestWord,
   breaksBetweenLetters,
 } from './inline.js';
-import type {
-  FaceMetrics,
-  FontsLike,
-  InlineOptions,
-  InlineResult,
-} from './inline.js';
-import { overEdge, underEdge } from '../css/text-box.js';
+import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
 import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
+import {
+  offsetMatrix,
+  offsetMatrixOf,
+  setOffsetMatrix,
+  svgShapeSubpaths,
+} from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
 import { forgetGridItem } from './css-grid.js';
 import {
@@ -2212,6 +2213,7 @@ function layoutDocumentPass(
   // Where the layout keeps blocks, only down what holds a box any of the
   // passes after the flow move (`Blockers.moved`).
   const moved = ctx.blockers?.moved;
+  motionScale = ctx.scale ?? 1;
   if (tree.relative) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts, moved);
   }
@@ -2423,6 +2425,7 @@ export function layoutApart(
     layoutPositioned(box, cb, ctx);
   }
   const done = new Set<Box>();
+  motionScale = ctx.scale ?? 1;
   for (const root of roots) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts);
     applyScrollOffsetsIn(tree, root, translate);
@@ -5351,6 +5354,16 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   // the initial containing block's, which is the viewport's height, read
   // as a percentage height on the root reads it (`readsViewportHeight`)
   let base = box.percentHeightBase;
+  // The initial containing block's size along the frame's inline axis on
+  // the page: its height for a frame turned a quarter from the page, and
+  // its width for a horizontal box's in a vertical flow's frame, which
+  // turns back what that one turned (CSS Writing Modes 4, 7.3.1: WPT's
+  // css-writing-modes/sizing-orthog-htb-in-vlr-001)
+  const across = frameRunsAcross(frame);
+  const icb = across ? ctx.viewportWidth : ctx.viewportHeight;
+  const readIcb = (): void => {
+    if (!across) ctx.readViewportHeight = true;
+  };
   // else its containing block's greatest height, where that is definite,
   // and no more than the initial containing block's (CSS Writing Modes 4,
   // 7.3.1, step 2: WPT's css-writing-modes/available-size-001, and -015,
@@ -5358,8 +5371,8 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (!Number.isFinite(base)) {
     const most = maxContentHeightOf(box.parent);
     if (Number.isFinite(most)) {
-      base = Math.min(most, ctx.viewportHeight);
-      ctx.readViewportHeight = true;
+      base = Math.min(most, icb);
+      readIcb();
     }
   }
   // else the nearest scroll container's above it, where its height is
@@ -5369,13 +5382,13 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (!Number.isFinite(base)) {
     const port = scrollportHeightAbove(box);
     if (Number.isFinite(port)) {
-      base = Math.min(port, ctx.viewportHeight);
-      ctx.readViewportHeight = true;
+      base = Math.min(port, icb);
+      readIcb();
     }
   }
   if (!Number.isFinite(base)) {
-    base = ctx.viewportHeight;
-    ctx.readViewportHeight = true;
+    base = icb;
+    readIcb();
   }
   // an absolute box's room is its inset-modified containing block's (CSS
   // Position 3, 4.1): what its insets down the page leave of the height
@@ -5384,6 +5397,19 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
     insets =
       (resolveOrNull(box.style.top, base) ?? 0) +
       (resolveOrNull(box.style.bottom, base) ?? 0);
+  }
+  // a percentage of a containing block with no height of its own is of
+  // the room the flow falls back to, as all three engines take it (7.3.1:
+  // WPT's css-writing-modes/sizing-orthog-prct-vlr-in-htb-001)
+  if (!box.style.heightKeyword && Number.isFinite(base)) {
+    const set = resolveOrNull(box.style.height, base);
+    if (set !== null && Number.isFinite(set)) {
+      const borderBox =
+        box.style.boxSizing === 'border-box'
+          ? Math.max(set, box.verticalExtra)
+          : Math.max(0, set) + box.verticalExtra;
+      return Math.max(0, clampHeight(box, borderBox) - box.verticalExtra);
+    }
   }
   const room = clampHeight(
     box,
@@ -5486,6 +5512,14 @@ function scrollportHeightAbove(box: Box): number {
  *  says so definitely: a length, or a percentage of a height it has to be
  *  one of; NaN where it says nothing definite. An anonymous block is no
  *  containing block, and hands on its parent's. */
+/** Whether a frame's inline axis runs across the page: the frame of a
+ *  horizontal box in a vertical flow's frame, whose turn takes back the one
+ *  around it, where every other frame's runs down the page. */
+function frameRunsAcross(frame: Box): boolean {
+  const own = turnsUp(frameTurn(frame)) ? 3 : 1;
+  return (quarterTurnsOf(frame) + own) % 2 === 0;
+}
+
 function maxContentHeightOf(box: Box | null): number {
   while (box && !box.el && !box.pseudo && box.parent) box = box.parent;
   if (!box || box.style.maxHeight === 'none' || box.style.maxHeightKeyword) {
@@ -6048,57 +6082,6 @@ function whiteSpaceAlone(box: Box): boolean {
   );
 }
 
-/**
- * How far above the baseline a root inline box's over edge is that
- * `text-box-edge` names, or below it its under edge: the face's ascent or
- * descent for `text`, the height of a capital or an x for `cap` and `ex`,
- * nothing for `alphabetic`, and an em box centred between the ascent and
- * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
- * here says. A face that gives no capital or x height has one synthesized
- * from its size.
- */
-function edgeMetric(
-  fonts: FontsLike,
-  style: ComputedStyle,
-  over: boolean,
-): number {
-  const face = faceExtentOf(fonts, style);
-  const kind = over
-    ? overEdge(style.textBoxEdge)
-    : underEdge(style.textBoxEdge);
-  switch (kind) {
-    case 'text':
-      return over ? face.ascent : face.descent;
-    case 'alphabetic':
-      return 0;
-    case 'cap':
-    case 'ex': {
-      const size = style.fontSize;
-      let metrics: FaceMetrics | null = null;
-      try {
-        metrics = fonts
-          .match(style.fontFamily, {
-            size,
-            weight: style.fontWeight,
-            style: style.fontStyle,
-          })
-          .metrics(size);
-      } catch {
-        // a face that cannot be had is measured as none
-      }
-      const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
-      return typeof measured === 'number' && measured > 0
-        ? measured
-        : size * (kind === 'cap' ? 0.7 : 0.5);
-    }
-    default: {
-      const centre = (face.ascent - face.descent) / 2;
-      const half = style.fontSize / 2;
-      return over ? centre + half : half - centre;
-    }
-  }
-}
-
 function firstLineIn(box: Box): LineBox | null {
   if (box.lines?.length) return box.lines[0];
   for (const child of box.children) {
@@ -6165,7 +6148,7 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
   const set = marker.style ?? style;
   const face = {
     family: set.fontFamily,
-    size: set.fontSize,
+    size: set.textSize,
     // its glyphs' fill, as the runs of a line are filled
     color:
       set.textFillColor === null
@@ -10670,8 +10653,8 @@ function transformProjection(b: Box, at: CbRect) {
   const oy = at.y + resolve(origin[1], at.height, 0);
   const oz = style.transformOriginZ;
   const m =
-    matrix4Of(style, at.width, at.height) ??
-    lift(matrixOf(style, at.width, at.height));
+    matrix4Of(style, at.width, at.height, offsetMatrixOf(b)) ??
+    lift(matrixOf(style, at.width, at.height, offsetMatrixOf(b)));
   let placed = multiply4(
     translate4(ox, oy, oz),
     multiply4(m, translate4(-ox, -oy, -oz)),
@@ -13615,6 +13598,10 @@ export function applyRelativeOffsets(
   if (box.kind === 'text' || box.kind === 'break') return;
   const style = box.style;
   if (transformed(style) && box.kind !== 'inline') {
+    // a motion path places the box from where layout put it, which is
+    // all of its transforms' to move it from (`css/motion.ts`)
+    if (style.motion) placeOnPath(box, viewportWidth, viewportHeight);
+    else setOffsetMatrix(box, null);
     // a transform moves the box it is on, and an inline box is none —
     // and what it holds but for what is in the top layer, which nothing
     // around it moves
@@ -13770,8 +13757,114 @@ export { transformed };
  *  paint's (`placedMatrix`). */
 export function translationOf(box: Box, style = box.style): [number, number] {
   if (!transformed(style)) return [0, 0];
-  const m = matrixOf(style, box.width, box.height);
+  const m = matrixOf(style, box.width, box.height, offsetMatrixOf(box));
   return [m[4], m[5]];
+}
+
+/**
+ * Work out a box's offset transform (`offsetMatrix`) where layout has put
+ * it, its relative offset with it, and keep it by the box: its paths are
+ * laid down in its containing block's reference box, the initial
+ * containing block's for one with no box (CSS Motion Path 1, 2.1), moved
+ * into the box's own coordinates.
+ */
+/** Device pixels per CSS pixel, of the layout that is placing boxes on
+ *  their paths, which a `url()`'s user units are. */
+let motionScale = 1;
+
+/** The element of an id in the document `from` is in, for a `url()`. */
+function elementById(from: Element, id: string): Element | null {
+  let root: Element | Document | null = from;
+  while (root.parent) root = root.parent as Element;
+  const stack: AnyNode[] = [...(root as Element).children];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (
+      node.type !== 'tag' &&
+      node.type !== 'script' &&
+      node.type !== 'style'
+    ) {
+      continue;
+    }
+    const el = node as Element;
+    if (el.attribs.id === id) return el;
+    for (let i = el.children.length - 1; i >= 0; i -= 1)
+      stack.push(el.children[i]);
+  }
+  return null;
+}
+
+function placeOnPath(
+  box: Box,
+  viewportWidth: number,
+  viewportHeight: number,
+): void {
+  const style = box.style;
+  const motion = style.motion!;
+  let bx = box.x;
+  let by = box.y;
+  if (style.position === 'relative') {
+    const [dx, dy] = relativeOffset(box);
+    bx += dx;
+    by += dy;
+  }
+  const outOfFlow = style.position === 'absolute' || style.position === 'fixed';
+  let cb: Box | null = null;
+  if (outOfFlow) cb = containingBlockFor(box);
+  else {
+    for (let at = box.parent; at; at = at.parent) {
+      if (at.kind !== 'inline' && at.kind !== 'text') {
+        cb = at;
+        break;
+      }
+    }
+  }
+  let ref: { x: number; y: number; w: number; h: number };
+  // `containingBlockFor` answers the root's box for the initial containing
+  // block, which is the viewport's size at the document's corner
+  if (
+    !cb ||
+    (outOfFlow &&
+      !cb.parent &&
+      !containsOutOfFlow(cb, style.position === 'fixed'))
+  ) {
+    ref = { x: 0, y: 0, w: viewportWidth, h: viewportHeight };
+  } else {
+    ref = { x: cb.x, y: cb.y, w: cb.width, h: cb.height };
+    const inset = (t: number, r: number, b: number, l: number) => {
+      ref = { x: ref.x + l, y: ref.y + t, w: ref.w - l - r, h: ref.h - t - b };
+    };
+    if (motion.box === 'padding-box' || motion.box === 'content-box') {
+      inset(cb.borderTop, cb.borderRight, cb.borderBottom, cb.borderLeft);
+    }
+    if (motion.box === 'content-box') {
+      inset(cb.padTop, cb.padRight, cb.padBottom, cb.padLeft);
+    }
+    if (motion.box === 'margin-box') {
+      inset(-cb.marginTop, -cb.marginRight, -cb.marginBottom, -cb.marginLeft);
+    }
+  }
+  const cbStyle = cb?.style;
+  const refRect = { x: ref.x - bx, y: ref.y - by, w: ref.w, h: ref.h };
+  setOffsetMatrix(
+    box,
+    offsetMatrix(motion, {
+      width: box.width,
+      height: box.height,
+      origin: [
+        resolve(style.transformOrigin[0], box.width, 0),
+        resolve(style.transformOrigin[1], box.height, 0),
+      ],
+      ref: refRect,
+      radii: cbStyle?.borderRadius ?? [0, 0, 0, 0],
+      radiiY: cbStyle?.borderRadiusY ?? null,
+      scale: motionScale,
+      url: (id) => {
+        const el = box.el && elementById(box.el, id);
+        return el ? svgShapeSubpaths(el, refRect, motionScale) : null;
+      },
+    }),
+  );
 }
 
 /**
@@ -13792,7 +13885,7 @@ export function placedMatrix(box: Box): Placed | null {
     return null;
   }
   const solid = outOfPlane(style);
-  const linear = solid ? null : linearOf(style);
+  const linear = solid ? null : linearOf(style, offsetMatrixOf(box));
   if (!solid && !linear) return null;
   const origin = style.transformOrigin;
   const ox = box.x + resolve(origin[0], box.width, 0);
@@ -13814,7 +13907,7 @@ export function fragmentMatrix(
 ): Matrix | null {
   const style = box.style;
   if (!drawnThrough(style) || outOfPlane(style)) return null;
-  const linear = linearOf(style);
+  const linear = linearOf(style, offsetMatrixOf(box));
   if (!linear) return null;
   const origin = style.transformOrigin;
   return about(
@@ -13846,7 +13939,7 @@ const NOWHERE: Placed = [0, 0, 0, 0, 0, 0];
  */
 function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
   const style = box.style;
-  const m = matrix4Of(style, box.width, box.height)!;
+  const m = matrix4Of(style, box.width, box.height, offsetMatrixOf(box))!;
   if (Math.abs(determinant4(m)) < 1e-20) return NOWHERE;
   const [tx, ty] = translation4(m);
   const oz = style.transformOriginZ;
@@ -13996,7 +14089,13 @@ function relativeOffset(box: Box): [number, number] {
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
   const dx = right !== null && (left === null || rtl) ? -right : (left ?? 0);
-  const dy = top ?? (bottom !== null ? -bottom : 0);
+  // and down a frame put back across (`reflectFrame`), a `vertical-lr`
+  // flow's, the page's `left`, which starts its block axis, is the frame's
+  // bottom: there it is the bottom that wins (CSS Position 3, 3.4: WPT's
+  // css-writing-modes/overconstrained-rel-pos-ltr-left-right-vlr-005)
+  const fromBottom =
+    bottom !== null && (top === null || (framed.any && putBackAcross(box)));
+  const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
 }
 

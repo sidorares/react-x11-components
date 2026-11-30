@@ -749,6 +749,29 @@ metric('paint containment clips what overflows', async () => {
   await expectPixel(ctx, 40, 10, '#ff0000', { message: 'clipped' });
 });
 
+test("contain computes to what was declared, with nothing of content-visibility's", async () => {
+  const { node } = await render(
+    '<div id="a" style="contain:layout paint style"></div>' +
+      '<div id="b" style="contain:layout size"></div>' +
+      '<div id="c" style="content-visibility:hidden"></div>' +
+      '<div id="d" style="contain:paint;content-visibility:auto"></div>' +
+      '<div id="e" style="contain:strict"></div><div id="f"></div>' +
+      '<div id="g" style="contain:style inline-size"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!.contain;
+  assert.deepStrictEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(read), [
+    'content',
+    'size layout',
+    'none',
+    'paint',
+    'strict',
+    'none',
+    'inline-size style',
+  ]);
+});
+
 metric(
   'content-visibility: hidden leaves the picture of a replaced element undrawn, and its ground',
   async () => {

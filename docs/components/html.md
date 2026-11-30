@@ -5570,6 +5570,7 @@ is `visibility: hidden` or `inert`, or inside one that is. A negative
 positive one is read as zero, as it is on a control's widget: it would put
 a page's element ahead of the application's own, and the order between a
 document and the window around it is not the document's to set.
+A scroll container whose `overflow` is `auto` or `scroll` on an axis is a scrollable region, which a script's `focus()` takes, as Chromium and Firefox have it, and which neither Tab nor a press reaches; the scroll keys then scroll it. One that is `hidden` or `clip` is none.
 
 **`reading-flow`** (CSS Display 4) changes the order Tab reaches a
 container's items in, where the markup's is not the order they are seen
@@ -7284,9 +7285,25 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn, nor is a `url()` to an SVG `<filter>`,
-which has the whole list ignored, as a reference to a filter that is not there
-has (Filter Effects 1, 4).
+An inline box's filter is not drawn.
+A `url()` to an SVG `<filter>` runs its primitives over the box in the order
+the list has it, read back as the colour functions are, on every backend:
+`feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
+`feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
+`feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
+the two lighting primitives, and `feImage` of an element in an inline
+drawing; each in its `color-interpolation-filters` space, cut to its
+subregion and the filter region, a tenth of the border box past it each way
+where the filter says nothing.
+A `url()` that names nothing has the whole list ignored, as a reference to a
+filter that is not there has (Filter Effects 1, 4), and a filter with no
+primitive, or a region of no area, draws nothing of the box.
+An element of an inline `<svg>` is filtered the same way, its `filter`
+attribute or its `style`, a `url()` or the functions: it is drawn alone,
+read back, run through the list and drawn where it was, its transform, clip,
+mask and opacity after the filter.
+`feImage` of an image file draws nothing yet, and a turned or skewed user
+space is taken by its scale.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -7304,9 +7321,12 @@ does not bleed in; then drawn through canvas's `filter`, `blur()` and the
 colour functions, which react-x11's native context runs, onto a surface the
 box's size, kept for the paint: a later box's backdrop draws an earlier one's
 from it.
-It is drawn only where a surface runs the filter — macOS, and Windows — and
-not on X11 or Wayland, whose contexts run none; nor where the box's own
-background is opaque, which hides it, or the box is drawn through a transform.
+On X11 and Wayland, whose contexts run no filter, the backdrop is read back
+and the colour functions and the blur are run over its pixels here, a round
+trip late: it shows from the paint after the read lands.
+A `drop-shadow()` in a backdrop list is not run there.
+It is not drawn where the box's own background is opaque, which hides it, or
+the box is drawn through a transform.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
@@ -10655,7 +10675,9 @@ can be scrolled to is as far as it can go that way. A scroll with a
 direction — `scrollBy`, the scroll keys, the wheel once it has rested on the
 container — rests only at a place ahead of where it began, the one nearest
 where it would have gone: a step from one snap position goes on to the next,
-however near the last. A page — PageDown, PageUp, Space, Shift+Space — takes
+however near the last.
+A page's `scrollBy()` of the viewport goes from where the page has it, which a scroll it made earlier in the same task may not have moved the pane to yet.
+A page — PageDown, PageUp, Space, Shift+Space — takes
 a place within a snapport of where it began before any farther, so that it
 skips no area, and goes farther only where none is that near; Home and End
 go to the place nearest the end. None of them passes over a place of an area
@@ -10683,7 +10705,7 @@ end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
 at once. A scroll that brings an element into view — `scrollIntoView`, the
-URL's fragment, the scroll `focus()` makes — lines the element up as its
+URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
 element as the containers it has come through show it, clipped by their
@@ -10695,7 +10717,9 @@ the selection ends on, from the line breaks before it and the field's
 element the containers around it already show scrolls nothing, and leaves
 what each was snapped to; one they show in part is brought to its nearest
 edge, and one out of sight is centred, as Chromium brings a focused
-element into view. A key typed in a field brings the field into view the
+element into view.
+A snap container a focus scrolls comes to rest at the snap position nearest where it brought the element, as Chromium and Firefox have it, and does not line the element up as `scrollIntoView` does.
+A key typed in a field brings the field into view the
 same way as little as shows it, inside each container's `scroll-padding`.
 A container scrolls as far as its `scrollHeight` less its `clientHeight`,
 each on the pixel grid, so content that ends a fraction of a pixel down
@@ -10707,7 +10731,7 @@ and 6.2): a heading `scroll-margin-top: 12px` under a page's
 `scroll-padding-top: 30px` comes to rest 42px below the top. A target in a
 sticky box stuck in the container is lined up in the whole scrollport,
 since no scroll takes it clear of the padding. The area each axis lined up is kept by its
-element, and a layout that moves it scrolls the container with it — the
+element, and a layout that moves it scrolls the container with it, and so does a restyle that moves it with no layout, a `transform` — the
 viewport as far as the document reaches after that layout; where the
 snapport can no longer show the areas both axes lined up, the container
 keeps the focused one, then the URL's target, then the block axis's, and

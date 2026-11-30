@@ -96,7 +96,7 @@ import {
   isDefinedElement,
   isForeign,
   isStyleOrScript,
-  isStylePreload,
+  preloadKind,
   inActiveTransition,
   isModal,
   setActiveTransition,
@@ -128,6 +128,7 @@ import {
   leftByParser,
   scriptForOther,
   scriptTypeOf,
+  scriptUrlOf,
   namespaceFor,
   namespaceOf,
   ATTRIBUTE_SPACES,
@@ -1035,6 +1036,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether an element is a scrollable region, which `focus()` takes and
+   *  Tab does not (`HtmlViewNode.scrollableRegion`). */
+  scrollableRegion?(element: Element): boolean;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -1115,6 +1119,10 @@ export interface HandleInternals {
     y: number,
     target?: Element | null,
     relative?: boolean,
+    /** Where a relative scroll began, as the page has it, in CSS pixels
+     *  from the viewport's corner: ahead of the pane, which a scroll made
+     *  earlier in the task may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number };
   /** Where the viewport is scrolled, in CSS pixels, and a scroll of it
    *  where it snaps: what a frame's document with no realm of its own has
@@ -2831,6 +2839,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each document's ancestor origins list (HTML 7.2.4,
+   *  `location.ancestorOrigins`), made the first time it is asked for and
+   *  kept: what the attributes of the frames around it say after that
+   *  changes nothing of it (`DomHost.ancestorOriginsOf`). */
+  readonly ancestorLists = new WeakMap<Document, string[]>();
   /** Each frame's navigable's name (HTML 7.3.1, target name), where its
    *  window set one or its `name` attribute changed: what the next document
    *  it shows is named, whichever realm runs it. Its `name` attribute until
@@ -3523,6 +3536,12 @@ export class DomHost {
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
   onLoadDelayed: ((on: boolean) => void) | null = null;
+  /** The source of a classic script a frame's document holds, asked for as
+   *  this document's script would be (its runner's `_scriptFrom`): what a
+   *  script-created parser waits at (`_frameDrive`). Null where it did not
+   *  come. */
+  frameScriptSource:
+    ((url: string, element: Element) => Promise<string | null>) | null = null;
   /** This document's opaque origin, where it has one: `'null'` is what it
    *  serializes to, and this is which it is. */
   private readonly _opaqueOwn = {};
@@ -6478,7 +6497,13 @@ export class DomHost {
       // does not, 0 for none
       case 'focusable': {
         const el = this._element(a);
-        if (!focusableElement(el) || isInert(el)) return 0;
+        if (isInert(el)) return 0;
+        // a scrollable region, by script alone (HTML 6.6.2): focusable,
+        // and no stop Tab reaches
+        if (!focusableElement(el)) {
+          this.flush();
+          return this._handle.scrollableRegion?.(el) ? 1 : 0;
+        }
         this.flush();
         const shown =
           this._handle.checkVisibility?.(el, {
@@ -7664,6 +7689,12 @@ export class DomHost {
           !/^javascript:/i.test(src)
         );
       }
+      // a document's `location.ancestorOrigins`: this one's, or that of the
+      // document a frame of this realm's shows
+      case 'ancestorOrigins': {
+        const doc = a ? this._frames.get(this._element(a)) : this.document;
+        return JSON.stringify(doc ? this.ancestorOriginsOf(doc) : []);
+      }
       // a frame's navigable's name, which its window reads and sets
       case 'frameName': {
         const frame = this._element(a);
@@ -7990,7 +8021,14 @@ export class DomHost {
         return this.idOf(this._documentOf(text(a)));
       // a frame's document opened for writing: what the frame was loading
       // goes no further, and holds no `load` of the page's
+      // what a script writes into a frame's document it opened, and its
+      // end: read by a parser of the document's own (`_frameWrite`)
+      case 'frameWrite':
+        return this._frameWrite(this._node(a) as Document, text(b));
+      case 'frameClose':
+        return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
+        this._openParsers.delete(this._node(a) as Document);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -8536,10 +8574,27 @@ export class DomHost {
         const x = Math.max(0, (Number(a) || 0) + (at.originX ?? 0));
         const y = Math.max(0, (Number(b) || 0) + (at.originY ?? 0));
         const target = typeof c === 'number' ? this._element(c) : null;
+        // relative where `d` is true, or where it is where the scroll
+        // began as the page reads it
+        const relative = d === true || typeof d === 'string';
+        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const from =
+          began && began.every(Number.isFinite)
+            ? {
+                x: Math.max(0, began[0] + (at.originX ?? 0)),
+                y: Math.max(0, began[1] + (at.originY ?? 0)),
+              }
+            : undefined;
         // against the style the page has now, as a scroll is (CSSOM View
         // 4, "perform a scroll" runs after the style is up to date)
         this.flush();
-        const to = this._handle.snapViewport?.(x, y, target, d === true) ?? {
+        const to = this._handle.snapViewport?.(
+          x,
+          y,
+          target,
+          relative,
+          from,
+        ) ?? {
           x,
           y,
         };
@@ -9154,7 +9209,11 @@ export class DomHost {
           this._frameDocument(el);
         }
         const inFrame = this._s.frames.get(el);
-        const to = inFrame ?? (focusableElement(el) ? this._ownerOf(el) : null);
+        // what takes the focus: what its markup makes focusable, or a
+        // scrollable region, which `focus()` alone takes
+        const area =
+          focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);
           this.focusCameTo(to);
@@ -9172,7 +9231,7 @@ export class DomHost {
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
           // of a carousel was focused a frame late and never scrolled to
-          if (this._handle.activeElement !== el && focusableElement(el)) {
+          if (this._handle.activeElement !== el && area) {
             this._focusing = el;
             setTimeout(() => {
               if (!this._disposed && this._focusing === el) {
@@ -9181,7 +9240,7 @@ export class DomHost {
             }, 16);
           }
         } else {
-          const pending = focusableElement(el);
+          const pending = area;
           if (pending) {
             this._focusing = el;
             // and its focus events now, as a browser's are
@@ -11854,11 +11913,17 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
-    // never from inside the op that sent it
+    // never from inside the op that sent it, and before the document's
+    // `load`, which waits for it (`navigateToJavascript`)
+    this.onLoadDelayed?.(true);
     setTimeout(() => {
-      if (this._disposed || this._frames.get(frame) !== doc) return;
-      if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-      else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      try {
+        if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
+        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      } finally {
+        this.onLoadDelayed?.(false);
+      }
     }, 0);
   }
 
@@ -11939,6 +12004,37 @@ export class DomHost {
 
   /** The origin of each document around a frame of this realm's, nearest
    *  first, for what a document asks of what frames it (`./framing.ts`). */
+  ancestorOriginsOf(doc: Document): string[] {
+    // a document no frame in a document shows has none: one whose frame was
+    // taken out among them, whatever it had
+    const parent = this._frameParent(doc);
+    const frame = this._s.frameOf.get(doc);
+    if (!parent || !frame) return [];
+    const kept = this._s.ancestorLists.get(doc);
+    if (kept) return kept;
+    const parentRealm = this._realmOf(parent);
+    const parentOrigin = parentRealm?._originOfDocument(parent) ?? 'null';
+    const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
+    const above = parentRealm?.ancestorOriginsOf(parent) ?? [];
+    // an `<iframe>`'s `referrerpolicy` alone hides the parent's origin from
+    // what it holds, wherever else that origin is in the list: `no-referrer`
+    // always, `same-origin` from another origin, as WPT's
+    // `location-ancestor-origins` tests have it
+    const policy =
+      frame.name === 'iframe'
+        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+        : '';
+    const masked =
+      policy === 'no-referrer' ||
+      (policy === 'same-origin' &&
+        (origin === 'null' || origin !== parentOrigin));
+    const list = masked
+      ? ['null', ...above.map((o) => (o === parentOrigin ? 'null' : o))]
+      : [parentOrigin, ...above];
+    this._s.ancestorLists.set(doc, list);
+    return list;
+  }
+
   private _ancestorOrigins(frame: Element): string[] {
     const out: string[] = [];
     let doc: Document | undefined = this._ownerOf(frame);
@@ -12193,6 +12289,18 @@ export class DomHost {
       this._javascriptSent(frame, this._resolve(raw.trim()));
       return;
     }
+    // and by its first one too, which still shows its `about:blank` and
+    // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
+    // `javascript:` URL is navigated to whether or not it is the first)
+    if (
+      !navigated &&
+      frame.name !== 'object' &&
+      raw !== null &&
+      /^javascript:/i.test(raw.trim()) &&
+      this._frames.has(frame)
+    ) {
+      this._javascriptSent(frame, this._resolve(raw.trim()));
+    }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
     const srcdoc =
@@ -12234,6 +12342,11 @@ export class DomHost {
       this.cspScan(frame);
       if (!this.csp.request({ url: src, destination }, frame)) src = null;
     }
+    // nor, from a secure document, an insecure one (Mixed Content 2, 4.3:
+    // a nested navigation is blockable), at the first hop and at each a
+    // redirect makes, which `nextHop` below holds to the same
+    const mixed = this.prohibitsMixedContent();
+    if (src && mixed && insecureUrl(src)) src = null;
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -12327,9 +12440,10 @@ export class DomHost {
               referrer,
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
-              ...(this.csp.policies.length && {
+              ...((this.csp.policies.length || mixed) && {
                 nextHop: (to: string) => {
                   const upgraded = this.csp.upgrade(to);
+                  if (mixed && insecureUrl(upgraded)) return null;
                   return this.csp.request({ url: src!, destination }, frame, [
                     upgraded,
                   ])
@@ -12781,11 +12895,292 @@ export class DomHost {
     }
   }
 
+  /** The script-created parsers of the frames' documents a script opened
+   *  (HTML 8.4.2, "document open steps"), by document. */
+  private readonly _openParsers = new Map<Document, FrameParser>();
+
+  /**
+   * `document.write` into a frame's document this realm runs, that a script
+   * opened (HTML 8.4.3): what it writes is read there and then by the
+   * document's own parser, and a script it closes runs before `write`
+   * returns, an inline one at once and one with a source once it is here,
+   * the parse waiting for it (`_frameDrive`). False where the document is
+   * none this can parse into, which then takes its markup whole at `close`
+   * (`fillDocument`).
+   */
+  private _frameWrite(doc: Document, markup: string): boolean {
+    if (doc === this.document || !this._documents.has(doc)) return false;
+    if (this._xml.has(doc) || !this.entries) return false;
+    let parser = this._openParsers.get(doc);
+    if (!parser) {
+      // one `open` emptied, which nothing has put anything in since
+      if (doc.children.length) return false;
+      // and one that will take a realm of its own as its writing ends,
+      // whose scripts that realm runs, as globals of its own: run here,
+      // with the frame's window for their names, a `var` one declares is
+      // the function's and gone for the next (`_writtenLive`)
+      if (this._takesRealmWritten(doc)) return false;
+      const source = new HtmlSource();
+      source.setScripting(true);
+      source.setDocument(true, true);
+      source.setYields(true);
+      source.recordMade();
+      parser = {
+        source,
+        text: '',
+        running: [],
+        waiting: false,
+        driving: false,
+      };
+      this._openParsers.set(doc, parser);
+    }
+    const running = parser.running[parser.running.length - 1];
+    // from a script of its own as it runs: in at the insertion point after
+    // it, an inline script it writes run there and then
+    if (
+      !running ||
+      !parser.source.write(running, markup, (inline) =>
+        this._frameRun(doc, parser!, inline, null),
+      )
+    ) {
+      parser.text += markup;
+      parser.source.setSource(parser.text, false);
+    }
+    this._frameParsed(doc, parser);
+    this._frameDrive(doc, parser);
+    return true;
+  }
+
+  /** `document.close` of a frame's document `_frameWrite` parses: the end
+   *  of its input, read once what the parse waits for has run. */
+  private _frameClose(doc: Document): boolean {
+    const parser = this._openParsers.get(doc);
+    if (!parser) return false;
+    parser.source.setSource(parser.text, true);
+    this._frameParsed(doc, parser);
+    this._frameDrive(doc, parser);
+    return true;
+  }
+
+  /** What a frame's parser made since it was last asked, put in the
+   *  document: what it made at the top moved in, and every node told as a
+   *  node put in is (`_put`'s records), but for what is in one told. */
+  private _frameParsed(doc: Document, parser: FrameParser): void {
+    const made = parser.source.takeMade();
+    const root = parser.source.document;
+    for (const kid of root.children.slice()) {
+      DomUtils.removeElement(kid);
+      DomUtils.appendChild(doc, kid);
+    }
+    if (!made.length) return;
+    this._scriptOpened.add(doc);
+    for (const node of made) {
+      if (node instanceof Element && tagOf(node) === 'script') {
+        this._frameParserMade.add(node);
+      }
+    }
+    const told = new Set<AnyNode>(made);
+    for (const node of made) {
+      const parent = node.parent;
+      if (!parent || (parent !== doc && told.has(parent))) continue;
+      this._childList(parent, [node], [], node.prev, node.next);
+      this._connected([node], parent);
+    }
+  }
+
+  /** The parse of a frame's document goes on through each script it waits
+   *  at, an inline one run where it is, until one with a source it has to
+   *  wait for; then, once all of it is read, its deferred scripts, in
+   *  order, and its end. */
+  private _frameDrive(doc: Document, parser: FrameParser): void {
+    if (parser.driving || parser.waiting) return;
+    parser.driving = true;
+    try {
+      for (;;) {
+        this._frameParsed(doc, parser);
+        const held = parser.source.held;
+        if (!held) break;
+        if (scriptUrlOf(held) !== null) {
+          this._frameFetch(doc, parser, held, () => {
+            parser.source.resume(held);
+            this._frameDrive(doc, parser);
+          });
+          return;
+        }
+        this._frameRun(doc, parser, held, null);
+        if (this._openParsers.get(doc) !== parser) return;
+        parser.source.resume(held);
+      }
+      if (parser.source.complete) this._frameDeferred(doc, parser);
+    } finally {
+      parser.driving = false;
+    }
+  }
+
+  /** The frames' documents a script opened and wrote into, which this realm
+   *  runs the scripts of (`_frameWrite`), and the scripts their parsers
+   *  made, which are theirs to run. */
+  private readonly _scriptOpened = new WeakSet<Document>();
+  private readonly _frameParserMade = new WeakSet<Element>();
+
+  /**
+   * A script a page's script put into a frame's document that a script
+   * opened and wrote: run as one of its own, in the page's realm with the
+   * frame's window for its globals (`__frameScript`) — an inline one now,
+   * one with a source once it is here, its element told `load` or `error`.
+   */
+  private _prepareFrameScript(el: Element): void {
+    if (this._frameParserMade.has(el)) return;
+    const root = shadowIncludingRoot(el);
+    if (!(root instanceof Document) || !this._scriptOpened.has(root)) return;
+    if (!isClassicScriptType(scriptTypeOf(el))) return;
+    if (el.attribs.nomodule !== undefined) return;
+    const raw = scriptUrlOf(el);
+    if (raw === null) {
+      let code = '';
+      for (const kid of el.children) if (kid instanceof Text) code += kid.data;
+      if (!code) return;
+      this.inert.add(el);
+      this.entries?.call('__frameScript', [
+        this.idOf(root),
+        code,
+        this.url,
+        true,
+      ]);
+      return;
+    }
+    this.inert.add(el);
+    const url = raw.trim() ? this._resolve(raw.trim()) : '';
+    const ask = this.frameScriptSource;
+    this.onLoadDelayed?.(true);
+    void (url && ask ? ask(url, el) : Promise.resolve(null))
+      .catch(() => null)
+      .then((code) => {
+        try {
+          if (this._disposed || !this.entries) return;
+          const id = this.idOf(el);
+          if (code === null) {
+            this.entries.call('__fire', [id, 'error']);
+            return;
+          }
+          if (shadowIncludingRoot(el) === root) {
+            this.entries.call('__frameScript', [
+              this.idOf(root),
+              code,
+              url,
+              true,
+            ]);
+          }
+          this.entries.call('__fire', [id, 'load']);
+        } finally {
+          this.onLoadDelayed?.(false);
+        }
+      });
+  }
+
+  /** A frame's script with a source: asked for, the parse waiting, and run
+   *  once it is here, its element told `load` or `error`. */
+  private _frameFetch(
+    doc: Document,
+    parser: FrameParser,
+    el: Element,
+    then: () => void,
+  ): void {
+    const raw = (scriptUrlOf(el) ?? '').trim();
+    const url = raw ? this._resolve(raw) : '';
+    const ask = this.frameScriptSource;
+    parser.waiting = true;
+    this.onLoadDelayed?.(true);
+    const asked = url && ask ? ask(url, el) : Promise.resolve(null);
+    void asked
+      .catch(() => null)
+      .then((code) => {
+        parser.waiting = false;
+        try {
+          if (this._disposed || this._openParsers.get(doc) !== parser) return;
+          const id = this.idOf(el);
+          if (code === null) this.entries?.call('__fire', [id, 'error']);
+          else {
+            this._frameRun(doc, parser, el, code, url);
+            this.entries?.call('__fire', [id, 'load']);
+          }
+          then();
+        } finally {
+          this.onLoadDelayed?.(false);
+        }
+      });
+  }
+
+  /** The parse has read all of a frame's document: its deferred scripts,
+   *  each once all before it have run (HTML 13.2.7, "the end"), and its
+   *  frame's `load`. */
+  private _frameDeferred(doc: Document, parser: FrameParser): void {
+    const left = DomUtils.findAll(
+      (el) =>
+        tagOf(el) === 'script' &&
+        isStyleOrScript(el) &&
+        !this.inert.has(el) &&
+        el.attribs.src !== undefined &&
+        (el.attribs.defer !== undefined || el.attribs.async !== undefined),
+      doc.children,
+    );
+    const next = (): void => {
+      const el = left.shift();
+      if (!el) {
+        this._openParsers.delete(doc);
+        this._wroteFrame(doc);
+        return;
+      }
+      this._frameFetch(doc, parser, el, next);
+    };
+    next();
+  }
+
+  /** One of a frame's scripts run, in the page's realm with the frame's
+   *  window and document for its globals (`__frameScript`), as a script
+   *  of the frame's parser: what it writes goes in after it. */
+  private _frameRun(
+    doc: Document,
+    parser: FrameParser,
+    el: Element,
+    code: string | null,
+    url = this.url,
+  ): void {
+    if (this.inert.has(el)) return;
+    this.inert.add(el);
+    if (!isClassicScriptType(scriptTypeOf(el))) return;
+    if (el.attribs.nomodule !== undefined) return;
+    let text = code;
+    if (text === null) {
+      text = '';
+      for (const kid of el.children) if (kid instanceof Text) text += kid.data;
+    }
+    if (!text) return;
+    parser.running.push(el);
+    try {
+      this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+    } finally {
+      parser.running.pop();
+    }
+  }
+
   /** A document's content made again of markup, by the parser `<Html>`
    *  reads a document with, the document itself kept: `document.open`,
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+  }
+
+  /** Whether a frame's document a script writes takes a realm of its own
+   *  as its writing ends where what it is written holds a script
+   *  (`_writtenLive`): the frame shows it and draws frames, it is no
+   *  realm's yet, no XML and not sandboxed out of scripts. */
+  private _takesRealmWritten(doc: Document): boolean {
+    const frame = this._frameOf.get(doc);
+    if (!frame || this._frames.get(frame) !== doc) return false;
+    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
+    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
+    return !((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
   }
 
   /**
@@ -12801,10 +13196,7 @@ export class DomHost {
    */
   private _writtenLive(doc: Document, markup: string): boolean {
     const frame = this._frameOf.get(doc);
-    if (!frame || this._frames.get(frame) !== doc) return false;
-    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
-    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
-    if ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) return false;
+    if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
@@ -13081,14 +13473,15 @@ export class DomHost {
 
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
-   * anything but a sheet, whose `<Html>` holds to its own: asked for, so
+   * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
+   * a sheet, an image, a script, a font): asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
   private _preloadLink(el: Element): void {
     const { rel, href } = el.attribs;
-    if (!rel || !href || isForeign(el) || isStylePreload(el)) return;
+    if (!rel || !href || isForeign(el) || preloadKind(el)) return;
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     if (!prefetch && !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)) {
       return;
@@ -13172,7 +13565,10 @@ export class DomHost {
   private _prepareScript(el: Element): void {
     const exec = this.entries?.exec;
     if (!exec || this.inert.has(el) || !isStyleOrScript(el)) return;
-    if (!this._inDocument(el)) return;
+    if (!this._inDocument(el)) {
+      this._prepareFrameScript(el);
+      return;
+    }
     const { attribs } = el;
     const type = scriptTypeOf(el);
     const classic = isClassicScriptType(type);
@@ -16354,3 +16750,17 @@ function urlJson(href: string, base: string): string {
  *  every element's alike (CSS Properties and Values 1, 2.5). */
 const RELATIVE_LENGTH =
   /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+
+/** A frame's document a script opened, and the parser that reads what is
+ *  written to it (`DomHost._frameWrite`). */
+interface FrameParser {
+  source: HtmlSource;
+  /** All that was written, which the source is set to. */
+  text: string;
+  /** Its scripts that are running, the innermost last. */
+  running: Element[];
+  /** Whether it waits for a script's source. */
+  waiting: boolean;
+  /** Whether `_frameDrive` is under way, which a write inside it leaves. */
+  driving: boolean;
+}

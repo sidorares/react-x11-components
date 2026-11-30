@@ -312,9 +312,9 @@ input, button, select, textarea, meter, progress, ::scroll-button(*) {
   vertical-align: baseline;
   margin: 0;
 }
-meter, progress { vertical-align: -0.2em; box-sizing: border-box; height: 1em; }
-meter { width: 5em; }
-progress { width: 10em; }
+meter, progress { vertical-align: -0.2em; box-sizing: border-box; block-size: 1em; }
+meter { inline-size: 5em; }
+progress { inline-size: 10em; }
 /* A control's text is a system font's, not its parent's: Chrome gives these
    four \`font: -webkit-small-control\`, Arial at the default size less 2pt
    (13.33px) whatever the text around it is set in, and Gecko \`-moz-field\`

@@ -352,6 +352,12 @@ export class ScriptRunner {
     }
     this.host.onScrollsTold = this._scrollsTold;
     // a planned navigation holds `load` as a script on its way does
+    // a classic script of a frame's document a script opened, asked for as
+    // this document's (`DomHost._frameFetch`)
+    this.host.frameScriptSource = (url, element) =>
+      this._scriptFrom(url, element, false).then((judged) =>
+        judged ? judged.text : null,
+      );
     this.host.onLoadDelayed = (on) => {
       if (on) this._delaying += 1;
       else this._delayed();
