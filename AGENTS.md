@@ -4089,6 +4089,15 @@ container that clips on its bottom margin edge is `auto`'s alone, and
 `vertical-align` sets the property back to `auto` (`applyDeclaration`), since
 it is its shorthand.
 
+**An inline box's `text-box-trim` trims its content area and nothing else**
+(`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
+backgrounds and borders are drawn over (`InlineDecoration`), each side to the
+edge `text-box-edge` names in its own font (`edgeMetric`, which a block's
+trim of its first and last lines reads too), on every line it is on. Its
+line keeps the height it had. A line's over side is the frame's top in both
+vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
+the start trims the under side.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that

@@ -45,6 +45,7 @@ import {
 } from '../css/style.js';
 import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
+import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
@@ -6970,7 +6971,37 @@ export function inlineDecoration(
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||
     masked(s);
-  return !decorated ? null : fonts ? faceExtent(fonts, s) : NO_EXTENT;
+  if (!decorated) return null;
+  if (!fonts) return NO_EXTENT;
+  const face = faceExtent(fonts, s);
+  return s.textBoxTrim === 'none' ? face : trimmedExtent(fonts, s, face);
+}
+
+/**
+ * An inline box's content area trimmed by its own `text-box-trim` (CSS
+ * Inline 3, 5.1): its block-start side, its block-end side or both, to the
+ * edges `text-box-edge` names in its own font — which moves where its
+ * background and border are drawn on every line it is on, and nothing that
+ * lays the line out. The over side is the frame's top in either vertical
+ * flow (`reflectFrame` puts the lines back across whole), so in
+ * `vertical-lr`, where the block start is on the line's under side, the
+ * start trims the under side and the end the over.
+ */
+function trimmedExtent(
+  fonts: FontsLike,
+  s: ComputedStyle,
+  face: InlineDecoration,
+): InlineDecoration {
+  const trim = s.textBoxTrim;
+  const start = trim !== 'trim-end';
+  const end = trim !== 'trim-start';
+  const flipped = s.writingMode === 'vertical-lr';
+  const over = flipped ? end : start;
+  const under = flipped ? start : end;
+  return {
+    ascent: over ? edgeMetric(fonts, s, true) : face.ascent,
+    descent: under ? edgeMetric(fonts, s, false) : face.descent,
+  };
 }
 
 /** A border's width, or none where its style draws none. */
@@ -7033,6 +7064,57 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
   }
   cache.byStyle.set(style, extent);
   return extent;
+}
+
+/**
+ * How far above the baseline an inline box's over edge is that
+ * `text-box-edge` names, or below it its under edge: the face's ascent or
+ * descent for `text`, the height of a capital or an x for `cap` and `ex`,
+ * nothing for `alphabetic`, and an em box centred between the ascent and
+ * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
+ * here says. A face that gives no capital or x height has one synthesized
+ * from its size.
+ */
+export function edgeMetric(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  over: boolean,
+): number {
+  const face = faceExtentOf(fonts, style);
+  const kind = over
+    ? overEdge(style.textBoxEdge)
+    : underEdge(style.textBoxEdge);
+  switch (kind) {
+    case 'text':
+      return over ? face.ascent : face.descent;
+    case 'alphabetic':
+      return 0;
+    case 'cap':
+    case 'ex': {
+      const size = style.fontSize;
+      let metrics: FaceMetrics | null = null;
+      try {
+        metrics = fonts
+          .match(style.fontFamily, {
+            size,
+            weight: style.fontWeight,
+            style: style.fontStyle,
+          })
+          .metrics(size);
+      } catch {
+        // a face that cannot be had is measured as none
+      }
+      const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
+      return typeof measured === 'number' && measured > 0
+        ? measured
+        : size * (kind === 'cap' ? 0.7 : 0.5);
+    }
+    default: {
+      const centre = (face.ascent - face.descent) / 2;
+      const half = style.fontSize / 2;
+      return over ? centre + half : half - centre;
+    }
+  }
 }
 
 /** A first line in its `::first-line` fonts (`firstLineSetting`). */

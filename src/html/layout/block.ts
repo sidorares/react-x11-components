@@ -215,6 +215,7 @@ import {
   caretX,
   emptyLinePoint,
   faceExtentOf,
+  edgeMetric,
   featuresOf,
   isButton,
   joinsBefore,
@@ -227,13 +228,7 @@ import {
   widestWord,
   breaksBetweenLetters,
 } from './inline.js';
-import type {
-  FaceMetrics,
-  FontsLike,
-  InlineOptions,
-  InlineResult,
-} from './inline.js';
-import { overEdge, underEdge } from '../css/text-box.js';
+import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
 import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
 import {
   offsetMatrix,
@@ -6054,57 +6049,6 @@ function whiteSpaceAlone(box: Box): boolean {
       child.kind === 'text' ? makesNoLine(child) : phantom(child) === 1,
     )
   );
-}
-
-/**
- * How far above the baseline a root inline box's over edge is that
- * `text-box-edge` names, or below it its under edge: the face's ascent or
- * descent for `text`, the height of a capital or an x for `cap` and `ex`,
- * nothing for `alphabetic`, and an em box centred between the ascent and
- * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
- * here says. A face that gives no capital or x height has one synthesized
- * from its size.
- */
-function edgeMetric(
-  fonts: FontsLike,
-  style: ComputedStyle,
-  over: boolean,
-): number {
-  const face = faceExtentOf(fonts, style);
-  const kind = over
-    ? overEdge(style.textBoxEdge)
-    : underEdge(style.textBoxEdge);
-  switch (kind) {
-    case 'text':
-      return over ? face.ascent : face.descent;
-    case 'alphabetic':
-      return 0;
-    case 'cap':
-    case 'ex': {
-      const size = style.fontSize;
-      let metrics: FaceMetrics | null = null;
-      try {
-        metrics = fonts
-          .match(style.fontFamily, {
-            size,
-            weight: style.fontWeight,
-            style: style.fontStyle,
-          })
-          .metrics(size);
-      } catch {
-        // a face that cannot be had is measured as none
-      }
-      const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
-      return typeof measured === 'number' && measured > 0
-        ? measured
-        : size * (kind === 'cap' ? 0.7 : 0.5);
-    }
-    default: {
-      const centre = (face.ascent - face.descent) / 2;
-      const half = style.fontSize / 2;
-      return over ? centre + half : half - centre;
-    }
-  }
 }
 
 function firstLineIn(box: Box): LineBox | null {
