@@ -8961,9 +8961,52 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
   if (box.style.borderShape && edge.rect.w > 0 && edge.rect.h > 0) {
     const sb = shapedBorder(box, options);
-    edge.shape = sb.inner ?? sb.outer;
+    // a single shape's inside is in from its stroke's inner edge
+    edge.shape =
+      sb.inner ??
+      (sb.stroke > 0 ? insetOutline(sb.outer, sb.stroke / 2) : sb.outer);
   }
   return edge;
+}
+
+/**
+ * A shape moved in by `by` along its edges' normals, mitred at each
+ * corner, and bevelled where a miter would reach more than four times as
+ * far: the inner edge of a stroke `2 * by` wide along it. One polygon
+ * only; a shape of several, which may hold holes, is left as it is.
+ */
+function insetOutline(shape: ShapeOutline, by: number): ShapeOutline {
+  if (shape.polys.length !== 1) return shape;
+  const [p] = woundClockwise(shape.polys);
+  const n = p.length / 2;
+  if (n < 3) return shape;
+  // each edge's inward unit normal: right of its way round, y down
+  const normals: [number, number][] = [];
+  for (let i = 0; i < n; i += 1) {
+    const dx = p[2 * ((i + 1) % n)] - p[2 * i];
+    const dy = p[2 * ((i + 1) % n) + 1] - p[2 * i + 1];
+    const len = Math.hypot(dx, dy) || 1;
+    normals.push([-dy / len, dx / len]);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const [ux, uy] = normals[(i + n - 1) % n];
+    const [wx, wy] = normals[i];
+    const vx = p[2 * i];
+    const vy = p[2 * i + 1];
+    const dot = ux * wx + uy * wy;
+    // how far the miter reaches, as a multiple of `by`
+    const far = 1 + dot > 1e-9 ? 1 / Math.sqrt((1 + dot) / 2) : Infinity;
+    if (far <= 4) {
+      const mx = ux + wx;
+      const my = uy + wy;
+      const ml = Math.hypot(mx, my) || 1;
+      out.push(vx + (mx / ml) * far * by, vy + (my / ml) * far * by);
+    } else {
+      out.push(vx + ux * by, vy + uy * by, vx + wx * by, vy + wy * by);
+    }
+  }
+  return { polys: [out], rule: 'nonzero' };
 }
 
 function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
