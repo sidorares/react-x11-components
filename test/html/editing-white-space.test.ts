@@ -18,9 +18,9 @@ await preloadHtmlScripts();
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
 /** What a function of the page's comes to, through JSON. */
-async function inPage(code: string): Promise<unknown> {
+async function inPage(code: string, head = ''): Promise<unknown> {
   const page = await scriptedPage(
-    `<div id="host" contenteditable></div><script>
+    `${head}<div id="host" contenteditable></div><script>
      var host = document.getElementById('host');
      /** A join by delete with the caret at the start of the second
       *  block's first text, as Backspace there joins them. */
@@ -57,6 +57,22 @@ test('a block of other white space gives up its first line, in a span that keeps
     '<div>abc<span style="white-space:pre-wrap">def</span></div><div data-at="" style="white-space:pre-wrap">ghi</div>',
     '<div>abc<span style="white-space:pre"><b>def</b></span></div><div data-at="" style="white-space:pre"><b>ghi</b></div>',
     '<div>abc<span style="white-space:pre">def</span></div>',
+  ]);
+});
+
+test('a line after a block, in an element of its own white space, moves into the block keeping it', async () => {
+  const out = await inPage(
+    `return [
+       join('<div style="white-space:pre">abc</div><b data-at>def</b>'),
+       join('<div>abc</div><span data-at style="white-space:pre">def\\nghi</span>'),
+       join('<div>abc</div><span data-at class="keep"><b>def\\nghi</b>jkl</span>'),
+     ];`,
+    '<style>.keep { white-space: pre-line }</style>',
+  );
+  assert.deepEqual(out, [
+    '<div style="white-space:pre">abc<span style="white-space:normal"><b data-at="">def</b></span></div>',
+    '<div>abc<span data-at="" style="white-space:pre">def</span></div><span data-at="" style="white-space:pre">ghi</span>',
+    '<div>abc<span data-at="" class="keep" style="white-space: pre-line;"><b>def</b></span></div><span data-at="" class="keep"><b>ghi</b>jkl</span>',
   ]);
 });
 

@@ -5485,12 +5485,12 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
   /**
    * The first line of what `container` holds from its child `first` on,
-   * taken out of it: up to a block, a `<br>`, or a line feed where `feeds`
-   * says the white space keeps them, the break itself removed, and the
+   * taken out of it: up to a block, a `<br>`, or a line feed in a text whose
+   * own white space keeps them, the break itself removed, and the
    * inline elements it was in split around it. What is left of `container`
    * is taken out with it where nothing is.
    */
-  function takeFirstLine(container: Any, first: Any, feeds: boolean): Any {
+  function takeFirstLine(container: Any, first: Any): Any {
     var range = document.createRange();
     range.setStartBefore(first);
     var br: Any = null;
@@ -5510,7 +5510,11 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         endOffset = getNodeIndex(at);
         break;
       }
-      if (feeds && at.nodeType == 3 && at.data.indexOf('\n') >= 0) {
+      if (
+        at.nodeType == 3 &&
+        at.data.indexOf('\n') >= 0 &&
+        keepsFeeds(computedStyle(at.parentNode, 'whiteSpace'))
+      ) {
         feed = at;
         endNode = at;
         endOffset = at.data.indexOf('\n');
@@ -5527,19 +5531,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     // whether each node the line is of, at the container's level, sets a
     // white space of its own, which it keeps wherever it goes
     var own = true;
-    var any = false;
     var context = computedStyle(container, 'whiteSpace');
+    var owned: string[] = [];
     for (var top: Any = container.firstChild; top; top = top.nextSibling) {
       if (!range.intersectsNode(top)) continue;
       if (top == endNode && endOffset == 0) continue;
-      any = true;
-      if (top.nodeType != 1 || computedStyle(top, 'whiteSpace') == context) {
+      var its = top.nodeType == 1 ? computedStyle(top, 'whiteSpace') : '';
+      if (!its || its == context) {
         own = false;
         break;
       }
+      owned.push(its);
     }
     var line = range.extractContents();
-    lineSetsOwn = own && any;
+    lineOwns = own && owned.length ? owned : null;
     // what the break was in, which may hold nothing now
     var left: Any = null;
     if (br) {
@@ -5561,14 +5566,27 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return line;
   }
 
-  /** Whether the last line `takeFirstLine` took was of elements each with a
-   *  white space of its own, which need no `<span>` to keep it. */
-  var lineSetsOwn = false;
+  /** The white space of each node at the top of the last line
+   *  `takeFirstLine` took, where each is an element with one of its own,
+   *  which needs no `<span>` to keep it; null where one is not. */
+  var lineOwns: string[] | null = null;
 
   /** A line of `whiteSpace`, in a `<span>` that keeps it, where its nodes
-   *  do not each keep their own. */
+   *  do not each keep their own. One that does keeps it in its `style` as
+   *  well, as Chromium and Gecko write it there whatever set it (WPT's
+   *  join-different-white-space-style tests with a class): a class that
+   *  set it may not reach where it goes. */
   function lineKeeping(line: Any, whiteSpace: string): Any {
-    if (lineSetsOwn) return line;
+    if (lineOwns) {
+      var i = 0;
+      for (var top: Any = line.firstChild; top; top = top.nextSibling) {
+        var its = lineOwns[i++];
+        if (its && top.nodeType == 1 && !top.style.whiteSpace) {
+          top.style.whiteSpace = its;
+        }
+      }
+      return line;
+    }
     var span = document.createElement('span');
     span.setAttribute('style', 'white-space:' + whiteSpace);
     span.appendChild(line);
@@ -6021,11 +6039,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       if (kept) {
         var where = endBlock;
         while (where.parentNode != startBlock) where = where.parentNode;
-        var line = takeFirstLine(
-          endBlock,
-          endBlock.firstChild,
-          keepsFeeds(kept),
-        );
+        var line = takeFirstLine(endBlock, endBlock.firstChild);
         startBlock.insertBefore(lineKeeping(line, kept), where);
         removeIfEmpty(endBlock, startBlock);
         removeExtraneousLineBreaksAtTheEndOf(startBlock);
@@ -6095,12 +6109,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // a line of other white space moves alone, keeping it
       var after = referenceNode.nextSibling;
+      // what follows a block in its parent is a line of its own white
+      // space, which an element of it may set (WPT's
+      // join-different-white-space-style-left-paragraph-and-right-line)
       var kept =
         after && !isBlockNode(after)
-          ? joinedWhiteSpace(startBlock, endBlock)
+          ? joinedWhiteSpace(startBlock, after.nodeType == 1 ? after : endBlock)
           : null;
       if (kept) {
-        var line = takeFirstLine(endBlock, after, keepsFeeds(kept));
+        var line = takeFirstLine(endBlock, after);
         startBlock.appendChild(lineKeeping(line, kept));
         removeExtraneousLineBreaksAtTheEndOf(startBlock);
         restoreStatesAndValues(overrides);
@@ -6165,11 +6182,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         if (isHtmlElement(startBlock.lastChild, 'br')) {
           startBlock.removeChild(startBlock.lastChild);
         }
-        var line = takeFirstLine(
-          endBlock,
-          endBlock.firstChild,
-          keepsFeeds(kept),
-        );
+        var line = takeFirstLine(endBlock, endBlock.firstChild);
         startBlock.appendChild(lineKeeping(line, kept));
         removeIfEmpty(endBlock, null);
         removeExtraneousLineBreaksAtTheEndOf(startBlock);
