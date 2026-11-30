@@ -10323,6 +10323,40 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
+  // WPT popover-active-document, dialog-active-document,
+  // popover-move-documents: "check popover validity" and showModal()'s
+  // fully active document, and the expected document after the events
+  const doc = await hosted(
+    '<iframe id="f" srcdoc="<p>f</p>"></iframe><div id="p" popover></div>' +
+      '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const tried = (f) => { try { f(); return "shown"; } catch (e) { return e.name; } };' +
+      'const away = document.implementation.createHTMLDocument();' +
+      'const q = away.createElement("div"); q.popover = "auto"; away.body.append(q);' +
+      'const d = away.createElement("dialog"); away.body.append(d);' +
+      'seen.push(tried(() => q.showPopover()), q.matches(":popover-open"));' +
+      'seen.push(tried(() => d.showModal()), d.open);' +
+      'const p2 = document.createElement("div"); p2.popover = "auto"; document.body.append(p2);' +
+      'const shown = document.createElement("dialog"); document.body.append(shown);' +
+      'p2.showPopover(); shown.show(); seen.push(p2.matches(":popover-open")); shown.close();' +
+      'const p = document.getElementById("p"), f = document.getElementById("f");' +
+      'const moved = () => {' +
+      '  if (!f.contentDocument || !f.contentDocument.body) return setTimeout(moved, 10);' +
+      '  p.addEventListener("beforetoggle", () => f.contentDocument.body.append(p), { once: true });' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'moved();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'InvalidStateError,false,InvalidStateError,false,false,InvalidStateError,false',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
   // WPT popover-removal-hides: HTML's popover removing steps hide it as
   // "hide popover" does, so a child shown from an invoker in it goes too
