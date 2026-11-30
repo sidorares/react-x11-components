@@ -875,7 +875,7 @@ test("what content-visibility: hidden skips is laid out for a page's read of it"
     '<style>body{margin:0}#outer{width:100px;margin:8px;padding:2px;' +
       'content-visibility:hidden}#inner{margin:25px;width:50px;height:50px}' +
       '#abs{position:absolute;top:10px;left:20px;width:30%;height:5px}' +
-      '#pct{width:50%;height:7px}</style>' +
+      '#pct{width:50%;height:7px}#after{margin:16px 0}</style>' +
       '<div id="outer"><div id="inner"></div><div id="pct"></div>' +
       '<div id="abs"></div></div><p id="after">after</p>',
   );
