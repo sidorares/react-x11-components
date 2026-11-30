@@ -35,6 +35,8 @@ import {
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
+import { MASK_LAYERS } from './css/shape-masks.js';
+import type { ShapeMask } from './css/shape-masks.js';
 import type { RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseMath } from './css/calc.js';
@@ -2221,6 +2223,11 @@ const CONTEXT_COPY = 'rx-context copy ';
 /** The id of a `<clipPath>` made of a basic shape (`clipCopies`). */
 const CLIP_COPY = 'rx-clip-copy-\u2063';
 
+/** The ids of what a drawing's element's CSS mask is made into
+ *  (`maskCopied`): its `<mask>`, its gradients, and a `<mask>` a layer
+ *  names copied with the type the layer's mode gives it. */
+const MASK_COPY_ID = 'rx-mask-copy-\u2063';
+
 /** What a `<use>` says of where its element goes, and not of how it looks:
  *  the rest is the group's the element is drawn in. */
 const USE_PLACEMENT = new Set([
@@ -2421,6 +2428,166 @@ function copyTree(
     );
     return { ...own, 'clip-path': `url(#${id})` };
   };
+  /** The `<mask>`s a drawing's element's CSS mask is made into, and what
+   *  they hold, which the cascade laid down as layers (`MASK_LAYERS`):
+   *  `SvgView` masks by a `<mask>` alone. Under ids no document can name. */
+  const maskCopies: Element[] = [];
+  let maskIds = 0;
+  const maskCopied = (
+    own: ShapeStyle,
+    resolve: boolean,
+    depth: number,
+    size: number,
+    styles: ReadonlyMap<Element, ShapeStyle> | null,
+  ): ShapeStyle => {
+    const value = own.mask;
+    if (!value?.startsWith(MASK_LAYERS)) return own;
+    let spec: ShapeMask;
+    try {
+      spec = JSON.parse(value.slice(MASK_LAYERS.length)) as ShapeMask;
+    } catch {
+      return { ...own, mask: 'none' };
+    }
+    const id = (): string => `${MASK_COPY_ID}${maskIds++}`;
+    const n = (v: number): string => String(+v.toFixed(4));
+    const content: Element[] = [];
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    const reach = (x: number, y: number, w: number, h: number): void => {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w);
+      y1 = Math.max(y1, y + h);
+    };
+    for (const layer of spec.layers) {
+      if (layer.mask && layer.fill) {
+        // the `<mask>` over the element's fill box, as the `mask` property
+        // would draw it; a copy of it where the layer says its type
+        let ref = layer.mask;
+        if (layer.type) {
+          ids ??= idsUnder(root);
+          const target =
+            ids.get(ref) ?? elementById(documentOf(root), ref) ?? null;
+          if (!target || localName(target.name) !== 'mask') continue;
+          const typed = copy(target, resolve, depth + 1, false, styles, size);
+          ref = id();
+          typed.attribs.id = ref;
+          typed.attribs['mask-type'] = layer.type;
+          if (typed.attribs.style) {
+            typed.attribs.style += `;mask-type:${layer.type}`;
+          }
+          maskCopies.push(typed);
+        } else {
+          urlIds('rect', { mask: `url(#${ref})` }, (named) =>
+            bring(named, resolve, depth, size, styles),
+          );
+        }
+        const [x, y, w, h] = layer.fill;
+        reach(x, y, w, h);
+        content.push(
+          new Element(
+            'rect',
+            {
+              x: n(x),
+              y: n(y),
+              width: n(w),
+              height: n(h),
+              fill: 'white',
+              mask: `url(#${ref})`,
+            },
+            [],
+          ),
+        );
+        continue;
+      }
+      if (!layer.tiles || !layer.line || !layer.stops) continue;
+      const gradient = id();
+      const [gx1, gy1, gx2, gy2] = layer.line;
+      maskCopies.push(
+        new Element(
+          'linearGradient',
+          {
+            id: gradient,
+            gradientUnits: 'userSpaceOnUse',
+            x1: n(gx1),
+            y1: n(gy1),
+            x2: n(gx2),
+            y2: n(gy2),
+          },
+          layer.stops.map(
+            ([offset, color, opacity]) =>
+              new Element(
+                'stop',
+                {
+                  offset: n(offset),
+                  'stop-color': color,
+                  'stop-opacity': n(opacity),
+                },
+                [],
+              ),
+          ),
+        ),
+      );
+      const clip = layer.clip;
+      for (const [tx, ty, tw, th] of layer.tiles) {
+        // the tile cut to where the layer may paint, its gradient from the
+        // tile's corner all the same
+        let ax = tx;
+        let ay = ty;
+        let bx = tx + tw;
+        let by = ty + th;
+        if (clip) {
+          ax = Math.max(ax, clip[0]);
+          ay = Math.max(ay, clip[1]);
+          bx = Math.min(bx, clip[0] + clip[2]);
+          by = Math.min(by, clip[1] + clip[3]);
+        }
+        if (!(bx > ax && by > ay)) continue;
+        reach(ax, ay, bx - ax, by - ay);
+        const rect = new Element(
+          'rect',
+          {
+            x: n(ax - tx),
+            y: n(ay - ty),
+            width: n(bx - ax),
+            height: n(by - ay),
+            fill: `url(#${gradient})`,
+          },
+          [],
+        );
+        content.push(
+          new Element('g', { transform: `translate(${n(tx)} ${n(ty)})` }, [
+            rect,
+          ]),
+        );
+      }
+    }
+    const mask = id();
+    const region =
+      x1 > x0 && y1 > y0
+        ? { x: n(x0), y: n(y0), width: n(x1 - x0), height: n(y1 - y0) }
+        : { x: '0', y: '0', width: '0', height: '0' };
+    const made = new Element(
+      'mask',
+      {
+        id: mask,
+        maskUnits: 'userSpaceOnUse',
+        maskContentUnits: 'userSpaceOnUse',
+        'mask-type': 'alpha',
+        ...region,
+      },
+      content,
+    );
+    content.forEach((child, i) => {
+      child.parent = made;
+      child.prev = content[i - 1] ?? null;
+      child.next = content[i + 1] ?? null;
+    });
+    maskCopies.push(made);
+    return { ...own, mask: `url(#${mask})` };
+  };
   /** What the drawing names outside the root, copied, by its id: an
    *  element a `<use>` in a `<clipPath>` names, and one a `url(#…)` names
    *  (`urlIds`) — a marker, a gradient, a clip path. `SvgView` looks a
@@ -2496,7 +2663,10 @@ function copyTree(
     const attribs = { ...el.attribs };
     if (scheme) workOutColours(attribs, scheme);
     if (own) {
-      restyle(attribs, clipCopied(own));
+      restyle(
+        attribs,
+        maskCopied(clipCopied(own), resolve, depth, inherited, styles),
+      );
       placeBy(attribs, own, localName(el.name), el === root);
     }
     // its own font size, which an `em` in its lengths is of, written out
@@ -2543,7 +2713,7 @@ function copyTree(
   const tree = copy(root, true);
   const defs: Element[] = [];
   for (const el of brought.values()) if (el) defs.push(el);
-  defs.push(...contextCopies, ...clipCopies);
+  defs.push(...contextCopies, ...clipCopies, ...maskCopies);
   if (defs.length) tree.children.push(new Element('defs', {}, defs));
   return tree;
 }

@@ -105,6 +105,8 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
+import { lineAngle, stopOffsets } from './css/style.js';
+export { lineAngle, stopOffsets };
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { cornerInset, cornerReach } from './css/corner-shape.js';
 import {
@@ -13610,25 +13612,6 @@ function linearGradient(
   return g;
 }
 
-/** A linear gradient's angle across a box `w` by `h`: its own, or the
- *  one a corner gives it there, whose perpendicular runs through the other
- *  two corners. */
-export function lineAngle(
-  gradient: LinearGradient,
-  w: number,
-  h: number,
-): number {
-  if (!gradient.corner) return gradient.angle;
-  const turn = Math.atan2(h, w);
-  return gradient.corner === 'top right'
-    ? turn
-    : gradient.corner === 'bottom right'
-      ? Math.PI - turn
-      : gradient.corner === 'bottom left'
-        ? Math.PI + turn
-        : 2 * Math.PI - turn;
-}
-
 /** How many times a repeating gradient's stops are laid down across a box
  *  at most: past it, a period is a few pixels or none across a large box,
  *  and the gradient is drawn as its average colour, as CSS lets one too
@@ -13792,38 +13775,6 @@ function stopsOf(
     }
     g.addColorStop(offsets[i], colors[i]);
   }
-}
-
-/**
- * Where each of a gradient's stops is along a line `length` long, as a
- * fraction of it (CSS Images 3, 3.5.1): a stop without a position is
- * spread evenly between its neighbours', the first at 0 and the last at 1
- * where they have none, and none is before the one before it.
- */
-export function stopOffsets(stops: GradientStop[], length: number): number[] {
-  const at: (number | null)[] = stops.map((stop) =>
-    stop.at === null
-      ? null
-      : length > 0
-        ? resolve(stop.at, length) / length
-        : 0,
-  );
-  if (at[0] === null) at[0] = 0;
-  if (at[at.length - 1] === null) at[at.length - 1] = 1;
-  for (let i = 1; i < at.length; i += 1) {
-    if (at[i] === null) {
-      // spread the ones without a position between the ones with
-      let j = i;
-      while (at[j] === null) j += 1;
-      const from = at[i - 1]!;
-      const to = at[j]!;
-      for (let k = i; k < j; k += 1) {
-        at[k] = from + ((to - from) * (k - i + 1)) / (j - i + 1);
-      }
-    }
-    at[i] = Math.max(at[i]!, at[i - 1]!);
-  }
-  return at as number[];
 }
 
 /** What a gradient fills with: the context's gradient, or the one colour

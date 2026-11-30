@@ -7406,6 +7406,20 @@ comes to no colour is dropped, as CSS drops it, and the earlier one stands.
 a `light-dark()` picks by is in `keptAs`, since a raster is kept by what it was
 drawn from.
 
+**A CSS mask on a drawing's element is a `<mask>` of the copy's**
+(`css/shape-masks.ts`, `maskCopied` in `svg.ts`). `SvgView` masks by a
+`<mask>` alone, so the cascade lays the element's mask layers down in its
+fill box, stroke box or viewport (`drawingMask`, through the clock's
+`referenceBox`), each gradient layer's tiles placed and repeated as a
+background's, and the copy makes a `<mask>` of `mask-type: alpha` of
+them, a luminance layer's stops made white at their luminance. A single
+`url(#id)` layer is the `mask` property itself. Three things are
+load-bearing. **A gradient's stops are written as hex**: a stop colour
+`SvgView` reads `rgb()` of draws no gradient, and the mask came out whole.
+**A fetched image is no layer yet**: a `<mask>` can hold no image here, so
+such a layer is transparent, as one that cannot be had is (CSS Masking 1,
+7.2). And **layers are added whatever `mask-composite` says**.
+
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
 copy inherits from the `<use>` (SVG 2, 5.5.3). So one element can have two

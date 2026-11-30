@@ -16,6 +16,7 @@
 // could possibly match it. That is the same index a browser keeps, and it is
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
+import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
 import { Element as DomElement, isDocument, isTag } from 'domhandler';
@@ -11040,7 +11041,8 @@ export class Cascade {
           !inCopy &&
           el !== root &&
           (presentedMotion(el) !== null ||
-            (!!inline && INLINE_MOTION.test(inline)) ||
+            (!!inline &&
+              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
             clipsToShape(el));
         if (!ruled && !placed && !presented && !inlineVars && !moves) {
           each(el, null);
@@ -11128,6 +11130,8 @@ export class Cascade {
       };
       let own: Record<string, string> | null = null;
       let motion: ShapeMotion | null = null;
+      /** Its CSS mask's declarations, in cascade order (`drawingMask`). */
+      let masks: [string, string][] | null = null;
       for (const c of candidates) {
         for (const d of pick(c)) {
           if (isShapeMotion(d.prop)) {
@@ -11137,6 +11141,15 @@ export class Cascade {
               ? substituteIn(d.value, custom, this._ifEnv)
               : d.value;
             if (raw !== null) motion = addMotion(motion, d.prop, raw);
+            continue;
+          }
+          if (isShapeMask(d.prop)) {
+            // the root's mask is its box's, which the document draws
+            if (isRoot || !el) continue;
+            const raw = d.vars
+              ? substituteIn(d.value, custom, this._ifEnv)
+              : d.value;
+            if (raw !== null) (masks ??= []).push([d.prop, raw]);
             continue;
           }
           if (!isShapeProp(d.prop)) continue;
@@ -11195,6 +11208,12 @@ export class Cascade {
           ctx,
           this.shapeAnimations,
         );
+      }
+      // its CSS mask, laid down in its boxes as the layers its copy makes a
+      // `<mask>` of (`maskCopied`)
+      if (masks && el && !isRoot) {
+        own ??= {};
+        own.mask = drawingMask(masks, el, root, own, ctx, this.shapeAnimations);
       }
       if (el && !isRoot) motion = underAttributes(el, motion);
       const clock = this.shapeAnimations;
@@ -12700,7 +12719,13 @@ export function drawingVars(
     if (el !== root && (presentedMotion(el) || clipsToShape(el))) return true;
     // the root's own custom properties are its box's already
     const style = el.attribs.style;
-    if (el !== root && style && INLINE_MOTION.test(style)) return true;
+    if (
+      el !== root &&
+      style &&
+      (INLINE_MOTION.test(style) || INLINE_MASK.test(style))
+    ) {
+      return true;
+    }
     if (style && (hasVar(style) || (el !== root && style.includes('--')))) {
       return true;
     }
@@ -12795,7 +12820,9 @@ function ownCustoms(el: Element): Map<string, string> | null {
 function declaresShape(declarations: readonly Declaration[]): boolean {
   for (const d of declarations) {
     if (GEOMETRY_OF[d.prop]) continue;
-    if (isShapeProp(d.prop) || isShapeMotion(d.prop)) return true;
+    if (isShapeProp(d.prop) || isShapeMotion(d.prop) || isShapeMask(d.prop)) {
+      return true;
+    }
   }
   return false;
 }
@@ -12825,7 +12852,7 @@ function pushInlineShapes(
   tree: ShadowRoot | null,
 ): void {
   const declarations = parseDeclarations(inline).filter(
-    (d) => isShapeProp(d.prop) || isShapeMotion(d.prop),
+    (d) => isShapeProp(d.prop) || isShapeMotion(d.prop) || isShapeMask(d.prop),
   );
   pushInline(out, declarations, context, tree);
 }
