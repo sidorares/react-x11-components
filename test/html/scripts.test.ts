@@ -9814,9 +9814,9 @@ test('a focus a script asks for is told before focus() returns: a control just p
       // a button put in this task has no stop yet
       '  var b = document.createElement("button"); b.id = "b"; b.textContent = "b"; document.body.appendChild(b);' +
       '  b.focus(); log.push("focused b:" + (document.activeElement === b));' +
-      // a modal dialog with nothing to focus takes the focus from what had
-      // it, and gives it back as it closes, in the same task
-      '  dt.focus(); d.showModal(); d.close();' +
+      // a modal dialog with nothing to focus takes the focus itself from
+      // what had it, and gives it back as it closes, in the same task
+      '  dt.focus(); d.showModal(); log.push("dialog:" + (document.activeElement === d)); d.close();' +
       '  log.push("back:" + (document.activeElement === dt));' +
       '  document.getElementById("out").textContent = JSON.stringify(log);' +
       '});</script>',
@@ -9824,7 +9824,7 @@ test('a focus a script asks for is told before focus() returns: a control just p
   for (let i = 0; i < 40 && !doc.text('out'); i += 1) await settle(20);
   assert.deepEqual(
     JSON.parse(doc.text('out') || 'null'),
-    ['in:b', 'focused b:true', 'in:dt', 'in:dt', 'back:true'],
+    ['in:b', 'focused b:true', 'in:dt', 'in:d', 'dialog:true', 'in:dt', 'back:true'],
     doc.logs.join('\n'),
   );
 });
@@ -10730,6 +10730,24 @@ test('a modal dialog with nothing in it to focus keeps the keys in the document,
   await settle();
   assert.equal(doc.byId('d').attribs.open, undefined);
   assert.equal(doc.text('out'), 'closed');
+});
+
+test('a dialog with nothing in it to focus is focused itself, shown or modal, and is the activeElement', async () => {
+  // WPT dialog-showModal, show-modal-focusing-steps, dialog-focus-shadow:
+  // HTML 4.11.4.2's dialog focusing steps fall back on the dialog
+  const doc = await hosted(
+    '<dialog id="m"><p>m</p></dialog><dialog id="s"><p>s</p></dialog><p id="out"></p><script>' +
+      'var m = document.getElementById("m"), s = document.getElementById("s"), r = [];' +
+      'm.showModal(); r.push(document.activeElement.id, m.matches(":focus")); m.close();' +
+      's.show(); r.push(document.activeElement.id); s.close();' +
+      'r.push(document.activeElement === document.body);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'm|true|s|true',
+  );
 });
 
 test('a dialog open by its attribute is one of the open dialogs, and of its window close watchers, so Escape closes it where its closedby lets it and passes over one it does not', async () => {

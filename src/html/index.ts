@@ -54,7 +54,6 @@ import {
   attr,
   flatParentOf,
   isElement,
-  isModal,
   isXmlType,
   tagOf,
 } from './dom.js';
@@ -2215,15 +2214,24 @@ function documentInteraction(
       // one with nothing mounted yet to take it is told it has it next
       // (`told`), and shows as this ask says
       if (!took && !focusableElement(el)) now.forms.scriptFocus(null);
-      // A modal dialog with nothing in it that takes the focus takes it
-      // itself (HTML 4.11.4.2, the dialog focusing steps), where nothing of
-      // the page around it may keep it: the document does, so the keys —
-      // Escape, which closes the dialog — still reach it.
-      if (!took && isModal(el) && root.current) {
-        root.current.focus();
-        // and what had it hears it go now, so that its getting it back
-        // when the dialog closes, in the same task, is news to it
+      // A dialog with nothing in it that takes the focus takes it itself
+      // (HTML 4.11.4.2, the dialog focusing steps), and is the page's
+      // `activeElement`, as a browser's is. No widget or stop is mounted
+      // for one, so the focus is held as it is for an element still to
+      // mount one (`told`): the keys — Escape, which closes a modal one —
+      // come through the document and are told at the dialog.
+      if (
+        !took &&
+        tagOf(el) === 'dialog' &&
+        attr(el, 'open') !== undefined &&
+        root.current
+      ) {
+        // what had it hears it go now, so that its getting it back when
+        // the dialog closes, in the same task, is news to it
         now.forms.letGo();
+        now.forms.focused(el, true);
+        now.forms.owe(el);
+        now.stops.hold();
         return true;
       }
       return took;
