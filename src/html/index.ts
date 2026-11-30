@@ -50,13 +50,7 @@ import type {} from 'react-x11/jsx-runtime';
 import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
 import { useFontPrewarm } from '../internal/prewarm.js';
 import { hx } from './hx.js';
-import {
-  attr,
-  flatParentOf,
-  isElement,
-  isXmlType,
-  tagOf,
-} from './dom.js';
+import { attr, flatParentOf, isElement, isXmlType, tagOf } from './dom.js';
 import { focusableElement } from './focus.js';
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';

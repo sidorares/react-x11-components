@@ -9824,7 +9824,15 @@ test('a focus a script asks for is told before focus() returns: a control just p
   for (let i = 0; i < 40 && !doc.text('out'); i += 1) await settle(20);
   assert.deepEqual(
     JSON.parse(doc.text('out') || 'null'),
-    ['in:b', 'focused b:true', 'in:dt', 'in:d', 'dialog:true', 'in:dt', 'back:true'],
+    [
+      'in:b',
+      'focused b:true',
+      'in:dt',
+      'in:d',
+      'dialog:true',
+      'in:dt',
+      'back:true',
+    ],
     doc.logs.join('\n'),
   );
 });
@@ -10744,10 +10752,7 @@ test('a dialog with nothing in it to focus is focused itself, shown or modal, an
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
-  assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
-    'm|true|s|true',
-  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'm|true|s|true');
 });
 
 test('a dialog open by its attribute is one of the open dialogs, and of its window close watchers, so Escape closes it where its closedby lets it and passes over one it does not', async () => {
