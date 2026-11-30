@@ -3065,6 +3065,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** What had the focus as the document went into the back-forward cache,
+   *  until something else is told of the focus (`dispatch`). */
+  private _keptFocus: Element | null = null;
   /** The document in the back-forward cache let go of, with the page it is
    *  in (`ScriptRunner._letGo`): what it holds another asked about. */
   letGo: (() => void) | null = null;
@@ -3293,6 +3296,22 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
+    // a document's fully active state changes, its focused area of the
+    // document will stay the same"): the blur `<Html>` reports as it is
+    // hidden is never told, nor the focus of the same element as it is
+    // shown again (WPT's `back-forward-cache/focus.html`)
+    if (event.type === 'focusout' || event.type === 'focusin') {
+      if (this.entries?.frozen) {
+        if (event.type === 'focusout') this._keptFocus = event.target;
+        return true;
+      }
+      const kept = this._keptFocus;
+      this._keptFocus = null;
+      if (event.type === 'focusin' && kept && event.target === kept) {
+        return true;
+      }
+    }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
     // this document, whose view core's focus never went into, hears it in

@@ -415,6 +415,36 @@ test('a document left is kept, and a step back shows it again as it was, told pa
   assert.equal(logs.filter((l) => l.endsWith(' loaded')).length, 2);
 });
 
+test('a kept document keeps its focus: no blur as it goes, no focus as it is shown, and its activeElement is what it was', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("load", function () {' +
+          '  var i = document.createElement("input"); i.id = "t";' +
+          '  i.onfocus = function () { say("input focus"); };' +
+          '  i.onblur = function () { say("input blur"); };' +
+          '  document.body.appendChild(i); i.focus();' +
+          '});' +
+          'addEventListener("pagehide", function () { say("active " + document.activeElement.id); });' +
+          'addEventListener("pageshow", function (e) { if (e.persisted) setTimeout(function () { say("shown active " + document.activeElement.id); }, 50); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a input focus');
+  await settle(60);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await until(doc, 'a shown active t');
+  const said = doc.logs.filter((l) => /^a (input|active)/.test(l));
+  assert.deepEqual(said, ['a input focus', 'a active t'], doc.logs.join('\n'));
+});
+
 test('what a session keeps goes as its window leaves its group, since a slot in that group is nothing to come back to', async () => {
   for (const [policy, kept] of [
     ['unsafe-none', 1],

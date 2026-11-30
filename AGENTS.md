@@ -5917,6 +5917,11 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
+  as it is hidden is not told, nor the focus of the same element as it is
+  shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
+  as a kept document hides or shows is dropped there, never held for
+  `pageshow`.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
