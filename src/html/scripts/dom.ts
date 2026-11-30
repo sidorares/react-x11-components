@@ -278,6 +278,14 @@ export function installDom(
       if (takesNotes) takeReactions();
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
+      if (
+        afterPopoverOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterPopoverOp();
+      }
     } else if (
       customElementsDefined &&
       !copying &&
@@ -479,6 +487,9 @@ export function installDom(
   /** What an op that changes the tree is followed by, where something waits
    *  to hear that a frame left the document (`abortDetached`). */
   let afterMutation: (() => void) | null = null;
+  /** What an op that changes the tree is followed by while a popover shows
+   *  in a stack: a popover taken out takes those above it (`popoversGone`). */
+  let afterPopoverOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -16250,6 +16261,9 @@ export function installDom(
       if (!popoverShowing(el)) return;
       const state = popoverState(el);
       state.mode = effective;
+      if (effective === 'auto' || effective === 'hint') {
+        afterPopoverOp = popoversGone;
+      }
       if (effective === 'auto') autoPopovers.push(el);
       else if (effective === 'hint') {
         hintPopovers.push(el);
@@ -16358,6 +16372,34 @@ export function installDom(
       if (!nested) state.hiding = false;
       hidingPopovers -= 1;
     }
+  };
+  /** HTML's popover removing steps, for what is above one in its stack:
+   *  the host hides a popover taken out of the document, and this hides,
+   *  firing nothing, the popovers its stack had above it, and the hints
+   *  that hung off an auto one (HTML 6.12, "hide popover" given false,
+   *  false, false). */
+  const popoversGone = (): void => {
+    const quiet = (gone: Any): void => {
+      const state = popoverState(gone);
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
+      state.trigger = null;
+      state.mode = null;
+    };
+    for (const stack of [autoPopovers, hintPopovers]) {
+      const cut = stack.findIndex((at) => !popoverShowing(at));
+      if (cut < 0) continue;
+      const taken = stack.splice(cut);
+      if (stack === autoPopovers && taken.includes(hintStackParent)) {
+        taken.push(...hintPopovers.splice(0));
+        hintStackParent = null;
+      }
+      for (const at of taken.reverse()) {
+        if (popoverShowing(at)) hidePopoverOf(at, false, false, false);
+        else quiet(at);
+      }
+    }
+    if (!autoPopovers.length && !hintPopovers.length) afterPopoverOp = null;
   };
   /** Whether an element a script set as `el`'s reflected element still
    *  counts (HTML 2.6.1, "get the attr-associated element"): it is a
