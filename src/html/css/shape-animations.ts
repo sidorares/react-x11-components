@@ -140,6 +140,9 @@ export class ShapeAnimations {
   /** Where an element takes up its user space (`getBBox`), for a
    *  `transform-box: fill-box`; null where it cannot be measured. */
   bbox: ((el: Element) => ShapeBox | null) | null = null;
+  /** And its stroke bounding box, where it is a container: what is in it
+   *  grown by the strokes it has (`strokeBoxOf`). */
+  strokeBox: ((el: Element) => ShapeBox | null) | null = null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
@@ -334,6 +337,10 @@ export class ShapeAnimations {
     which: string | null,
     own: Record<string, string> | null,
   ): ShapeBox {
+    if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
+      const box = this.strokeBox?.(el) ?? null;
+      if (box) return box;
+    }
     if (which === 'fill-box' || which === 'stroke-box') {
       const box = this.bbox?.(el) ?? null;
       // the stroke's box is the fill's grown by half the stroke's width
@@ -376,6 +383,9 @@ export class ShapeAnimations {
     };
   }
 }
+
+/** The elements whose stroke box is what they hold's (`strokeBoxOf`). */
+const CONTAINERS = new Set(['g', 'a', 'switch', 'svg']);
 
 /** A length, or a percentage of `of`. */
 function lengthOf(len: Len, of: number): number {
