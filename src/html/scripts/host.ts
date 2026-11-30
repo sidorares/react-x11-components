@@ -201,6 +201,12 @@ import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
 import {
+  counterStyleDescriptorText,
+  counterStyleDescriptorsWork,
+  counterStyleNameAllowed,
+  counterStyleRuleParts,
+} from '../css/counter-styles.js';
+import {
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -1031,6 +1037,11 @@ export interface HandleInternals {
     element: Element | null,
     kind: 'change' | 'changing',
   ): { block: Element | null; inline: Element | null } | null;
+  /** The snap containers, the viewport as null, whose snap targets a
+   *  layout or a restyle changed where nothing scrolled them, since this
+   *  was last asked: what owes a `scrollsnapchange` with no `scrollend` to
+   *  tell it (`HtmlViewNode.takeSnapsLaidOut`). */
+  takeSnapsLaidOut?(): (Element | null)[];
   /** Whether the user's scroll of a scroll container, the viewport's for
    *  null, is still under way to where it snaps, which its `scrollend`
    *  waits for (`HtmlViewNode.scrollGestureOwed`). */
@@ -1217,6 +1228,20 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** A `navigator.locks` op where this realm's locks are another thread's:
+   *  a worker's, whose page process holds the origin's (`page-channels.ts`),
+   *  which tells it what it was granted and what was stolen as
+   *  `__lockGranted` and `__lockStolen`. `client` is this realm's, which
+   *  its requests and releases go by. */
+  locks?(
+    origin: string,
+    client: string,
+    op: 'request' | 'release' | 'query',
+    id: number,
+    name: string,
+    exclusive: boolean,
+    flags: string,
+  ): Primitive;
   userAgent: string;
   language: string;
   /** The label of the encoding the host decoded the document from. */
@@ -1373,6 +1398,9 @@ const FRAME_SIZE = { width: 300, height: 150 };
  *  (`_loadsFrame`): a document that frames itself is refused before this, and a
  *  chain of others' stops here. */
 const MAX_FRAME_DEPTH = 32;
+/** An address whose document is a blank one or a `srcdoc`, with a query or
+ *  a fragment or neither: of the origin of what made it (HTML 7.1.1). */
+const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
  *  or an `::after`, and the highlights (`highlightKey`). */
@@ -2653,6 +2681,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
+  readonly frozen?: boolean;
 }
 
 /**
@@ -2731,6 +2761,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each frame's navigable's name (HTML 7.3.1, target name), where its
+   *  window set one or its `name` attribute changed: what the next document
+   *  it shows is named, whichever realm runs it. Its `name` attribute until
+   *  then (`DomHost.frameName`). */
+  readonly frameNames = new WeakMap<Element, string>();
   readonly inert = new WeakSet<Element>();
   /** The domain `document.domain` was set to (HTML 7.5.2), by the document
    *  whose origin it is (`DomHost._originRoot`): two documents are of one
@@ -3030,6 +3065,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** The document in the back-forward cache let go of, with the page it is
+   *  in (`ScriptRunner._letGo`): what it holds another asked about. */
+  letGo: (() => void) | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -4538,11 +4576,29 @@ export class DomHost {
    */
   snapEvent(el: Element | null, kind: 'change' | 'changing'): void {
     if (this._disposed || !this.entries) return;
+    const told = this._snapChangeOf(el, kind);
+    if (!told) return;
+    this.entries.call('__snapEvent', [
+      told[0],
+      kind === 'change' ? 'scrollsnapchange' : 'scrollsnapchanging',
+      told[1],
+      told[2],
+    ]);
+  }
+
+  /** A snap container's targets as its `kind` of snap event tells them,
+   *  where they are other than it last told: the container's id, the
+   *  document's for the viewport, and the block and inline targets' ids,
+   *  0 for none. */
+  private _snapChangeOf(
+    el: Element | null,
+    kind: 'change' | 'changing' = 'change',
+  ): [number, number, number] | null {
     // asked of the view that draws the element's document
     const view = (el ? this._drawing(el) : this._seams.handle) as
       (HtmlHandle & Partial<HandleInternals>) | null;
     const told = view?.snapChanged?.(el, kind);
-    if (!told) return;
+    if (!told) return null;
     // a target in a shadow tree the container is not in is told as the
     // host it is in, as an event's target is retargeted (DOM 4.2.2.2)
     const at = el ?? this.document;
@@ -4550,12 +4606,15 @@ export class DomHost {
       const node = t && retarget(t, at);
       return node ? this.idOf(node) : 0;
     };
-    this.entries.call('__snapEvent', [
-      el ? this.idOf(el) : 0,
-      kind === 'change' ? 'scrollsnapchange' : 'scrollsnapchanging',
-      idOf(told.block),
-      idOf(told.inline),
-    ]);
+    return [el ? this.idOf(el) : 0, idOf(told.block), idOf(told.inline)];
+  }
+
+  /** The snap containers of the page's view that a layout or a restyle
+   *  snapped to other targets where nothing scrolled them. */
+  private _snapsLaidOut(): (Element | null)[] {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.takeSnapsLaidOut?.() ?? [];
   }
 
   /** What the player of one of the page's media elements said: the page
@@ -6110,6 +6169,30 @@ export class DomHost {
         return declarationText(text(a));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
+      // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
+      // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
+      // each serialized, or null where its name is no counter style's
+      case 'counterStyle': {
+        const rule = text(a);
+        const open = rule.indexOf('{');
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = counterStyleRuleParts(
+          rule.slice(0, open).replace(/^@counter-style/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null ? null : JSON.stringify(parts);
+      }
+      // a descriptor's value as its grammar takes it, serialized, or null
+      case 'counterStyleValue':
+        return counterStyleDescriptorText(text(a), text(b));
+      case 'counterStyleName':
+        return counterStyleNameAllowed(text(a));
+      // whether descriptors make a rule its system can count with
+      case 'counterStyleWorks':
+        return counterStyleDescriptorsWork(JSON.parse(text(a)));
       // a keyframe's block, without what no keyframe takes: the animation
       // properties but its timing function and its composition (CSS
       // Animations 1, 3; CSS Animations 2, 4), dropped as they are read,
@@ -7416,6 +7499,14 @@ export class DomHost {
           !/^javascript:/i.test(src)
         );
       }
+      // a frame's navigable's name, which its window reads and sets
+      case 'frameName': {
+        const frame = this._element(a);
+        if (b !== undefined && b !== null) {
+          this._s.frameNames.set(frame, text(b));
+        }
+        return this.frameName(frame);
+      }
       case 'frameDocument': {
         const doc = this._frameDocument(this._element(a));
         return doc ? this.idOf(doc) : 0;
@@ -7658,8 +7749,9 @@ export class DomHost {
                 !!t.document,
             ),
         ).map((t) => t.target);
-        if (!told.length) return '';
-        const out = told.map((target) => {
+        const laidOut = this._snapsLaidOut();
+        if (!told.length && !laidOut.length) return '';
+        const out: number[][] = told.map((target) => {
           if (!(target instanceof Element)) return [this.idOf(target)];
           const view = this._drawing(target) as
             (HtmlHandle & Partial<HandleInternals>) | null;
@@ -7673,7 +7765,15 @@ export class DomHost {
           };
           return [this.idOf(target), idOf(snap.block), idOf(snap.inline)];
         });
-        this.onScrollsTold?.(told);
+        // and after them, each container a layout or a restyle snapped to
+        // other targets where it did not scroll: its `scrollsnapchange`,
+        // which no `scrollend` will tell (CSS Scroll Snap 2, 6.1), marked
+        // by a fourth entry
+        for (const target of laidOut) {
+          const snap = this._snapChangeOf(target);
+          if (snap) out.push([...snap, 1]);
+        }
+        if (told.length) this.onScrollsTold?.(told);
         return JSON.stringify(out);
       }
       // the rendering update's "update animations and send events": the CSS
@@ -7740,6 +7840,7 @@ export class DomHost {
         if (!this._documents.has(doc as Document)) {
           throw new DomError('InvalidStateError', 'Not a document of its own.');
         }
+        if (this._writtenLive(doc as Document, text(b))) return null;
         this._fill(doc as Document, text(b));
         this._wroteFrame(doc as Document);
         return null;
@@ -9574,6 +9675,17 @@ export class DomHost {
       // a page's `navigator.locks` (`page-channels.ts`)
       case 'lockRequest':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'request',
+            Number(a),
+            text(b),
+            c === true,
+            text(d),
+          );
+        }
         return requestLock(
           this._origin(),
           {
@@ -9583,17 +9695,40 @@ export class DomHost {
             client: this._lockClient,
             granted: this._lockGranted,
             stolen: this._lockStolen,
+            frozen: () => !!this.entries?.frozen,
+            evict: () => this.letGo?.(),
           },
           text(d).includes('i'),
           text(d).includes('s'),
         );
       case 'lockRelease':
-        if (!this.originless) {
-          releaseLock(this._origin(), Number(a), this._lockClient);
-        }
+        if (this.originless) return null;
+        if (this._seams.locks) {
+          const origin = this._origin();
+          this._seams.locks(
+            origin,
+            this._lockClient,
+            'release',
+            Number(a),
+            '',
+            false,
+            '',
+          );
+        } else releaseLock(this._origin(), Number(a), this._lockClient);
         return null;
       case 'lockQuery':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'query',
+            0,
+            '',
+            false,
+            '',
+          );
+        }
         return queryLocks(this._origin());
       case 'lockClient':
         return this._lockClient;
@@ -10042,6 +10177,14 @@ export class DomHost {
       });
       if (target instanceof Element)
         this._renderBlocking.changed(target, name!);
+      // a frame's `name` set is its navigable's name (HTML 4.8.5)
+      if (
+        name === 'name' &&
+        target instanceof Element &&
+        (target.name === 'iframe' || target.name === 'frame')
+      ) {
+        this._s.frameNames.set(target, target.attribs.name ?? '');
+      }
       if (
         target instanceof Element &&
         target.name === 'details' &&
@@ -11578,6 +11721,12 @@ export class DomHost {
     return this._reaches(frame) ? doc : null;
   }
 
+  /** A frame's navigable's name: what its windows set, else its element's
+   *  `name` (HTML 7.3.1). */
+  frameName(frame: Element): string {
+    return this._s.frameNames.get(frame) ?? frame.attribs.name ?? '';
+  }
+
   /** Whether a frame's document is of this document's origin: where it was
    *  loaded from, unless its sandbox gave it an origin of its own. */
   private _reaches(frame: Element): boolean {
@@ -11607,7 +11756,7 @@ export class DomHost {
       if (!holder) break;
       const flags = this._s.sandboxes.get(doc) ?? 0;
       const at = this._frameAt.get(holder) ?? 'about:blank';
-      const blank = at === 'about:blank' || at === 'about:srcdoc';
+      const blank = BLANK_OR_SRCDOC.test(at);
       out.push(
         flags & SB_ORIGIN
           ? 'null'
@@ -11643,7 +11792,9 @@ export class DomHost {
   /** Whether an address is the page's own origin's: `about:blank` is the
    *  origin of the document that made it (HTML 7.1.1). */
   private _sameOrigin(url: string): boolean {
-    if (url === 'about:blank' || url === 'about:srcdoc') return true;
+    // with a query or a fragment as much as without: a fragment a frame's
+    // `location.hash` or `pushState` gave its blank is still that blank
+    if (BLANK_OR_SRCDOC.test(url)) return true;
     // an opaque origin is no other, a `file:` page's frame included, as
     // Chromium and Firefox have them
     const origin = this._origin();
@@ -11902,6 +12053,13 @@ export class DomHost {
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
     // it is
+    // an `about:blank` with a query or a fragment is a blank document as much
+    // as one with neither, at that address, and nothing to fetch
+    let blankAt: string | null = null;
+    if (src && /^about:blank(?:[?#]|$)/i.test(src)) {
+      blankAt = src;
+      src = null;
+    }
     const foreign = !!src && !blob && !this._sameOrigin(src);
     // a cross-origin document breaks the contiguous same-origin joint the
     // Navigation API shows: forget the window and session this realm kept
@@ -11912,7 +12070,7 @@ export class DomHost {
     }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
-        if (src) this._frameAt.set(frame, src);
+        if (src ?? blankAt) this._frameAt.set(frame, (src ?? blankAt)!);
         // an `<iframe>` whose first document is `about:blank` runs its load
         // event steps as it is put in (HTML 4.8.5, "process the iframe
         // attributes" with initialInsertion), before the script that put it
@@ -11939,6 +12097,7 @@ export class DomHost {
           // opaque URL another origin to the policy (HTML 7.4.2.2)
           const referrer = this._frameReferrer(frame, 'about:blank');
           this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+          if (blankAt) this._frameAt.set(frame, blankAt);
         }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing
@@ -12435,6 +12594,43 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+  }
+
+  /**
+   * A frame's document a script wrote with a script in it, made a document
+   * of a realm of its own, as one loaded with a script is (`_frameLoaded`):
+   * the same document, so what the page holds of it holds, its scripts left
+   * to run and its frame's `load` told by the realm that runs them. Filled
+   * as the page realm's, a written `about:blank` ran nothing: what a page
+   * wrote into one to listen for the page's messages never heard any, and
+   * WPT's security-features tests waited for good. False where the frame
+   * draws no frames, is sandboxed out of scripts, already shows a document
+   * of a realm, or the markup has no script, which is filled as before.
+   */
+  private _writtenLive(doc: Document, markup: string): boolean {
+    const frame = this._frameOf.get(doc);
+    if (!frame || this._frames.get(frame) !== doc) return false;
+    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
+    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
+    if ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) return false;
+    const kids = this._htmlTree(markup, true);
+    const probe = new Document(kids);
+    const scripted = hasScripts(probe);
+    for (const kid of kids) DomUtils.removeElement(kid);
+    if (!scripted) {
+      for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
+        this.inert.add(el);
+      }
+    }
+    this._replaceAll(doc, kids);
+    if (!scripted) {
+      this._wroteFrame(doc);
+      return true;
+    }
+    this._s.realms.add(doc);
+    this._framesShown.delete(frame);
+    this._s.framesChanged();
+    return true;
   }
 
   /**
@@ -14391,9 +14587,13 @@ export class DomHost {
 
   /** Another document's change to the storage of this one's origin, told
    *  to the page as a `storage` event — its tab's, for `sessionStorage`,
-   *  which only this process's documents share. */
+   *  which only this process's documents share. A document in the
+   *  back-forward cache is told nothing, then or once it is shown again
+   *  (HTML 12.2.1: the event goes to each window whose document is fully
+   *  active, WPT's `back-forward-cache/storage-events.html`). */
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
+    if (this.entries?.frozen) return;
     if (change.origin !== this._origin()) return;
     this.entries?.call('__storage', [
       change.kind,

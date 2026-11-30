@@ -194,6 +194,33 @@ test('inline-blocks in an element that does not wrap stay on one line, wider tha
   assert.ok(boxOf(wrapping, 'b').y > boxOf(wrapping, 'a').y, 'two lines');
 });
 
+test('the break before an inline-block is the white-space of what holds it and what is before it', async () => {
+  // CSS Text 3, 5.1: the nearest box around both says. Two inline-blocks,
+  // each in a `pre` span, in a block that wraps may be broken between (WPT's
+  // `line-breaking-030`); in one `pre` span they may not
+  const row = (html: string) =>
+    render(`<div style="width:60px">${html}</div>`, 400);
+  const block = (id: string) =>
+    `<span id="${id}" style="display:inline-block;width:60px;height:20px"></span>`;
+  const apart = view(
+    (
+      await row(
+        `<span style="white-space:pre">${block('a')}</span>` +
+          `<span style="white-space:pre">${block('b')}</span>`,
+      )
+    ).node,
+  );
+  assert.ok(boxOf(apart, 'b').y > boxOf(apart, 'a').y, 'two lines');
+  const together = view(
+    (
+      await row(
+        `<span style="white-space:pre">${block('a')}${block('b')}</span>`,
+      )
+    ).node,
+  );
+  assert.strictEqual(boxOf(together, 'b').y, boxOf(together, 'a').y, 'one');
+});
+
 metric(
   'text set at no size still makes a line, which its block is not empty for',
   async () => {
@@ -810,6 +837,56 @@ metric(
     near(baselineOf('e'), baselineOf('e1'), 'a line box after it');
     const table = boxOf(el, 'fb');
     near(baselineOf('f'), table.y + table.height, 'a table, none');
+  },
+);
+
+test('baseline-source reads back, and vertical-align sets it back to auto', async () => {
+  // CSS Inline 3, 4.2: `vertical-align` is a shorthand of
+  // `baseline-source` among the rest, which it names none of here
+  const { node } = await render(
+    '<div id="a" style="baseline-source:last"></div>' +
+      '<div id="b" style="baseline-source:first;vertical-align:baseline"></div>' +
+      '<div id="c" style="vertical-align:top;baseline-source:first"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['baseline-source'];
+  assert.equal(read('a'), 'last');
+  assert.equal(read('b'), 'auto');
+  assert.equal(read('c'), 'first');
+});
+
+metric(
+  'baseline-source sits an inline-block on its first or its last baseline, clipped or not',
+  async () => {
+    // CSS Inline 3, 4.1: `first` and `last` name the baseline an
+    // inline-level box sits on, and the legacy rule that stands one that
+    // clips on its bottom margin edge is `auto`'s alone.
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px sans-serif}' +
+        '.b{display:inline-block;width:120px}</style>' +
+        '<div id="a">x<span class="b" style="baseline-source:first">' +
+        '<div id="a1">one</div><div>two</div></span></div>' +
+        '<div id="b">x<span class="b" style="baseline-source:first;' +
+        'overflow:hidden"><div id="b1">one</div><div>two</div></span></div>' +
+        '<div id="c">x<span class="b" style="baseline-source:last;' +
+        'overflow:hidden"><div>one</div><div id="c1">two</div></span></div>' +
+        '<div id="d">x<span class="b" style="display:inline-flex;' +
+        'flex-direction:column;baseline-source:last"><div>one</div>' +
+        '<div id="d1">two</div></span></div>',
+      300,
+    );
+    const el = view(node);
+    const baselineOf = (id: string) => {
+      const [line] = linesOf(el, id);
+      return line.y + line.baseline;
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} and ${b}`);
+    near(baselineOf('a'), baselineOf('a1'), 'first');
+    near(baselineOf('b'), baselineOf('b1'), 'first, clipped');
+    near(baselineOf('c'), baselineOf('c1'), 'last, clipped');
+    near(baselineOf('d'), baselineOf('d1'), "an inline flex box's last");
   },
 );
 
