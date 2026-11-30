@@ -4055,9 +4055,11 @@ regenerate it, do not write it by hand. A composed shorthand reads these
 longhands from the record and not the fields, or it reads what layout reads.
 One sent with them joins `COMPUTED_SHORTHANDS` in the facade, or a page that
 copies a style item by item sets it over them. **And what `cssomAt` answers stays a fast
-object**, its literal under 128 keys with the rest added after it, or every
-`getComputedStyle` of a page takes three times as long with nothing failing
-but the one test that asks V8. The facade reads a property of the parsed
+object**, copied at its end into an object a constructor made for its keys
+(`fastRecord`), or every `getComputedStyle` of a page takes three times as
+long with nothing failing but the one test that asks V8. A literal and the
+names added after it come to a dictionary past some 255 keys, whatever the
+literal holds, and three PRs a key each crossed that in one batch. The facade reads a property of the parsed
 record, and makes its lists only where a page asks for them: built at every
 read, they were most of what a read cost a page.
 
