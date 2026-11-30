@@ -1977,7 +1977,14 @@ computed face and size, the page's where it set its own (`font: inherit`).
 `<textinput>` and `<textarea>` are elements rather than components and draw
 no frame of their own, so the component supplies one from those tokens — a
 form in a document and a form in the window around it have to be the same
-height. Two things are not widgets
+height.
+**A control runs along its own lines**: a field, a button or a range in a
+vertical writing mode of its own is measured as a horizontal one and its box
+turned (`Builder._replaced`), so it is as tall as the horizontal one is wide,
+and the UA sheet sizes a `<meter>` and a `<progress>` by `inline-size` and
+`block-size`. One a vertical flow's frame holds is not turned again: the
+frame's turn is what makes it tall.
+Two things are not widgets
 of the palette's: a `<button>`, whose content is the document's and which is
 drawn like any box (its press reported through `onControlChange`), and a
 field the page styled — a border, a background, or `appearance: none`
@@ -2244,11 +2251,27 @@ scroll.
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
 which paint asks too), so it takes no press, no focus, no widget and no
-part in the text, as CSS Containment 2, 4.1 says skipped content must not,
-and an element in it answers `elementRect` with null, as one under
-`display: none` does. `hidden="until-found"` is it (HTML 15.3.1), not
-`display: none`, which a page's own `display` won: a mega menu that keeps
-its closed panels so drew every panel at once.
+part in the text, as CSS Containment 2, 4.1 says skipped content must not.
+`hidden="until-found"` is it (HTML 15.3.1), not `display: none`, which a
+page's own `display` won: a mega menu that keeps its closed panels so drew
+every panel at once.
+
+**But what a page measures in it is laid out for the read**, as a browser
+lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
+its own (`buildSkipped`), of the hidden element with the skipping taken
+off, at the size its box came to, moved to where that box is and hung from
+its parent in no list of it, so that what reads up from a box — a
+containing block, an offset parent, a transform — reads the document's.
+Built only as a read asks and kept until the boxes move (`_geometry`), so a
+page that reads nothing there pays nothing. Four things are load-bearing.
+**What a page measures asks `_measuredBoxOf`**, never `_ownBoxOf`: a rect,
+the offsets, a client box, a used style, a scroll container's state and
+its scroll. **Nothing else does**: a hit test, the focus, `checkVisibility`,
+the text and a widget find no box there, and no walk of the document's
+reaches one. **A scroll of a scroller in it is kept as any is**
+(`_scrollSkipped`, `_scrollOffsets`), which the tree's next layout
+applies. And **`innerText` of what it skips is `''`**, not the text
+content an element nothing renders answers.
 
 **A replaced element it applies to draws its box and none of its picture**
 (`paintContent`), as Blink, Gecko and WebKit leave an image, a drawing, a
@@ -4158,7 +4181,7 @@ And **an op's answer that a page's bytes can start is marked** (`textDecode`,
 `=`): an answer starting with U+0001 is a host error, so a byte 1 decoded came
 out as a `DOMException` with no message.
 
-**A document that names no encoding is detected, and never as UTF-8**
+**A document that names no encoding is detected, and as UTF-8 only late**
 (`encoding-detect.ts`, HTML's sniffing step 8). Each candidate decodes the
 bytes and the text is scored against the languages that encoding is written
 in, chardetng's shape over the decoders already here, so it loads with them
@@ -4171,7 +4194,11 @@ pooled, ISO-8859-2's Czech š took windows-1250's Polish ą. And **the
 detection runs only where the codecs are loaded**, since `sniffEncoding` is
 synchronous: anything new that sniffs a document's bytes from an async path
 calls `sniffDocumentEncoding`, or a page in GBK reads as windows-1252 until
-something else happened to load them.
+something else happened to load them. UTF-8 is what browsers make of it
+and no more (`LATE`): valid UTF-8 whose first byte past ASCII is past the
+first kilobyte is UTF-8, which WPT's text-box-trim tests draw a █ with, and
+UTF-8 from the start is not, which `encoding-detection/utf-8.html` holds; and
+a best score of nothing or less is no detection, or that █ is windows-1251.
 
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
@@ -4476,6 +4503,27 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A paint timing entry is marked by what the host says the document
+painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
+4.1). The realm asks at each rendering opportunity until its first
+contentful paint is marked, and the host asks again after each paint and
+wakes a frame where the answer moved (`DomHost.renderingMoved`), since a
+page that only polls asks for no frame. Contentful is text with a glyph, an
+image whose pixels are in, a canvas the host has a picture of, a drawing
+that fills something, a background image that loaded at a size, a field's
+text and a video whose first frame is in; each only where it is visible,
+under no ancestor of no opacity, with an area where it is drawn, in the
+document's scrolling area. A gradient, a colour or a border is a first
+paint and no more. Three things are load-bearing. **What only the realm
+knows is told to the host**: a video's frame is its ready state, so
+`mediaReady` tells `mediaState`'s `framed` (`FRAMED_VIDEOS`), and anything
+new that is contentful by a state the realm keeps is told the same way. **A
+frame's document is no box of this tree**, so a frame's paint never counts
+for the page around it, and a frame with a realm of its own marks its own.
+And **the walk stops at the first contentful box**, and is asked no more
+once one is marked: what it costs is a document's until it has painted
+something, which is a frame or two for nearly every page.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the
@@ -4573,7 +4621,7 @@ so only the scan ever sees them. Five things are load-bearing.
 
 - **A stand-in is asked for by the rules the real element is**
   (`_speculatedAsk`): `_sweep`'s for an image and a sheet — `imageUrlOf`,
-  `linkApplies`, `isStylePreload`, `ImageSources.speculate`, which chooses
+  `linkApplies`, `preloadKind`, `ImageSources.speculate`, which chooses
   as `choose` does and keeps nothing — and the runner's for a script, its
   type, its `nomodule` and its CORS mode. So **anything new the parse asks
   for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
@@ -5045,8 +5093,12 @@ closes a way out a DOM binding opens by accident:
   is still to hear it.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
-  network's cache to whatever asks next. `as=style` is `<Html>`'s own
-  (`isStylePreload`). Squoosh's loader waits on it before it adds the script,
+  network's cache to whatever asks next. `as=style`, `image`, `script` and
+  `font` are `<Html>`'s own (`preloadKind`), the parse's and a script's alike:
+  an image and a sheet through the store, which the element finds it in, and a
+  script and a font through the host (`_askPreload`), whose cache the engine
+  and the fonts find it in, each told as it settles (`_tellSheets`). **Anything
+  new `preloadKind` answers for leaves `_preloadLink`**, or it is fetched twice. Squoosh's loader waits on it before it adds the script,
   and with neither told, its editor never loaded. **What a page draws of its
   own `blob:` URL is answered in `useScriptedHtml`** (`onResource`,
   `__blobBytes`), since no host could fetch one, a turn later, as it is asked
@@ -5901,6 +5953,11 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
+  as it is hidden is not told, nor the focus of the same element as it is
+  shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
+  as a kept document hides or shows is dropped there, never held for
+  `pageshow`.
 - **A document that goes is unloaded first, whatever replaces it.** The
   page's runner unloads its document as it is disposed (`__unload`), after
   its frames' realms; a frame's document in the page's realm unloads as
@@ -5912,6 +5969,12 @@ closes a way out a DOM binding opens by accident:
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
   and its window's `navigation` answers for a document that is gone.
+- **A frame's document in a realm of its own is hidden and shown with the page
+  it is in** (`_hideAll`, `_thawAll`): `pagehide` with `persisted` true frames
+  first, and `pageshow` the page first, as `hideTree` and `showTree` order a
+  realm's own frames. Before, its engine was frozen and thawed and its
+  document told nothing, so WPT's `order-in-bfcache-restore-iframe` saw no
+  `pageshow`.
 - **A frame whose document runs in a realm of its own is still one with the
   history above it** (`__frameStepped`, `DomHost.frameStepped`). Its realm
   keeps no joint history, so what it does to its own session is told up: a
@@ -5958,6 +6021,11 @@ closes a way out a DOM binding opens by accident:
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
   stepped by the browser alone, was the bug.
+- **What a document had under way as it went into the back-forward cache is
+  settled at the freeze** (`__freeze`): the navigation that took it away is
+  left pending, never to settle, as `__unload` leaves it, so a `pushState`
+  once it is shown aborts nothing; and its outbound view transition is
+  skipped, its `ready` rejected and its `finished` resolved.
 - **A navigable navigates, traverses and changes its history 200 times in 10
   seconds at most** (`rateLimited`), as Chrome and Firefox take HTML's
   "optionally return" in 7.4.2.2 and 7.4.3: past that, each is ignored with
@@ -5966,6 +6034,12 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **A kept document's timers stop where they are** (`pauseTimers`,
+  `resumeTimers`): HTML's timer steps wait until the document has been fully
+  active for the timeout, so a timer waits, once shown, what it had left as it
+  went, and the time it was kept counts for nothing — WPT's
+  `back-forward-cache/timers.html`. **Anything new the host arms for a page on
+  the wall clock is paused with the document**, or it comes due early.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -6047,6 +6121,10 @@ closes a way out a DOM binding opens by accident:
   overtakes goes at once**, and so does the one a reload makes again, or
   it comes into the session after the document that overtook it — which is
   why the browser numbers a document only as it comes in, never ahead.
+- **A kept document is told nothing of what others did meanwhile** where the
+  event goes only to fully active documents: a `storage` event of a change
+  made while it was kept is dropped, not held for `pageshow`
+  (`_storageChanged`, HTML 12.2.1).
 - **A service worker is the registry's, and a realm only holds what stands for
   it** (`sw-registry.ts` on the host, `serviceworkers.ts` in a realm). A worker
   outlives every document, and a navigation has to reach one with no realm there
@@ -6068,6 +6146,10 @@ closes a way out a DOM binding opens by accident:
   next request asks about the scope. So **nothing that has to outlive a thread may
   live in a worker's realm or in the registry alone**, and `clients` is the
   process's, which the docs say.
+- **A service worker that reaches for a kept client lets it go**
+  (`ServiceWorkerRegistry._evicted`): `Client.postMessage` to it and a
+  `clients.claim()` that would take it evict the document, as Chromium does,
+  and what it was asked is never told.
 - **A request goes to a worker where its client is known, before CORS.** A
   subresource is the document's client's: `_fetchFor` for a page's `fetch`,
   `workerResource` in the hook for what `<Html>` asks for, which waits for the
@@ -6663,7 +6745,16 @@ not before. Three things are load-bearing:
   a script there declares is its function's. It is left for a host with
   `frames: false`. **`hasScripts` asks `tagOf` and `isStyleOrScript`**, since
   an XML document's scripts have a namespace and a prefix, and a `<script>` in
-  no namespace is no script.
+  no namespace is no script. **What a script writes into a frame's document
+  with a script in it takes a realm as `close()` ends the writing**
+  (`DomHost._writtenLive`): the same document, in `DomShared.realms` from
+  then on, its view mounted again with a runner (`FramePage`'s key says
+  whether it is a realm's), which runs its scripts and tells its frame's
+  `load`. Filled as the page realm's, it ran nothing: WPT's security-features
+  harness writes its message listener into an `about:blank` that way, and
+  every `iframe-blank` case waited for good. So **anything new that fills a
+  frame's document goes through `_writtenLive`** first, and **anything that
+  keys a frame's view keys it by whether it is a realm's** too.
 - **An `<object>` and an `<embed>` hold a document as an `<iframe>` does, and
   a drawing in either is shown two ways** (`DomHost.framed`, `DomShared.live`).
   A drawing is also an image, which the store decodes from what `onResource`
@@ -6785,6 +6876,14 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 `Foo\, Bar` is one name and `Foo\ ` ends in a space. And **`unescapeValue` keeps
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
+
+**A `@font-face`'s descriptors are read by their own grammar, and no
+property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
+A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
+`declarationsIn` holds a declaration to its property, which refused `font-weight: auto` and every range, and kept `src: local(A) dummy()`.
+`FontFace`'s `style`, `weight` and `stretch` write what the rule wrote (`FontFaceRule.written`), a range in the order written, where what matching reads is in order and an oblique an italic.
+The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
+So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
 
 **`font` reads what the shorthand can say, and nothing where it cannot.**
 `fontText` (`computed.ts`) writes it from what `font-family` and `font-size`
@@ -7203,7 +7302,7 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run, and in
-one `document.write` fills, which is parsed at `close` and runs none.
+one `document.write` fills, which is parsed at `close` and runs them only then.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,
@@ -7488,6 +7587,20 @@ comes to no colour is dropped, as CSS drops it, and the earlier one stands.
 **Anything new a drawing can paint with joins `COLOUR_PROPERTIES`**, and the scheme
 a `light-dark()` picks by is in `keptAs`, since a raster is kept by what it was
 drawn from.
+
+**A CSS mask on a drawing's element is a `<mask>` of the copy's**
+(`css/shape-masks.ts`, `maskCopied` in `svg.ts`). `SvgView` masks by a
+`<mask>` alone, so the cascade lays the element's mask layers down in its
+fill box, stroke box or viewport (`drawingMask`, through the clock's
+`referenceBox`), each gradient layer's tiles placed and repeated as a
+background's, and the copy makes a `<mask>` of `mask-type: alpha` of
+them, a luminance layer's stops made white at their luminance. A single
+`url(#id)` layer is the `mask` property itself. Three things are
+load-bearing. **A gradient's stops are written as hex**: a stop colour
+`SvgView` reads `rgb()` of draws no gradient, and the mask came out whole.
+**A fetched image is no layer yet**: a `<mask>` can hold no image here, so
+such a layer is transparent, as one that cannot be had is (CSS Masking 1,
+7.2). And **layers are added whatever `mask-composite` says**.
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
@@ -8283,6 +8396,20 @@ shows none of it. **Count how often a clip is pushed before timing what is
 under one**, and **anything new that pushes a box's clip goes through
 `squaredFor`**.
 
+**A shaped corner moved in or out keeps its curve's thickness, not its
+shape at smaller radii** (`CornerEdge`, `offsetEdge`, CSS Borders 4, 3.9).
+A padding edge inside a border, a shadow's spread and an overflow clip's
+margin are the box's edge moved, and a `corner-shape` curve is moved along
+its own normals: a notch's padding edge is the notch moved in by the
+border, its radius no smaller. So a shaped `Corners` that `insetCorners`,
+`spreadCorners` or `grownCorners` made keeps the radii it was moved from
+and how far each corner moved (`edge`), and is drawn as the rectangle less
+each corner's region outside its curve, worked out as WPT's
+`render-corner-shape.js` works it out (`offsetCorner`); its `x` and `y` are
+then only near what is drawn. **Anything new that moves a shaped edge goes
+through `movedEdge`**, or it is drawn as the same shape at smaller radii,
+which every corner but a round one is not.
+
 **A large gradient straight down or across is a strip copied**
 (`gradientStrip`): shaded 64 pixels wide on a scratch surface, copied along
 the axis it does not change on, only where the context draws in whole
@@ -8401,6 +8528,41 @@ one it was made with. A filtered element is neither lifted onto a layer
 nor in one, and no video is mounted in one: neither runs the matrices.
 The core seam that lifts the round trip — `ctx.filter` — is planned in
 `docs/prd-filter.md`.
+
+**An SVG `<filter>` is a graph this package runs over pixels read back**
+(`src/html/css/svg-filter.ts`): no context here runs one, ntk's least of
+all, and `SvgView` draws nothing of a filtered element. `compileFilter`
+reads a `<filter>` for one element as it is drawn — the region and each
+primitive's subregion in device pixels, from the units, the element's
+bounding box and the matrix its user space is drawn through — and
+`runFilter` runs the primitives over premultiplied planes, each in its
+`color-interpolation-filters` space. Both are pure, and held with no
+display. An HTML box's `url()` is a step of its `filter` list
+(`FilterStep`'s `svg`, compiled for the box into a `graph` by
+`graphStepsFor`), run over the read the colour functions are run over, so
+everything above holds for it. A drawing's element goes another way, since
+`SvgView` hands nothing over but a `<foreignObject>`: the copy stands an
+object for it (`DrawingFilter`), in a group with what comes after the
+filter — its transform, clip, mask and opacity — and the document draws it
+when `SvgView` hands the object over (`drawingFilterPainter`): the element
+alone on a surface the region's size, from a tree of the copy's ids undrawn
+and the element in what it inherits (`solo`), read back, filtered and drawn
+in place. Four things are load-bearing. **A `url()` that names no `<filter>`
+has the whole list ignored** (Filter Effects 1, 4), so a list is compiled
+before anything is read, and null from `compileFor` paints the box as it
+is, where `'none'` — a region of no area, a filter of no primitive — paints
+nothing. **A region is ink**: a box's bounds take its filters' regions in
+(`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
+**What an `feImage` names is read with the source**, drawn below it a
+region's height apart on the one surface (`CompiledFilter.stacked`), since
+a second read would land a round trip apart from the first. And **a drawing
+with a filter in it keeps no raster, and is asked so before it is drawn**
+(`filteredWith`): what it shows arrives after the paint that asked for it, and
+a paint asks before the first draw has read the tree. Worked out in that draw,
+a drawing made again after a page's change was painted as one with no filter,
+and its filtered elements drew nothing; asked of the attributes alone, so was
+one whose filter a rule gives. **Anything new that decides how a drawing is
+drawn asks `filteredWith(shapes)`**, never `hasFilters`.
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
@@ -8660,6 +8822,15 @@ is taken off before anything reads the fragment: `_updateBase` splits it
 the URL a page's `location` reads. **Anything new that reads `baseUrl`'s
 fragment splits it the same way**, or `#sec:~:text=a` names an element
 called `sec:~:text=a`.
+The `baseUrl` prop is the URL the document was loaded at, and a host need
+not follow its fragments: the conformance runner does not. So where the
+page's script goes to a fragment of its own document (`location.hash`,
+`location.href = '#…'`), the facade takes the directive off the URL it
+commits and tells the host the fragment it went to, directive and all
+(`fragmentShown`), and `_updateBase` goes by that over the prop's for as
+long as the document is that one. **Anything new that moves the page's
+document to a fragment of itself tells `fragmentShown`**, or `:target` and
+`::target-text` stay at the fragment it was loaded with.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in

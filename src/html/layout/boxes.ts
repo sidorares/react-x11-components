@@ -1581,6 +1581,19 @@ export interface BuildOptions {
   };
 }
 
+/** Build the tree of what a `content-visibility: hidden` box holds
+ *  (`Builder.runSkipped`). */
+export function buildSkipped(
+  el: Element,
+  style: ComputedStyle,
+  parentStyle: ComputedStyle,
+  width: number,
+  height: number,
+  options: BuildOptions,
+): BoxTree {
+  return new Builder(options).runSkipped(el, style, parentStyle, width, height);
+}
+
 /** Build the box tree for a document. */
 export function buildBoxes(
   root: Element | { children: unknown },
@@ -3907,6 +3920,80 @@ class Builder {
   }
 
   /**
+   * The tree of what a `content-visibility: hidden` box holds, which the
+   * document's build makes no box of (`_element`'s `skips`): `el` built in
+   * `style` with the skipping taken off, as the one child of a root block,
+   * at the size `width` by `height` its box came to in the document, and
+   * with nothing of its own that places it — no margin, inset or float —
+   * since its box is where the document's layout put it. Built outside a
+   * build of the document, whose cascade it is styled by, as a page's read
+   * of what is in the box asks (`HtmlViewNode._skippedBoxOf`).
+   */
+  runSkipped(
+    el: Element,
+    style: ComputedStyle,
+    parentStyle: ComputedStyle,
+    width: number,
+    height: number,
+  ): BoxTree {
+    const cascade = this._options.cascade;
+    let top: Element = el;
+    while (isElement(top.parent)) top = top.parent;
+    this._copies = new ShapeCopies(idIndex(top));
+    cascade.beginSharing(null);
+    const styles = this._styles;
+    const outer = cascade.stylesOf;
+    cascade.stylesOf = (at) => styles.get(at)?.style ?? outer?.(at);
+    const rootStyle = copyStyle(cascade.initial);
+    rootStyle.display = 'block';
+    rootStyle.direction = parentStyle.direction;
+    const rootBox = new Box('block', null, rootStyle);
+    const used = copyStyle(style);
+    used.contentVisibility = 'visible';
+    used.contain &= ~(CONTAIN_SIZE & used.containFromVisibility);
+    used.containFromVisibility &= ~CONTAIN_SIZE;
+    if (used.display.startsWith('inline-')) {
+      used.display = used.display.slice(7) as ComputedStyle['display'];
+    }
+    used.float = 'none';
+    used.top = used.right = used.bottom = used.left = AUTO;
+    used.marginTop = used.marginRight = used.marginBottom = used.marginLeft = 0;
+    used.boxSizing = 'border-box';
+    used.width = width;
+    used.height = height;
+    used.minWidth = used.minHeight = AUTO;
+    used.maxWidth = used.maxHeight = 'none';
+    used.widthKeyword = used.heightKeyword = null;
+    used.minWidthKeyword = used.minHeightKeyword = null;
+    used.maxWidthKeyword = used.maxHeightKeyword = null;
+    used.widthSize = used.heightSize = null;
+    used.minWidthSize = used.maxWidthSize = null;
+    used.minHeightSize = used.maxHeightSize = null;
+    used.aspectRatio = null;
+    const key = cascade.freshShareKey();
+    this._styles.set(el, { style: used, inFlex: false });
+    this._scopes.open();
+    try {
+      this._elementIn(el, tagOf(el), used, key, rootBox, false, {
+        node: el,
+        style: used,
+        key,
+        parent: { style: rootStyle, key: ROOT_SHARE_KEY, inFlex: false },
+      });
+      this._endLine();
+    } finally {
+      cascade.stylesOf = outer;
+      cascade.endSharing();
+    }
+    return this._finish(rootBox, rootStyle, {
+      impliedHtml: null,
+      impliedRoot: false,
+      paletteScheme: style.colorScheme,
+      viewportOverflow: VIEWPORT_AUTO,
+    });
+  }
+
+  /**
    * The boxes of one element a change reached, built as a build of the
    * whole document builds them where its box is (`buildSubtrees`): into a
    * box of its parent's kind and style, at the depth its box was at, with
@@ -4834,26 +4921,50 @@ class Builder {
       let text = written.text;
       let flush = written.flush;
       markerStyle = this._options.cascade.markerStyle(el, style);
-      // a `::marker` with a `content` is set as that, as it is written —
-      // its strings and its counters, where one of `none` is no marker
+      // a `::marker` with a `content` is set as that, as it is written
+      // — its strings and its counters, where one of `none` is no marker,
+      // an image's no more than a string's. One that is an image and
+      // nothing else is drawn as `list-style-image` is, with no gap after
+      // it: it is its content, as a string is (css-pseudo/marker-content-012)
       const content = markerStyle?.content;
-      if (content === 'none') text = '';
-      else if (Array.isArray(content) && markerStyle) {
-        text = this._generated(content, markerStyle, el)
-          .filter((piece) => typeof piece === 'string')
-          .join('');
+      let contentImage = false;
+      if (content === 'none') {
+        text = '';
+        markerImage = null;
+      } else if (Array.isArray(content) && markerStyle) {
+        const pieces = this._generated(content, markerStyle, el);
+        text = pieces.filter((piece) => typeof piece === 'string').join('');
         ownMarker = true;
         flush = true;
+        markerImage = null;
+        const only = pieces.length === 1 ? pieces[0] : null;
+        if (only && typeof only !== 'string') {
+          const size = this._options.urlSize?.(only.url, markerStyle) ?? null;
+          this._contentImages.push({
+            url: only.url,
+            element: el,
+            sized: !!size,
+          });
+          if (size) {
+            markerImage = {
+              url: only.url,
+              size: atDensity(size, only.density),
+            };
+            contentImage = true;
+          }
+        }
       } else if (style.listStyleType.startsWith('"')) {
         ownMarker = true;
         flush = true;
       }
-      if (markerImage && !ownMarker) {
+      if (markerImage && (!ownMarker || contentImage)) {
         const [width, height] = this._markerImageSize(
           markerImage.size,
           markerStyle ?? style,
         );
-        const gap = MARKER_IMAGE_GAP * (this._options.scale ?? 1);
+        const gap = contentImage
+          ? 0
+          : MARKER_IMAGE_GAP * (this._options.scale ?? 1);
         const image = { url: markerImage.url, width, height, gap };
         if (style.listStylePosition === 'inside') insideImage = image;
         else {
@@ -5082,11 +5193,12 @@ class Builder {
     }
 
     const size = this._options.controlSize(el, replaced, style);
-    // a range runs along its own lines, and a frame is laid out across
-    // what it draws down the page (`makeFrame`)
-    const across =
-      replaced === 'range' &&
-      verticalMode(style.writingMode) !== this._inOrthogonal(into);
+    // a control runs along its own lines — a field, a range, a button —
+    // and a frame is laid out across what it draws down the page
+    // (`makeFrame`): a vertical one in a horizontal flow is as tall as a
+    // horizontal one is wide, as all three engines size it (WPT's
+    // css-writing-modes/forms/text-input-block-size)
+    const across = verticalMode(style.writingMode) !== this._inOrthogonal(into);
     box.intrinsic = {
       width: across ? size.height : size.width,
       height: across ? size.width : size.height,
@@ -6024,7 +6136,7 @@ class Builder {
     );
     this._lettered = letteredAfter(text, this._lettered);
     const search = this._firstLetter;
-    const letter = search ? FIRST_LETTER.exec(text) : null;
+    const letter = search ? firstLetterIn(text) : null;
     if (!search || !letter) {
       const punctuation = search ? PUNCTUATION_ONLY.exec(text) : null;
       if (!search || !punctuation) {
@@ -6041,12 +6153,19 @@ class Builder {
       );
       return;
     }
+    // punctuation of a text of its own before it — `<q>`'s open quote, a
+    // `<span>"</span>` — is the first letter on its own, and the letter in
+    // another text keeps its style, as all three engines draw it
+    // (css-pseudo/first-letter-with-quote.html, first-letter-with-span.html)
+    this._firstLetter = null;
+    if (search.punctuation.length) {
+      this._textBox(text, into, style, owner);
+      return;
+    }
     // The first letter, with the punctuation around it, in a box of its
     // own inside the box it was found in, and so inheriting from that
     // (CSS 2.1 5.12.2): `<p><b>T</b>his` has a bold first letter.
-    this._firstLetter = null;
-    const start = letter[1].length;
-    const end = letter[0].length;
+    const [start, end] = letter;
     if (start > 0) this._textBox(text.slice(0, start), into, style, owner);
     this._letterBox(search, text.slice(start, end), into, style, owner);
     if (end < text.length) {
@@ -6091,8 +6210,11 @@ class Builder {
    * no part of the line — a float, a positioned box — leaves it where it
    * was, and one that was something other than a letter on it ends it. A
    * block that looked for a letter of its own and found its first line
-   * ended its parent's too, and one that found no line leaves the parent
-   * looking. A block ends the line it is on.
+   * ended its parent's too. Any block in the flow ends the search, one with
+   * no line in it as much as one with: the first formatted line is in the
+   * first block in the flow or nowhere (CSS Pseudo 4, 2.4), so text after
+   * an empty `<div>` is on no first formatted line, as all three engines
+   * have it (css-pseudo/first-letter-require-first-formatted-line.html).
    */
   private _letterAfter(
     flow: 'inline' | 'atomic' | 'block' | 'out',
@@ -6105,7 +6227,7 @@ class Builder {
     if (skipped || own) this._firstLetter = skipped || !lined ? outer : null;
     if (lined && !skipped && outer) giveBack(outer);
     if (flow === 'atomic') this._abandonLetter();
-    else if (flow === 'block' && this._firstLetter) giveBack(this._firstLetter);
+    else if (flow === 'block') this._abandonLetter();
   }
 
   /** The first line ended, or began with something other than a letter:
@@ -6845,19 +6967,64 @@ function letteredAfterFlow(
 type Collapse = 'start' | 'space' | 'held' | 'content';
 
 /**
- * A text's first letter, with the punctuation before and after it that CSS
- * 2.1 5.12.2 counts in — the Ps, Pe, Pi, Pf and Po classes — and the white
- * space before it in the first group. No match when the text ends, or
- * reaches a space, before any letter: its first letter is in a later text,
- * as browsers read it.
+ * Where a text's first letter is (CSS Pseudo 4, 2.4): `[start, end]` in
+ * code units, from the punctuation before it, white space between, to the
+ * punctuation after it, with the collapsible white space the text starts
+ * with before `start`; null where the text has no letter before something
+ * that ends the search.
+ *
+ * The letter is a whole grapheme cluster, extended by Unicode 15.1's
+ * conjuncts as `Intl.Segmenter` has it — क्ष is one letter, and so is क्र —
+ * which no character class can say. Before it, any punctuation and the
+ * typographic space between; after it, punctuation but for an open (`Ps`)
+ * or a dash (`Pd`), with any typographic space between that is no word
+ * separator, and none after the last
+ * (css-pseudo/first-letter-trailing-punctuation.html).
  */
-const FIRST_LETTER =
-  /^([ \t\n\r\f\u00a0]*)(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)*[^ \t\n\r\f\u00a0\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)*/u;
+function firstLetterIn(text: string): [number, number] | null {
+  LETTER_HEAD.lastIndex = 0;
+  const head = LETTER_HEAD.exec(text)!;
+  const at = head[0].length;
+  if (!LETTER_START.test(text.slice(at, at + 2))) return null;
+  const cluster = graphemeAt(text, at);
+  LETTER_TAIL.lastIndex = at + cluster;
+  const tail = LETTER_TAIL.exec(text);
+  return [head[1].length, at + cluster + (tail ? tail[0].length : 0)];
+}
+
+/** The collapsible white space a text starts with, then the punctuation a
+ *  letter after it takes, with any typographic space between: `Zs` but for
+ *  U+3000. */
+const LETTER_HEAD =
+  /([ \t\n\r\f\u00a0]*)(?:\p{P}\p{M}*(?:(?!\u3000)\p{Zs})*)*/uy;
+
+/** What a letter starts with: neither white space nor punctuation. A C0
+ *  control CSS takes for no white space, U+000B, is a letter unit of its
+ *  own, as `first-letter-c0.tentative` has it: `\s` is not CSS's. */
+const LETTER_START = /^[^ \t\n\r\f\p{Zs}\p{P}]/u;
+
+/** The punctuation after a letter that is its: not an open or a dash, with
+ *  any typographic space before it that is neither U+3000 nor a word
+ *  separator (CSS Text 4, 4.1: of `Zs`, U+0020 and U+00A0). */
+const LETTER_TAIL =
+  /(?:[\u1680\u2000-\u200a\u202f\u205f]*[\p{Pc}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)+/uy;
+
+let graphemes: Intl.Segmenter | null = null;
+
+/** How long the grapheme cluster at `at` is, in code units. */
+function graphemeAt(text: string, at: number): number {
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const first = graphemes
+    .segment(text.slice(at, at + 32))
+    [Symbol.iterator]()
+    .next();
+  return first.done ? 1 : first.value.segment.length;
+}
 
 /** A text that is punctuation and nothing else, but for the white space
- *  before it in the first group. */
+ *  before it in the first group, and the typographic space between. */
 const PUNCTUATION_ONLY =
-  /^([ \t\n\r\f\u00a0]*)(?:[\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]\p{M}*)+$/u;
+  /^([ \t\n\r\f\u00a0]*)\p{P}(?:\p{P}|\p{M}|(?!\u3000)\p{Zs})*$/u;
 
 /** A `::first-letter` looking for its letter. */
 interface LetterSearch {
