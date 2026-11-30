@@ -5346,8 +5346,14 @@ function atomicRaise(
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
       return h - b - faceExtent(fonts, parent).descent;
-    case 'middle':
-      return xHeightOf(fonts, parent) / 2 + h / 2 - b;
+    case 'middle': {
+      // half the parent's x-height above its dominant baseline, which in a
+      // vertical line set upright or mixed is the central one (CSS Writing
+      // Modes 4, 7.5: WPT's css-writing-modes/vertical-alignment-vrl-022)
+      const over =
+        vertical && centralBaseline(parent) ? centralLift(fonts, parent) : 0;
+      return over + xHeightOf(fonts, parent) / 2 + h / 2 - b;
+    }
     default:
       return typeof va === 'number'
         ? va
@@ -10449,8 +10455,14 @@ class Lifts {
           faceExtent(this.fonts, this.styleOf(parent)).descent
         );
       case 'middle': {
+        // half the parent's x-height above its dominant baseline, the
+        // central one in a vertical line with one (`atomicRaise`)
         const own = strutOf(this.fonts, this.styleOf(box));
+        const over = this.central
+          ? centralLift(this.fonts, this.styleOf(parent))
+          : 0;
         return (
+          over +
           xHeightOf(this.fonts, this.styleOf(parent)) / 2 -
           (own.ascent - own.descent) / 2
         );
