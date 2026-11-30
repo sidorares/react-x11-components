@@ -22467,15 +22467,16 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
     '});</script></head><body></body></html>';
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
-      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var f = document.createElement("iframe");' +
       'var r = [];' +
       'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
       'f.onload = function () {' +
       '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
       '  f.contentDocument.open(); f.contentDocument.write(' +
-      JSON.stringify(written) +
+      JSON.stringify(written).replace(/<\//g, '<\\/') +
       '); f.contentDocument.close();' +
       '};' +
+      'document.body.appendChild(f);' +
       '</script>',
     {},
   );
