@@ -940,6 +940,27 @@ test('the viewport re-snapped after a layout follows the area it came to rest at
   assert.equal(pane.scrollY, 500);
 });
 
+test('a relative scroll of the viewport snaps from where the page says it began, which the pane may not have reached', async () => {
+  // WPT scroll-snap-stop-change on the root: a page's scrollBy() straight
+  // after its scrollTo() began where the pane still was
+  const { el: node } = await renderScrolled(
+    '<!DOCTYPE html><html><head><style>html{scroll-snap-type:y mandatory}' +
+      'body{margin:0}.a{height:100px;margin-bottom:100px;scroll-snap-align:start;' +
+      'scroll-snap-stop:always}</style></head><body><div class="a"></div>' +
+      '<div class="a"></div><div class="a"></div><div class="a"></div>' +
+      '<div style="height:2000px"></div></body></html>',
+    300,
+  );
+  assert.equal(paneOf(node).scrollY, 0);
+  // up from 600, the first area that stops it is the one at 400
+  assert.deepEqual(node.snapViewport(0, 0, null, true, { x: 0, y: 600 }), {
+    x: 0,
+    y: 400,
+  });
+  // and from where the pane is, at 0, it goes nowhere
+  assert.deepEqual(node.snapViewport(0, 0, null, true), { x: 0, y: 0 });
+});
+
 test('a scroll container moves the boxes positioned against it and leaves the ones positioned against what is around it', async () => {
   const { el: node } = await renderScrolled(
     '<style>body{margin:0}#s{height:100px;overflow:auto}' +

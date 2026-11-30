@@ -17165,15 +17165,24 @@ export class HtmlViewNode extends Node {
     /** A relative scroll — `scrollBy()` — which snaps the way it went
      *  from where the pane is. */
     relative = false,
+    /** Where it began, in CSS pixels, as the page has it: the pane's
+     *  where it says nothing, which a scroll the same task made earlier
+     *  may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number } {
     this._prepare(this.abs.width || 1);
     this._scrolledBy.add(this._source.document);
     const s = this._scale;
-    const pane = relative ? this._pane() : null;
+    const pane = relative && !from ? this._pane() : null;
+    const began = from
+      ? { x: from.x * s, y: from.y * s }
+      : pane
+        ? { x: pane.scrollX, y: pane.scrollY }
+        : null;
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      pane ? { from: { x: pane.scrollX, y: pane.scrollY } } : {},
+      relative && began ? { from: began } : {},
       target,
     );
     return { x: at.x / s, y: at.y / s };

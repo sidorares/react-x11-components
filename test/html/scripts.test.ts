@@ -18709,6 +18709,30 @@ test('focus() brings the element into view through the scroll containers around 
   assert.strictEqual(doc.text('out'), 'true|0|0', doc.logs.join('\n'));
 });
 
+test("a page's scrollBy() of the viewport straight after another snaps from where the first left it, and stops at an always area on its way", async () => {
+  // WPT scroll-snap-stop-change on the root: the second scroll began where
+  // the pane was, which the first had not moved yet, and passed the stop
+  const doc = await hosted(
+    '<!DOCTYPE html><html style="scroll-snap-type: y mandatory">' +
+      '<body style="margin: 0">' +
+      '<style>.a { height: 100px; margin-bottom: 100px; scroll-snap-align: start; scroll-snap-stop: always }</style>' +
+      '<div class="a"></div><div class="a"></div><div class="a"></div><div class="a"></div>' +
+      '<div style="height: 2000px"></div><p id="out"></p><script>' +
+      'var e = document.scrollingElement, r = [];' +
+      'function stop(v) { document.querySelectorAll(".a").forEach(function (a) { a.style.scrollSnapStop = v; }); }' +
+      'stop("normal"); e.scrollBy(0, 600); r.push(e.scrollTop);' +
+      'stop("always"); e.scrollBy(0, -600); r.push(e.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '600|400',
+    doc.logs.join('\n'),
+  );
+});
+
 test('focus() leaves what shows whole, takes what shows in part to its nearest edge and centres what is out of sight; a container scrolls to a whole pixel at its end', async () => {
   // Chromium's focus brings an element into view centre-if-needed; and its
   // largest scroll offset is the pixel-snapped scrollHeight less

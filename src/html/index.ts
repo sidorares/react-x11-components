@@ -1919,8 +1919,8 @@ export function makeHtmlHandle(
       target: Element | null,
       relative: boolean,
     ) => nodeRef.current?.scrollViewport(x, y, target, relative),
-    snapViewport: (x, y, target, relative) =>
-      nodeRef.current?.snapViewport(x, y, target, relative) ?? { x, y },
+    snapViewport: (x, y, target, relative, from) =>
+      nodeRef.current?.snapViewport(x, y, target, relative, from) ?? { x, y },
     layoutNow: () => nodeRef.current?.layoutNow(),
     elementsAt: (x: number, y: number) =>
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
