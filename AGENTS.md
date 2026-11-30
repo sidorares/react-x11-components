@@ -5108,6 +5108,13 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+- **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
+  are own properties of the object, fixed in place, beside `valueOf` and
+  `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
+  and that takes no end to what it holds. So **anything new on `Location` is
+  defined on `locationOwn`, configurable until the loop after the interfaces
+  fixes it, and calls `isLocation(this)` first**, which is what WPT's
+  `location-non-configurable-toString-valueOf` and its kin read.
 - **An `on…` handler is a listener in the place it was first set in**
   (HTML 8.1.8.1): `activateHandler` puts a slot in the target's
   `_listeners` as it comes to be something, `invoke` runs it there, and
