@@ -22,6 +22,8 @@ import {
 import type { DrawnNode } from 'react-x11';
 
 import { Html } from '../../src/html/index.js';
+import { snapClock } from '../../src/html/node.js';
+import { holdClock } from '../held-clock.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { extentWalked } from '../../src/html/layout/scroll.js';
@@ -604,6 +606,9 @@ test('a scroll with a direction snaps ahead of where it began: scrollBy, a scrol
       'scroll-snap-type:y mandatory}.row{height:40px;scroll-snap-align:start}' +
       `</style><div id="s">${rows}</div>`,
     300,
+    400,
+    // where a key lands, not how it gets there: at once
+    { animate: false },
   );
   const list = el(node, 's');
   const y = () => node.scrollStateOf(list)?.y;
@@ -644,6 +649,9 @@ test('a page key in a snap container rests within a page where a snap position i
       `<div id="s">${areas}<div style="height:400px"></div>` +
       '<div id="last" class="p" style="height:180px"></div></div>',
     300,
+    400,
+    // where a key lands, not how it gets there: at once
+    { animate: false },
   );
   const list = el(node, 's');
   const y = () => node.scrollStateOf(list)?.y;
@@ -887,6 +895,9 @@ test('the viewport snaps under the scroll keys and the wheel where the root make
       'body{margin:0}section{height:300px;scroll-snap-align:start}</style>' +
       `</head><body>${sections}</body></html>`,
     300,
+    400,
+    // where a key lands, not how it gets there: at once
+    { animate: false },
   );
   const pane = paneOf(node);
   const dx = 20 - node.abs.width / 2;
@@ -1511,7 +1522,7 @@ metric(
 test('the scroll keys scroll the container the document was last pressed in, and the pane around it once that is at its end', async () => {
   const tall =
     LIST.replace('#foot{height:20px', '#foot{height:600px') + '<p>after</p>';
-  const { el: node } = await renderScrolled(tall, 300);
+  const { el: node } = await renderScrolled(tall, 300, 400, { animate: false });
   const list = el(node, 's');
   const dx = 50 - node.abs.width / 2;
   const dy = 50 - node.abs.height / 2;
@@ -1531,6 +1542,37 @@ test('the scroll keys scroll the container the document was last pressed in, and
   assert.ok(paneOf(node).scrollY > 0, 'the pane takes the key it cannot');
   await userEvent.key(XK_HOME);
   assert.equal(node.scrollStateOf(list)?.y, 0, 'the list, from its end');
+});
+
+test('a scroll key eases a container to where it lands, frame by frame, and a key pressed on the way goes on from where that one is going', async (t) => {
+  // browsers animate a key's scroll (WPT css-scroll-snap/input/keyboard): a
+  // line in some 150ms, eased out, a scroll event at each frame
+  const clock = holdClock(t, snapClock);
+  const { el: node } = await renderScrolled(
+    LIST.replace(
+      '#s{height:100px;overflow-y:auto;',
+      '#s{height:100px;overflow-y:auto;scroll-snap-type:y mandatory;',
+    ).replace('.row{height:40px}', '.row{height:40px;scroll-snap-align:start}'),
+    300,
+  );
+  const list = el(node, 's');
+  const y = () => node.scrollStateOf(list)?.y ?? NaN;
+  await act(async () => void node.scrollForKey('y', 'line', 1, list));
+  assert.equal(y(), 0, 'not there at once');
+  await clock.frame();
+  const first = y();
+  assert.ok(first > 0 && first < 40, `on its way: ${first}`);
+  assert.ok(node.scrollGestureOwed(list), 'and its scrollend waits for it');
+  // a second key on the way goes a line on from where the first is going,
+  // as a held key's repeats add up (WPT's
+  // scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end)
+  await act(async () => void node.scrollForKey('y', 'line', 1, list));
+  await clock.finish();
+  assert.equal(y(), 80, 'two lines, the next snap position after 40');
+  assert.ok(!node.scrollGestureOwed(list), 'and is done');
+  await act(async () => void node.scrollForKey('y', 'line', 1, list));
+  assert.ok((await clock.finish()) > 3, 'over frames');
+  assert.equal(y(), 120);
 });
 
 metric(

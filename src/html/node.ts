@@ -1291,6 +1291,9 @@ interface UserScroll {
   held: boolean;
   /** Whether it is on its way to where it comes to rest. */
   flinging?: boolean;
+  /** Where a scroll key's glide is going, in device pixels: what the next
+   *  key on the way steps from, as a held key's repeats add up. */
+  keyTo?: { x: number; y: number };
 }
 
 /** How long the wheel rests on a snap container before it snaps: past the
@@ -1311,6 +1314,10 @@ const FLING_TAU_MS = 200;
 
 /** A fling, or the snap at the end of a pan, moves a frame at a time. */
 const FLING_FRAME_MS = 16;
+
+/** How long a scroll key's scroll takes, eased out, as a browser animates
+ *  one: Chromium's keyboard scroll is a curve of some 150ms. */
+const KEY_SCROLL_MS = 150;
 
 /** What changed, and therefore how far back up the pipeline to go. */
 /** What a paint of a new animated frame costs and is not paced by, in ms,
@@ -18181,6 +18188,26 @@ export class HtmlViewNode extends Node {
       this._userScrolls.delete(key);
       return;
     }
+    // eased out over the fling: what is left falls by e every tau
+    this._glideTo(key, gesture, x, y, to, (t) => Math.exp(-t / FLING_TAU_MS));
+  }
+
+  /**
+   * Move a user's scroll of a container — the viewport's for the document —
+   * from `x`, `y` to `to`, device pixels, a frame at a time: `left` says how
+   * much of the way is left after `t` milliseconds, 1 at the start and 0 at
+   * the end. The gesture is the one under way until it ends, so a snap
+   * event tells its destination and its `scrollend` waits for it.
+   */
+  private _glideTo(
+    key: Element | Document,
+    gesture: UserScroll,
+    x: number,
+    y: number,
+    to: { x: number; y: number },
+    left: (t: number) => number,
+  ): void {
+    const s = this._scale;
     gesture.flinging = true;
     const begun = snapClock.now();
     const step = () => {
@@ -18190,14 +18217,11 @@ export class HtmlViewNode extends Node {
         this._userScrolls.delete(key);
         return;
       }
-      // eased out over the fling: what is left falls by e every tau
-      const t = snapClock.now() - begun;
-      const left = Math.exp(-t / FLING_TAU_MS);
-      const done =
-        left * Math.max(Math.abs(to.x - x), Math.abs(to.y - y)) < 0.5;
+      const l = Math.max(0, left(snapClock.now() - begun));
+      const done = l * Math.max(Math.abs(to.x - x), Math.abs(to.y - y)) < 0.5;
       const at = done
         ? to
-        : { x: to.x + (x - to.x) * left, y: to.y + (y - to.y) * left };
+        : { x: to.x + (x - to.x) * l, y: to.y + (y - to.y) * l };
       if (now) this._scrollBox(now, at.x / s, at.y / s);
       else this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
       if (done) {
@@ -18207,6 +18231,56 @@ export class HtmlViewNode extends Node {
       gesture.timer = snapClock.arm(step, FLING_FRAME_MS);
     };
     gesture.timer = snapClock.arm(step, FLING_FRAME_MS);
+  }
+
+  /** Where a scroll key's glide of a container — the viewport's for the
+   *  document — is going, in device pixels; undefined where none is. */
+  private _keyGoing(
+    key: Element | Document,
+  ): { x: number; y: number } | undefined {
+    const gesture = this._userScrolls.get(key);
+    return gesture?.flinging && gesture.keyTo
+      ? { ...gesture.keyTo }
+      : undefined;
+  }
+
+  /**
+   * A scroll key's scroll of a container, or of the viewport for the
+   * document, to `to` in device pixels: eased out over `KEY_SCROLL_MS`, as
+   * browsers animate a key's scroll, where the document's animations run,
+   * and at once where `animate` is false. A key pressed while one is under
+   * way goes on from where that one has got to.
+   */
+  private _keyScrollTo(
+    key: Element | Document,
+    box: Box | null,
+    to: { x: number; y: number },
+  ): void {
+    const s = this._scale;
+    const pane = box ? null : this._pane();
+    const was = this._userScrolls.get(key);
+    if (was) this._stopGesture(was);
+    if (!this._animating() || (!box && !pane)) {
+      this._userScrolls.delete(key);
+      if (box) this._scrollBox(box, to.x / s, to.y / s);
+      else pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      return;
+    }
+    const at = box
+      ? scrollStateOf(box)
+      : { x: pane!.scrollX, y: pane!.scrollY };
+    const gesture: UserScroll = {
+      from: { x: at.x, y: at.y },
+      timer: null,
+      held: false,
+      keyTo: { x: to.x, y: to.y },
+    };
+    this._userScrolls.set(key, gesture);
+    // a cubic ease out, over a fixed time
+    this._glideTo(key, gesture, at.x, at.y, to, (t) => {
+      const u = Math.min(1, t / KEY_SCROLL_MS);
+      return (1 - u) ** 3;
+    });
   }
 
   /** A press at a logical window point: where the scroll keys start from
@@ -18252,7 +18326,8 @@ export class HtmlViewNode extends Node {
     for (let el = from ?? this._pressed; el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
       if (!box || !wheelScrolls(box, axis)) continue;
-      const state = scrollStateOf(box);
+      // from where a key's glide under way is going, or where it is
+      const state = { ...scrollStateOf(box), ...this._keyGoing(el) };
       const x = state.x / s;
       const y = state.y / s;
       const at = axis === 'x' ? x : y;
@@ -18270,10 +18345,13 @@ export class HtmlViewNode extends Node {
           (axis === 'y' ? to : y) * s,
           scroll(state.x, state.y),
         );
-        this._scrollBox(box, snapped.x / s, snapped.y / s);
+        this._keyScrollTo(el, box, snapped);
         return true;
       }
-      this._scrollBox(box, axis === 'x' ? to : x, axis === 'y' ? to : y);
+      this._keyScrollTo(el, box, {
+        x: (axis === 'x' ? to : x) * s,
+        y: (axis === 'y' ? to : y) * s,
+      });
       return true;
     }
     // the pane around the document, where the document lets it scroll
@@ -18292,7 +18370,11 @@ export class HtmlViewNode extends Node {
       if (!pane.isScroller?.()) continue;
       const ps = pane.scale || 1;
       const box = node.contentBox();
-      const at = (axis === 'x' ? pane.scrollX : pane.scrollY) / ps;
+      // from where a key's glide under way is going, or where it is
+      const going = this._keyGoing(this._source.document);
+      const paneX = going ? (going.x / this._scale) * ps : pane.scrollX;
+      const paneY = going ? (going.y / this._scale) * ps : pane.scrollY;
+      const at = (axis === 'x' ? paneX : paneY) / ps;
       const client = (axis === 'x' ? box.width : box.height) / ps;
       const max = Math.max(
         0,
@@ -18302,17 +18384,23 @@ export class HtmlViewNode extends Node {
       if (Math.abs(to - at) < 0.5) return false;
       // the viewport, where the root snaps, as a snap container does
       if (this._rootBox()?.style.scrollSnapType) {
-        const x = axis === 'x' ? to : pane.scrollX / ps;
-        const y = axis === 'y' ? to : pane.scrollY / ps;
+        const x = axis === 'x' ? to : paneX / ps;
+        const y = axis === 'y' ? to : paneY / ps;
         const snapped = this._snapViewportAt(
           x * ps,
           y * ps,
-          scroll(pane.scrollX, pane.scrollY),
+          scroll(paneX, paneY),
         );
-        pane.scrollTo({ x: snapped.x / ps, y: snapped.y / ps });
+        this._keyScrollTo(this._source.document, null, {
+          x: (snapped.x / ps) * this._scale,
+          y: (snapped.y / ps) * this._scale,
+        });
         return true;
       }
-      pane.scrollTo(axis === 'x' ? { x: to } : { y: to });
+      this._keyScrollTo(this._source.document, null, {
+        x: (axis === 'x' ? to : paneX / ps) * this._scale,
+        y: (axis === 'y' ? to : paneY / ps) * this._scale,
+      });
       return true;
     }
     return false;

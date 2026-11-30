@@ -10886,6 +10886,8 @@ or else around the last press, that can move that way, and on out to the
 pane around the document, which takes the key once none can, but where the
 root gave the viewport `overflow: hidden`. A field's widget keeps its
 arrows, and a key a page's script cancels scrolls nothing.
+A key's scroll is eased out over some 150ms, a frame at a time, as browsers animate it, with one `scrollend` once it lands; a key pressed on the way steps on from where that scroll is going, so a held key's repeats add up.
+At `animate={false}` it scrolls at once.
 
 **A container draws core's bar**: a thumb 6 pixels thick, 2 in from its
 edge, over the content as an overlay bar is, on each axis whose `overflow`
