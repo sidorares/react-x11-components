@@ -10323,6 +10323,33 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
+  // WPT popover-removal-hides: HTML's popover removing steps hide it as
+  // "hide popover" does, so a child shown from an invoker in it goes too
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const make = (type, parent = document.body) => { const p = document.createElement("div"); p.popover = type; parent.append(p); return p; };' +
+      'const open = (p) => p.matches(":popover-open");' +
+      'for (const type of ["auto", "hint"]) {' +
+      '  const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      '  const child = make(type); parent.showPopover(); child.showPopover({ source: invoker });' +
+      '  child.addEventListener("beforetoggle", () => seen.push("told"));' +
+      '  parent.remove(); seen.push(open(parent), open(child));' +
+      '  child.showPopover(); seen.push(open(child)); child.hidePopover();' +
+      '}' +
+      'const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      'const child = make("auto"); parent.showPopover(); child.showPopover({ source: invoker });' +
+      'child.remove(); seen.push(open(child), open(parent));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,false,told,true,told,false,false,told,true,told,false,true',
+  );
+});
+
 test('a showing popover whose type changes is hidden, with its beforetoggle, and keeps the type that handler set', async () => {
   // WPT popover-attribute-basic, popover-focus: HTML's popover attribute
   // change steps hide it, even where the change takes the attribute away
