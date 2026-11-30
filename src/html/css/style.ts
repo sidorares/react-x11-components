@@ -3835,7 +3835,6 @@ export function applyDeclaration(
       const v = value.trim().toLowerCase();
       if (v === 'visible' || v === 'auto' || v === 'hidden') {
         style.contentVisibility = v;
-        if (v === 'auto') CONTENT_VISIBILITY_AUTO.seen = true;
       }
       return;
     }
@@ -6866,10 +6865,6 @@ function parseWillChange(value: string): number | null {
  * makes the box a scroll container, `visible` is `auto` and `clip` is
  * `hidden`.
  */
-/** Whether a style has said `content-visibility: auto` in this process:
- *  until one has, nothing asks which elements are relevant to the user. */
-export const CONTENT_VISIBILITY_AUTO = { seen: false };
-
 /**
  * The containment `content-visibility` brings with it (CSS Containment 2,
  * 4): `auto` layout, style and paint containment — and size containment

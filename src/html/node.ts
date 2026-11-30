@@ -38,7 +38,6 @@
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement, topLayerOf } from './dom.js';
-import { CONTENT_VISIBILITY_AUTO } from './css/style.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -12304,8 +12303,15 @@ export class HtmlViewNode extends Node {
    * last decided (`_relevanceMoved`): the cascade's question
    * (`Cascade.autoSkipped`). One never decided does not.
    */
-  private _autoSkipped = (el: Element): boolean =>
-    this._autoStates.get(el) === true;
+  private _autoSkipped = (el: Element): boolean => {
+    this._autoElements.add(el);
+    return this._autoStates.get(el) === true;
+  };
+
+  /** The elements a style of `content-visibility: auto` was worked out
+   *  for, which are all the rendering update asks about
+   *  (`_relevanceMoved`). */
+  private _autoElements = new Set<Element>();
 
   /** Each `content-visibility: auto` element's last decided state: true
    *  while it skips what it holds, not being relevant to the user. */
@@ -12338,9 +12344,8 @@ export class HtmlViewNode extends Node {
     tree: BoxTree,
     initial: boolean,
   ): Set<Element> | null {
-    if (!CONTENT_VISIBILITY_AUTO.seen) return null;
+    if (!this._autoElements.size) return null;
     let moved: Set<Element> | null = null;
-    const seen = new Set<Element>();
     const viewport = this._viewport();
     const s = this._scale;
     const scroll = this.viewportScroll();
@@ -12350,9 +12355,17 @@ export class HtmlViewNode extends Node {
     const shown = viewport ?? top?.abs ?? this.abs;
     const width = shown.width / s;
     const height = shown.height / s;
-    for (const [el, box] of this._firstBoxesOf(tree)) {
-      if (box.style.contentVisibility !== 'auto' || box.pseudo) continue;
-      seen.add(el);
+    for (const el of this._autoElements) {
+      const box = this._boxOf(tree, el);
+      if (!box || box.style.contentVisibility !== 'auto') {
+        // one no longer `auto`, or no longer in its document, is forgotten;
+        // one with no box for now keeps its state
+        if (!initial && (box || topOf(el) !== this.document)) {
+          this._autoElements.delete(el);
+          this._autoStates.delete(el);
+        }
+        continue;
+      }
       const was = this._autoStates.get(el);
       if (initial && was !== undefined) continue;
       const skipped = !this._relevantToUser(el, scroll, width, height);
@@ -12361,19 +12374,6 @@ export class HtmlViewNode extends Node {
       this._autoEvents.push({ el, skipped });
       this._oweCssEvents();
       if ((was ?? false) !== skipped) (moved ??= new Set()).add(el);
-    }
-    // one no longer shown keeps its state while it is in its document, and
-    // what took it out of it forgets it
-    if (!initial) {
-      for (const el of this._autoStates.keys()) {
-        if (
-          !seen.has(el) &&
-          !this._boxOf(tree, el) &&
-          topOf(el) !== this.document
-        ) {
-          this._autoStates.delete(el);
-        }
-      }
     }
     return moved;
   }
@@ -12417,7 +12417,7 @@ export class HtmlViewNode extends Node {
    * page's intersection steps, and after a paint.
    */
   updateContentVisibility(): void {
-    if (!CONTENT_VISIBILITY_AUTO.seen || !this._autoStates.size) return;
+    if (!this._autoElements.size) return;
     const tree = this._tree;
     if (!tree || this._stale !== Stale.Nothing) return;
     const moved = this._relevanceMoved(tree, false);
@@ -19399,7 +19399,7 @@ export class HtmlViewNode extends Node {
     }
     // and which `content-visibility: auto` elements are relevant to the
     // user where this paint has things, decided once it is over
-    if (this._autoStates.size && !this._autoAfterPaint) {
+    if (this._autoElements.size && !this._autoAfterPaint) {
       this._autoAfterPaint = true;
       void Promise.resolve().then(() => {
         this._autoAfterPaint = false;
