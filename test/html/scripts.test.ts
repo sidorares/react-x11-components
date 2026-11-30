@@ -22757,6 +22757,28 @@ test("a frame running its own realm tells its document's readystatechange, its f
   );
 });
 
+test('an object whose data is a javascript: URL hears no load', async () => {
+  // HTML 4.8.7: an object's data is fetched, and a javascript: URL fetches
+  // nothing (WPT's object-javascript-url)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = []; var o = document.createElement("object");' +
+      'o.data = "javascript:\'x\'"; o.onload = function () { r.push("load"); };' +
+      'document.body.append(o);' +
+      'setTimeout(function () { r.push("done");' +
+      '  document.getElementById("out").textContent = r.join("|"); }, 100);</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'done',
+    logs.join('\n'),
+  );
+});
+
 test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
   // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
   // run, and the page's load waits for it (WPT's
