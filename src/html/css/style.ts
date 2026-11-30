@@ -995,6 +995,9 @@ export interface ComputedStyle {
   /** Which of the longhands `font` sets that no text is set by here have a
    *  value other than their initial one, a bit each (`UNSAID_FONT`). */
   fontUnsaid: number;
+  /** What each of those longhands computes to where its bit is set, by its
+   *  name: what `getComputedStyle` reads (`unsaidText`). */
+  fontUnsaidText: Readonly<Record<string, string>>;
   /** Where a kept tab's stops are (CSS Text 3, 4.2): every so many spaces,
    *  or every so many pixels where `tabSizeIsLength`. */
   tabSize: number;
@@ -2001,6 +2004,7 @@ export const INHERITED = [
   'fontVariantAlternates',
   'fontAlternateFeatures',
   'fontUnsaid',
+  'fontUnsaidText',
   'tabSize',
   'tabSizeIsLength',
   'orphans',
@@ -2187,6 +2191,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontVariantAlternates: '',
     fontAlternateFeatures: '',
     fontUnsaid: 0,
+    fontUnsaidText: NO_UNSAID,
     tabSize: 8,
     tabSizeIsLength: false,
     whiteSpace: 'normal',
@@ -2641,6 +2646,7 @@ export function inherit(
   out.fontVariantAlternates = parent.fontVariantAlternates;
   out.fontAlternateFeatures = parent.fontAlternateFeatures;
   out.fontUnsaid = parent.fontUnsaid;
+  out.fontUnsaidText = parent.fontUnsaidText;
   out.tabSize = parent.tabSize;
   out.tabSizeIsLength = parent.tabSizeIsLength;
   out.orphans = parent.orphans;
@@ -2939,6 +2945,9 @@ const BORDER_WIDTH_KEYWORDS: Record<string, number> = {
   thick: 5,
 };
 
+/** The words `font-synthesis` takes. */
+const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
+
 /** `-webkit-` names that are the multicol properties' own, the
  *  animation's and `user-select`'s. */
 const PREFIXED_ALIASES: Record<string, string> = {
@@ -2980,6 +2989,8 @@ const PREFIXED_ALIASES: Record<string, string> = {
   '-webkit-text-emphasis-color': 'text-emphasis-color',
   '-webkit-text-emphasis-position': 'text-emphasis-position',
   '-epub-text-orientation': 'text-orientation',
+  // CSS Fonts 4's name for it, of which `font-stretch` is the legacy one
+  'font-width': 'font-stretch',
 };
 
 /** Every name the cascade takes a declaration under, which is what a page
@@ -3062,6 +3073,51 @@ export function applyDeclaration(
     if (mark === null || color === null) return;
     applyDeclaration(style, parent, 'text-emphasis-style', mark, ctx);
     applyDeclaration(style, parent, 'text-emphasis-color', color, ctx);
+    return;
+  }
+  // `font-synthesis` (CSS Fonts 4, 7.6): `none`, or the kinds that may be
+  // made up, each longhand `auto` where it is named and `none` where not
+  if (name === 'font-synthesis') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const keyword = bare.toLowerCase();
+    const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/.test(
+      keyword,
+    );
+    const words = keyword === 'none' || wide ? [] : splitValue(keyword);
+    const kinds = new Set(words);
+    if (
+      !wide &&
+      keyword !== 'none' &&
+      (kinds.size !== words.length ||
+        !words.every((w) => SYNTHESIS_KINDS.test(w)) ||
+        (kinds.has('style') && kinds.has('oblique-only')))
+    ) {
+      return;
+    }
+    const of = (kind: string) =>
+      wide ? bare : kinds.has(kind) ? 'auto' : 'none';
+    applyDeclaration(style, parent, 'font-synthesis-weight', of('weight'), ctx);
+    applyDeclaration(
+      style,
+      parent,
+      'font-synthesis-style',
+      wide ? bare : kinds.has('oblique-only') ? 'oblique-only' : of('style'),
+      ctx,
+    );
+    applyDeclaration(
+      style,
+      parent,
+      'font-synthesis-small-caps',
+      of('small-caps'),
+      ctx,
+    );
+    applyDeclaration(
+      style,
+      parent,
+      'font-synthesis-position',
+      of('position'),
+      ctx,
+    );
     return;
   }
   if (lower === 'inherit') {
@@ -5242,12 +5298,13 @@ export function applyDeclaration(
     case 'font-variant-east-asian':
     case 'font-variant-alternates':
     case 'font-variant-emoji': {
-      const { bit, initial, takes } = UNSAID_FONT[name];
-      const v = value.toLowerCase();
-      const taken = v === initial || takes(v);
-      if (v === initial) style.fontUnsaid &= ~bit;
-      else if (taken) style.fontUnsaid |= bit;
-      if (!taken) return;
+      const { bit, initial } = UNSAID_FONT[name];
+      const v = value.trim().toLowerCase();
+      const text = v === initial ? null : unsaidText(name, value, ctx);
+      if (v !== initial && text === null) return;
+      if (text === null) style.fontUnsaid &= ~bit;
+      else style.fontUnsaid |= bit;
+      style.fontUnsaidText = withUnsaid(style.fontUnsaidText, name, text);
       if (name === 'font-variant-east-asian') {
         style.fontVariantEastAsian = eastAsianFeatures(v);
       } else if (name === 'font-variant-alternates') {
@@ -8942,12 +8999,31 @@ export function fontVariantText(style: ComputedStyle): string {
     fontVariantNumeric: numeric,
     fontVariantPosition: position,
   } = style;
-  if (!ligatures && !caps && !numeric && !position) return 'normal';
+  const unsaid = style.fontUnsaidText;
+  const alternates = unsaid['font-variant-alternates'];
+  const eastAsian = unsaid['font-variant-east-asian'];
+  const emoji = unsaid['font-variant-emoji'];
+  const others = alternates || eastAsian || emoji;
+  if (!ligatures && !caps && !numeric && !position && !others) return 'normal';
   if (ligatures === NO_LIGATURES) {
-    return caps || numeric || position ? '' : 'none';
+    return caps || numeric || position || others ? '' : 'none';
   }
   const words: string[] = [];
-  for (const kind of ['ligatures', 'caps', 'numeric', 'position'] as const) {
+  // in the order the shorthand is serialized (CSS Fonts 4, 6.11)
+  for (const kind of [
+    'ligatures',
+    'caps',
+    'alternates',
+    'numeric',
+    'east-asian',
+    'position',
+    'emoji',
+  ] as const) {
+    if (kind === 'alternates' || kind === 'east-asian' || kind === 'emoji') {
+      const text = unsaid[`font-variant-${kind}`];
+      if (text) words.push(text);
+      continue;
+    }
     const held = style[VARIANT_FIELDS[kind]];
     for (const word of Object.keys(VARIANTS)) {
       const [of, features] = VARIANTS[word];
@@ -9151,6 +9227,126 @@ const UNSAID_BITS: Readonly<Record<string, number>> = {
   'font-language-override': 64,
 };
 
+/** What none of the longhands of `UNSAID_FONT` is set to: their initial
+ *  values, which a computed style reads from the table. */
+const NO_UNSAID: Readonly<Record<string, string>> = Object.freeze({});
+
+/** The longhands of `UNSAID_VARIANTS`, in its order. */
+const UNSAID_VARIANT_NAMES = [
+  'font-variant-east-asian',
+  'font-variant-alternates',
+  'font-variant-emoji',
+];
+
+/** `texts` with one longhand's computed text, or without it for null. */
+function withUnsaid(
+  texts: Readonly<Record<string, string>>,
+  name: string,
+  text: string | null,
+): Readonly<Record<string, string>> {
+  if (text === null) {
+    if (!(name in texts)) return texts;
+    const next = { ...texts };
+    delete next[name];
+    return Object.keys(next).length ? next : NO_UNSAID;
+  }
+  return texts[name] === text ? texts : { ...texts, [name]: text };
+}
+
+/** A number, or a math function that comes to one, a length in it read in
+ *  the element's units where `ctx` is there (`sign(1em - 1px)`). */
+function numberIn(word: string, ctx: UnitContext | null): number | null {
+  const n = parseNumber(word);
+  if (n !== null || !ctx || !isMathFunction(word)) return n;
+  return parseMathNumberWith(word, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  });
+}
+
+/** A number as CSS writes it back. */
+function numberText(n: number): string {
+  return String(Object.is(n, -0) ? 0 : Math.round(n * 1e6) / 1e6);
+}
+
+const EAST_ASIAN_ORDER = [
+  /^(?:jis78|jis83|jis90|jis04|simplified|traditional)$/,
+  /^(?:full-width|proportional-width)$/,
+  /^ruby$/,
+];
+
+/**
+ * What a longhand of `UNSAID_FONT` other than at its initial value computes
+ * to (CSS Fonts 4), or null where it takes no such value: its keywords in
+ * the grammar's order, a calculation the number it comes to, and a list of
+ * variations each tag once, its last value, in the order of the tags, as
+ * all three engines write them.
+ */
+function unsaidText(
+  name: string,
+  value: string,
+  ctx: UnitContext | null,
+): string | null {
+  const v = value.trim().toLowerCase();
+  switch (name) {
+    case 'font-variant-east-asian': {
+      if (!EAST_ASIAN.takes(v)) return null;
+      const words = splitValue(v);
+      return EAST_ASIAN_ORDER.flatMap((kind) =>
+        words.filter((word) => kind.test(word)),
+      ).join(' ');
+    }
+    case 'font-variant-alternates':
+      return ALTERNATES.takes(v) ? alternatesText(value) : null;
+    case 'font-variant-emoji':
+      return EMOJI.takes(v) ? v : null;
+    case 'font-optical-sizing':
+      return v === 'none' ? v : null;
+    case 'font-language-override': {
+      const m = /^(["'])([\x20-\x7e]{1,4})\1$/.exec(value.trim());
+      return m ? JSON.stringify(m[2].replace(/ +$/, '')) : null;
+    }
+    case 'font-size-adjust': {
+      const words = splitValue(value.trim());
+      if (!words.length || words.length > 2) return null;
+      const metric = words.length === 2 ? words[0].toLowerCase() : 'ex-height';
+      if (
+        !/^(?:ex-height|cap-height|ch-width|ic-width|ic-height)$/.test(metric)
+      ) {
+        return null;
+      }
+      const last = words[words.length - 1];
+      let said: string;
+      if (last.toLowerCase() === 'from-font') said = 'from-font';
+      else {
+        const n = numberIn(last, ctx);
+        if (n === null || (n < 0 && !isMathFunction(last))) return null;
+        said = numberText(Math.max(0, n));
+      }
+      return metric === 'ex-height' ? said : `${metric} ${said}`;
+    }
+    case 'font-variation-settings': {
+      const settings = new Map<string, number>();
+      for (const part of splitCommas(value.trim())) {
+        const m = /^(["'])([\x20-\x7e]{4})\1\s*(.+)$/s.exec(part.trim());
+        if (!m) return null;
+        const n = numberIn(m[3].trim(), ctx);
+        if (n === null) return null;
+        settings.delete(m[2]);
+        settings.set(m[2], n);
+      }
+      if (!settings.size) return null;
+      return [...settings.keys()]
+        .sort()
+        .map(
+          (tag) => `${JSON.stringify(tag)} ${numberText(settings.get(tag)!)}`,
+        )
+        .join(', ');
+    }
+  }
+  return null;
+}
+
 /**
  * `font-variant`, which sets all seven longhands it stands for: the four text
  * is set by, and the three of `UNSAID_VARIANTS`, whose words are told apart
@@ -9175,6 +9371,16 @@ function applyVariantShorthand(style: ComputedStyle, value: string): void {
   if (!variant) return;
   Object.assign(style, variant);
   style.fontUnsaid = (style.fontUnsaid & ~VARIANT_UNSAID) | bits;
+  let texts = style.fontUnsaidText;
+  for (let i = 0; i < unsaid.length; i += 1) {
+    const name = UNSAID_VARIANT_NAMES[i];
+    texts = withUnsaid(
+      texts,
+      name,
+      unsaid[i].length ? unsaidText(name, unsaid[i].join(' '), null) : null,
+    );
+  }
+  style.fontUnsaidText = texts;
   style.fontVariantEastAsian = eastAsianFeatures(unsaid[0].join(' '));
   style.fontVariantAlternates = unsaid[1].length
     ? alternatesText(unsaid[1].join(' '))
@@ -9425,6 +9631,7 @@ function applyFontShorthand(
   style.fontVariantEastAsian = '';
   style.fontVariantAlternates = '';
   style.fontUnsaid = 0;
+  style.fontUnsaidText = NO_UNSAID;
   style.lineHeight = 'normal';
   style.lineHeightIsLength = false;
   applyDeclaration(style, parent, 'font-size', font.size, ctx);
@@ -11363,6 +11570,13 @@ function inheritOne(
   if (unsaid) {
     style.fontUnsaid =
       (style.fontUnsaid & ~unsaid) | (parent.fontUnsaid & unsaid);
+    let texts = style.fontUnsaidText;
+    for (const each of Object.keys(UNSAID_FONT)) {
+      if (UNSAID_BITS[each] & unsaid) {
+        texts = withUnsaid(texts, each, parent.fontUnsaidText[each] ?? null);
+      }
+    }
+    style.fontUnsaidText = texts;
   }
   const keys = INHERIT_TARGETS[name];
   if (!keys) return;
