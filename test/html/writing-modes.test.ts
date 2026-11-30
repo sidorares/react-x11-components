@@ -464,6 +464,28 @@ test('a horizontal block in a vertical flow is a frame of its own, which turns b
   assert.strictEqual(short.height, 10, 'one line, across the page');
 });
 
+metric(
+  "vertical-align: middle in a vertical line sets a box's middle half the parent's x-height over its central baseline",
+  async () => {
+    // CSS Writing Modes 4, 7.5: in a vertical line set upright or mixed the
+    // parent's dominant baseline is its central one, and `middle` is half its
+    // x-height over that, towards the line's over side — the right of a
+    // `vertical-rl` line (WPT's css-writing-modes/vertical-alignment-vrl-022)
+    const { node } = await render(
+      '<style>body{margin:0}#v{writing-mode:vertical-rl;font:40px/3 serif}' +
+        'span{font-size:10px}</style>' +
+        '<div id="v">x<span id="b">x</span><span id="m" style="vertical-align:middle">x</span></div>',
+    );
+    const el = view(node);
+    const centre = (id: string) => {
+      const r = rectOf(el, id);
+      return r.x + r.width / 2;
+    };
+    const over = centre('m') - centre('b');
+    assert.ok(over > 4 && over < 20, `over the central baseline: ${over}`);
+  },
+);
+
 test("an inline-block's and an inline-table's baseline in a vertical-lr line are where the flow is put back to", async () => {
   // A `vertical-lr` flow is laid out as `vertical-rl` and put back across
   // (`reflectFrame`), the line moved whole and the lines inside an atomic
@@ -1909,28 +1931,6 @@ metric(
     assert.ok(far.length > 0, 'and the one 5em from it');
     // 5em to the left of where the other is: 100px
     assert.strictEqual(near[0] - far[0], 99);
-  },
-);
-
-metric(
-  "vertical-align: middle in a vertical line sets a box's middle half the parent's x-height over its central baseline",
-  async () => {
-    // CSS Writing Modes 4, 7.5: in a vertical line set upright or mixed the
-    // parent's dominant baseline is its central one, and `middle` is half its
-    // x-height over that, towards the line's over side — the right of a
-    // `vertical-rl` line (WPT's css-writing-modes/vertical-alignment-vrl-022)
-    const { node } = await render(
-      '<style>body{margin:0}#v{writing-mode:vertical-rl;font:40px/3 serif}' +
-        'span{font-size:10px}</style>' +
-        '<div id="v">x<span id="b">x</span><span id="m" style="vertical-align:middle">x</span></div>',
-    );
-    const el = view(node);
-    const centre = (id: string) => {
-      const r = rectOf(el, id);
-      return r.x + r.width / 2;
-    };
-    const over = centre('m') - centre('b');
-    assert.ok(over > 4 && over < 20, `over the central baseline: ${over}`);
   },
 );
 
