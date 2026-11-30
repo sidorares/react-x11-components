@@ -17368,11 +17368,12 @@ export function installDom(
       configurable: true,
       enumerable: true,
     });
-    let name = frame.getAttribute('name') ?? '';
+    // its navigable's, which outlives the document (`frameName`), and
+    // nothing once its frame is out of the document and it has none
     Object.defineProperty(win, 'name', {
-      get: () => name,
+      get: () => (frame.isConnected ? str(call('frameName', frame._id)) : ''),
       set: (v: Any) => {
-        name = str(v);
+        if (frame.isConnected) call('frameName', frame._id, str(v));
       },
       configurable: true,
     });
