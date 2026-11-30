@@ -31858,6 +31858,7 @@ export function installDom(
     'beforeinput',
     'beforetoggle',
     'cancel',
+    'contentvisibilityautostatechange',
     'keydown',
     'keyup',
     'keypress',
