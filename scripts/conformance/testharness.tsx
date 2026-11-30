@@ -1299,6 +1299,23 @@ async function perform(
 
 /** A test's references: `<link rel=match|mismatch href>`, under a prefix
  *  in a drawing, `<html:link>`. */
+/**
+ * The reference's URL for a test that may be one of its variants: the
+ * variant, its query or its fragment, goes on the reference too, as WPT's
+ * manifest has it (`references=[(ref[0] + variant, ...)]` in
+ * tools/manifest/sourcefile.py). A reference that draws from
+ * `location.search`, as corner-shape's `render-corner-shape-ref.html`
+ * does, drew its defaults for every variant without it.
+ */
+function referenceUrl(href: string, testUrl: string): string {
+  const test = new URL(testUrl);
+  const ref = new URL(href, test);
+  const variant = test.search + test.hash;
+  if (!variant) return ref.href;
+  const base = ref.href.replace(/[?#].*$/s, '');
+  return base + variant;
+}
+
 function referencesOf(
   source: string,
 ): Array<{ kind: 'match' | 'mismatch'; href: string }> {
@@ -1515,7 +1532,7 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
   let shown: Uint8ClampedArray | null = null;
   for (const ref of refs) {
     if (ref.kind === 'match' && matched) continue;
-    const refShot = await render(new URL(ref.href, url).href, 10000);
+    const refShot = await render(referenceUrl(ref.href, url), 10000);
     if (!refShot.pixels) {
       return {
         test,
