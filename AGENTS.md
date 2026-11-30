@@ -6094,6 +6094,10 @@ closes a way out a DOM binding opens by accident:
   next request asks about the scope. So **nothing that has to outlive a thread may
   live in a worker's realm or in the registry alone**, and `clients` is the
   process's, which the docs say.
+- **A service worker that reaches for a kept client lets it go**
+  (`ServiceWorkerRegistry._evicted`): `Client.postMessage` to it and a
+  `clients.claim()` that would take it evict the document, as Chromium does,
+  and what it was asked is never told.
 - **A request goes to a worker where its client is known, before CORS.** A
   subresource is the document's client's: `_fetchFor` for a page's `fetch`,
   `workerResource` in the hook for what `<Html>` asks for, which waits for the
