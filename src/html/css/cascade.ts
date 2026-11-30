@@ -1129,11 +1129,15 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
  * it computed (`backgroundWaits`), and a highlight that inherits it works it
  * out again with its own: a `<span>` whose `::selection` sets a colour, in
  * a `div::selection { background: currentColor }`, is lit in that colour.
+ * A custom highlight with no colour up its chain passes `current` null and
+ * keeps the value as it computed: its `currentColor` is the colour of the
+ * highlight layer under it (3.6.3), which only the painter knows
+ * (`_litReplaced`).
  */
 function highlightBackground(
   own: string | null | undefined,
   parent: SelectionStyle | null,
-  current: string,
+  current: string | null,
 ): Pick<SelectionStyle, 'background' | 'backgroundWaits'> {
   const given =
     own !== undefined
@@ -1143,6 +1147,7 @@ function highlightBackground(
   if (given !== 'currentColor' && !waitsForColor(given)) {
     return { background: given };
   }
+  if (current === null) return { background: given, backgroundWaits: given };
   return { background: inkColor(given, current), backgroundWaits: given };
 }
 
@@ -9142,7 +9147,7 @@ export class Cascade {
       ...highlightBackground(
         background ? own.backgroundColor : undefined,
         parent,
-        ink ?? style.color,
+        ink,
       ),
       decoration,
       shadow,
