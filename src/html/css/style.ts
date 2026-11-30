@@ -1226,6 +1226,11 @@ export interface ComputedStyle {
    *  else set (`settleContentVisibility`): what a transition of it, which
    *  runs after the cascade has settled them, takes back. */
   containFromVisibility: number;
+  /** Whether `content-visibility` skips what the box holds: `hidden`
+   *  always, and `auto` while the element is not relevant to the user
+   *  (CSS Containment 2, 4.1; `HtmlViewNode._autoSkipped`). What skips is
+   *  laid out as though it held nothing, under size containment. */
+  skipsContents: boolean;
   /** `container-type` (CSS Conditional 5, 3.1): whether the element is a
    *  query container for size queries, and in which axes — which applies
    *  the size containment of those axes and style containment to it, and
@@ -2341,6 +2346,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     contain: 0,
     contentVisibility: 'visible',
     containFromVisibility: 0,
+    skipsContents: false,
     containerType: 'normal',
     scrollStateContainer: false,
     anchoredContainer: false,
@@ -3829,6 +3835,7 @@ export function applyDeclaration(
       const v = value.trim().toLowerCase();
       if (v === 'visible' || v === 'auto' || v === 'hidden') {
         style.contentVisibility = v;
+        if (v === 'auto') CONTENT_VISIBILITY_AUTO.seen = true;
       }
       return;
     }
@@ -6859,26 +6866,37 @@ function parseWillChange(value: string): number | null {
  * makes the box a scroll container, `visible` is `auto` and `clip` is
  * `hidden`.
  */
+/** Whether a style has said `content-visibility: auto` in this process:
+ *  until one has, nothing asks which elements are relevant to the user. */
+export const CONTENT_VISIBILITY_AUTO = { seen: false };
+
 /**
  * The containment `content-visibility` brings with it (CSS Containment 2,
  * 4): `auto` layout, style and paint containment — and size containment
  * where the box is not on screen, which a document laid out whole never
  * tells — and `hidden` all four.
  */
-export function settleContentVisibility(style: ComputedStyle): void {
+export function settleContentVisibility(
+  style: ComputedStyle,
+  /** Whether an `auto` element is not relevant to the user, and so skips
+   *  what it holds as `hidden` does. */
+  autoSkipped = false,
+): void {
   // what an earlier settling added is taken back first: a transition of
   // `content-visibility` settles it again (`Cascade._computeStyle`)
   style.contain &= ~style.containFromVisibility;
+  const skips =
+    style.contentVisibility === 'hidden' ||
+    (style.contentVisibility === 'auto' && autoSkipped);
   let bits = 0;
-  if (style.contentVisibility === 'auto') {
+  if (style.contentVisibility !== 'visible') {
     bits = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
-  } else if (style.contentVisibility === 'hidden') {
-    bits = CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
   }
+  if (skips) bits |= CONTAIN_SIZE;
   style.containFromVisibility = bits & ~style.contain;
   style.contain |= bits;
-  if (style.contentVisibility === 'hidden')
-    style.contain &= ~CONTAIN_INLINE_SIZE;
+  style.skipsContents = skips;
+  if (skips) style.contain &= ~CONTAIN_INLINE_SIZE;
 }
 
 /**

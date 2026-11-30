@@ -413,6 +413,7 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
+    'contentVisibility',
     'offset',
     'computed',
     'computedShorthands',
@@ -1249,6 +1250,19 @@ export function installDom(
     }
     get persisted(): boolean {
       return this._persisted;
+    }
+  }
+  /** `contentvisibilityautostatechange` (CSS Containment 2, 4.1.2): a
+   *  `content-visibility: auto` element started or stopped skipping what
+   *  it holds. */
+  class ContentVisibilityAutoStateChangeEvent extends Event {
+    declare _skipped: boolean;
+    constructor(type: string, init: Any = {}) {
+      super(type, init);
+      keptBy(this, '_skipped', !!init?.skipped);
+    }
+    get skipped(): boolean {
+      return this._skipped;
     }
   }
   /** `storage` (HTML 12.2.4): what another document of the origin changed
@@ -43096,6 +43110,10 @@ export function installDom(
    * the answer moved (`DomHost.renderingMoved`).
    */
   const updateIntersections = (time: number): void => {
+    // which `content-visibility: auto` elements are relevant to the user is
+    // decided at the same step as the intersections (CSS Containment 2,
+    // 4.1.1)
+    call('contentVisibility');
     if (!intersecting.size) {
       if (intersectionsAsked) {
         intersectionsAsked = false;
@@ -51767,6 +51785,7 @@ export function installDom(
     ErrorEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    ContentVisibilityAutoStateChangeEvent,
     StorageEvent,
     CookieStore,
     BeforeUnloadEvent,
@@ -56306,6 +56325,14 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'contentvisibilityautostatechange') {
+        const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
+          skipped: e.name === 'skipped',
+        });
+        change.isTrusted = true;
+        dispatch(target, change);
+        continue;
+      }
       const ev = String(e.type).startsWith('animation')
         ? new AnimationEvent(e.type, {
             bubbles: true,

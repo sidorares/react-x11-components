@@ -1087,6 +1087,13 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** The rendering update's decision of which `content-visibility: auto`
+   *  elements are relevant to the user
+   *  (`HtmlViewNode.updateContentVisibility`). */
+  updateContentVisibility?(): void;
+  /** Make what skips an element relevant at once, as a focus does
+   *  (`HtmlViewNode.revealSkipped`). */
+  revealSkipped?(element: Element): boolean;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
    *  1 something paintable, 2 something contentful, null with no document
    *  (`HtmlViewNode.paintTiming`). */
@@ -6513,6 +6520,10 @@ export class DomHost {
           return this._handle.scrollableRegion?.(el) ? 1 : 0;
         }
         this.flush();
+        // what a `content-visibility: auto` element skips is focusable, and
+        // focusing it makes the element relevant to the user (CSS
+        // Containment 2, 4.1.1): it skips nothing from here
+        this._handle.revealSkipped?.(el);
         const shown =
           this._handle.checkVisibility?.(el, {
             opacity: false,
@@ -8238,6 +8249,13 @@ export class DomHost {
       // — and, where `a` says so, whether the page's `ResizeObserver`s
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
+      // which `content-visibility: auto` elements are relevant to the user,
+      // at the rendering update's intersection steps
+      case 'contentVisibility': {
+        this.flush();
+        this._handle.updateContentVisibility?.();
+        return '';
+      }
       case 'geometry': {
         if (a !== undefined) this._resizeWatched = a === true;
         if (this._looked && this._viewportHeld()) return this._looked;

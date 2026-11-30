@@ -5306,6 +5306,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** Whether a `content-visibility: auto` element is not relevant to the
+   *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
+   *  style is its own alone (`_running`). */
+  autoSkipped: ((el: Element) => boolean) | null = null;
   /** The frame this document is shown in, whose `marginwidth` and
    *  `marginheight` are its body's (`presentationHints`). */
   frameElement: Element | null = null;
@@ -8528,6 +8532,9 @@ export class Cascade {
   private _running(style: ComputedStyle, el: Element): boolean {
     // and one a script animates, at rest as much as on a clock
     if (this.scripts?.has(el)) return true;
+    // and one whose `content-visibility: auto` skips what it holds while it
+    // is not relevant to the user, which is the element's to be
+    if (style.contentVisibility === 'auto') return true;
     const timeline = this.timeline;
     if (timeline === null) return false;
     return style.animations !== NO_ANIMATIONS || timeline.transiting(el);
@@ -9967,7 +9974,12 @@ export class Cascade {
         // a `content-visibility` a transition runs brings its own
         // containment, which the cascade settled for the value after
         if (style.contentVisibility !== settled.contentVisibility) {
-          settleContentVisibility(style);
+          settleContentVisibility(
+            style,
+            !pseudo &&
+              style.contentVisibility === 'auto' &&
+              !!this.autoSkipped?.(el),
+          );
         }
         // and the transition origin is over the position fallback origin
         // too: what a transition sets now, each position option has
@@ -10648,7 +10660,10 @@ export class Cascade {
     settleOverflow(style);
     settleOutline(style, this.look, this.scale * zoom);
     settleContainer(style);
-    settleContentVisibility(style);
+    settleContentVisibility(
+      style,
+      own && style.contentVisibility === 'auto' && !!this.autoSkipped?.(el),
+    );
     settleDecorationInset(style, this.scale * zoom);
     // after the containment, which keeps a body's `overflow` its own
     if (own && (el.name.length === 4 || isXmlDocument(el.parent))) {
