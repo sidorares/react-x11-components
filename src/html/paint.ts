@@ -7598,11 +7598,42 @@ function paintColumnPieces(
     const top = Math.round(piece.y + options.originY);
     const right = Math.round(piece.x + piece.width + options.originX);
     const bottom = Math.round(piece.y + piece.height + options.originY);
+    const shadows = box.style.boxShadow;
+    if (shadows?.some((s) => !s.inset)) {
+      // the whole box's outer shadow, as far as it reaches past the
+      // piece's sides, and above the first piece and below the last, but
+      // at no break: a break slices the shadow with the box (CSS
+      // Fragmentation 3, 5.4)
+      let reach = 0;
+      for (const s of shadows) {
+        if (s.inset) continue;
+        reach = Math.max(
+          reach,
+          Math.abs(s.x) + s.spread + s.blur,
+          Math.abs(s.y) + s.spread + s.blur,
+        );
+      }
+      reach = Math.ceil(reach);
+      const first = piece === pieces[0];
+      const last = piece === pieces[pieces.length - 1];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        left - reach,
+        first ? top - reach : top,
+        right - left + 2 * reach,
+        bottom - top + (first ? reach : 0) + (last ? reach : 0),
+      );
+      ctx.clip();
+      paintShadows(ctx, frame, options, false);
+      ctx.restore();
+    }
     ctx.save();
     ctx.beginPath();
     ctx.rect(left, top, right - left, bottom - top);
     ctx.clip();
     paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
+    if (shadows) paintShadows(ctx, frame, options, true);
     paintBorders(ctx, frame, options);
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
