@@ -6816,6 +6816,8 @@ group's private name after the alias and `setting` takes it out: **the
 marker is never first in a list**, since a name nobody has, first, is
 answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
+And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
+The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
