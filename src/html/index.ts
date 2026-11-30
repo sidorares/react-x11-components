@@ -1764,8 +1764,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         const on = stops.elementOf(target);
         const held = stops.holds(target);
         // and not where a focus is owed: what will take it may keep its
-        // arrows, as a field's widget does
-        if (held && on) return;
+        // arrows, as a field's widget does — but for a scrollable region a
+        // script focused, which nothing mounts for, and which they scroll
+        if (
+          held &&
+          on &&
+          (focusableElement(on) || !view.scrollableRegion(on))
+        ) {
+          return;
+        }
         if (
           !on &&
           !held &&
@@ -1857,6 +1864,8 @@ export function makeHtmlHandle(
       },
     clientBox: (element: Element) =>
       nodeRef.current?.clientBoxOf(element) ?? null,
+    scrollableRegion: (element: Element) =>
+      nodeRef.current?.scrollableRegion(element) ?? false,
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
@@ -2215,11 +2224,14 @@ function documentInteraction(
       // for one, so the focus is held as it is for an element still to
       // mount one (`told`): the keys — Escape, which closes a modal one —
       // come through the document and are told at the dialog.
+      // So is a scrollable region a script focuses (HTML 6.6.2), which has
+      // no stop either: the scroll keys reach it through the document, and
+      // scroll it, as they scroll what holds the focus
       if (
         !took &&
-        tagOf(el) === 'dialog' &&
-        attr(el, 'open') !== undefined &&
-        root.current
+        root.current &&
+        ((tagOf(el) === 'dialog' && attr(el, 'open') !== undefined) ||
+          (!focusableElement(el) && !!view.current?.scrollableRegion(el)))
       ) {
         // what had it hears it go now, so that its getting it back when
         // the dialog closes, in the same task, is news to it
