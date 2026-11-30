@@ -9555,6 +9555,12 @@ break before a box's first unit is one before every box it is first in, a
 break after its last is one before the next sibling of each it is last
 in, and a forced break inside a box that cannot break is none. Size
 containment is monolithic (`whole`), as CSS Containment 2, 3.1 has it.
+**No break falls inside a box's border or padding**: a box cut where it
+holds nothing is its start edges, the room between and its end edges, the
+edges whole (`edgedSlices`), and a box with something in it has its start
+edges go with its first unit and its end edges with its last. So
+**anything new that makes a unit of a box's own room leaves its edges
+out of it**, or a border is cut at a column's foot.
 
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a

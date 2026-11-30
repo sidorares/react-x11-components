@@ -647,6 +647,21 @@ function gather(
     const avoidInside = into.avoidAfter;
     into.avoidAfter = false;
     if (!span) {
+      // a box cut where it holds nothing keeps its start edges whole and
+      // its end edges whole: no break falls inside a border or a padding,
+      // and one whose start edges do not fit goes on to the next column,
+      // as Blink has it (WPT's css-break/borders-001)
+      const edged = edgedSlices(child, tall, clip, stay, into);
+      if (edged) {
+        into.spans.set(child, edged);
+        reach(edged);
+        if (tall) {
+          const at = child.y - Math.max(0, child.marginTop);
+          edged[0].forced = Math.min(edged[0].forced ?? Infinity, at);
+        }
+        force(edged[0]);
+        continue;
+      }
       // nothing in its flow to break between: it goes whole, or is cut
       const unit: Unit = {
         top: child.y,
@@ -686,10 +701,39 @@ function gather(
     // — but for a flex container its content sizes, which is taller than
     // its items by their margins and its own padding: a break drops those
     const bottom = child.y + child.height;
-    if (bottom > span[1].bottom + EPS && !sizedByItems(child)) {
-      span[1] = clipped(space(span[1].bottom, bottom, null, into), clip, stay);
+    // and its end edges go with what ends it: no break falls between a
+    // box's last content and its bottom border and padding, as Blink has
+    // it (WPT's multicol-fill-balance-008) — but in a box that clones
+    // them, which each piece has
+    const foot =
+      child.style.boxDecorationBreak === 'clone' || sizedByItems(child)
+        ? 0
+        : Math.max(0, child.borderBottom + child.padBottom);
+    if (bottom - foot > span[1].bottom + EPS && !sizedByItems(child)) {
+      span[1] = clipped(
+        space(span[1].bottom, bottom - foot, null, into),
+        clip,
+        stay,
+      );
       if (!beside && !into.beside) {
         (into.rooms ??= new Map()).set(span[1], child);
+      }
+    }
+    if (foot > EPS && bottom > span[1].bottom + EPS) {
+      if (span[1].sliced) {
+        const edge: Unit = {
+          top: span[1].bottom,
+          bottom,
+          block: null,
+          sliced: false,
+          size: 0,
+          end: 0,
+          group: NO_GROUP,
+        };
+        into.units.push(clipped(made(edge), clip, stay));
+        span[1] = edge;
+      } else if (span[1].below === undefined && bottom <= clip + EPS) {
+        span[1].bottom = bottom;
       }
     }
     into.spans.set(child, span);
@@ -706,6 +750,53 @@ function gather(
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
+}
+
+/**
+ * The units of a box with nothing in it that a break may fall anywhere in,
+ * and a border or a padding at its start or its end: its start edges, which
+ * go whole, the room between, which is cut anywhere, and its end edges,
+ * which go whole. Null for a box that is none, or has no such edge, or
+ * clones its edges at a break, which gives each piece them all.
+ */
+function edgedSlices(
+  box: Box,
+  tall: boolean,
+  clip: number,
+  stay: number,
+  into: Gathered,
+): [Unit, Unit] | null {
+  if (!sliceable(box, !tall) || box.isFloat) return null;
+  if (box.style.boxDecorationBreak === 'clone') return null;
+  const head = box.borderTop + box.padTop;
+  const foot = box.borderBottom + box.padBottom;
+  if (!(head > EPS || foot > EPS)) return null;
+  const top = box.y;
+  const bottom = box.y + box.height;
+  if (head + foot > box.height + EPS) return null;
+  // one a box around it ends sooner for the breaks is its overflow, cut
+  // into the columns it reaches as a whole (`place`)
+  if (bottom > clip + EPS) return null;
+  const unit = (from: number, to: number, sliced: boolean): Unit => {
+    const u: Unit = {
+      top: from,
+      bottom: to,
+      block: null,
+      sliced,
+      size: 0,
+      end: 0,
+      group: NO_GROUP,
+    };
+    into.units.push(clipped(made(u), clip, stay));
+    return u;
+  };
+  const first = head > EPS ? unit(top, top + head, false) : null;
+  const middle =
+    bottom - foot - (top + head) > EPS
+      ? unit(top + head, bottom - foot, true)
+      : null;
+  const last = foot > EPS ? unit(bottom - foot, bottom, false) : null;
+  return [(first ?? middle ?? last)!, (last ?? middle ?? first)!];
 }
 
 /** How much taller a box's content box is than what it holds needs, its
@@ -1094,7 +1185,13 @@ function fill(
     if (
       i === head ||
       bare(i, true) ||
-      (group.end - columnTop <= height + EPS && bare(i, false))
+      (group.end - columnTop <= height + EPS &&
+        // the end edges of a box its last content ends hang out of the
+        // column, where they would make a break before that content: no
+        // break falls between the two, and one before them gains nothing
+        // in the next column (WPT's multicol-fill-balance-008 has them
+        // make the columns taller where they are balanced)
+        (bare(i, false) || group.end < group.bottom - EPS))
     ) {
       // first in its column, or after nothing that takes any room, where
       // it stays however tall; or all of it fits but the bottom edge of a
