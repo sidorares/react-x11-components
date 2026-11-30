@@ -668,11 +668,10 @@ export function offsetMatrix(motion: Motion, frame: MotionFrame): Matrix {
     const ux = Math.sin(rad);
     const uy = -Math.cos(rad);
     let length = rayLength(path.size, from, ux, uy, ref);
-    // `contain` takes half the box's larger side off, and the length may
-    // come to less than none, which a percentage is of (as all three
-    // engines have it, where the text floors it: WPT's
-    // offset-path-ray-contain-005)
-    if (path.contain) length -= Math.max(width, height) / 2;
+    // `contain` takes half the box's larger side off, and leaves no less
+    // than none (WPT's offset-path-ray-contain-005)
+    if (path.contain)
+      length = Math.max(0, length - Math.max(width, height) / 2);
     const d = resolve(motion.distance, length);
     point = {
       x: from[0] + ux * d,
@@ -719,9 +718,17 @@ export function offsetMatrix(motion: Motion, frame: MotionFrame): Matrix {
     s,
     -s,
     c,
-    point.x - ox - (c * ax - s * ay),
-    point.y - oy - (s * ax + c * ay),
+    near(point.x) - ox - (c * ax - s * ay),
+    near(point.y) - oy - (s * ax + c * ay),
   ];
+}
+
+/** A place on a path a hair from a whole pixel as that pixel: a circle's
+ *  quarters land 90.00000000000004 along, which a box should not be
+ *  drawn a fraction of a pixel from. */
+function near(v: number): number {
+  const r = Math.round(v);
+  return Math.abs(v - r) < 1e-9 ? r : v;
 }
 
 /** A cosine or a sine where a quarter turn makes it, near enough, a whole
@@ -787,8 +794,10 @@ function rayLength(
         : Math.max(...corners);
     }
     case 'sides': {
-      // where the ray leaves the box, none from a point on it or outside
-      if (!(left > 0 && right > 0 && top > 0 && bottom > 0)) return 0;
+      // where the ray leaves the box, none from a point outside it; from a
+      // point on its edge, as far as it goes across the box (WPT's
+      // offset-path-ray-019, where the text has none)
+      if (!(left >= 0 && right >= 0 && top >= 0 && bottom >= 0)) return 0;
       let t = Infinity;
       if (ux > 1e-12) t = Math.min(t, right / ux);
       if (ux < -1e-12) t = Math.min(t, -left / ux);

@@ -131,7 +131,11 @@ test('a box is drawn and measured where its path puts it', async () => {
   const el = view(node);
   const rect = (id: string) => el.elementRect(findById(el.document, id)!);
   assert.deepStrictEqual(rect('a'), { x: 50, y: 0, width: 20, height: 20 });
-  assert.deepStrictEqual(rect('b'), { x: 90, y: 170, width: 20, height: 20 });
+  const b = rect('b')!;
+  assert.ok(
+    near([b.x, b.y, b.width, b.height], [90, 170, 20, 20], 1e-6),
+    JSON.stringify(b),
+  );
   await expectPixel(result.ctx, 60, 10, GREEN);
   await expectPixel(result.ctx, 5, 10, WHITE);
   await expectPixel(result.ctx, 100, 180, GREEN);
