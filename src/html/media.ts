@@ -83,7 +83,7 @@ import type { Element } from 'domhandler';
 import { covers, shownBy } from './controls.js';
 import { attr, isElement, tagOf } from './dom.js';
 import type { ComputedStyle } from './css/style.js';
-import { masked } from './css/style.js';
+import { CONTAIN_SIZE, masked } from './css/style.js';
 import {
   heldBack,
   heldSet,
@@ -92,6 +92,7 @@ import {
   VIEWPORT_STICKY,
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
+import { containmentApplies } from './layout/boxes.js';
 import {
   clipFor,
   contentCorners,
@@ -400,6 +401,7 @@ export function mediaRectsOf(
 ): MediaRect[] {
   const out: MediaRect[] = [];
   for (const box of tree.media) {
+    if (skipsPicture(box)) continue;
     const over: Cover[] = [];
     const placed = placementOf(tree, box, scale, over, true, opaque);
     if (!placed) continue;
@@ -499,6 +501,7 @@ export function embeddedRectsOf(
 ): EmbeddedRect[] {
   const out: EmbeddedRect[] = [];
   for (const box of tree.embedded) {
+    if (skipsPicture(box)) continue;
     const over: Cover[] = [];
     const placed = placementOf(tree, box, scale, null, true, null, over);
     if (!placed) continue;
@@ -515,6 +518,16 @@ export function embeddedRectsOf(
     out.push(rect);
   }
   return out;
+}
+
+/** Whether `content-visibility: hidden` skips what a replaced element
+ *  shows (CSS Containment 2, 4), so nothing is mounted over its box: its
+ *  player, its frame's document, which goes on running unseen. */
+function skipsPicture(box: Box): boolean {
+  return (
+    box.style.contentVisibility === 'hidden' &&
+    containmentApplies(box, CONTAIN_SIZE)
+  );
 }
 
 /** What a scroll can bring over each laid-out rect: the boxes fixed to the
