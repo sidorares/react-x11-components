@@ -8334,6 +8334,16 @@ a layer's shapes drawn straight on the mask left what an `intersect`
 empties as it was. A card outlined by a ring, its border box less its
 content box with `exclude`, was tinted all over.
 
+**A mask's boxes are kept by the names they were written with**
+(`MaskLayers.origins`, `clips`): `fill-box`, `stroke-box`, `view-box` and
+`no-clip` are values a page reads back, and are other boxes to a drawing's
+element than to an HTML one, so what one is to an HTML element is worked
+out where the layer is painted (`htmlMaskBox`). Read as the HTML box at
+parse time, `no-clip` came to `border-box`, and a child past the border box
+was cut. **Anything new that paints a mask layer asks `htmlMaskBox`**, and a
+layer that clips nothing (`UNCLIPPED_LAYERS`) is laid down over the box's
+ink, placed in its origin box all the same (`unclippedFrame`).
+
 **An animation a layer can carry is handed to core as a sprite**
 (`src/html/sprites.ts`; react-x11's `sprites()`, sidorares/react-x11#819).
 On macOS the surface presenter lifts it onto a layer of its own and the
