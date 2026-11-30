@@ -2050,7 +2050,10 @@ did nothing. The render that mounts a widget or a stop hands the focus on,
 and `activeElement` answers for it until then. **Wait for what takes it, as
 for a layout, and never for a count of turns.** Anything that moves the focus
 before then goes through `Forms.focused` or `letGo`, which take the debt
-back, and a press on the document does, as it lands (`pressLanded`).
+back, and a press on the document does, as it lands (`pressLanded`). A
+dialog with nothing in it to focus takes the focus itself the same way
+(HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
+something else does or it closes, which lets it go (`closeDialog`).
 
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
@@ -4126,6 +4129,21 @@ And **an op's answer that a page's bytes can start is marked** (`textDecode`,
 `=`): an answer starting with U+0001 is a host error, so a byte 1 decoded came
 out as a `DOMException` with no message.
 
+**A document that names no encoding is detected, and never as UTF-8**
+(`encoding-detect.ts`, HTML's sniffing step 8). Each candidate decodes the
+bytes and the text is scored against the languages that encoding is written
+in, chardetng's shape over the decoders already here, so it loads with them
+and only for a page that has a byte past ASCII and declared nothing. Three
+things are load-bearing. **windows-1252 wins every tie**, and fewer than two
+kinds of letter is no evidence (`seen`): a © is ISO-8859-2's Š and a run of
+no-break spaces IBM866's а, and WPT's negative cases are pages of English
+with one of each. **A candidate's languages are scored apart** (`SINGLE`):
+pooled, ISO-8859-2's Czech š took windows-1250's Polish ą. And **the
+detection runs only where the codecs are loaded**, since `sniffEncoding` is
+synchronous: anything new that sniffs a document's bytes from an async path
+calls `sniffDocumentEncoding`, or a page in GBK reads as windows-1252 until
+something else happened to load them.
+
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
 entry list, encodes it and resolves the action, and the host decides
@@ -4144,7 +4162,12 @@ core's `value` setter, since a counter in every key mounted each control in
 the document again, and the focus went with the button pressed. **A control whose
 state a selector reads tells what it did as a change** (`touch`'s records):
 `checked`, `selected`, a `<details>`'s `open`, restyled as any attribute is,
-where a tick styled, built and laid out the whole document.
+where a tick styled, built and laid out the whole document. **A submission
+where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
+navigate"): a timer by the form's id (`plannedNavigations`), which the next
+submission of the same form cancels before it plans its own, so a `submit()`
+in a click handler gives way to the button's. Keyed by the id, since what
+plans it holds the form's wrapper or the proxy over it.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -4269,6 +4292,36 @@ And **a mouse's coordinates are floored and a pointer's are not**, and both
 carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
+
+**A user's wheel is cancelable only where a listener on its way may cancel
+it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
+would run**: a target with no listener of the type is heard by its legacy
+name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
+passive makes a `wheel` cancelable. Anything new that `invoke` hears under
+another name is counted there too, or a page's listener reads an event it
+cannot cancel.
+
+**A finger is a pointer and a touch** (`touchEvent` in `pointers.ts`). What a
+backend says is a finger's (`pointerType: 'touch'`, which react-x11's Wayland
+seat sets and the conformance runner's `touch` source copies) is told as
+Pointer Events and as Touch Events, each touch event after the pointer's it
+goes with, as Chromium orders them, and at what the finger first pressed
+wherever it is now. Four things are load-bearing. **A user's `touchstart`
+and `touchmove` are cancelable only where `cancelableOnWay` says a listener
+may cancel them**, as its `wheel` is: a page's passive listener reads
+`cancelable` false, which is what lets a browser scroll without waiting for
+it. **Anything new that lands the user's touch somewhere goes through
+`touchEvent`**, which keeps that. **The move that would pan is the page's
+first**: the host tells it as a `touchmove` (`touchMoved`) before
+`touchPan`, which answers true where nothing can scroll, and a page that
+cancels it keeps the finger a press; the `pointermove` of that move tells no
+second `touchmove` (`touchMoveTold`). And **a pan
+ends the touch with a `touchcancel`**: the host tells the page no more of a
+finger that panned, not even its release, so without it a page is left with
+a touch that never ends. Chromium goes on telling such a touch's moves,
+uncancelable, and its `touchend`. The window has no `ontouchstart`, as
+Chrome has none on a desktop with no touch screen: pages read that property
+as a touch device.
 
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
@@ -4801,8 +4854,12 @@ closes a way out a DOM binding opens by accident:
   runs for a key that is no array index, and own keys are the indices and a
   page's expandos, never the facade's fields: **anything new the facade keeps
   on a wrapper begins with `_`**, or `Object.getOwnPropertyNames(form)` lists
-  it. A form's named properties override its members, which the facade reads
-  itself, so they are not here.
+  it. A form's named properties (`formNamedItem`, HTML 4.10.3) are found only
+  for a name nothing on its prototype chain has, and never for one that
+  begins with `_`: HTML has them override its members, and the facade reads
+  those members itself through the proxy, so `<input name=submit>` would take
+  `submit()` from the facade's own code. **Anything new the facade reads off a
+  form reads a member or a `_` field**, never a name a control could have.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -5451,6 +5508,16 @@ closes a way out a DOM binding opens by accident:
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
   converts them with `convertPixels`**, as `getImageData`, `putImageData`,
   `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
+  **A draw under a context's `filter` is painted on a layer of its own**
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  `source-over`, no clip and no shadow, the filter run over what it covers
+  and as far as the filter reaches past it, on the host by `<Html>`'s own
+  filter pass (`canvasFilterRun`), and the layer composited as an image
+  with the context's alpha, operator, shadow and clip, which come after
+  the filter. So **anything new that draws through `_paint` gets the
+  filter**, and one that must not — `clearRect` — says so (`unfiltered`);
+  a fast path that writes pixels itself, as `fillRect`'s does, steps aside
+  where there is a filter.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -5926,7 +5993,18 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. A kept document shown again
+  hears it, as HTML, Chrome and Safari have it. **What a kept document holds
+  that another document asks about lets it go**: a lock it, or a worker of
+  it, holds or waits for, which another's contended request or a `query()`
+  reaches, is taken out at once and the page evicted (`evictFrozen`, the
+  `frozen` and `evict` every `LockRequest` carries), as Chromium does and
+  WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  That stands on a worker's locks being in the page process's table
+  (`HostSeams.locks`): a worker's thread had a table of its own, and a page
+  and its worker each held one exclusive lock. So **anything new that a
+  page's documents and workers share by origin is kept in the page process,
+  and what a kept document could hold up in it carries `frozen` and
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
@@ -6807,6 +6885,8 @@ group's private name after the alias and `setting` takes it out: **the
 marker is never first in a list**, since a name nobody has, first, is
 answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
+And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
+The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
@@ -8354,6 +8434,16 @@ draw covers on every backend (react-x11's `globalCompositeOperation`), and
 a layer's shapes drawn straight on the mask left what an `intersect`
 empties as it was. A card outlined by a ring, its border box less its
 content box with `exclude`, was tinted all over.
+
+**A mask's boxes are kept by the names they were written with**
+(`MaskLayers.origins`, `clips`): `fill-box`, `stroke-box`, `view-box` and
+`no-clip` are values a page reads back, and are other boxes to a drawing's
+element than to an HTML one, so what one is to an HTML element is worked
+out where the layer is painted (`htmlMaskBox`). Read as the HTML box at
+parse time, `no-clip` came to `border-box`, and a child past the border box
+was cut. **Anything new that paints a mask layer asks `htmlMaskBox`**, and a
+layer that clips nothing (`UNCLIPPED_LAYERS`) is laid down over the box's
+ink, placed in its origin box all the same (`unclippedFrame`).
 
 **An animation a layer can carry is handed to core as a sprite**
 (`src/html/sprites.ts`; react-x11's `sprites()`, sidorares/react-x11#819).
