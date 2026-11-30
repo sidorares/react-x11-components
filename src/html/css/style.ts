@@ -45,7 +45,7 @@ import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
-import { parseMath, parseMathNumberWith } from './calc.js';
+import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { joinFamilies, parseUrl, readFamilies, resolutionOf } from './parse.js';
 import { readString } from './grammars.js';
@@ -968,6 +968,12 @@ export interface ComputedStyle {
   genericMonospace: boolean;
   fontWeight: number;
   fontStyle: 'normal' | 'italic' | 'oblique';
+  /** The angle of an `oblique`, in degrees (CSS Fonts 4, 2.4): null for one
+   *  that says none, which is 14deg, and 0 for `normal` and `italic`. A
+   *  number where it can be, so that it interpolates by itself, field by
+   *  field as every animation and transition here runs, `normal` and an
+   *  oblique meeting in between (`interpolateField`). */
+  fontStyleAngle: number | null;
   /** `font-stretch`: how wide the text is set, as a percentage of its
    *  face's normal width (CSS Fonts 4, 2.3). A variable face is set at it
    *  on its `wdth` axis, and a family the document declares faces of
@@ -2042,6 +2048,7 @@ export const INHERITED = [
   'genericMonospace',
   'fontWeight',
   'fontStyle',
+  'fontStyleAngle',
   'fontStretch',
   'lineHeight',
   'lineHeightIsLength',
@@ -2233,6 +2240,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     genericMonospace: false,
     fontWeight: 400,
     fontStyle: 'normal',
+    fontStyleAngle: 0,
     fontStretch: 100,
     lineHeight: 'normal',
     lineHeightIsLength: false,
@@ -2689,6 +2697,7 @@ export function inherit(
   out.genericMonospace = parent.genericMonospace;
   out.fontWeight = parent.fontWeight;
   out.fontStyle = parent.fontStyle;
+  out.fontStyleAngle = parent.fontStyleAngle;
   out.fontStretch = parent.fontStretch;
   out.lineHeight = parent.lineHeight;
   out.lineHeightIsLength = parent.lineHeightIsLength;
@@ -2886,6 +2895,7 @@ export const FIRST_LINE_INHERITED = [
   'genericMonospace',
   'fontWeight',
   'fontStyle',
+  'fontStyleAngle',
   'fontStretch',
   'lineHeight',
   'lineHeightIsLength',
@@ -3022,6 +3032,32 @@ const BORDER_WIDTH_KEYWORDS: Record<string, number> = {
   medium: 3,
   thick: 5,
 };
+
+/** A math function's number, a length in it the element's. */
+function mathNumberIn(value: string, ctx: UnitContext): number | null {
+  return parseMathNumberWith(value, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  });
+}
+
+/** The angle of `oblique <angle>` (CSS Fonts 4, 2.4), in degrees: one from
+ *  -90deg to 90deg, or a calculation held to them, a length in it the
+ *  element's. Null for anything else. */
+function obliqueAngle(value: string, ctx: UnitContext): number | null {
+  const words = splitValue(value);
+  if (words.length !== 2 || words[0] !== 'oblique') return null;
+  const word = words[1];
+  if (!isMathFunction(word)) {
+    const deg = parseAngle(word, false);
+    return deg !== null && deg >= -90 && deg <= 90 ? deg : null;
+  }
+  const deg = parseMathAngleWith(word, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  });
+  return deg === null ? null : Math.max(-90, Math.min(90, deg));
+}
 
 /** The words `font-synthesis` takes. */
 const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
@@ -5128,19 +5164,32 @@ export function applyDeclaration(
     case 'font-weight': {
       // a keyword, or a number from 1 to 1000; anything else is dropped,
       // and leaves the weight an earlier declaration gave (CSS Fonts 4,
-      // 2.2), where it had been the parent's
+      // 2.2), where it had been the parent's. A calculation is held to the
+      // range rather than refused by it (CSS Values 4, 10.12), and a length
+      // in one is the element's (`sign(1rem - 1px)`)
       const v = value.trim().toLowerCase();
-      if (!/^(?:normal|bold|bolder|lighter)$/.test(v)) {
-        const n = parseNumber(v);
-        if (n === null || n < 1 || n > 1000) return;
+      if (/^(?:normal|bold|bolder|lighter)$/.test(v)) {
+        style.fontWeight = parseWeight(v, parent.fontWeight);
+        return;
       }
-      style.fontWeight = parseWeight(value, parent.fontWeight);
+      const math = isMathFunction(v);
+      const n = math ? mathNumberIn(v, ctx) : parseNumber(v);
+      if (n === null || (!math && (n < 1 || n > 1000))) return;
+      style.fontWeight = Math.max(1, Math.min(1000, n));
       return;
     }
     case 'font-style': {
-      const v = value.toLowerCase();
-      if (v === 'italic' || v === 'oblique' || v === 'normal')
+      const v = value.trim().toLowerCase();
+      if (v === 'italic' || v === 'oblique' || v === 'normal') {
         style.fontStyle = v;
+        style.fontStyleAngle = v === 'oblique' ? null : 0;
+        return;
+      }
+      const angle = obliqueAngle(v, ctx);
+      if (angle === null) return;
+      // `oblique 0deg` is `normal` (CSS Fonts 4, 2.4)
+      style.fontStyle = angle === 0 ? 'normal' : 'oblique';
+      style.fontStyleAngle = angle;
       return;
     }
     case 'font-stretch': {
@@ -9833,6 +9882,7 @@ function applyFontShorthand(
   // than keeping the parent's (CSS 2.1 15.8): `p { font: 12pt serif }`
   // inside a document set at `20px/1em` has lines of normal height, not 20px.
   style.fontStyle = font.style;
+  style.fontStyleAngle = font.style === 'oblique' ? null : 0;
   style.fontWeight = font.weight
     ? parseWeight(font.weight, parent.fontWeight)
     : 400;
@@ -12309,7 +12359,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   ],
   'font-size': ['fontSize', 'fontSizeBasis'],
   'font-weight': ['fontWeight'],
-  'font-style': ['fontStyle'],
+  'font-style': ['fontStyle', 'fontStyleAngle'],
   'font-stretch': ['fontStretch'],
   // the unit travels with the height: a length inherited as a bare number
   // would be read as a multiple of the font size
@@ -12322,6 +12372,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontSizeBasis',
     'fontWeight',
     'fontStyle',
+    'fontStyleAngle',
     'fontStretch',
     'lineHeight',
     'lineHeightIsLength',

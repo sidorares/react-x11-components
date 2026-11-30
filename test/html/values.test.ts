@@ -2510,6 +2510,80 @@ test('font reads as its longhands come to, in the order every engine writes them
   cases.forEach(([own, want], i) => assert.strictEqual(read[i], want, own));
 });
 
+test('font-weight and font-style compute a calculation and an angle as every engine does', async () => {
+  const cases: [own: string, prop: string, want: string][] = [
+    ['font-weight: calc(100)', 'font-weight', '100'],
+    // a calculation held to the range, where a number past it is refused
+    ['font-weight: calc(sign(1rem - 1px) * 10000)', 'font-weight', '1000'],
+    ['font-weight: calc(sign(1rem - 1px) * -10000)', 'font-weight', '1'],
+    ['font-weight: 300; font-weight: 1001', 'font-weight', '300'],
+    // the table of CSS Fonts 4, 2.2, a weight past either end kept
+    ['font-weight: lighter', 'font-weight', '100'],
+    ['font-weight: bolder', 'font-weight', '700'],
+    ['font-style: oblique 10deg', 'font-style', 'oblique 10deg'],
+    ['font-style: oblique -14deg', 'font-style', 'oblique -14deg'],
+    ['font-style: oblique', 'font-style', 'oblique'],
+    ['font-style: oblique 0deg', 'font-style', 'normal'],
+    ['font-style: oblique calc(10deg - 10deg)', 'font-style', 'normal'],
+    ['font-style: oblique 10grad', 'font-style', 'oblique 9deg'],
+    ['font-style: oblique calc(100deg)', 'font-style', 'oblique 90deg'],
+    ['font-style: oblique calc(-100deg)', 'font-style', 'oblique -90deg'],
+    ['font-style: italic; font-style: oblique 91deg', 'font-style', 'italic'],
+    [
+      'font-style: oblique calc(sign(1rem - 1px) * 10deg)',
+      'font-style',
+      'oblique 10deg',
+    ],
+    ['font-style: oblique 20deg; font: 12px serif', 'font-style', 'normal'],
+    ['font-style: oblique 20deg', 'font', 'oblique 20deg 16px Times'],
+  ];
+  const { node } = await render(
+    '<div style="font: 16px Times">' +
+      cases
+        .map(([own], i) => `<div id="f${i}" style="${own}">a</div>`)
+        .join('') +
+      '</div>',
+  );
+  const el = view(node);
+  cases.forEach(([own, prop, want], i) => {
+    const style = el.computedStyle(findById(el.document, `f${i}`)!) as
+      Record<string, string> | undefined;
+    assert.strictEqual(style?.[prop], want, `${prop} of ${own}`);
+  });
+});
+
+test("bolder and lighter go by the parent's weight, as CSS Fonts 4's table has them", async () => {
+  const table: [base: number, lighter: string, bolder: string][] = [
+    [99, '99', '400'],
+    [100, '100', '400'],
+    [349, '100', '400'],
+    [350, '100', '700'],
+    [549, '100', '700'],
+    [550, '400', '900'],
+    [749, '400', '900'],
+    [750, '700', '900'],
+    [900, '700', '900'],
+    [901, '700', '901'],
+  ];
+  const { node } = await render(
+    table
+      .map(
+        ([base], i) =>
+          `<div style="font-weight: ${base}"><i id="l${i}" style="font-weight: lighter">a</i><b id="b${i}" style="font-weight: bolder">b</b></div>`,
+      )
+      .join(''),
+  );
+  const el = view(node);
+  const weight = (id: string) =>
+    (el.computedStyle(findById(el.document, id)!) as Record<string, string>)[
+      'font-weight'
+    ];
+  table.forEach(([base, lighter, bolder], i) => {
+    assert.strictEqual(weight(`l${i}`), lighter, `lighter of ${base}`);
+    assert.strictEqual(weight(`b${i}`), bolder, `bolder of ${base}`);
+  });
+});
+
 test('font reads nothing where a longhand has a value it has no way to say', async () => {
   // all three engines' answer, but for the two WebKit has no property for,
   // `font-variant-emoji` and `font-language-override`
