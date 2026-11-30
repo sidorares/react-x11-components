@@ -626,8 +626,8 @@ nodeTest(
       JSON.stringify(runs),
     );
     assert.strictEqual(
-      text.measure('50px T', 'A B C\x85', setting)!.width,
-      250,
+      text.measure('50px T', 'A\u2028B\u2029C\x85', setting)!.width,
+      300,
     );
     const raster = text.raster('50px T', 'E\v EE', 50, setting, 0)!;
     assert.strictEqual(raster.advance, 250);
