@@ -12216,6 +12216,10 @@ export function installDom(
       quiet: boolean,
       behavior?: Any,
     ): void {
+      // what a `content-visibility: auto` element skips is laid out to be
+      // scrolled to, and the element relevant to the user (CSS Containment
+      // 2, 4.1.1)
+      call('revealSkipped', this._id);
       const place = (
         how: string,
         top: number,

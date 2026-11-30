@@ -8251,6 +8251,11 @@ export class DomHost {
       // them (`renderingMoved`), the frame being where they are told
       // which `content-visibility: auto` elements are relevant to the user,
       // at the rendering update's intersection steps
+      case 'revealSkipped': {
+        this.flush();
+        this._handle.revealSkipped?.(this._element(a));
+        return '';
+      }
       case 'contentVisibility': {
         this.flush();
         this._handle.updateContentVisibility?.();
