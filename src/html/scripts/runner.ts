@@ -46,6 +46,7 @@ import {
   parserDocumentOf,
   scriptForOther,
   scriptTypeOf,
+  scriptUrlOf,
   sourcePositionOf,
 } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
@@ -464,6 +465,8 @@ export class ScriptRunner {
     });
     this.host.entries = this.engine;
     this.host.letGo = () => this._letGo();
+    // a kept document's timers wait what they had left once it is shown
+    this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
@@ -688,6 +691,7 @@ export class ScriptRunner {
             : !this.engine.frozen && !this._disposed,
         visibility: () => (this.engine.frozen ? 'hidden' : 'visible'),
         frozen: () => this.engine.frozen,
+        evict: () => this._letGo(),
         tell: (text) => {
           this._told.push(text);
           if (this._told.length === 1) this._tellNext();
@@ -990,7 +994,7 @@ export class ScriptRunner {
     // (`DomHost._connected`)
     if (
       request.src === null &&
-      request.element.attribs.src === undefined &&
+      scriptUrlOf(request.element) === null &&
       !request.text
     ) {
       this.host.unstarted(request.element);
@@ -1019,7 +1023,7 @@ export class ScriptRunner {
     if (type === 'importmap') {
       // an external one is no import map and is its element's `error`, a
       // task later (HTML 4.12.1.1, step 26.2)
-      if (request.element.attribs.src !== undefined) {
+      if (scriptUrlOf(request.element) !== null) {
         const element = this.host.idOf(request.element);
         this._delaying += 1;
         setTimeout(() => {
@@ -1050,7 +1054,7 @@ export class ScriptRunner {
     if (!module && scriptForOther(request.element)) return;
     // a `src` that names nothing is the element's `error`, a task later
     // (step 31.2)
-    if (request.element.attribs.src !== undefined && !request.src) {
+    if (scriptUrlOf(request.element) !== null && !request.src) {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
@@ -1061,7 +1065,7 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?")
-    if (request.src === null && request.element.attribs.src === undefined) {
+    if (request.src === null && scriptUrlOf(request.element) === null) {
       this.host.cspScan(request.element);
       if (
         !this.host.csp.inline(
@@ -1576,6 +1580,7 @@ export class ScriptRunner {
   private _freezeAll(): void {
     for (const seat of this._seats.values()) seat.runner._freezeAll();
     this.engine.freeze();
+    this.host.pauseTimers();
     this.host.contextCleanup();
     this._workers?.freeze();
   }

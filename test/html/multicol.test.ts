@@ -3235,3 +3235,23 @@ test('a box positioned in a multicol container whose rows the columns about it c
     [75, 0, 25, 50],
   ]);
 });
+
+test('a box broken across columns goes on past the foot of a column as far as what cannot break in it hangs out of it', async () => {
+  // a box taller than the column it stands first in stays there, hanging
+  // out, and the box around it has its piece there as tall: Chromium's
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:60px">' +
+      '<div id="f" style="display:flex;flex-flow:column;height:200px">' +
+      '<div style="contain:size;height:100px"></div>' +
+      '<div style="contain:size;height:100px"></div></div></div></body></html>',
+    300,
+  );
+  const pieces = (COLUMN_PIECES.get(boxOf(view(node), 'f') as never) ?? []).map(
+    (p) => [p.x, p.y, p.width, p.height],
+  );
+  assert.deepStrictEqual(pieces, [
+    [0, 0, 50, 100],
+    [50, 0, 50, 100],
+  ]);
+});

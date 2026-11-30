@@ -297,6 +297,27 @@ metric(
 );
 
 metric(
+  "the text of an element in one an author's ::target-text styles inherits that look, and not the UA's",
+  async () => {
+    const source = LINES.replace(
+      '%s',
+      '#t::target-text { background-color: #00ff00; color: #ff0000 }',
+    ).replace(
+      '<p id="t">one two three</p>',
+      '<p id="t">one <span>two</span> three</p>',
+    );
+    const { result, node } = await render(source, 300, {
+      baseUrl: 'https://x.test/p#:~:text=two',
+    });
+    assert.equal(
+      await differing(result, view(node), 't', 'own'),
+      0,
+      "the paragraph's look, along the highlight's chain",
+    );
+  },
+);
+
+metric(
   'text is lit only where a directive names it, and a new fragment lights what it names',
   async () => {
     const source = LINES.replace('%s', '');
