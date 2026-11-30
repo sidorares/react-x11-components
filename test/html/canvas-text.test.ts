@@ -563,6 +563,86 @@ test("a font's typographic lengths and its BASE table's baselines are what measu
   assert.strictEqual(await p.until('drawn|'), '100|120|105');
 });
 
+nodeTest(
+  'a line tabulation, a next line and the separators are drawn on the line, as their glyphs',
+  () => {
+    // WPT's 2d.text.measure.width.space and 2d.text.draw.space.collapse.nonspace:
+    // UAX #14 breaks a line after U+000B, and the engine set the rest of the
+    // string on a second line, which measured and drew it short
+    const runs: string[] = [];
+    const engine = {
+      layout: (given: { text: string }[]) => {
+        const text = given.map((run) => run.text).join('');
+        runs.push(text);
+        return {
+          width: text.length * 50,
+          lines: [{ baseline: 40 }],
+          coverage: ({ pad }: { pad: number }) => {
+            const width = text.length * 50 + 2 * pad;
+            const height = 50 + 2 * pad;
+            const data = new Uint8Array(width * height);
+            // each character a 10px stem at the start of its cell
+            for (let i = 0; i < text.length; i += 1) {
+              for (let y = pad; y < pad + 40; y += 1) {
+                for (let x = pad + i * 50; x < pad + i * 50 + 10; x += 1) {
+                  data[y * width + x] = 255;
+                }
+              }
+            }
+            return { width, height, data };
+          },
+        };
+      },
+      match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
+    };
+    const style = {
+      fontSize: 50,
+      fontFamily: 'T',
+      fontWeight: 400,
+      fontStyle: 'normal',
+      fontStretch: 100,
+      fontVariantCaps: '',
+    } as unknown as ComputedStyle;
+    const text = new CanvasText({
+      fonts: () => engine as never,
+      cascade: () => ({ canvasFont: () => style }) as never,
+      styleOf: () => null,
+      webFonts: {
+        generation: 0,
+        match: () => ({ keys: [], found: false }),
+      } as never,
+    });
+    const setting = {
+      direction: 'ltr' as const,
+      letterSpacing: 0,
+      wordSpacing: 0,
+      kerning: 'auto',
+      caps: null,
+    };
+    assert.strictEqual(text.measure('50px T', 'A\v B', setting)!.width, 200);
+    // each piece set alone: none runs on past a line tabulation
+    assert.ok(
+      runs.every((run) => !/\v[^.]/.test(run)),
+      JSON.stringify(runs),
+    );
+    assert.strictEqual(
+      text.measure('50px T', 'A\u2028B\u2029C\x85', setting)!.width,
+      300,
+    );
+    const raster = text.raster('50px T', 'E\v EE', 50, setting, 0)!;
+    assert.strictEqual(raster.advance, 250);
+    // a stem at the start of each of the five cells, on one baseline
+    const row = raster.y - 20;
+    const stems: number[] = [];
+    for (let x = 0; x < raster.width; x += 1) {
+      const on = raster.data[row * raster.width + x] > 0;
+      const was = x > 0 && raster.data[row * raster.width + x - 1] > 0;
+      if (on && !was) stems.push(x - raster.x);
+    }
+    assert.deepStrictEqual(stems, [0, 50, 100, 150, 200]);
+  },
+);
+
 /** A `CanvasText` over an engine that records the runs it is handed and
  *  sets each a pixel a character. */
 function recording(style: Partial<ComputedStyle> = {}): {
