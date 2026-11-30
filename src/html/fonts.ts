@@ -617,7 +617,7 @@ export class WebFonts implements FontFamilies {
       for (const group of this._groups.values()) {
         for (const face of group.faces) {
           if (face.state !== 'ready') continue;
-          if (metricsOf(face.rule)) this._active = true;
+          if (metricsOf(face.rule) || face.rule.features) this._active = true;
           // a `local()` face of a range is marked in its lists, as one of
           // other metrics is, and the mark is `setting`'s to take out
           if (face.local !== null && group.ranges) this._active = true;
@@ -891,8 +891,9 @@ export class WebFonts implements FontFamilies {
         const family = face.name === first ? list : leading(face.name, list);
         const variations = variationsOf(face, weight, stretch);
         const metrics = metricsOf(face.rule);
-        if (family !== list || variations || metrics) {
-          setting = { family, variations, metrics };
+        const features = face.rule.features ?? null;
+        if (family !== list || variations || metrics || features) {
+          setting = { family, variations, metrics, features };
         }
       } else if (names.length > 1 && this._groups.has(names[1])) {
         // the system's family a `local()` came to, and after it the name
@@ -1587,6 +1588,9 @@ export interface FaceSetting {
   family: string;
   variations: Variations | null;
   metrics?: FaceMetrics | null;
+  /** The features the face's rule sets text with (`font-feature-settings`
+   *  in `@font-face`), which a run's own go over (`axes.ts`). */
+  features?: Readonly<Record<string, number>> | null;
 }
 
 /**
