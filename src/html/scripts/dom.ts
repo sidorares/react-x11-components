@@ -55169,10 +55169,11 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatch(windowTarget, ev);
-      completelyLoaded = true;
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
-      // its frame's `load` too, as every browser has it (`__shown`)
+      // its frame's `load` too, as every browser has it (`__shown`); it is
+      // completely loaded only once `pageshow` was told, so a navigation
+      // a handler of either makes replaces its entry
       if (!framed) pageShown();
     }
     return true;
@@ -55184,18 +55185,20 @@ export function installDom(
   });
   /** `pageshow`, not persisted, where the document is not shown yet. */
   const pageShown = (): void => {
-    if (document._pageShowing || document._unloaded) return;
-    document._pageShowing = true;
-    dispatch(
-      windowTarget,
-      asTrusted(
-        new PageTransitionEvent('pageshow', {
-          persisted: false,
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
+    if (!document._pageShowing && !document._unloaded) {
+      document._pageShowing = true;
+      dispatch(
+        windowTarget,
+        asTrusted(
+          new PageTransitionEvent('pageshow', {
+            persisted: false,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    }
+    completelyLoaded = true;
   };
 
   // the host is about to leave the document: whether it may
