@@ -212,7 +212,8 @@ test('a document that names no encoding is in what its bytes read best in, early
         ...latin('</p>'),
       ]),
     ),
-    'ISO-2022-JP',
+    // nor ISO-2022-JP, which is ASCII and an ASCII page can be made into
+    'windows-1252',
   );
   // and what was declared, and a parent's encoding, come before it
   const koi8 = page(

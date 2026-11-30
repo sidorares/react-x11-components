@@ -220,7 +220,7 @@ export function sniffEncoding(
 }
 
 /** `sniffEncoding`, with the codecs loaded first where a document names no
- *  encoding and has a byte past ASCII, or an escape, for it to detect from:
+ *  encoding and has a byte past ASCII for it to detect from:
  *  one that names its own, or is ASCII, waits for nothing. */
 export async function sniffDocumentEncoding(
   bytes: Uint8Array,
@@ -231,7 +231,7 @@ export async function sniffDocumentEncoding(
     !codecs &&
     !(parent && parent !== 'replacement') &&
     declaredEncoding(bytes, transport) === null &&
-    bytes.some((byte) => byte >= 0x80 || byte === 0x1b)
+    bytes.some((byte) => byte >= 0x80)
   ) {
     await loadEncodings();
   }

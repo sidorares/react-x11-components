@@ -406,21 +406,6 @@ function decodeAll(
   return decoder ? decoder.decode(bytes, cut, true) : null;
 }
 
-/** Bytes written in ISO-2022-JP: 7-bit, with its escapes into JIS. */
-function iso2022Jp(bytes: Uint8Array): boolean {
-  for (let i = 0; i < bytes.length; i += 1) {
-    if (bytes[i] >= 0x80) return false;
-  }
-  for (let i = 0; i + 2 < bytes.length; i += 1) {
-    if (bytes[i] !== 0x1b) continue;
-    const a = bytes[i + 1];
-    const b = bytes[i + 2];
-    if (a === 0x24 && (b === 0x42 || b === 0x40)) return true;
-    if (a === 0x28 && b === 0x49) return true;
-  }
-  return false;
-}
-
 /**
  * The encoding a document that names none reads best in, or null where its
  * bytes say nothing: all ASCII, or nothing reading better than windows-1252.
@@ -436,7 +421,7 @@ export function detectEncoding(all: Uint8Array): string | null {
       break;
     }
   }
-  if (ascii) return iso2022Jp(bytes) ? 'ISO-2022-JP' : null;
+  if (ascii) return null;
   let best: string | null = null;
   let bestScore = -Infinity;
   const consider = (name: string, score: number): void => {
