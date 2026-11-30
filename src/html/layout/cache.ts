@@ -307,6 +307,7 @@ export const RUN_FIELDS = [
   'slant',
   'emphasis',
   'hyphen',
+  'variations',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
 /** A field of `DocumentRun` missing from `RUN_FIELDS` names itself here. */
@@ -350,7 +351,8 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.stretch === b.stretch &&
     a.slant === b.slant &&
     a.emphasis === b.emphasis &&
-    a.hyphen === b.hyphen
+    a.hyphen === b.hyphen &&
+    a.variations === b.variations
   );
 }
 
@@ -385,7 +387,8 @@ function sameStyle(
     a.stretch === b.stretch &&
     a.slant === b.slant &&
     a.emphasis === b.emphasis &&
-    a.hyphen === b.hyphen
+    a.hyphen === b.hyphen &&
+    a.variations === b.variations
   );
 }
 

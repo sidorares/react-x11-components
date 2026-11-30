@@ -6998,6 +6998,9 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
+Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
+So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers

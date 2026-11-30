@@ -1743,9 +1743,10 @@ interface OpenedFace {
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
  *  weight and `opsz` from the size (its `docs/fonts.md`), the document sets
- *  `wdth` from the width (`setting`), and nothing here hands it a
- *  `font-variation-settings`. A face with none of them is set as its file
- *  has it, whatever else varies in it. */
+ *  `wdth` from the width (`setting`). A face with none of them is set as
+ *  its file has it, whatever else varies in it but for what a page's
+ *  `font-variation-settings` names, which a run hands over itself
+ *  (`runFor`, `axes.ts`). */
 const DRIVEN_AXES = ['wght', 'wdth', 'opsz'];
 
 /**

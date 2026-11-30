@@ -1046,6 +1046,11 @@ export interface ComputedStyle {
   /** Which of the longhands `font` sets that no text is set by here have a
    *  value other than their initial one, a bit each (`UNSAID_FONT`). */
   fontUnsaid: number;
+  /** `font-variation-settings` (CSS Fonts 4, 7.7): a value on each axis it
+   *  names, the last of a tag's, or null for `normal`. One object a value,
+   *  since the text engine tells two runs' variations apart by identity
+   *  (`variationSettingsOf`). */
+  fontVariationSettings: Readonly<Record<string, number>> | null;
   /** What each of those longhands computes to where its bit is set, by its
    *  name: what `getComputedStyle` reads (`unsaidText`). */
   fontUnsaidText: Readonly<Record<string, string>>;
@@ -2055,6 +2060,7 @@ export const INHERITED = [
   'fontVariantAlternates',
   'fontAlternateFeatures',
   'fontUnsaid',
+  'fontVariationSettings',
   'fontUnsaidText',
   'tabSize',
   'tabSizeIsLength',
@@ -2242,6 +2248,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontVariantAlternates: '',
     fontAlternateFeatures: '',
     fontUnsaid: 0,
+    fontVariationSettings: null,
     fontUnsaidText: NO_UNSAID,
     tabSize: 8,
     tabSizeIsLength: false,
@@ -2697,6 +2704,7 @@ export function inherit(
   out.fontVariantAlternates = parent.fontVariantAlternates;
   out.fontAlternateFeatures = parent.fontAlternateFeatures;
   out.fontUnsaid = parent.fontUnsaid;
+  out.fontVariationSettings = parent.fontVariationSettings;
   out.fontUnsaidText = parent.fontUnsaidText;
   out.tabSize = parent.tabSize;
   out.tabSizeIsLength = parent.tabSizeIsLength;
@@ -5331,6 +5339,10 @@ export function applyDeclaration(
       if (text === null) style.fontUnsaid &= ~bit;
       else style.fontUnsaid |= bit;
       style.fontUnsaidText = withUnsaid(style.fontUnsaidText, name, text);
+      if (name === 'font-variation-settings') {
+        style.fontVariationSettings =
+          text === null ? null : variationSettingsOf(text);
+      }
       if (name === 'font-variant-east-asian') {
         style.fontVariantEastAsian = eastAsianFeatures(v);
       } else if (name === 'font-variant-alternates') {
@@ -9325,6 +9337,36 @@ function isSizeAdjust(value: string): boolean {
   return last === 'from-font' || (n !== null && n >= 0);
 }
 
+/** One object a value of `font-variation-settings`, by its text. */
+const VARIATION_SETTINGS = new Map<string, Readonly<Record<string, number>>>();
+
+/** `font-variation-settings`' axes and values, a tag's last value standing,
+ *  or null where it names none: one object for a value, as the text engine
+ *  compares them. */
+function variationSettingsOf(
+  value: string,
+): Readonly<Record<string, number>> | null {
+  const axes = new Map<string, number>();
+  for (const part of splitCommas(value)) {
+    const m = /^(["'])([\x20-\x7e]{4})\1\s*(.+)$/.exec(part.trim());
+    const n = m ? parseNumber(m[3]) : null;
+    if (!m || n === null) return null;
+    axes.delete(m[2]);
+    axes.set(m[2], n);
+  }
+  if (!axes.size) return null;
+  // by the tags' order, so that one value is one object however written
+  const sorted = [...axes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = sorted.map(([tag, n]) => `${tag}=${n}`).join(',');
+  let settings = VARIATION_SETTINGS.get(key);
+  if (!settings) {
+    if (VARIATION_SETTINGS.size > 256) VARIATION_SETTINGS.clear();
+    settings = Object.freeze(Object.fromEntries(sorted));
+    VARIATION_SETTINGS.set(key, settings);
+  }
+  return settings;
+}
+
 /** `font-variation-settings`: `"wght" 500, "wdth" 90`. */
 function isVariationSettings(value: string): boolean {
   return splitCommas(value).every((part) => {
@@ -9780,6 +9822,7 @@ function applyFontShorthand(
   style.fontVariantEastAsian = '';
   style.fontVariantAlternates = '';
   style.fontUnsaid = 0;
+  style.fontVariationSettings = null;
   style.fontUnsaidText = NO_UNSAID;
   style.lineHeight = 'normal';
   style.lineHeightIsLength = false;
@@ -12126,7 +12169,9 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontVariantEastAsian',
     'fontVariantAlternates',
     'fontAlternateFeatures',
+    'fontVariationSettings',
   ],
+  'font-variation-settings': ['fontVariationSettings'],
   'line-height': ['lineHeight', 'lineHeightIsLength'],
   'text-align': ['textAlign', 'alignBlocks'],
   'text-align-last': ['textAlignLast'],
