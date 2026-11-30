@@ -1887,6 +1887,7 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
+    paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,

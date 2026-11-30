@@ -19,6 +19,7 @@
 // unchanged: the runs handed to ntk were richtext's `TextRun`s, so what comes
 // back on the laid-out lines is exactly what that module already knows how to
 // draw.
+import { recordFills } from './layout/float-shape.js';
 import * as ntk from 'react-x11/ntk';
 import {
   PIXMAP_SIDE,
@@ -16998,6 +16999,20 @@ function fittedTo(
  *  painted with the box's `fill` and `stroke`, where the document's style
  *  sheets set them: an icon set's `.icon { fill: currentColor }`. What
  *  they give a shape inside it is asked for here (`BoxTree.shapeStyler`). */
+/**
+ * Whether an inline drawing draws anything: what it fills, drawn on a
+ * context that records fills and draws nothing (`recordFills`), whatever
+ * the fill's colour — Paint Timing's contentful drawing, which a `<use>`
+ * of `display: none` is not.
+ */
+export function svgDraws(box: Box, options: PaintOptions): boolean {
+  const drawn = { ...options, drawingKept: undefined, matrix: undefined };
+  return (
+    recordFills((ctx) => paintSvg(ctx as PaintContext, box, drawn), -1).length >
+    0
+  );
+}
+
 function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (!box.el) return;
   const x = Math.round(box.contentX + options.originX);

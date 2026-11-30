@@ -4394,6 +4394,27 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A paint timing entry is marked by what the host says the document
+painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
+4.1). The realm asks at each rendering opportunity until its first
+contentful paint is marked, and the host asks again after each paint and
+wakes a frame where the answer moved (`DomHost.renderingMoved`), since a
+page that only polls asks for no frame. Contentful is text with a glyph, an
+image whose pixels are in, a canvas the host has a picture of, a drawing
+that fills something, a background image that loaded at a size, a field's
+text and a video whose first frame is in; each only where it is visible,
+under no ancestor of no opacity, with an area where it is drawn, in the
+document's scrolling area. A gradient, a colour or a border is a first
+paint and no more. Three things are load-bearing. **What only the realm
+knows is told to the host**: a video's frame is its ready state, so
+`mediaReady` tells `mediaState`'s `framed` (`FRAMED_VIDEOS`), and anything
+new that is contentful by a state the realm keeps is told the same way. **A
+frame's document is no box of this tree**, so a frame's paint never counts
+for the page around it, and a frame with a realm of its own marks its own.
+And **the walk stops at the first contentful box**, and is asked no more
+once one is marked: what it costs is a document's until it has painted
+something, which is a frame or two for nearly every page.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the

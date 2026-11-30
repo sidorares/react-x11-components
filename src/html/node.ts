@@ -354,6 +354,8 @@ import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
+import { FRAMED_VIDEOS, paintTimingOf } from './paint-timing.js';
+import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -544,6 +546,7 @@ import {
   stackLayers,
   stacksLayers,
   brokenZIndex,
+  svgDraws,
   topLayerBoxes,
 } from './paint.js';
 import type {
@@ -6400,6 +6403,64 @@ export class HtmlViewNode extends Node {
    */
   renderBlocked(): boolean {
     return this._renderBlocked();
+  }
+
+  /**
+   * What the document has painted as Paint Timing asks it
+   * (`paint-timing.ts`): 0 nothing, 1 something paintable, 2 something
+   * paintable that is contentful. Laid out first, since a page's frame asks
+   * it before the paint that draws what its script changed; null with no
+   * document. The page's realm asks it at each rendering opportunity until
+   * its first contentful paint is marked, and is woken after a paint that
+   * moved it (`DomHost.renderingMoved`).
+   */
+  paintTiming(): PaintTimingState | null {
+    if (this._renderBlocked()) return 0;
+    this._prepare(this.abs.width || 1);
+    this._followViewport();
+    const tree = this._tree;
+    if (!tree) return null;
+    let options: PaintOptions | null = null;
+    return paintTimingOf(tree, {
+      viewportWidth: this.abs.width,
+      drawn: (rect, box) => throughTransforms(rect, box),
+      loaded: (url) => this._resources.image(url, false) !== null,
+      shows: (box) => {
+        const el = box.el;
+        switch (box.replaced) {
+          case 'image': {
+            const url =
+              CONTENT_IMAGES.get(box) ?? (el ? this._imageUrl(el) : undefined);
+            if (url === undefined) return false;
+            return (
+              this._resources.animation(url) !== null ||
+              this._resources.image(url, storedAsWritten(box.style)) !== null
+            );
+          }
+          case 'frame':
+            if (el && tagOf(el) === 'video') return FRAMED_VIDEOS.has(el);
+            return (
+              !!el &&
+              tagOf(el) === 'canvas' &&
+              (this._props().canvasImage?.(el) ?? null) !== null
+            );
+          case 'svg':
+            // with what the paint has of the tree: its shapes' styles
+            options ??= {
+              ...this._paintOptions(null, null),
+              shapeStyler: tree.shapeStyler,
+              maskType: tree.maskType,
+              drawingUnits: tree.drawingUnits,
+            };
+            return svgDraws(box, options);
+          case 'input':
+          case 'textarea':
+            return !!el && /\S/.test(fieldValue(el, typedText));
+          default:
+            return false;
+        }
+      },
+    });
   }
 
   private _renderBlocked(): boolean {

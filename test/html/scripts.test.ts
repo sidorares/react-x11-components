@@ -1439,6 +1439,43 @@ test('script blocking=render holds animation frames until it loads, then paint t
   );
 });
 
+test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
+  // Paint Timing 1: a gradient is paint and no content, whitespace is
+  // neither, and text that is not displayed is not painted
+  const doc = await hosted(
+    '<html id="root"><head><style>' +
+      '#text { display: none } .on #text { display: block }' +
+      '#paint { width: 50px; height: 50px;' +
+      '  background-image: linear-gradient(orange, blue) }' +
+      '</style><script>' +
+      ROOT_NOTE +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function names() {' +
+      '  return performance.getEntriesByType("paint").map(function (e) {' +
+      '    return e.name;' +
+      '  }).join(",");' +
+      '}' +
+      'addEventListener("load", function () { frames(3, function () {' +
+      '  note("before:" + names());' +
+      '  document.body.className = "on";' +
+      '  frames(3, function () {' +
+      '    var e = performance.getEntriesByName("first-contentful-paint")[0];' +
+      '    note("after:" + names() + ":" + (e.paintTime === e.startTime) +' +
+      '      ":" + e.presentationTime + ":" + ("paintTime" in e.toJSON()));' +
+      '  });' +
+      '}) });' +
+      '</script></head><body><div id="paint"></div><div>   </div>' +
+      '<div id="text">TEXT</div></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('after')),
+    'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
