@@ -657,3 +657,34 @@ test('a large opaque fill, a ring and a copy of a canvas keep to a clip and to w
   assert.deepEqual(out.copy[3], [255, 255, 255, 255]);
   assert.deepEqual(out.copy[4], [255, 255, 255, 255]);
 });
+
+test("a context's filter runs over what a draw paints, before its alpha, its shadow and its clip", async () => {
+  // WPT's manual/filters/canvas-filter-*: the filter was kept and ran over
+  // nothing
+  const out = await inPage(
+    `var seen = [];
+     x.filter = 'drop-shadow(10px 10px 0 red)';
+     x.fillStyle = '#000'; x.fillRect(5, 5, 20, 20);
+     seen.push(at(10, 10), at(28, 28), at(40, 40));
+     x.clearRect(0, 0, 100, 50); seen.push(at(28, 28));
+     x.filter = 'opacity(50%)'; x.fillStyle = '#00f'; x.fillRect(50, 0, 10, 10);
+     seen.push(at(55, 5));
+     x.filter = 'invert(1)'; x.globalAlpha = 0.5; x.fillStyle = '#fff';
+     x.fillRect(70, 0, 10, 10); seen.push(at(75, 5));
+     x.globalAlpha = 1; x.filter = 'blur(2px)'; x.fillStyle = '#0f0';
+     x.fillRect(80, 30, 10, 10); seen.push(at(79, 35)[3] > 0, at(85, 35)[3] > 240);
+     x.filter = 'none'; x.fillRect(0, 40, 4, 4); seen.push(at(1, 41));
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    [0, 0, 0, 255],
+    [255, 0, 0, 255],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 255, 128],
+    [0, 0, 0, 128],
+    true,
+    true,
+    [0, 255, 0, 255],
+  ]);
+});

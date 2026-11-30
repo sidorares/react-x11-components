@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { CanvasText } from '../../src/html/canvas-text.js';
+import { CanvasText, openTypeLanguage } from '../../src/html/canvas-text.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -244,7 +244,7 @@ test('a font is read as CSS reads it, and what is none is ignored', async () => 
   assert.deepStrictEqual(JSON.parse(await p.until('read|')), [
     '20px serif',
     'italic 12px serif',
-    '700 13.333px serif',
+    '700 13.3333px serif',
     'small-caps 700 8px "Unknown Font", sans-serif',
   ]);
   assert.strictEqual(await p.until('kept|'), '20px serif');
@@ -640,5 +640,73 @@ nodeTest(
       if (on && !was) stems.push(x - raster.x);
     }
     assert.deepStrictEqual(stems, [0, 50, 100, 150, 200]);
+  },
+);
+
+/** A `CanvasText` over an engine that records the runs it is handed and
+ *  sets each a pixel a character. */
+function languageRuns(style: Partial<ComputedStyle> = {}): {
+  text: CanvasText;
+  runs: Record<string, unknown>[][];
+} {
+  const runs: Record<string, unknown>[][] = [];
+  const engine = {
+    layout: (given: Record<string, unknown>[]) => {
+      runs.push(given);
+      const chars = given.reduce(
+        (n, run) => n + String(run.text).length * Number(run.size ?? 16),
+        0,
+      );
+      return { width: chars, lines: [{ baseline: 40 }] };
+    },
+    match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
+  };
+  const computed = {
+    fontSize: 50,
+    fontFamily: 'T',
+    fontWeight: 400,
+    fontStyle: 'normal',
+    fontStretch: 100,
+    fontVariantCaps: '',
+    ...style,
+  } as unknown as ComputedStyle;
+  const text = new CanvasText({
+    fonts: () => engine as never,
+    cascade: () => ({ canvasFont: () => computed }) as never,
+    styleOf: () => null,
+    webFonts: {
+      generation: 0,
+      match: () => ({ keys: [], found: false }),
+    } as never,
+  });
+  return { text, runs };
+}
+
+const LANGUAGE_SETTING = {
+  direction: 'ltr' as const,
+  letterSpacing: 0,
+  wordSpacing: 0,
+  kerning: 'auto',
+  caps: null,
+};
+
+nodeTest(
+  "a context's language is the OpenType language system its text is shaped in",
+  () => {
+    // WPT's 2d.text.measure.lang: Lato's Turkish `locl` keeps `fi` apart,
+    // which no language at all left it ligated
+    assert.strictEqual(openTypeLanguage('tr'), 'TRK ');
+    assert.strictEqual(openTypeLanguage('tr-TR'), 'TRK ');
+    assert.strictEqual(openTypeLanguage('EN'), 'ENG ');
+    assert.strictEqual(openTypeLanguage('zh-Hant'), 'ZHT ');
+    assert.strictEqual(openTypeLanguage('zh-HK'), 'ZHH ');
+    assert.strictEqual(openTypeLanguage('zh'), 'ZHS ');
+    assert.strictEqual(openTypeLanguage('x-klingon'), null);
+    assert.strictEqual(openTypeLanguage(''), null);
+    const { text, runs } = languageRuns();
+    text.measure('50px T', 'fi', { ...LANGUAGE_SETTING, language: 'tr' });
+    text.measure('50px T', 'fi', LANGUAGE_SETTING);
+    assert.strictEqual(runs[0][0].language, 'TRK ');
+    assert.ok(!('language' in runs[1][0]), 'none where there is no language');
   },
 );

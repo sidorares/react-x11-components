@@ -319,6 +319,15 @@ test('getComputedStyle answers a unitless line-height as the length it comes to,
   assert.deepEqual(out, ['24px', 'normal', '30px', '22px']);
 });
 
+test('getComputedStyle keeps six significant digits of a length, as Chrome writes one, and drops float noise', async () => {
+  const out = await inPage(
+    '<div id="a" style="scroll-margin: 10.4375px 6.5px; width: 33.33333333px; height: calc(0.1px + 0.2px)">x</div>',
+    `var s = getComputedStyle(document.getElementById('a'));
+     return [s.scrollMargin, s.width, s.height];`,
+  );
+  assert.deepEqual(out, ['10.4375px 6.5px', '33.3333px', '0.3px']);
+});
+
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
   const out = await inPage(
     '<div id="e"></div>',
