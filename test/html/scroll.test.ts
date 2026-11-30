@@ -495,6 +495,27 @@ test("a multicol scroll container's columns are snap areas where its ::column ha
   }
 });
 
+test('a scroll container that scrolls on one axis alone holds its areas on that axis, and leaves them the outer snap container on the other', async () => {
+  // CSS Overflow 4's single-axis scroll containers (WPT single-axis-001):
+  // the inner one is `overflow: auto clip`, so its area snaps the outer one
+  // down and itself across
+  const { el: node } = await renderScrolled(
+    '<!doctype html><style>body { margin: 0 }' +
+      '#o { width: 200px; height: 200px; overflow: auto; scroll-snap-type: both mandatory; scrollbar-width: none }' +
+      '#i { width: 200px; height: 400px; overflow: auto clip; scroll-snap-type: x mandatory; scrollbar-width: none }' +
+      '.space { width: 400px; height: 400px }' +
+      '.t { position: relative; left: 150px; top: 150px; width: 100px; height: 100px; scroll-snap-align: center start }' +
+      '</style><div id="o"><div id="i"><div class="space"><div class="t"></div></div></div></div>',
+    300,
+    400,
+  );
+  const outer = el(node, 'o');
+  const inner = el(node, 'i');
+  assert.equal(node.scrollStateOf(inner)?.x, 150, 'the inner one snaps across');
+  assert.equal(node.scrollStateOf(outer)?.x, 0, 'the outer one not across');
+  assert.equal(node.scrollStateOf(outer)?.y, 100, 'and the outer one down');
+});
+
 test('in an area larger than the snapport a snap rests where it covers the snapport, but not where another area intrudes at its start', async () => {
   // CSS Scroll Snap 1, "snapping boxes that overflow the scrollport": a
   // long area holds small ones, and a scroll across one of them lines it

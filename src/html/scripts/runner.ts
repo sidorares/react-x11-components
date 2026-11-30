@@ -469,6 +469,7 @@ export class ScriptRunner {
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
+    this.host.letGo = () => this._letGo();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
