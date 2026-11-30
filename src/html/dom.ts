@@ -128,7 +128,11 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   const { attribs } = el;
   if (!isClassicScriptType(scriptTypeOf(el))) return false;
   if (attribs.nomodule !== undefined) return false;
+  // a drawing's script has no `async` or `defer`, and its source is its
+  // `href` (`scriptUrlOf`): the parser waits at it either way (HTML
+  // 13.2.6.5, "process the SVG script element")
   if (
+    namespaceOf(el) !== SVG_NS &&
     attribs.src !== undefined &&
     (attribs.async !== undefined || attribs.defer !== undefined)
   ) {
@@ -153,7 +157,7 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
  *  nothing of a `<script>` in a drawing). */
 export function scriptUrlOf(el: Element): string | null {
   const { attribs } = el;
-  if (el.namespace === SVG_NS) {
+  if (namespaceOf(el) === SVG_NS) {
     return attribs.href ?? attribs['xlink:href'] ?? null;
   }
   return attribs.src ?? null;

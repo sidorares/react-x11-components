@@ -415,6 +415,36 @@ test('a document left is kept, and a step back shows it again as it was, told pa
   assert.equal(logs.filter((l) => l.endsWith(' loaded')).length, 2);
 });
 
+test('a kept document keeps its focus: no blur as it goes, no focus as it is shown, and its activeElement is what it was', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("load", function () {' +
+          '  var i = document.createElement("input"); i.id = "t";' +
+          '  i.onfocus = function () { say("input focus"); };' +
+          '  i.onblur = function () { say("input blur"); };' +
+          '  document.body.appendChild(i); i.focus();' +
+          '});' +
+          'addEventListener("pagehide", function () { say("active " + document.activeElement.id); });' +
+          'addEventListener("pageshow", function (e) { if (e.persisted) setTimeout(function () { say("shown active " + document.activeElement.id); }, 50); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a input focus');
+  await settle(60);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await until(doc, 'a shown active t');
+  const said = doc.logs.filter((l) => /^a (input|active)/.test(l));
+  assert.deepEqual(said, ['a input focus', 'a active t'], doc.logs.join('\n'));
+});
+
 test('what a session keeps goes as its window leaves its group, since a slot in that group is nothing to come back to', async () => {
   for (const [policy, kept] of [
     ['unsafe-none', 1],
@@ -472,7 +502,7 @@ test('what a kept document plays is paused, in its tree and out of it, and told 
   await until(doc, 'a playing false false');
 });
 
-test('a kept document runs nothing: its timers wait, and an interval owed while it was kept runs once, after pageshow', async () => {
+test('a kept document runs nothing: its timers stop where they are, and an interval goes on from where it was once it is shown', async () => {
   const doc = await tab(
     {
       'a.html': page(
@@ -482,7 +512,7 @@ test('a kept document runs nothing: its timers wait, and an interval owed while 
           'addEventListener("pageshow", function (e) {' +
           '  if (!e.persisted) return;' +
           '  say("ticks " + window.ticks);' +
-          '  setTimeout(function () { say("ticks " + window.ticks); }, 0);' +
+          '  setTimeout(function () { say("ticks " + window.ticks); }, 30);' +
           '});',
       ),
       'b.html': page('b'),
@@ -494,7 +524,7 @@ test('a kept document runs nothing: its timers wait, and an interval owed while 
   await settle(60);
   doc.run('location.href = "b.html";');
   await until(doc, 'b pageshow false 1');
-  // kept for many of its intervals, which fire on the host and wait, once
+  // kept for some forty of its intervals, none of which comes due
   await settle(200);
   doc.run('history.back();');
   await until(doc, 'a pageshow true 1');
@@ -502,15 +532,43 @@ test('a kept document runs nothing: its timers wait, and an interval owed while 
   const ticks = () =>
     doc.logs
       .filter((l) => l.startsWith('a ticks '))
-      .map((l) => Number(l.slice(8)));
+      .map((l) => Number(l.slice(8)))
+      .slice(0, 3);
   while (ticks().length < 3 && Date.now() < end) await settle(20);
   const [left, shown, after] = ticks();
-  // none ran while it was kept; the ticks owed — some forty, at five
-  // milliseconds for two hundred — ran once, after its pageshow, with what
-  // fired since
+  // none ran while it was kept, and none was owed for the time it was: the
+  // interval went on ticking once it was shown
   assert.ok(left > 0, doc.logs.join('\n'));
   assert.equal(shown, left, doc.logs.join('\n'));
-  assert.ok(after > left && after < left + 5, doc.logs.join('\n'));
+  assert.ok(after > left && after < left + 20, doc.logs.join('\n'));
+});
+
+test('a timeout a kept document armed waits what it had left once it is shown, and not what it had when it was armed', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("load", function () {' +
+          '  setTimeout(function () { say("fired"); }, 400);' +
+          '});',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  // kept for longer than the timeout
+  await settle(600);
+  assert.ok(!doc.logs.includes('a fired'), doc.logs.join('\n'));
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await settle(40);
+  // it has most of its 400 milliseconds to wait yet
+  assert.ok(!doc.logs.includes('a fired'), doc.logs.join('\n'));
+  await until(doc, 'a fired');
 });
 
 test('a document with a WebTransport session open is kept, the session ended as it goes, and hears that it failed once it is shown again', async () => {
@@ -645,6 +703,41 @@ test("a frame's session ends with the page the frame is in, which is kept", asyn
     closeCode: 0,
     reason: '',
   });
+});
+
+test("a frame's document in a realm of its own is hidden and shown with the page it is in: pagehide frames first, pageshow the page first", async () => {
+  const net = network({ 'f.html': page('f') }, '');
+  const doc = await tab(
+    {
+      'a.html': page('a') + '<iframe src="f.html"></iframe>',
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    net.fetch,
+  );
+  // a frame's realm says what it logs under its address
+  const f = `[frame ${SITE}f.html] f`;
+  await until(doc, `${f} pageshow false 1`);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, `${f} pageshow true 1`);
+  const order = doc.logs
+    .map((l) => l.replace(`[frame ${SITE}f.html] `, ''))
+    .filter((l) => /^[af] page(hide|show) true/.test(l));
+  assert.deepEqual(
+    order,
+    [
+      'f pagehide true',
+      'a pagehide true',
+      'a pageshow true 1',
+      'f pageshow true 1',
+    ],
+    doc.logs.join('\n'),
+  );
 });
 
 test(
@@ -1039,6 +1132,33 @@ test('the cache keeps as many documents as it is given, the one left longest ago
   );
   assert.deepEqual(doc.session.kept, [b]);
   assert.deepEqual(doc.mounted(), [`${SITE}b.html`, `${SITE}d.html`]);
+});
+
+test('the navigation that took a kept document away never settles, and a pushState once it is shown aborts nothing', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'navigation.addEventListener("navigateerror", function () { say("navigateerror"); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'navigation.navigate("b.html").finished.then(function () { say("finished"); }, function () { say("rejected"); });',
+  );
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  doc.run('history.pushState(null, "", "#dummy");');
+  await settle(100);
+  const said = doc.logs.filter((l) =>
+    ['a navigateerror', 'a finished', 'a rejected'].includes(l),
+  );
+  assert.deepEqual(said, [], doc.logs.join('\n'));
 });
 
 test('a document shown again reads the session as it is now: its entries, how it was shown and from where, and its own entries that went are disposed after pageshow', async () => {

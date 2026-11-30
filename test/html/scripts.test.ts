@@ -1016,6 +1016,19 @@ test("a script written into a frame's document it opened runs as write reads it,
   ]);
 });
 
+test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script xlink:href="ext.js"></script></svg>' +
+      '<script>r.push("after");</script>' +
+      '<svg><script xlink:href="">r.push("inline");</script></svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>',
+    { scripts: { 'https://example.test/dir/ext.js': 'r.push("external");' } },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -1468,6 +1481,43 @@ test('script blocking=render holds animation frames until it loads, then paint t
   assert.equal(
     await settled(doc, 'out', (t) => t.includes('first-paint')),
     'held|fired|first-paint,first-contentful-paint',
+    doc.logs.join('\n'),
+  );
+});
+
+test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
+  // Paint Timing 1: a gradient is paint and no content, whitespace is
+  // neither, and text that is not displayed is not painted
+  const doc = await hosted(
+    '<html id="root"><head><style>' +
+      '#text { display: none } .on #text { display: block }' +
+      '#paint { width: 50px; height: 50px;' +
+      '  background-image: linear-gradient(orange, blue) }' +
+      '</style><script>' +
+      ROOT_NOTE +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function names() {' +
+      '  return performance.getEntriesByType("paint").map(function (e) {' +
+      '    return e.name;' +
+      '  }).join(",");' +
+      '}' +
+      'addEventListener("load", function () { frames(3, function () {' +
+      '  note("before:" + names());' +
+      '  document.body.className = "on";' +
+      '  frames(3, function () {' +
+      '    var e = performance.getEntriesByName("first-contentful-paint")[0];' +
+      '    note("after:" + names() + ":" + (e.paintTime === e.startTime) +' +
+      '      ":" + e.presentationTime + ":" + ("paintTime" in e.toJSON()));' +
+      '  });' +
+      '}) });' +
+      '</script></head><body><div id="paint"></div><div>   </div>' +
+      '<div id="text">TEXT</div></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('after')),
+    'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
     doc.logs.join('\n'),
   );
 });
@@ -10447,6 +10497,20 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
+  // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
+  const doc = await hosted(
+    '<div style="visibility: hidden"><dialog id="d">d</dialog></div><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.show(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.style.visibility = "hidden"; d.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'hidden|visible|hidden');
+});
+
 test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
   // WPT popover-active-document, dialog-active-document,
   // popover-move-documents: "check popover validity" and showModal()'s
@@ -17420,6 +17484,36 @@ metric(
 );
 
 metric(
+  "a script's fragment navigation lights its text directive in ::target-text, and is the document's :target",
+  async () => {
+    // the directive is the user agent's (HTML, "remove the fragment
+    // directive"): the page reads `#`, and the view seeks the text, as for
+    // a URL the document came with; a fragment after it is `:target`
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } .mark { background-color: #ffff00; color: #000000 }' +
+        ' #sec:target { background-color: #00ff00 }' +
+        ' #ref3 { background-color: #00ff00 }' +
+        '</style>' +
+        '<p id="t">one two three</p>' +
+        '<p id="ref">one <span class="mark">two</span> three</p>' +
+        '<p id="sec">sec</p><p id="ref3">sec</p>' +
+        '<p id="out"></p><script>' +
+        'location.hash = "#:~:text=two";' +
+        'document.getElementById("out").textContent = "[" + location.hash + "]";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === '[]');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'the text directive');
+    assert.notEqual(await differing(doc, 'sec', 'ref3'), 0, 'no :target yet');
+    doc.run('location.hash = "#sec"');
+    await settle(40);
+    assert.equal(await differing(doc, 'sec', 'ref3'), 0, ':target');
+  },
+);
+
+metric(
   "a highlight's text-decoration and text-shadow are drawn as the element's would be, its container units the container's",
   async () => {
     // CSS Pseudo 4, 3.6: the lines and the shadows a ::highlight() sets are
@@ -18851,6 +18945,31 @@ test("el.style keeps scroll snapping's values as their grammars take them, and g
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '0px|auto||||||inline||start||nearest|2px|3px|10px|2px|3px|8px|5px|0px|none',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a snap from a container's ::before to its ::after is a change of area, told with the container as its target", async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT snap-events-with-pseudo-target): the event
+  // names a pseudo-element's area by the element it is of, and still tells
+  // a snap from one of its pseudo-elements to another
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' #s::before, #s::after { content: ""; display: block; height: 50px; scroll-snap-align: start }' +
+      ' #s::after { margin-top: 100px; height: 200px } .space { height: 400px }</style>' +
+      '<div id="s"><div class="space"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push((e.snapTargetBlock && e.snapTargetBlock.id) + "@" + s.scrollTop); });' +
+      's.addEventListener("scrollend", function () {' +
+      ' document.getElementById("out").textContent = r.join("|"); });' +
+      'requestAnimationFrame(function () { s.scrollTo(0, 560); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    's@560',
     doc.logs.join('\n'),
   );
 });

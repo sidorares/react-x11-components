@@ -19,6 +19,7 @@
 // unchanged: the runs handed to ntk were richtext's `TextRun`s, so what comes
 // back on the laid-out lines is exactly what that module already knows how to
 // draw.
+import { recordFills } from './layout/float-shape.js';
 import * as ntk from 'react-x11/ntk';
 import {
   PIXMAP_SIDE,
@@ -105,9 +106,11 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
+import { lineAngle, stopOffsets } from './css/style.js';
+export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
-import { cornerInset, cornerReach } from './css/corner-shape.js';
+import { cornerInset, cornerReach, halfCorner } from './css/corner-shape.js';
 import {
   pathPolygons,
   shapeEllipse,
@@ -7711,10 +7714,12 @@ function grownCorners(c: Corners, by: number): Corners {
   if (c.shape) {
     const grow = (r: number, i: number) =>
       r > 0 ? Math.max(0, r + by * shapedBy(c, i, by > 0)) : 0;
+    const by4 = [-by, -by, -by, -by];
     return {
       x: c.x.map(grow) as Corners['x'],
       y: c.y.map(grow) as Corners['y'],
       shape: c.shape,
+      edge: movedEdge(c, by4, by4),
     };
   }
   const grow = (r: number) => (r > 0 ? Math.max(0, r + by) : 0);
@@ -9083,7 +9088,21 @@ export function spreadCorners(
     rounded = true;
   }
   if (!rounded) return null;
-  return c.shape ? { x, y, shape: c.shape } : { x, y };
+  if (!c.shape) return { x, y };
+  // the edge moved as far as each round corner's radius would be
+  const ax = [0, 1, 2, 3].map((i) => {
+    if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
+    const across = i === 0 || i === 3 ? left : right;
+    const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
+    return c.x[i] - spreadRadius(c.x[i], across, coverage);
+  });
+  const ay = [0, 1, 2, 3].map((i) => {
+    if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
+    const down = i < 2 ? top : bottom;
+    const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
+    return c.y[i] - spreadRadius(c.y[i], down, coverage);
+  });
+  return { x, y, shape: c.shape, edge: movedEdge(c, ax, ay) };
 }
 
 /** How far in from a box's border box the box a `<visual-box>` names is:
@@ -10225,6 +10244,17 @@ function framedClipPath(box: Box, options: ClipSpace): PathClip | null {
       radii.shape = [0, 1, 2, 3].map((i) =>
         of(c.shape!, i),
       ) as unknown as CornerShapes;
+      const e = c.edge;
+      if (e) {
+        const turn = (l: readonly number[]) =>
+          [0, 1, 2, 3].map((i) => of(l, i));
+        radii.edge = {
+          x: turn(e.y),
+          y: turn(e.x),
+          dx: turn(e.dy),
+          dy: turn(e.dx),
+        };
+      }
     }
   }
   return { rect, radii, polygons: null, rule: laid.rule };
@@ -10810,7 +10840,53 @@ export interface Corners {
   x: [number, number, number, number];
   y: [number, number, number, number];
   shape?: CornerShapes;
+  /** Where these are a shaped edge moved in or out of the box's own — its
+   *  padding edge, a shadow's spread — the edge it was moved from and by
+   *  how much at each corner (`CornerEdge`), which is what the curve is
+   *  drawn from: `x` and `y` are then only near what is drawn. */
+  edge?: CornerEdge;
 }
+
+/**
+ * A shaped edge moved from the edge a box's radii shape: those radii, `x`
+ * and `y`, and how far in each corner moved across, `dx`, and down, `dy`
+ * — out where negative. A shaped corner does not stay the same shape at
+ * smaller radii as it is moved in: the curve moves along its own normals,
+ * as a border of one width round it does (CSS Borders 4, 3.9.4), so the
+ * curve is worked out from the edge it came from (`offsetCorner`).
+ */
+export interface CornerEdge {
+  x: readonly number[];
+  y: readonly number[];
+  dx: readonly number[];
+  dy: readonly number[];
+}
+
+/** `c`'s edge moved by `ax` across and `ay` down at each corner, from the
+ *  edge `c` was moved from where it was: none where neither has moved, so
+ *  a padding edge with no border inside it is the box's own curve. */
+function movedEdge(
+  c: Corners,
+  ax: readonly number[],
+  ay: readonly number[],
+): CornerEdge | undefined {
+  const e = c.edge;
+  if (!e) {
+    if (ax.every((d) => d === 0) && ay.every((d) => d === 0)) return undefined;
+    return { x: c.x.slice(), y: c.y.slice(), dx: ax, dy: ay };
+  }
+  return {
+    x: e.x,
+    y: e.y,
+    dx: e.dx.map((d, i) => d + ax[i]),
+    dy: e.dy.map((d, i) => d + ay[i]),
+  };
+}
+
+/** The corners of an outline's ring where they are shaped, by the style
+ *  the ring is painted in (`paintOutline`): its curves moved out of the
+ *  box's, as no radii of its own can draw them. */
+const RING_CORNERS = new WeakMap<ComputedStyle, Corners>();
 
 /** How much of a distance in or out each of a shaped corner's radii moves
  *  by (`cornerInset`): 1 for round. Out, no more than twice as far, since
@@ -10838,6 +10914,8 @@ export function cornersOf(
   // a border drawn as a shape takes the corners as square, whatever its
   // radii (CSS Borders 4, 7.5.1)
   if (style.borderShape) return null;
+  const ring = RING_CORNERS.get(style);
+  if (ring) return ring;
   const across = style.borderRadius;
   const down = style.borderRadiusY;
   if (
@@ -10915,7 +10993,13 @@ export function insetCorners(
 ): Corners {
   if (c.shape) {
     const f = [0, 1, 2, 3].map((i) => shapedBy(c, i, false));
+    const edge = movedEdge(
+      c,
+      [left, right, right, left],
+      [top, top, bottom, bottom],
+    );
     return {
+      edge,
       x: [
         Math.max(0, c.x[0] - left * f[0]),
         Math.max(0, c.x[1] - right * f[1]),
@@ -11009,6 +11093,10 @@ function roundedRect(
   const lineTo = ctx.lineTo!.bind(ctx);
   const curveTo = ctx.bezierCurveTo!.bind(ctx);
   const shape = c.shape;
+  if (shape && c.edge) {
+    offsetEdge(ctx, x, y, w, h, shape, c.edge, reverse);
+    return;
+  }
   if (shape) {
     // each corner from where its radius meets the side the path is on to
     // where it meets the next, round its outer point
@@ -11141,6 +11229,296 @@ function shapedCorner(
       oy + u * (ay - oy) + v * (by - oy),
     );
   }
+}
+
+type Pt = [number, number];
+
+/** The way along each corner's first side from its outer point, the way
+ *  across to its second, and which of the corner's radii and of its
+ *  edge's moves lie along each: the top left, top right, bottom right and
+ *  bottom left, each run clockwise. */
+const CORNER_AXES: readonly {
+  along: Pt;
+  across: Pt;
+  /** whether the radius along `along` is the corner's down one */
+  down: boolean;
+}[] = [
+  { along: [0, 1], across: [1, 0], down: true },
+  { along: [-1, 0], across: [0, 1], down: false },
+  { along: [0, -1], across: [-1, 0], down: true },
+  { along: [1, 0], across: [0, -1], down: false },
+];
+
+/**
+ * A shaped edge moved in or out of the one its box's radii shape
+ * (`CornerEdge`), added to the path: the rectangle `x, y, w, h` the edge
+ * is moved to, and in it, run the other way round, each corner's region
+ * outside its curve (`offsetCorner`) cut to the rectangle — which takes
+ * the region away under either fill rule, as the reference construction
+ * clips each corner out of the rectangle. A concave corner's curve moved
+ * far in can run outside the rectangle while what it cuts off crosses
+ * it, so the curve alone, cut to the rectangle, is not the edge.
+ */
+function offsetEdge(
+  ctx: PaintContext,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  shape: CornerShapes,
+  edge: CornerEdge,
+  reverse: boolean,
+): void {
+  const right = x + w;
+  const bottom = y + h;
+  const outer: Pt[] = [
+    [x, y],
+    [right, y],
+    [right, bottom],
+    [x, bottom],
+  ];
+  const subpath = (points: readonly Pt[]) => {
+    ctx.moveTo!(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i += 1) {
+      ctx.lineTo!(points[i][0], points[i][1]);
+    }
+    ctx.closePath!();
+  };
+  // the rectangle clockwise, or anticlockwise to cut a hole
+  subpath(reverse ? [...outer].reverse() : outer);
+  for (let i = 0; i < 4; i += 1) {
+    const a = CORNER_AXES[i];
+    const curve = offsetCorner(
+      a.down ? edge.x[i] : edge.y[i],
+      a.down ? edge.y[i] : edge.x[i],
+      a.down ? edge.dx[i] : edge.dy[i],
+      a.down ? edge.dy[i] : edge.dx[i],
+      outer[i],
+      a.along,
+      a.across,
+      shape[i],
+    );
+    if (!curve) continue;
+    const cut = clipPolygon([...curve, outer[i]], x, y, right, bottom);
+    if (cut.length < 3) continue;
+    const area = signedArea(cut);
+    if (Math.abs(area) < 1e-3) continue;
+    // against the rectangle's way round: clockwise is a positive area
+    // here, with y down
+    if (area > 0 !== reverse) cut.reverse();
+    subpath(cut);
+  }
+}
+
+/** Twice a polygon's signed area, positive where it runs clockwise on a
+ *  canvas, y down. */
+function signedArea(p: readonly Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < p.length; i += 1) {
+    const [x0, y0] = p[i];
+    const [x1, y1] = p[(i + 1) % p.length];
+    a += x0 * y1 - x1 * y0;
+  }
+  return a;
+}
+
+/** A polygon cut to a rectangle (Sutherland–Hodgman), whatever its own
+ *  shape: what it encloses inside the rectangle. */
+function clipPolygon(
+  poly: readonly Pt[],
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): Pt[] {
+  const edges: [(p: Pt) => number][] = [
+    [(p) => p[0] - left],
+    [(p) => right - p[0]],
+    [(p) => p[1] - top],
+    [(p) => bottom - p[1]],
+  ];
+  let out: Pt[] = poly.slice();
+  for (const [inside] of edges) {
+    if (!out.length) break;
+    const input = out;
+    out = [];
+    for (let i = 0; i < input.length; i += 1) {
+      const cur = input[i];
+      const prev = input[(i + input.length - 1) % input.length];
+      const dc = inside(cur);
+      const dp = inside(prev);
+      if (dc >= 0) {
+        if (dp < 0) {
+          const t = dp / (dp - dc);
+          out.push([
+            prev[0] + t * (cur[0] - prev[0]),
+            prev[1] + t * (cur[1] - prev[1]),
+          ]);
+        }
+        out.push(cur);
+      } else if (dp >= 0) {
+        const t = dp / (dp - dc);
+        out.push([
+          prev[0] + t * (cur[0] - prev[0]),
+          prev[1] + t * (cur[1] - prev[1]),
+        ]);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The curve of a shaped corner whose edge was moved by `inAcross` and
+ * `inAlong` (in where positive) from the corner of radii `rAcross` and
+ * `rAlong` it was drawn at, now at `outer`: from the point on its first
+ * side to the point on its second, as CSS Borders 4 has a moved corner
+ * drawn (3.9.4, the reference construction of WPT's corner-shape
+ * rendering): each end moved along the curve's normal at its control
+ * point, and the superellipse drawn again between them; an end moved out
+ * meets the side it would cross at its tangent. Null where the corner is
+ * square.
+ */
+function offsetCorner(
+  rAcross: number,
+  rAlong: number,
+  inAcross: number,
+  inAlong: number,
+  outer: Pt,
+  along: Pt,
+  across: Pt,
+  k: number,
+): Pt[] | null {
+  if (!(rAcross > 0) || !(rAlong > 0) || k === Infinity) return null;
+  const at = (p: Pt, ...v: Pt[]): Pt => {
+    let px = p[0];
+    let py = p[1];
+    for (const [vx, vy] of v) {
+      px += vx;
+      py += vy;
+    }
+    return [px, py];
+  };
+  const sc = (v: Pt, f: number): Pt => [v[0] * f, v[1] * f];
+  const unit = (v: Pt): Pt => {
+    const l = Math.hypot(v[0], v[1]);
+    return l ? [v[0] / l, v[1] / l] : v;
+  };
+  const cross = (a: Pt, b: Pt) => a[0] * b[1] - a[1] * b[0];
+  const sub = (a: Pt, b: Pt): Pt => [b[0] - a[0], b[1] - a[1]];
+  const meet = (a0: Pt, a1: Pt, b0: Pt, b1: Pt): Pt | null => {
+    const da = sub(a0, a1);
+    const db = sub(b0, b1);
+    const d = cross(da, db);
+    if (Math.abs(d) < 1e-6) return null;
+    return at(a0, sc(da, cross(sub(a0, b0), db) / d));
+  };
+  const clamp = (l: number, v: number, u: number) =>
+    Math.max(l, Math.min(v, u));
+  const origin = at(outer, sc(along, -inAlong), sc(across, -inAcross));
+  const start0 = at(origin, sc(along, rAlong));
+  const end0 = at(origin, sc(across, rAcross));
+  const half = halfCorner(k);
+  const cp = clamp(0, half / (Math.SQRT2 - 1) - 1 / Math.SQRT2, 1);
+  const diff = clamp(-rAcross, inAlong - inAcross, rAlong);
+  if (k <= 0 && (diff === -rAcross || diff === rAlong)) return null;
+  let cpStart = cp;
+  let cpEnd = cp;
+  if (diff !== 0) {
+    const delta = Math.sqrt(rAcross ** 2 + rAlong ** 2 - diff ** 2);
+    const nx = rAlong * diff + rAcross * delta;
+    const ny = -rAcross * diff + rAlong * delta;
+    const bevel = (rAcross * ny) / (rAcross * ny + rAlong * nx);
+    if (k < 0) cpStart = bevel * (2 * cp);
+    else cpStart = 1 - (1 - bevel) * (2 * (1 - cp));
+    cpEnd = 2 * cp - cpStart;
+  }
+  const us = unit([(1 - cpStart) * rAcross, cpStart * rAlong]);
+  const ue = unit([cpEnd * rAcross, (1 - cpEnd) * rAlong]);
+  const nStart = at([0, 0], sc(along, us[0]), sc(across, us[1]));
+  const nEnd = at([0, 0], sc(along, ue[0]), sc(across, ue[1]));
+  let start = at(start0, sc(nStart, inAcross));
+  let end = at(end0, sc(nEnd, inAlong));
+  const tStart: Pt = [nStart[1], -nStart[0]];
+  const tEnd: Pt = [-nEnd[1], nEnd[0]];
+  let miterStart = start;
+  let miterEnd = end;
+  if (inAcross < 0) {
+    miterStart =
+      meet(start, at(start, tStart), at(outer, along), outer) ?? start;
+    if (k >= 0) start = miterStart;
+  }
+  if (inAlong < 0) {
+    miterEnd = meet(end, at(end, tEnd), at(outer, across), outer) ?? end;
+    if (k >= 0) end = miterEnd;
+  }
+  const height =
+    (end[0] - start[0]) * across[0] + (end[1] - start[1]) * across[1];
+  const cornerOut = at(end, sc(across, -height));
+  const centre = at(start, sc(across, height));
+  const map = (u: number, v: number, c: Pt): Pt =>
+    at(c, sc(sub(c, end), u), sc(sub(c, start), v));
+  // the curve's parameters, one where it crosses each whole pixel
+  const params = (n: number): number[] => {
+    const set = new Set([0, 1]);
+    const denom = Math.log(1 / n);
+    const x0 = Math.min(start[0], end[0]);
+    const x1 = Math.max(start[0], end[0]);
+    for (let px = x0; px < x1; px += 1) {
+      const t = Math.log((px - start[0]) / (end[0] - start[0])) / denom;
+      if (t > 0 && t < 1) set.add(t);
+    }
+    const y0 = Math.min(start[1], end[1]);
+    const y1 = Math.max(start[1], end[1]);
+    for (let py = y0; py < y1; py += 1) {
+      const t = Math.log(1 - (py - start[1]) / (end[1] - start[1])) / denom;
+      if (t > 0 && t < 1) set.add(t);
+    }
+    return [...set].sort((a, b) => a - b);
+  };
+  let crossing: Pt | null = null;
+  if (
+    k < 0 &&
+    inAcross < 0 &&
+    inAlong < 0 &&
+    (-inAlong >= rAcross || -inAcross >= rAlong)
+  ) {
+    crossing = segmentMeet(miterStart, start, miterEnd, end);
+  }
+  const out: Pt[] = [miterStart];
+  if (crossing) out.push(crossing);
+  else if (k === -Infinity) out.push(centre);
+  else if (k > 0 || k <= -1) {
+    const n = 2 ** Math.abs(k);
+    const c = k < 0 ? cornerOut : centre;
+    for (const t of params(n))
+      out.push(map(t ** (1 / n), (1 - t) ** (1 / n), c));
+  } else {
+    const c = meet(start, at(start, tStart), end, at(end, tEnd)) ?? start;
+    for (const t of params(2)) {
+      out.push(map(1 - (1 - t) ** 0.5, 1 - t ** 0.5, c));
+    }
+  }
+  out.push(miterEnd);
+  return out;
+}
+
+/** Where a segment meets a line, either way round (the reference's
+ *  `segment_line_intersection`): null where neither does. */
+function segmentMeet(a0: Pt, a1: Pt, b0: Pt, b1: Pt): Pt | null {
+  const ax = a1[0] - a0[0];
+  const ay = a1[1] - a0[1];
+  const bx = b1[0] - b0[0];
+  const by = b1[1] - b0[1];
+  const d = ax * by - ay * bx;
+  if (Math.abs(d) < 1e-6) return null;
+  const ox = b0[0] - a0[0];
+  const oy = b0[1] - a0[1];
+  const ta = (ox * by - oy * bx) / d;
+  if (ta >= 0 && ta <= 1) return [a0[0] + ta * ax, a0[1] + ta * ay];
+  const tb = (ox * ay - oy * ax) / d;
+  if (tb >= 0 && tb <= 1) return [b0[0] + tb * bx, b0[1] + tb * by];
+  return null;
 }
 
 /** Whether a context can clip what follows; the mock backend's cannot. */
@@ -13668,25 +14046,6 @@ function linearGradient(
   return g;
 }
 
-/** A linear gradient's angle across a box `w` by `h`: its own, or the
- *  one a corner gives it there, whose perpendicular runs through the other
- *  two corners. */
-export function lineAngle(
-  gradient: LinearGradient,
-  w: number,
-  h: number,
-): number {
-  if (!gradient.corner) return gradient.angle;
-  const turn = Math.atan2(h, w);
-  return gradient.corner === 'top right'
-    ? turn
-    : gradient.corner === 'bottom right'
-      ? Math.PI - turn
-      : gradient.corner === 'bottom left'
-        ? Math.PI + turn
-        : 2 * Math.PI - turn;
-}
-
 /** How many times a repeating gradient's stops are laid down across a box
  *  at most: past it, a period is a few pixels or none across a large box,
  *  and the gradient is drawn as its average colour, as CSS lets one too
@@ -13850,38 +14209,6 @@ function stopsOf(
     }
     g.addColorStop(offsets[i], colors[i]);
   }
-}
-
-/**
- * Where each of a gradient's stops is along a line `length` long, as a
- * fraction of it (CSS Images 3, 3.5.1): a stop without a position is
- * spread evenly between its neighbours', the first at 0 and the last at 1
- * where they have none, and none is before the one before it.
- */
-export function stopOffsets(stops: GradientStop[], length: number): number[] {
-  const at: (number | null)[] = stops.map((stop) =>
-    stop.at === null
-      ? null
-      : length > 0
-        ? resolve(stop.at, length) / length
-        : 0,
-  );
-  if (at[0] === null) at[0] = 0;
-  if (at[at.length - 1] === null) at[at.length - 1] = 1;
-  for (let i = 1; i < at.length; i += 1) {
-    if (at[i] === null) {
-      // spread the ones without a position between the ones with
-      let j = i;
-      while (at[j] === null) j += 1;
-      const from = at[i - 1]!;
-      const to = at[j]!;
-      for (let k = i; k < j; k += 1) {
-        at[k] = from + ((to - from) * (k - i + 1)) / (j - i + 1);
-      }
-    }
-    at[i] = Math.max(at[i]!, at[i - 1]!);
-  }
-  return at as number[];
 }
 
 /** What a gradient fills with: the context's gradient, or the one colour
@@ -14964,6 +15291,17 @@ function paintOutline(
   ring.borderRadiusY = corners
     ? (corners.y.map(grown) as ComputedStyle['borderRadius'])
     : null;
+  if (corners?.shape) {
+    // a shaped corner's curve moved out with the outline (`movedEdge`),
+    // which radii of the ring's own cannot say
+    const out = [-grow, -grow, -grow, -grow];
+    RING_CORNERS.set(ring, {
+      x: corners.x.map(grown) as Corners['x'],
+      y: corners.y.map(grown) as Corners['y'],
+      shape: corners.shape,
+      edge: movedEdge(corners, out, out),
+    });
+  }
   paintBorders(
     ctx,
     {
@@ -16181,6 +16519,15 @@ function cutRounded(
     y: c.y.map((v, i) => (kept[i] ? v : 0)) as Corners['y'],
   };
   if (c.shape) corners.shape = c.shape;
+  if (c.edge) {
+    const e = c.edge;
+    corners.edge = {
+      x: e.x.map((v, i) => (kept[i] ? v : 0)),
+      y: e.y.map((v, i) => (kept[i] ? v : 0)),
+      dx: e.dx,
+      dy: e.dy,
+    };
+  }
   return { rect: { x: l, y: t, width: r - l, height: b - t }, corners };
 }
 
@@ -17120,6 +17467,20 @@ function fittedTo(
  *  painted with the box's `fill` and `stroke`, where the document's style
  *  sheets set them: an icon set's `.icon { fill: currentColor }`. What
  *  they give a shape inside it is asked for here (`BoxTree.shapeStyler`). */
+/**
+ * Whether an inline drawing draws anything: what it fills, drawn on a
+ * context that records fills and draws nothing (`recordFills`), whatever
+ * the fill's colour — Paint Timing's contentful drawing, which a `<use>`
+ * of `display: none` is not.
+ */
+export function svgDraws(box: Box, options: PaintOptions): boolean {
+  const drawn = { ...options, drawingKept: undefined, matrix: undefined };
+  return (
+    recordFills((ctx) => paintSvg(ctx as PaintContext, box, drawn), -1).length >
+    0
+  );
+}
+
 function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (!box.el) return;
   const x = Math.round(box.contentX + options.originX);

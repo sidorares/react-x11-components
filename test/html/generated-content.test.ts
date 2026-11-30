@@ -630,7 +630,28 @@ test('::first-letter takes the letter and the punctuation around it', async () =
       '<style>p::first-letter{color:green}</style><p>(Q)uick</p>',
     ),
     '(Q)uick',
-  );
+  ); // a letter is a grapheme cluster, a conjunct's too, and takes any
+  // punctuation before it with the space between, and after it all but an
+  // open or a dash, across typographic space that is no word separator
+  // (css-pseudo/first-letter-trailing-punctuation.html, first-letter-hi-001)
+  const letters = async (text: string) =>
+    (
+      await firstLetters(
+        '<style>p::first-letter{color:green}</style><p>' + text + '</p>',
+      )
+    ).map((l) => l.text);
+  for (const [text, letter] of [
+    ['_T_est', '_T_'],
+    ['\u2013Test', '\u2013T'],
+    ['T(rail', 'T'],
+    ['T\u2013rail', 'T'],
+    ['\u00abT\u00a0\u00bbest', '\u00abT'],
+    ['T\u2003.est', 'T\u2003.'],
+    ['T.\u2003est', 'T.'],
+    ['\u0915\u094d\u0937\u0923', '\u0915\u094d\u0937'],
+  ]) {
+    assert.deepStrictEqual(await letters(text), [letter], text);
+  }
 });
 
 test('::first-letter is not found past a break or an inline-block', async () => {
@@ -651,16 +672,35 @@ test('::first-letter is not found past a break or an inline-block', async () => 
     ).map((l) => l.text),
     ['Y'],
   );
-  // `<q>`'s open quote is in a text of its own, and goes with the letter;
-  // a quote that no letter follows on its line gives the style back
+  // `<q>`'s open quote is in a text of its own, and is the first letter
+  // on its own, the letter after it in its own style; a quote that no
+  // letter follows on its line gives the style back
   const q = '<style>q::before{content:open-quote}</style>';
   assert.deepStrictEqual(
     (await firstLetters(css + q + '<p><q>Hi</q> there</p>')).map((l) => l.text),
-    ['\u201c', 'H'],
+    ['\u201c'],
+  );
+  assert.deepStrictEqual(
+    (await firstLetters(css + '<p><span>"</span>abc"</p>')).map((l) => l.text),
+    ['"'],
   );
   assert.deepStrictEqual(
     await firstLetters(css + '<p><i>\u201c</i><br>Hi</p>'),
     [],
+  );
+  // the first formatted line is in the first block in the flow, which an
+  // empty one has none of, and the text after it is on no first line
+  // (css-pseudo/first-letter-require-first-formatted-line.html)
+  const div = '<style>.t::first-letter{color:green}</style>';
+  assert.deepStrictEqual(
+    await firstLetters(div + '<div class="t"><div> </div>X</div>'),
+    [],
+  );
+  assert.deepStrictEqual(
+    (await firstLetters(div + '<div class="t"><div>Y</div>X</div>')).map(
+      (l) => l.text,
+    ),
+    ['Y'],
   );
 });
 
@@ -1385,6 +1425,40 @@ test('a list-style-image image-set() is the option the scale chooses, its marker
     [40, 20],
     [40, 20],
   ]);
+});
+
+test('a ::marker whose content is an image is drawn as one, with no gap, and one of none draws no list-style-image', async () => {
+  // css-pseudo/marker-content-012 and -019: an image of the marker's own
+  // content is its marker, set as list-style-image's is but as its content
+  // a string would be, against the text; `content: none` is no marker,
+  // whatever image the item has
+  const source =
+    '<style>#a::marker{content:url(small.png)}#b::marker{content:none}' +
+    '#c::marker{content:"x" url(small.png)}</style>' +
+    '<ul style="list-style-image:url(large.png)">' +
+    '<li id="a">a</li><li id="b">b</li><li id="c">c</li><li id="d">d</li>' +
+    '</ul>';
+  const images = { 'small.png': SMALL, 'large.png': LARGE };
+  type Marked = LaidBox & {
+    marker: {
+      text: string;
+      image?: { width: number; height: number; gap: number };
+    } | null;
+  };
+  const { el } = await renderAsking(source, images);
+  const markers = ['a', 'b', 'c', 'd'].map((id) => {
+    const marker = (boxOf(el, id) as Marked).marker;
+    const image = marker?.image;
+    return (
+      marker && (image ? [image.width, image.height, image.gap] : marker.text)
+    );
+  });
+  assert.strictEqual((markers[0] as number[])[2], 0, 'no gap');
+  assert.deepStrictEqual((markers[0] as number[]).slice(0, 2), [20, 10]);
+  assert.strictEqual(markers[1], null, 'none');
+  // a string beside the image is the marker, and the item's image is not
+  assert.strictEqual(markers[2], 'x');
+  assert.notStrictEqual((markers[3] as number[])[2], 0, "the item's image");
 });
 
 test('list-style-image and the list-style shorthand are read', async () => {
