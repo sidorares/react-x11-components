@@ -44292,6 +44292,13 @@ export function installDom(
     /** The trackers of the traversals asked for and not yet begun, by the
      *  key each goes to (`traverseTo`). */
     upcoming?: Map<string, Tracker>;
+    /** Set as a traversal goes on to another document (`traverseAway`):
+     *  the document is leaving, so it is no source of a traversal any more,
+     *  and what its realm asked for after that one takes no step (HTML
+     *  7.4.1, "traverse the history by a delta", sourceDocument fully
+     *  active).
+     *  Taken off as it is shown again (`reseedSession`). */
+    leaving?: boolean;
     /** Set while its frame's removal is told (`abortDetached`): the document
      *  is still its frame's until the navigation API has heard. */
     detaching?: boolean;
@@ -46364,9 +46371,11 @@ export function installDom(
       for (const [k, upcoming] of s.upcoming ?? []) {
         if (upcoming === tracker) s.upcoming!.delete(k);
       }
-      // a document gone since — its frame taken out — takes no step, and
-      // fires no `navigate`; its promises were rejected as it went
-      if (!s.ctx.active() || tracker?.aborted) return;
+      // a document gone since — its frame taken out — or a document that
+      // asked and was left by a traversal before this one takes no step,
+      // and fires no `navigate`; its promises were rejected as it went
+      if (!s.ctx.active() || tracker?.aborted || pageSession.session.leaving)
+        return;
       const target = s.entries.find((e) => e.key === key);
       if (!target) {
         tracker?.fail(
@@ -46534,6 +46543,7 @@ export function installDom(
       if (went !== 'other') return 'canceled';
     }
     const delta = s.entries.indexOf(target) - s.index;
+    s.leaving = true;
     planAway(s, { type: 'traverse', key: target.key });
     s.ctx.traverseAway?.(delta);
     return 'other';
@@ -46566,6 +46576,12 @@ export function installDom(
   const traverseBy = (s: Session, delta: number): void => {
     if (jointOn) {
       queueTraversal(() => {
+        // the document that asked, which is this realm's, has been left by
+        // a traversal before this one, so this one takes no step, as
+        // Chrome, Edge and Firefox drop it (`traverse_the_history_2`);
+        // asked of a frame's history by a page that stays, the two compose
+        // (`cross-document-traversal-cross-document-traversal`)
+        if (pageSession.session.leaving) return;
         const steps = jointSteps();
         const index = steps.indexOf(usedStep(steps)) + delta;
         const step = steps[index];
@@ -46937,6 +46953,15 @@ export function installDom(
   const historyOf = (h: Any): Session => {
     const s = historySessions.get(h);
     if (!s) throw new TypeError('Illegal invocation');
+    // every member of a `History` whose document is not fully active is a
+    // `SecurityError`, before anything else it checks, the rate limit among
+    // them (HTML 7.4.3): a removed frame's, held by the page
+    if (!fullyActive(s)) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'SecurityError',
+      );
+    }
     return s;
   };
   /** `History` (HTML 7.4.3), its attributes and methods on its prototype,
@@ -47377,6 +47402,7 @@ export function installDom(
    * it was left for.
    */
   const reseedSession = (s: Session, seed: Any): void => {
+    s.leaving = false;
     const seeded = seedEntries(seed);
     if (!seeded || !s.host) return;
     const own = new Map<string, SessionEntry>();
