@@ -1085,6 +1085,36 @@ test('a document shown again reads the session as it is now: its entries, how it
   );
 });
 
+test('a kept document keeps its focus: no blur as it goes, no focus as it is shown, and its activeElement is what it was', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("load", function () {' +
+          '  var i = document.createElement("input"); i.id = "t";' +
+          '  i.onfocus = function () { say("input focus"); };' +
+          '  i.onblur = function () { say("input blur"); };' +
+          '  document.body.appendChild(i); i.focus();' +
+          '});' +
+          'addEventListener("pagehide", function () { say("active " + document.activeElement.id); });' +
+          'addEventListener("pageshow", function (e) { if (e.persisted) setTimeout(function () { say("shown active " + document.activeElement.id); }, 50); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a input focus');
+  await settle(60);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await until(doc, 'a shown active t');
+  const said = doc.logs.filter((l) => /^a (input|active)/.test(l));
+  assert.deepEqual(said, ['a input focus', 'a active t'], doc.logs.join('\n'));
+});
+
 test('a kept document that too much is asked of while it waits is let go, and a step back loads it again', async () => {
   const doc = await tab(
     { 'a.html': page('a'), 'b.html': page('b') },

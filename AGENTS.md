@@ -5913,7 +5913,11 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. A kept document shown again
+  hears it, as HTML, Chrome and Safari have it. **A kept document keeps its
+  focus**: the blur `<Html>` reports as it is hidden is not told, nor the focus
+  of the same element as it is shown (`DomHost.dispatch`, `_keptFocus`), so
+  anything new `<Html>` reports as a kept document hides or shows is dropped
+  there too, never held for `pageshow`. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to

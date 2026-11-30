@@ -2637,6 +2637,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
+  readonly frozen?: boolean;
 }
 
 /**
@@ -3014,6 +3016,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** What had the focus as the document went into the back-forward cache,
+   *  until something else is told of the focus (`dispatch`). */
+  private _keptFocus: Element | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -3239,6 +3244,22 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
+    // a document's fully active state changes, its focused area of the
+    // document will stay the same"): the blur `<Html>` reports as it is
+    // hidden is never told, nor the focus of the same element as it is
+    // shown again (WPT's `back-forward-cache/focus.html`)
+    if (event.type === 'focusout' || event.type === 'focusin') {
+      if (this.entries?.frozen) {
+        if (event.type === 'focusout') this._keptFocus = event.target;
+        return true;
+      }
+      const kept = this._keptFocus;
+      this._keptFocus = null;
+      if (event.type === 'focusin' && kept && event.target === kept) {
+        return true;
+      }
+    }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
     // this document, whose view core's focus never went into, hears it in
