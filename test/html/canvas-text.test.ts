@@ -645,6 +645,72 @@ nodeTest(
 
 /** A `CanvasText` over an engine that records the runs it is handed and
  *  sets each a pixel a character. */
+function recording(style: Partial<ComputedStyle> = {}): {
+  text: CanvasText;
+  runs: Record<string, unknown>[][];
+} {
+  const runs: Record<string, unknown>[][] = [];
+  const engine = {
+    layout: (given: Record<string, unknown>[]) => {
+      runs.push(given);
+      const chars = given.reduce(
+        (n, run) => n + String(run.text).length * Number(run.size ?? 16),
+        0,
+      );
+      return { width: chars, lines: [{ baseline: 40 }] };
+    },
+    match: () => ({ metrics: () => ({ ascent: 40, descent: 10 }) }),
+  };
+  const computed = {
+    fontSize: 50,
+    fontFamily: 'T',
+    fontWeight: 400,
+    fontStyle: 'normal',
+    fontStretch: 100,
+    fontVariantCaps: '',
+    ...style,
+  } as unknown as ComputedStyle;
+  const text = new CanvasText({
+    fonts: () => engine as never,
+    cascade: () => ({ canvasFont: () => computed }) as never,
+    styleOf: () => null,
+    webFonts: {
+      generation: 0,
+      match: () => ({ keys: [], found: false }),
+    } as never,
+  });
+  return { text, runs };
+}
+
+const SETTING = {
+  direction: 'ltr' as const,
+  letterSpacing: 0,
+  wordSpacing: 0,
+  kerning: 'auto',
+  caps: null,
+};
+
+nodeTest(
+  'small capitals a face does not have are its capitals set smaller, from the font or the context',
+  () => {
+    // WPT's 2d.text.fontVariantCaps2: `small-caps` in a `font` asked for
+    // nothing, and a face with no `smcp` set the text as it was
+    const sizes = (runs: Record<string, unknown>[]) =>
+      runs.map((run) => `${run.text}@${run.size}`).join(' ');
+    const font = recording({ fontVariantCaps: 'smcp=1' });
+    font.text.measure('small-caps 50px T', 'Hi 2', SETTING);
+    assert.strictEqual(sizes(font.runs.at(-1)!), 'H@50 I@35  2@50');
+    const all = recording();
+    all.text.measure('50px T', 'Hi', { ...SETTING, caps: 'c2sc' });
+    assert.strictEqual(sizes(all.runs.at(-1)!), 'HI@35');
+    const none = recording();
+    none.text.measure('50px T', 'Hi', SETTING);
+    assert.strictEqual(sizes(none.runs.at(-1)!), 'Hi@50');
+  },
+);
+
+/** A `CanvasText` over an engine that records the runs it is handed and
+ *  sets each a pixel a character. */
 function languageRuns(style: Partial<ComputedStyle> = {}): {
   text: CanvasText;
   runs: Record<string, unknown>[][];

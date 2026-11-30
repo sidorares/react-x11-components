@@ -278,6 +278,14 @@ export function installDom(
       if (takesNotes) takeReactions();
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
+      if (
+        afterPopoverOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterPopoverOp();
+      }
     } else if (
       customElementsDefined &&
       !copying &&
@@ -479,6 +487,9 @@ export function installDom(
   /** What an op that changes the tree is followed by, where something waits
    *  to hear that a frame left the document (`abortDetached`). */
   let afterMutation: (() => void) | null = null;
+  /** What an op that changes the tree is followed by while a popover shows
+   *  in a stack: a popover taken out takes those above it (`popoversGone`). */
+  let afterPopoverOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -9254,11 +9265,15 @@ export function installDom(
    * options do. Only a proxy over the wrapper makes that, and nothing here
    * runs for a key that is no array index, so a read of a member costs a
    * trap. Its own keys are its indices and a page's expandos, and not the
-   * facade's fields, which begin with `_`. A form's named properties are
-   * not here: they override its members (`[LegacyOverrideBuiltIns]`), which
-   * the facade reads itself.
+   * facade's fields, which begin with `_`. A form's named properties
+   * (`named`) are found only for a name nothing on its prototype chain
+   * has: HTML has them override its members (`[LegacyOverrideBuiltIns]`),
+   * and the facade reads those members itself, through the proxy.
    */
-  const indexedProxy = (list: 'elements' | 'options'): ProxyHandler<Any> => {
+  const indexedProxy = (
+    list: 'elements' | 'options',
+    named?: (self: Any, key: string) => Any,
+  ): ProxyHandler<Any> => {
     const items = (target: Any): Any => {
       const self = INDEXED_SELF.get(target) ?? target;
       return REFLECT.get(target, list, self);
@@ -9268,13 +9283,25 @@ export function installDom(
       const index = listIndex(key);
       return index < 0 ? undefined : items(target)[index];
     };
+    const byName = (target: Any, key: string | symbol): Any =>
+      named &&
+      typeof key === 'string' &&
+      key[0] !== '_' &&
+      listIndex(key) < 0 &&
+      !REFLECT.has(target, key)
+        ? (named(INDEXED_SELF.get(target) ?? target, key) ?? undefined)
+        : undefined;
     return {
       get(target: Any, key: string | symbol, receiver: Any): Any {
-        const item = at(target, key);
+        const item = at(target, key) ?? byName(target, key);
         return item !== undefined ? item : REFLECT.get(target, key, receiver);
       },
       has(target: Any, key: string | symbol): boolean {
-        return at(target, key) !== undefined || REFLECT.has(target, key);
+        return (
+          at(target, key) !== undefined ||
+          REFLECT.has(target, key) ||
+          byName(target, key) !== undefined
+        );
       },
       getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
         const item = at(target, key);
@@ -9286,10 +9313,21 @@ export function installDom(
             configurable: true,
           };
         }
+        // a named property is unenumerable (`[LegacyUnenumerableNamedProperties]`)
+        const one = byName(target, key);
+        if (one !== undefined) {
+          return {
+            value: one,
+            writable: false,
+            enumerable: false,
+            configurable: true,
+          };
+        }
         return REFLECT.getOwnPropertyDescriptor(target, key);
       },
       defineProperty(target: Any, key: string | symbol, desc: Any): boolean {
         if (typeof key === 'string' && listIndex(key) >= 0) return false;
+        if (byName(target, key) !== undefined) return false;
         return REFLECT.defineProperty(target, key, desc);
       },
       set(
@@ -9298,6 +9336,8 @@ export function installDom(
         value: Any,
         receiver: Any,
       ): boolean {
+        // no named setter: a named property is read-only
+        if (byName(target, key) !== undefined) return false;
         if (typeof key === 'string') {
           const index = listIndex(key);
           if (index >= 0) {
@@ -9332,7 +9372,9 @@ export function installDom(
       },
     };
   };
-  const FORM_PROXY = indexedProxy('elements');
+  const FORM_PROXY = indexedProxy('elements', (form, key) =>
+    formNamedItem(form, key),
+  );
   const SELECT_PROXY = indexedProxy('options');
 
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
@@ -11607,7 +11649,9 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       const asked = call('setAttr', this._id, n, str(value));
+      if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a frame of this realm's sent somewhere by its `src` or `srcdoc`,
       // whose window hears it first (`_attributeNavigation`)
       if (typeof asked === 'string' && asked) {
@@ -11667,7 +11711,9 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
         mediaLazyResume(this);
@@ -13326,6 +13372,102 @@ export function installDom(
         this._setAttr(attr, str(v));
       },
     );
+  /** The autofill field names by category (HTML 4.10.18.7.1, "autofill
+   *  processing model"), with the most tokens each may come with. */
+  const AUTOFILL_NORMAL = new Set(
+    (
+      'name honorific-prefix given-name additional-name family-name ' +
+      'honorific-suffix nickname organization-title username new-password ' +
+      'current-password one-time-code organization street-address ' +
+      'address-line1 address-line2 address-line3 address-level4 ' +
+      'address-level3 address-level2 address-level1 country country-name ' +
+      'postal-code cc-name cc-given-name cc-additional-name cc-family-name ' +
+      'cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type ' +
+      'transaction-currency transaction-amount language bday bday-day ' +
+      'bday-month bday-year sex url photo'
+    ).split(' '),
+  );
+  const AUTOFILL_CONTACT = new Set(
+    (
+      'tel tel-country-code tel-national tel-area-code tel-local ' +
+      'tel-local-prefix tel-local-suffix tel-extension email impp'
+    ).split(' '),
+  );
+  const autofillCategory = (field: string): [string, number] | null =>
+    field === 'off' || field === 'on'
+      ? [field, 1]
+      : AUTOFILL_NORMAL.has(field)
+        ? ['normal', 3]
+        : AUTOFILL_CONTACT.has(field)
+          ? ['contact', 4]
+          : field === 'webauthn'
+            ? ['credential', 5]
+            : null;
+  /** A control's IDL-exposed autofill value (HTML 4.10.18.7.1): its
+   *  `autocomplete` tokens normalized, section, mode, contact, field and
+   *  credential, or "" for any it does not take. */
+  const autofillValue = (el: Any): string => {
+    const value = attrValue(el, 'autocomplete');
+    if (value === null) return '';
+    const tokens = asciiLower(value)
+      .split(/[\t\n\f\r ]+/)
+      .filter((token) => token !== '');
+    if (!tokens.length) return '';
+    let index = tokens.length - 1;
+    let field = tokens[index];
+    let category = autofillCategory(field);
+    if (!category || tokens.length > category[1]) return '';
+    // an input of type hidden wears the autofill anchor mantle
+    const anchor = el instanceof HTMLInputElement && el.type === 'hidden';
+    if (category[0] === 'off' || category[0] === 'on') {
+      return anchor ? '' : field;
+    }
+    let exposed = field;
+    if (category[0] === 'credential') {
+      if (index === 0) return '';
+      index -= 1;
+      field = tokens[index];
+      category = autofillCategory(field);
+      if (
+        !category ||
+        (category[0] !== 'normal' && category[0] !== 'contact')
+      ) {
+        return '';
+      }
+      exposed = `${field} webauthn`;
+    }
+    if (index === 0) return exposed;
+    if (
+      category[0] === 'contact' &&
+      ['home', 'work', 'mobile', 'fax', 'pager'].includes(tokens[index - 1])
+    ) {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    if (tokens[index - 1] === 'shipping' || tokens[index - 1] === 'billing') {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    if (tokens[index - 1].startsWith('section-')) {
+      exposed = `${tokens[index - 1]} ${exposed}`;
+      index -= 1;
+      if (index === 0) return exposed;
+    }
+    return '';
+  };
+  /** A control's `autocomplete`: its IDL-exposed autofill value, and set
+   *  as it is written. */
+  const AUTOFILL: Reflection = (attr) =>
+    accessor(
+      function () {
+        return autofillValue(this);
+      },
+      function (v) {
+        this._setAttr(attr, str(v));
+      },
+    );
   const USV_TEXT: Reflection = (attr) =>
     accessor(
       function () {
@@ -13536,6 +13678,56 @@ export function installDom(
 
   /** The form a control is in: the one its `form` attribute names, or the
    *  one around it, or the one the parser gave it. */
+  /** A form's past names map (HTML 4.10.3): the element a name last
+   *  found, which the name goes on finding once nothing else has it. */
+  const formPastNames = new WeakMap<Any, Map<string, Any>>();
+  /** A form's named getter (HTML 4.10.3): the listed elements it owns, an
+   *  image button not among them, and the images it owns, with the id or
+   *  the name `key`; a `RadioNodeList` of them where there are several,
+   *  and the past names map where there is none. */
+  const formNamedItem = (form: Any, key: string): Any => {
+    const escaped = key
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\a ');
+    const root = form.getRootNode();
+    const scope = root.querySelectorAll ? root : form;
+    const owner = (el: Any): Any =>
+      el.localName === 'img'
+        ? imageFormOf(el)
+        : customOf.get(el)?.def?.formAssociated
+          ? formOf(el)
+          : el.form;
+    const going = (): Any[] =>
+      wrapAll(
+        call('query', scope._id, `[id="${escaped}"],[name="${escaped}"]`, true),
+      ).filter((el: Any) => {
+        if (el.namespaceURI !== HTML_NS) return false;
+        if (el.localName === 'input' && el.type === 'image') return false;
+        if (el.localName !== 'img' && !el.matches(CONTROLS)) return false;
+        return owner(el) === form;
+      });
+    const found = going();
+    let past = formPastNames.get(form);
+    if (!found.length) {
+      // an entry goes as its element changes form owner
+      const kept = past?.get(key) ?? null;
+      if (kept && owner(kept) !== form) past!.delete(key);
+      return kept && owner(kept) === form ? kept : null;
+    }
+    if (found.length > 1) return liveList(going, true, RadioNodeList);
+    if (!past) formPastNames.set(form, (past = new Map()));
+    past.set(key, found[0]);
+    return found[0];
+  };
+  /** An image's form owner (HTML 4.10.17.3): the form around it, or the
+   *  one the parser associated it with while the two share a tree. */
+  const imageFormOf = (el: Any): Any => {
+    const around = el.closest('form');
+    if (around) return around;
+    const parsed = wrap(call('parsedForm', el._id));
+    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+  };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
     // connected, names a form or nothing, and is looked up in the
@@ -14247,6 +14439,9 @@ export function installDom(
       const active = focusedIn(document);
       if (wasModal || (active && el.contains(active))) previous.focus();
     }
+    // a dialog that held the focus itself, with nothing to give it back
+    // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
+    if (focusedIn(document) === el) el.blur();
     setTimer(
       () => {
         const ev = new Event('close');
@@ -15837,7 +16032,7 @@ export function installDom(
     expectShowing: boolean,
     raise: boolean,
   ): boolean => {
-    if (popoverType(el) === null) {
+    if (popoverType(el) === null && !typeChanging.has(el)) {
       if (!raise) return false;
       throw new DOMException(
         "Not supported on elements that do not have a valid value for the 'popover' attribute.",
@@ -16066,6 +16261,9 @@ export function installDom(
       if (!popoverShowing(el)) return;
       const state = popoverState(el);
       state.mode = effective;
+      if (effective === 'auto' || effective === 'hint') {
+        afterPopoverOp = popoversGone;
+      }
       if (effective === 'auto') autoPopovers.push(el);
       else if (effective === 'hint') {
         hintPopovers.push(el);
@@ -16102,6 +16300,22 @@ export function installDom(
       queuePopoverToggle(el, 'closed', source);
     } finally {
       showingPopover = false;
+    }
+  };
+  /** The popovers being hidden for a change of their type: one whose
+   *  attribute went is still hidden, whatever its state is now. */
+  const typeChanging = new Set<Any>();
+  /** HTML's popover attribute change steps: a showing popover whose state
+   *  changed is hidden, firing events, after the attribute is set, so a
+   *  type its `beforetoggle` sets is the one it ends with. */
+  const popoverAttributeChanged = (el: Any, before: string | null): void => {
+    if (popoverType(el) === before || !popoverShowing(el)) return;
+    const outer = !typeChanging.has(el);
+    typeChanging.add(el);
+    try {
+      hidePopoverOf(el, true, true, false);
+    } finally {
+      if (outer) typeChanging.delete(el);
     }
   };
   /** HTML's "hide popover": the popovers above it hidden first, out of the
@@ -16158,6 +16372,34 @@ export function installDom(
       if (!nested) state.hiding = false;
       hidingPopovers -= 1;
     }
+  };
+  /** HTML's popover removing steps, for what is above one in its stack:
+   *  the host hides a popover taken out of the document, and this hides,
+   *  firing nothing, the popovers its stack had above it, and the hints
+   *  that hung off an auto one (HTML 6.12, "hide popover" given false,
+   *  false, false). */
+  const popoversGone = (): void => {
+    const quiet = (gone: Any): void => {
+      const state = popoverState(gone);
+      if (state.watcher) destroyCloseWatcher(state.watcher);
+      state.watcher = null;
+      state.trigger = null;
+      state.mode = null;
+    };
+    for (const stack of [autoPopovers, hintPopovers]) {
+      const cut = stack.findIndex((at) => !popoverShowing(at));
+      if (cut < 0) continue;
+      const taken = stack.splice(cut);
+      if (stack === autoPopovers && taken.includes(hintStackParent)) {
+        taken.push(...hintPopovers.splice(0));
+        hintStackParent = null;
+      }
+      for (const at of taken.reverse()) {
+        if (popoverShowing(at)) hidePopoverOf(at, false, false, false);
+        else quiet(at);
+      }
+    }
+    if (!autoPopovers.length && !hintPopovers.length) afterPopoverOp = null;
   };
   /** Whether an element a script set as `el`'s reflected element still
    *  counts (HTML 2.6.1, "get the attr-associated element"): it is a
@@ -16428,7 +16670,8 @@ export function installDom(
         return popoverType(this);
       },
       set(this: Any, v: Any) {
-        if (v === null) this.removeAttribute('popover');
+        // `DOMString?`: undefined is null, and takes the attribute away
+        if (v === null || v === undefined) this.removeAttribute('popover');
         else this.setAttribute('popover', str(v));
       },
       configurable: true,
@@ -20574,7 +20817,11 @@ export function installDom(
       return metrics;
     }
     setLineDash(segments: Any): void {
-      this._dash = Array.from(segments ?? [], Number);
+      // a value that is not finite, or below 0, leaves the dash as it was,
+      // and an odd list is said twice over (HTML 4.12.5.1.5)
+      const dash = Array.from(segments ?? [], Number);
+      if (dash.some((n) => !isFinite(n) || n < 0)) return;
+      this._dash = dash.length % 2 ? [...dash, ...dash] : dash;
     }
     getLineDash(): number[] {
       return this._dash.slice();
@@ -21723,6 +21970,9 @@ export function installDom(
    * one at a quality above `low` is bilinear, premultiplied, where `low`
    * and `pixelated` take the nearest pixel.
    */
+  /** The most pixels an `ImageBitmap` holds: 2^28, a canvas of 16384 by
+   *  16384, as Chrome bounds one. */
+  const BITMAP_MOST_PIXELS = 268435456;
   const croppedPixels = (
     from: Pixels,
     crop: number[] | null,
@@ -21743,6 +21993,15 @@ export function installDom(
       rw !== undefined ? rw : rh !== undefined ? Math.ceil((sw * rh) / sh) : sw;
     const height =
       rh !== undefined ? rh : rw !== undefined ? Math.ceil((sh * rw) / sw) : sh;
+    // a bitmap no larger than a canvas may be: past it the user agent
+    // cannot make one, and the promise rejects (HTML 8.10.1, "If ... cannot
+    // be allocated"), where the allocation threw a RangeError of its own
+    if (width * height > BITMAP_MOST_PIXELS) {
+      throw new DOMException(
+        "Failed to execute 'createImageBitmap': The ImageBitmap could not be allocated.",
+        'InvalidStateError',
+      );
+    }
     const data = new Uint8ClampedArray(width * height * 4);
     const flip = options.imageOrientation === 'flipY';
     const quality = options.resizeQuality ?? 'low';
@@ -21915,19 +22174,25 @@ export function installDom(
               return;
             }
             const bytes = bytesOfBase64(data);
-            const cut = croppedPixels(
-              {
-                data: new Uint8ClampedArray(
-                  bytes.buffer,
-                  bytes.byteOffset,
-                  bytes.length,
-                ),
-                width,
-                height,
-              },
-              crop,
-              options,
-            );
+            let cut: Pixels;
+            try {
+              cut = croppedPixels(
+                {
+                  data: new Uint8ClampedArray(
+                    bytes.buffer,
+                    bytes.byteOffset,
+                    bytes.length,
+                  ),
+                  width,
+                  height,
+                },
+                crop,
+                options,
+              );
+            } catch (error) {
+              reject(error);
+              return;
+            }
             resolve(makeBitmap(cut.width, cut.height, cut.data));
           });
           call('imageDecode', id, base64OfBytes(image._bytes));
@@ -28937,7 +29202,7 @@ export function installDom(
       {
         accept: TEXT,
         alt: TEXT,
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         defaultChecked: named('checked', FLAG),
         dirName: TEXT,
         disabled: FLAG,
@@ -28998,7 +29263,7 @@ export function installDom(
     [
       HTMLSelectElement,
       {
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         disabled: FLAG,
         multiple: FLAG,
         name: TEXT,
@@ -29021,7 +29286,7 @@ export function installDom(
     [
       HTMLTextAreaElement,
       {
-        autocomplete: TEXT,
+        autocomplete: AUTOFILL,
         cols: unsigned(20, 'fallback'),
         dirName: TEXT,
         disabled: FLAG,
@@ -45602,6 +45867,10 @@ export function installDom(
    *  it goes to another document and the page let it. One aimed at another
    *  window, or a dialog's, is no navigation of this one's, and goes to
    *  the host at once. */
+  /** Each form's planned navigation, a timer, which a submission of the
+   *  form planned before it runs cancels: by the form's id, since what
+   *  plans it may hold its wrapper or the proxy over it. */
+  const plannedNavigations = new Map<number, number>();
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -45709,9 +45978,20 @@ export function installDom(
     // planned as a task the document's `load` comes after, as a browser
     // queues them: one that goes to another document aborts it first
     // (`loadDelayed`)
+    // and a form planned again before it runs replaces it (HTML 4.10.21.3,
+    // "plan to navigate"): a submit() in a click handler gives way to the
+    // button's own, and the last of a submit handler's wins
+    const planned = plannedNavigations.get(form._id);
+    if (planned !== undefined) {
+      clearTimer(planned);
+      call('loadDelayed', false);
+    }
     call('loadDelayed', true);
-    setTimer(
+    const plan: number = setTimer(
       () => {
+        if (plannedNavigations.get(form._id) === plan) {
+          plannedNavigations.delete(form._id);
+        }
         try {
           const s = framed ? framed.session : pageSession.session;
           const type =
@@ -45740,6 +46020,7 @@ export function installDom(
       [],
       false,
     );
+    plannedNavigations.set(form._id, plan);
   };
 
   /** Go to another of the window's entries (HTML 7.2.6.4, "perform a
