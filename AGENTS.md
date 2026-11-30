@@ -2241,11 +2241,27 @@ scroll.
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
 which paint asks too), so it takes no press, no focus, no widget and no
-part in the text, as CSS Containment 2, 4.1 says skipped content must not,
-and an element in it answers `elementRect` with null, as one under
-`display: none` does. `hidden="until-found"` is it (HTML 15.3.1), not
-`display: none`, which a page's own `display` won: a mega menu that keeps
-its closed panels so drew every panel at once.
+part in the text, as CSS Containment 2, 4.1 says skipped content must not.
+`hidden="until-found"` is it (HTML 15.3.1), not `display: none`, which a
+page's own `display` won: a mega menu that keeps its closed panels so drew
+every panel at once.
+
+**But what a page measures in it is laid out for the read**, as a browser
+lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
+its own (`buildSkipped`), of the hidden element with the skipping taken
+off, at the size its box came to, moved to where that box is and hung from
+its parent in no list of it, so that what reads up from a box — a
+containing block, an offset parent, a transform — reads the document's.
+Built only as a read asks and kept until the boxes move (`_geometry`), so a
+page that reads nothing there pays nothing. Four things are load-bearing.
+**What a page measures asks `_measuredBoxOf`**, never `_ownBoxOf`: a rect,
+the offsets, a client box, a used style, a scroll container's state and
+its scroll. **Nothing else does**: a hit test, the focus, `checkVisibility`,
+the text and a widget find no box there, and no walk of the document's
+reaches one. **A scroll of a scroller in it is kept as any is**
+(`_scrollSkipped`, `_scrollOffsets`), which the tree's next layout
+applies. And **`innerText` of what it skips is `''`**, not the text
+content an element nothing renders answers.
 
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is

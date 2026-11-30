@@ -3943,9 +3943,15 @@ metric(
       read('drawn-before', 'before'),
       'matrix(1, 0, 0, 1, 10, 5)',
     );
+    // and what `content-visibility: hidden` skips is laid out for the read,
+    // as Chrome lays it out
+    assert.strictEqual(
+      read('hid'),
+      'matrix(0.984808, 0.173648, -0.173648, 0.984808, 10, 5)',
+    );
     // each of these has a box in Chrome, which reads its matrix, and none
     // here: the list it computes to, and never `none`
-    for (const id of ['shape', 'hid', 'fallback']) {
+    for (const id of ['shape', 'fallback']) {
       assert.strictEqual(read(id), 'translate(10px, 5px) rotate(10deg)', id);
     }
     assert.strictEqual(
