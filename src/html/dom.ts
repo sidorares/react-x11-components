@@ -350,7 +350,7 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
