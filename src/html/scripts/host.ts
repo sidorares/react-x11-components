@@ -1037,6 +1037,11 @@ export interface HandleInternals {
     element: Element | null,
     kind: 'change' | 'changing',
   ): { block: Element | null; inline: Element | null } | null;
+  /** The snap containers, the viewport as null, whose snap targets a
+   *  layout or a restyle changed where nothing scrolled them, since this
+   *  was last asked: what owes a `scrollsnapchange` with no `scrollend` to
+   *  tell it (`HtmlViewNode.takeSnapsLaidOut`). */
+  takeSnapsLaidOut?(): (Element | null)[];
   /** Whether the user's scroll of a scroll container, the viewport's for
    *  null, is still under way to where it snaps, which its `scrollend`
    *  waits for (`HtmlViewNode.scrollGestureOwed`). */
@@ -4571,11 +4576,29 @@ export class DomHost {
    */
   snapEvent(el: Element | null, kind: 'change' | 'changing'): void {
     if (this._disposed || !this.entries) return;
+    const told = this._snapChangeOf(el, kind);
+    if (!told) return;
+    this.entries.call('__snapEvent', [
+      told[0],
+      kind === 'change' ? 'scrollsnapchange' : 'scrollsnapchanging',
+      told[1],
+      told[2],
+    ]);
+  }
+
+  /** A snap container's targets as its `kind` of snap event tells them,
+   *  where they are other than it last told: the container's id, the
+   *  document's for the viewport, and the block and inline targets' ids,
+   *  0 for none. */
+  private _snapChangeOf(
+    el: Element | null,
+    kind: 'change' | 'changing' = 'change',
+  ): [number, number, number] | null {
     // asked of the view that draws the element's document
     const view = (el ? this._drawing(el) : this._seams.handle) as
       (HtmlHandle & Partial<HandleInternals>) | null;
     const told = view?.snapChanged?.(el, kind);
-    if (!told) return;
+    if (!told) return null;
     // a target in a shadow tree the container is not in is told as the
     // host it is in, as an event's target is retargeted (DOM 4.2.2.2)
     const at = el ?? this.document;
@@ -4583,12 +4606,15 @@ export class DomHost {
       const node = t && retarget(t, at);
       return node ? this.idOf(node) : 0;
     };
-    this.entries.call('__snapEvent', [
-      el ? this.idOf(el) : 0,
-      kind === 'change' ? 'scrollsnapchange' : 'scrollsnapchanging',
-      idOf(told.block),
-      idOf(told.inline),
-    ]);
+    return [el ? this.idOf(el) : 0, idOf(told.block), idOf(told.inline)];
+  }
+
+  /** The snap containers of the page's view that a layout or a restyle
+   *  snapped to other targets where nothing scrolled them. */
+  private _snapsLaidOut(): (Element | null)[] {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.takeSnapsLaidOut?.() ?? [];
   }
 
   /** What the player of one of the page's media elements said: the page
@@ -7723,8 +7749,9 @@ export class DomHost {
                 !!t.document,
             ),
         ).map((t) => t.target);
-        if (!told.length) return '';
-        const out = told.map((target) => {
+        const laidOut = this._snapsLaidOut();
+        if (!told.length && !laidOut.length) return '';
+        const out: number[][] = told.map((target) => {
           if (!(target instanceof Element)) return [this.idOf(target)];
           const view = this._drawing(target) as
             (HtmlHandle & Partial<HandleInternals>) | null;
@@ -7738,7 +7765,15 @@ export class DomHost {
           };
           return [this.idOf(target), idOf(snap.block), idOf(snap.inline)];
         });
-        this.onScrollsTold?.(told);
+        // and after them, each container a layout or a restyle snapped to
+        // other targets where it did not scroll: its `scrollsnapchange`,
+        // which no `scrollend` will tell (CSS Scroll Snap 2, 6.1), marked
+        // by a fourth entry
+        for (const target of laidOut) {
+          const snap = this._snapChangeOf(target);
+          if (snap) out.push([...snap, 1]);
+        }
+        if (told.length) this.onScrollsTold?.(told);
         return JSON.stringify(out);
       }
       // the rendering update's "update animations and send events": the CSS

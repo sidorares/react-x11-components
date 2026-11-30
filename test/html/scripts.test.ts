@@ -321,6 +321,7 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
     });
@@ -18842,6 +18843,32 @@ test('a snap container tells scrollsnapchanging as it scrolls to another area an
     await settled(doc, 'out', (t) => t !== ''),
     'scrollsnapchanging:a2:null:false:true|scrollsnapchange:a2:null:false:true|end|' +
       'scrollsnapchanging:a1:null:false:true|scrollsnapchange:a1:null:false:true|end',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a snap container a restyle snaps to other targets where nothing scrolls tells scrollsnapchange, to none as it stops snapping and back as it snaps again', async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT scrollsnapchange-after-layout-change): a
+  // layout change that changes the snap targets with no scroll has no
+  // scrollend to tell it, and is told at the next rendering update
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' .a { height: 100px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="a" id="a1"></div><div class="a" id="a2"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push(e.snapTargetBlock && e.snapTargetBlock.id); step(); });' +
+      'var steps = [function () { s.style.scrollSnapType = "none"; },' +
+      ' function () { s.style.scrollSnapType = "y mandatory"; },' +
+      ' function () { document.getElementById("out").textContent = r.join("|") + "|" + s.scrollTop; }];' +
+      'function step() { requestAnimationFrame(function () { steps.shift()(); }); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(step); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|a1|0',
     doc.logs.join('\n'),
   );
 });
