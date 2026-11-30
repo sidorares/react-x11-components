@@ -1116,8 +1116,9 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
  * one: an invalid value is no declaration, and `revert` goes back to the
  * user agent's, which has none — so either leaves the paired defaults to
  * the palette (CSS Pseudo 4, 3.6; css-pseudo/active-selection-053, -054 and
- * selection-background-color-revert). A `var()` is taken as setting it,
- * since what it comes to is not known here.
+ * selection-background-color-revert). A function — a `var()`, a
+ * `light-dark()`, a `color-mix()` — is taken as setting it, since what it
+ * comes to is the computed style's to say (highlight-styling-004).
  */
 function highlightSets(candidates: readonly Candidate[]): {
   color: boolean;
@@ -1152,7 +1153,7 @@ function setsColour(value: string | null): boolean {
   if (value === null) return false;
   const v = value.trim().toLowerCase();
   if (v === 'revert' || v === 'revert-layer') return false;
-  if (v === '' || v.includes('var(') || CSS_WIDE_KEYWORDS.has(v)) return true;
+  if (v === '' || v.includes('(') || CSS_WIDE_KEYWORDS.has(v)) return true;
   return parseColor(value) !== null;
 }
 
