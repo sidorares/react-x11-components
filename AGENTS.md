@@ -5905,7 +5905,9 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. A kept document shown again
+  hears it, as HTML, Chrome and Safari have it. **A service worker that reaches for a kept client lets it go**
+  (`ServiceWorkerRegistry._evicted`): `Client.postMessage` to it and a
+  `clients.claim()` that would take it, as Chromium evicts such a page. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to

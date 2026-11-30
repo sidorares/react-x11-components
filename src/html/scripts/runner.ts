@@ -687,6 +687,7 @@ export class ScriptRunner {
             : !this.engine.frozen && !this._disposed,
         visibility: () => (this.engine.frozen ? 'hidden' : 'visible'),
         frozen: () => this.engine.frozen,
+        evict: () => this._letGo(),
         tell: (text) => {
           this._told.push(text);
           if (this._told.length === 1) this._tellNext();
