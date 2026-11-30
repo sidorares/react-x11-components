@@ -4219,6 +4219,14 @@ export function applyDeclaration(
         // knows
         const len = parseLength(value, ctx);
         if (len !== null && len !== AUTO) style.verticalAlign = len;
+        else return;
+      }
+      // a shorthand of `baseline-source` among the rest (CSS Inline 3,
+      // 4.2), which a value that names none sets back to `auto`
+      if (style.passive['baseline-source'] !== undefined) {
+        const passive = { ...style.passive };
+        delete passive['baseline-source'];
+        style.passive = passive;
       }
       return;
     }

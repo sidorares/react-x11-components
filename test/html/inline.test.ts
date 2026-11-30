@@ -813,6 +813,22 @@ metric(
   },
 );
 
+test('baseline-source reads back, and vertical-align sets it back to auto', async () => {
+  // CSS Inline 3, 4.2: `vertical-align` is a shorthand of
+  // `baseline-source` among the rest, which it names none of here
+  const { node } = await render(
+    '<div id="a" style="baseline-source:last"></div>' +
+      '<div id="b" style="baseline-source:first;vertical-align:baseline"></div>' +
+      '<div id="c" style="vertical-align:top;baseline-source:first"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['baseline-source'];
+  assert.equal(read('a'), 'last');
+  assert.equal(read('b'), 'auto');
+  assert.equal(read('c'), 'first');
+});
+
 metric(
   'baseline-source sits an inline-block on its first or its last baseline, clipped or not',
   async () => {
