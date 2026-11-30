@@ -1493,17 +1493,19 @@ export class HtmlNetwork {
     // and each hop a redirect makes is held to it as the first is (Fetch
     // 4.1, "main fetch", step 7, which every redirect goes through again):
     // a secure image redirected to an insecure URL is asked for securely,
-    // and an `<object>`'s not at all. What the asker does to a hop comes
-    // first: the document's `upgrade-insecure-requests` is applied before
-    // Mixed Content looks (Fetch 4.1, main fetch, steps 4 and 7), or a
-    // worklet's script redirected to `http:` was blocked where the page's
-    // policy sends it securely
+    // and an `<object>`'s not at all. A hop Mixed Content would block goes
+    // to the asker first, whose `upgrade-insecure-requests` comes before
+    // Mixed Content (Fetch 4.1, main fetch, steps 4 and 7): a worklet's
+    // script redirected to `http:` is sent securely under the page's
+    // policy, where it was blocked
     if (schemeOf(page) === 'https') {
       const then = asker.nextHop;
       asker = {
         ...asker,
         nextHop: (to) => {
-          const asked = then ? then(to) : to;
+          const held = mixedContent(to, kind, page, tag);
+          if (held !== null) return then ? then(held) : held;
+          const asked = then ? then(to) : null;
           return asked === null ? null : mixedContent(asked, kind, page, tag);
         },
       };
