@@ -14587,9 +14587,13 @@ export class DomHost {
 
   /** Another document's change to the storage of this one's origin, told
    *  to the page as a `storage` event — its tab's, for `sessionStorage`,
-   *  which only this process's documents share. */
+   *  which only this process's documents share. A document in the
+   *  back-forward cache is told nothing, then or once it is shown again
+   *  (HTML 12.2.1: the event goes to each window whose document is fully
+   *  active, WPT's `back-forward-cache/storage-events.html`). */
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
+    if (this.entries?.frozen) return;
     if (change.origin !== this._origin()) return;
     this.entries?.call('__storage', [
       change.kind,
