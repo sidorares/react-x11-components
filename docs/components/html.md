@@ -697,9 +697,13 @@ much it reads like a language that encoding is written in, as Firefox's
 chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, KOI8-U,
 IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
 windows-1252 wins every tie, so a page of English with a © in it stays there.
-UTF-8 is never detected: the standard says a user agent should not, and a
-browser shows a network page in UTF-8 that names no encoding as windows-1252,
-which this does too.
+A page that names no encoding and is in UTF-8 is UTF-8 only where its first
+byte past ASCII is past its first kilobyte, as every browser has it: one that
+is not ASCII from the start is shown as windows-1252, which the standard asks
+for, since a user agent should not detect UTF-8.
+A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
+The detection answers nothing where nothing reads better than windows-1252
+does, so one stray character is never taken for Cyrillic.
 Nor is ISO-2022-JP, which is ASCII to look at and which browsers no longer
 detect.
 `HtmlNetwork.html` does all of this and answers with the name it found.

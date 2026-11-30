@@ -202,7 +202,8 @@ function declaredEncoding(
  * looked at: a byte order mark, then what the transport named, then a
  * `<meta>`, then the encoding of the document that framed it where there is
  * one, then what the bytes read best in (`detectEncoding`, step 8, which
- * never answers UTF-8), and windows-1252, as a browser falls back. The
+ * answers UTF-8 only for a page ASCII through its first kilobyte), and
+ * windows-1252, as a browser falls back. The
  * detection runs only where the codecs are loaded: `sniffDocumentEncoding`
  * loads them where it would.
  */
