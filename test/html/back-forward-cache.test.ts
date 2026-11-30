@@ -647,6 +647,41 @@ test("a frame's session ends with the page the frame is in, which is kept", asyn
   });
 });
 
+test("a frame's document in a realm of its own is hidden and shown with the page it is in: pagehide frames first, pageshow the page first", async () => {
+  const net = network({ 'f.html': page('f') }, '');
+  const doc = await tab(
+    {
+      'a.html': page('a') + '<iframe src="f.html"></iframe>',
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    net.fetch,
+  );
+  // a frame's realm says what it logs under its address
+  const f = `[frame ${SITE}f.html] f`;
+  await until(doc, `${f} pageshow false 1`);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, `${f} pageshow true 1`);
+  const order = doc.logs
+    .map((l) => l.replace(`[frame ${SITE}f.html] `, ''))
+    .filter((l) => /^[af] page(hide|show) true/.test(l));
+  assert.deepEqual(
+    order,
+    [
+      'f pagehide true',
+      'a pagehide true',
+      'a pageshow true 1',
+      'f pageshow true 1',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test(
   'a document with a WebSocket open, or a worker of its with one, unloads; once the socket is closed it is kept',
   { timeout: 120_000 },

@@ -1555,9 +1555,19 @@ export class ScriptRunner {
   freeze(swap: PageSwap | null = null): boolean {
     if (this._disposed || this.engine.frozen) return false;
     if (!this.salvageable()) return false;
+    for (const seat of this._seats.values()) seat.runner._hideAll();
     this.engine.call('__freeze', swap ? [swap] : null);
     this._freezeAll();
     return true;
+  }
+
+  /** A frame's document in a realm of its own hidden as the page it is in
+   *  goes into the cache, as one of the page's realm is (`hideTree`): its
+   *  `pagehide` with `persisted` true, its own frames' first. */
+  private _hideAll(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner._hideAll();
+    this.engine.call('__freeze', null);
   }
 
   /** This document's engine and its frames' frozen, the frames' first, and
@@ -1586,7 +1596,6 @@ export class ScriptRunner {
    */
   reactivate(view: string | null): void {
     if (this._disposed || !this.engine.frozen) return;
-    for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
     this.engine.thaw(() => {
       let seed: unknown = null;
@@ -1595,13 +1604,18 @@ export class ScriptRunner {
       } catch {}
       this.engine.call('__reactivate', [seed]);
     });
+    for (const seat of this._seats.values()) seat.runner._thawAll();
   }
 
-  /** A frame's engine thawed, its own frames' first. */
+  /** A frame's engine thawed after the document around it, told `pageshow`
+   *  with `persisted` true as one of the page's realm is (`showTree`): the
+   *  document before its frames. */
   private _thawAll(): void {
-    for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
-    this.engine.thaw();
+    if (this.engine.frozen) {
+      this.engine.thaw(() => this.engine.call('__reactivate', [null]));
+    }
+    for (const seat of this._seats.values()) seat.runner._thawAll();
   }
 
   /**
