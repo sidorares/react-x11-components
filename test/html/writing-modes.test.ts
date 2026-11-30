@@ -1912,21 +1912,24 @@ metric(
   },
 );
 
-metric("vertical-align: middle in a vertical line sets a box's middle half the parent's x-height over its central baseline", async () => {
-  // CSS Writing Modes 4, 7.5: in a vertical line set upright or mixed the
-  // parent's dominant baseline is its central one, and `middle` is half its
-  // x-height over that, towards the line's over side — the right of a
-  // `vertical-rl` line (WPT's css-writing-modes/vertical-alignment-vrl-022)
-  const { node } = await render(
-    '<style>body{margin:0}#v{writing-mode:vertical-rl;font:40px/3 serif}' +
-      'span{font-size:10px}</style>' +
-      '<div id="v">x<span id="b">x</span><span id="m" style="vertical-align:middle">x</span></div>',
-  );
-  const el = view(node);
-  const centre = (id: string) => {
-    const r = rectOf(el, id);
-    return r.x + r.width / 2;
-  };
-  const over = centre('m') - centre('b');
-  assert.ok(over > 4 && over < 20, `over the central baseline: ${over}`);
-});
+metric(
+  "vertical-align: middle in a vertical line sets a box's middle half the parent's x-height over its central baseline",
+  async () => {
+    // CSS Writing Modes 4, 7.5: in a vertical line set upright or mixed the
+    // parent's dominant baseline is its central one, and `middle` is half its
+    // x-height over that, towards the line's over side — the right of a
+    // `vertical-rl` line (WPT's css-writing-modes/vertical-alignment-vrl-022)
+    const { node } = await render(
+      '<style>body{margin:0}#v{writing-mode:vertical-rl;font:40px/3 serif}' +
+        'span{font-size:10px}</style>' +
+        '<div id="v">x<span id="b">x</span><span id="m" style="vertical-align:middle">x</span></div>',
+    );
+    const el = view(node);
+    const centre = (id: string) => {
+      const r = rectOf(el, id);
+      return r.x + r.width / 2;
+    };
+    const over = centre('m') - centre('b');
+    assert.ok(over > 4 && over < 20, `over the central baseline: ${over}`);
+  },
+);
