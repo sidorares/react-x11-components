@@ -36,8 +36,9 @@ export interface PaintTimingSeams {
   /** A rectangle in a box's own coordinates, where it is drawn. */
   drawn(rect: Rect, box: Box): Rect;
   /** Whether a replaced box shows content: an image's pixels, a canvas's
-   *  picture, a drawing's fills, a field's text. */
-  shows(box: Box): boolean;
+   *  picture, a drawing's fills, a field's text. `drawn` is where it is
+   *  drawn, in the document's coordinates. */
+  shows(box: Box, drawn: Rect): boolean;
   /** Whether a background layer's image is in. */
   loaded(url: string): boolean;
 }
@@ -58,12 +59,15 @@ export function paintTimingOf(
   seams: PaintTimingSeams,
 ): PaintTimingState {
   const rtl = tree.root.style.direction === 'rtl';
-  const inArea = (rect: Rect, box: Box): boolean => {
+  /** Where a box is drawn, where that is an area in the scrolling area;
+   *  null where it is not. */
+  const inArea = (rect: Rect, box: Box): Rect | null => {
     const r = seams.drawn(rect, box);
     // a box turned edge-on is no area, whatever a cosine leaves of it
-    if (!(r.width > EDGE_ON && r.height > EDGE_ON)) return false;
-    if (!(r.y + r.height > 0)) return false;
-    return rtl ? r.x < seams.viewportWidth : r.x + r.width > 0;
+    if (!(r.width > EDGE_ON && r.height > EDGE_ON)) return null;
+    if (!(r.y + r.height > 0)) return null;
+    const inside = rtl ? r.x < seams.viewportWidth : r.x + r.width > 0;
+    return inside ? r : null;
   };
   const opacityOf = (box: Box | null): number => {
     let product = 1;
@@ -92,8 +96,13 @@ export function paintTimingOf(
     if (!(own > 0)) return false;
     if (style.visibility === 'visible' && box.kind !== 'text') {
       const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
-      if (contentfulBox(box, seams) && inArea(rect, box)) return true;
-      if (state === 0 && paintsBox(box) && inArea(rect, box)) state = 1;
+      // where it is first: what it shows is asked only of what can be seen,
+      // since a canvas's picture is read as it is asked for
+      const drawn = inArea(rect, box);
+      if (drawn) {
+        if (contentfulBox(box, drawn, seams)) return true;
+        if (state === 0 && paintsBox(box)) state = 1;
+      }
     }
     if (box.lines) {
       for (const line of box.lines) {
@@ -136,8 +145,12 @@ export function paintTimingOf(
 
 /** Whether a box shows content of its own: a replaced box's, or a
  *  background image that loaded at a size. */
-function contentfulBox(box: Box, seams: PaintTimingSeams): boolean {
-  if (box.replaced !== 'none' && seams.shows(box)) return true;
+function contentfulBox(
+  box: Box,
+  drawn: Rect,
+  seams: PaintTimingSeams,
+): boolean {
+  if (box.replaced !== 'none' && seams.shows(box, drawn)) return true;
   const style = box.style;
   const layers: readonly BackgroundImage[] = style.backgroundImages ?? [
     style.backgroundImage,

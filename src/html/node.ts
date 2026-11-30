@@ -6422,11 +6422,31 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return null;
     let options: PaintOptions | null = null;
+    // what the viewport shows, in the document's coordinates: the pane
+    // that scrolls the element, cut to the window, which is all a paint
+    // reaches where nothing scrolls it
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const view = {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
+      height:
+        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+    };
+    const meets = (a: Rect, b: Rect): boolean =>
+      a.x < b.x + b.width &&
+      b.x < a.x + a.width &&
+      a.y < b.y + b.height &&
+      b.y < a.y + a.height;
     return paintTimingOf(tree, {
       viewportWidth: this.abs.width,
       drawn: (rect, box) => throughTransforms(rect, box),
       loaded: (url) => this._resources.image(url, false) !== null,
-      shows: (box) => {
+      shows: (box, drawn) => {
         const el = box.el;
         switch (box.replaced) {
           case 'image': {
@@ -6440,9 +6460,13 @@ export class HtmlViewNode extends Node {
           }
           case 'frame':
             if (el && tagOf(el) === 'video') return FRAMED_VIDEOS.has(el);
+            // a canvas's picture is read as it is asked for, which a WebGL
+            // one owes a read of the GPU for: asked only where the
+            // viewport shows it, as a paint would ask
             return (
               !!el &&
               tagOf(el) === 'canvas' &&
+              meets(drawn, view) &&
               (this._props().canvasImage?.(el) ?? null) !== null
             );
           case 'svg':
