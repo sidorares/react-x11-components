@@ -344,6 +344,75 @@ test("each element's interface is HTML's, with what it reflects on its prototype
   });
 });
 
+test('SubmitEvent, FormDataEvent and requestSubmit() check their arguments as WebIDL and HTML have them', async () => {
+  // WPT SubmitEvent.window, FormDataEvent.window, form-requestsubmit
+  const out = await inPage(
+    '<form id="f"><input name="t"><button id="b" type="button"></button><button id="s"></button></form><form id="g"><button id="o"></button></form>',
+    `var name = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+     var f = document.getElementById('f');
+     f.addEventListener('submit', function (e) { e.preventDefault(); });
+     return [
+       name(function () { new SubmitEvent(); }),
+       name(function () { new SubmitEvent('x', { submitter: 'bar' }); }),
+       new SubmitEvent('x', null).submitter,
+       new SubmitEvent('x', { submitter: undefined }).submitter,
+       name(function () { new FormDataEvent('x', { formData: null }); }),
+       name(function () { new FormDataEvent('x', { formData: 'bar' }); }),
+       new FormDataEvent('x', { formData: new FormData() }).formData instanceof FormData,
+       name(function () { f.requestSubmit(f.elements[0]); }),
+       name(function () { f.requestSubmit(document.getElementById('b')); }),
+       name(function () { f.requestSubmit(document.getElementById('o')); }),
+       name(function () { f.requestSubmit(document.getElementById('s')); }),
+       name(function () { f.requestSubmit(); }),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'TypeError',
+    'TypeError',
+    null,
+    null,
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    'TypeError',
+    'NotFoundError',
+    'ok',
+    'ok',
+  ]);
+});
+
+test('an object has a form owner and the constraint validation members, never validated, and a fieldset its type', async () => {
+  // WPT form_attribute, form-attribute-form-owner, HTMLFieldSetElement:
+  // an object is a listed element (HTML 4.10.2), barred from validation
+  const out = await inPage(
+    '<form id="f"><object id="o"></object><fieldset id="s"></fieldset></form><object id="away"></object>',
+    `var o = document.getElementById('o');
+     return [
+       o.form && o.form.id,
+       document.getElementById('away').form,
+       o.willValidate,
+       o.checkValidity(),
+       o.validity.valid,
+       o.validationMessage,
+       typeof o.setCustomValidity,
+       'labels' in o,
+       document.getElementById('s').type,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'f',
+    null,
+    false,
+    true,
+    true,
+    '',
+    'function',
+    false,
+    'fieldset',
+  ]);
+});
+
 test("a control's autocomplete reads as its autofill tokens normalized, and as nothing where HTML takes none", async () => {
   // WPT form-autocomplete: HTML 4.10.18.7.1's IDL-exposed autofill value
   const out = await inPage(

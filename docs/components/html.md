@@ -697,9 +697,13 @@ much it reads like a language that encoding is written in, as Firefox's
 chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, KOI8-U,
 IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
 windows-1252 wins every tie, so a page of English with a © in it stays there.
-UTF-8 is never detected: the standard says a user agent should not, and a
-browser shows a network page in UTF-8 that names no encoding as windows-1252,
-which this does too.
+A page that names no encoding and is in UTF-8 is UTF-8 only where its first
+byte past ASCII is past its first kilobyte, as every browser has it: one that
+is not ASCII from the start is shown as windows-1252, which the standard asks
+for, since a user agent should not detect UTF-8.
+A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
+The detection answers nothing where nothing reads better than windows-1252
+does, so one stray character is never taken for Cyrillic.
 Nor is ISO-2022-JP, which is ASCII to look at and which browsers no longer
 detect.
 `HtmlNetwork.html` does all of this and answers with the name it found.
@@ -5824,7 +5828,25 @@ in the order Chromium has it, which is what WPT holds a browser to:
   pressed, where `touch-action` lets it pan that way, becomes a pan (see
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
-  among it. `touchstart` and the rest of Touch Events are not told.
+  among it.
+- A finger is told as Touch Events too, each after the pointer's event it
+  goes with, as Chromium orders them: `touchstart` after `pointerdown`,
+  `touchmove` after `pointermove`, `touchend` after `pointerup` and before
+  the mouse's events of a tap, and `touchcancel` after the `pointercancel`
+  of a pan.
+  They go to what the finger first pressed, with the one touch, numbered 0.
+  A `touchstart` or a `touchmove` is cancelable only where a listener on its
+  way is not passive, as DOM 2.7's default makes one on the window, the
+  document, its root and its body.
+  A cancelled `touchstart` or `touchend` keeps the tap's mouse events and its
+  `click` back.
+  The move that would make the finger a pan is told as a `touchmove` first,
+  and a page that cancels it keeps the finger a press to its release, as
+  Chromium tells a touch before it scrolls.
+  Where Chromium goes on telling a panned touch's moves, uncancelable, and
+  its `touchend`, this ends it with the `touchcancel`.
+  `Touch`, `TouchList` and `TouchEvent` are there, and `ontouchstart` is not,
+  as on Chrome on a desktop with no touch screen.
 - No pointer lock is to be had: core has nothing that confines or hides a
   pointer. `requestPointerLock()` is told as a failure, with a
   `pointerlockerror` and a rejected promise, and `exitPointerLock()` does
@@ -10643,7 +10665,9 @@ an area larger than the snapport, it stops short of where such an area out
 of the snapport would come into it, unless that area's own place is nearer.
 On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
-an area of no width shows where it touches the snapport. On both axes a
+an area of no width shows where it touches the snapport.
+An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
 one axis and another's on the other. Where several areas
@@ -10748,8 +10772,11 @@ are: each a `SnapEvent` whose `snapTargetBlock` and `snapTargetInline` are
 the elements lined up on its block and inline axes — a pseudo-element's
 owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
-bubbles. What a container snapped to as it was first laid out is what it
+bubbles.
+A snap from one of an element's pseudo-elements to another, its `::before` to its `::after`, is a change of area and is told, with the element as its target both times.
+What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
+A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 
 **A scroll container starts at its initial target** (CSS Scroll Snap 2,
 3.1): the first box in tree order with `scroll-initial-target: nearest` of

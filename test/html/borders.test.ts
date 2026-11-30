@@ -530,6 +530,35 @@ test('a shaped corner draws its curve, and the border, shadow and outline follow
   assert.strictEqual(outlined(14.5, 14.5), null);
 });
 
+test('a shaped corner moved in is the curve moved along its normals, not one of smaller radii', async () => {
+  const red = parseColor('#ff0000');
+  const blue = parseColor('#0000ff');
+  const at = async (extra: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="margin:40px;width:100px;height:100px;box-sizing:border-box;' +
+        `background:#ff0000;border:5px solid #0000ff;border-radius:25px;${extra}"></div>`,
+    );
+    const ink = await inkAt(view(node), {
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 200,
+    });
+    return (x: number, y: number) => ink(40 + x, 40 + y);
+  };
+  // a notch's padding edge is the notch moved 5px in: its sides at 30px
+  // from the box's corner, its radius no smaller (WPT's
+  // corner-shape-notch), where one of smaller radii stood at 28.5px
+  const notch = await at('corner-shape:notch');
+  assert.strictEqual(notch(20, 12), null, 'the notch');
+  assert.strictEqual(notch(29, 12), blue, 'the border along the notch');
+  assert.strictEqual(notch(31, 12), red);
+  assert.strictEqual(notch(12, 29), blue);
+  assert.strictEqual(notch(12, 31), red);
+  assert.strictEqual(notch(50, 3), blue, 'the top');
+});
+
 test('a shaped border of two colours is cut between them where the round one is', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');
@@ -733,6 +762,22 @@ test("a border shape's stroke and its shadow's spread are mitred at a corner", a
   // ten times half the width
   assert.strictEqual(sharp(132, 54), blue, 'the stroke at the tip');
   assert.strictEqual(sharp(150, 54), null, 'bevelled, not mitred');
+});
+
+test("what a box of one border shape holds is cut at its stroke's inner edge", async () => {
+  const blue = parseColor('#0000ff');
+  const green = parseColor('#00ff00');
+  // a circle of radius 45 about 90,90, stroked 10px wide from 40 to 50:
+  // a child filling the padding box is cut at 40, under none of the
+  // stroke (WPT's border-shape-overflow-child-clip)
+  const ink = await shapedAt(
+    'circle()',
+    'overflow:hidden;background:none',
+    '<div style="width:100%;height:100%;background:#00ff00"></div>',
+  );
+  assert.strictEqual(ink(...around(38)), green, 'the child inside');
+  assert.strictEqual(ink(...around(42, 0)), blue, 'the stroke, at a side');
+  assert.strictEqual(ink(...around(42)), blue, 'the stroke, across');
 });
 
 test('two border shapes fill the area between them in the border colour', async () => {

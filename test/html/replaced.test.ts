@@ -1822,6 +1822,80 @@ metric(
 );
 
 metric(
+  "a drawing's element masked by CSS is masked by its layers, in its boxes",
+  async () => {
+    // CSS Masking 1, 7: `SvgView` masks by a <mask> alone, and an element's
+    // mask-image drew it whole. A gradient's layer is laid down in its fill
+    // box, its tiles placed and repeated as a background's; a url(#id) is
+    // the <mask> the mask property would be, by the type a mask-mode gives
+    // it (WPT mask-position-8, mask-mode-e, mask-mode-to-mask-type-svg)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.g{mask-image:linear-gradient(#000 50%,transparent 50%)}' +
+        '.t{mask:linear-gradient(90deg,#000 50%,transparent 50%) 0 0/10px 10px}' +
+        '.l{mask-image:linear-gradient(#ffffff,#ffffff);mask-mode:luminance}' +
+        '.k{mask-image:linear-gradient(#000000,#000000);mask-mode:luminance}' +
+        '.a{mask-image:url(#black);mask-mode:alpha}</style>' +
+        '<svg width="120" height="20">' +
+        '<rect class="g" width="20" height="20" fill="#00ff00"/>' +
+        '<rect class="t" x="20" width="20" height="20" fill="#0000ff"/>' +
+        '<rect class="l" x="40" width="20" height="20" fill="#ff0000"/>' +
+        '<rect class="k" x="60" width="20" height="20" fill="#ff0000"/>' +
+        '<rect class="a" x="80" width="20" height="20" fill="#ff00ff"/>' +
+        '<rect x="100" width="20" height="20" fill="#ff00ff" ' +
+        'style="mask-image:url(#black)"/>' +
+        '<mask id="black"><rect width="200" height="20" fill="#000000"/>' +
+        '</mask></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 5, '#00ff00', { message: "the gradient's top" });
+    await expectPixel(ctx, 10, 15, '#ffffff', { message: 'its bottom, clear' });
+    await expectPixel(ctx, 22, 5, '#0000ff', { message: 'a tile, sized' });
+    await expectPixel(ctx, 27, 5, '#ffffff', { message: 'its clear half' });
+    await expectPixel(ctx, 32, 15, '#0000ff', { message: 'repeated' });
+    await expectPixel(ctx, 50, 10, '#ff0000', {
+      message: 'white, by luminance',
+    });
+    await expectPixel(ctx, 70, 10, '#ffffff', {
+      message: 'black, by luminance',
+    });
+    await expectPixel(ctx, 90, 10, '#ff00ff', {
+      message: 'a <mask> of black, by the alpha the layer asks for',
+    });
+    await expectPixel(ctx, 110, 10, '#ffffff', {
+      message: 'and by its own luminance, in a style',
+    });
+  },
+);
+
+metric(
+  "a group's stroke-box is what it holds with their strokes, through their transforms",
+  async () => {
+    // SVG 2, 8.10: a container's stroke bounding box is the union of what
+    // is in it, each grown by its stroke; the group's was its fill box, and
+    // a circle of its stroke box was the fill box's, 20 across too small
+    // (WPT clip-path-strokeBox-1c)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="100">' +
+        '<g style="clip-path:circle(50%) stroke-box">' +
+        '<rect x="0" y="20" width="40" height="40" fill="#0000ff" ' +
+        'stroke="#0000ff" stroke-width="20" transform="translate(30,0)"/>' +
+        '</g></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    // the stroke box is 20..80 across and 10..70 down: a circle of radius
+    // 30 about (50, 40), where the fill box's was of radius 20
+    await expectPixel(ctx, 50, 13, '#0000ff', {
+      message: 'inside the stroke box circle, outside the fill box one',
+    });
+    await expectPixel(ctx, 22, 12, '#ffffff', { message: 'its corner cut' });
+  },
+);
+
+metric(
   "a drawing's element clipped to a circle() or a rounded inset() is set as a <circle> or a rounded <rect> is",
   async () => {
     // The circle was handed to `SvgView` as chords of our own, a quarter of

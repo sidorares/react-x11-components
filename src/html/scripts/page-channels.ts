@@ -47,6 +47,10 @@ export interface LockRequest {
   /** Told the lock is held, and that another stole it. */
   granted(id: number): void;
   stolen(id: number): void;
+  /** Whether what asked is a document in the back-forward cache, or a
+   *  worker of one, and the document let go of where it is (`evict`). */
+  frozen?(): boolean;
+  evict?(): void;
 }
 interface LockTable {
   held: LockRequest[];
@@ -79,6 +83,33 @@ function processQueues(table: LockTable): void {
     if (!queue.length) table.queues.delete(name);
   }
 }
+/**
+ * What a document in the back-forward cache holds or waits for, and another
+ * asks about, is let go of with the document (HTML 7.4.2.4: Chromium and
+ * Firefox evict such a page, which WPT's `web-locks/bfcache/` holds them to):
+ * a frozen client could never let it go, and a query would read it. Every
+ * frozen client `which` picks has all its requests taken out at once, so what
+ * asked goes on as though they were never there, and is evicted.
+ */
+function evictFrozen(
+  table: LockTable,
+  which: (request: LockRequest) => boolean,
+): void {
+  const gone = new Map<string, LockRequest>();
+  const pick = (r: LockRequest): void => {
+    if (!gone.has(r.client) && which(r) && r.frozen?.()) gone.set(r.client, r);
+  };
+  for (const held of table.held) pick(held);
+  for (const queue of table.queues.values()) queue.forEach(pick);
+  if (!gone.size) return;
+  table.held = table.held.filter((r) => !gone.has(r.client));
+  for (const [name, queue] of table.queues) {
+    const stays = queue.filter((r) => !gone.has(r.client));
+    if (stays.length) table.queues.set(name, stays);
+    else table.queues.delete(name);
+  }
+  for (const r of gone.values()) r.evict?.();
+}
 /** Ask for a lock. False where `ifAvailable` said not to wait, and it
  *  would have had to. */
 export function requestLock(
@@ -98,6 +129,10 @@ export function requestLock(
     table.held.push(request);
     request.granted(request.id);
     return true;
+  }
+  if (!grantable(table, request) || table.queues.has(request.name)) {
+    evictFrozen(table, (r) => r.name === request.name);
+    processQueues(table);
   }
   const queue = table.queues.get(request.name);
   if (ifAvailable && (queue?.length || !grantable(table, request))) {
@@ -135,6 +170,8 @@ export function releaseClient(origin: string, client: string): void {
 /** What `query()` answers, as plain data. */
 export function queryLocks(origin: string): string {
   const table = tableOf(origin);
+  evictFrozen(table, () => true);
+  processQueues(table);
   const info = (r: LockRequest) => ({
     name: r.name,
     mode: r.exclusive ? 'exclusive' : 'shared',
