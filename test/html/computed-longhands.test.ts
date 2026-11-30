@@ -117,9 +117,47 @@ test("a mask layer's longhands are read back, each a value a layer", async () =>
   assert.deepEqual(out, [
     'no-repeat, repeat',
     '30px auto, auto',
-    '10px 20px, 0px 0px',
+    '10px 20px, 0% 0%',
     'add, subtract',
     'luminance, match-source',
     'none, linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))',
+  ]);
+});
+
+test("a mask's boxes are read by their names, and the mask shorthand as Chrome writes it", async () => {
+  // CSS Masking 1, 7.5, 7.6 and 7.10: an SVG box and `no-clip` were taken
+  // for the HTML box they paint as, `no-clip` for the border box, and the
+  // shorthand read '' (WPT parsing/mask-computed)
+  const page = await scriptedPage(
+    `<div id="a" style="mask: intersect no-clip space round 1px 2px / contain view-box, stroke-box linear-gradient(red, blue) luminance"></div>
+    <div id="b" style="mask: border-box border-box"></div>
+    <div id="c" style="mask: border-box content-box"></div>
+    <div id="d" style="mask: no-clip content-box"></div>
+    <div id="e" style="mask-origin: fill-box; mask-clip: no-clip"></div>
+    <div id="f" style="mask: url(https://example.com/) 0 0 / contain"></div>
+    <script>
+      var read = function (id, k) { return getComputedStyle(document.getElementById(id))[k]; };
+      console.log('out ' + JSON.stringify([
+        read('a', 'mask'), read('a', 'maskClip'), read('a', 'maskOrigin'),
+        read('b', 'mask'), read('c', 'mask'), read('d', 'mask'),
+        read('e', 'maskOrigin'), read('e', 'maskClip'), read('e', 'mask'),
+        read('f', 'mask'),
+      ]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    '1px 2px / contain space round view-box no-clip intersect, ' +
+      'linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) stroke-box luminance',
+    'no-clip, stroke-box',
+    'view-box, stroke-box',
+    'none',
+    'border-box content-box',
+    'content-box no-clip',
+    'fill-box',
+    'no-clip',
+    'fill-box no-clip',
+    'url("https://example.com/") 0% 0% / contain',
   ]);
 });

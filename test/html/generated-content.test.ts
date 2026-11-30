@@ -630,7 +630,28 @@ test('::first-letter takes the letter and the punctuation around it', async () =
       '<style>p::first-letter{color:green}</style><p>(Q)uick</p>',
     ),
     '(Q)uick',
-  );
+  ); // a letter is a grapheme cluster, a conjunct's too, and takes any
+  // punctuation before it with the space between, and after it all but an
+  // open or a dash, across typographic space that is no word separator
+  // (css-pseudo/first-letter-trailing-punctuation.html, first-letter-hi-001)
+  const letters = async (text: string) =>
+    (
+      await firstLetters(
+        '<style>p::first-letter{color:green}</style><p>' + text + '</p>',
+      )
+    ).map((l) => l.text);
+  for (const [text, letter] of [
+    ['_T_est', '_T_'],
+    ['\u2013Test', '\u2013T'],
+    ['T(rail', 'T'],
+    ['T\u2013rail', 'T'],
+    ['\u00abT\u00a0\u00bbest', '\u00abT'],
+    ['T\u2003.est', 'T\u2003.'],
+    ['T.\u2003est', 'T.'],
+    ['\u0915\u094d\u0937\u0923', '\u0915\u094d\u0937'],
+  ]) {
+    assert.deepStrictEqual(await letters(text), [letter], text);
+  }
 });
 
 test('::first-letter is not found past a break or an inline-block', async () => {
@@ -651,12 +672,17 @@ test('::first-letter is not found past a break or an inline-block', async () => 
     ).map((l) => l.text),
     ['Y'],
   );
-  // `<q>`'s open quote is in a text of its own, and goes with the letter;
-  // a quote that no letter follows on its line gives the style back
+  // `<q>`'s open quote is in a text of its own, and is the first letter
+  // on its own, the letter after it in its own style; a quote that no
+  // letter follows on its line gives the style back
   const q = '<style>q::before{content:open-quote}</style>';
   assert.deepStrictEqual(
     (await firstLetters(css + q + '<p><q>Hi</q> there</p>')).map((l) => l.text),
-    ['\u201c', 'H'],
+    ['\u201c'],
+  );
+  assert.deepStrictEqual(
+    (await firstLetters(css + '<p><span>"</span>abc"</p>')).map((l) => l.text),
+    ['"'],
   );
   assert.deepStrictEqual(
     await firstLetters(css + '<p><i>\u201c</i><br>Hi</p>'),

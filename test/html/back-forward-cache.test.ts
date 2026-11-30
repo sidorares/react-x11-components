@@ -647,6 +647,41 @@ test("a frame's session ends with the page the frame is in, which is kept", asyn
   });
 });
 
+test("a frame's document in a realm of its own is hidden and shown with the page it is in: pagehide frames first, pageshow the page first", async () => {
+  const net = network({ 'f.html': page('f') }, '');
+  const doc = await tab(
+    {
+      'a.html': page('a') + '<iframe src="f.html"></iframe>',
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    net.fetch,
+  );
+  // a frame's realm says what it logs under its address
+  const f = `[frame ${SITE}f.html] f`;
+  await until(doc, `${f} pageshow false 1`);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, `${f} pageshow true 1`);
+  const order = doc.logs
+    .map((l) => l.replace(`[frame ${SITE}f.html] `, ''))
+    .filter((l) => /^[af] page(hide|show) true/.test(l));
+  assert.deepEqual(
+    order,
+    [
+      'f pagehide true',
+      'a pagehide true',
+      'a pageshow true 1',
+      'f pageshow true 1',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test(
   'a document with a WebSocket open, or a worker of its with one, unloads; once the socket is closed it is kept',
   { timeout: 120_000 },
@@ -1083,6 +1118,112 @@ test('a document shown again reads the session as it is now: its entries, how it
       'a disposed',
     ],
   );
+});
+
+test('a kept document hears no storage event for a change made while it was kept, then or once it is shown', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("storage", function (e) { say("storage " + e.key); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('localStorage.setItem("k1", "v");');
+  await settle();
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await settle(100);
+  assert.ok(!doc.logs.includes('a storage k1'), doc.logs.join('\n'));
+});
+
+for (const contention of ['request', 'ifAvailable', 'query']) {
+  test(`a kept document holding a lock is let go as another asks for it (${contention}), and what asked goes on as though it were never held`, async () => {
+    const ask =
+      contention === 'query'
+        ? 'navigator.locks.query().then(function (q) { say("held " + q.held.length); });'
+        : `navigator.locks.request("L", ${contention === 'ifAvailable' ? '{ ifAvailable: true }, ' : ''}function (lock) { say("got " + !!lock); });`;
+    const doc = await tab(
+      {
+        'a.html': page(
+          'a',
+          'navigator.locks.request("L", function () { return new Promise(function () {}); });',
+        ),
+        'b.html': page('b'),
+      },
+      `${SITE}a.html`,
+      3,
+    );
+    await until(doc, 'a pageshow false 1');
+    doc.run('location.href = "b.html";');
+    await until(doc, 'b pageshow false 1');
+    assert.ok(doc.runnerAt(`${SITE}a.html`)?.engine.frozen);
+    doc.run(ask);
+    await until(doc, contention === 'query' ? 'b held 0' : 'b got true');
+    await settle();
+    assert.deepEqual(doc.session.kept, []);
+    assert.deepEqual(doc.mounted(), [`${SITE}b.html`]);
+    doc.run('history.back();');
+    await until(doc, 'a loaded', 2);
+  });
+}
+
+test('a kept document whose worker holds a lock is let go as another asks for it', async (t) => {
+  const worker =
+    'navigator.locks.request("L", function () { postMessage("held"); return new Promise(function () {}); });';
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "text/javascript" })));` +
+          'w.onmessage = function (e) { say("worker " + e.data); };',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a worker held', 1, 15000);
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.ok(doc.runnerAt(`${SITE}a.html`)?.engine.frozen);
+  doc.run(
+    'navigator.locks.request("L", function (lock) { say("got " + !!lock); });',
+  );
+  await until(doc, 'b got true');
+  await settle();
+  assert.deepEqual(doc.session.kept, []);
+});
+
+test('a kept document holding a lock stays kept where another asks for a lock of another name', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'navigator.locks.request("L", function () { return new Promise(function () {}); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run(
+    'navigator.locks.request("M", function (lock) { say("got " + !!lock); });',
+  );
+  await until(doc, 'b got true');
+  await settle();
+  assert.equal(doc.session.kept.length, 1);
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
 });
 
 test('a kept document that too much is asked of while it waits is let go, and a step back loads it again', async () => {

@@ -115,6 +115,9 @@ export interface ServiceClientSeams {
   visibility(): string;
   /** Whether it is in the back-forward cache: no client a worker can reach. */
   frozen(): boolean;
+  /** It is let go of from the back-forward cache, as a worker reached for
+   *  it: a message posted to it, or a claim (`_evict`). */
+  evict?(): void;
   /** Told, a task from now, as `__sw`. */
   tell(text: string): void;
   fetch(request: FetchRequest, signal: AbortSignalLike): Promise<FetchResponse>;
@@ -1822,6 +1825,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       case 'postClient': {
         const client = this._clients.get(m.client);
         if (client?.origin !== version.registration.origin) return;
+        if (this._evicted(client)) return;
         client.seams.tell(
           JSON.stringify({
             message: true,
@@ -1959,6 +1963,19 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     };
   }
 
+  /**
+   * Whether a client is in the back-forward cache, and so let go of from it
+   * as a worker reaches for it (HTML 7.4.2.4; Service Workers 1, 4.2.6 and
+   * 4.3.4: `Client.postMessage` and `clients.claim()` evict a document that
+   * is not fully active, which WPT's `back-forward-cache/service-worker-*`
+   * holds a browser to). What it was asked is never told.
+   */
+  private _evicted(client: ServiceClient): boolean {
+    if (!client.seams.frozen()) return false;
+    client.seams.evict?.();
+    return true;
+  }
+
   /** A message to a worker, which is started to hear it. */
   private _postTo(
     to: string,
@@ -2009,6 +2026,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
             },
           });
           return;
+        }
+        // a client in the back-forward cache would be claimed once it is
+        // shown, by a worker it never heard of: it is let go of instead
+        for (const client of this._clients.values()) {
+          if (
+            client.origin === registration.origin &&
+            client.controller !== version &&
+            this._match(client.url) === registration
+          ) {
+            this._evicted(client);
+          }
         }
         for (const client of reachable()) {
           if (

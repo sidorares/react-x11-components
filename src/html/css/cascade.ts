@@ -640,8 +640,17 @@ const UNIT_AXIS = new WeakMap<ContainerQuery, 'inline' | 'block'>([
  *  `rlh` its line height (`Cascade.rootReaders`). */
 export const ROOT_FONT_SIZE = 1;
 export const ROOT_LINE_HEIGHT = 2;
+/** A length read from the root's face — an `rex`, an `rcap`, an `rch`, an
+ *  `ric`, an `rlh` — which a face of the root's that arrives moves, whatever
+ *  the element's own face (`HtmlViewNode._takeFaces`). */
+export const ROOT_FACE = 4;
 /** What each style read of the root's, by the style, as `VIEWPORT_SIDES`. */
 const ROOT_READS = new WeakMap<ComputedStyle, number>();
+
+/** Whether a style read a length from the root's face (`ROOT_FACE`). */
+export function readsRootFace(style: ComputedStyle): boolean {
+  return ((ROOT_READS.get(style) ?? 0) & ROOT_FACE) !== 0;
+}
 
 /**
  * The styles that hold a length read from a face: an `ex`, a `ch`, an `lh`
@@ -4995,6 +5004,11 @@ export class Cascade {
     this._rootRead |= ROOT_FONT_SIZE;
     this._rootBits |= ROOT_FONT_SIZE;
   };
+  /** A length read from the root's face, noted as such (`ROOT_FACE`). */
+  private _rootFace(length: number): number {
+    this._rootBits |= ROOT_FACE;
+    return length;
+  }
   private _rlhRead(): void {
     this._rootRead |= ROOT_LINE_HEIGHT;
     this._rootBits |= ROOT_LINE_HEIGHT;
@@ -10273,14 +10287,16 @@ export class Cascade {
       lh: () => this._lineHeightOf(parentStyle),
       rlh: () => {
         this._rlhRead();
+        this._rootBits |= ROOT_FACE;
         return this._lineHeightOf(rootStyle) * rootZoom;
       },
       // the root's face's own, as `rem` is its size: a length in one moves
-      // with the root's font (`remRead`, which the parser tells)
-      rex: () => this._exOf(rootStyle) * rootZoom,
-      rcap: () => this._capOf(rootStyle) * rootZoom,
-      rch: () => this._chIn(rootStyle, rootStyle) * rootZoom,
-      ric: () => this._icIn(rootStyle, rootStyle) * rootZoom,
+      // with the root's font (`remRead`, which the parser tells), and with
+      // a face of it that arrives (`ROOT_FACE`)
+      rex: () => this._rootFace(this._exOf(rootStyle) * rootZoom),
+      rcap: () => this._rootFace(this._capOf(rootStyle) * rootZoom),
+      rch: () => this._rootFace(this._chIn(rootStyle, rootStyle) * rootZoom),
+      ric: () => this._rootFace(this._icIn(rootStyle, rootStyle) * rootZoom),
       focusRing: this.look.focusRing,
       paletteScheme: this.look.colorScheme,
       systemColors: this._systemColors,

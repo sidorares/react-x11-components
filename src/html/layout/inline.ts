@@ -2246,14 +2246,15 @@ function linesOf(
       // there is no break before it (a first line's `text-indent` is room
       // taken, and no content); nor is there one in an element that does
       // not wrap, whose `white-space` decides the break between two
-      // things in it (CSS Text 3, 5.1): a `nowrap` row of inline-blocks
-      // overflows, as a carousel's does, and does not wrap
+      // things in it (CSS Text 3, 5.1), the nearest holding both
+      // (`breakDecider`): a `nowrap` row of inline-blocks overflows, as a
+      // carousel's does, and does not wrap
       // and none after a character that keeps it beside what follows
       // (`ATOMIC_GLUE`)
       if (
         open.x !== open.indent &&
         open.x + pendingWidth + outer > roomWidth + FIT_SLACK &&
-        wraps((box.parent ?? block).style) &&
+        wraps(breakDecider(lineItems, index, box, block).style) &&
         !open.glued
       ) {
         close();
@@ -4165,6 +4166,37 @@ function textAfterEdges(
 }
 
 /**
+ * The box whose `white-space` says whether a line may break before the
+ * inline-block at `index`: the nearest one holding both it and what is
+ * before it on the line (CSS Text 3, 5.1). Two images, each in a
+ * `white-space: pre` span, side by side in a block that wraps, may be
+ * broken between, where the second's own span kept them on one line (WPT's
+ * `line-breaking-030`); a row of them in one `nowrap` box may not.
+ */
+function breakDecider(
+  items: readonly Item[],
+  index: number,
+  box: Box,
+  block: Box,
+): Box {
+  const own = box.parent ?? block;
+  let before: Box | null = null;
+  for (let i = index - 1; i >= 0 && !before; i -= 1) {
+    const item = items[i];
+    if (item.kind === 'text' || item.kind === 'atomic') before = item.box;
+  }
+  if (!before) return own;
+  const around = new Set<Box>();
+  for (let at: Box | null = before; at && at !== block; at = at.parent) {
+    around.add(at);
+  }
+  for (let at: Box | null = own; at && at !== block; at = at.parent) {
+    if (around.has(at)) return at;
+  }
+  return block;
+}
+
+/**
  * The most `unbreakableAfter` could come to, with no layout: the edges on
  * the way, and the text up to its first white space at half again its size
  * a character, which no glyph a document sets words in is wider than, and
@@ -5457,6 +5489,9 @@ function ownBaseline(box: Box): number | null {
     );
   }
   const button = isButton(box);
+  // `baseline-source` names the first or the last (CSS Inline 3, 4.1), and
+  // the legacy rule for a box that clips is `auto`'s alone
+  const source = passiveValue(box.style.passive, 'baseline-source');
   if (
     box.kind === 'replaced' ||
     // a box that clips sits on its bottom margin edge, for legacy reasons
@@ -5466,20 +5501,27 @@ function ownBaseline(box: Box): number | null {
     // is an `overflow: hidden` inline flex box of one icon, and stood its
     // whole height on the baseline, the line under it the strut's descent
     // taller. Nor a `<button>`, which sits on its label clipped or not
-    (scrolls(box.style) && box.kind !== 'flex' && !button) ||
+    (source === 'auto' &&
+      scrolls(box.style) &&
+      box.kind !== 'flex' &&
+      !button) ||
     // layout containment keeps its baseline in (CSS Containment 2, 3.3)
     box.style.contain & CONTAIN_LAYOUT
   ) {
     return null;
   }
   const baseline =
-    box.kind === 'table'
-      ? tableBaseline(box)
-      : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
-        // inline block sits on its last line's
-        box.kind === 'flex'
-        ? firstBaselineIn(box)
-        : lastBaselineIn(box);
+    source === 'first'
+      ? firstBaselineIn(box)
+      : source === 'last'
+        ? alignmentLast(box)
+        : box.kind === 'table'
+          ? tableBaseline(box)
+          : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
+            // inline block sits on its last line's
+            box.kind === 'flex'
+            ? firstBaselineIn(box)
+            : lastBaselineIn(box);
   if (baseline === null) return null;
   return box.marginTop + (putBack(box, baseline) - box.y);
 }
@@ -7659,7 +7701,7 @@ function withRoom(
 /** The share of the size a synthesized small capital is set at, rounded to
  *  a whole pixel as Blink rounds it (`SimpleFontData`'s scaled font data):
  *  CSS Fonts 4 (6.2) leaves the size to the user agent. */
-const SMALL_CAPS_SCALE = 0.7;
+export const SMALL_CAPS_SCALE = 0.7;
 
 /**
  * Small capitals a face does not have, made of its capitals set smaller
@@ -7919,7 +7961,11 @@ const WITHOUT_CAPS = new WeakMap<
  * engine's layout rather than of the font's tables, which a CoreText face
  * does not hand over. Kept per face.
  */
-function hasSmallCaps(fonts: FontsLike, run: TextRun, all: boolean): boolean {
+export function hasSmallCaps(
+  fonts: FontsLike,
+  run: Pick<TextRun, 'family' | 'weight' | 'style'>,
+  all: boolean,
+): boolean {
   let known = SMALL_CAPS.get(fonts);
   if (!known) SMALL_CAPS.set(fonts, (known = new Map()));
   const key = `${run.family}|${run.weight}|${run.style}|${all}`;
