@@ -12815,6 +12815,11 @@ export class DomHost {
     if (!parser) {
       // one `open` emptied, which nothing has put anything in since
       if (doc.children.length) return false;
+      // and one that will take a realm of its own as its writing ends,
+      // whose scripts that realm runs, as globals of its own: run here,
+      // with the frame's window for their names, a `var` one declares is
+      // the function's and gone for the next (`_writtenLive`)
+      if (this._takesRealmWritten(doc)) return false;
       const source = new HtmlSource();
       source.setScripting(true);
       source.setDocument(true, true);
@@ -13066,6 +13071,18 @@ export class DomHost {
     this._replaceAll(doc, this._htmlTree(markup));
   }
 
+  /** Whether a frame's document a script writes takes a realm of its own
+   *  as its writing ends where what it is written holds a script
+   *  (`_writtenLive`): the frame shows it and draws frames, it is no
+   *  realm's yet, no XML and not sandboxed out of scripts. */
+  private _takesRealmWritten(doc: Document): boolean {
+    const frame = this._frameOf.get(doc);
+    if (!frame || this._frames.get(frame) !== doc) return false;
+    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
+    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
+    return !((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
+  }
+
   /**
    * A frame's document a script wrote with a script in it, made a document
    * of a realm of its own, as one loaded with a script is (`_frameLoaded`):
@@ -13079,10 +13096,7 @@ export class DomHost {
    */
   private _writtenLive(doc: Document, markup: string): boolean {
     const frame = this._frameOf.get(doc);
-    if (!frame || this._frames.get(frame) !== doc) return false;
-    if (!this._seams.drawsFrames || this._s.realms.has(doc)) return false;
-    if (this._xml.has(doc) || !this._loadsFrame(frame)) return false;
-    if ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) return false;
+    if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
     const probe = new Document(kids);
     const scripted = hasScripts(probe);

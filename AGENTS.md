@@ -4608,14 +4608,15 @@ each styled all of the page again. Six things are load-bearing:
   scripts it made are its own to run (`_frameParserMade`), and one a script
   puts into such a document runs from `_prepareFrameScript`. Where the host
   has no parser for it, `close` still fills the document whole
-  (`fillDocument`), through `_writtenLive`. **The two meet at one fault**:
-  a document this parser runs stays the page realm's, so `close` never
-  reaches `_writtenLive` for it and it never takes a realm of its own, and
-  a cross-origin message to it reaches no listener. WPT's
-  `iframe-blank-inherit.meta/unset/iframe-tag` writes a document that waits
-  for one from a frame it makes, and times out (5/6 on master, none here).
-  Giving such a document its realm as its writing starts, not at `close`,
-  is what would serve both.
+  (`fillDocument`), through `_writtenLive`. **A document that takes a realm
+  as its writing ends is never this parser's** (`_takesRealmWritten`): run
+  here, in the page's realm with the frame's window for their names, a
+  `var` one script declares is the function's and gone for the next, and a
+  cross-origin message to the document reaches no listener. So the parser
+  has the documents no realm is made for, and WPT's execution-timing 070 to
+  075 and 101, which write into a frame that does take one and look at what
+  ran before `write` returned, wait for that realm to be made as the writing
+  starts.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
