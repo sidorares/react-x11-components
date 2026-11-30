@@ -697,9 +697,13 @@ much it reads like a language that encoding is written in, as Firefox's
 chardetng does: GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, KOI8-U,
 IBM866, ISO-8859-2, -5, -6, -7 and -8, windows-874 and windows-1250 to 1258.
 windows-1252 wins every tie, so a page of English with a © in it stays there.
-UTF-8 is never detected: the standard says a user agent should not, and a
-browser shows a network page in UTF-8 that names no encoding as windows-1252,
-which this does too.
+A page that names no encoding and is in UTF-8 is UTF-8 only where its first
+byte past ASCII is past its first kilobyte, as every browser has it: one that
+is not ASCII from the start is shown as windows-1252, which the standard asks
+for, since a user agent should not detect UTF-8.
+A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
+The detection answers nothing where nothing reads better than windows-1252
+does, so one stray character is never taken for Cyrillic.
 Nor is ISO-2022-JP, which is ASCII to look at and which browsers no longer
 detect.
 `HtmlNetwork.html` does all of this and answers with the name it found.
@@ -10768,8 +10772,11 @@ are: each a `SnapEvent` whose `snapTargetBlock` and `snapTargetInline` are
 the elements lined up on its block and inline axes — a pseudo-element's
 owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
-bubbles. What a container snapped to as it was first laid out is what it
+bubbles.
+A snap from one of an element's pseudo-elements to another, its `::before` to its `::after`, is a change of area and is told, with the element as its target both times.
+What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
+A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 
 **A scroll container starts at its initial target** (CSS Scroll Snap 2,
 3.1): the first box in tree order with `scroll-initial-target: nearest` of
