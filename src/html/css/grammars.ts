@@ -7,6 +7,7 @@
 // what Chromium, Firefox and WebKit all refuse, from WPT's `-invalid`
 // parsing tests and the `-valid` ones beside them.
 import { positionSpecified } from './backgrounds-specified.js';
+import { lengthSpecified } from './borders-specified.js';
 import { mathNumber } from './math.js';
 import { parseShapeFunction } from './shape-function.js';
 import { basicShapeSpecified } from './shape-outside.js';
@@ -434,6 +435,58 @@ function borderShape(word: string): string | null {
   return shapes ? out.join(' ') : null;
 }
 
+/** A `column-width` (CSS Multi-column 1, 3.1): `auto`, or a length not
+ *  below nought, `0` kept as `0px`. */
+function columnWidth(word: string): string | null {
+  if (/^auto$/i.test(word)) return 'auto';
+  return lengthSpecified(word, false);
+}
+
+/** `columns` (CSS Multi-column 2, 3.3): a width and a count in either
+ *  order, `auto` for either, each said once, then a `column-height` after
+ *  a slash. Each `auto` is left out, the width goes first, and a height of
+ *  `auto` goes too: `2 10px / auto` is `10px 2`. */
+function columns(word: string): string | null {
+  const slash = word.indexOf('/');
+  const before = slash < 0 ? word : word.slice(0, slash);
+  const words = splitValue(before.trim()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  let width: string | null = null;
+  let count: string | null = null;
+  for (const w of words) {
+    if (/^auto$/i.test(w)) continue;
+    // a count is an integer of one or more; `0` is a width
+    if (/^\+?\d+$/.test(w) && Number(w) >= 1) {
+      if (count !== null) return null;
+      count = String(Number(w));
+      continue;
+    }
+    const len = lengthSpecified(w, false);
+    if (len === null || width !== null) return null;
+    width = len;
+  }
+  let height = '';
+  if (slash >= 0) {
+    const h = word.slice(slash + 1).trim();
+    if (!h) return null;
+    if (!/^auto$/i.test(h)) {
+      const len = lengthSpecified(h, false);
+      if (len === null) return null;
+      height = ` / ${len}`;
+    }
+  }
+  const head = [width, count].filter(Boolean).join(' ') || 'auto';
+  return head + height;
+}
+
+/** `column-span` (CSS Multi-column 2, 6.1): one keyword, or an integer of
+ *  one or more. */
+function columnSpan(word: string): string | null {
+  const w = word.toLowerCase();
+  if (w === 'none' || w === 'all' || w === 'auto') return w;
+  return /^\+?\d+$/.test(w) && Number(w) >= 1 ? String(Number(w)) : null;
+}
+
 const BOXES =
   /^(?:margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
 
@@ -462,4 +515,7 @@ export const GRAMMARS: Readonly<
   'max-lines': maxLines,
   'border-shape': borderShape,
   continue: oneOf('normal', 'discard', 'collapse', '-webkit-legacy'),
+  'column-width': columnWidth,
+  columns,
+  'column-span': columnSpan,
 };

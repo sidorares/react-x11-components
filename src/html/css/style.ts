@@ -3420,15 +3420,26 @@ export function applyDeclaration(
       for (const part of parts) {
         const v = part.toLowerCase();
         if (v === 'auto') continue;
-        if (/^\d+$/.test(v) && Number(v) >= 1) {
+        // an integer, one or more, or a calculation of one, rounded
+        // (CSS Values 4, 10.9): `calc(1 + 234)` is 235
+        const math = isMathFunction(v);
+        const n = /^\d+$/.test(v)
+          ? Number(v)
+          : math && bit & 1
+            ? parseNumber(v, MOST_COLUMN_COUNT)
+            : null;
+        if (n !== null && Math.round(n) >= 1) {
           if (count !== null || !(bit & 1)) return;
-          count = Math.min(Number(v), MOST_COLUMN_COUNT);
+          count = Math.min(Math.round(n), MOST_COLUMN_COUNT);
           continue;
         }
+        // a length not below nought, 0 among them, which is a column a
+        // pixel wide (`columnsOf`); a calculation below it is 0 (CSS
+        // Values 4, 10.12)
         const len = parseLength(part, ctx);
-        if (typeof len !== 'number' || !(len > 0)) return;
+        if (typeof len !== 'number' || !(len >= 0 || math)) return;
         if (width !== null || !(bit & 2)) return;
-        width = len;
+        width = Math.max(0, len);
       }
       if (bit & 1) style.columnCount = count;
       if (bit & 2) style.columnWidth = width;
@@ -12727,13 +12738,7 @@ const UNASKED = new Set([
   'box-shadow-position',
   'box-shadow-spread',
   'caret-color',
-  'column-rule',
-  'column-rule-color',
   'column-rule-inset',
-  'column-rule-style',
-  'column-rule-width',
-  'column-span',
-  'columns',
   'content',
   'continue',
   'counter-increment',
@@ -12749,17 +12754,9 @@ const UNASKED = new Set([
   'outline-color',
   'outline-offset',
   'quotes',
-  'row-rule',
-  'row-rule-color',
   'row-rule-inset',
-  'row-rule-style',
-  'row-rule-width',
   'ruby-merge',
-  'rule',
-  'rule-color',
   'rule-inset',
-  'rule-style',
-  'rule-width',
   'text-align',
   'text-align-all',
   'text-decoration',
