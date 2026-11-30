@@ -170,10 +170,12 @@ export function emphasisOf(
     mark = [...(JSON.parse(said) as string)][0] ?? '';
     if (!mark) return null;
   } else {
+    // `open` or `filled` where said, and a shape where said
     const words = said.split(' ');
     const open = words[0] === 'open';
     const shape =
-      words[1] ?? (style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame');
+      words.find((w) => w !== 'open' && w !== 'filled') ??
+      (style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame');
     mark = (open ? OPEN_MARKS : FILLED_MARKS)[shape] ?? '';
   }
   let position = passiveValue(style.passiveInherited, 'text-emphasis-position');

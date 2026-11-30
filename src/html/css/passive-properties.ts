@@ -64,6 +64,17 @@ const lengthOf = (
   return `${Object.is(n, -0) ? 0 : n}${unit}`;
 };
 
+/** A count of `hyphenate-limit-chars`: `auto`, a whole number of 1 or
+ *  more, or a `calc()` of a number, rounded as an integer is. */
+const limitCount = (word: string): string | null => {
+  if (word === 'auto') return word;
+  const calc = /^calc\(\s*([+]?(?:\d+(?:\.\d+)?|\.\d+))\s*\)$/.exec(word);
+  if (calc) return String(Math.max(1, Math.round(Number(calc[1]))));
+  return /^\+?\d+$/.test(word) && Number(word) >= 1
+    ? String(Number(word))
+    : null;
+};
+
 /** A `<position>` of one to four words as written, in lower case. */
 const positionOf = (value: string): string | null => {
   const words = wordsOf(value);
@@ -330,7 +341,13 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       ) {
         return null;
       }
-      return [fill[0] ?? 'filled', shape[0]].filter(Boolean).join(' ');
+      // `filled` is the default fill, and is said only where no shape is
+      // (CSS Text Decoration 3, 3.1)
+      return (
+        [fill[0] === 'filled' && shape[0] ? null : fill[0], shape[0]]
+          .filter(Boolean)
+          .join(' ') || 'filled'
+      );
     }),
     'text-emphasis-position': inherited('over right', (v) => {
       const words = wordsOf(v);
@@ -339,7 +356,58 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       const edge = words.find((w) => w === 'right' || w === 'left');
       if (!side || words.length > 2 || (words.length === 2 && !edge))
         return null;
-      return edge ? `${side} ${edge}` : side;
+      // `right` is the default side, and is left out (CSS Text Decoration
+      // 4, 3.5)
+      return edge === 'left' ? `${side} left` : side;
+    }),
+    // CSS Text 4, 6.3: where a line breaks a word with a hyphen it makes
+    // at least this many letters, before it and after, which nothing here
+    // hyphenates by yet. A third the same as the second, and a second the
+    // same as the first with no third, are left out as Chrome writes it
+    'hyphenate-limit-chars': inherited('auto', (v) => {
+      const parts = wordsOf(v).map(limitCount);
+      if (!parts.length || parts.length > 3 || parts.includes(null)) {
+        return null;
+      }
+      if (parts.length === 3 && parts[2] === parts[1]) parts.pop();
+      if (parts.length === 2 && parts[1] === parts[0]) parts.pop();
+      return parts.join(' ');
+    }),
+    // CSS Text 4, 6.4: how many lines in a row may end in a hyphen
+    'hyphenate-limit-lines': inherited('no-limit', (v) => {
+      const w = v.trim().toLowerCase();
+      if (w === 'no-limit') return w;
+      return /^\+?\d+$/.test(w) ? String(Number(w)) : null;
+    }),
+    // CSS Text 4, 8.2: how CJK punctuation's half of blank is trimmed,
+    // one keyword
+    'text-spacing-trim': inherited(
+      'normal',
+      keyword(
+        'normal',
+        'auto',
+        'space-all',
+        'space-first',
+        'trim-start',
+        'trim-both',
+        'trim-all',
+      ),
+    ),
+    // CSS Fonts 5's draft `text-fit`: `none`, or `grow` or `shrink`, then
+    // how lines are fitted, then a limit, in that order
+    'text-fit': own('none', (v) => {
+      const words = wordsOf(v);
+      if (words.length === 1 && words[0] === 'none') return 'none';
+      if (words[0] !== 'grow' && words[0] !== 'shrink') return null;
+      let at = 1;
+      if (/^(?:consistent|per-line|per-line-all)$/.test(words[at] ?? '')) {
+        at += 1;
+      }
+      if (at < words.length && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(words[at])) {
+        words[at] = `${Number(words[at].slice(0, -1))}%`;
+        at += 1;
+      }
+      return at === words.length ? words.join(' ') : null;
     }),
     'text-size-adjust': inherited('auto', (v) => {
       const w = v.trim().toLowerCase();

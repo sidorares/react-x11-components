@@ -1032,7 +1032,7 @@ export interface ComputedStyle {
    *  paragraph's lines out, `pretty` keeps its last word off a line of its
    *  own as Chrome does (`layout/pretty.ts`); `stable` wraps as `auto`
    *  does, which is all it asks of a text that is not being edited. */
-  textWrapStyle: 'auto' | 'balance' | 'pretty';
+  textWrapStyle: 'auto' | 'balance' | 'pretty' | 'stable';
   direction: 'ltr' | 'rtl';
   /** `writing-mode` (CSS Writing Modes 4, 3.1): which way lines run and
    *  which way they stack. Inherited; a box whose mode is vertical and
@@ -5374,7 +5374,9 @@ export function applyDeclaration(
         if (mode && wrap === null && name !== 'text-wrap-style') {
           wrap = word === 'wrap';
         } else if (styled && kind === null && name !== 'text-wrap-mode') {
-          kind = word === 'balance' || word === 'pretty' ? word : 'auto';
+          // `stable` lays lines out as `auto` does here, a line at a time,
+          // and is kept to be read back (CSS Text 4, 6.1)
+          kind = word as ComputedStyle['textWrapStyle'];
         } else return;
       }
       if (wrap === null && kind === null) return;
