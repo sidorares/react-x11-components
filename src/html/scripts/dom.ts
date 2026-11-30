@@ -31487,7 +31487,12 @@ export function installDom(
     scrollsOwed = false;
     const raw = call('scrolls');
     if (typeof raw !== 'string' || !raw) return;
-    for (const [id, block, inline] of JSON.parse(raw) as number[][]) {
+    for (const [id, block, inline, laidOut] of JSON.parse(raw) as number[][]) {
+      if (laidOut) {
+        // a layout's snap, which no scroll tells
+        fireSnapEvent(id, 'scrollsnapchange', block, inline);
+        continue;
+      }
       const target = wrap(id);
       if (!target) continue;
       if (block !== undefined) {

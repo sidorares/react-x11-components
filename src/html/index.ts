@@ -1615,6 +1615,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     embedderScheme: props._embedderScheme,
     frameElement: props._frameElement,
     onCssEventsOwed: props._onCssEventsOwed,
+    onSnapsOwed: props._onSnapsOwed,
     onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
@@ -1872,6 +1873,7 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportMoves(element) ?? 'xy',
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
+    takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],

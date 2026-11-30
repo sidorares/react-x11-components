@@ -1420,6 +1420,17 @@ export class ScriptRunner {
     this._scrollPending(document);
   }
 
+  /** A snap container of the page's view a layout snapped where it did
+   *  not scroll (`onSnapsOwed`): a rendering update, whose scroll steps
+   *  tell its `scrollsnapchange`, where the page asks for none. */
+  snapsOwed(): void {
+    if (this._disposed) return;
+    this._scrollsWake ??= setTimeout(() => {
+      this._scrollsWake = null;
+      if (!this._disposed) this.engine.call('__scrollsOwed', null);
+    }, 0);
+  }
+
   private _scrollPending(target: Element | Document): void {
     if (this._disposed) return;
     this._scrolledAt = Date.now();

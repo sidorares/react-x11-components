@@ -761,6 +761,10 @@ export interface HtmlViewProps {
    *  ends is held at its end until its `animationend` is taken
    *  (`holdsEnds`). */
   onCssEventsOwed?: () => void;
+  /** A snap container a layout or a restyle snapped to other targets
+   *  where nothing scrolled it owes a `scrollsnapchange` its page hears at
+   *  its next rendering update (`takeSnapsLaidOut`). */
+  onSnapsOwed?: () => void;
   /** What an `<img>` came to, for the image it asks for now (`askImage`):
    *  what a page hears as the element's `load` or `error`. An image told
    *  of is watched, one in no document with the rest, and a host with no
@@ -1012,6 +1016,7 @@ export function registerHtmlView(): void {
       'onViewportScroll',
       'onPaint',
       'onCssEventsOwed',
+      'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
       'caretBlink',
@@ -17245,6 +17250,39 @@ export class HtmlViewNode extends Node {
     }
     return { block, inline, key: `${id(block)},${id(inline)}` };
   }
+  /**
+   * The snap containers, by element and the viewport's by the document,
+   * whose targets a layout or a restyle changed where it did not scroll
+   * them: each owes a `scrollsnapchange` no `scrollend` will tell (CSS
+   * Scroll Snap 2, 6.1), which the realm's next scroll steps take
+   * (`takeSnapsLaidOut`). One that scrolled is told at its `scrollend`.
+   */
+  private _snapsLaidOut = new Set<Element | Document>();
+  private _noteSnapLaidOut(
+    of: Element | Document,
+    was: string,
+    moves: boolean,
+  ): void {
+    if (moves) {
+      this._snapsLaidOut.delete(of);
+      return;
+    }
+    if (this._snapTargets(of).key === was) return;
+    this._snapsLaidOut.add(of);
+    // and a rendering update to tell it at, where the page asks for none
+    this._props().onSnapsOwed?.();
+  }
+  /** Those containers, the viewport as null, since this was last asked. */
+  takeSnapsLaidOut(): (Element | null)[] {
+    if (!this._snapsLaidOut.size) return [];
+    const doc = this._source.document;
+    const out = [...this._snapsLaidOut].map((of) =>
+      of === doc ? null : (of as Element),
+    );
+    this._snapsLaidOut.clear();
+    return out;
+  }
+
   /** A number for each element a snap event has named, for its key. */
   private _snapIds = new WeakMap<Element, number>();
   private _snapIdNext = 0;
@@ -17458,11 +17496,24 @@ export class HtmlViewNode extends Node {
           pane.scrollY,
           snapBoxes(snap, keys, this._focus.element ?? null),
         );
+        const was = this._snapTargets(el).key;
         this._noteViewportSnap(at);
+        const moves =
+          Math.abs(at.x - pane.scrollX) >= 0.5 ||
+          Math.abs(at.y - pane.scrollY) >= 0.5;
+        this._noteSnapLaidOut(el, was, moves);
         this._scrollPaneTo(pane, at.x, at.y);
         continue;
       }
       const box = this._scrollerOf(el as Element);
+      if (box && !box.style.scrollSnapType && (keys.x || keys.y)) {
+        // no snap container now: snapped to nothing, which its next
+        // `scrollsnapchange` tells (CSS Scroll Snap 2, 6.1)
+        const was = this._snapTargets(el).key;
+        this._snapped.set(el, { x: null, y: null });
+        this._noteSnapLaidOut(el, was, false);
+        continue;
+      }
       const snap = box && this._snapContainerOf(box);
       if (!box || !snap) continue;
       const state = scrollStateOf(box);
@@ -17473,10 +17524,12 @@ export class HtmlViewNode extends Node {
         state.y,
         snapBoxes(snap, keys, this._focus.element ?? null),
       );
+      const was = this._snapTargets(el).key;
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
-      if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
-        this._layoutScroll(box, at.x / s, at.y / s);
-      }
+      const moves =
+        Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5;
+      this._noteSnapLaidOut(el, was, moves);
+      if (moves) this._layoutScroll(box, at.x / s, at.y / s);
     }
     // a mandatory container must be at rest at a snap position, whether or
     // not a script scrolled it — the viewport too, where the root is one
