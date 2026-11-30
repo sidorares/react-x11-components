@@ -1076,6 +1076,33 @@ test('the cache keeps as many documents as it is given, the one left longest ago
   assert.deepEqual(doc.mounted(), [`${SITE}b.html`, `${SITE}d.html`]);
 });
 
+test('the navigation that took a kept document away never settles, and a pushState once it is shown aborts nothing', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'navigation.addEventListener("navigateerror", function () { say("navigateerror"); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'navigation.navigate("b.html").finished.then(function () { say("finished"); }, function () { say("rejected"); });',
+  );
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  doc.run('history.pushState(null, "", "#dummy");');
+  await settle(100);
+  const said = doc.logs.filter((l) =>
+    ['a navigateerror', 'a finished', 'a rejected'].includes(l),
+  );
+  assert.deepEqual(said, [], doc.logs.join('\n'));
+});
+
 test('a document shown again reads the session as it is now: its entries, how it was shown and from where, and its own entries that went are disposed after pageshow', async () => {
   const doc = await tab(
     {

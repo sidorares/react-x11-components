@@ -54942,13 +54942,34 @@ export function installDom(
   entry('__freeze', () => {
     const [swap] = input() ?? [];
     const s = pageSession.session;
-    abortOngoing(s);
+    // the navigation that took the document to another is left as it is,
+    // never to settle, as `__unload` leaves it: shown again, the document
+    // has no navigation under way, and a `pushState` then aborts nothing
+    // (WPT's `dangling-navigate-event-after-bfcache-restore`); anything
+    // else still under way is aborted
+    if (s.ongoing?.away) s.ongoing = null;
+    else abortOngoing(s);
     s.transition = null;
     hideTree(
       document,
       windowTarget,
       swap && typeof swap === 'object' ? () => firePageSwap(swap) : undefined,
     );
+    // the outbound view transition `pageswap` was handed is skipped as the
+    // document is kept: what it captured is the next document's, and a
+    // document not fully active runs none (CSS View Transitions 2; WPT's
+    // `old_vt_promises_bfcache`, whose `ready` rejects and `finished`
+    // resolves before the page is shown again)
+    const active = activeOf(document);
+    if (active) {
+      skipTransition(
+        active,
+        new DOMException(
+          'The document went into the back-forward cache',
+          'InvalidStateError',
+        ),
+      );
+    }
     return true;
   });
   // the document is shown again from the host's back-forward cache, its
