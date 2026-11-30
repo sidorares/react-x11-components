@@ -20313,6 +20313,7 @@ export function installDom(
           owner,
           generation: now[0],
           direction: now[1],
+          language: now[2] ?? '',
         };
         queueMicrotask(() => {
           this._textAsked = undefined;
@@ -20322,7 +20323,7 @@ export function installDom(
     }
     _textAsked: Any;
     /** A string's setting as it crosses, which `textSetting` reads. */
-    _textSetting(direction: string): string {
+    _textSetting(direction: string, language = ''): string {
       const state = this._state;
       const size = state[FONT_SIZE];
       return [
@@ -20331,6 +20332,11 @@ export function installDom(
         spacingPixels(state.wordSpacing, size) ?? 0,
         state.fontKerning,
         CAPS_FEATURES[state.fontVariantCaps] ?? '',
+        // the canvas's language, for `inherit`: a tag has no comma in it
+        String(state.lang === 'inherit' ? language : state.lang).replace(
+          /,/g,
+          '',
+        ),
       ].join(',');
     }
     /** The font a string is set in: `font`, with the context's `fontStretch`
@@ -20417,7 +20423,7 @@ export function installDom(
         ),
       );
       const perUnit = size / fontSize;
-      const setting = this._textSetting(now.direction);
+      const setting = this._textSetting(now.direction, now.language);
       const raster = canvasRaster(
         now.owner,
         this._textFont(),
@@ -20501,7 +20507,7 @@ export function installDom(
       const state = this._state;
       const size = state[FONT_SIZE];
       const now = this._textNow();
-      const setting = this._textSetting(now?.direction ?? 'ltr');
+      const setting = this._textSetting(now?.direction ?? 'ltr', now?.language);
       const raw =
         now &&
         call('canvasMeasure', now.owner, this._textFont(), chars, setting);

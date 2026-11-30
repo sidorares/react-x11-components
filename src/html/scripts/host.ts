@@ -170,6 +170,7 @@ import {
   highlightKey,
   matchesLang,
 } from '../css/cascade.js';
+import { languageOf } from '../css/cascade.js';
 import type { HighlightPseudoStyle } from '../css/cascade.js';
 import { uaStylesheet } from '../css/ua.js';
 import {
@@ -399,12 +400,20 @@ const MEDIA_TAGS = new Set(['video', 'audio']);
 
 /** A context's setting of its text as it crosses: its direction, its
  *  spacings in CSS pixels, its kerning and its capitals. */
-const textSetting = ([direction, letter, word, kerning, caps]: string[]) => ({
+const textSetting = ([
+  direction,
+  letter,
+  word,
+  kerning,
+  caps,
+  language,
+]: string[]) => ({
   direction: direction === 'rtl' ? ('rtl' as const) : ('ltr' as const),
   letterSpacing: Number(letter) || 0,
   wordSpacing: Number(word) || 0,
   kerning: kerning ?? 'auto',
   caps: caps || null,
+  language: language ?? '',
 });
 
 /** The runtime's Web Crypto and its clock, which Node and Bun both have. */
@@ -8410,7 +8419,10 @@ export class DomHost {
       case 'canvasTextNow': {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
-        return `${fonts.generation},${fonts.direction(this._canvasOf(a))}`;
+        const canvas = this._canvasOf(a);
+        // and its language, which a context's `lang` of `inherit` takes
+        const language = canvas ? languageOf(canvas).replace(/,/g, '') : '';
+        return `${fonts.generation},${fonts.direction(canvas)},${language}`;
       }
       case 'canvasMeasure': {
         const answer = this._canvasFonts(a)?.measure(
