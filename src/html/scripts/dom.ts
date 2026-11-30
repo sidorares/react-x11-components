@@ -7162,7 +7162,7 @@ export function installDom(
   const markPaint = (name: string, paintTime: number): void => {
     noteEntry(resourceTiming.internals.paint(name, paintTime));
   };
-  const notePaints = (): void => {
+  const notePaints = (paintTime: number): void => {
     if (contentfulPaintMarked) return;
     let state: unknown;
     try {
@@ -7172,7 +7172,6 @@ export function installDom(
       return;
     }
     if (state !== 1 && state !== 2) return;
-    const paintTime = now();
     if (!firstPaintMarked) {
       firstPaintMarked = true;
       markPaint('first-paint', paintTime);
@@ -7197,7 +7196,7 @@ export function installDom(
    * `buffered` alone (Performance Timeline 2, `availableFromTimeline`).
    */
   const lcpEntries: Any[] = [];
-  const noteLargestPaint = (): void => {
+  const noteLargestPaint = (paintTime: number): void => {
     let taken: unknown;
     try {
       taken = call('lcp');
@@ -7213,8 +7212,9 @@ export function installDom(
     ];
     const el = wrap(id);
     const entry = resourceTiming.internals.largestPaint({
-      paintTime: now(),
-      loadTime,
+      paintTime,
+      // found by the walk this update asked for, a moment after its time
+      loadTime: Math.min(loadTime, paintTime),
       size,
       id: el ? String(el.getAttribute?.('id') ?? '') : '',
       url,
@@ -7257,8 +7257,11 @@ export function installDom(
       return;
     }
     // the first unblocked frame is the document's first paint
-    notePaints();
-    noteLargestPaint();
+    // one rendering update, one time: a first contentful paint and the
+    // largest painted with it are marked at the same
+    const paintTime = now();
+    notePaints(paintTime);
+    noteLargestPaint(paintTime);
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
     if (revealOwed) reveal();

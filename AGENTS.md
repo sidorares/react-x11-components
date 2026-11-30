@@ -4535,6 +4535,27 @@ And **the walk stops at the first contentful box**, and is asked no more
 once one is marked: what it costs is a document's until it has painted
 something, which is a frame or two for nearly every page.
 
+**A largest contentful paint is the host's walk, and the realm only
+reports it** (`contentCandidatesOf` in `paint-timing.ts`,
+`HtmlViewNode.contentCandidates`, `DomHost._lcpTake`). The walk finds each
+element's images that are in, its background images and the text it
+aggregates — the lines of the nearest box up that is an element's, their
+fragments unioned — each with its area in the viewport in CSS pixels, an
+image's scaled down where it is drawn larger than it is. The host keeps
+what was considered: each element's content once, whatever it later
+becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
+the largest that frame painted first, where it beats every one before, so
+there is one entry a frame at most. A paint that brings a larger candidate
+wakes a frame (`renderingMoved`), and nothing else does: no paint is made
+for an entry. Three things are load-bearing. **The walk runs only where
+`contentKey` moved** — the layout, a restyle in place, a scroll, an image
+told of (`ResourceStore.arrivals`) — so a still page costs a string
+compare a frame, and anything new that changes what is drawn without
+moving one of those has to move it. **The user's first press, key or wheel
+ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
+not. And **its entries are no timeline's** (`lcpEntries`): an observer's
+`buffered` reads them, and `getEntries()` does not.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the
