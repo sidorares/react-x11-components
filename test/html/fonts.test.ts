@@ -169,6 +169,68 @@ test('the font shorthand resets what it does not name', async () => {
   assert.deepStrictEqual(style('inherits'), inherited);
 });
 
+metric(
+  'font-size-adjust sets the text at a size, and its ex, ch and cap, and nothing an em reads',
+  async () => {
+    // CSS Fonts 5, 2.5: the first available font scaled so that its metric
+    // is the aspect said, of the computed `font-size`, which stays as it was
+    const { node } = await render(
+      '<style>span { font: 40px/40px serif; display: inline-block }' +
+        ' div { font: 100px/1 serif; width: 2ch; height: 1ex }</style>' +
+        '<span id="a">xxxx</span><span id="b" style="font-size-adjust: 0.9">xxxx</span>' +
+        '<span id="c" style="font-size-adjust: from-font">xxxx</span>' +
+        '<span id="z" style="font-size-adjust: 0">xxxx</span>' +
+        '<div id="ex"></div><div id="half" style="font-size-adjust: 0.5"></div>' +
+        '<div id="cap" style="font-size-adjust: cap-height 0.5; height: 1cap"></div>' +
+        '<div id="em" style="font-size-adjust: 0.5; width: 1em"></div>',
+    );
+    const el = view(node);
+    const box = (id: string) =>
+      boxOf(el, id) as unknown as {
+        width: number;
+        height: number;
+        style: ComputedStyle;
+      };
+    const aspect = box('ex').height / 100;
+    assert.ok(aspect > 0.3 && aspect < 0.7, `serif's x-height ${aspect}`);
+    const wide = box('a').width;
+    assert.ok(
+      Math.abs(box('b').width - (wide * 0.9) / aspect) <= 1,
+      `${box('b').width} for ${wide} at ${aspect}`,
+    );
+    // the font's own aspect, which is no change at all
+    assert.strictEqual(box('c').width, wide);
+    assert.strictEqual(box('z').width, 0);
+    // a line's height is the computed size's
+    assert.strictEqual(box('z').height, 40);
+    assert.strictEqual(box('b').style.fontSize, 40);
+    assert.ok(Math.abs(box('b').style.textSize - (40 * 0.9) / aspect) < 0.01);
+    // an ex is the aspect of the size, whatever the font's own
+    assert.ok(
+      Math.abs(box('half').height - 50) < 0.01,
+      `${box('half').height}`,
+    );
+    assert.ok(
+      Math.abs(box('half').width - (box('ex').width * 0.5) / aspect) <= 1,
+    );
+    assert.ok(Math.abs(box('cap').height - 50) < 0.01, `${box('cap').height}`);
+    assert.strictEqual(box('em').width, 100);
+  },
+);
+
+test("a from-font aspect is the element's own font's, which its children inherit", async () => {
+  const { node } = await render(
+    '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +
+      '<p id="c" style="font-size: 50px">x</p></div>',
+  );
+  const el = view(node);
+  const adjust = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style.fontSizeAdjust;
+  const own = adjust('p');
+  assert.ok(own && typeof own.value === 'number', 'a number');
+  assert.deepStrictEqual(adjust('c'), own);
+});
+
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
   // CSS Fonts 4, 2.3 and 2.7: a keyword or a percentage not below 0%,
   // computed as the percentage; `font` takes the keywords alone, and sets

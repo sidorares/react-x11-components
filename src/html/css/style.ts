@@ -898,6 +898,16 @@ export interface ComputedStyle {
    *  sheet names for that generic. */
   fontFamilyText: string;
   fontSize: number;
+  /** `font-size-adjust` (CSS Fonts 5, 2.5): the aspect a metric of the first
+   *  available font is held to, or null for `none`. A `from-font` is the
+   *  element's own font's, which the cascade works out as it computes the
+   *  style (`Cascade._computeStyle`), so it inherits as a number. */
+  fontSizeAdjust: SizeAdjust | null;
+  /** The size the element's glyphs are set at: `fontSize`, scaled by what
+   *  `font-size-adjust` asks of the first available font. An `em` and a
+   *  number's line height are `fontSize`'s, and the text, an `ex`, a `ch`,
+   *  a `cap` and an `ic` are this one's. */
+  textSize: number;
   /** What `fontSize` is worked out from — an absolute-size keyword, a size
    *  relative to such a keyword's, or a length that is its own — which
    *  Blink keeps beside the size: what the generic `monospace`'s smaller
@@ -1962,6 +1972,8 @@ export const INHERITED = [
   'familyWritten',
   'fontFamilyText',
   'fontSize',
+  'fontSizeAdjust',
+  'textSize',
   'fontSizeBasis',
   'genericMonospace',
   'fontWeight',
@@ -2150,6 +2162,8 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     familyWritten: '',
     fontFamilyText: '',
     fontSize: look.fontSize,
+    fontSizeAdjust: null,
+    textSize: look.fontSize,
     // the host's font is a browser's standard font, which is no generic
     fontSizeBasis: 'medium',
     genericMonospace: false,
@@ -2603,6 +2617,8 @@ export function inherit(
   out.familyWritten = parent.familyWritten;
   out.fontFamilyText = parent.fontFamilyText;
   out.fontSize = parent.fontSize;
+  out.fontSizeAdjust = parent.fontSizeAdjust;
+  out.textSize = parent.textSize;
   out.fontSizeBasis = parent.fontSizeBasis;
   out.genericMonospace = parent.genericMonospace;
   out.fontWeight = parent.fontWeight;
@@ -2748,6 +2764,7 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   const out = copyStyle(style);
   const at = (v: number | null): number | null => (v === null ? v : v * r);
   out.fontSize *= r;
+  out.textSize *= r;
   if (style.lineHeightIsLength && typeof style.lineHeight === 'number') {
     out.lineHeight = style.lineHeight * r;
   }
@@ -2798,6 +2815,8 @@ export const FIRST_LINE_INHERITED = [
   'familyWritten',
   'fontFamilyText',
   'fontSize',
+  'fontSizeAdjust',
+  'textSize',
   'fontSizeBasis',
   'genericMonospace',
   'fontWeight',
@@ -5248,6 +5267,9 @@ export function applyDeclaration(
       if (v === initial) style.fontUnsaid &= ~bit;
       else if (taken) style.fontUnsaid |= bit;
       if (!taken) return;
+      if (name === 'font-size-adjust') {
+        style.fontSizeAdjust = v === initial ? null : sizeAdjustOf(v, ctx);
+      }
       if (name === 'font-variant-east-asian') {
         style.fontVariantEastAsian = eastAsianFeatures(v);
       } else if (name === 'font-variant-alternates') {
@@ -9097,7 +9119,35 @@ function isSizeAdjust(value: string): boolean {
   }
   const last = second ?? first;
   const n = parseNumber(last);
-  return last === 'from-font' || (n !== null && n >= 0);
+  // a calculation is held to nought, where a number below it is refused
+  return last === 'from-font' || (n !== null && n >= 0) || isMathFunction(last);
+}
+
+/** What `font-size-adjust` holds the first available font to. */
+export interface SizeAdjust {
+  metric: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width' | 'ic-height';
+  /** The aspect, a metric over the size, or the font's own. */
+  value: number | 'from-font';
+}
+
+/** A `font-size-adjust` other than `none` (CSS Fonts 5, 2.5), which
+ *  `isSizeAdjust` has taken: a calculation the number it comes to, held to
+ *  nought, a length in it the element's. */
+function sizeAdjustOf(value: string, ctx: UnitContext): SizeAdjust | null {
+  const words = splitValue(value.trim().toLowerCase());
+  const metric = (
+    words.length === 2 ? words[0] : 'ex-height'
+  ) as SizeAdjust['metric'];
+  const last = words[words.length - 1];
+  if (last === 'from-font') return { metric, value: 'from-font' };
+  let n = parseNumber(last);
+  if (n === null && isMathFunction(last)) {
+    n = parseMathNumberWith(last, (token) => {
+      const len = parseLength(token, ctx);
+      return typeof len === 'number' ? len : null;
+    });
+  }
+  return n === null ? null : { metric, value: Math.max(0, n) };
 }
 
 /** `font-variation-settings`: `"wght" 500, "wdth" 90`. */
@@ -9425,6 +9475,7 @@ function applyFontShorthand(
   style.fontVariantEastAsian = '';
   style.fontVariantAlternates = '';
   style.fontUnsaid = 0;
+  style.fontSizeAdjust = null;
   style.lineHeight = 'normal';
   style.lineHeightIsLength = false;
   applyDeclaration(style, parent, 'font-size', font.size, ctx);
@@ -11736,7 +11787,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontFamilyText',
     'genericMonospace',
   ],
-  'font-size': ['fontSize', 'fontSizeBasis'],
+  'font-size': ['fontSize', 'fontSizeBasis', 'textSize'],
+  'font-size-adjust': ['fontSizeAdjust'],
   'font-weight': ['fontWeight'],
   'font-style': ['fontStyle'],
   'font-stretch': ['fontStretch'],
@@ -11748,6 +11800,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontFamilyText',
     'genericMonospace',
     'fontSize',
+    'fontSizeAdjust',
+    'textSize',
     'fontSizeBasis',
     'fontWeight',
     'fontStyle',

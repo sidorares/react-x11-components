@@ -6165,7 +6165,7 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
   const set = marker.style ?? style;
   const face = {
     family: set.fontFamily,
-    size: set.fontSize,
+    size: set.textSize,
     // its glyphs' fill, as the runs of a line are filled
     color:
       set.textFillColor === null
