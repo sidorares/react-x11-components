@@ -68,6 +68,15 @@ export function cspNonceOf(
 const digest = (algorithm: string, text: string): string =>
   createHash(algorithm).update(text, 'utf8').digest('base64');
 
+/** What a sink mismatch's sample holds of the string (Trusted Types,
+ *  "Should sink type mismatch violation be blocked by Content Security
+ *  Policy?"): a `Function`'s text less the `function anonymous` it starts
+ *  with. */
+const sampleOfSink = (sink: string, value: string): string =>
+  sink === 'Function' && value.startsWith('function anonymous')
+    ? value.slice('function anonymous'.length)
+    : value;
+
 /** What a violation tells, as `SecurityPolicyViolationEvent` has it. */
 export interface CspViolation {
   documentURI: string;
@@ -332,7 +341,7 @@ export class PageCsp<T = unknown> {
         policy,
         'require-trusted-types-for',
         'trusted-types-sink',
-        `${sink}|${value.slice(0, SAMPLE_LENGTH)}`,
+        `${sink}|${sampleOfSink(sink, value).slice(0, SAMPLE_LENGTH)}`,
         null,
         {},
       );
