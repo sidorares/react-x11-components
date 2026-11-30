@@ -5905,7 +5905,18 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. A kept document shown again
+  hears it, as HTML, Chrome and Safari have it. **What a kept document holds
+  that another document asks about lets it go**: a lock it, or a worker of
+  it, holds or waits for, which another's contended request or a `query()`
+  reaches, is taken out at once and the page evicted (`evictFrozen`, the
+  `frozen` and `evict` every `LockRequest` carries), as Chromium does and
+  WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  That stands on a worker's locks being in the page process's table
+  (`HostSeams.locks`): a worker's thread had a table of its own, and a page
+  and its worker each held one exclusive lock. So **anything new that a
+  page's documents and workers share by origin is kept in the page process,
+  and what a kept document could hold up in it carries `frozen` and
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
