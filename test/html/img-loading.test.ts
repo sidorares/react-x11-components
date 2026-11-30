@@ -377,6 +377,40 @@ test('decode() waits for the image and says what it came to', async () => {
   ]);
 });
 
+test('decode() rejects where a src takes over its request, or its document is not fully active', async () => {
+  const page = await show(
+    '<script>var e = function (x) { return x.name; };' +
+      'var i = new Image(); i.src = "a.png"; var first = i.decode();' +
+      'i.src = "b.png"; var second = i.decode();' +
+      'first.then(function () { log("first no"); }, function (x) { log("first", e(x)); });' +
+      'second.then(function () { log("second decoded"); }, function (x) { log("second no", e(x)); });' +
+      'var doc = document.implementation.createHTMLDocument("");' +
+      'var a = new Image(); a.src = "a.png"; var adopted = a.decode(); doc.body.appendChild(a);' +
+      'adopted.then(function () { log("adopted no"); }, function (x) { log("adopted", e(x)); });' +
+      'var j = doc.createElement("img"); j.src = "a.png"; document.body.appendChild(j);' +
+      'j.decode().then(function () { log("taken in decoded"); }, function (x) { log("taken in no", e(x)); });' +
+      '</script>',
+    { 'a.png': RED_PNG, 'b.png': RED_PNG },
+  );
+  assert.deepEqual([...(await logged(page, 4))].sort(), [
+    'adopted EncodingError',
+    'first EncodingError',
+    'second decoded',
+    'taken in decoded',
+  ]);
+});
+
+test('decode() called on an image that came resolves, whatever src is set to straight after', async () => {
+  const page = await show(
+    '<script>var i = new Image();' +
+      'i.onload = function () { i.onload = null; var p = i.decode(); i.src = "a.png";' +
+      '  p.then(function () { log("decoded"); }, function (x) { log("no", x.name); }); };' +
+      'i.src = "a.png";</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['decoded']);
+});
+
 test('innerHTML and a copy load their images, out of the document as well', async () => {
   const page = await show(
     '<script>var d = document.createElement("div");' +
