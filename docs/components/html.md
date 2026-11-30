@@ -10770,6 +10770,7 @@ owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
 bubbles. What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
+A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 
 **A scroll container starts at its initial target** (CSS Scroll Snap 2,
 3.1): the first box in tree order with `scroll-initial-target: nearest` of
