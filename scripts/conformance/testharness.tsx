@@ -1299,6 +1299,23 @@ async function perform(
 
 /** A test's references: `<link rel=match|mismatch href>`, under a prefix
  *  in a drawing, `<html:link>`. */
+/**
+ * The reference's URL for a test that may be one of its variants: the
+ * variant, its query or its fragment, goes on the reference too, as WPT's
+ * manifest has it (`references=[(ref[0] + variant, ...)]` in
+ * tools/manifest/sourcefile.py). A reference that draws from
+ * `location.search`, as corner-shape's `render-corner-shape-ref.html`
+ * does, drew its defaults for every variant without it.
+ */
+function referenceUrl(href: string, testUrl: string): string {
+  const test = new URL(testUrl);
+  const ref = new URL(href, test);
+  const variant = test.search + test.hash;
+  if (!variant) return ref.href;
+  const base = ref.href.replace(/[?#].*$/s, '');
+  return base + variant;
+}
+
 function referencesOf(
   source: string,
 ): Array<{ kind: 'match' | 'mismatch'; href: string }> {
@@ -1465,10 +1482,17 @@ async function render(
   return { page, pixels: last, source: doc.source };
 }
 
+/**
+ * A reftest against its references, as WPT has a test with several
+ * (docs/writing-tests/reftests.md, "Multiple References"): it passes where
+ * one of its match references matches, if it has any, and every mismatch
+ * reference does not. A match reference after one that matched is not
+ * rendered, and the outcome's `diff` is the nearest match's.
+ */
 async function runReftest(test: string, source: string): Promise<Outcome> {
   const started = performance.now();
   const url = urlFor(test);
-  const ref = referencesOf(source)[0];
+  const refs = referencesOf(source);
   const ms = () => Math.round(performance.now() - started);
   const shot = await render(url, 10000);
   if (!shot.pixels) {
@@ -1480,37 +1504,61 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
       ms: ms(),
     };
   }
-  const refShot = await render(new URL(ref.href, url).href, 10000);
-  if (!refShot.pixels) {
-    return {
-      test,
-      kind: 'reftest',
-      status: 'ERROR',
-      message: `reference: ${refShot.error}`,
-      ms: ms(),
-    };
-  }
   const allowed = fuzzyOf(source);
-  let diff = 0;
-  let maxDiff = 0;
   const a = shot.pixels;
-  const b = refShot.pixels;
-  for (let i = 0; i < a.length; i += 4) {
-    const d = Math.max(
-      Math.abs(a[i] - b[i]),
-      Math.abs(a[i + 1] - b[i + 1]),
-      Math.abs(a[i + 2] - b[i + 2]),
-    );
-    if (d > 0) {
-      diff++;
-      if (d > maxDiff) maxDiff = d;
+  const compare = (b: Uint8ClampedArray) => {
+    let diff = 0;
+    let maxDiff = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const d = Math.max(
+        Math.abs(a[i] - b[i]),
+        Math.abs(a[i + 1] - b[i + 1]),
+        Math.abs(a[i + 2] - b[i + 2]),
+      );
+      if (d > 0) {
+        diff++;
+        if (d > maxDiff) maxDiff = d;
+      }
+    }
+    const same =
+      diff === 0 ||
+      (maxDiff <= allowed.maxDifference && diff <= allowed.totalPixels);
+    return { diff, same };
+  };
+  const matches = refs.filter((ref) => ref.kind === 'match');
+  let matched = matches.length === 0;
+  let mismatched = true;
+  let diff: number | undefined;
+  let shown: Uint8ClampedArray | null = null;
+  for (const ref of refs) {
+    if (ref.kind === 'match' && matched) continue;
+    const refShot = await render(referenceUrl(ref.href, url), 10000);
+    if (!refShot.pixels) {
+      return {
+        test,
+        kind: 'reftest',
+        status: 'ERROR',
+        message: `reference: ${refShot.error}`,
+        ms: ms(),
+      };
+    }
+    const result = compare(refShot.pixels);
+    if (ref.kind === 'match') {
+      if (diff === undefined || result.diff < diff || result.same) {
+        diff = result.diff;
+        shown = refShot.pixels;
+      }
+      if (result.same) matched = true;
+    } else {
+      if (result.same) mismatched = false;
+      if (!shown) {
+        diff = result.diff;
+        shown = refShot.pixels;
+      }
     }
   }
-  if (process.env.WPT_SHOTS) shots(test, a, b);
-  const same =
-    diff === 0 ||
-    (maxDiff <= allowed.maxDifference && diff <= allowed.totalPixels);
-  const pass = ref.kind === 'match' ? same : !same;
+  if (process.env.WPT_SHOTS && shown) shots(test, a, shown);
+  const pass = matched && mismatched;
   return {
     test,
     kind: 'reftest',

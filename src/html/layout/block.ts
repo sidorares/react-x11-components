@@ -6540,12 +6540,16 @@ export function ownIntrinsic(box: Box): Intrinsic | null {
     // in a frame turned back in one it is as it was
     // — an image's, a frame's and a drawing's, which are of the page; a
     // control's is the size it takes in its own flow, set as it runs
-    return viewed &&
+    const turned =
+      viewed &&
       framed.any &&
       TURNED_KINDS.has(box.replaced) &&
       quarterTurnsOf(box) % 2 === 1
-      ? turnedIntrinsic(viewed)
-      : viewed;
+        ? turnedIntrinsic(viewed)
+        : viewed;
+    return turned && contained(box, CONTAIN_INLINE_SIZE)
+      ? inlineContained(box, turned)
+      : turned;
   }
   const style = box.style;
   // a drop-down's arrow and line are its own and not its content's: what it
@@ -6557,6 +6561,35 @@ export function ownIntrinsic(box: Box): Intrinsic | null {
     ratio: 0,
     missing: 0,
   };
+}
+
+/**
+ * A replaced element's own size under inline-size containment (CSS
+ * Containment 2, 3.2): its size along its inline axis is as though it had
+ * no content — its `contain-intrinsic-size` there, or nothing — and along
+ * its block axis its own, with no ratio between them, as Blink, Gecko and
+ * WebKit size a `<video>` 0 by 150. The inline axis is across what is laid
+ * out, in a frame of a vertical writing mode too, whose layout is turned;
+ * one vertical in a horizontal flow has it down.
+ */
+function inlineContained(box: Box, own: Intrinsic): Intrinsic {
+  const style = box.style;
+  const across =
+    style.writingMode === 'horizontal-tb' ||
+    (framed.any && quarterTurnsOf(box) % 2 === 1);
+  return across
+    ? {
+        ...own,
+        width: style.containIntrinsicWidth ?? 0,
+        ratio: 0,
+        missing: own.missing & ~1,
+      }
+    : {
+        ...own,
+        height: style.containIntrinsicHeight ?? 0,
+        ratio: 0,
+        missing: own.missing & ~2,
+      };
 }
 
 /** The replaced elements whose natural size is turned in a frame. */
