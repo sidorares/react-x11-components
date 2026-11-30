@@ -1376,6 +1376,32 @@ test("a scroll container's sticky boxes keep to it where it is scrolled to, as C
   assert.deepEqual(tops(), [0, 5, 120, 90], 'laid out again');
 });
 
+test("a sticky table cell keeps inside its table, not its row", async () => {
+  // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
+  // third row's cell sticky at 25px, its table ending at 300px
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{height:150px;overflow:auto}' +
+      'table{border-collapse:collapse}td{padding:0}td>div{height:50px;width:50px}' +
+      '#c{position:sticky;top:25px}</style>' +
+      '<div id="s"><div style="height:100px"></div><table>' +
+      '<tr><td><div></div></td></tr><tr><td><div></div></td></tr>' +
+      '<tr><td id="c"><div></div></td></tr><tr><td><div></div></td></tr>' +
+      '</table><div style="height:250px"></div></div>',
+    300,
+  );
+  const top = () => Math.round(node.elementRect(el(node, 'c'))!.y);
+  // in the flow at 200, stuck at 25 from 175 on, held at the table's end
+  for (const [y, want] of [
+    [150, 50],
+    [225, 25],
+    [250, 0],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { y });
+    await act();
+    assert.equal(top(), want, `scrolled to ${y}`);
+  }
+});
+
 test('a transform moves a sticky box from where it sticks, as all three engines place it, and takes nothing from where it sticks', async () => {
   // Stickiness is layout's and a transform moves what layout placed, so
   // stickiness was handed a place a transform had moved, and took the

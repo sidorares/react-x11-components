@@ -14446,13 +14446,18 @@ function movedByTransforms(box: Box, stop: Box | null): [number, number] {
  * it, past the inline boxes between and an anonymous block the fix-up put
  * it in, which no page wrote, as Chrome and WebKit have it. In one, a span
  * beside a block had a line's height to move in. A frame is an anonymous
- * block too, and is where it is laid out: past it is another's axes.
+ * block too, and is where it is laid out: past it is another's axes. A
+ * table's cell, and its row, keep inside the table, past the rows and the
+ * groups between, as all three engines have them: a cell in a row kept to
+ * the row had no room to move in.
  */
 function stickyContainer(box: Box): Box | null {
   let cb = box.parent;
   while (
     cb &&
     (cb.kind === 'inline' ||
+      cb.kind === 'table-row' ||
+      cb.kind === 'table-row-group' ||
       (cb.parent &&
         !cb.el &&
         !cb.pseudo &&
