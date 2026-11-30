@@ -4129,6 +4129,21 @@ And **an op's answer that a page's bytes can start is marked** (`textDecode`,
 `=`): an answer starting with U+0001 is a host error, so a byte 1 decoded came
 out as a `DOMException` with no message.
 
+**A document that names no encoding is detected, and never as UTF-8**
+(`encoding-detect.ts`, HTML's sniffing step 8). Each candidate decodes the
+bytes and the text is scored against the languages that encoding is written
+in, chardetng's shape over the decoders already here, so it loads with them
+and only for a page that has a byte past ASCII and declared nothing. Three
+things are load-bearing. **windows-1252 wins every tie**, and fewer than two
+kinds of letter is no evidence (`seen`): a © is ISO-8859-2's Š and a run of
+no-break spaces IBM866's а, and WPT's negative cases are pages of English
+with one of each. **A candidate's languages are scored apart** (`SINGLE`):
+pooled, ISO-8859-2's Czech š took windows-1250's Polish ą. And **the
+detection runs only where the codecs are loaded**, since `sniffEncoding` is
+synchronous: anything new that sniffs a document's bytes from an async path
+calls `sniffDocumentEncoding`, or a page in GBK reads as windows-1252 until
+something else happened to load them.
+
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
 entry list, encodes it and resolves the action, and the host decides
@@ -6816,6 +6831,8 @@ group's private name after the alias and `setting` takes it out: **the
 marker is never first in a list**, since a name nobody has, first, is
 answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
+And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
+The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
@@ -8363,6 +8380,16 @@ draw covers on every backend (react-x11's `globalCompositeOperation`), and
 a layer's shapes drawn straight on the mask left what an `intersect`
 empties as it was. A card outlined by a ring, its border box less its
 content box with `exclude`, was tinted all over.
+
+**A mask's boxes are kept by the names they were written with**
+(`MaskLayers.origins`, `clips`): `fill-box`, `stroke-box`, `view-box` and
+`no-clip` are values a page reads back, and are other boxes to a drawing's
+element than to an HTML one, so what one is to an HTML element is worked
+out where the layer is painted (`htmlMaskBox`). Read as the HTML box at
+parse time, `no-clip` came to `border-box`, and a child past the border box
+was cut. **Anything new that paints a mask layer asks `htmlMaskBox`**, and a
+layer that clips nothing (`UNCLIPPED_LAYERS`) is laid down over the box's
+ink, placed in its origin box all the same (`unclippedFrame`).
 
 **An animation a layer can carry is handed to core as a sprite**
 (`src/html/sprites.ts`; react-x11's `sprites()`, sidorares/react-x11#819).

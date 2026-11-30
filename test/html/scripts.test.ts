@@ -10357,6 +10357,33 @@ test('a popover or a modal dialog in a document no window shows, or moved to ano
   );
 });
 
+test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
+  // WPT popover-removal-hides: HTML's popover removing steps hide it as
+  // "hide popover" does, so a child shown from an invoker in it goes too
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const make = (type, parent = document.body) => { const p = document.createElement("div"); p.popover = type; parent.append(p); return p; };' +
+      'const open = (p) => p.matches(":popover-open");' +
+      'for (const type of ["auto", "hint"]) {' +
+      '  const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      '  const child = make(type); parent.showPopover(); child.showPopover({ source: invoker });' +
+      '  child.addEventListener("beforetoggle", () => seen.push("told"));' +
+      '  parent.remove(); seen.push(open(parent), open(child));' +
+      '  child.showPopover(); seen.push(open(child)); child.hidePopover();' +
+      '}' +
+      'const parent = make("auto"); const invoker = document.createElement("button"); parent.append(invoker);' +
+      'const child = make("auto"); parent.showPopover(); child.showPopover({ source: invoker });' +
+      'child.remove(); seen.push(open(child), open(parent));' +
+      'document.getElementById("out").textContent = seen.join(",");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'false,false,told,true,told,false,false,told,true,told,false,true',
+  );
+});
+
 test('a showing popover whose type changes is hidden, with its beforetoggle, and keeps the type that handler set', async () => {
   // WPT popover-attribute-basic, popover-focus: HTML's popover attribute
   // change steps hide it, even where the change takes the attribute away
@@ -12690,6 +12717,26 @@ test('a text field’s selection is what a script set, kept to its value, and to
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '0|5|none|2|2|backward|5|2|2|b||InvalidStateError|true',
+  );
+});
+
+test('a text field nothing selected in has its caret at its start, and a value that changes moves it to the end', async () => {
+  // WPT defaultSelection, selection-start-end-extra: a browser's caret
+  // starts at 0, in a widget and in a field with none
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" value="foo"><textarea id="t">foo</textarea><script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t"), r = [];' +
+      'var away = document.createElement("textarea"); away.defaultValue = "123";' +
+      'function at(f) { r.push(f.selectionStart + "-" + f.selectionEnd); }' +
+      'at(i); at(t); at(away);' +
+      'i.value = "foo"; t.value = "foo"; at(i); at(t);' +
+      'i.value = "Foo"; t.value = "Foo"; away.value = "abcdef"; at(i); at(t); at(away);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0-0|0-0|0-0|0-0|0-0|3-3|3-3|6-6',
   );
 });
 
