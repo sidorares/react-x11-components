@@ -20779,10 +20779,18 @@ export function installDom(
     /** What the document's fonts are for this context, its id with them: a
      *  canvas in a page, or the document for an `OffscreenCanvas`. Null in a
      *  worker, which has none. Asked once a task, since a face landing or a
-     *  canvas's `dir` can change them between any two. */
+     *  canvas's `dir` can change them between any two, and again where the
+     *  tree changed since, as a `lang` set in the task may have. */
     _textNow(): Any {
+      if (this._textAsked !== undefined && this._textAskedAt !== opEdits) {
+        this._textAsked = undefined;
+      }
       if (this._textAsked === undefined) {
-        const owner = this._canvas._id ?? document._id;
+        this._textAskedAt = opEdits;
+        // a transferred canvas's placeholder, whose language an `inherit`
+        // takes (HTML 4.12.5.1.8), else the document's
+        const owner =
+          this._canvas._id ?? this._canvas._placeholder?._id ?? document._id;
         const raw = call('canvasTextNow', owner);
         const now = typeof raw === 'string' ? raw.split(',') : null;
         this._textAsked = now && {
@@ -20798,6 +20806,7 @@ export function installDom(
       return this._textAsked;
     }
     _textAsked: Any;
+    _textAskedAt = -1;
     /** A string's setting as it crosses, which `textSetting` reads. */
     _textSetting(direction: string, language = ''): string {
       const state = this._state;
@@ -21291,6 +21300,10 @@ export function installDom(
           if (font) {
             this._state.font = font.text;
             this._state[FONT_SIZE] = font.size;
+            // a font is a shorthand of the capitals too, as Chrome sets
+            // them: the capitals it writes, which `canvas-text.ts` reads off
+            // it, stand for a `fontVariantCaps` put back to `normal`
+            this._state.fontVariantCaps = 'normal';
           }
           return;
         }
