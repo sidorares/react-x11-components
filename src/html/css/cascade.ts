@@ -4659,7 +4659,11 @@ export type FaceMetric = (face: MetricFace, text?: string) => number | null;
 type FaceSource = Pick<
   ComputedStyle,
   'fontFamily' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontStretch'
->;
+> & {
+  /** What the font's size is scaled by, where it is a style's
+   *  (`Cascade._adjustFactor`). */
+  fontSizeAdjust?: ComputedStyle['fontSizeAdjust'];
+};
 
 /** The names `text-orientation` is declared under, read with the face
  *  where a sheet declares a writing mode: what a `ch` is measured as. */
@@ -9448,6 +9452,12 @@ export class Cascade {
   /** The x-height of a style's font: the font's own, asked once per face,
    *  or half an em. */
   private _exOf(style: FaceSource): number {
+    return this._rawEx(style) * this._adjustFactor(style);
+  }
+
+  /** The x-height of a style's font at its `font-size`, before
+   *  `font-size-adjust` scales it. */
+  private _rawEx(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let ex = this._xHeights.get(key);
@@ -9459,10 +9469,66 @@ export class Cascade {
     return ex;
   }
 
+  /**
+   * What `font-size-adjust` scales a style's font by (CSS Fonts 5, 2.5): the
+   * aspect it says over the one its metric of the first available font has,
+   * at the style's `font-size`. 1 where it says none, or `from-font`, which
+   * is the font's own aspect, or where the font has no such metric.
+   */
+  private _adjustFactor(style: FaceSource): number {
+    const adjust = style.fontSizeAdjust;
+    if (!adjust || adjust.value === 'from-font' || !(style.fontSize > 0)) {
+      return 1;
+    }
+    const metric = this._metricOf(style, adjust.metric);
+    return metric > 0 ? (adjust.value * style.fontSize) / metric : 1;
+  }
+
+  /** One of `font-size-adjust`'s metrics of a style's first available
+   *  font at its `font-size`, in device pixels. An ideograph's height is an
+   *  em, which no engine here measures otherwise. */
+  private _metricOf(
+    style: FaceSource,
+    metric: NonNullable<ComputedStyle['fontSizeAdjust']>['metric'],
+  ): number {
+    switch (metric) {
+      case 'cap-height':
+        return this._rawCap(style);
+      case 'ch-width':
+        return this._rawCh(style);
+      case 'ic-width':
+        return this._rawIc(style);
+      case 'ic-height':
+        return style.fontSize;
+      default:
+        return this._rawEx(style);
+    }
+  }
+
+  /** The size `font-size-adjust` sets a style's text at, and the value it
+   *  computes to, a `from-font` the font's own aspect (CSS Fonts 5, 2.5). */
+  private _settleAdjust(style: ComputedStyle): void {
+    let adjust = style.fontSizeAdjust;
+    if (adjust?.value === 'from-font') {
+      const size = style.fontSize;
+      const metric = size > 0 ? this._metricOf(style, adjust.metric) : 0;
+      adjust = { metric: adjust.metric, value: size > 0 ? metric / size : 1 };
+      style.fontSizeAdjust = adjust;
+    }
+    const size = adjust
+      ? style.fontSize * this._adjustFactor(style)
+      : style.fontSize;
+    if (style.textSize !== size) style.textSize = size;
+  }
+
   /** The height of the capitals of a style's font: the font's own, asked
    *  once per face, its ascent where it states none, or seven tenths of an
    *  em. */
   private _capOf(style: FaceSource): number {
+    return this._rawCap(style) * this._adjustFactor(style);
+  }
+
+  private _rawCap(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let cap = this._capHeights.get(key);
@@ -9487,7 +9553,7 @@ export class Cascade {
         style.writingMode === 'vertical-lr') &&
       style.textOrientation === 'upright'
     ) {
-      return face.fontSize;
+      return face.fontSize * this._adjustFactor(face);
     }
     return this._chOf(face);
   }
@@ -9504,8 +9570,13 @@ export class Cascade {
       style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr'
     ) {
-      return face.fontSize;
+      return face.fontSize * this._adjustFactor(face);
     }
+    return this._rawIc(face) * this._adjustFactor(face);
+  }
+
+  /** The advance of a style's font's "水" at its `font-size`. */
+  private _rawIc(face: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(face);
     let ic = this._waterWidths.get(key);
@@ -9520,6 +9591,10 @@ export class Cascade {
   /** The advance of a style's font's "0": the font's own, asked once per
    *  face, or half an em. */
   private _chOf(style: FaceSource): number {
+    return this._rawCh(style) * this._adjustFactor(style);
+  }
+
+  private _rawCh(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let ch = this._zeroWidths.get(key);
@@ -9590,6 +9665,7 @@ export class Cascade {
       own,
       target,
     );
+    this._settleAdjust(style);
     const sides = this._sidesRead;
     this._sidesRead = outer | sides;
     if (sides) {
@@ -10361,6 +10437,8 @@ export class Cascade {
           d.prop === 'font-stretch' ||
           d.prop === 'color-scheme' ||
           d.prop === 'font-size' ||
+          // and what it scales the text by, which an `ex` reads
+          d.prop === 'font-size-adjust' ||
           d.prop === 'font' ||
           d.prop === 'all' ||
           // and how deep in a formula, which `font-size: math` scales by
@@ -10421,6 +10499,7 @@ export class Cascade {
       fontWeight: style.fontWeight,
       fontStyle: style.fontStyle,
       fontStretch: style.fontStretch,
+      fontSizeAdjust: style.fontSizeAdjust,
     };
     const settled = style.fontSize;
     let line: LineSource | null = rolling?.line ?? null;

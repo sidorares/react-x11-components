@@ -7053,6 +7053,13 @@ answered with a guess (see `local()` above), and it reaches a widget's
 And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
 The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
 
+**An element's `font-size-adjust` sets its text at a size of its own, and
+nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
+The cascade works it out as a style is finished (`_settleAdjust`): the first available font's metric over `font-size`, against the aspect the property says, a `from-font` made the number it is so that a child inherits it.
+`ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
+So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
+A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
+
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
 out — auto margins, a table's columns — comes to `Infinity`; the pass after

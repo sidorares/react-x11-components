@@ -2812,7 +2812,7 @@ test('the longhands font cannot say read back as all three engines compute them'
       'font-size-adjust',
       'cap-height 0',
     ],
-    ['font-size-adjust: from-font', 'font-size-adjust', 'from-font'],
+    ['font-size-adjust: cap-height 0.5', 'font-size-adjust', 'cap-height 0.5'],
     ['', 'font-variant-east-asian', 'normal'],
     [
       'font-variant-east-asian: ruby full-width traditional',
@@ -2876,6 +2876,21 @@ test('the longhands font cannot say read back as all three engines compute them'
       Record<string, string> | undefined;
     assert.strictEqual(style?.[prop], want, `${prop} of ${own}`);
   });
+  // and a `from-font` the font's own aspect, as the font sets it, which a
+  // child inherits as that number (CSS Fonts 5, 2.5)
+  const { node: other } = await render(
+    '<div id="f" style="font: 100px serif; font-size-adjust: from-font">' +
+      '<p id="c" style="font-size-adjust: inherit; font-size: 20px">a</p></div>',
+  );
+  const read = (id: string) =>
+    (
+      view(other).computedStyle(findById(view(other).document, id)!) as Record<
+        string,
+        string
+      >
+    )['font-size-adjust'];
+  assert.match(read('f'), /^0\.\d+$/);
+  assert.strictEqual(read('c'), read('f'));
 });
 
 test('the longhands font cannot say inherit their computed values', async () => {

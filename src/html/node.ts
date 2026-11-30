@@ -24678,6 +24678,7 @@ const LENGTH_FIELDS: ReadonlySet<string> = new Set([
  */
 const FONT_FIELDS: ReadonlySet<string> = new Set([
   'fontSize',
+  'textSize',
   'lineHeight',
   'textIndent',
 ]);

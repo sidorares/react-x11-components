@@ -1522,7 +1522,7 @@ function linesOf(
       );
   const base = {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle,
     ...slantField(style),
@@ -2934,7 +2934,7 @@ function spacerRun(
   if (!spacer) {
     const face = {
       family: style.fontFamily,
-      size: style.fontSize,
+      size: style.textSize,
       weight: style.fontWeight,
       style:
         style.fontStyle === 'normal'
@@ -6292,7 +6292,7 @@ function collect(
           run: {
             text: '\n',
             family: child.style.fontFamily,
-            size: child.style.fontSize,
+            size: child.style.textSize,
           },
           box: child,
           length: 1,
@@ -7044,20 +7044,22 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
   }
   let extent = cache.byStyle.get(style);
   if (extent) return extent;
-  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
+  // the font the text is set in, at the size `font-size-adjust` sets it
+  const size = style.textSize;
+  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
   extent = cache.byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
         .match(style.fontFamily, {
-          size: style.fontSize,
+          size,
           weight: style.fontWeight,
           style: style.fontStyle,
         })
-        .metrics(style.fontSize);
+        .metrics(size);
       extent = { ascent: m.ascent, descent: m.descent };
     } catch {
-      extent = { ascent: style.fontSize * 0.8, descent: style.fontSize * 0.2 };
+      extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
     if (cache.byFace.size > 64) cache.byFace.clear();
     cache.byFace.set(key, extent);
@@ -7179,7 +7181,7 @@ function firstLineSetting(
   const lineHeight = lineHeightMultiplier(fonts, style);
   const base = {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle,
     ...slantField(style),
@@ -7518,7 +7520,7 @@ type Face = Pick<
 export function fontOf(style: ComputedStyle): Face {
   return {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     stretch: style.fontStretch,
@@ -8160,7 +8162,7 @@ export function runFor(
   const run: DocumentRun = {
     text,
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     // in every run, so that the runs have one shape (`shapeApart`)
@@ -10719,17 +10721,17 @@ function xHeightOf(fonts: FontsLike, style: ComputedStyle): number {
   try {
     const metrics = fonts
       .match(style.fontFamily, {
-        size: style.fontSize,
+        size: style.textSize,
         weight: style.fontWeight,
         style: style.fontStyle,
       })
-      .metrics(style.fontSize) as { xHeight?: number | null };
+      .metrics(style.textSize) as { xHeight?: number | null };
     const x = metrics.xHeight;
     if (typeof x === 'number' && x > 0) return x;
   } catch {
     // no font to ask
   }
-  return style.fontSize / 2;
+  return style.textSize / 2;
 }
 
 /** Whether a line has nothing on it yet. */

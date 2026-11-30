@@ -2764,8 +2764,15 @@ const SHORTHANDS: Record<string, Composer> = {
     style.fontUnsaidText['font-variant-alternates'] ?? 'normal',
   'font-variant-emoji': (_, style) =>
     style.fontUnsaidText['font-variant-emoji'] ?? 'normal',
-  'font-size-adjust': (_, style) =>
-    style.fontUnsaidText['font-size-adjust'] ?? 'none',
+  // from what the text is set by, where a `from-font` has come to the
+  // font's own aspect (`Cascade._settleAdjust`)
+  'font-size-adjust': (_, style) => {
+    const adjust = style.fontSizeAdjust;
+    if (!adjust) return 'none';
+    const said =
+      typeof adjust.value === 'number' ? num(adjust.value) : 'from-font';
+    return adjust.metric === 'ex-height' ? said : `${adjust.metric} ${said}`;
+  },
   'font-variation-settings': (_, style) =>
     style.fontUnsaidText['font-variation-settings'] ?? 'normal',
   'font-optical-sizing': (_, style) =>
