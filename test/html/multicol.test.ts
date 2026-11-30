@@ -3209,3 +3209,24 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
 });
+
+test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:4;gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div id="t" style="display:table;height:300px;width:100%">' +
+      '<div style="display:table-caption;caption-side:bottom;height:100px"></div>' +
+      '</div></div></body></html>',
+    300,
+  );
+  const el = view(node);
+  const rects = el
+    .elementRects(findById(el.document, 't') as never)!
+    .map((r) => [r.x, r.y, r.width, r.height]);
+  assert.deepStrictEqual(rects, [
+    [0, 0, 25, 100],
+    [25, 0, 25, 100],
+    [50, 0, 25, 100],
+    [75, 0, 25, 100],
+  ]);
+});
