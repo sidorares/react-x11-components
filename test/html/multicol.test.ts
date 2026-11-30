@@ -2622,6 +2622,30 @@ test('a table in columns breaks between its rows and inside its cells', async ()
   );
 });
 
+test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:4;gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div id="t" style="display:table;height:300px;width:100%">' +
+      '<div style="display:table-caption;caption-side:bottom;height:100px"></div>' +
+      '</div></div></body></html>',
+    300,
+  );
+  const box = boxOf(view(node), 't') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
+  assert.deepStrictEqual(rects, [
+    [0, 0, 25, 100],
+    [25, 0, 25, 100],
+    [50, 0, 25, 100],
+    [75, 0, 25, 100],
+  ]);
+});
+
 test('a table repeats its header group at the head of each column it breaks into, and its footer group at the foot', async () => {
   // header and footer groups that say `break-inside: avoid` are drawn
   // again where a break falls inside the table, and the body takes the
@@ -3208,30 +3232,6 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   assert.strictEqual(box.style.columnCount, 65535);
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
-});
-
-test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
-  const { node } = await render(
-    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
-      '<div style="columns:4;gap:0;column-fill:auto;width:100px;height:100px">' +
-      '<div id="t" style="display:table;height:300px;width:100%">' +
-      '<div style="display:table-caption;caption-side:bottom;height:100px"></div>' +
-      '</div></div></body></html>',
-    300,
-  );
-  const box = boxOf(view(node), 't') as unknown as Box;
-  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
-    r.x,
-    r.y,
-    r.width,
-    r.height,
-  ]);
-  assert.deepStrictEqual(rects, [
-    [0, 0, 25, 100],
-    [25, 0, 25, 100],
-    [50, 0, 25, 100],
-    [75, 0, 25, 100],
-  ]);
 });
 
 test("an element broken across columns has a client rect a fragment: a block's pieces, an inline box's lines", async () => {
