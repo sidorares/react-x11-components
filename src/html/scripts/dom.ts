@@ -13583,12 +13583,7 @@ export function installDom(
           : el.form;
     const going = (): Any[] =>
       wrapAll(
-        call(
-          'query',
-          scope._id,
-          `[id="${escaped}"],[name="${escaped}"]`,
-          true,
-        ),
+        call('query', scope._id, `[id="${escaped}"],[name="${escaped}"]`, true),
       ).filter((el: Any) => {
         if (el.namespaceURI !== HTML_NS) return false;
         if (el.localName === 'input' && el.type === 'image') return false;
