@@ -32158,7 +32158,9 @@ export function installDom(
    *  URL parser's scheme start state (HTML 7.2.4), which `URL`'s setter
    *  ignores. Tabs and newlines are removed first, as the parser does. */
   const protocolSettable = (v: Any): void => {
-    const scheme = str(v).replace(/[\t\n\r]/g, '').split(':')[0];
+    const scheme = str(v)
+      .replace(/[\t\n\r]/g, '')
+      .split(':')[0];
     if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) {
       throw new DOMException(
         `'${str(v)}' is an invalid or illegal URL scheme.`,
