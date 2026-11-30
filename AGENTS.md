@@ -8479,7 +8479,9 @@ surface's `filter`, `blur()` and all, which react-x11's native context runs.
 Where it runs none — ntk's — the padded surface is read back through the
 `FilterStore` and the colour functions and the blur run over the pixels
 (`readBackdrop`), keyed by `treeGeneration()`, so a change anywhere asks
-for a new read. **The canvas is painted into the backdrop**
+for a new read, and the surface it is drawn from is the store's, which the
+paint does not destroy (`Backdrop.kept`): destroyed, the next paint drew
+another surface's pixels. **The canvas is painted into the backdrop**
 (`groundCanvas`): the window's ground is under the document and in no
 surface of it, so a page's white under `brightness(50%)` came out white.
 Three more things are load-bearing. **A paint that makes a

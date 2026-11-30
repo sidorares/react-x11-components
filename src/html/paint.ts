@@ -1718,7 +1718,9 @@ export function paintDocument(
   // surface it is kept on, after everything the paint drew
   held?.hold.flush();
   if (!options.backdrop) {
-    for (const made of backdrop.made.values()) made?.surface.destroy?.();
+    for (const made of backdrop.made.values()) {
+      if (made && !made.kept) made.surface.destroy?.();
+    }
     backdrop.canvas?.surface.destroy?.();
   }
 }
@@ -1773,7 +1775,9 @@ export function paintCapture(
     bars = outer;
   }
   ctx.restore();
-  for (const made of backdrop.made.values()) made?.surface.destroy?.();
+  for (const made of backdrop.made.values()) {
+    if (made && !made.kept) made.surface.destroy?.();
+  }
   backdrop.canvas?.surface.destroy?.();
 }
 
@@ -4463,6 +4467,10 @@ interface BackdropPaint {
  *  drawn over the window's rectangle at (`x`, `y`), `width` by `height`. */
 interface Backdrop {
   surface: Offscreen;
+  /** The surface is the `FilterStore`'s, kept from paint to paint, and not
+   *  the paint's to destroy: one destroyed was drawn from at the next
+   *  paint, by then another surface's pixels. */
+  kept?: boolean;
   across: number;
   down: number;
   x: number;
@@ -4767,6 +4775,7 @@ function readBackdrop(
   if (!surface) return null;
   return {
     surface,
+    kept: true,
     across: outW,
     down: outH,
     x: x - pad * k,
