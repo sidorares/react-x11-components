@@ -21,7 +21,14 @@
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
-import { parseFilter } from '../css/filter.js';
+import {
+  applyMatrices,
+  blurPixels,
+  colourFilter,
+  filterOutsets,
+  parseFilter,
+  runSteps,
+} from '../css/filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
@@ -163,6 +170,7 @@ import {
   highlightKey,
   matchesLang,
 } from '../css/cascade.js';
+import { languageOf } from '../css/cascade.js';
 import type { HighlightPseudoStyle } from '../css/cascade.js';
 import { uaStylesheet } from '../css/ua.js';
 import {
@@ -392,12 +400,20 @@ const MEDIA_TAGS = new Set(['video', 'audio']);
 
 /** A context's setting of its text as it crosses: its direction, its
  *  spacings in CSS pixels, its kerning and its capitals. */
-const textSetting = ([direction, letter, word, kerning, caps]: string[]) => ({
+const textSetting = ([
+  direction,
+  letter,
+  word,
+  kerning,
+  caps,
+  language,
+]: string[]) => ({
   direction: direction === 'rtl' ? ('rtl' as const) : ('ltr' as const),
   letterSpacing: Number(letter) || 0,
   wordSpacing: Number(word) || 0,
   kerning: kerning ?? 'auto',
   caps: caps || null,
+  language: language ?? '',
 });
 
 /** The runtime's Web Crypto and its clock, which Node and Bun both have. */
@@ -7115,6 +7131,73 @@ export class DomHost {
           parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
           undefined
         );
+      // how far past what a draw paints its filter reaches, as `[left, top,
+      // right, bottom]`, or '' where the filter does nothing to it
+      case 'canvasFilterOf': {
+        const list = parseFilter(text(a), {
+          em: Number(b) || 10,
+          rem: 16,
+          vw: 0,
+          vh: 0,
+          scale: 1,
+        });
+        if (!colourFilter(list ?? null)) return '';
+        const out = filterOutsets(list ?? null);
+        return JSON.stringify(
+          out ? [out.left, out.top, out.right, out.bottom] : [0, 0, 0, 0],
+        );
+      }
+      // a context's filter run over the pixels a draw was painted on, in a
+      // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
+      // its height and the context's font size, which an em is of, and `d`
+      // its straight RGBA pixels as base64. Null for a list that does
+      // nothing, which leaves the layer as it is
+      case 'canvasFilterRun': {
+        const [width, height, em] = text(b).split(',').map(Number);
+        const list = parseFilter(text(a), {
+          em,
+          rem: 16,
+          vw: 0,
+          vh: 0,
+          scale: 1,
+        });
+        const filter = colourFilter(list ?? null);
+        if (!filter) return null;
+        const bytes = Buffer.from(text(c), 'base64');
+        const data = new Uint8ClampedArray(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.length,
+        );
+        if (data.length !== width * height * 4) return null;
+        if (filter.steps) {
+          // a shadow's colour as the context reads one, a system colour
+          // among them; its `currentColor` is the canvas's colour, which
+          // the context's own colours never are: black where none is known
+          const steps = filter.steps.map((step) =>
+            step.kind !== 'shadow'
+              ? step
+              : {
+                  ...step,
+                  color: /^currentcolor$/i.test(step.color)
+                    ? 'black'
+                    : canvasColorValue(step.color),
+                },
+          );
+          runSteps(data, width, height, steps);
+        } else {
+          if (filter.matrices.length) {
+            applyMatrices(data, data, filter.matrices);
+          }
+          if (filter.blur > 0) blurPixels(data, width, height, filter.blur);
+        }
+        if (filter.alpha < 1) {
+          for (let i = 3; i < data.length; i += 4) data[i] *= filter.alpha;
+        }
+        return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+          'base64',
+        );
+      }
       case 'canvasColor': {
         const value = canvasColorValue(text(a));
         const rgba = rgbaOf(value);
@@ -8355,7 +8438,10 @@ export class DomHost {
       case 'canvasTextNow': {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
-        return `${fonts.generation},${fonts.direction(this._canvasOf(a))}`;
+        const canvas = this._canvasOf(a);
+        // and its language, which a context's `lang` of `inherit` takes
+        const language = canvas ? languageOf(canvas).replace(/,/g, '') : '';
+        return `${fonts.generation},${fonts.direction(canvas)},${language}`;
       }
       case 'canvasMeasure': {
         const answer = this._canvasFonts(a)?.measure(
