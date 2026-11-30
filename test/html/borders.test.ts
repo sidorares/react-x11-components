@@ -740,6 +740,22 @@ test('one border shape is a stroke along it, as wide as the border, over a backg
   assert.strictEqual(square(55, 55), red);
 });
 
+test("what a box of one border shape holds is cut at its stroke's inner edge", async () => {
+  const blue = parseColor('#0000ff');
+  const green = parseColor('#00ff00');
+  // a circle of radius 45 about 90,90, stroked 10px wide from 40 to 50:
+  // a child filling the padding box is cut at 40, under none of the
+  // stroke (WPT's border-shape-overflow-child-clip)
+  const ink = await shapedAt(
+    'circle()',
+    'overflow:hidden;background:none',
+    '<div style="width:100%;height:100%;background:#00ff00"></div>',
+  );
+  assert.strictEqual(ink(...around(38)), green, 'the child inside');
+  assert.strictEqual(ink(...around(42, 0)), blue, 'the stroke, at a side');
+  assert.strictEqual(ink(...around(42)), blue, 'the stroke, across');
+});
+
 test('two border shapes fill the area between them in the border colour', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');

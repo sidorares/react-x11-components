@@ -481,19 +481,14 @@ test('a preload a script puts in hears load or error, which a page’s loader wa
       }
     </script>`,
     {
-      scripts: {
-        fetch: (request) =>
-          request.url.endsWith('/down.js')
+      // a script's preload is asked for as the script is, through the
+      // host's resources, whose cache the script then finds it in
+      onResource: (request) =>
+        request.kind !== 'script' || request.url.endsWith('/gone.js')
+          ? null
+          : request.url.endsWith('/down.js')
             ? Promise.reject(new Error('no network'))
-            : Promise.resolve({
-                url: request.url,
-                status: request.url.endsWith('/gone.js') ? 404 : 200,
-                statusText: '',
-                headers: [],
-                body: '',
-                redirected: false,
-              } as never),
-      },
+            : { kind: 'script', text: '' },
     },
   );
   assert.equal(await shown.until('ok'), 'load');
