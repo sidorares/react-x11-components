@@ -10818,6 +10818,11 @@ function movedEdge(
   };
 }
 
+/** The corners of an outline's ring where they are shaped, by the style
+ *  the ring is painted in (`paintOutline`): its curves moved out of the
+ *  box's, as no radii of its own can draw them. */
+const RING_CORNERS = new WeakMap<ComputedStyle, Corners>();
+
 /** How much of a distance in or out each of a shaped corner's radii moves
  *  by (`cornerInset`): 1 for round. Out, no more than twice as far, since
  *  a corner near square is the box's corner whatever its radius. */
@@ -10844,6 +10849,8 @@ export function cornersOf(
   // a border drawn as a shape takes the corners as square, whatever its
   // radii (CSS Borders 4, 7.5.1)
   if (style.borderShape) return null;
+  const ring = RING_CORNERS.get(style);
+  if (ring) return ring;
   const across = style.borderRadius;
   const down = style.borderRadiusY;
   if (
@@ -15270,6 +15277,17 @@ function paintOutline(
   ring.borderRadiusY = corners
     ? (corners.y.map(grown) as ComputedStyle['borderRadius'])
     : null;
+  if (corners?.shape) {
+    // a shaped corner's curve moved out with the outline (`movedEdge`),
+    // which radii of the ring's own cannot say
+    const out = [-grow, -grow, -grow, -grow];
+    RING_CORNERS.set(ring, {
+      x: corners.x.map(grown) as Corners['x'],
+      y: corners.y.map(grown) as Corners['y'],
+      shape: corners.shape,
+      edge: movedEdge(corners, out, out),
+    });
+  }
   paintBorders(
     ctx,
     {
