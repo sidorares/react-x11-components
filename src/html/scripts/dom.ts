@@ -11705,6 +11705,7 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -11759,6 +11760,7 @@ export function installDom(
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -13888,33 +13890,101 @@ export function installDom(
     get currentSrc(): string {
       return call('image', this._id, 'src') as string;
     }
+    /**
+     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
+     * fully active, or a request already broken, rejects; otherwise it waits
+     * for the current request to come, and rejects where the document stops
+     * being fully active or "update the image data" takes another request
+     * first (`imageRequestChanged`): a `src` set straight after it rejects
+     * the decode of the image before it.
+     */
     decode(): Promise<void> {
+      // what the request is as it is called: one a later `src` takes over
+      // runs its update a microtask after this one would have looked
+      const asked = imageRequests.get(this) ?? 0;
+      const came =
+        this.complete && call('image', this._id, 'available') === true;
       return new Promise((resolve, reject) => {
-        const settle = () => {
-          if (call('image', this._id, 'available') === true) resolve();
-          else {
-            reject(
-              new DOMException(
-                'The source image cannot be decoded.',
-                'EncodingError',
-              ),
-            );
+        const fail = (): void =>
+          reject(
+            new DOMException(
+              'The source image cannot be decoded.',
+              'EncodingError',
+            ),
+          );
+        queueMicrotask(() => {
+          const doc = this.ownerDocument;
+          if (!documentFullyActive(doc)) {
+            fail();
+            return;
           }
-        };
-        if (this.complete) {
-          settle();
-          return;
-        }
-        const done = () => {
-          this.removeEventListener('load', done);
-          this.removeEventListener('error', done);
-          settle();
-        };
-        this.addEventListener('load', done);
-        this.addEventListener('error', done);
+          // a request that had come as it was called is decoded, whatever
+          // takes its place after (WPT's image-decode-with-quick-attach:
+          // the cached image in an empty picture)
+          if (came) {
+            resolve();
+            return;
+          }
+          if ((imageRequests.get(this) ?? 0) !== asked) {
+            fail();
+            return;
+          }
+          let done = false;
+          const pending = imageDecodesWaiting.get(this) ?? new Set();
+          imageDecodesWaiting.set(this, pending);
+          const finish = (ok: boolean): void => {
+            if (done) return;
+            done = true;
+            pending.delete(abort);
+            this.removeEventListener('load', settle);
+            this.removeEventListener('error', settle);
+            if (
+              ok &&
+              this.ownerDocument === doc &&
+              documentFullyActive(doc) &&
+              call('image', this._id, 'available') === true
+            ) {
+              resolve();
+            } else fail();
+          };
+          const abort = (): void => finish(false);
+          const settle = (): void => finish(true);
+          pending.add(abort);
+          if (this.complete) {
+            settle();
+            return;
+          }
+          this.addEventListener('load', settle);
+          this.addEventListener('error', settle);
+        });
       });
     }
   }
+  /** The decodes an image waits on, each rejected where its request is
+   *  changed before it comes (`decode()`). */
+  const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
+  /** How many times each image's request has been taken over. */
+  const imageRequests = new WeakMap<Any, number>();
+  /** The attributes whose change is a relevant mutation of an image (HTML
+   *  4.8.4.3.6), which runs "update the image data" and takes a new current
+   *  request. */
+  const IMAGE_REQUEST_ATTRIBUTES = new Set([
+    'src',
+    'srcset',
+    'sizes',
+    'crossorigin',
+    'referrerpolicy',
+  ]);
+  /** An image whose current request is taken over: what waited on the one
+   *  before rejects (`decode()`). */
+  const imageRequestChanged = (img: Any, name: string): void => {
+    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
+    const pending = imageDecodesWaiting.get(img);
+    if (!pending?.size) return;
+    imageDecodesWaiting.delete(img);
+    for (const abort of [...pending]) abort();
+  };
 
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
