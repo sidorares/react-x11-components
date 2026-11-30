@@ -5793,3 +5793,18 @@ test('an animation name is written as its identifier, a keyword as a string, and
   assert.strictEqual(specifiedValue('animation-name', '"none"'), '"none"');
   assert.strictEqual(specifiedValue('animation-name', '""'), null);
 });
+
+test('break-inside reads back the keyword it was given, and orphans and widows a calculation rounded', async () => {
+  const { node } = await render(
+    '<div id="a" style="break-inside: avoid-page; orphans: calc(1 + 234); widows: calc(2.4)"></div>' +
+      '<div id="b" style="break-inside: avoid-page; break-inside: initial"></div>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  const a = cssomStyle(style('a'), 1, null);
+  assert.strictEqual(a['break-inside'], 'avoid-page');
+  assert.strictEqual(a.orphans, '235');
+  assert.strictEqual(a.widows, '2');
+  assert.strictEqual(cssomStyle(style('b'), 1, null)['break-inside'], 'auto');
+});
