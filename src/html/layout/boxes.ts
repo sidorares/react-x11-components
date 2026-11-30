@@ -6883,8 +6883,10 @@ function firstLetterIn(text: string): [number, number] | null {
 const LETTER_HEAD =
   /([ \t\n\r\f\u00a0]*)(?:\p{P}\p{M}*(?:(?!\u3000)\p{Zs})*)*/uy;
 
-/** What a letter starts with: neither white space nor punctuation. */
-const LETTER_START = /^[^\s\p{Zs}\p{P}]/u;
+/** What a letter starts with: neither white space nor punctuation. A C0
+ *  control CSS takes for no white space, U+000B, is a letter unit of its
+ *  own, as `first-letter-c0.tentative` has it: `\s` is not CSS's. */
+const LETTER_START = /^[^ \t\n\r\f\p{Zs}\p{P}]/u;
 
 /** The punctuation after a letter that is its: not an open or a dash, with
  *  any typographic space before it that is neither U+3000 nor a word
