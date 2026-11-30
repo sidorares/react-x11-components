@@ -7664,7 +7664,7 @@ function withRoom(
 /** The share of the size a synthesized small capital is set at, rounded to
  *  a whole pixel as Blink rounds it (`SimpleFontData`'s scaled font data):
  *  CSS Fonts 4 (6.2) leaves the size to the user agent. */
-const SMALL_CAPS_SCALE = 0.7;
+export const SMALL_CAPS_SCALE = 0.7;
 
 /**
  * Small capitals a face does not have, made of its capitals set smaller
@@ -7924,7 +7924,11 @@ const WITHOUT_CAPS = new WeakMap<
  * engine's layout rather than of the font's tables, which a CoreText face
  * does not hand over. Kept per face.
  */
-function hasSmallCaps(fonts: FontsLike, run: TextRun, all: boolean): boolean {
+export function hasSmallCaps(
+  fonts: FontsLike,
+  run: Pick<TextRun, 'family' | 'weight' | 'style'>,
+  all: boolean,
+): boolean {
   let known = SMALL_CAPS.get(fonts);
   if (!known) SMALL_CAPS.set(fonts, (known = new Map()));
   const key = `${run.family}|${run.weight}|${run.style}|${all}`;

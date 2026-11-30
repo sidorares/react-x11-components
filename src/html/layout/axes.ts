@@ -147,6 +147,13 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
                 ? overSetting(setting.variations, run.variations)
                 : setting.variations;
             }
+            // the face's features, and over them the run's own, which its
+            // style asked for (CSS Fonts 4, 7.2)
+            if (setting.features) {
+              set.features = run.features
+                ? overFeatures(setting.features, run.features)
+                : setting.features;
+            }
             const scale = metrics?.scale ?? 1;
             if (scale !== 1 && typeof size === 'number') {
               set.size = size * scale;
@@ -200,6 +207,20 @@ function overSetting(face: object, page: Point): Point {
   if (!merged) {
     byPage.set(page, (merged = Object.freeze({ ...face, ...page }) as Point));
   }
+  return merged;
+}
+
+type Features = Readonly<Record<string, number>>;
+
+/** What a face's features and a run's come to, one object for the pair:
+ *  the engine tells runs apart by their objects. */
+const FEATURES = new WeakMap<Features, WeakMap<Features, Features>>();
+
+function overFeatures(face: Features, run: Features): Features {
+  let byRun = FEATURES.get(face);
+  if (!byRun) FEATURES.set(face, (byRun = new WeakMap()));
+  let merged = byRun.get(run);
+  if (!merged) byRun.set(run, (merged = Object.freeze({ ...face, ...run })));
   return merged;
 }
 
