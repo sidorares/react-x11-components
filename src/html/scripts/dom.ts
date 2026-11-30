@@ -7146,29 +7146,44 @@ export function installDom(
       // no view yet
     }
   };
-  /** First paint timing entries, once a rendering opportunity runs. */
-  let paintsNoted = false;
+  /**
+   * Paint Timing 1, 4.1 "mark paint timing", at each rendering opportunity
+   * until the first contentful paint is marked: the host says what the
+   * document has painted (`HtmlViewNode.paintTiming`) — nothing, something
+   * paintable, something contentful — and a paint that moves it wakes a
+   * frame (`DomHost.renderingMoved`). An entry's `paintTime` is the
+   * rendering update's; its `presentationTime` is null, since nothing says
+   * when the window server shows the frame, so its `startTime` is the
+   * `paintTime`.
+   */
+  let firstPaintMarked = false;
+  let contentfulPaintMarked = false;
+  const markPaint = (name: string, paintTime: number): void => {
+    noteEntry(resourceTiming.internals.paint(name, paintTime));
+  };
   const notePaints = (): void => {
-    if (paintsNoted) return;
-    paintsNoted = true;
-    const startTime = now();
-    for (const name of ['first-paint', 'first-contentful-paint'] as const) {
-      noteEntry(
-        Object.assign(Object.create(PerformancePaintTiming.prototype), {
-          name,
-          entryType: 'paint',
-          startTime,
-          duration: 0,
-          toJSON() {
-            return {
-              name: this.name,
-              entryType: this.entryType,
-              startTime: this.startTime,
-              duration: this.duration,
-            };
-          },
-        }),
-      );
+    if (contentfulPaintMarked) return;
+    let state: unknown;
+    try {
+      state = call('paintTiming', false);
+    } catch {
+      // no view yet: nothing is painted
+      return;
+    }
+    if (state !== 1 && state !== 2) return;
+    const paintTime = now();
+    if (!firstPaintMarked) {
+      firstPaintMarked = true;
+      markPaint('first-paint', paintTime);
+    }
+    if (state === 2) {
+      contentfulPaintMarked = true;
+      markPaint('first-contentful-paint', paintTime);
+      try {
+        call('paintTiming', true);
+      } catch {
+        // no view
+      }
     }
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
@@ -11690,6 +11705,7 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -11744,6 +11760,7 @@ export function installDom(
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -12276,6 +12293,12 @@ export function installDom(
       let pendY = 0;
       const moved = (r: number[] | null): number[] | null =>
         r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      // the element a snap container lines up as its `scroll-snap-align`
+      // says: a scroll into view's, and not the focus's, which comes to
+      // rest at the snap position nearest where it brought the element, as
+      // Chromium and Firefox have it, so a focus centred in a carousel
+      // rests on the slide nearest the middle
+      const lined = quiet ? undefined : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {
@@ -12309,7 +12332,7 @@ export function installDom(
           pendX += toX - s[0];
           pendY += toY - s[1];
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
-            call('scrollElement', at._id, x, y, last ? this._id : undefined),
+            call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
           continue;
         }
@@ -12319,7 +12342,7 @@ export function installDom(
           at._id,
           byX ? s[0] + byX : undefined,
           byY ? s[1] + byY : undefined,
-          this._id,
+          lined,
         );
       }
       // the axes a scroll of the viewport moves it on: none for what is
@@ -12355,7 +12378,7 @@ export function installDom(
           own._id,
           `${v.scrollX + byX},${v.scrollY + byY},0`,
           undefined,
-          this._id,
+          lined,
         );
         return;
       }
@@ -12370,7 +12393,7 @@ export function installDom(
         return;
       }
       if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, this._id);
+      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
@@ -13873,33 +13896,101 @@ export function installDom(
     get currentSrc(): string {
       return call('image', this._id, 'src') as string;
     }
+    /**
+     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
+     * fully active, or a request already broken, rejects; otherwise it waits
+     * for the current request to come, and rejects where the document stops
+     * being fully active or "update the image data" takes another request
+     * first (`imageRequestChanged`): a `src` set straight after it rejects
+     * the decode of the image before it.
+     */
     decode(): Promise<void> {
+      // what the request is as it is called: one a later `src` takes over
+      // runs its update a microtask after this one would have looked
+      const asked = imageRequests.get(this) ?? 0;
+      const came =
+        this.complete && call('image', this._id, 'available') === true;
       return new Promise((resolve, reject) => {
-        const settle = () => {
-          if (call('image', this._id, 'available') === true) resolve();
-          else {
-            reject(
-              new DOMException(
-                'The source image cannot be decoded.',
-                'EncodingError',
-              ),
-            );
+        const fail = (): void =>
+          reject(
+            new DOMException(
+              'The source image cannot be decoded.',
+              'EncodingError',
+            ),
+          );
+        queueMicrotask(() => {
+          const doc = this.ownerDocument;
+          if (!documentFullyActive(doc)) {
+            fail();
+            return;
           }
-        };
-        if (this.complete) {
-          settle();
-          return;
-        }
-        const done = () => {
-          this.removeEventListener('load', done);
-          this.removeEventListener('error', done);
-          settle();
-        };
-        this.addEventListener('load', done);
-        this.addEventListener('error', done);
+          // a request that had come as it was called is decoded, whatever
+          // takes its place after (WPT's image-decode-with-quick-attach:
+          // the cached image in an empty picture)
+          if (came) {
+            resolve();
+            return;
+          }
+          if ((imageRequests.get(this) ?? 0) !== asked) {
+            fail();
+            return;
+          }
+          let done = false;
+          const pending = imageDecodesWaiting.get(this) ?? new Set();
+          imageDecodesWaiting.set(this, pending);
+          const finish = (ok: boolean): void => {
+            if (done) return;
+            done = true;
+            pending.delete(abort);
+            this.removeEventListener('load', settle);
+            this.removeEventListener('error', settle);
+            if (
+              ok &&
+              this.ownerDocument === doc &&
+              documentFullyActive(doc) &&
+              call('image', this._id, 'available') === true
+            ) {
+              resolve();
+            } else fail();
+          };
+          const abort = (): void => finish(false);
+          const settle = (): void => finish(true);
+          pending.add(abort);
+          if (this.complete) {
+            settle();
+            return;
+          }
+          this.addEventListener('load', settle);
+          this.addEventListener('error', settle);
+        });
       });
     }
   }
+  /** The decodes an image waits on, each rejected where its request is
+   *  changed before it comes (`decode()`). */
+  const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
+  /** How many times each image's request has been taken over. */
+  const imageRequests = new WeakMap<Any, number>();
+  /** The attributes whose change is a relevant mutation of an image (HTML
+   *  4.8.4.3.6), which runs "update the image data" and takes a new current
+   *  request. */
+  const IMAGE_REQUEST_ATTRIBUTES = new Set([
+    'src',
+    'srcset',
+    'sizes',
+    'crossorigin',
+    'referrerpolicy',
+  ]);
+  /** An image whose current request is taken over: what waited on the one
+   *  before rejects (`decode()`). */
+  const imageRequestChanged = (img: Any, name: string): void => {
+    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
+    const pending = imageDecodesWaiting.get(img);
+    if (!pending?.size) return;
+    imageDecodesWaiting.delete(img);
+    for (const abort of [...pending]) abort();
+  };
 
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
@@ -17574,7 +17665,7 @@ export function installDom(
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
-      length: () => 0,
+      length: () => childFramesOf(current).length,
       innerWidth: () => size()[0],
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
@@ -17980,7 +18071,12 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      seen: (_key, value) => value,
+      // what its window has not got may be one of its own frames' windows,
+      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
+      seen: (key, value) =>
+        value !== undefined || typeof key !== 'string'
+          ? value
+          : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -23010,8 +23106,15 @@ export function installDom(
     if (ready <= was) return;
     ask.ready = ready;
     mediaSync(el);
-    // its first frame is in: the document's `load` no longer waits for it
+    // its first frame is in: the document's `load` no longer waits for it,
+    // and a video shows it, which Paint Timing counts as contentful
     if (ready >= 2) mediaDelay(el, false);
+    if (ready >= 2 && was < 2 && el instanceof HTMLVideoElement) {
+      call('mediaState', el._id, 'framed', true);
+      // which no paint follows, since nothing moved: the frame that marks
+      // it is asked for here
+      if (!contentfulPaintMarked) wantFrame();
+    }
     // a `<source>` that loaded ends the selection: no pointer moves again
     if (ask.selection) {
       ask.selection = null;
@@ -25027,7 +25130,9 @@ export function installDom(
    *  from its text and written back as they change, which edits the rule
    *  in its sheet (`replaceRule`). A rule inside another, whose sheet that
    *  does not edit, changes only its own text. */
-  const ruleStyleOf = (rule: Any, properties = true): Any => {
+  const ruleStyleOf = (rule: Any, properties = true, kind = ''): Any => {
+    // what kind of block it is, where its declarations are descriptors of
+    // a grammar of their own: a `@font-face`'s
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
       replaceRule(
@@ -25036,18 +25141,21 @@ export function installDom(
       );
     return writableStyle(
       {
-        value: (name) => String(call('blockValue', block(), name) ?? ''),
-        priority: (name) => String(call('blockPriority', block(), name) ?? ''),
+        value: (name) => String(call('blockValue', block(), name, kind) ?? ''),
+        priority: (name) =>
+          String(call('blockPriority', block(), name, kind) ?? ''),
         set: (name, value, priority) => {
-          const next = call('blockSet', block(), name, value, priority);
+          const next = kind
+            ? call('faceBlockSet', block(), name, value, priority)
+            : call('blockSet', block(), name, value, priority);
           if (typeof next === 'string') write(next);
         },
         names: () =>
-          String(call('blockNames', block()) ?? '')
+          String(call('blockNames', block(), kind) ?? '')
             .split(',')
             .filter(Boolean),
-        text: () => String(call('blockText', block()) ?? ''),
-        setText: (text) => write(String(call('blockText', text) ?? '')),
+        text: () => String(call('blockText', block(), kind) ?? ''),
+        setText: (text) => write(String(call('blockText', text, kind) ?? '')),
         rule,
       },
       properties,
@@ -25554,7 +25662,13 @@ export function installDom(
     override _type = 5;
     _style: Any = null;
     get style(): Any {
-      return (this._style ??= ruleStyleOf(this, false));
+      return (this._style ??= ruleStyleOf(this, false, 'font-face'));
+    }
+    // its descriptors as they read back, which drops what is none of their
+    // grammar (CSSOM 6.4.4)
+    override get cssText(): string {
+      const body = this.style.cssText as string;
+      return `@font-face { ${body ? `${body} ` : ''}}`;
     }
     set style(v: Any) {
       this.style.cssText = v;
@@ -28461,7 +28575,14 @@ export function installDom(
     }
     get URL(): string {
       if (this._blank) return 'about:blank';
-      return this._ownUrl ?? String(call('location'));
+      if (this._ownUrl !== undefined) return this._ownUrl;
+      // a frame's document this realm runs is at the frame's address: its
+      // first `about:blank`, or what it loaded
+      if (this !== document) {
+        const frame = Number(call('frameElement', this._id));
+        if (frame) return String(call('frameLocation', frame));
+      }
+      return String(call('location'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -31333,6 +31454,36 @@ export function installDom(
     if (doc._unloaded) return false;
     const frame = wrap(Number(call('frameElement', doc._id)));
     return !!frame && frame.isConnected && frameDocumentOf(frame) === doc;
+  };
+  /** Whether a document of the realm's is fully active all the way up: its
+   *  frame's document is, and so on to this realm's own (HTML 7.3.3). */
+  const activeToTheTop = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      if (at === document) return documentFullyActive(at);
+      if (!frameFullyActive(at)) return false;
+      at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
+    }
+    return false;
+  };
+  /** A document's child navigables' containers, in tree order, which its
+   *  window's `length` and indices count (HTML 7.2.3.3): none where it is
+   *  not fully active, a removed frame's. */
+  const childFramesOf = (doc: Any): Any[] =>
+    doc && activeToTheTop(doc)
+      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      : [];
+  /** The window of a document's child navigable a key names: by its index,
+   *  else by its name. */
+  const childWindowOf = (doc: Any, key: string): Any => {
+    const first = key.charCodeAt(0);
+    const index = first >= 48 && first <= 57 && `${+key}` === key;
+    if (!index && !doc) return undefined;
+    const frames = childFramesOf(doc);
+    if (index) return frames[+key]?.contentWindow ?? undefined;
+    for (const f of frames) {
+      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+    }
+    return undefined;
   };
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
@@ -36010,12 +36161,6 @@ export function installDom(
     framePerformances.set(doc, made);
     return made;
   };
-  /** Paint Timing 1: `performance.getEntriesByType('paint')` entries. */
-  class PerformancePaintTiming {
-    constructor() {
-      throw new TypeError('Illegal constructor');
-    }
-  }
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
       'mark',
@@ -37942,6 +38087,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
+    'PerformancePaintTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -45842,22 +45989,33 @@ export function installDom(
     ) {
       return;
     }
+    // it is part of what the document's `load` waits for, as a frame's
+    // first navigation to one runs before its parent's `load` in every
+    // engine (WPT's `iframe_javascript_url_initial_insertion`)
+    call('loadDelayed', true);
     setTimer(
       () => {
-        if (!s.ctx.active() || s.ctx.owner() !== owner) return;
-        const value = s.ctx.evaluate?.(javascriptSource(url));
-        if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
-          // the documents it unloads are not asked first: no `beforeunload`
-          for (const [d] of documentTree(owner, s.ctx.target)) {
-            d._leaveChecked = true;
-          }
-          s.ctx.replaceWith(value);
+        try {
+          ranJavascriptUrl();
+        } finally {
+          call('loadDelayed', false);
         }
       },
       0,
       [],
       false,
     );
+    const ranJavascriptUrl = (): void => {
+      if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      const value = s.ctx.evaluate?.(javascriptSource(url));
+      if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
+        // the documents it unloads are not asked first: no `beforeunload`
+        for (const [d] of documentTree(owner, s.ctx.target)) {
+          d._leaveChecked = true;
+        }
+        s.ctx.replaceWith(value);
+      }
+    };
   };
 
   /** A navigation to a URL — `location`'s, `navigate()`'s: a fragment of
@@ -45902,6 +46060,17 @@ export function installDom(
     // a fragment is a fragment navigation as a link's is (HTML 7.4.2.2,
     // "navigate": no document resource); a POST is another document
     const fragment = !options.form?.formData && fragmentOf(from, url);
+    // a fragment directive is the user agent's, and no part of the URL the
+    // document goes to (HTML, "remove the fragment directive"): `#:~:text=a`
+    // is `#`, and the directive is the host's to seek (`fragmentShown`)
+    let directed: string | null = null;
+    if (fragment) {
+      const at = url.indexOf(':~:', url.indexOf('#'));
+      if (at >= 0) {
+        directed = url;
+        url = url.slice(0, at);
+      }
+    }
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
@@ -45949,6 +46118,11 @@ export function installDom(
           ),
         );
         scrollToFragment(s.ctx.doc(), to);
+        // what the document draws as `:target` and `::target-text` is the
+        // fragment it is at now, which only the host can tell its view
+        if (s.ctx.doc() === document) {
+          call('fragmentShown', to === url && directed ? directed : to);
+        }
         queueHashChange(s, from, to);
       }
       // the host hears of a fragment as it did, once it is the document's
@@ -51774,7 +51948,6 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
-    PerformancePaintTiming,
     MessageEvent,
     MessageChannel,
     MessagePort,
@@ -54942,13 +55115,34 @@ export function installDom(
   entry('__freeze', () => {
     const [swap] = input() ?? [];
     const s = pageSession.session;
-    abortOngoing(s);
+    // the navigation that took the document to another is left as it is,
+    // never to settle, as `__unload` leaves it: shown again, the document
+    // has no navigation under way, and a `pushState` then aborts nothing
+    // (WPT's `dangling-navigate-event-after-bfcache-restore`); anything
+    // else still under way is aborted
+    if (s.ongoing?.away) s.ongoing = null;
+    else abortOngoing(s);
     s.transition = null;
     hideTree(
       document,
       windowTarget,
       swap && typeof swap === 'object' ? () => firePageSwap(swap) : undefined,
     );
+    // the outbound view transition `pageswap` was handed is skipped as the
+    // document is kept: what it captured is the next document's, and a
+    // document not fully active runs none (CSS View Transitions 2; WPT's
+    // `old_vt_promises_bfcache`, whose `ready` rejects and `finished`
+    // resolves before the page is shown again)
+    const active = activeOf(document);
+    if (active) {
+      skipTransition(
+        active,
+        new DOMException(
+          'The document went into the back-forward cache',
+          'InvalidStateError',
+        ),
+      );
+    }
     return true;
   });
   // the document is shown again from the host's back-forward cache, its

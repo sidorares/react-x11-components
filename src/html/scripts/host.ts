@@ -18,7 +18,12 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
+import {
+  faceDescriptor,
+  faceDescriptorName,
+} from '../css/font-face-descriptors.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
 import {
@@ -91,7 +96,7 @@ import {
   isDefinedElement,
   isForeign,
   isStyleOrScript,
-  isStylePreload,
+  preloadKind,
   inActiveTransition,
   isModal,
   setActiveTransition,
@@ -782,6 +787,10 @@ export interface HandleInternals {
   selectionKey(): string;
   /** What is under a pointer that did not move is `:hover` now. */
   hoverAgain(): void;
+  /** The page's document went to a fragment of itself, a fragment
+   *  directive and all: what `:target` and `::target-text` go by from now
+   *  on (`HtmlViewNode.fragmentShown`). */
+  fragmentShown?(url: string): void;
   /** `:hover` is on what has the pointer's capture, whatever it is over. */
   hoverOn(element: Element | null): void;
   /** A point of the page in an element's own coordinates
@@ -1067,6 +1076,10 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** What the document has painted, as Paint Timing marks it: 0 nothing,
+   *  1 something paintable, 2 something contentful, null with no document
+   *  (`HtmlViewNode.paintTiming`). */
+  paintTiming?(): 0 | 1 | 2 | null;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -2271,6 +2284,63 @@ function declarationPriority(
   return found?.important ? 'important' : '';
 }
 
+/** A `@font-face` block's descriptors (`font-face-descriptors.ts`): each
+ *  in the form it reads back, under the name it is kept by, what is none
+ *  of its grammar dropped and the last of each name standing. A
+ *  descriptor takes no `!important`, which drops it. */
+function faceDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out = new Map<
+    string,
+    { prop: string; value: string; important: boolean }
+  >();
+  // read as written: a descriptor's grammar is its own, and no property's
+  // (`declarationsIn` holds each to its property's)
+  for (const d of block ? parseDeclarations(block) : []) {
+    if (d.important) continue;
+    const prop = faceDescriptorName(d.prop);
+    const value = faceDescriptor(prop, d.value);
+    if (value === null) continue;
+    out.delete(prop);
+    out.set(prop, { prop, value: value ?? d.value, important: false });
+  }
+  return [...out.values()];
+}
+
+/** `getPropertyValue` of a `@font-face`'s descriptor. */
+function faceDeclarationValue(
+  block: string | null | undefined,
+  name: string,
+): string {
+  const prop = faceDescriptorName(name);
+  return faceDeclarations(block).find((d) => d.prop === prop)?.value ?? '';
+}
+
+/** A `@font-face` block with a descriptor set, or null where the value is
+ *  none of its grammar; an empty one removes it. */
+function withFaceDescriptor(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+): string | null {
+  const prop = faceDescriptorName(name);
+  const raw = value.trim();
+  const said = raw ? faceDescriptor(prop, raw) : '';
+  if (said === null) return null;
+  const decls = faceDeclarations(block);
+  const at = decls.findIndex((d) => d.prop === prop);
+  const kept = decls.filter((d) => d.prop !== prop);
+  if (raw) {
+    kept.splice(at < 0 ? kept.length : at, 0, {
+      prop,
+      value: said ?? raw,
+      important: false,
+    });
+  }
+  return serializeDeclarations(kept);
+}
+
 /** The properties a block declares, in order, joined by commas. */
 function declarationNames(block: string | null | undefined): string {
   return declarationsIn(block)
@@ -2870,6 +2940,9 @@ export class DomShared {
  * one comes due early by the wall clock.
  */
 export const timerClock = {
+  now(): number {
+    return performance.now();
+  },
   arm(step: () => void, ms: number): unknown {
     return setTimeout(step, ms);
   },
@@ -2901,6 +2974,11 @@ export class DomHost {
    *  (`adoptedSheet`). */
   private _adoptedSheets = new Map<number, AdoptedSheet>();
   private _timers = new Map<number, unknown>();
+  /** When each timer armed now comes due, and its step, by its id: what a
+   *  freeze takes off the clock (`pauseTimers`). */
+  private _due = new Map<number, { at: number; fire: () => void }>();
+  /** What each timer had left as the document was frozen, while it is. */
+  private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
   /** What a page's `MediaSource`s were appended (`clips.ts`), and the files
    *  the player is handed them in. */
@@ -3065,6 +3143,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** What had the focus as the document went into the back-forward cache,
+   *  until something else is told of the focus (`dispatch`). */
+  private _keptFocus: Element | null = null;
   /** The document in the back-forward cache let go of, with the page it is
    *  in (`ScriptRunner._letGo`): what it holds another asked about. */
   letGo: (() => void) | null = null;
@@ -3293,6 +3374,22 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
+    // a document's fully active state changes, its focused area of the
+    // document will stay the same"): the blur `<Html>` reports as it is
+    // hidden is never told, nor the focus of the same element as it is
+    // shown again (WPT's `back-forward-cache/focus.html`)
+    if (event.type === 'focusout' || event.type === 'focusin') {
+      if (this.entries?.frozen) {
+        if (event.type === 'focusout') this._keptFocus = event.target;
+        return true;
+      }
+      const kept = this._keptFocus;
+      this._keptFocus = null;
+      if (event.type === 'focusin' && kept && event.target === kept) {
+        return true;
+      }
+    }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
     // this document, whose view core's focus never went into, hears it in
@@ -4092,6 +4189,10 @@ export class DomHost {
     this.entries.call('__selectionMoved', null);
   }
   private _selectionHeard = false;
+  /** Whether the page's frame has its first contentful paint still to
+   *  mark (`paintTiming`), and what it was last answered. */
+  private _paintsOwed = false;
+  private _paintsSeen: 0 | 1 | 2 = 0;
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
   private _slotsWatched = false;
@@ -4108,6 +4209,17 @@ export class DomHost {
 
   renderingMoved(): void {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
+    // what the page's first paints are marked by, which only a paint
+    // moves, and nothing else wakes a frame for
+    if (this._paintsOwed) {
+      const state = this._handle.paintTiming?.() ?? 0;
+      if (state > this._paintsSeen) {
+        this._paintsSeen = state;
+        this._viewportsWoken = true;
+        this.entries.call('__rendering', null);
+        return;
+      }
+    }
     for (const [id, was] of this._viewports) {
       if (this._viewportKey(id) === was) continue;
       this._viewportsWoken = true;
@@ -4689,6 +4801,47 @@ export class DomHost {
     this._leaving = true;
   }
 
+  private _arm(id: number, fire: () => void, ms: number): void {
+    if (this._paused) {
+      // armed while frozen, by a task under way as the document went
+      this._paused.set(id, ms);
+      this._due.set(id, { at: 0, fire });
+      return;
+    }
+    this._timers.set(id, timerClock.arm(fire, ms));
+    this._due.set(id, { at: timerClock.now() + ms, fire });
+  }
+
+  /**
+   * The document is frozen for the back-forward cache, and its timers stop
+   * where they are: HTML's timer initialisation steps wait until the document
+   * has been fully active for the timeout, so what a timer has left as the
+   * document goes is what it waits once it is shown again (`resumeTimers`),
+   * and the time it was kept counts for nothing. WPT's
+   * `back-forward-cache/timers.html` holds a timer to that.
+   */
+  pauseTimers(): void {
+    if (this._paused) return;
+    const now = timerClock.now();
+    this._paused = new Map();
+    for (const [id, handle] of this._timers) {
+      timerClock.disarm(handle);
+      this._paused.set(id, Math.max(0, (this._due.get(id)?.at ?? now) - now));
+    }
+    this._timers.clear();
+  }
+
+  /** It is shown again, and each timer waits what it had left. */
+  resumeTimers(): void {
+    const paused = this._paused;
+    if (!paused) return;
+    this._paused = null;
+    for (const [id, left] of paused) {
+      const due = this._due.get(id);
+      if (due) this._arm(id, due.fire, left);
+    }
+  }
+
   /** The document is frozen for the back-forward cache, and its WebTransport
    *  sessions go (`PageTransports.contextCleanup`). */
   contextCleanup(): void {
@@ -4736,6 +4889,8 @@ export class DomHost {
     }
     for (const timer of this._timers.values()) timerClock.disarm(timer);
     this._timers.clear();
+    this._due.clear();
+    this._paused = null;
     for (const fetch of this._fetches.values()) fetch.abort();
     this._fetches.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
@@ -6156,17 +6311,27 @@ export class DomHost {
       // the same of a rule's block, handed over as its text, which the
       // facade writes back to the rule itself (`replaceRule`)
       case 'blockValue':
-        return declarationValue(text(a), text(b));
+        return c === 'font-face'
+          ? faceDeclarationValue(text(a), text(b))
+          : declarationValue(text(a), text(b));
       case 'blockPriority':
-        return declarationPriority(text(a), text(b));
+        return c === 'font-face' ? '' : declarationPriority(text(a), text(b));
       case 'blockNames':
-        return declarationNames(text(a));
+        return b === 'font-face'
+          ? faceDeclarations(text(a))
+              .map((d) => d.prop)
+              .join(',')
+          : declarationNames(text(a));
       // the style fields a property sets, joined by commas, a shorthand's
       // its longhands': what replacing an animation counts properties by
       case 'longhands':
         return fieldsOfProperty(text(a)).join(',');
       case 'blockText':
-        return declarationText(text(a));
+        return b === 'font-face'
+          ? serializeDeclarations(faceDeclarations(text(a)))
+          : declarationText(text(a));
+      case 'faceBlockSet':
+        return withFaceDescriptor(text(a), text(b), text(c));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
       // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
@@ -8399,6 +8564,17 @@ export class DomHost {
           this._renderBlocking.blocked(a === true) ||
           this._handle.renderBlocked() === true
         );
+      // what the document has painted, as Paint Timing has it: what the
+      // page's frame marks its first paint and its first contentful paint
+      // by, and the host asks again after each paint until both are marked
+      // — `a` is true once it has, which asks nothing
+      case 'paintTiming': {
+        this._paintsOwed = a !== true;
+        if (a === true) return null;
+        const state = this._handle.paintTiming?.() ?? null;
+        this._paintsSeen = state ?? 0;
+        return state;
+      }
       // what a render-blocking element fetches settled
       case 'renderUnblock': {
         const node = this._nodes.get(Number(a));
@@ -8754,6 +8930,12 @@ export class DomHost {
       case 'mediaState': {
         const el = this._element(a);
         const name = text(b);
+        // a video has a frame to show (`mediaReady`): contentful to Paint
+        // Timing from then on
+        if (name === 'framed') {
+          if (el && tagOf(el) === 'video') FRAMED_VIDEOS.add(el);
+          return null;
+        }
         if (name === 'paused' || name === 'muted') {
           this._handle.setMediaState(el, { [name]: c === true });
           // `:muted` reads it, told as an attribute nothing has
@@ -9194,6 +9376,11 @@ export class DomHost {
         return this.url;
       // the document's address changed by its own history. Never to another
       // origin: this is what every check of a document's origin reads
+      // the page's document went to a fragment of itself: its view draws
+      // `:target` and seeks the text directives there (`fragmentShown`)
+      case 'fragmentShown':
+        this._seams.handle.fragmentShown?.(text(a));
+        return null;
       case 'setLocation': {
         const to = text(a);
         if (originOf(to) !== originOf(this.url)) {
@@ -9575,11 +9762,14 @@ export class DomHost {
         const fire = () => {
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
-          if (repeat) this._timers.set(id, timerClock.arm(fire, ms));
-          else this._timers.delete(id);
+          if (repeat) this._arm(id, fire, ms);
+          else {
+            this._timers.delete(id);
+            this._due.delete(id);
+          }
           this.entries?.call('__timer', [id]);
         };
-        this._timers.set(id, timerClock.arm(fire, ms));
+        this._arm(id, fire, ms);
         return null;
       }
       case 'clearTimer': {
@@ -9588,6 +9778,8 @@ export class DomHost {
           timerClock.disarm(timer);
           this._timers.delete(Number(a));
         }
+        this._due.delete(Number(a));
+        this._paused?.delete(Number(a));
         return null;
       }
       // --- observers
@@ -11662,11 +11854,17 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
-    // never from inside the op that sent it
+    // never from inside the op that sent it, and before the document's
+    // `load`, which waits for it (`navigateToJavascript`)
+    this.onLoadDelayed?.(true);
     setTimeout(() => {
-      if (this._disposed || this._frames.get(frame) !== doc) return;
-      if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-      else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      try {
+        if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
+        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      } finally {
+        this.onLoadDelayed?.(false);
+      }
     }, 0);
   }
 
@@ -12000,6 +12198,18 @@ export class DomHost {
       this._frameDone(frame);
       this._javascriptSent(frame, this._resolve(raw.trim()));
       return;
+    }
+    // and by its first one too, which still shows its `about:blank` and
+    // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
+    // `javascript:` URL is navigated to whether or not it is the first)
+    if (
+      !navigated &&
+      frame.name !== 'object' &&
+      raw !== null &&
+      /^javascript:/i.test(raw.trim()) &&
+      this._frames.has(frame)
+    ) {
+      this._javascriptSent(frame, this._resolve(raw.trim()));
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -12889,14 +13099,15 @@ export class DomHost {
 
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
-   * anything but a sheet, whose `<Html>` holds to its own: asked for, so
+   * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
+   * a sheet, an image, a script, a font): asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
   private _preloadLink(el: Element): void {
     const { rel, href } = el.attribs;
-    if (!rel || !href || isForeign(el) || isStylePreload(el)) return;
+    if (!rel || !href || isForeign(el) || preloadKind(el)) return;
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     if (!prefetch && !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)) {
       return;
@@ -14587,9 +14798,13 @@ export class DomHost {
 
   /** Another document's change to the storage of this one's origin, told
    *  to the page as a `storage` event — its tab's, for `sessionStorage`,
-   *  which only this process's documents share. */
+   *  which only this process's documents share. A document in the
+   *  back-forward cache is told nothing, then or once it is shown again
+   *  (HTML 12.2.1: the event goes to each window whose document is fully
+   *  active, WPT's `back-forward-cache/storage-events.html`). */
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
+    if (this.entries?.frozen) return;
     if (change.origin !== this._origin()) return;
     this.entries?.call('__storage', [
       change.kind,

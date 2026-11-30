@@ -2248,14 +2248,15 @@ function linesOf(
       // there is no break before it (a first line's `text-indent` is room
       // taken, and no content); nor is there one in an element that does
       // not wrap, whose `white-space` decides the break between two
-      // things in it (CSS Text 3, 5.1): a `nowrap` row of inline-blocks
-      // overflows, as a carousel's does, and does not wrap
+      // things in it (CSS Text 3, 5.1), the nearest holding both
+      // (`breakDecider`): a `nowrap` row of inline-blocks overflows, as a
+      // carousel's does, and does not wrap
       // and none after a character that keeps it beside what follows
       // (`ATOMIC_GLUE`)
       if (
         open.x !== open.indent &&
         open.x + pendingWidth + outer > roomWidth + FIT_SLACK &&
-        wraps((box.parent ?? block).style) &&
+        wraps(breakDecider(lineItems, index, box, block).style) &&
         !open.glued
       ) {
         close();
@@ -4164,6 +4165,37 @@ function textAfterEdges(
     break;
   }
   return runs.length ? runs : null;
+}
+
+/**
+ * The box whose `white-space` says whether a line may break before the
+ * inline-block at `index`: the nearest one holding both it and what is
+ * before it on the line (CSS Text 3, 5.1). Two images, each in a
+ * `white-space: pre` span, side by side in a block that wraps, may be
+ * broken between, where the second's own span kept them on one line (WPT's
+ * `line-breaking-030`); a row of them in one `nowrap` box may not.
+ */
+function breakDecider(
+  items: readonly Item[],
+  index: number,
+  box: Box,
+  block: Box,
+): Box {
+  const own = box.parent ?? block;
+  let before: Box | null = null;
+  for (let i = index - 1; i >= 0 && !before; i -= 1) {
+    const item = items[i];
+    if (item.kind === 'text' || item.kind === 'atomic') before = item.box;
+  }
+  if (!before) return own;
+  const around = new Set<Box>();
+  for (let at: Box | null = before; at && at !== block; at = at.parent) {
+    around.add(at);
+  }
+  for (let at: Box | null = own; at && at !== block; at = at.parent) {
+    if (around.has(at)) return at;
+  }
+  return block;
 }
 
 /**
