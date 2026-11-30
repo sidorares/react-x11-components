@@ -3218,10 +3218,13 @@ test('a box cut where it holds nothing keeps its border whole: one whose top bor
       '<div id="b" style="border:10px solid;height:100px"></div></div></body></html>',
     500,
   );
-  const el = view(node);
-  const rects = el
-    .elementRects(findById(el.document, 'b') as never)!
-    .map((r) => [r.x, r.y, r.width, r.height]);
+  const box = boxOf(view(node), 'b') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
   // its top border in the second column, its bottom one in the third
   assert.deepStrictEqual(rects, [
     [110, 0, 100, 100],
