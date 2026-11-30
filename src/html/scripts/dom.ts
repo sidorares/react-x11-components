@@ -405,6 +405,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'rects',
     'svg',
     'svgLength',
     'smil',
@@ -11872,6 +11873,25 @@ export function installDom(
       return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
+      // a rectangle a fragment: each piece columns broke a box into, each
+      // line an inline box is on (CSSOM View 6.1)
+      const flat = String(call('rects', this._id) ?? '');
+      if (flat) {
+        const n = flat.split(',').map(Number);
+        const v = viewport();
+        const out: Any[] = [];
+        for (let i = 0; i + 3 < n.length; i += 4) {
+          out.push(
+            new DOMRect(
+              n[i] - v.scrollX,
+              n[i + 1] - v.scrollY,
+              n[i + 2],
+              n[i + 3],
+            ),
+          );
+        }
+        return listMade(DOMRectList, out, null, false, null);
+      }
       const r = docRect(this);
       return listMade(
         DOMRectList,
@@ -12098,7 +12118,9 @@ export function installDom(
           ok(x) ? x : pageScrollX(v),
           ok(y) ? y : pageScrollY(v),
           undefined,
-          relative,
+          // relative, from where it began as the page reads it, which the
+          // pane a scroll earlier in the task asked to move may not be at
+          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
         );
         return;
       }
@@ -13829,16 +13851,31 @@ export function installDom(
       this.textContent = v;
     }
     override toString(): string {
-      return (this as Any).href;
+      return hyperlinkString(this, HTMLAnchorElement);
     }
   }
   /** An image map's area: a hyperlink as an `<a>` is, but no `<a>`, with
    *  none of the `name`, `text` or `rev` one has. */
   class HTMLAreaElement extends HTMLElement {
     override toString(): string {
-      return (this as Any).href;
+      return hyperlinkString(this, HTMLAreaElement);
     }
   }
+  /** A hyperlink's stringifier (Web IDL 3.7.6, "stringifier"): of one of
+   *  its interface's and nothing else, its `href` as the interface's own
+   *  getter reads it, whatever a page put on the object over it. */
+  const hyperlinkString = (link: Any, Kind: Any): string => {
+    if (!(link instanceof Kind)) {
+      throw new TypeError(
+        "Illegal invocation: 'toString' called on an object that does not implement the interface.",
+      );
+    }
+    for (let at = Kind.prototype; at; at = Object.getPrototypeOf(at)) {
+      const own = Object.getOwnPropertyDescriptor(at, 'href');
+      if (own?.get) return str(own.get.call(link));
+    }
+    return '';
+  };
   // HTMLHyperlinkElementUtils is a mixin, each interface's own: each part
   // but the origin set as well, which sets the `href` to the address with
   // it, and nothing where the link has none (HTML 4.6.6)
@@ -16272,9 +16309,12 @@ export function installDom(
     for (let i = combined.length - 1; i >= 0 && at < 0; i -= 1) {
       if (flatlyIn(combined[i], el)) at = i;
     }
+    // the source counts itself (HTML's "topmost popover ancestor" checks
+    // the source and its ancestors, the new popover its ancestors alone):
+    // a popover shown from another popover is that one's child
     if (source) {
       for (let i = combined.length - 1; i > at; i -= 1) {
-        if (flatlyIn(combined[i], source)) {
+        if (combined[i] === source || flatlyIn(combined[i], source)) {
           at = i;
           break;
         }
@@ -17665,7 +17705,7 @@ export function installDom(
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
-      length: () => 0,
+      length: () => childFramesOf(current).length,
       innerWidth: () => size()[0],
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
@@ -18071,7 +18111,12 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      seen: (_key, value) => value,
+      // what its window has not got may be one of its own frames' windows,
+      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
+      seen: (key, value) =>
+        value !== undefined || typeof key !== 'string'
+          ? value
+          : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -18456,6 +18501,18 @@ export function installDom(
         configurable: true,
       });
     }
+    let ancestorsKept: { key: string; list: Any } | null = null;
+    Object.defineProperty(loc, 'ancestorOrigins', {
+      get(): Any {
+        ancestorsKept = ancestorOriginsList(
+          ancestorsKept,
+          str(call('ancestorOrigins', frame._id)),
+        );
+        return ancestorsKept.list;
+      },
+      enumerable: true,
+      configurable: true,
+    });
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -28444,6 +28501,9 @@ export function installDom(
     /** What `document.write` has written since `open`, where a page
      *  opened a document of its own: parsed at `close`. */
     _written: string | null = null;
+    /** Whether what is written since `open` goes to the host's parser of
+     *  the document (`frameWrite`): undefined until the first write asks. */
+    declare _parsing: boolean | undefined;
     /** Where the document is in its life as a navigation leaves it (HTML
      *  7.4.2.4, "unload a document"): its `pageshow` told and no
      *  `pagehide` since ("page showing"), its visibility, how many of the
@@ -29115,6 +29175,13 @@ export function installDom(
         // written since `open` is its markup at `close`, and a write to
         // one not opened opens it, as HTML's has it
         if (this._written == null) this.open();
+        // read there and then by the document's own parser, which runs
+        // the scripts it closes (`DomHost._frameWrite`), where the host
+        // has one for it; else its markup is taken whole at `close`
+        if (this._parsing !== false) {
+          this._parsing = call('frameWrite', this._id, text) === true;
+          if (this._parsing) return;
+        }
         this._written += text;
         return;
       }
@@ -29141,6 +29208,10 @@ export function installDom(
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
         this._written = '';
+        this._parsing = undefined;
+        // at the address of the document whose script opened it (HTML
+        // 8.4.2, "document open steps")
+        if (this._ownUrl === undefined) this._ownUrl = String(call('location'));
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
@@ -29159,6 +29230,9 @@ export function installDom(
       if (this === document || this._written == null) return;
       const markup = this._written;
       this._written = null;
+      const parsing = this._parsing;
+      this._parsing = undefined;
+      if (parsing && call('frameClose', this._id) === true) return;
       // nothing written leaves what the page put there, or the empty
       // document the parser makes of no input
       if (markup || !this.documentElement) {
@@ -31450,6 +31524,36 @@ export function installDom(
     const frame = wrap(Number(call('frameElement', doc._id)));
     return !!frame && frame.isConnected && frameDocumentOf(frame) === doc;
   };
+  /** Whether a document of the realm's is fully active all the way up: its
+   *  frame's document is, and so on to this realm's own (HTML 7.3.3). */
+  const activeToTheTop = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      if (at === document) return documentFullyActive(at);
+      if (!frameFullyActive(at)) return false;
+      at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
+    }
+    return false;
+  };
+  /** A document's child navigables' containers, in tree order, which its
+   *  window's `length` and indices count (HTML 7.2.3.3): none where it is
+   *  not fully active, a removed frame's. */
+  const childFramesOf = (doc: Any): Any[] =>
+    doc && activeToTheTop(doc)
+      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      : [];
+  /** The window of a document's child navigable a key names: by its index,
+   *  else by its name. */
+  const childWindowOf = (doc: Any, key: string): Any => {
+    const first = key.charCodeAt(0);
+    const index = first >= 48 && first <= 57 && `${+key}` === key;
+    if (!index && !doc) return undefined;
+    const frames = childFramesOf(doc);
+    if (index) return frames[+key]?.contentWindow ?? undefined;
+    for (const f of frames) {
+      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+    }
+    return undefined;
+  };
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
@@ -32562,6 +32666,32 @@ export function installDom(
       );
     }
   };
+
+  /** A location's `ancestorOrigins` (HTML 7.2.4): its document's list, as a
+   *  `DOMStringList` that stays one object while the list is the same. */
+  const ancestorOriginsList = (
+    kept: { key: string; list: Any } | null,
+    json: string,
+  ): { key: string; list: Any } => {
+    if (kept && kept.key === json) return kept;
+    const origins = (JSON.parse(json) as Any[]).map(str);
+    return {
+      key: json,
+      list: listMade(DOMStringList, origins, null, false, null),
+    };
+  };
+  let ancestorsKept: { key: string; list: Any } | null = null;
+  Object.defineProperty(location, 'ancestorOrigins', {
+    get(): Any {
+      ancestorsKept = ancestorOriginsList(
+        ancestorsKept,
+        str(call('ancestorOrigins', 0)),
+      );
+      return ancestorsKept.list;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   /** A `URLPatternInit`'s members, in the order WebIDL reads a
    *  dictionary's, and a pattern's parts, in the order the IDL has them. */
@@ -47118,7 +47248,8 @@ export function installDom(
     /** How many steps the joint history has (HTML 7.4.3, "length"), for
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
-      return jointOn ? jointSteps().length : historyOf(this).entries.length;
+      const s = historyOf(this);
+      return jointOn ? jointSteps().length : s.entries.length;
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -52832,6 +52963,16 @@ export function installDom(
     return audio;
   } as Any;
   Audio.prototype = HTMLAudioElement.prototype;
+  // a `[LegacyFactoryFunction]`'s `prototype` is its interface's, and
+  // neither writable, enumerable nor configurable (Web IDL 3.7.2), as a
+  // class's is
+  for (const made of [Image, Option, Audio]) {
+    Object.defineProperty(made, 'prototype', {
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+  }
   define('Image', Image);
   define('Option', Option);
   define('Audio', Audio);
@@ -54972,23 +55113,31 @@ export function installDom(
 
   // where the document has got to: `DOMContentLoaded`, then `load`
   entry('__ready', () => {
-    const [state, framed] = input();
+    const [state, framed, phase] = input();
+    // `interactive` is told in two steps where the parse ended with scripts
+    // to run once it has: the readiness, before them, and the rest after
+    // (HTML 13.2.7, "the end")
+    const readiness = phase === 'readiness';
+    const told = state === 'interactive' && document._ready === 'interactive';
     document._ready = state;
     // the size the first resize steps compare with, where no frame took it
-    if (state === 'interactive') watchViewport(ownViewport);
+    if (state === 'interactive' && !told) watchViewport(ownViewport);
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
-    if (state === 'interactive' && textTracksOf) {
+    if (state === 'interactive' && !told && textTracksOf) {
       textTracksOf.sweep(document.getElementsByTagName('track'));
     }
-    noteReadiness(
-      navigationTimingOf(document, String(call('location')), pageArrival()),
-      state,
-      now(),
-    );
-    const change = new Event('readystatechange');
-    change.isTrusted = true;
-    dispatch(document, change);
+    if (!told) {
+      noteReadiness(
+        navigationTimingOf(document, String(call('location')), pageArrival()),
+        state,
+        now(),
+      );
+      const change = new Event('readystatechange');
+      change.isTrusted = true;
+      dispatch(document, change);
+    }
+    if (readiness) return true;
     if (state === 'interactive') {
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;
@@ -55425,7 +55574,12 @@ export function installDom(
   // and the window's own methods a script calls by name, which answer for
   // the frame's viewport and not the page's
   entry('__frameScript', () => {
-    const [id, code, url] = input();
+    const [id, given, url, scoped] = input();
+    // a script of a document a script opened and wrote, whose names reach
+    // what that document's own scripts set on its window first
+    // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
+    // there, which the frame's next script calls by name
+    const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
     const win = windowOfDocument(doc);

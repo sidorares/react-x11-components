@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
-import { featuresOf } from '../../src/html/layout/inline.js';
+import { featuresOf, runFor } from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -169,6 +169,68 @@ test('the font shorthand resets what it does not name', async () => {
   // and `font: inherit` takes all of it, the line height's unit included —
   // 40 read as a multiple would be lines 800px tall
   assert.deepStrictEqual(style('inherits'), inherited);
+});
+
+metric(
+  'font-size-adjust sets the text at a size, and its ex, ch and cap, and nothing an em reads',
+  async () => {
+    // CSS Fonts 5, 2.5: the first available font scaled so that its metric
+    // is the aspect said, of the computed `font-size`, which stays as it was
+    const { node } = await render(
+      '<style>span { font: 40px/40px serif; display: inline-block }' +
+        ' div { font: 100px/1 serif; width: 2ch; height: 1ex }</style>' +
+        '<span id="a">xxxx</span><span id="b" style="font-size-adjust: 0.9">xxxx</span>' +
+        '<span id="c" style="font-size-adjust: from-font">xxxx</span>' +
+        '<span id="z" style="font-size-adjust: 0">xxxx</span>' +
+        '<div id="ex"></div><div id="half" style="font-size-adjust: 0.5"></div>' +
+        '<div id="cap" style="font-size-adjust: cap-height 0.5; height: 1cap"></div>' +
+        '<div id="em" style="font-size-adjust: 0.5; width: 1em"></div>',
+    );
+    const el = view(node);
+    const box = (id: string) =>
+      boxOf(el, id) as unknown as {
+        width: number;
+        height: number;
+        style: ComputedStyle;
+      };
+    const aspect = box('ex').height / 100;
+    assert.ok(aspect > 0.3 && aspect < 0.7, `serif's x-height ${aspect}`);
+    const wide = box('a').width;
+    assert.ok(
+      Math.abs(box('b').width - (wide * 0.9) / aspect) <= 1,
+      `${box('b').width} for ${wide} at ${aspect}`,
+    );
+    // the font's own aspect, which is no change at all
+    assert.strictEqual(box('c').width, wide);
+    assert.strictEqual(box('z').width, 0);
+    // a line's height is the computed size's
+    assert.strictEqual(box('z').height, 40);
+    assert.strictEqual(box('b').style.fontSize, 40);
+    assert.ok(Math.abs(box('b').style.textSize - (40 * 0.9) / aspect) < 0.01);
+    // an ex is the aspect of the size, whatever the font's own
+    assert.ok(
+      Math.abs(box('half').height - 50) < 0.01,
+      `${box('half').height}`,
+    );
+    assert.ok(
+      Math.abs(box('half').width - (box('ex').width * 0.5) / aspect) <= 1,
+    );
+    assert.ok(Math.abs(box('cap').height - 50) < 0.01, `${box('cap').height}`);
+    assert.strictEqual(box('em').width, 100);
+  },
+);
+
+test("a from-font aspect is the element's own font's, which its children inherit", async () => {
+  const { node } = await render(
+    '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +
+      '<p id="c" style="font-size: 50px">x</p></div>',
+  );
+  const el = view(node);
+  const adjust = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style.fontSizeAdjust;
+  const own = adjust('p');
+  assert.ok(own && typeof own.value === 'number', 'a number');
+  assert.deepStrictEqual(adjust('c'), own);
 });
 
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
@@ -561,6 +623,58 @@ metric(
     assert.strictEqual(asked.filter((a) => a === 'warm 600 normal').length, 1);
   },
 );
+
+test("font-variation-settings is handed to the text engine with the run, over a face's own point", async () => {
+  // CSS Fonts 4, 7.7: what the page names is applied last, over what the
+  // weight and the width set a face of the document's at
+  const { node } = await render(
+    "<div style=\"font-variation-settings: 'UPWD' 350, 'wght' 300, 'UPWD' 100\">" +
+      '<p id="a">a</p><p id="b" style="font: 12px serif">b</p>' +
+      '<p id="c" style="font-variation-settings: normal">c</p></div>' +
+      '<p id="d" style="font-variation-settings: \'UPWD\' 100, \'wght\' 300">d</p>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  const run = (id: string) => runFor('x', style(id));
+  assert.deepStrictEqual(run('a').variations, { UPWD: 100, wght: 300 });
+  // `font` sets it back, and `normal` is none
+  assert.strictEqual(run('b').variations, undefined);
+  assert.strictEqual(run('c').variations, undefined);
+  // one object for one value, as the engine compares runs' variations
+  assert.strictEqual(run('a').variations, run('d').variations);
+  // and below the layout cache, the page's axes over the face's point
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { variations?: unknown }[]) {
+      seen.push(...content.map((r) => r.variations));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  // one setting a face, as `WebFonts.setting` keeps them
+  const point = { family: 'f', variations: { wght: 700, wdth: 80 } };
+  const faces = {
+    active: true,
+    ranged: false,
+    setting: () => point,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  };
+  const laid = fontAxes(engine, faces);
+  laid.layout(
+    [
+      { ...run('a'), family: 'f' },
+      { ...run('d'), family: 'f' },
+    ],
+    {},
+    {},
+  );
+  assert.deepStrictEqual(seen[0], { wght: 300, wdth: 80, UPWD: 100 });
+  assert.strictEqual(seen[0], seen[1]);
+});
 
 test("a root-relative size is the root's under a monospace parent, which scales only what is relative to it", async () => {
   // WPT's css-fonts/rlh-in-monospace.html: the generic monospace sets a

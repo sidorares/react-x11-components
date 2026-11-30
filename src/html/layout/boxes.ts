@@ -1045,7 +1045,12 @@ export type ShapeStyler = (box: Box) => ShapeStyles | null;
 
 /** A `<mask>`'s `mask-type` as the document's rules give it, which
  *  `maskDrawing` composites it by; null where they give it none. */
-export type MaskTyper = (mask: Element) => 'alpha' | 'luminance' | null;
+export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
+  /** And what they give the mask and all it holds: the styles of the
+   *  drawing it is in, which its drawing for a mask layer is drawn with
+   *  (`maskDrawing`). */
+  shapes?: (mask: Element) => ShapeStyles | null;
+};
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
  *  asked of, which are the ones painted: a box restyled where it is has
@@ -4393,7 +4398,7 @@ class Builder {
     const cascade = this._options.cascade;
     const styles = this._styles;
     const kept = new WeakMap<Element, ShapeStyles | null>();
-    return (mask) => {
+    const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
         let at = mask.parent as Element | null;
@@ -4409,9 +4414,14 @@ class Builder {
         shapes = cascade.shapeStyles(root, own.style, copies);
         kept.set(root, shapes);
       }
-      const type = shapes?.of.get(mask)?.['mask-type'];
+      return shapes;
+    };
+    const typer: MaskTyper = (mask) => {
+      const type = shapesOf(mask)?.of.get(mask)?.['mask-type'];
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
+    typer.shapes = shapesOf;
+    return typer;
   }
 
   /** `BoxTree.firstLineStyler`, over this build's cascade. */
@@ -4543,7 +4553,12 @@ class Builder {
       }
       return;
     }
-    if (isRelative(style) || style.translate || style.transform) {
+    if (
+      isRelative(style) ||
+      style.translate ||
+      style.transform ||
+      style.motion
+    ) {
       this._relative = true;
     }
     if (outOfPlane(style)) this._tilted = true;
@@ -4705,7 +4720,8 @@ class Builder {
       }
     }
     // a translation is moved by the same pass
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     if (style.readingFlow !== 'normal') this._readingFlow = true;
     if (style.anchorNames !== null || mayAnchorImplicitly(style)) {
@@ -5193,11 +5209,12 @@ class Builder {
     }
 
     const size = this._options.controlSize(el, replaced, style);
-    // a range runs along its own lines, and a frame is laid out across
-    // what it draws down the page (`makeFrame`)
-    const across =
-      replaced === 'range' &&
-      verticalMode(style.writingMode) !== this._inOrthogonal(into);
+    // a control runs along its own lines — a field, a range, a button —
+    // and a frame is laid out across what it draws down the page
+    // (`makeFrame`): a vertical one in a horizontal flow is as tall as a
+    // horizontal one is wide, as all three engines size it (WPT's
+    // css-writing-modes/forms/text-input-block-size)
+    const across = verticalMode(style.writingMode) !== this._inOrthogonal(into);
     box.intrinsic = {
       width: across ? size.height : size.width,
       height: across ? size.width : size.height,
@@ -5417,7 +5434,8 @@ class Builder {
   private _backdrop(el: Element, elementStyle: ComputedStyle, into: Box): void {
     const style = this._options.cascade.backdropStyleFor(el, elementStyle);
     if (style.display === 'none') return;
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     const box = new Box(boxKindFor(style.display), null, style);
     box.pseudo = 'backdrop';
@@ -5442,7 +5460,8 @@ class Builder {
     const tree = this._options.transition?.(el, into.style);
     if (!tree || tree.style.display === 'none') return;
     const make = (style: ComputedStyle, parent: Box, key: string): Box => {
-      if (style.translate || style.transform) this._relative = true;
+      if (style.translate || style.transform || style.motion)
+        this._relative = true;
       if (outOfPlane(style)) this._tilted = true;
       const box = new Box(boxKindFor(style.display), null, style);
       box.pseudo = 'view-transition';
@@ -5540,7 +5559,8 @@ class Builder {
       }
     }
     // a translation is moved by the same pass
-    if (style.translate || style.transform) this._relative = true;
+    if (style.translate || style.transform || style.motion)
+      this._relative = true;
     if (outOfPlane(style)) this._tilted = true;
     // a `::before` or an `::after` is an anchor as its element is, and is
     // anchored to its element as its implicit anchor
