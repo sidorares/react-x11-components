@@ -2050,7 +2050,10 @@ did nothing. The render that mounts a widget or a stop hands the focus on,
 and `activeElement` answers for it until then. **Wait for what takes it, as
 for a layout, and never for a count of turns.** Anything that moves the focus
 before then goes through `Forms.focused` or `letGo`, which take the debt
-back, and a press on the document does, as it lands (`pressLanded`).
+back, and a press on the document does, as it lands (`pressLanded`). A
+dialog with nothing in it to focus takes the focus itself the same way
+(HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
+something else does or it closes, which lets it go (`closeDialog`).
 
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
@@ -4144,7 +4147,12 @@ core's `value` setter, since a counter in every key mounted each control in
 the document again, and the focus went with the button pressed. **A control whose
 state a selector reads tells what it did as a change** (`touch`'s records):
 `checked`, `selected`, a `<details>`'s `open`, restyled as any attribute is,
-where a tick styled, built and laid out the whole document.
+where a tick styled, built and laid out the whole document. **A submission
+where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
+navigate"): a timer by the form's id (`plannedNavigations`), which the next
+submission of the same form cancels before it plans its own, so a `submit()`
+in a click handler gives way to the button's. Keyed by the id, since what
+plans it holds the form's wrapper or the proxy over it.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -4269,6 +4277,14 @@ And **a mouse's coordinates are floored and a pointer's are not**, and both
 carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
+
+**A user's wheel is cancelable only where a listener on its way may cancel
+it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
+would run**: a target with no listener of the type is heard by its legacy
+name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
+passive makes a `wheel` cancelable. Anything new that `invoke` hears under
+another name is counted there too, or a page's listener reads an event it
+cannot cancel.
 
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
@@ -4780,8 +4796,12 @@ closes a way out a DOM binding opens by accident:
   runs for a key that is no array index, and own keys are the indices and a
   page's expandos, never the facade's fields: **anything new the facade keeps
   on a wrapper begins with `_`**, or `Object.getOwnPropertyNames(form)` lists
-  it. A form's named properties override its members, which the facade reads
-  itself, so they are not here.
+  it. A form's named properties (`formNamedItem`, HTML 4.10.3) are found only
+  for a name nothing on its prototype chain has, and never for one that
+  begins with `_`: HTML has them override its members, and the facade reads
+  those members itself through the proxy, so `<input name=submit>` would take
+  `submit()` from the facade's own code. **Anything new the facade reads off a
+  form reads a member or a `_` field**, never a name a control could have.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -5430,6 +5450,16 @@ closes a way out a DOM binding opens by accident:
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
   converts them with `convertPixels`**, as `getImageData`, `putImageData`,
   `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
+  **A draw under a context's `filter` is painted on a layer of its own**
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  `source-over`, no clip and no shadow, the filter run over what it covers
+  and as far as the filter reaches past it, on the host by `<Html>`'s own
+  filter pass (`canvasFilterRun`), and the layer composited as an image
+  with the context's alpha, operator, shadow and clip, which come after
+  the filter. So **anything new that draws through `_paint` gets the
+  filter**, and one that must not — `clearRect` — says so (`unfiltered`);
+  a fast path that writes pixels itself, as `fillRect`'s does, steps aside
+  where there is a filter.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
