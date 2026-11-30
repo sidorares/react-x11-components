@@ -86,6 +86,7 @@ import {
   LIGHT_DARK,
   lightDark,
   rgbaOf,
+  SYSTEM_COLOR,
   systemColorTable,
   usedColorScheme,
 } from './color.js';
@@ -1120,6 +1121,59 @@ type HighlightField =
 const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
   ...new Set(Object.values(HIGHLIGHT_FIELDS).flat()),
 ];
+
+/**
+ * What a highlight's rules set, in cascade order (`candidates` sorted by
+ * `byCascade`): the colour, the background, its lines and its shadow. A
+ * colour or a background counts only where the declaration that wins it is
+ * one: an invalid value is no declaration, and `revert` goes back to the
+ * user agent's, which has none — so either leaves the paired defaults to
+ * the palette (CSS Pseudo 4, 3.6; css-pseudo/active-selection-053, -054 and
+ * selection-background-color-revert). A function — a `var()`, a
+ * `light-dark()`, a `color-mix()` — is taken as setting it, since what it
+ * comes to is the computed style's to say (highlight-styling-004), and so
+ * is a system colour (`Mark`, `MarkText`).
+ */
+function highlightSets(candidates: readonly Candidate[]): {
+  color: boolean;
+  background: boolean;
+  decorated: boolean;
+  shadowed: boolean;
+} {
+  let color: string | null = null;
+  let background: string | null = null;
+  let decorated = false;
+  let shadowed = false;
+  for (const candidate of candidates) {
+    for (const d of candidate.declarations) {
+      if (d.prop === 'color') color = d.value;
+      else if (d.prop === 'background-color') background = d.value;
+      else if (d.prop === 'background') background = '';
+      else if (DECORATION_PROPS.has(d.prop)) decorated = true;
+      else if (d.prop === 'text-shadow') shadowed = true;
+    }
+  }
+  return {
+    color: setsColour(color),
+    background: setsColour(background),
+    decorated,
+    shadowed,
+  };
+}
+
+/** Whether a highlight's winning colour declaration sets anything: `''`
+ *  for a `background` shorthand, which is taken as setting it. */
+function setsColour(value: string | null): boolean {
+  if (value === null) return false;
+  const v = value.trim().toLowerCase();
+  if (v === 'revert' || v === 'revert-layer') return false;
+  if (v === '' || v.includes('(') || CSS_WIDE_KEYWORDS.has(v)) return true;
+  // a system colour, which the UA's `::target-text` look is written in
+  if (SYSTEM_COLOR.test(v)) return true;
+  return parseColor(value) !== null;
+}
+
+const CSS_WIDE_KEYWORDS = new Set(['inherit', 'initial', 'unset']);
 
 /**
  * A highlight's background, `own` where its rules set one and its parent's
@@ -9067,18 +9121,9 @@ export class Cascade {
     if (!index.size || !index.reaches(el)) return parent;
     const candidates: Candidate[] = [];
     this._matchInto(index, el, candidates);
-    let color = false;
-    let background = false;
-    for (const candidate of candidates) {
-      for (const d of candidate.declarations) {
-        if (d.prop === 'color') color = true;
-        else if (d.prop === 'background' || d.prop === 'background-color') {
-          background = true;
-        }
-      }
-    }
-    if (!color && !background) return parent;
     candidates.sort(byCascade);
+    const { color, background } = highlightSets(candidates);
+    if (!color && !background) return parent;
     const own = this._computeStyle(el, style, false, candidates);
     const ink = color ? own.color : (parent?.color ?? null);
     return {
@@ -9119,21 +9164,10 @@ export class Cascade {
     // no more (CSS Pseudo 4, 3.5): matched on every element, it took the
     // place of what an author's `p::target-text` hands a `<span>` in it
     if (parent) candidates = candidates.filter((c) => !fromUserAgent(c.origin));
-    let color = false;
-    let background = false;
-    let decorated = false;
-    let shadowed = false;
-    for (const candidate of candidates) {
-      for (const d of candidate.declarations) {
-        if (d.prop === 'color') color = true;
-        else if (d.prop === 'background' || d.prop === 'background-color') {
-          background = true;
-        } else if (DECORATION_PROPS.has(d.prop)) decorated = true;
-        else if (d.prop === 'text-shadow') shadowed = true;
-      }
-    }
-    if (!color && !background && !decorated && !shadowed) return parent;
     candidates.sort(byCascade);
+    const { color, background, decorated, shadowed } =
+      highlightSets(candidates);
+    if (!color && !background && !decorated && !shadowed) return parent;
     const own = this._computeStyle(el, style, false, candidates);
     let decoration = parent?.decoration ?? null;
     if (decorated) {

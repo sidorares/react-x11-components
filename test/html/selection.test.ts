@@ -799,6 +799,36 @@ metric('a ::selection colours the band under the text it covers', async () => {
 });
 
 metric(
+  "a ::selection whose colours are invalid or reverted leaves the palette's highlight",
+  async () => {
+    // 3.6, paired defaults: an invalid value is no declaration, and
+    // `revert` goes back to the user agent's, which has none, so neither
+    // sets a colour or a band (css-pseudo/active-selection-053, -054 and
+    // selection-background-color-revert); a valid rule over an invalid one
+    // still sets its band
+    const { fills } = await paintSelected(
+      '<style>body{margin:0}p{margin:0}' +
+        '#a::selection{color:foo}#b::selection{background-color:bar}' +
+        '#c::selection{background-color:#ff0000;background-color:revert}' +
+        '#d::selection{background-color:bar}' +
+        '#d::selection{background-color:#00ff00}</style>' +
+        '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p>',
+      0,
+    );
+    assert.strictEqual(
+      fills.filter((f) => f === '#abcdef').length,
+      3,
+      `a, b and c are the palette's: ${fills}`,
+    );
+    assert.ok(
+      fills.some((f) => /^(#00ff00|rgb\(0, 255, 0\))$/i.test(f)),
+      `d is its own: ${fills}`,
+    );
+    assert.strictEqual(fills.length, 4, `${fills}`);
+  },
+);
+
+metric(
   "a ::selection's background of currentColor is the highlight's colour",
   async () => {
     // CSS Pseudo 4, 3.6: `currentColor` in a highlight is its own colour,
