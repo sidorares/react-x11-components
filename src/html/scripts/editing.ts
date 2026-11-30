@@ -8790,6 +8790,48 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   //@}
   ///// The insertHTML command /////
   //@{
+  /**
+   * The collapsed `range` moved out of each editable inline element it is
+   * in, up to the block it is in, each split there: what is before the
+   * point stays in the element and what is after it goes in a copy of it
+   * after it, and neither half is left where it would hold nothing.
+   */
+  function splitInlineAncestors(range: Any): void {
+    var node = range.startContainer;
+    var offset = range.startOffset;
+    if (node.nodeType == 3) {
+      if (offset > 0 && offset < node.length) node.splitText(offset);
+      offset = getNodeIndex(node) + (offset > 0 ? 1 : 0);
+      node = node.parentNode;
+    }
+    while (
+      node &&
+      node.nodeType == 1 &&
+      isInlineNode(node) &&
+      isEditable(node) &&
+      !isEditingHost(node) &&
+      (isEditable(node.parentNode) || isEditingHost(node.parentNode))
+    ) {
+      var parent = node.parentNode;
+      var index = getNodeIndex(node);
+      if (offset == 0) {
+        offset = index;
+      } else if (offset >= node.childNodes.length) {
+        offset = index + 1;
+      } else {
+        var copy = node.cloneNode(false);
+        while (node.childNodes.length > offset) {
+          copy.insertBefore(node.lastChild, copy.firstChild);
+        }
+        parent.insertBefore(copy, node.nextSibling);
+        offset = index + 1;
+      }
+      node = parent;
+    }
+    range.setStart(node, offset);
+    range.collapse(true);
+  }
+
   commands.inserthtml = {
     preservesOverrides: true,
     action: function (value: Any) {
@@ -8819,6 +8861,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Let descendants be all descendants of frag."
       var descendants = getDescendants(frag);
+
+      // Chromium and Gecko insert markup with elements in it outside the
+      // inline elements the insertion point is in, splitting them there,
+      // so that what is inserted does not take their styles (WPT's
+      // inserthtml-do-not-preserve-inline-styles), where the reference
+      // inserts it inside them. Text alone still goes inside, as it does in
+      // every engine.
+      var outside = Array.prototype.some.call(
+        frag.childNodes,
+        function (node: Any) {
+          return node.nodeType == 1;
+        },
+      );
+      if (outside) splitInlineAncestors(getActiveRange());
 
       // "If the active range's start node is a block node:"
       if (isBlockNode(getActiveRange().startContainer)) {
@@ -8877,6 +8933,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Fix disallowed ancestors of each member of descendants."
       for (var i = 0; i < descendants.length; i++) {
         fixDisallowedAncestors(descendants[i]);
+      }
+
+      // and the caret at the end of the text inserted last, in the inline
+      // elements it is in, as Chromium and Gecko leave it, where the
+      // reference leaves it after them: the styles a page asks about are
+      // the inserted text's (inserthtml-do-not-preserve-inline-styles)
+      if (outside && lastChild.parentNode) {
+        var end = lastChild;
+        while (end.nodeType == 1 && end.lastChild && isInlineNode(end)) {
+          end = end.lastChild;
+        }
+        if (end.nodeType == 3 && end != lastChild) {
+          getActiveRange().setStart(end, end.length);
+          getActiveRange().collapse(true);
+        }
       }
 
       // "Return true."

@@ -478,6 +478,22 @@ test('insertHTML leaves the caret after what it put in, where the next edit goes
   );
 });
 
+test('insertHTML with elements in it splits the inline elements the caret is in and goes between them, and text alone goes inside', async () => {
+  const p = await editor('<b>ac</b>');
+  assert.deepEqual(
+    await p.run(`
+      select(e.firstChild.firstChild, 1);
+      document.execCommand('insertHTML', false, '<i>b</i>');
+      var html = e.innerHTML;
+      var italic = document.queryCommandState('italic');
+      var bold = document.queryCommandState('bold');
+      select(e.lastChild.firstChild, 0);
+      document.execCommand('insertHTML', false, 'xyz');
+      report(html, italic, bold, e.innerHTML);`),
+    ['<b>a</b><i>b</i><b>c</b>', true, false, '<b>a</b><i>b</i><b>xyzc</b>'],
+  );
+});
+
 test('a focused editing host takes the caret, an empty one takes a rule, and one last in the document is edited as any', async () => {
   const p = await open(`<div id=e contenteditable></div>
     <script>
