@@ -1559,9 +1559,15 @@ export function installDom(
    *  the whole page. A user's wheel or touch with none is not cancelable, as
    *  browsers send it. */
   const cancelableOnWay = (target: Any, type: string): boolean => {
+    // a target with no listener of the type is heard by its legacy name's
+    // (`invoke`), whose listeners decide for it: a `mousewheel` listener
+    // that says it is not passive makes a `wheel` cancelable
+    const legacy = LEGACY_EVENT_TYPES[type];
     const active = (at: Any): boolean => {
       if (!at) return false;
-      if (at._listeners?.[type]?.some((l: Listener) => !l.passive)) return true;
+      const own = at._listeners?.[type];
+      const list = !own?.length && legacy ? at._listeners?.[legacy] : own;
+      if (list?.some((l: Listener) => !l.passive)) return true;
       return !!at._handlers?.[type] && !defaultPassive(at, type);
     };
     for (let at = target; at; at = at.parentNode ?? at.host ?? null) {
