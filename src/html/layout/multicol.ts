@@ -468,17 +468,16 @@ function gather(
 ): [Unit, Unit] | null {
   let first: Unit | null = null;
   let last: Unit | null = null;
-  // what overflows a flex container or an item, which a height of their own
-  // holds to less than they hold, goes on into the columns after without
-  // pushing what comes after the box: it is no part of where they break,
-  // as content overflowing a box that is not broken is none (CSS
-  // Fragmentation 3, 4.4)
-  // — the multicol container's own content aside, whose height is what
-  // the columns are to make it
-  if (
-    !box.style.columns &&
-    (box.kind === 'flex' || box.parent?.kind === 'flex')
-  ) {
+  // what overflows a flex item, which a height of its own holds to less
+  // than it holds, goes on into the columns after without pushing what
+  // comes after the item: it is no part of where they break, as content
+  // overflowing a box that is not broken is none (CSS Fragmentation 3,
+  // 4.4) — the multicol container's own content aside, whose height is
+  // what the columns are to make it. Not a flex container's items, which
+  // are its content however tall its height holds it: they are broken,
+  // and grow it where a break pushes something of theirs on (WPT's
+  // css-break/flexbox/multi-line-row-flex-fragmentation-008)
+  if (!box.style.columns && box.parent?.kind === 'flex') {
     clip = Math.min(clip, box.y + box.height);
   }
   // and what overflows a box that clips it at its end, `overflow: clip`,
