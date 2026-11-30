@@ -8529,6 +8529,41 @@ nor in one, and no video is mounted in one: neither runs the matrices.
 The core seam that lifts the round trip — `ctx.filter` — is planned in
 `docs/prd-filter.md`.
 
+**An SVG `<filter>` is a graph this package runs over pixels read back**
+(`src/html/css/svg-filter.ts`): no context here runs one, ntk's least of
+all, and `SvgView` draws nothing of a filtered element. `compileFilter`
+reads a `<filter>` for one element as it is drawn — the region and each
+primitive's subregion in device pixels, from the units, the element's
+bounding box and the matrix its user space is drawn through — and
+`runFilter` runs the primitives over premultiplied planes, each in its
+`color-interpolation-filters` space. Both are pure, and held with no
+display. An HTML box's `url()` is a step of its `filter` list
+(`FilterStep`'s `svg`, compiled for the box into a `graph` by
+`graphStepsFor`), run over the read the colour functions are run over, so
+everything above holds for it. A drawing's element goes another way, since
+`SvgView` hands nothing over but a `<foreignObject>`: the copy stands an
+object for it (`DrawingFilter`), in a group with what comes after the
+filter — its transform, clip, mask and opacity — and the document draws it
+when `SvgView` hands the object over (`drawingFilterPainter`): the element
+alone on a surface the region's size, from a tree of the copy's ids undrawn
+and the element in what it inherits (`solo`), read back, filtered and drawn
+in place. Four things are load-bearing. **A `url()` that names no `<filter>`
+has the whole list ignored** (Filter Effects 1, 4), so a list is compiled
+before anything is read, and null from `compileFor` paints the box as it
+is, where `'none'` — a region of no area, a filter of no primitive — paints
+nothing. **A region is ink**: a box's bounds take its filters' regions in
+(`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
+**What an `feImage` names is read with the source**, drawn below it a
+region's height apart on the one surface (`CompiledFilter.stacked`), since
+a second read would land a round trip apart from the first. And **a drawing
+with a filter in it keeps no raster, and is asked so before it is drawn**
+(`filteredWith`): what it shows arrives after the paint that asked for it, and
+a paint asks before the first draw has read the tree. Worked out in that draw,
+a drawing made again after a page's change was painted as one with no filter,
+and its filtered elements drew nothing; asked of the attributes alone, so was
+one whose filter a rule gives. **Anything new that decides how a drawing is
+drawn asks `filteredWith(shapes)`**, never `hasFilters`.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps

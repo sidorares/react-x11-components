@@ -7284,9 +7284,25 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn, nor is a `url()` to an SVG `<filter>`,
-which has the whole list ignored, as a reference to a filter that is not there
-has (Filter Effects 1, 4).
+An inline box's filter is not drawn.
+A `url()` to an SVG `<filter>` runs its primitives over the box in the order
+the list has it, read back as the colour functions are, on every backend:
+`feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
+`feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
+`feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
+the two lighting primitives, and `feImage` of an element in an inline
+drawing; each in its `color-interpolation-filters` space, cut to its
+subregion and the filter region, a tenth of the border box past it each way
+where the filter says nothing.
+A `url()` that names nothing has the whole list ignored, as a reference to a
+filter that is not there has (Filter Effects 1, 4), and a filter with no
+primitive, or a region of no area, draws nothing of the box.
+An element of an inline `<svg>` is filtered the same way, its `filter`
+attribute or its `style`, a `url()` or the functions: it is drawn alone,
+read back, run through the list and drawn where it was, its transform, clip,
+mask and opacity after the filter.
+`feImage` of an image file draws nothing yet, and a turned or skewed user
+space is taken by its scale.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
