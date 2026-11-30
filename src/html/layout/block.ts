@@ -13996,7 +13996,13 @@ function relativeOffset(box: Box): [number, number] {
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
   const dx = right !== null && (left === null || rtl) ? -right : (left ?? 0);
-  const dy = top ?? (bottom !== null ? -bottom : 0);
+  // and down a frame put back across (`reflectFrame`), a `vertical-lr`
+  // flow's, the page's `left`, which starts its block axis, is the frame's
+  // bottom: there it is the bottom that wins (CSS Position 3, 3.4: WPT's
+  // css-writing-modes/overconstrained-rel-pos-ltr-left-right-vlr-005)
+  const fromBottom =
+    bottom !== null && (top === null || (framed.any && putBackAcross(box)));
+  const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
 }
 
