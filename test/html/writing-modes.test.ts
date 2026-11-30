@@ -1929,9 +1929,12 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
     const r = rectOf(el, id);
     return [r.x, r.y];
   };
-  assert.deepStrictEqual([at('a'), at('b'), at('c')], [
-    [0, 0],
-    [0, 100],
-    [100, 0],
-  ]);
+  assert.deepStrictEqual(
+    [at('a'), at('b'), at('c')],
+    [
+      [0, 0],
+      [0, 100],
+      [100, 0],
+    ],
+  );
 });
