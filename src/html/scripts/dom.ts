@@ -333,6 +333,7 @@ export function installDom(
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
     'info',
+    'mediaType',
     'typedNumber',
     'longhands',
     'opaqueSrcdoc',
@@ -28720,7 +28721,9 @@ export function installDom(
       return this.characterSet;
     }
     get contentType(): string {
-      return this._type ?? 'text/html';
+      // a frame's document for an image, a media file or text is HTML that
+      // shows it, and says the type of what it shows (HTML 7.5.5, 7.5.6)
+      return this._type ?? (String(call('mediaType', this._id)) || 'text/html');
     }
     get inputEncoding(): string {
       return this.characterSet;

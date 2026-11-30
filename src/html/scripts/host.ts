@@ -2866,6 +2866,10 @@ export class DomShared {
   /** Each document's encoding where its bytes came through here, by its
    *  name. One a host handed over is the host's to say (`charset`). */
   readonly encodings = new WeakMap<Document, string>();
+  /** The type of a document a frame shows for what is no HTML or XML: an
+   *  image, a media file or text, which `document.contentType` reads (HTML
+   *  7.5.5, 7.5.6) where the tree is the HTML that shows it. */
+  readonly mediaTypes = new WeakMap<Document, string>();
   /** The `<script>`s a page's script made, and whether each still has its
    *  `async` forced on (HTML 4.12.1, "force async"): true until a script
    *  sets `async` or adds the attribute. A script the parser made has
@@ -9483,6 +9487,8 @@ export class DomHost {
           typeof b === 'number' && b ? this._node(b) : null,
           c === true,
         );
+      case 'mediaType':
+        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
       case 'characterSet':
         return this._encodingOf(
           a ? (this._node(a) as Document) : this.document,
@@ -12571,6 +12577,8 @@ export class DomHost {
         }
         let doc: Document;
         let scripts = true;
+        /** The type a document made to show what is no HTML says it is. */
+        let shownAs = '';
         // a media file's bytes are no text of any encoding
         const media = MEDIA_DOCUMENT.test(type);
         const { text, encoding } = media
@@ -12582,6 +12590,7 @@ export class DomHost {
             mediaDocument(response.url || src!, type),
             true,
           );
+          shownAs = type;
           scripts = false;
         } else if (type === 'text/html') {
           doc = this._documentOf(text, true, !!this._seams.drawsFrames);
@@ -12604,9 +12613,11 @@ export class DomHost {
               : `<pre>${escapeText(text)}</pre>`,
             true,
           );
+          shownAs = type;
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
+        if (shownAs) this._s.mediaTypes.set(doc, shownAs);
         this._s.referrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
