@@ -45492,6 +45492,10 @@ export function installDom(
    *  it goes to another document and the page let it. One aimed at another
    *  window, or a dialog's, is no navigation of this one's, and goes to
    *  the host at once. */
+  /** Each form's planned navigation, a timer, which a submission of the
+   *  form planned before it runs cancels: by the form's id, since what
+   *  plans it may hold its wrapper or the proxy over it. */
+  const plannedNavigations = new Map<number, number>();
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -45599,9 +45603,20 @@ export function installDom(
     // planned as a task the document's `load` comes after, as a browser
     // queues them: one that goes to another document aborts it first
     // (`loadDelayed`)
+    // and a form planned again before it runs replaces it (HTML 4.10.21.3,
+    // "plan to navigate"): a submit() in a click handler gives way to the
+    // button's own, and the last of a submit handler's wins
+    const planned = plannedNavigations.get(form._id);
+    if (planned !== undefined) {
+      clearTimer(planned);
+      call('loadDelayed', false);
+    }
     call('loadDelayed', true);
-    setTimer(
+    const plan: number = setTimer(
       () => {
+        if (plannedNavigations.get(form._id) === plan) {
+          plannedNavigations.delete(form._id);
+        }
         try {
           const s = framed ? framed.session : pageSession.session;
           const type =
@@ -45630,6 +45645,7 @@ export function installDom(
       [],
       false,
     );
+    plannedNavigations.set(form._id, plan);
   };
 
   /** Go to another of the window's entries (HTML 7.2.6.4, "perform a

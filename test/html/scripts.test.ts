@@ -13133,6 +13133,33 @@ metric(
 );
 
 metric(
+  'a submission is planned, and one the same form plans before it runs takes its place',
+  async () => {
+    // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
+    // planned navigation, so a submit() in a click handler gives way to
+    // the button's own submission, and the last of a submit handler's wins
+    const doc = await hosted(
+      '<form id="f" action="/go"><input name="n" id="n" value="v1">' +
+        '<input type="submit" id="s" value="Go"></form>' +
+        '<form id="g" action="/to"><input name="m" id="m" value="w1">' +
+        '<input type="submit" id="t" value="To"></form><script>' +
+        "var f = document.getElementById('f'), n = document.getElementById('n');" +
+        "f.addEventListener('click', function () { n.value = 'v2'; f.submit(); n.value = 'v3'; });" +
+        "var g = document.getElementById('g'), m = document.getElementById('m');" +
+        "g.addEventListener('submit', function (e) { e.preventDefault();" +
+        "  m.value = 'w2'; g.submit(); m.value = 'w3'; g.submit(); m.value = 'w4'; });" +
+        "document.getElementById('s').click(); document.getElementById('t').click();" +
+        '</script>',
+    );
+    await settle();
+    assert.deepEqual(
+      doc.submitted.map((s) => s.url),
+      ['https://example.test/go?n=v3', 'https://example.test/to?m=w3'],
+    );
+  },
+);
+
+metric(
   'a submit handler fills a field that is then sent, and one that cancels sends nothing',
   async () => {
     const doc = await hosted(
