@@ -311,10 +311,8 @@ export function useForms(options: FormsOptions): Forms {
           ) {
             pickerChanged(el, false);
           }
-          // a field nothing selected in has its caret at its start, as a
-          // browser's has, where core's widget would mount it at the end
-          const kept = forms.selection(el) ?? AT_START;
-          const field = selectingField(widgets.fieldOf(el));
+          const kept = forms.selection(el);
+          const field = kept && selectingField(widgets.fieldOf(el));
           if (!field) return;
           field.setSelectionRange(kept.start, kept.end, kept.direction);
           seen.current.set(el, selectionOf(field));
@@ -403,6 +401,7 @@ export function useForms(options: FormsOptions): Forms {
   };
   const focused = (el: Element, on: boolean) => {
     if (on) {
+      SELECTED_IN.add(el);
       blurred.current = null;
       owedTo.current = null;
       const was = holder.current;
@@ -1026,6 +1025,7 @@ export function useForms(options: FormsOptions): Forms {
       if (moves) {
         const end = forms.value(el).length;
         forms.keepSelection(el, { start: end, end, direction: 'none' });
+        SELECTED_IN.add(el);
       }
       // a value set is no change the user made: what the field held when
       // it took the focus is this now, as a browser's is
@@ -1042,12 +1042,18 @@ export function useForms(options: FormsOptions): Forms {
     },
     selection: (el) => {
       if (!isTextField(el)) return null;
+      // a field nothing has selected in, focused or given a new value has
+      // its caret at its start, as a browser's has, whatever core's widget
+      // mounted with: that caret is where a user's focus puts it
+      if (!SELECTED_IN.has(el)) return AT_START;
       const field = selectingField(widgets.fieldOf(el));
       if (field) return selectionOf(field);
-      return forms.selection(el) ?? AT_START;
+      const end = forms.value(el).length;
+      return forms.selection(el) ?? { start: end, end, direction: 'none' };
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;
+      SELECTED_IN.add(el);
       const length = forms.value(el).length;
       const end = clampOffset(selection.end, length);
       const kept: FieldSelection = {
@@ -2142,6 +2148,9 @@ function ariaHidden(el: Element): boolean {
 const RING_REACH = 8;
 /** Where a text field nothing has selected in has its caret. */
 const AT_START: FieldSelection = { start: 0, end: 0, direction: 'none' };
+/** The text fields something selected in, focused, or gave a new value:
+ *  by element, as a field's typed text is. */
+const SELECTED_IN = new WeakSet<Element>();
 
 /**
  * A text field's box: all of its frame, and no focus ring of its own. Its
