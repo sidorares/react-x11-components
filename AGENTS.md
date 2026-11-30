@@ -4129,6 +4129,21 @@ And **an op's answer that a page's bytes can start is marked** (`textDecode`,
 `=`): an answer starting with U+0001 is a host error, so a byte 1 decoded came
 out as a `DOMException` with no message.
 
+**A document that names no encoding is detected, and never as UTF-8**
+(`encoding-detect.ts`, HTML's sniffing step 8). Each candidate decodes the
+bytes and the text is scored against the languages that encoding is written
+in, chardetng's shape over the decoders already here, so it loads with them
+and only for a page that has a byte past ASCII and declared nothing. Three
+things are load-bearing. **windows-1252 wins every tie**, and fewer than two
+kinds of letter is no evidence (`seen`): a © is ISO-8859-2's Š and a run of
+no-break spaces IBM866's а, and WPT's negative cases are pages of English
+with one of each. **A candidate's languages are scored apart** (`SINGLE`):
+pooled, ISO-8859-2's Czech š took windows-1250's Polish ą. And **the
+detection runs only where the codecs are loaded**, since `sniffEncoding` is
+synchronous: anything new that sniffs a document's bytes from an async path
+calls `sniffDocumentEncoding`, or a page in GBK reads as windows-1252 until
+something else happened to load them.
+
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
 entry list, encodes it and resolves the action, and the host decides
@@ -4285,6 +4300,28 @@ name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
 passive makes a `wheel` cancelable. Anything new that `invoke` hears under
 another name is counted there too, or a page's listener reads an event it
 cannot cancel.
+
+**A finger is a pointer and a touch** (`touchEvent` in `pointers.ts`). What a
+backend says is a finger's (`pointerType: 'touch'`, which react-x11's Wayland
+seat sets and the conformance runner's `touch` source copies) is told as
+Pointer Events and as Touch Events, each touch event after the pointer's it
+goes with, as Chromium orders them, and at what the finger first pressed
+wherever it is now. Four things are load-bearing. **A user's `touchstart`
+and `touchmove` are cancelable only where `cancelableOnWay` says a listener
+may cancel them**, as its `wheel` is: a page's passive listener reads
+`cancelable` false, which is what lets a browser scroll without waiting for
+it. **Anything new that lands the user's touch somewhere goes through
+`touchEvent`**, which keeps that. **The move that would pan is the page's
+first**: the host tells it as a `touchmove` (`touchMoved`) before
+`touchPan`, which answers true where nothing can scroll, and a page that
+cancels it keeps the finger a press; the `pointermove` of that move tells no
+second `touchmove` (`touchMoveTold`). And **a pan
+ends the touch with a `touchcancel`**: the host tells the page no more of a
+finger that panned, not even its release, so without it a page is left with
+a touch that never ends. Chromium goes on telling such a touch's moves,
+uncancelable, and its `touchend`. The window has no `ontouchstart`, as
+Chrome has none on a desktop with no touch screen: pages read that property
+as a touch device.
 
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
@@ -5935,9 +5972,21 @@ closes a way out a DOM binding opens by accident:
   thread runs what is due until it hears, so armed by a message `pagehide`
   posted, one raced the rest of the freeze, and on a slow runner its socket
   let the document go. A page that listens for `unload` is kept and never
-  hears it, as HTML, Chrome and Safari have it. **A service worker that reaches for a kept client lets it go**
+  hears it, as HTML, Chrome and Safari have it. **What a kept document holds
+  that another document asks about lets it go**: a lock it, or a worker of
+  it, holds or waits for, which another's contended request or a `query()`
+  reaches, is taken out at once and the page evicted (`evictFrozen`, the
+  `frozen` and `evict` every `LockRequest` carries), as Chromium does and
+  WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  That stands on a worker's locks being in the page process's table
+  (`HostSeams.locks`): a worker's thread had a table of its own, and a page
+  and its worker each held one exclusive lock. So **anything new that a
+  page's documents and workers share by origin is kept in the page process,
+  and what a kept document could hold up in it carries `frozen` and
+  `evict`**. **A service worker that reaches for a kept client lets it go**
   (`ServiceWorkerRegistry._evicted`): `Client.postMessage` to it and a
-  `clients.claim()` that would take it, as Chromium evicts such a page. A kept document shown again
+  `clients.claim()` that would take it, as Chromium evicts such a page. A kept
+  document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
@@ -6818,6 +6867,8 @@ group's private name after the alias and `setting` takes it out: **the
 marker is never first in a list**, since a name nobody has, first, is
 answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
+And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
+The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
@@ -8365,6 +8416,16 @@ draw covers on every backend (react-x11's `globalCompositeOperation`), and
 a layer's shapes drawn straight on the mask left what an `intersect`
 empties as it was. A card outlined by a ring, its border box less its
 content box with `exclude`, was tinted all over.
+
+**A mask's boxes are kept by the names they were written with**
+(`MaskLayers.origins`, `clips`): `fill-box`, `stroke-box`, `view-box` and
+`no-clip` are values a page reads back, and are other boxes to a drawing's
+element than to an HTML one, so what one is to an HTML element is worked
+out where the layer is painted (`htmlMaskBox`). Read as the HTML box at
+parse time, `no-clip` came to `border-box`, and a child past the border box
+was cut. **Anything new that paints a mask layer asks `htmlMaskBox`**, and a
+layer that clips nothing (`UNCLIPPED_LAYERS`) is laid down over the box's
+ink, placed in its origin box all the same (`unclippedFrame`).
 
 **An animation a layer can carry is handed to core as a sprite**
 (`src/html/sprites.ts`; react-x11's `sprites()`, sidorares/react-x11#819).
