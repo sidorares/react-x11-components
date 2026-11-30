@@ -1912,7 +1912,7 @@ metric(
   },
 );
 
-test("a horizontal block in a vertical root, with no width to go by, is as wide as the initial containing block across the page", async () => {
+test('a horizontal block in a vertical root, with no width to go by, is as wide as the initial containing block across the page', async () => {
   // CSS Writing Modes 4, 7.3.1: the room an orthogonal flow falls back to
   // is the initial containing block's along its inline axis, which runs
   // across the page for a horizontal box in a vertical flow's frame — the
