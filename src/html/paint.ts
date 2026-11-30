@@ -6266,10 +6266,11 @@ function paintContent(
   }
   if (visible) paintOwnBackground(ctx, box, options);
   // `content-visibility: hidden` skips what the box holds, its own
-  // background, borders and outline drawn (CSS Containment 2, 4)
+  // background, borders and outline drawn (CSS Containment 2, 4): of a
+  // replaced element, its picture, as Blink, Gecko and WebKit leave an
+  // image, a drawing, a canvas and a video undrawn
   if (
     box.style.contentVisibility === 'hidden' &&
-    box.kind !== 'replaced' &&
     contained(box, CONTAIN_SIZE)
   ) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
