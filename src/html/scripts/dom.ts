@@ -13376,7 +13376,10 @@ export function installDom(
       index -= 1;
       field = tokens[index];
       category = autofillCategory(field);
-      if (!category || (category[0] !== 'normal' && category[0] !== 'contact')) {
+      if (
+        !category ||
+        (category[0] !== 'normal' && category[0] !== 'contact')
+      ) {
         return '';
       }
       exposed = `${field} webauthn`;
