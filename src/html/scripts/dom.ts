@@ -9254,11 +9254,15 @@ export function installDom(
    * options do. Only a proxy over the wrapper makes that, and nothing here
    * runs for a key that is no array index, so a read of a member costs a
    * trap. Its own keys are its indices and a page's expandos, and not the
-   * facade's fields, which begin with `_`. A form's named properties are
-   * not here: they override its members (`[LegacyOverrideBuiltIns]`), which
-   * the facade reads itself.
+   * facade's fields, which begin with `_`. A form's named properties
+   * (`named`) are found only for a name nothing on its prototype chain
+   * has: HTML has them override its members (`[LegacyOverrideBuiltIns]`),
+   * and the facade reads those members itself, through the proxy.
    */
-  const indexedProxy = (list: 'elements' | 'options'): ProxyHandler<Any> => {
+  const indexedProxy = (
+    list: 'elements' | 'options',
+    named?: (self: Any, key: string) => Any,
+  ): ProxyHandler<Any> => {
     const items = (target: Any): Any => {
       const self = INDEXED_SELF.get(target) ?? target;
       return REFLECT.get(target, list, self);
@@ -9268,13 +9272,25 @@ export function installDom(
       const index = listIndex(key);
       return index < 0 ? undefined : items(target)[index];
     };
+    const byName = (target: Any, key: string | symbol): Any =>
+      named &&
+      typeof key === 'string' &&
+      key[0] !== '_' &&
+      listIndex(key) < 0 &&
+      !REFLECT.has(target, key)
+        ? (named(INDEXED_SELF.get(target) ?? target, key) ?? undefined)
+        : undefined;
     return {
       get(target: Any, key: string | symbol, receiver: Any): Any {
-        const item = at(target, key);
+        const item = at(target, key) ?? byName(target, key);
         return item !== undefined ? item : REFLECT.get(target, key, receiver);
       },
       has(target: Any, key: string | symbol): boolean {
-        return at(target, key) !== undefined || REFLECT.has(target, key);
+        return (
+          at(target, key) !== undefined ||
+          REFLECT.has(target, key) ||
+          byName(target, key) !== undefined
+        );
       },
       getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
         const item = at(target, key);
@@ -9286,10 +9302,21 @@ export function installDom(
             configurable: true,
           };
         }
+        // a named property is unenumerable (`[LegacyUnenumerableNamedProperties]`)
+        const one = byName(target, key);
+        if (one !== undefined) {
+          return {
+            value: one,
+            writable: false,
+            enumerable: false,
+            configurable: true,
+          };
+        }
         return REFLECT.getOwnPropertyDescriptor(target, key);
       },
       defineProperty(target: Any, key: string | symbol, desc: Any): boolean {
         if (typeof key === 'string' && listIndex(key) >= 0) return false;
+        if (byName(target, key) !== undefined) return false;
         return REFLECT.defineProperty(target, key, desc);
       },
       set(
@@ -9298,6 +9325,8 @@ export function installDom(
         value: Any,
         receiver: Any,
       ): boolean {
+        // no named setter: a named property is read-only
+        if (byName(target, key) !== undefined) return false;
         if (typeof key === 'string') {
           const index = listIndex(key);
           if (index >= 0) {
@@ -9332,7 +9361,9 @@ export function installDom(
       },
     };
   };
-  const FORM_PROXY = indexedProxy('elements');
+  const FORM_PROXY = indexedProxy('elements', (form, key) =>
+    formNamedItem(form, key),
+  );
   const SELECT_PROXY = indexedProxy('options');
 
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
@@ -13636,6 +13667,56 @@ export function installDom(
 
   /** The form a control is in: the one its `form` attribute names, or the
    *  one around it, or the one the parser gave it. */
+  /** A form's past names map (HTML 4.10.3): the element a name last
+   *  found, which the name goes on finding once nothing else has it. */
+  const formPastNames = new WeakMap<Any, Map<string, Any>>();
+  /** A form's named getter (HTML 4.10.3): the listed elements it owns, an
+   *  image button not among them, and the images it owns, with the id or
+   *  the name `key`; a `RadioNodeList` of them where there are several,
+   *  and the past names map where there is none. */
+  const formNamedItem = (form: Any, key: string): Any => {
+    const escaped = key
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\a ');
+    const root = form.getRootNode();
+    const scope = root.querySelectorAll ? root : form;
+    const owner = (el: Any): Any =>
+      el.localName === 'img'
+        ? imageFormOf(el)
+        : customOf.get(el)?.def?.formAssociated
+          ? formOf(el)
+          : el.form;
+    const going = (): Any[] =>
+      wrapAll(
+        call('query', scope._id, `[id="${escaped}"],[name="${escaped}"]`, true),
+      ).filter((el: Any) => {
+        if (el.namespaceURI !== HTML_NS) return false;
+        if (el.localName === 'input' && el.type === 'image') return false;
+        if (el.localName !== 'img' && !el.matches(CONTROLS)) return false;
+        return owner(el) === form;
+      });
+    const found = going();
+    let past = formPastNames.get(form);
+    if (!found.length) {
+      // an entry goes as its element changes form owner
+      const kept = past?.get(key) ?? null;
+      if (kept && owner(kept) !== form) past!.delete(key);
+      return kept && owner(kept) === form ? kept : null;
+    }
+    if (found.length > 1) return liveList(going, true, RadioNodeList);
+    if (!past) formPastNames.set(form, (past = new Map()));
+    past.set(key, found[0]);
+    return found[0];
+  };
+  /** An image's form owner (HTML 4.10.17.3): the form around it, or the
+   *  one the parser associated it with while the two share a tree. */
+  const imageFormOf = (el: Any): Any => {
+    const around = el.closest('form');
+    if (around) return around;
+    const parsed = wrap(call('parsedForm', el._id));
+    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+  };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
     // connected, names a form or nothing, and is looked up in the

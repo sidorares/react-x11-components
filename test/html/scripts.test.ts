@@ -12589,6 +12589,30 @@ test("a script's change to a container's custom property is what its style() que
   );
 });
 
+test('a form has its controls and its images by name, a RadioNodeList where a name has several, and past names', async () => {
+  // WPT form-nameditem, form-named-items-non-descendant (HTML 4.10.3)
+  const doc = await hosted(
+    '<form id="f"><input name="user" value="u"><input type="radio" name="r" value="a">' +
+      '<input type="radio" name="r" value="b"><img id="pic"><input type="image" name="go"></form>' +
+      '<table><form id="g"><tr><td><img name="far"></table></form>' +
+      '<input name="later" form="f"><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), g = document.getElementById("g"), r = [];' +
+      'r.push(f.user.value, f.r.length, f.r instanceof RadioNodeList, f.pic.id, f.go === undefined);' +
+      'var d = Object.getOwnPropertyDescriptor(f, "user"); r.push(d.writable, d.enumerable, "user" in f);' +
+      'r.push(f.later.name, g.far.localName);' +
+      // a member is the form's own, whatever a control is called
+      'r.push(typeof f.submit, f.nothing === undefined);' +
+      'var u = f.user; u.name = "renamed"; r.push(f.user === u, f.renamed === u);' +
+      'u.remove(); r.push(f.user === undefined);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'u|2|true|pic|true|false|false|true|later|img|function|true|true|true|true',
+  );
+});
+
 test('a text field’s selection is what a script set, kept to its value, and told as select; a type with none says null and refuses one', async () => {
   const doc = await hosted(
     '<p id="out"></p><input id="i" value="hello"><textarea id="t">abc</textarea><input id="n" type="number" value="5">' +
