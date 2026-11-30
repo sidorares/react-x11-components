@@ -34,7 +34,16 @@ import {
   serializeIdent,
   specifiedValue,
 } from './css/specified.js';
-import { fontVariantPartText, fontVariantText, urlOf } from './css/style.js';
+import {
+  CONTAIN_INLINE_SIZE,
+  CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
+  CONTAIN_SIZE,
+  CONTAIN_STYLE,
+  fontVariantPartText,
+  fontVariantText,
+  urlOf,
+} from './css/style.js';
 import type { CounterChange } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
@@ -1575,6 +1584,12 @@ function cssomAt(
   animationProperties(out, style, scale);
   transitionProperties(out, style);
   ruleAndScrollProperties(out, style, scale);
+  // the keyword as declared: `avoid-page` and `avoid-region` among them,
+  // which avoid nothing in columns (`style.ts`)
+  out['break-inside'] =
+    style.breakInside === 'avoid'
+      ? (style.passive['break-inside'] ?? 'avoid')
+      : 'auto';
   out.font = fontText(style, out['font-size'], out['font-family'], scale);
   out['text-decoration'] = textDecorationText(out, style);
   // the trigger properties, each by its name
@@ -1627,6 +1642,7 @@ function cssomAt(
   );
   out['text-box-trim'] = style.textBoxTrim;
   out['text-box-edge'] = style.textBoxEdge;
+  out.contain = containText(style.contain & ~style.containFromVisibility);
   // each shadow as Chrome writes it, its colour first and `inset` last
   out['box-shadow'] = style.boxShadow
     ? style.boxShadow
@@ -2813,4 +2829,24 @@ export function cssomShorthands(
   const out: Record<string, string> = {};
   for (const name of COMPOSED_NAMES) out[name] = all[name];
   return out;
+}
+
+/**
+ * `contain` as it computes (CSS Containment 2, 3): what the declaration
+ * set, without what `content-visibility` brings, which is no part of its
+ * value. `strict` and `content` where the bits are theirs, and otherwise
+ * the keywords in the grammar's order, as all three engines write them.
+ */
+function containText(bits: number): string {
+  const all = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
+  if (bits === 0) return 'none';
+  if (bits === (all | CONTAIN_SIZE)) return 'strict';
+  if (bits === all) return 'content';
+  const words: string[] = [];
+  if (bits & CONTAIN_SIZE) words.push('size');
+  if (bits & CONTAIN_INLINE_SIZE) words.push('inline-size');
+  if (bits & CONTAIN_LAYOUT) words.push('layout');
+  if (bits & CONTAIN_STYLE) words.push('style');
+  if (bits & CONTAIN_PAINT) words.push('paint');
+  return words.join(' ');
 }

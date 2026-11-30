@@ -483,6 +483,8 @@ test('@font-face rules are read, descriptor by descriptor', () => {
       [0x400, 0x4ff],
     ],
     media: null,
+    // and the matching descriptors as written, which `FontFace` reads
+    written: { stretch: '100% 75%', style: 'oblique 10deg', weight: '300 800' },
   } satisfies FontFaceRule);
   assert.strictEqual(icons.family, 'Icons Two', 'a list is no family');
   assert.deepStrictEqual(icons.weight, [700, 700]);

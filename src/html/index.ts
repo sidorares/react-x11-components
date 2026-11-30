@@ -1765,8 +1765,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         const on = stops.elementOf(target);
         const held = stops.holds(target);
         // and not where a focus is owed: what will take it may keep its
-        // arrows, as a field's widget does
-        if (held && on) return;
+        // arrows, as a field's widget does — but for a scrollable region a
+        // script focused, which nothing mounts for, and which they scroll
+        if (
+          held &&
+          on &&
+          (focusableElement(on) || !view.scrollableRegion(on))
+        ) {
+          return;
+        }
         if (
           !on &&
           !held &&
@@ -1858,6 +1865,8 @@ export function makeHtmlHandle(
       },
     clientBox: (element: Element) =>
       nodeRef.current?.clientBoxOf(element) ?? null,
+    scrollableRegion: (element: Element) =>
+      nodeRef.current?.scrollableRegion(element) ?? false,
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
@@ -1883,6 +1892,7 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
+    paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -1893,6 +1903,7 @@ export function makeHtmlHandle(
       nodeRef.current?.mountsEmbedded(element) ?? null,
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
+    fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
       nodeRef.current?.pointIn(how, element, x, y) ?? null,
@@ -1921,8 +1932,8 @@ export function makeHtmlHandle(
       target: Element | null,
       relative: boolean,
     ) => nodeRef.current?.scrollViewport(x, y, target, relative),
-    snapViewport: (x, y, target, relative) =>
-      nodeRef.current?.snapViewport(x, y, target, relative) ?? { x, y },
+    snapViewport: (x, y, target, relative, from) =>
+      nodeRef.current?.snapViewport(x, y, target, relative, from) ?? { x, y },
     layoutNow: () => nodeRef.current?.layoutNow(),
     elementsAt: (x: number, y: number) =>
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
@@ -2217,11 +2228,14 @@ function documentInteraction(
       // for one, so the focus is held as it is for an element still to
       // mount one (`told`): the keys — Escape, which closes a modal one —
       // come through the document and are told at the dialog.
+      // So is a scrollable region a script focuses (HTML 6.6.2), which has
+      // no stop either: the scroll keys reach it through the document, and
+      // scroll it, as they scroll what holds the focus
       if (
         !took &&
-        tagOf(el) === 'dialog' &&
-        attr(el, 'open') !== undefined &&
-        root.current
+        root.current &&
+        ((tagOf(el) === 'dialog' && attr(el, 'open') !== undefined) ||
+          (!focusableElement(el) && !!view.current?.scrollableRegion(el)))
       ) {
         // what had it hears it go now, so that its getting it back when
         // the dialog closes, in the same task, is news to it

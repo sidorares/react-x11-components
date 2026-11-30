@@ -695,7 +695,6 @@ metric(
     const el = view(node);
     assert.strictEqual(boxOf(el, 'a').height, 20);
     assert.strictEqual(boxOf(el, 'b').height, 0);
-    assert.strictEqual(el.elementRect(findById(el.document, 'l')!), null);
     const text = documentTextOf(el);
     assert.ok(!text.includes('link') && !text.includes('held'), text);
     assert.ok(text.includes('inline'), text);
@@ -748,6 +747,29 @@ metric('paint containment clips what overflows', async () => {
   const ctx = result.ctx;
   await expectPixel(ctx, 10, 10, '#0000ff', { message: 'inside the clip' });
   await expectPixel(ctx, 40, 10, '#ff0000', { message: 'clipped' });
+});
+
+test("contain computes to what was declared, with nothing of content-visibility's", async () => {
+  const { node } = await render(
+    '<div id="a" style="contain:layout paint style"></div>' +
+      '<div id="b" style="contain:layout size"></div>' +
+      '<div id="c" style="content-visibility:hidden"></div>' +
+      '<div id="d" style="contain:paint;content-visibility:auto"></div>' +
+      '<div id="e" style="contain:strict"></div><div id="f"></div>' +
+      '<div id="g" style="contain:style inline-size"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!.contain;
+  assert.deepStrictEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(read), [
+    'content',
+    'size layout',
+    'none',
+    'paint',
+    'strict',
+    'none',
+    'inline-size style',
+  ]);
 });
 
 metric(
@@ -912,6 +934,71 @@ metric('layout containment makes a stacking context', async () => {
     {},
   );
   await expectPixel(result.ctx, 10, 10, '#00ff00', { message: 'on top' });
+});
+
+test("what content-visibility: hidden skips is laid out for a page's read of it", async () => {
+  // a browser lays skipped content out when it is asked about it (CSS
+  // Containment 2, 4.1), and every number here is Chromium's: the box laid
+  // out at the size it came to, its layout containment the containing block
+  // of what is positioned in it, its percentages of its width
+  const { node } = await render(
+    '<style>body{margin:0}#outer{width:100px;margin:8px;padding:2px;' +
+      'content-visibility:hidden}#inner{margin:25px;width:50px;height:50px}' +
+      '#abs{position:absolute;top:10px;left:20px;width:30%;height:5px}' +
+      '#pct{width:50%;height:7px}#after{margin:16px 0}</style>' +
+      '<div id="outer"><div id="inner"></div><div id="pct"></div>' +
+      '<div id="abs"></div></div><p id="after">after</p>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!);
+  assert.deepStrictEqual(rect('outer'), { x: 8, y: 8, width: 104, height: 4 });
+  assert.deepStrictEqual(rect('inner'), {
+    x: 35,
+    y: 35,
+    width: 50,
+    height: 50,
+  });
+  assert.deepStrictEqual(rect('pct'), { x: 10, y: 110, width: 50, height: 7 });
+  assert.deepStrictEqual(rect('abs'), { x: 28, y: 18, width: 31.2, height: 5 });
+  // its offset parent the hidden box, whose layout containment makes it
+  // the containing block of what is positioned in it (CSSOM View 6.2)
+  const offset = el.offsetRect(findById(el.document, 'inner')!)!;
+  assert.deepStrictEqual([offset.x, offset.y], [27, 27]);
+  assert.strictEqual(offset.parent, findById(el.document, 'outer'));
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'pct')!)!.width,
+    '50px',
+  );
+  // and nothing of it is drawn, or moves what is after the box
+  assert.strictEqual(rect('after')!.y, 28);
+  assert.strictEqual(boxOf(el, 'outer').height, 4);
+});
+
+test('a scroll container content-visibility: hidden skips scrolls as it would, laid out for the read', async () => {
+  // WPT's content-visibility-hidden-scrollTop-left-width-height: a page
+  // scrolls it and reads where it came to, and how far it reaches
+  const { node } = await render(
+    '<style>body{margin:0}#outer{width:200px;height:200px;' +
+      'content-visibility:hidden}#inner{width:50px;height:50px;' +
+      'overflow:auto}#content{width:100px;height:100px}</style>' +
+      '<div id="outer"><div id="inner"><div id="content"></div></div></div>',
+  );
+  const el = view(node);
+  const inner = findById(el.document, 'inner')!;
+  assert.deepStrictEqual(el.scrollElementTo(inner, { x: 10, y: 20 }), {
+    x: 10,
+    y: 20,
+  });
+  const state = el.scrollStateOf(inner)!;
+  assert.deepStrictEqual(
+    [state.x, state.y, state.width, state.height],
+    [10, 20, 100, 100],
+  );
+  assert.strictEqual(
+    el.elementRect(findById(el.document, 'content')!)!.y,
+    -20,
+    'what it holds moved by its offset',
+  );
 });
 
 test('style containment keeps counters and quotes in its subtree', async () => {
