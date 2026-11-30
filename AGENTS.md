@@ -4144,7 +4144,12 @@ core's `value` setter, since a counter in every key mounted each control in
 the document again, and the focus went with the button pressed. **A control whose
 state a selector reads tells what it did as a change** (`touch`'s records):
 `checked`, `selected`, a `<details>`'s `open`, restyled as any attribute is,
-where a tick styled, built and laid out the whole document.
+where a tick styled, built and laid out the whole document. **A submission
+where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
+navigate"): a timer by the form's id (`plannedNavigations`), which the next
+submission of the same form cancels before it plans its own, so a `submit()`
+in a click handler gives way to the button's. Keyed by the id, since what
+plans it holds the form's wrapper or the proxy over it.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
