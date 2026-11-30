@@ -134,7 +134,8 @@ export type ResourceAsker = Pick<
   | 'referrerPolicy'
   | 'nextHop'
   | 'timing'
->;
+> &
+  Partial<Pick<ResourceRequest, 'element'>>;
 
 /** A CORS request for a resource (HTML 2.5.4, a CORS settings attribute):
  *  the requesting document's origin, and `use-credentials` where another
