@@ -936,6 +936,45 @@ test('a secure page’s image redirected to an insecure URL is asked for securel
   assert.deepEqual(asked, [`${site}/hop1`, `${site}/landed1`, `${site}/hop2`]);
 });
 
+test('a secure page’s script redirected to an insecure URL is upgraded by the asker before Mixed Content looks, as upgrade-insecure-requests does', async (t) => {
+  // WPT's upgrade-insecure-requests `cross-http-downgrade` worklet cases:
+  // since each hop was held to Mixed Content (#2262), a hop to `http:` was
+  // blocked before the page's policy could send it securely
+  const site = 'https://site.example';
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.includes('/hop')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: url.replace('https:', 'http:').replace('/hop', '/landed'),
+        },
+      });
+    }
+    return new Response('1', {
+      status: 200,
+      headers: { 'content-type': 'text/javascript' },
+    });
+  });
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const resources = network.resources(`${site}/page`);
+  const upgraded = await resources({
+    url: `${site}/hop1.js`,
+    kind: 'script',
+    nextHop: (to: string) => to.replace(/^http:/, 'https:'),
+  });
+  assert.ok(upgraded, 'the upgraded hop is allowed');
+  const held = await resources({ url: `${site}/hop2.js`, kind: 'script' });
+  assert.equal(held, null, 'and with no upgrade it is blocked');
+  assert.deepEqual(asked, [
+    `${site}/hop1.js`,
+    `${site}/landed1.js`,
+    `${site}/hop2.js`,
+  ]);
+});
+
 test('a redirect the asker refuses is never followed: a page’s fetch fails and a resource is none, and the server hears nothing of where it led', async (t) => {
   const heard: string[] = [];
   const server = createServer((req, res) => {
