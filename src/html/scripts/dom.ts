@@ -54864,12 +54864,14 @@ export function installDom(
       // the end of its parse): a step through the history or a reload puts
       // back where it was instead
       const at = String(call('location'));
-      if (
-        at.includes('#') &&
-        navigationTypeOf(pageArrival()) === 'navigate' &&
-        !G.scrollX &&
-        !G.scrollY
-      ) {
+      const navigated = navigationTypeOf(pageArrival()) === 'navigate';
+      // the text a text directive names, which the page's address no longer
+      // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
+      // a range into view": `block: center`), over where an initial target
+      // put the page, which then moves it no more
+      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
+      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {

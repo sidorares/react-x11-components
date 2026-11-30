@@ -17387,6 +17387,29 @@ metric(
   },
 );
 
+test('a navigation to a text directive scrolls the text it names into view, centred, over where an initial target put the page', async () => {
+  // URL Fragment Text Directives 3.5.1 (WPT
+  // scroll-initial-target-with-text-fragment-navigation): the text was lit
+  // and never scrolled to, and the initial target kept the page where it was
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 0">' +
+      '<div style="height: 400px"></div>' +
+      '<div style="height: 200px; scroll-initial-target: nearest"></div>' +
+      '<div style="height: 1000px"></div><p id="t" style="margin: 0; height: 20px">Target</p>' +
+      '<div style="height: 1000px"></div><p id="out"></p><script>' +
+      'addEventListener("load", function () { requestAnimationFrame(function () {' +
+      ' var r = document.getElementById("t").getBoundingClientRect();' +
+      ' document.getElementById("out").textContent = Math.round(r.top + r.height / 2) + "/" + innerHeight; }); });' +
+      '</script></body>',
+    { url: `${PAGE}#:~:text=Target`, pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150/300',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   "a highlight's text-decoration and text-shadow are drawn as the element's would be, its container units the container's",
   async () => {

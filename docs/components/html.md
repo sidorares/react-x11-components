@@ -473,6 +473,8 @@ if (part) {
 }
 ```
 
+With scripts on, the page does it itself at the end of its parse: a navigation scrolls the first directive's text into view, centred, as `scrollIntoView({ block: 'center' })` would, over where a `scroll-initial-target` put the page, which then moves it no more.
+
 What is searched is the text the document draws, as Chrome's find buffer
 reads it: white space collapsed, a `text-transform` applied, a line break a
 space, and none of what generated content, `display: none` or
