@@ -120,6 +120,14 @@ async function page(source: string, scripts = true) {
       server.injectButton(1, false);
       await step(16);
     },
+    /** A turn of the wheel down where the pointer is, at a point. */
+    wheel: async (x: number, y: number) => {
+      server.injectPointerMove(x, y);
+      await step();
+      server.injectButton(5, true);
+      server.injectButton(5, false);
+      await step();
+    },
     /** A mouse's press and release where the pointer is. */
     click: async (x: number, y: number) => {
       server.injectPointerMove(x, y);
@@ -201,6 +209,134 @@ test('a tap is the pointer’s down and up, then the mouse’s events a tap is c
     'click:touch@r1',
   ]);
   assert.equal(scrollTop(p, 's'), 0);
+});
+
+/** What a page's listeners log of a finger's Touch Events: the type, where
+ *  it went, whether it was cancelable, and its touches, target touches and
+ *  changed touches counted. */
+const TOUCH_LOGS = (on: string, passive: string) =>
+  `<script>for (const n of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'click']) ${on}.addEventListener(n, (e) => console.log(n + '@' + e.target.id + (e.changedTouches ? ' ' + e.cancelable + ' ' + [e.touches.length, e.targetTouches.length, e.changedTouches.length, e.changedTouches[0].target.id, e.changedTouches.item(0).identifier, e instanceof TouchEvent].join() : '')), ${passive});</script>`;
+
+test('a finger’s tap is told as Touch Events after the pointer’s, in Chromium’s order, the touch ending before the mouse’s compatible events', async () => {
+  const p = await page(LIST + TOUCH_LOGS('document', '{ passive: false }'));
+  await p.swipe([[50, 50]]);
+  await p.step(50);
+  assert.deepEqual(p.log, [
+    'pointerdown@r1',
+    'touchstart@r1 true 1,1,1,r1,0,true',
+    'pointerup@r1',
+    'touchend@r1 true 0,0,1,r1,0,true',
+    'mousedown@r1',
+    'click@r1',
+  ]);
+});
+
+test('a finger’s touchstart and touchmove are cancelable only where a listener on their way may cancel them', async () => {
+  // DOM 2.7's default: a listener on the document is passive unless it says
+  // (WPT's non-cancelable-when-passive)
+  for (const [passive, cancelable] of [
+    ['{}', false],
+    ['{ passive: true }', false],
+    ['{ passive: false }', true],
+  ] as const) {
+    const p = await page(
+      `<div id="t" style="width:100px;height:100px"></div><script>for (const n of ['touchstart', 'touchmove']) document.addEventListener(n, (e) => console.log(n + ' ' + e.cancelable), ${passive});</script>`,
+    );
+    await p.swipe([
+      [20, 20],
+      [24, 24],
+    ]);
+    await p.step(50);
+    assert.deepEqual(
+      p.log,
+      [`touchstart ${cancelable}`, `touchmove ${cancelable}`],
+      passive,
+    );
+    cleanup();
+  }
+  // a listener on an element of the page is not passive by default
+  const p = await page(
+    `<div id="t" style="width:100px;height:100px"></div><script>t.addEventListener('touchstart', (e) => console.log(String(e.cancelable)));</script>`,
+  );
+  await p.swipe([[20, 20]]);
+  await p.step(50);
+  assert.deepEqual(p.log, ['true']);
+});
+
+test('a cancelled touchstart keeps the mouse’s events back, and the click with them', async () => {
+  const p = await page(
+    LIST +
+      `<script>r1.addEventListener('touchstart', (e) => e.preventDefault());</script>` +
+      LOGS(['mousedown', 'mouseup', 'click']),
+  );
+  await p.swipe([[50, 50]]);
+  await p.step(50);
+  assert.deepEqual(p.log, []);
+  // and the mouse's next click is a click
+  await p.click(50, 50);
+  assert.deepEqual(p.log, ['mousedown@r1', 'mouseup@r1', 'click:mouse@r1']);
+});
+
+test('a finger that pans ends its touch with a touchcancel after the pointer’s', async () => {
+  const p = await page(
+    LIST.replace('scroll-snap-type:y mandatory', '') +
+      TOUCH_LOGS('document', '{ capture: true }'),
+  );
+  await p.swipe(
+    [
+      [50, 150],
+      [50, 145],
+      [50, 120],
+      [50, 80],
+    ],
+    150,
+  );
+  await p.step(100);
+  assert.deepEqual(p.log, [
+    'pointerdown@r3',
+    'touchstart@r3 false 1,1,1,r3,0,true',
+    'touchmove@r3 false 1,1,1,r3,0,true',
+    // the move past the slop is heard as a touch before the pan
+    'touchmove@r3 false 1,1,1,r3,0,true',
+    'pointercancel@r3',
+    'touchcancel@r3 false 0,0,1,r3,0,true',
+  ]);
+});
+
+test('a cancelled touchmove keeps the finger a press, which the page goes on hearing, and a touch is told once a move', async () => {
+  // Chromium tells the move that would scroll to the page first, and a
+  // page that cancels it keeps the page where it is
+  const p = await page(
+    LIST.replace('scroll-snap-type:y mandatory', '') +
+      `<script>let n = 0; r3.addEventListener('touchmove', (e) => { console.log('touchmove ' + e.cancelable); if (++n === 1) e.preventDefault(); }, { passive: false });</script>` +
+      LOGS(['pointermove', 'pointercancel', 'pointerup']),
+  );
+  await p.swipe([
+    [50, 150],
+    [50, 120],
+    [50, 80],
+  ]);
+  await p.step(100);
+  assert.equal(scrollTop(p, 's'), 0, 'nothing panned');
+  assert.deepEqual(p.log, [
+    'touchmove true',
+    'pointermove:touch@r3',
+    'pointermove:touch@r3',
+    'touchmove true',
+    'pointerup:touch@r3',
+  ]);
+});
+
+test('a user’s wheel heard by a mousewheel listener that is not passive is cancelable', async () => {
+  // a target with no `wheel` listener is heard by its `mousewheel` ones, so
+  // they say whether it may be cancelled (WPT's
+  // non-passive-mousewheel-event-listener-on-*)
+  const p = await page(
+    `<div id="t" style="height:2000px"></div><script>window.addEventListener('mousewheel', (e) => console.log(e.type + ' ' + e.cancelable), { passive: false }); document.addEventListener('mousewheel', (e) => console.log('passive ' + e.cancelable), { passive: true });</script>`,
+  );
+  await p.wheel(50, 50);
+  await p.step(50);
+  assert.deepEqual(p.log, ['passive true', 'mousewheel true']);
 });
 
 test('a finger let go as it moves flings on, comes to rest at the snap position ahead, and the list’s scrollend is told once it has', async (t) => {

@@ -723,3 +723,32 @@ test("a removed frame's history is a SecurityError at every member, before its r
     true,
   ]);
 });
+
+test('history.go() called again by a document a traversal is taking away takes no step: the first one goes, from where it was asked', async () => {
+  const doc = await tab(
+    {
+      'a.html': `<p>a</p>${VIEW}`,
+      'b.html': `<p>b</p>${VIEW}`,
+      'c.html': `<p>c</p>${VIEW}`,
+      'd.html': `<p>d</p>${VIEW}`,
+    },
+    `${SITE}a.html`,
+  );
+  await logged(doc, 'view ', 1);
+  doc.run('location.href = "b.html";');
+  await logged(doc, 'view ', 2);
+  doc.run('location.href = "c.html";');
+  await logged(doc, 'view ', 3);
+  doc.run('location.href = "d.html";');
+  await logged(doc, 'view ', 4);
+  // three steps asked in one task: back two, back one more, forward three
+  doc.run('history.go(-2); history.go(-1); history.go(3);');
+  await logged(doc, 'view ', 5);
+  await settle(200);
+  assert.equal(doc.url(), `${SITE}b.html`);
+  assert.deepEqual(
+    doc.asked.filter((a) => a.startsWith('go')),
+    ['go -2'],
+  );
+  assert.equal(doc.logs.filter((l) => l.startsWith('view ')).length, 5);
+});
