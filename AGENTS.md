@@ -5913,6 +5913,11 @@ closes a way out a DOM binding opens by accident:
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
   stepped by the browser alone, was the bug.
+- **What a document had under way as it went into the back-forward cache is
+  settled at the freeze** (`__freeze`): the navigation that took it away is
+  left pending, never to settle, as `__unload` leaves it, so a `pushState`
+  once it is shown aborts nothing; and its outbound view transition is
+  skipped, its `ready` rejected and its `finished` resolved.
 - **A navigable navigates, traverses and changes its history 200 times in 10
   seconds at most** (`rateLimited`), as Chrome and Firefox take HTML's
   "optionally return" in 7.4.2.2 and 7.4.3: past that, each is ignored with
@@ -5983,10 +5988,7 @@ closes a way out a DOM binding opens by accident:
   and its worker each held one exclusive lock. So **anything new that a
   page's documents and workers share by origin is kept in the page process,
   and what a kept document could hold up in it carries `frozen` and
-  `evict`**. **What a document had under way as it went is settled at the freeze**
-  (`__freeze`): the navigation that took it away is left pending, never to
-  settle, as `__unload` leaves it, and its outbound view transition is
-  skipped. A kept document shown again
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
