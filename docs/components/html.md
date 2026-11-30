@@ -10630,7 +10630,9 @@ an area larger than the snapport, it stops short of where such an area out
 of the snapport would come into it, unless that area's own place is nearer.
 On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
-an area of no width shows where it touches the snapport. On both axes a
+an area of no width shows where it touches the snapport.
+An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
 one axis and another's on the other. Where several areas
