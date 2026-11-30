@@ -315,6 +315,38 @@ test('a transform moves nothing but its box, by the translation it comes to', as
   assert.deepStrictEqual(at('f'), [0, 100]);
 });
 
+test('transform-box: content-box and fill-box resolve against the content box', async () => {
+  // a percentage translation and the origin are of the content box (CSS
+  // Transforms 1, 4), fill-box being content-box for a CSS box; the border
+  // box for border-box, stroke-box and view-box
+  const { node } = await render(
+    '<style>body{margin:0}div{width:40px;height:20px;padding:0 10px;' +
+      'border-left:20px solid}</style>' +
+      '<div id="a" style="transform:translate(50%, 0)"></div>' +
+      '<div id="b" style="transform:translate(50%, 0);' +
+      'transform-box:content-box"></div>' +
+      '<div id="c" style="transform:translate(50%, 0);' +
+      'transform-box:fill-box"></div>' +
+      '<div id="d" style="transform:translate(50%, 0);' +
+      'transform-box:view-box"></div>' +
+      '<div id="e" style="transform:rotate(90deg);transform-origin:0 0;' +
+      'transform-box:content-box"></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => boxOf(el, id).x;
+  assert.strictEqual(x('a'), 40, 'half the border box');
+  assert.strictEqual(x('b'), 20, 'half the content box');
+  assert.strictEqual(x('c'), 20, 'fill-box is content-box');
+  assert.strictEqual(x('d'), 40, 'view-box is border-box');
+  // turned about the content box's corner, 30 in from the border box's:
+  // the border box's corner goes 30 right of it and 30 up
+  const r = el.elementRect(findById(el.document, 'e')!)!;
+  assert.deepStrictEqual(
+    [r.x, r.y, r.width, r.height],
+    [10, 50, 20, 80],
+  );
+});
+
 metric(
   'a box turned a quarter is painted on its side, about its centre',
   async () => {

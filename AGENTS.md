@@ -7804,6 +7804,17 @@ left of itself on macOS, where every box is drawn through its matrix.
 `PaintOptions.matrix` is the matrix the context draws through, and a box
 painted on a surface as it was laid out (`onSurface`) has none.
 
+**A transform's percentages and origin are of its reference box**
+(`transformFrame`, CSS Transforms 1, 4): a CSS box's content box for
+`transform-box: content-box` and `fill-box`, its border box for the rest, and
+an SVG element's fill box for `content-box` and stroke box for `border-box`
+(`referenceBox` in `css/shape-animations.ts`). So **anything new that resolves a
+box's `transform-origin`, or sizes its matrix for a percentage, asks
+`transformFrame`** rather than `box.width` and `box.height`, as layout's
+translation, `placedMatrix` and the computed `transform` do; a layer is not
+offered for such a box (`liftableBox`), whose frames are sampled against its
+border box.
+
 **A motion path is one of a box's transforms, and only layout can say what
 it is** (`css/motion.ts`, CSS Motion Path 1). `offset-path` and the
 properties with it place the box's anchor point on a path and turn it the

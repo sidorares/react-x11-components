@@ -541,7 +541,7 @@ export function cssomTransform(
  *  `matrix()`, or `matrix3d()` where it is no matrix of the plane. */
 function transformMatrixText(
   list: TransformFunction[],
-  box: UsedBox,
+  box: { width: number; height: number },
   scale: number,
 ): string {
   const only = {
@@ -570,6 +570,22 @@ function transformMatrixText(
   }
   const [a, b, c, d, e, f] = matrixOf(only, box.width, box.height);
   return `matrix(${[a, b, c, d, e / scale, f / scale].map(float6).join(', ')})`;
+}
+
+/** The size of a transform's reference box (`transformFrame` in layout):
+ *  the content box for `content-box` and `fill-box`, the border box for the
+ *  rest. */
+function referenceBoxOf(
+  box: UsedBox,
+  which: string | undefined,
+): { width: number; height: number } {
+  if (which !== 'content-box' && which !== 'fill-box') return box;
+  const [bt, br, bb, bl] = box.border;
+  const [pt, pr, pb, pl] = box.padding;
+  return {
+    width: Math.max(0, box.width - bl - br - pl - pr),
+    height: Math.max(0, box.height - bt - bb - pt - pb),
+  };
 }
 
 function primitiveText(fn: Primitive, scale: number): string {
@@ -1644,7 +1660,11 @@ function cssomAt(
     !style.transform || unrendered
       ? 'none'
       : box
-        ? transformMatrixText(style.transform, box, scale)
+        ? transformMatrixText(
+            style.transform,
+            referenceBoxOf(box, style.passive['transform-box']),
+            scale,
+          )
         : cssomTransform(style.transform, scale);
   // and the transforms of their own, as they compute (CSS Transforms 2,
   // 5): what is left at its initial value at the end left out
