@@ -17665,7 +17665,7 @@ export function installDom(
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
-      length: () => 0,
+      length: () => childFramesOf(current).length,
       innerWidth: () => size()[0],
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
@@ -18071,7 +18071,12 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      seen: (_key, value) => value,
+      // what its window has not got may be one of its own frames' windows,
+      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
+      seen: (key, value) =>
+        value !== undefined || typeof key !== 'string'
+          ? value
+          : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -31449,6 +31454,36 @@ export function installDom(
     if (doc._unloaded) return false;
     const frame = wrap(Number(call('frameElement', doc._id)));
     return !!frame && frame.isConnected && frameDocumentOf(frame) === doc;
+  };
+  /** Whether a document of the realm's is fully active all the way up: its
+   *  frame's document is, and so on to this realm's own (HTML 7.3.3). */
+  const activeToTheTop = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      if (at === document) return documentFullyActive(at);
+      if (!frameFullyActive(at)) return false;
+      at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
+    }
+    return false;
+  };
+  /** A document's child navigables' containers, in tree order, which its
+   *  window's `length` and indices count (HTML 7.2.3.3): none where it is
+   *  not fully active, a removed frame's. */
+  const childFramesOf = (doc: Any): Any[] =>
+    doc && activeToTheTop(doc)
+      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      : [];
+  /** The window of a document's child navigable a key names: by its index,
+   *  else by its name. */
+  const childWindowOf = (doc: Any, key: string): Any => {
+    const first = key.charCodeAt(0);
+    const index = first >= 48 && first <= 57 && `${+key}` === key;
+    if (!index && !doc) return undefined;
+    const frames = childFramesOf(doc);
+    if (index) return frames[+key]?.contentWindow ?? undefined;
+    for (const f of frames) {
+      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+    }
+    return undefined;
   };
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
