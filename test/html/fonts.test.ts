@@ -562,6 +562,24 @@ metric(
   },
 );
 
+test("a root-relative size is the root's under a monospace parent, which scales only what is relative to it", async () => {
+  // WPT's css-fonts/rlh-in-monospace.html: the generic monospace sets a
+  // size relative to the parent's smaller (`FIXED_SIZE`), and an `rlh` or
+  // an `rem` is no such size
+  const { node } = await render(
+    '<div style="font-family: monospace; font-size: 1.5em">' +
+      '<p id="rlh" style="font-family: sans-serif; font-size: 1rlh">a</p>' +
+      '<p id="rem" style="font-family: sans-serif; font-size: 2rem">a</p></div>' +
+      '<p id="rlh2" style="font-family: sans-serif; font-size: 1rlh">a</p>' +
+      '<p id="rem2" style="font-family: sans-serif; font-size: 2rem">a</p>',
+  );
+  const size = (id: string) =>
+    (boxOf(view(node), id) as unknown as { style: { fontSize: number } }).style
+      .fontSize;
+  assert.strictEqual(size('rlh'), size('rlh2'));
+  assert.strictEqual(size('rem'), size('rem2'));
+});
+
 test("a face's font-feature-settings sets its text, under the features the text's style asks for", async () => {
   // CSS Fonts 4, 4.8 and 7.2: the descriptor's features first, and what
   // the element's own style says of a feature over them

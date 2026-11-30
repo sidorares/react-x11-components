@@ -1085,6 +1085,29 @@ test('a document shown again reads the session as it is now: its entries, how it
   );
 });
 
+test('a kept document hears no storage event for a change made while it was kept, then or once it is shown', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'addEventListener("storage", function (e) { say("storage " + e.key); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('localStorage.setItem("k1", "v");');
+  await settle();
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await settle(100);
+  assert.ok(!doc.logs.includes('a storage k1'), doc.logs.join('\n'));
+});
+
 for (const contention of ['request', 'ifAvailable', 'query']) {
   test(`a kept document holding a lock is let go as another asks for it (${contention}), and what asked goes on as though it were never held`, async () => {
     const ask =

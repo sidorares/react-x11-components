@@ -321,6 +321,7 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
     });
@@ -1775,6 +1776,67 @@ test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the pr
     'TypeError',
     'TypeError',
     'get marginTop',
+    true,
+    'TypeError',
+  ]);
+});
+
+test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page reads and sets as their grammars take them, and the counter is written by', async () => {
+  // WPT css-counter-styles/cssom and counter-style-at-rule/*-syntax: each
+  // descriptor serialized, one its grammar refuses left out, a name no
+  // counter style may take no rule; a setter that its grammar refuses,
+  // or that would change the system's algorithm, does nothing, and one
+  // it takes writes the rule again in its sheet
+  const doc = await hosted(
+    '<style>@counter-style foo { system: fixed; symbols: A "B" C; pad: "0" 2;' +
+      ' additive-symbols: 1 X; range: 0 -1; speak-as: none; prefix: url(a.png) }' +
+      '@counter-style decimal { system: cyclic; symbols: X }' +
+      '#c::before { content: counter(n, foo) } #c { counter-reset: n 1; display: inline-block }' +
+      '</style><p id="out">-</p><span id="c"></span><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var w = function () { return document.getElementById("c").getBoundingClientRect().width; };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSCounterStyleRule, rule.constructor.name,' +
+      '  rule.type, CSSRule.COUNTER_STYLE_RULE, rule.name, rule.system, rule.symbols, rule.pad,' +
+      '  rule.additiveSymbols, rule.range, rule.speakAs, rule.prefix, rule.cssText);' +
+      'var narrow = w();' +
+      'rule.symbols = "WWWWWW"; r.push(rule.symbols, w() > narrow);' +
+      'rule.symbols = "initial"; rule.system = "cyclic"; rule.name = "none";' +
+      'r.push(rule.symbols, rule.system, rule.name);' +
+      'rule.system = "fixed 3"; rule.name = "bar"; rule.range = "infinite 10, 5 infinite";' +
+      'r.push(rule.system, rule.range, rule.cssText, sheet.cssRules[0] === rule);' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } };' +
+      'var d = Object.getOwnPropertyDescriptor(CSSCounterStyleRule.prototype, "additiveSymbols");' +
+      'r.push(idl(function () { new CSSCounterStyleRule(); }), d.enumerable, !!d.set,' +
+      '  idl(function () { return CSSCounterStyleRule.prototype.name; }));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  // three rules: foo, and the two style rules; @counter-style decimal is none
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    'CSSCounterStyleRule',
+    11,
+    11,
+    'foo',
+    'fixed',
+    'A "B" C',
+    '2 "0"',
+    '1 X',
+    '',
+    '',
+    'url("a.png")',
+    '@counter-style foo { system: fixed; symbols: A "B" C; additive-symbols: 1 X; prefix: url("a.png"); pad: 2 "0"; }',
+    'WWWWWW',
+    true,
+    'WWWWWW',
+    'fixed',
+    'foo',
+    'fixed 3',
+    'infinite 10, 5 infinite',
+    '@counter-style bar { system: fixed 3; symbols: WWWWWW; additive-symbols: 1 X; prefix: url("a.png"); range: infinite 10, 5 infinite; pad: 2 "0"; }',
+    true,
+    'TypeError',
+    true,
     true,
     'TypeError',
   ]);
@@ -18785,6 +18847,32 @@ test('a snap container tells scrollsnapchanging as it scrolls to another area an
   );
 });
 
+test('a snap container a restyle snaps to other targets where nothing scrolls tells scrollsnapchange, to none as it stops snapping and back as it snaps again', async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT scrollsnapchange-after-layout-change): a
+  // layout change that changes the snap targets with no scroll has no
+  // scrollend to tell it, and is told at the next rendering update
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' .a { height: 100px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="a" id="a1"></div><div class="a" id="a2"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push(e.snapTargetBlock && e.snapTargetBlock.id); step(); });' +
+      'var steps = [function () { s.style.scrollSnapType = "none"; },' +
+      ' function () { s.style.scrollSnapType = "y mandatory"; },' +
+      ' function () { document.getElementById("out").textContent = r.join("|") + "|" + s.scrollTop; }];' +
+      'function step() { requestAnimationFrame(function () { steps.shift()(); }); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(step); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|a1|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('scrollIntoView lines up the element outset by its scroll-margin in the scrollport inset by scroll-padding, in a container and in the viewport', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html style="scroll-padding-top: 30px"><body style="margin: 0">' +
@@ -22694,6 +22782,37 @@ test("a secure page's frame sends nothing to an insecure URL, at the first hop o
     one.nextHop('https://example.test/b.html'),
     'https://example.test/b.html',
   );
+});
+
+test("a frame's about:blank a script wrote a script into runs it in a realm of its own: a global one script declares for the next, and a message listener", async () => {
+  // WPT's security-features harness writes its listener into a frame's first
+  // document with open, write and close; filled as the page realm's, the
+  // written scripts never ran and the page waited for an answer for good
+  const written =
+    '<!DOCTYPE html><html><head><script>var libValue = 1;</script>' +
+    '<script>addEventListener("message", function (e) {' +
+    '  parent.postMessage([e.data, typeof libValue, window !== parent, document.body !== null].join(","), "*");' +
+    '});</script></head><body></body></html>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'var r = [];' +
+      'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
+      'f.onload = function () {' +
+      '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
+      '  f.contentDocument.open(); f.contentDocument.write(' +
+      JSON.stringify(written).replace(/<\//g, '<\\/') +
+      '); f.contentDocument.close();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {},
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('ping'),
+  );
+  assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
 });
 
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {
