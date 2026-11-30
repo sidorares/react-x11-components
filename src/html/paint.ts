@@ -17966,7 +17966,9 @@ function paintLinePart(
     }
     paintSelection(ctx, line, options, skip);
   }
-  if (SHADOWED_TEXT.has(box)) paintTextShadows(ctx, visible, options, skip);
+  if (SHADOWED_TEXT.has(box)) {
+    paintTextShadows(ctx, visible, options, skip, box);
+  }
   paintHighlightShadows(ctx, visible, options, skip);
 
   // an underline goes under the glyphs, a line through over them (CSS 2.1
@@ -18805,10 +18807,17 @@ function paintTextShadows(
   options: PaintOptions,
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
+  /** The block whose lines these are, whose decorations cast the text's
+   *  shadows as its glyphs do; none for the glyphs alone. */
+  paragraph?: Box,
 ): void {
   if (!('shadowBlur' in ctx) || !ctx.save || !ctx.restore) return;
   const dx = options.originX;
   const dy = options.originY;
+  // each text's decorations, drawn in each of its shadows with its glyphs
+  const rules = paragraph
+    ? ruleCasters(ctx, paragraph, lines, options, skip)
+    : null;
   const whole = new Set<unknown>();
   for (const line of lines) {
     for (const text of line.texts) {
@@ -18827,22 +18836,48 @@ function paintTextShadows(
         whole.add(rows ?? layout);
         const clipped =
           rows !== undefined && clipToRows(ctx, text, rows, left, top);
-        castShadows(ctx, options, text, left, top, cast, null);
+        castShadows(
+          ctx,
+          options,
+          text,
+          left,
+          top,
+          cast,
+          null,
+          rules?.get(rows ?? layout),
+        );
         if (clipped) ctx.restore();
         continue;
       }
       const natural = layout.lines[text.layoutLine];
       if (!natural || !text.spans.boxAt) continue;
+      const own = rules?.get(text);
       for (const [stretch, from, to] of stretchesOf(text, natural)) {
-        castShadows(ctx, options, text, left, top, stretch, {
-          x: left + natural.x + from,
-          y: text.drawY + dy + natural.y,
-          width: to - from,
-          height: natural.height,
-        });
+        castShadows(
+          ctx,
+          options,
+          text,
+          left,
+          top,
+          stretch,
+          {
+            x: left + natural.x + from,
+            y: text.drawY + dy + natural.y,
+            width: to - from,
+            height: natural.height,
+          },
+          own,
+        );
       }
     }
   }
+}
+
+/** Whether a run draws a decoration of its own. */
+function runDecorated(run: { span?: unknown }): boolean {
+  const span = run.span as
+    { underline?: unknown; strike?: unknown } | undefined;
+  return !!(span && (span.underline || span.strike));
 }
 
 /** A layout whose runs do not all cast the same shadows. */
@@ -18945,6 +18980,9 @@ function castShadows(
   top: number,
   cast: Cast,
   stretch: { x: number; y: number; width: number; height: number } | null,
+  /** The decorations drawn with the glyphs, moved by as much
+   *  (`ruleCasters`). */
+  rules?: (dx: number, dy: number) => void,
 ): void {
   if (cast.fade <= 0) return;
   // faded by the inline boxes around the text, as its glyphs are — which
@@ -18990,8 +19028,62 @@ function castShadows(
     ctx.shadowOffsetX = move.offsetX;
     ctx.shadowOffsetY = move.offsetY;
     layout.draw(ctx, left + move.x, top + move.y);
+    rules?.(move.x, move.y);
     ctx.restore!();
   }
+}
+
+/**
+ * What draws the decorations of the texts whose shadows are cast, by what
+ * casts them: the layout (or the rows of it a column holds) where every run
+ * casts the same, and the text where they do not. A shadow is of the glyphs
+ * and their decorations together (CSS Text Decoration 3, 4), each shadow
+ * whole under the next, so `castShadows` draws them in the shadow it draws
+ * the glyphs in, clear of the window by as much.
+ */
+function ruleCasters(
+  ctx: PaintContext,
+  paragraph: Box,
+  lines: LineBox[],
+  options: PaintOptions,
+  skip?: ReadonlySet<unknown>,
+): Map<unknown, (dx: number, dy: number) => void> | null {
+  let out: Map<unknown, (dx: number, dy: number) => void> | null = null;
+  const scale = options.scale ?? 1;
+  const state = ruleState();
+  for (const line of lines) {
+    for (const text of line.texts) {
+      if (skip?.has(text)) continue;
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural?.runs.some(runDecorated)) continue;
+      const cast = castOf(text);
+      if (cast === null) continue;
+      const key =
+        cast === MIXED
+          ? text
+          : ((columned.any ? COLUMN_ROWS.get(text) : undefined) ?? text.layout);
+      const before = out?.get(key);
+      const draw = (dx: number, dy: number): void => {
+        before?.(dx, dy);
+        for (const rules of ['under', 'over'] as const) {
+          paintTextRules(
+            ctx,
+            paragraph,
+            lines,
+            line,
+            text,
+            options.originX + dx,
+            options.originY + dy,
+            scale,
+            rules,
+            state,
+          );
+        }
+      };
+      (out ??= new Map()).set(key, draw);
+    }
+  }
+  return out;
 }
 
 /** One pass of the lines' run rules, `under` or `over` their glyphs. */
@@ -19008,63 +19100,103 @@ function paintRules(
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
 ): void {
-  // whose each rule is and how far in it is drawn, where any element has
-  // said (`text-decoration-inset`): nothing is asked of a page that has not
-  const seen = decorationInsetsSeen();
-  const whole = seen ? new Map<Box, number>() : null;
-  const ranges = seen ? new Map<Box, readonly [number, number]>() : null;
+  const state = ruleState();
   for (const line of lines) {
-    const shifted = SHIFTED_LINES.has(line);
     for (const text of line.texts) {
       if (skip?.has(text)) continue;
-      const natural = text.layout.lines[text.layoutLine];
-      if (!natural) continue;
-      const insets =
-        whole && ranges
-          ? ruleInsets(text, paragraph, lines, whole, ranges, scale)
-          : undefined;
-      const spaces = paragraph.style.passiveInherited
-        ? passiveValue(
-            paragraph.style.passiveInherited,
-            'text-decoration-skip-spaces',
-          )
-        : 'start end';
-      const drop = shifted ? ruleDrop(text) : 0;
-      // the glyphs' ink, where an underline leaves it out: a rule a raise
-      // moved is that much further down the glyphs than its line says
-      const gaps: InkGaps | undefined =
-        rules === 'under'
-          ? (top, thickness, first, last) =>
-              skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
-                ? inkGapsOf(natural, top + drop, thickness)
-                : null
-          : undefined;
-      for (const whole of [natural, trailOf(text, natural)]) {
-        if (!whole) continue;
-        const laid =
-          whole === natural
-            ? skippingSpaces(
-                text,
-                natural,
-                spaces,
-                lineEnds(line, text),
-                paragraph.style.whiteSpace !== 'normal' &&
-                  paragraph.style.whiteSpace !== 'nowrap' &&
-                  paragraph.style.whiteSpace !== 'pre-line',
-              )
-            : whole;
-        paintRunRules(
-          ctx,
-          laid,
-          text.drawX + dx,
-          text.drawY + dy + drop,
-          scale,
-          rules,
-          insets,
-          gaps,
-        );
-      }
+      paintTextRules(
+        ctx,
+        paragraph,
+        lines,
+        line,
+        text,
+        dx,
+        dy,
+        scale,
+        rules,
+        state,
+      );
     }
+  }
+}
+
+/** What a pass of rules keeps across its texts: whose each rule is and
+ *  how far in it is drawn, where any element has said
+ *  (`text-decoration-inset`): nothing is asked of a page that has not. */
+interface RuleState {
+  whole: Map<Box, number> | null;
+  ranges: Map<Box, readonly [number, number]> | null;
+}
+
+function ruleState(): RuleState {
+  const seen = decorationInsetsSeen();
+  return {
+    whole: seen ? new Map<Box, number>() : null,
+    ranges: seen ? new Map<Box, readonly [number, number]>() : null,
+  };
+}
+
+/** One text's run rules, `under` or `over` its glyphs, its draw origin
+ *  moved by `dx` and `dy`. */
+function paintTextRules(
+  ctx: PaintContext,
+  paragraph: Box,
+  lines: LineBox[],
+  line: LineBox,
+  text: LineText,
+  dx: number,
+  dy: number,
+  scale: number,
+  rules: 'under' | 'over',
+  state: RuleState,
+): void {
+  const natural = text.layout.lines[text.layoutLine];
+  if (!natural) return;
+  const { whole: wholes, ranges } = state;
+  const insets =
+    wholes && ranges
+      ? ruleInsets(text, paragraph, lines, wholes, ranges, scale)
+      : undefined;
+  const spaces = paragraph.style.passiveInherited
+    ? passiveValue(
+        paragraph.style.passiveInherited,
+        'text-decoration-skip-spaces',
+      )
+    : 'start end';
+  const drop = SHIFTED_LINES.has(line) ? ruleDrop(text) : 0;
+  // the glyphs' ink, where an underline leaves it out: a rule a raise
+  // moved is that much further down the glyphs than its line says
+  const gaps: InkGaps | undefined =
+    rules === 'under'
+      ? (top, thickness, first, last) =>
+          skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
+            ? inkGapsOf(natural, top + drop, thickness)
+            : null
+      : undefined;
+  for (const whole of [natural, trailOf(text, natural)]) {
+    if (!whole) continue;
+    const laid =
+      whole === natural
+        ? skippingSpaces(
+            text,
+            natural,
+            spaces,
+            lineEnds(line, text),
+            paragraph.style.whiteSpace !== 'normal' &&
+              paragraph.style.whiteSpace !== 'nowrap' &&
+              paragraph.style.whiteSpace !== 'pre-line',
+          )
+        : whole;
+    paintRunRules(
+      ctx,
+      laid,
+      text.drawX + dx,
+      text.drawY + dy + drop,
+      scale,
+      rules,
+      insets,
+      gaps,
+    );
   }
 }
 

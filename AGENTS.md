@@ -4602,6 +4602,15 @@ Two things it changed elsewhere, both extractions rather than copies:
   two directories need the code-point/code-unit conversions. Exactly the
   promotion path "Layout" describes for `src/internal/`.
 
+**A text's shadow is its glyphs and its decorations together, one shadow
+at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
+shadow draws the layout and then its underlines and lines through
+clear of the window, so the grey shadow's line is under the green shadow's
+glyphs, as every engine stacks them; drawn as a pass of their own, every
+decoration's shadow was under every glyph's. **Anything new a text draws
+that is no glyph — a mark, a rule — is drawn in each shadow there**, through
+the same `rules` callback, or a shadowed text casts none of it.
+
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined
