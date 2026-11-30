@@ -18461,6 +18461,18 @@ export function installDom(
         configurable: true,
       });
     }
+    let ancestorsKept: { key: string; list: Any } | null = null;
+    Object.defineProperty(loc, 'ancestorOrigins', {
+      get(): Any {
+        ancestorsKept = ancestorOriginsList(
+          ancestorsKept,
+          str(call('ancestorOrigins', frame._id)),
+        );
+        return ancestorsKept.list;
+      },
+      enumerable: true,
+      configurable: true,
+    });
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -32597,6 +32609,32 @@ export function installDom(
       );
     }
   };
+
+  /** A location's `ancestorOrigins` (HTML 7.2.4): its document's list, as a
+   *  `DOMStringList` that stays one object while the list is the same. */
+  const ancestorOriginsList = (
+    kept: { key: string; list: Any } | null,
+    json: string,
+  ): { key: string; list: Any } => {
+    if (kept && kept.key === json) return kept;
+    const origins = (JSON.parse(json) as Any[]).map(str);
+    return {
+      key: json,
+      list: listMade(DOMStringList, origins, null, false, null),
+    };
+  };
+  let ancestorsKept: { key: string; list: Any } | null = null;
+  Object.defineProperty(location, 'ancestorOrigins', {
+    get(): Any {
+      ancestorsKept = ancestorOriginsList(
+        ancestorsKept,
+        str(call('ancestorOrigins', 0)),
+      );
+      return ancestorsKept.list;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   /** A `URLPatternInit`'s members, in the order WebIDL reads a
    *  dictionary's, and a pattern's parts, in the order the IDL has them. */

@@ -2834,6 +2834,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each document's ancestor origins list (HTML 7.2.4,
+   *  `location.ancestorOrigins`), made the first time it is asked for and
+   *  kept: what the attributes of the frames around it say after that
+   *  changes nothing of it (`DomHost.ancestorOriginsOf`). */
+  readonly ancestorLists = new WeakMap<Document, string[]>();
   /** Each frame's navigable's name (HTML 7.3.1, target name), where its
    *  window set one or its `name` attribute changed: what the next document
    *  it shows is named, whichever realm runs it. Its `name` attribute until
@@ -7673,6 +7678,12 @@ export class DomHost {
           !/^javascript:/i.test(src)
         );
       }
+      // a document's `location.ancestorOrigins`: this one's, or that of the
+      // document a frame of this realm's shows
+      case 'ancestorOrigins': {
+        const doc = a ? this._frames.get(this._element(a)) : this.document;
+        return JSON.stringify(doc ? this.ancestorOriginsOf(doc) : []);
+      }
       // a frame's navigable's name, which its window reads and sets
       case 'frameName': {
         const frame = this._element(a);
@@ -11958,6 +11969,37 @@ export class DomHost {
 
   /** The origin of each document around a frame of this realm's, nearest
    *  first, for what a document asks of what frames it (`./framing.ts`). */
+  ancestorOriginsOf(doc: Document): string[] {
+    // a document no frame in a document shows has none: one whose frame was
+    // taken out among them, whatever it had
+    const parent = this._frameParent(doc);
+    const frame = this._s.frameOf.get(doc);
+    if (!parent || !frame) return [];
+    const kept = this._s.ancestorLists.get(doc);
+    if (kept) return kept;
+    const parentRealm = this._realmOf(parent);
+    const parentOrigin = parentRealm?._originOfDocument(parent) ?? 'null';
+    const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
+    const above = parentRealm?.ancestorOriginsOf(parent) ?? [];
+    // an `<iframe>`'s `referrerpolicy` alone hides the parent's origin from
+    // what it holds, wherever else that origin is in the list: `no-referrer`
+    // always, `same-origin` from another origin, as WPT's
+    // `location-ancestor-origins` tests have it
+    const policy =
+      frame.name === 'iframe'
+        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+        : '';
+    const masked =
+      policy === 'no-referrer' ||
+      (policy === 'same-origin' &&
+        (origin === 'null' || origin !== parentOrigin));
+    const list = masked
+      ? ['null', ...above.map((o) => (o === parentOrigin ? 'null' : o))]
+      : [parentOrigin, ...above];
+    this._s.ancestorLists.set(doc, list);
+    return list;
+  }
+
   private _ancestorOrigins(frame: Element): string[] {
     const out: string[] = [];
     let doc: Document | undefined = this._ownerOf(frame);
