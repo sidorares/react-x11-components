@@ -85,6 +85,7 @@ import {
   LIGHT_DARK,
   lightDark,
   rgbaOf,
+  SYSTEM_COLOR,
   systemColorTable,
   usedColorScheme,
 } from './color.js';
@@ -1127,7 +1128,8 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
  * the palette (CSS Pseudo 4, 3.6; css-pseudo/active-selection-053, -054 and
  * selection-background-color-revert). A function — a `var()`, a
  * `light-dark()`, a `color-mix()` — is taken as setting it, since what it
- * comes to is the computed style's to say (highlight-styling-004).
+ * comes to is the computed style's to say (highlight-styling-004), and so
+ * is a system colour (`Mark`, `MarkText`).
  */
 function highlightSets(candidates: readonly Candidate[]): {
   color: boolean;
@@ -1163,6 +1165,8 @@ function setsColour(value: string | null): boolean {
   const v = value.trim().toLowerCase();
   if (v === 'revert' || v === 'revert-layer') return false;
   if (v === '' || v.includes('(') || CSS_WIDE_KEYWORDS.has(v)) return true;
+  // a system colour, which the UA's `::target-text` look is written in
+  if (SYSTEM_COLOR.test(v)) return true;
   return parseColor(value) !== null;
 }
 
