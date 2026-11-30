@@ -506,6 +506,7 @@ dialog {
 }
 dialog:-rx-modal-placed {
   overflow: auto;
+  visibility: visible;
   position: fixed;
   inset-block: 0;
   max-width: calc(100% - 6px - 2em);

@@ -9,10 +9,11 @@
 // page lays out no box for — `display: none`, or set aside — still runs its
 // document, in a holder that draws nothing (`FrameHolder`), and a view that
 // goes and comes back finds it running, as a browser's frame does. Only a
-// document loaded as HTML or XML has a realm (`DomShared.realms`): a frame's
-// first `about:blank`, and what a script writes into it, are the page
-// realm's, which reaches into them as it makes them, and are drawn and no
-// more.
+// document loaded as HTML or XML, or written with a script in it
+// (`DomHost._writtenLive`), has a realm (`DomShared.realms`): a frame's first
+// `about:blank`, and what a script writes into it with no script, are the
+// page realm's, which reaches into them as it makes them, and are drawn and
+// no more.
 //
 // Part of the engine's chunk (`./runtime.ts`): nothing here is reached
 // before a page's scripts run.
@@ -193,7 +194,10 @@ function FramePage({
   useEffect(() => host.followFrame(frame), [host, frame]);
   if (!shown) return null;
   return h(FrameDocument, {
-    key: keyOf(shown.document),
+    // a document a script wrote a script into comes to have a realm of its
+    // own as its writing ends (`DomHost._writtenLive`), and is mounted again
+    // with one
+    key: `${keyOf(shown.document)}${shown.realm ? 'r' : ''}`,
     frame,
     document: shown.document,
     url: shown.url,

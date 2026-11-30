@@ -7146,29 +7146,44 @@ export function installDom(
       // no view yet
     }
   };
-  /** First paint timing entries, once a rendering opportunity runs. */
-  let paintsNoted = false;
+  /**
+   * Paint Timing 1, 4.1 "mark paint timing", at each rendering opportunity
+   * until the first contentful paint is marked: the host says what the
+   * document has painted (`HtmlViewNode.paintTiming`) — nothing, something
+   * paintable, something contentful — and a paint that moves it wakes a
+   * frame (`DomHost.renderingMoved`). An entry's `paintTime` is the
+   * rendering update's; its `presentationTime` is null, since nothing says
+   * when the window server shows the frame, so its `startTime` is the
+   * `paintTime`.
+   */
+  let firstPaintMarked = false;
+  let contentfulPaintMarked = false;
+  const markPaint = (name: string, paintTime: number): void => {
+    noteEntry(resourceTiming.internals.paint(name, paintTime));
+  };
   const notePaints = (): void => {
-    if (paintsNoted) return;
-    paintsNoted = true;
-    const startTime = now();
-    for (const name of ['first-paint', 'first-contentful-paint'] as const) {
-      noteEntry(
-        Object.assign(Object.create(PerformancePaintTiming.prototype), {
-          name,
-          entryType: 'paint',
-          startTime,
-          duration: 0,
-          toJSON() {
-            return {
-              name: this.name,
-              entryType: this.entryType,
-              startTime: this.startTime,
-              duration: this.duration,
-            };
-          },
-        }),
-      );
+    if (contentfulPaintMarked) return;
+    let state: unknown;
+    try {
+      state = call('paintTiming', false);
+    } catch {
+      // no view yet: nothing is painted
+      return;
+    }
+    if (state !== 1 && state !== 2) return;
+    const paintTime = now();
+    if (!firstPaintMarked) {
+      firstPaintMarked = true;
+      markPaint('first-paint', paintTime);
+    }
+    if (state === 2) {
+      contentfulPaintMarked = true;
+      markPaint('first-contentful-paint', paintTime);
+      try {
+        call('paintTiming', true);
+      } catch {
+        // no view
+      }
     }
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
@@ -23010,8 +23025,15 @@ export function installDom(
     if (ready <= was) return;
     ask.ready = ready;
     mediaSync(el);
-    // its first frame is in: the document's `load` no longer waits for it
+    // its first frame is in: the document's `load` no longer waits for it,
+    // and a video shows it, which Paint Timing counts as contentful
     if (ready >= 2) mediaDelay(el, false);
+    if (ready >= 2 && was < 2 && el instanceof HTMLVideoElement) {
+      call('mediaState', el._id, 'framed', true);
+      // which no paint follows, since nothing moved: the frame that marks
+      // it is asked for here
+      if (!contentfulPaintMarked) wantFrame();
+    }
     // a `<source>` that loaded ends the selection: no pointer moves again
     if (ask.selection) {
       ask.selection = null;
@@ -25027,7 +25049,9 @@ export function installDom(
    *  from its text and written back as they change, which edits the rule
    *  in its sheet (`replaceRule`). A rule inside another, whose sheet that
    *  does not edit, changes only its own text. */
-  const ruleStyleOf = (rule: Any, properties = true): Any => {
+  const ruleStyleOf = (rule: Any, properties = true, kind = ''): Any => {
+    // what kind of block it is, where its declarations are descriptors of
+    // a grammar of their own: a `@font-face`'s
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
       replaceRule(
@@ -25036,18 +25060,21 @@ export function installDom(
       );
     return writableStyle(
       {
-        value: (name) => String(call('blockValue', block(), name) ?? ''),
-        priority: (name) => String(call('blockPriority', block(), name) ?? ''),
+        value: (name) => String(call('blockValue', block(), name, kind) ?? ''),
+        priority: (name) =>
+          String(call('blockPriority', block(), name, kind) ?? ''),
         set: (name, value, priority) => {
-          const next = call('blockSet', block(), name, value, priority);
+          const next = kind
+            ? call('faceBlockSet', block(), name, value, priority)
+            : call('blockSet', block(), name, value, priority);
           if (typeof next === 'string') write(next);
         },
         names: () =>
-          String(call('blockNames', block()) ?? '')
+          String(call('blockNames', block(), kind) ?? '')
             .split(',')
             .filter(Boolean),
-        text: () => String(call('blockText', block()) ?? ''),
-        setText: (text) => write(String(call('blockText', text) ?? '')),
+        text: () => String(call('blockText', block(), kind) ?? ''),
+        setText: (text) => write(String(call('blockText', text, kind) ?? '')),
         rule,
       },
       properties,
@@ -25554,7 +25581,13 @@ export function installDom(
     override _type = 5;
     _style: Any = null;
     get style(): Any {
-      return (this._style ??= ruleStyleOf(this, false));
+      return (this._style ??= ruleStyleOf(this, false, 'font-face'));
+    }
+    // its descriptors as they read back, which drops what is none of their
+    // grammar (CSSOM 6.4.4)
+    override get cssText(): string {
+      const body = this.style.cssText as string;
+      return `@font-face { ${body ? `${body} ` : ''}}`;
     }
     set style(v: Any) {
       this.style.cssText = v;
@@ -36010,12 +36043,6 @@ export function installDom(
     framePerformances.set(doc, made);
     return made;
   };
-  /** Paint Timing 1: `performance.getEntriesByType('paint')` entries. */
-  class PerformancePaintTiming {
-    constructor() {
-      throw new TypeError('Illegal constructor');
-    }
-  }
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
       'mark',
@@ -37942,6 +37969,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
+    'PerformancePaintTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -45902,6 +45931,17 @@ export function installDom(
     // a fragment is a fragment navigation as a link's is (HTML 7.4.2.2,
     // "navigate": no document resource); a POST is another document
     const fragment = !options.form?.formData && fragmentOf(from, url);
+    // a fragment directive is the user agent's, and no part of the URL the
+    // document goes to (HTML, "remove the fragment directive"): `#:~:text=a`
+    // is `#`, and the directive is the host's to seek (`fragmentShown`)
+    let directed: string | null = null;
+    if (fragment) {
+      const at = url.indexOf(':~:', url.indexOf('#'));
+      if (at >= 0) {
+        directed = url;
+        url = url.slice(0, at);
+      }
+    }
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
@@ -45949,6 +45989,11 @@ export function installDom(
           ),
         );
         scrollToFragment(s.ctx.doc(), to);
+        // what the document draws as `:target` and `::target-text` is the
+        // fragment it is at now, which only the host can tell its view
+        if (s.ctx.doc() === document) {
+          call('fragmentShown', to === url && directed ? directed : to);
+        }
         queueHashChange(s, from, to);
       }
       // the host hears of a fragment as it did, once it is the document's
@@ -51774,7 +51819,6 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
-    PerformancePaintTiming,
     MessageEvent,
     MessageChannel,
     MessagePort,
@@ -54942,13 +54986,34 @@ export function installDom(
   entry('__freeze', () => {
     const [swap] = input() ?? [];
     const s = pageSession.session;
-    abortOngoing(s);
+    // the navigation that took the document to another is left as it is,
+    // never to settle, as `__unload` leaves it: shown again, the document
+    // has no navigation under way, and a `pushState` then aborts nothing
+    // (WPT's `dangling-navigate-event-after-bfcache-restore`); anything
+    // else still under way is aborted
+    if (s.ongoing?.away) s.ongoing = null;
+    else abortOngoing(s);
     s.transition = null;
     hideTree(
       document,
       windowTarget,
       swap && typeof swap === 'object' ? () => firePageSwap(swap) : undefined,
     );
+    // the outbound view transition `pageswap` was handed is skipped as the
+    // document is kept: what it captured is the next document's, and a
+    // document not fully active runs none (CSS View Transitions 2; WPT's
+    // `old_vt_promises_bfcache`, whose `ready` rejects and `finished`
+    // resolves before the page is shown again)
+    const active = activeOf(document);
+    if (active) {
+      skipTransition(
+        active,
+        new DOMException(
+          'The document went into the back-forward cache',
+          'InvalidStateError',
+        ),
+      );
+    }
     return true;
   });
   // the document is shown again from the host's back-forward cache, its

@@ -128,8 +128,12 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   const { attribs } = el;
   if (!isClassicScriptType(scriptTypeOf(el))) return false;
   if (attribs.nomodule !== undefined) return false;
+  // a drawing's script has no `async` or `defer`, and its source is its
+  // `href` (`scriptUrlOf`): the parser waits at it either way (HTML
+  // 13.2.6.5, "process the SVG script element")
   if (
-    scriptSourceAttr(el) !== undefined &&
+    namespaceOf(el) !== SVG_NS &&
+    attribs.src !== undefined &&
     (attribs.async !== undefined || attribs.defer !== undefined)
   ) {
     return false;
@@ -148,20 +152,15 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   return true;
 }
 
-/** The attribute a `<script>` says its source in, undefined for none: a
- *  drawing's `href`, else its `xlink:href` (SVG 2, 15.3), and HTML's `src`,
- *  which is no attribute of a drawing's. Which of the two a `<script>` is
- *  is where it stands (`namespaceOf`), since HTML's parser marks no
- *  drawing's `<script>` (`MARKED`). */
-export function scriptSourceAttr(el: Element): string | undefined {
-  const { attribs } = el;
-  if (namespaceOf(el) === SVG_NS) return attribs.href ?? attribs['xlink:href'];
-  return attribs.src;
-}
-
-/** Where a `<script>` says its source is (`scriptSourceAttr`), or null. */
+/** Where a `<script>` says its source is: a drawing's in `href` or
+ *  `xlink:href` (SVG 2, 15.3), which an XML parser says it is (HTML's says
+ *  nothing of a `<script>` in a drawing). */
 export function scriptUrlOf(el: Element): string | null {
-  return scriptSourceAttr(el) ?? null;
+  const { attribs } = el;
+  if (namespaceOf(el) === SVG_NS) {
+    return attribs.href ?? attribs['xlink:href'] ?? null;
+  }
+  return attribs.src ?? null;
 }
 
 /** The `<link>`s and `<style>`s a document's parser made, which alone are

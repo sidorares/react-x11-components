@@ -269,7 +269,7 @@ class SpeculativeParser extends Parser {
     if (html) this._found(name, attribs, parent, entry);
     else if (around === IN_SVG && name === 'script') {
       // a drawing's names its source in `href`, or `xlink:href`, and a
-      // `src` is none of its (`scriptSourceAttr`)
+      // `src` is none of its (`scriptUrlOf`)
       if (attribs.href === undefined && attribs['xlink:href'] === undefined) {
         return;
       }
