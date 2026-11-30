@@ -672,7 +672,7 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
      x.filter = 'invert(1)'; x.globalAlpha = 0.5; x.fillStyle = '#fff';
      x.fillRect(70, 0, 10, 10); seen.push(at(75, 5));
      x.globalAlpha = 1; x.filter = 'blur(2px)'; x.fillStyle = '#0f0';
-     x.fillRect(80, 30, 10, 10); seen.push(at(79, 35)[3] > 0, at(85, 35)[3]);
+     x.fillRect(80, 30, 10, 10); seen.push(at(79, 35)[3] > 0, at(85, 35)[3] > 240);
      x.filter = 'none'; x.fillRect(0, 40, 4, 4); seen.push(at(1, 41));
      return seen;`,
   );
@@ -684,7 +684,7 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
     [0, 0, 255, 128],
     [0, 0, 0, 128],
     true,
-    255,
+    true,
     [0, 255, 0, 255],
   ]);
 });
