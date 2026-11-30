@@ -4270,6 +4270,14 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A user's wheel is cancelable only where a listener on its way may cancel
+it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
+would run**: a target with no listener of the type is heard by its legacy
+name's (`LEGACY_EVENT_TYPES`), so a `mousewheel` listener that says it is not
+passive makes a `wheel` cancelable. Anything new that `invoke` hears under
+another name is counted there too, or a page's listener reads an event it
+cannot cancel.
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node
@@ -5430,6 +5438,16 @@ closes a way out a DOM binding opens by accident:
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
   converts them with `convertPixels`**, as `getImageData`, `putImageData`,
   `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
+  **A draw under a context's `filter` is painted on a layer of its own**
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  `source-over`, no clip and no shadow, the filter run over what it covers
+  and as far as the filter reaches past it, on the host by `<Html>`'s own
+  filter pass (`canvasFilterRun`), and the layer composited as an image
+  with the context's alpha, operator, shadow and clip, which come after
+  the filter. So **anything new that draws through `_paint` gets the
+  filter**, and one that must not — `clearRect` — says so (`unfiltered`);
+  a fast path that writes pixels itself, as `fillRect`'s does, steps aside
+  where there is a filter.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
