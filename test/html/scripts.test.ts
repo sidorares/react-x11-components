@@ -984,6 +984,19 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script xlink:href="ext.js"></script></svg>' +
+      '<script>r.push("after");</script>' +
+      '<svg><script xlink:href="">r.push("inline");</script></svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>',
+    { scripts: { 'https://example.test/dir/ext.js': 'r.push("external");' } },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
