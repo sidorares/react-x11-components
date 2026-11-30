@@ -1911,3 +1911,41 @@ metric(
     assert.strictEqual(near[0] - far[0], 99);
   },
 );
+
+test("a horizontal block in a vertical root, with no width to go by, is as wide as the initial containing block across the page", async () => {
+  // CSS Writing Modes 4, 7.3.1: the room an orthogonal flow falls back to
+  // is the initial containing block's along its inline axis, which runs
+  // across the page for a horizontal box in a vertical flow's frame — the
+  // viewport's width, whatever the body's margins leave (WPT's
+  // css-writing-modes/sizing-orthog-htb-in-vlr-001)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<!doctype html><style>html{writing-mode:${mode}}body{margin:0 50px;font:10px/1 monospace}` +
+        '#h{writing-mode:horizontal-tb}</style>' +
+        `<div><div id="h">${'ab '.repeat(200)}</div></div>`,
+    );
+    assert.strictEqual(rectOf(view(node), 'h').width, 400, mode);
+    cleanup();
+  }
+});
+
+test("an orthogonal flow's percentage of a size its containing block does not have is of the room it falls back to", async () => {
+  // CSS Writing Modes 4, 7.3.1: `height: 50%` on a vertical box whose
+  // containing block's height is `auto` is half the initial containing
+  // block's, and `width: 50%` on a horizontal box in a vertical flow half
+  // its width, as all three engines take it (WPT's
+  // css-writing-modes/sizing-orthog-prct-vlr-in-htb-001 and
+  // two-levels-of-orthogonal-flows-percentage)
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0;font:10px/1 monospace}</style>' +
+      '<div id="r" style="height:50vh"></div>' +
+      `<div><div id="v" style="writing-mode:vertical-lr;height:50%">${'ab '.repeat(300)}</div></div>` +
+      '<div style="writing-mode:vertical-rl"><div id="h" ' +
+      `style="writing-mode:horizontal-tb;width:50%">${'ab '.repeat(300)}</div></div>`,
+  );
+  const el = view(node);
+  const { height } = el.elementRect(findById(el.document, 'v')!)!;
+  const { width } = rectOf(el, 'h');
+  assert.strictEqual(width, 200, 'half the width across');
+  assert.strictEqual(height, rectOf(el, 'r').height, 'half the height down');
+});

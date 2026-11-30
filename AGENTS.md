@@ -9401,7 +9401,10 @@ its parent in the page's axes, and lays its frame out in the flow's
 (`layoutFramed` in `block.ts`): the frame as wide as the root is tall, fit
 to its content within the room down the page — the containing block's
 height, or the viewport's, which marks the layout as reading it
-(`readsViewportHeight`) — and the root as wide as the frame came to down its
+(`readsViewportHeight`), or its width for a horizontal box in a vertical
+flow's frame, whose lines run across the page (`frameRunsAcross`), and a
+percentage of that size, which the containing block does not have, is of
+the same room — and the root as wide as the frame came to down its
 block axis, which is the root's intrinsic width at its least and its most
 (`intrinsicWidth`). In a block's flow, where `auto` would fill the line,
 `framedWidth` lays the frame out before the root is placed and takes the
