@@ -1664,6 +1664,48 @@ metric(
 );
 
 metric(
+  "a mask-image url's fragment that names a <mask> in its SVG document is that mask",
+  async () => {
+    // CSS Masking 1, 7.1: the image's document read for the element its
+    // fragment names; it was drawn as the image, which a <mask> in its
+    // <defs> draws nothing of, so the box was masked away (WPT
+    // mask-image-1c, mask-image-url-remote-mask). A fragment that names no
+    // <mask> is still the image.
+    const masks =
+      `<svg ${SVG_NS} width="40" height="20"><defs>` +
+      '<mask id="m" maskContentUnits="objectBoundingBox">' +
+      '<rect width="0.5" height="1" fill="#ffffff"/></mask>' +
+      '<mask id="a" mask-type="alpha"><rect x="20" width="20" height="20"/>' +
+      '</mask></defs><rect id="r" width="10" height="20"/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:20px;' +
+        'background:#ff0000;mask-repeat:no-repeat}' +
+        '#m{mask-image:url(m.svg#m)}#a{mask-image:url(m.svg#a)}' +
+        '#r{mask-image:url(m.svg#r)}</style>' +
+        '<div id="m"></div><div id="a"></div><div id="r"></div>',
+      // the harness answers by the URL as asked, its fragment and all
+      {
+        'm.svg#m': svgBytes(masks),
+        'm.svg#a': svgBytes(masks),
+        'm.svg#r': svgBytes(masks),
+      },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 15, 10, '#ff0000', {
+      message: "the mask's white half, in fractions of the box",
+    });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'its other half' });
+    await expectPixel(ctx, 30, 30, '#ff0000', {
+      message: 'by its own mask-type',
+    });
+    await expectPixel(ctx, 10, 30, '#ffffff', { message: 'past its rect' });
+    await expectPixel(ctx, 5, 50, '#ff0000', {
+      message: 'a fragment that names no mask is the image',
+    });
+  },
+);
+
+metric(
   'a <mask> takes the mask-type a rule gives it, as it takes the attribute',
   async () => {
     // CSS Masking 1, 7.3.1: under `mask-mode: match-source` a layer is the
