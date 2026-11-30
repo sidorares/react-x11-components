@@ -91,6 +91,7 @@ import {
   copyStyle,
   densityOf,
   gradientOf,
+  htmlMaskBox,
   masked,
   ROUND_CORNERS,
   scrolls,
@@ -5743,6 +5744,54 @@ function maskLayerOptions(
   };
 }
 
+/** The mask layers whose `mask-clip` is `no-clip`: painted as far as the
+ *  element and what it holds draw (CSS Masking 1, 7.6), placed in their
+ *  origin box all the same (`unclippedFrame`). */
+const UNCLIPPED_LAYERS = new WeakSet<ComputedStyle>();
+
+/** A box's ink bounds, in the document's coordinates. */
+function inkRect(box: Box): Rect {
+  return {
+    x: box.boundsX,
+    y: box.boundsY,
+    width: box.boundsWidth,
+    height: box.boundsHeight,
+  };
+}
+
+/** The smallest rectangle holding both. */
+function union(a: Rect, b: Rect): Rect {
+  if (!(b.width > 0 && b.height > 0)) return a;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
+
+/** What a `no-clip` mask layer is painted in: the box's ink, borderless,
+ *  with the box itself as the strip its tiles are placed in, so a layer
+ *  is placed in its origin box and painted as far as the box draws. */
+function unclippedFrame(box: Box): Frame {
+  return {
+    x: box.boundsX,
+    y: box.boundsY,
+    width: box.boundsWidth,
+    height: box.boundsHeight,
+    captionTop: 0,
+    captionBottom: 0,
+    borderTop: 0,
+    borderRight: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    style: box.style,
+    strip: box,
+  };
+}
+
 /** No corners: a mask layer is placed in the box's rectangle, which its
  *  radii do not round (CSS Masking 1, 7). */
 const SQUARE_RADII: ComputedStyle['borderRadius'] = [0, 0, 0, 0];
@@ -5784,8 +5833,10 @@ function maskLayersOf(style: ComputedStyle): ComputedStyle[] {
       mask.positions,
       i,
     );
-    layer.backgroundOrigin = nth(mask.origins, i);
-    layer.backgroundClip = nth(mask.clips, i);
+    layer.backgroundOrigin = htmlMaskBox(nth(mask.origins, i));
+    const clip = nth(mask.clips, i);
+    layer.backgroundClip = htmlMaskBox(clip);
+    if (clip === 'no-clip') UNCLIPPED_LAYERS.add(layer);
     layer.backgroundClipText = false;
     layer.borderRadius = SQUARE_RADII;
     layer.borderRadiusY = null;
@@ -5832,23 +5883,28 @@ export function maskShows(box: Box): Rect | null {
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
+  // a layer that clips nothing shows as far as the box draws
+  let reach: Rect = { x: box.x, y: top, width: box.width, height };
   for (const layer of maskLayersOf(style)) {
-    const clip = area(layer.backgroundClip);
+    const unclipped = UNCLIPPED_LAYERS.has(layer);
+    if (unclipped) reach = union(reach, inkRect(box));
+    const clip = unclipped ? inkRect(box) : area(layer.backgroundClip);
     const gradient = layer.backgroundGradient;
-    const reach = gradient
+    const shows = gradient
       ? gradientLayerReach(layer, gradient, area(layer.backgroundOrigin), clip)
       : clip;
-    if (!reach || !(reach.width > 0 && reach.height > 0)) continue;
-    x0 = Math.min(x0, reach.x);
-    y0 = Math.min(y0, reach.y);
-    x1 = Math.max(x1, reach.x + reach.width);
-    y1 = Math.max(y1, reach.y + reach.height);
+    if (!shows || !(shows.width > 0 && shows.height > 0)) continue;
+    x0 = Math.min(x0, shows.x);
+    y0 = Math.min(y0, shows.y);
+    x1 = Math.max(x1, shows.x + shows.width);
+    y1 = Math.max(y1, shows.y + shows.height);
   }
-  // no further than the border box, and none of it where no layer shows
-  const left = Math.max(x0, box.x);
-  const right = Math.min(x1, box.x + box.width);
-  const upper = Math.max(y0, top);
-  const lower = Math.min(y1, top + height);
+  // no further than the border box, or the ink where a layer clips
+  // nothing, and none of it where no layer shows
+  const left = Math.max(x0, reach.x);
+  const right = Math.min(x1, reach.x + reach.width);
+  const upper = Math.max(y0, reach.y);
+  const lower = Math.min(y1, reach.y + reach.height);
   return {
     x: left,
     y: upper,
@@ -6034,6 +6090,11 @@ function paintMaskedAs(
   });
   if (!drawable) return true;
   if (!options.surface || !ctx.drawImage) return false;
+  // a layer that clips nothing reaches as far as the box and what it
+  // holds draw, so the group does too
+  if (layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
+    bounds = union(bounds, inkRect(box));
+  }
   let x0 = Math.floor(bounds.x + options.originX);
   let y0 = Math.floor(bounds.y + options.originY);
   let x1 = Math.ceil(bounds.x + bounds.width + options.originX);
@@ -6075,7 +6136,10 @@ function paintMaskedAs(
           );
           to.clip?.();
         }
-        paintLayer(to, area.box, lon, layer, frameImages(to, area.box, lon));
+        const frame = UNCLIPPED_LAYERS.has(layer)
+          ? unclippedFrame(area.box)
+          : area.box;
+        paintLayer(to, frame, lon, layer, frameImages(to, frame, lon));
         if (cut) to.restore();
       }
     };
