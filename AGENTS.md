@@ -2247,6 +2247,12 @@ and an element in it answers `elementRect` with null, as one under
 `display: none`, which a page's own `display` won: a mega menu that keeps
 its closed panels so drew every panel at once.
 
+**A replaced element it applies to draws its box and none of its picture**
+(`paintContent`), as Blink, Gecko and WebKit leave an image, a drawing, a
+canvas and a frame undrawn, and nothing is mounted over its box
+(`skipsPicture`): a video's player, a frame's document, which goes on
+running unseen.
+
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is
 built as a box with its label in it and drawn by the document, its press

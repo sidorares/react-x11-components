@@ -722,6 +722,25 @@ metric('paint containment clips what overflows', async () => {
   await expectPixel(ctx, 40, 10, '#ff0000', { message: 'clipped' });
 });
 
+metric(
+  'content-visibility: hidden leaves the picture of a replaced element undrawn, and its ground',
+  async () => {
+    // Blink, Gecko and WebKit draw the box of an image with
+    // `content-visibility: hidden` and none of the image (CSS Containment
+    // 2, 4): WPT's content-visibility-021
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}img{display:block;width:20px;' +
+        'height:20px;background:#0000ff;padding:5px}</style>' +
+        '<img src="r.png" style="content-visibility:hidden"><img src="r.png">',
+      { 'r.png': RED_PNG },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 2, 2, '#0000ff', { message: 'its ground' });
+    await expectPixel(ctx, 15, 15, '#0000ff', { message: 'and no picture' });
+    await expectPixel(ctx, 15, 45, '#ff0000', { message: 'one shown' });
+  },
+);
+
 test("containment keeps the body's background to the body", async () => {
   // it was the canvas's: the whole document red around a 50px body
   const fills = await fillsIn(
