@@ -120,6 +120,14 @@ async function page(source: string, scripts = true) {
       server.injectButton(1, false);
       await step(16);
     },
+    /** A turn of the wheel down where the pointer is, at a point. */
+    wheel: async (x: number, y: number) => {
+      server.injectPointerMove(x, y);
+      await step();
+      server.injectButton(5, true);
+      server.injectButton(5, false);
+      await step();
+    },
     /** A mouse's press and release where the pointer is. */
     click: async (x: number, y: number) => {
       server.injectPointerMove(x, y);
@@ -201,6 +209,18 @@ test('a tap is the pointer’s down and up, then the mouse’s events a tap is c
     'click:touch@r1',
   ]);
   assert.equal(scrollTop(p, 's'), 0);
+});
+
+test('a user’s wheel heard by a mousewheel listener that is not passive is cancelable', async () => {
+  // a target with no `wheel` listener is heard by its `mousewheel` ones, so
+  // they say whether it may be cancelled (WPT's
+  // non-passive-mousewheel-event-listener-on-*)
+  const p = await page(
+    `<div id="t" style="height:2000px"></div><script>window.addEventListener('mousewheel', (e) => console.log(e.type + ' ' + e.cancelable), { passive: false }); document.addEventListener('mousewheel', (e) => console.log('passive ' + e.cancelable), { passive: true });</script>`,
+  );
+  await p.wheel(50, 50);
+  await p.step(50);
+  assert.deepEqual(p.log, ['passive true', 'mousewheel true']);
 });
 
 test('a finger let go as it moves flings on, comes to rest at the snap position ahead, and the list’s scrollend is told once it has', async (t) => {
