@@ -201,9 +201,19 @@ test('a document that names no encoding is in what its bytes read best in, early
     sniffEncoding(latin('<p>All of it plain English.</p>')),
     'windows-1252',
   );
-  // UTF-8 is never detected, Japanese in it least of all
+  // UTF-8 from the start is not detected, Japanese in it least of all
   const utf8 = new TextEncoder().encode('<p>これは文字実験です。</p>');
   assert.notEqual(sniffEncoding(utf8), 'UTF-8');
+  // and UTF-8 that a browser had seen a kilobyte of ASCII of is, which is how
+  // WPT's text-box-trim tests write their █
+  const late = new TextEncoder().encode(
+    `<!-- ${'x'.repeat(1024)} --><div>█BxIF</div>`,
+  );
+  assert.equal(sniffEncoding(late), 'UTF-8');
+  assert.equal(
+    sniffEncoding(new TextEncoder().encode('<div>█BxIF</div>')),
+    'windows-1252',
+  );
   assert.equal(
     sniffEncoding(
       Uint8Array.from([
