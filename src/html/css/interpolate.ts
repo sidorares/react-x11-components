@@ -96,6 +96,21 @@ export function interpolateField(
   if (q === 1) return b;
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
+    // `normal` is an oblique of nought, and runs to an oblique as one, the
+    // angle beside it doing the running; `italic` goes over at the half
+    // (CSS Fonts 4, 2.4)
+    case 'fontStyle':
+      return (a === 'normal' && b === 'oblique') ||
+        (a === 'oblique' && b === 'normal')
+        ? 'oblique'
+        : undefined;
+    // an oblique that says no angle is 14deg, and one past either end of
+    // its range, as an easing that overshoots takes it, stops there
+    case 'fontStyleAngle': {
+      const from = (a ?? OBLIQUE) as number;
+      const to = (b ?? OBLIQUE) as number;
+      return clamp(from + (to - from) * q, -90, 90);
+    }
     case 'visibility':
       // visible all the way between, where either end is, and the nearer
       // end past either (CSS Values 4, 3)
@@ -199,7 +214,9 @@ export function interpolateField(
   }
   const value = mix(a, b, q);
   if (typeof value !== 'number') return value;
-  if (INTEGERS.has(key)) return Math.round(value);
+  if (INTEGERS.has(key)) {
+    return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
+  }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
 }
 
@@ -693,6 +710,9 @@ export function discreteField(
   return discrete(a, b, q);
 }
 
+/** The angle of an `oblique` that says none (CSS Fonts 4, 2.4). */
+const OBLIQUE = 14;
+
 /** `translate` and `scale` at nothing: what `none` is at one end of an
  *  interpolation of them, across, down and in depth. */
 const NO_MOVE = Object.freeze([0, 0, 0]);
@@ -721,6 +741,11 @@ const INTEGERS = new Set([
   'columnCount',
   'order',
 ]);
+
+/** The integers no value below one is one of: an easing that overshoots
+ *  stops at a line, and at a column (CSS Fragmentation 3, 4.3; CSS
+ *  Multi-column 1, 3.2). */
+const AT_LEAST_ONE = new Set(['orphans', 'widows', 'columnCount']);
 
 /** The fields that are lengths and numbers no negative value is one of:
  *  an easing that overshoots stops at nothing. */
@@ -1535,7 +1560,9 @@ export function addField(
   }
   const out = sum(under, value);
   if (typeof out !== 'number') return out;
-  if (INTEGERS.has(key)) return Math.round(out);
+  if (INTEGERS.has(key)) {
+    return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(out));
+  }
   return NOT_NEGATIVE.has(key) ? Math.max(0, out) : out;
 }
 

@@ -1481,10 +1481,28 @@ export class HtmlNetwork {
     asker: ResourceAsker = {},
   ): Promise<Loaded> {
     const refused = Promise.resolve<Loaded>({ refused: true });
-    const allowed = mixedContent(url, kind, page);
+    // an `<object>`'s or an `<embed>`'s image is asked for as the element's,
+    // which no upgrade reaches (Mixed Content 2, 3.1: its destination is
+    // neither an image's nor a media element's)
+    const tag = asker.element?.name;
+    const allowed = mixedContent(url, kind, page, tag);
     if (allowed === null) return refused;
     if (allowed !== url) {
       return this.load(allowed, kind, page, signal, cors, module, asker);
+    }
+    // and each hop a redirect makes is held to it as the first is (Fetch
+    // 4.1, "main fetch", step 7, which every redirect goes through again):
+    // a secure image redirected to an insecure URL is asked for securely,
+    // and an `<object>`'s not at all
+    if (schemeOf(page) === 'https') {
+      const then = asker.nextHop;
+      asker = {
+        ...asker,
+        nextHop: (to) => {
+          const held = mixedContent(to, kind, page, tag);
+          return held === null ? null : then ? then(held) : held;
+        },
+      };
     }
     const scheme = schemeOf(url);
     if (scheme === 'file' && (!this._files || schemeOf(page) !== 'file')) {
@@ -3178,6 +3196,9 @@ export function mixedContent(
   url: string,
   kind: ResourceKind | 'video',
   page: string,
+  /** The element that asks, whose name an `<object>`'s or an `<embed>`'s
+   *  image is blockable by. */
+  element?: string,
 ): string | null {
   if (schemeOf(page) !== 'https' || schemeOf(url) !== 'http') return url;
   try {
@@ -3193,7 +3214,8 @@ export function mixedContent(
   } catch {
     return null;
   }
-  return kind === 'image' || kind === 'video'
+  return (kind === 'image' && element !== 'object' && element !== 'embed') ||
+    kind === 'video'
     ? `https:${url.slice('http:'.length)}`
     : null;
 }

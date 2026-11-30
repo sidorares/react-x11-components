@@ -892,6 +892,50 @@ test('a redirect followed by the network: a loop ends, and a POST’s 302 is a G
   assert.equal(answer.url, `${origin}/echo`);
 });
 
+test('a secure page’s image redirected to an insecure URL is asked for securely, and an object’s image not at all, as at the first hop', async (t) => {
+  // Mixed Content is held at every hop a redirect makes (Fetch 4.1, "main
+  // fetch"): WPT's mixed-content `swap-scheme` cases redirect an `https:`
+  // request to `http:`, which an `<img>` upgrades and an `<object>` blocks
+  const site = 'https://site.example';
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.includes('/hop')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: url.replace('https:', 'http:').replace('/hop', '/landed'),
+        },
+      });
+    }
+    return new Response('x', {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+    });
+  });
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const resources = network.resources(`${site}/page`);
+  const image = await resources({
+    url: `${site}/hop1`,
+    kind: 'image',
+    element: new Element('img', {}),
+  });
+  assert.equal(image?.kind, 'image');
+  const object = await resources({
+    url: `${site}/hop2`,
+    kind: 'image',
+    element: new Element('object', {}),
+  });
+  assert.equal(object, null, 'an object’s image is blockable');
+  assert.equal(
+    mixedContent('http://img.example/a.png', 'image', `${site}/`, 'embed'),
+    null,
+    'at the first hop too',
+  );
+  assert.deepEqual(asked, [`${site}/hop1`, `${site}/landed1`, `${site}/hop2`]);
+});
+
 test('a redirect the asker refuses is never followed: a page’s fetch fails and a resource is none, and the server hears nothing of where it led', async (t) => {
   const heard: string[] = [];
   const server = createServer((req, res) => {

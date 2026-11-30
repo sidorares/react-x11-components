@@ -154,6 +154,7 @@ const other: Record<(typeof RUN_FIELDS)[number], TextRun[keyof TextRun]> = {
   slant: 'oblique',
   emphasis: 'o\u0000#000000\u0000\u25cf',
   hyphen: '=',
+  variations: { wght: 300 },
 };
 
 test('every field of a run is what it is found by', () => {
