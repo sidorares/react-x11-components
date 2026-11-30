@@ -20599,6 +20599,15 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
+      askImage: (url, box) => {
+        const element = box.el ?? GENERATED_FROM.get(box);
+        if (!element || this._resources.image(url)) return;
+        // never from inside the paint: the store may answer at once
+        const ask = () =>
+          this._resources.request({ url, kind: 'image', element }, true);
+        if (timers.queueMicrotask) timers.queueMicrotask(ask);
+        else void Promise.resolve().then(ask);
+      },
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(

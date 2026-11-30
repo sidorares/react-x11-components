@@ -240,6 +240,7 @@ import {
   concreteSize,
   inlineDrawing,
   quotedFamilies,
+  shapesMaskImage,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -247,8 +248,10 @@ import type {
   FilterPainter,
   ForeignPainter,
   IntrinsicSize,
+  MaskImagePainter,
   SurfaceMaker,
 } from './svg.js';
+import { maskImageTiles } from './css/shape-masks.js';
 import type { CollapsedBorder } from './layout/collapse.js';
 import {
   applyMatrices,
@@ -546,6 +549,11 @@ export interface PaintOptions {
     url: string,
     box: Box | null,
   ): ({ image: unknown } & IntrinsicSize) | null;
+  /** Ask for an image only a paint knows is wanted — a mask layer of a
+   *  drawing's element, whose styles are worked out as it is first drawn —
+   *  for `box`, which its arrival paints again. Never from inside the paint:
+   *  the ask is made a microtask later. */
+  askImage?(url: string, box: Box): void;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -17828,6 +17836,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       cut,
       style.colorScheme,
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
+      shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -17838,7 +17847,10 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
     options.drawingKept &&
     ctx.drawImage &&
     cut === CUT_BOTH &&
-    !drawing.filteredWith(shapes)
+    !drawing.filteredWith(shapes) &&
+    // an image a mask layer is drawn from arrives after the paint that
+    // asked for it, and a raster kept would show it as it was not
+    !shapesMaskImage(shapes)
       ? drawing.keptAs(
           w,
           h,
@@ -17871,6 +17883,50 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
 }
 
 const NO_CUT: DrawingCut = { x: false, y: false };
+
+/**
+ * What draws the image layers of a drawing's elements' CSS masks
+ * (`MaskImagePainter`): each tile of the image, in the element's user
+ * space, cut to where the layer may paint. An image not in yet is asked for
+ * (`askImage`), and its layer is transparent until it lands, which paints
+ * the drawing's box again.
+ */
+function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
+  return (layer, on) => {
+    const ctx = on as unknown as PaintContext;
+    const loaded = options.backgroundImageFor?.(layer.image, box);
+    if (!loaded) {
+      options.askImage?.(layer.image, box);
+      return;
+    }
+    const tiles = maskImageTiles(layer, loaded);
+    if (!tiles) return;
+    ctx.save();
+    if (layer.clip && ctx.beginPath && ctx.rect && ctx.clip) {
+      const [cx, cy, cw, ch] = layer.clip;
+      ctx.beginPath();
+      ctx.rect(cx, cy, cw, ch);
+      ctx.clip();
+    }
+    for (const [x, y, w, h] of tiles) {
+      if (loaded.image instanceof SvgDrawing) {
+        loaded.image.drawImage(
+          ctx,
+          x,
+          y,
+          w,
+          h,
+          1,
+          box.style.colorScheme,
+          surfaceMaker(options),
+        );
+      } else if (ctx.drawImage) {
+        drawImageSized(ctx, loaded.image, x, y, w, h);
+      }
+    }
+    ctx.restore();
+  };
+}
 
 /**
  * What draws an inline drawing's filtered elements (`DrawingFilter`): the
