@@ -189,6 +189,10 @@ interface Queued {
   /** What its response's `Referrer-Policy` says, where it came by one: a
    *  module's imports are fetched under it. */
   policy?: string;
+  /** Whether it was prepared as one that runs once the parse has ended (a
+   *  module, or a script with a source and `defer`, neither `async`): what
+   *  its attributes say as it is prepared, whatever they come to say. */
+  deferred?: boolean;
 }
 
 /** A module's fetch options as this runner hands them to the engine, which
@@ -1081,6 +1085,11 @@ export class ScriptRunner {
       muted: false,
       prepared,
       base: this.host.documentBaseUrl(),
+      deferred:
+        request.element.attribs.async === undefined &&
+        (module ||
+          (request.src !== null &&
+            request.element.attribs.defer !== undefined)),
     };
     // an inline module's graph is fetched as it is prepared (HTML 4.12.1.1,
     // step 33.2), so what it imports is resolved before an import map that
@@ -1232,12 +1241,23 @@ export class ScriptRunner {
     if (this._parsed || this._disposed) return;
     this._parsed = true;
     this._parserInserted();
-    for (const queued of this._queue) {
-      const code = await queued.source;
-      if (this._disposed) return;
-      await this._unblocked(queued);
-      if (this._disposed) return;
-      await this._run(queued, code, true);
+    // what the parse waited at, where it did not yield to it, then the
+    // document `interactive`, then the scripts that run once the parse has
+    // ended, then `DOMContentLoaded` (HTML 13.2.7, "the end", steps 3 to 6)
+    const waited = this._queue.filter((q) => !q.deferred);
+    const deferred = this._queue.filter((q) => q.deferred);
+    for (const group of [waited, deferred]) {
+      if (group === deferred) {
+        this.engine.call('__ready', ['interactive', false, 'readiness']);
+        if (this._disposed) return;
+      }
+      for (const queued of group) {
+        const code = await queued.source;
+        if (this._disposed) return;
+        await this._unblocked(queued);
+        if (this._disposed) return;
+        await this._run(queued, code, true);
+      }
     }
     this._queue = [];
     // the frames the markup has load once the scripts the parser met have

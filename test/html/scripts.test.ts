@@ -983,6 +983,27 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test('a deferred script runs once the document is interactive, and before DOMContentLoaded', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'document.onreadystatechange = function () { r.push(document.readyState); };' +
+      'document.addEventListener("DOMContentLoaded", function () { r.push("dcl");' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>' +
+      '<script id="d" defer src="d.js"></script>' +
+      '<script>document.getElementById("d").removeAttribute("defer");</script>',
+    {
+      scripts: {
+        'https://example.test/dir/d.js':
+          'r.push("deferred " + document.readyState);',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'interactive|deferred interactive|dcl',
+  );
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
