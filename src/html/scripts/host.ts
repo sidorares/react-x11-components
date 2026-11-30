@@ -18,7 +18,12 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
+import {
+  faceDescriptor,
+  faceDescriptorName,
+} from '../css/font-face-descriptors.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
 import {
@@ -91,7 +96,7 @@ import {
   isDefinedElement,
   isForeign,
   isStyleOrScript,
-  isStylePreload,
+  preloadKind,
   inActiveTransition,
   isModal,
   setActiveTransition,
@@ -1071,6 +1076,10 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** What the document has painted, as Paint Timing marks it: 0 nothing,
+   *  1 something paintable, 2 something contentful, null with no document
+   *  (`HtmlViewNode.paintTiming`). */
+  paintTiming?(): 0 | 1 | 2 | null;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -2273,6 +2282,63 @@ function declarationPriority(
 ): string {
   const found = standingDeclaration(declarationsIn(block), name);
   return found?.important ? 'important' : '';
+}
+
+/** A `@font-face` block's descriptors (`font-face-descriptors.ts`): each
+ *  in the form it reads back, under the name it is kept by, what is none
+ *  of its grammar dropped and the last of each name standing. A
+ *  descriptor takes no `!important`, which drops it. */
+function faceDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out = new Map<
+    string,
+    { prop: string; value: string; important: boolean }
+  >();
+  // read as written: a descriptor's grammar is its own, and no property's
+  // (`declarationsIn` holds each to its property's)
+  for (const d of block ? parseDeclarations(block) : []) {
+    if (d.important) continue;
+    const prop = faceDescriptorName(d.prop);
+    const value = faceDescriptor(prop, d.value);
+    if (value === null) continue;
+    out.delete(prop);
+    out.set(prop, { prop, value: value ?? d.value, important: false });
+  }
+  return [...out.values()];
+}
+
+/** `getPropertyValue` of a `@font-face`'s descriptor. */
+function faceDeclarationValue(
+  block: string | null | undefined,
+  name: string,
+): string {
+  const prop = faceDescriptorName(name);
+  return faceDeclarations(block).find((d) => d.prop === prop)?.value ?? '';
+}
+
+/** A `@font-face` block with a descriptor set, or null where the value is
+ *  none of its grammar; an empty one removes it. */
+function withFaceDescriptor(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+): string | null {
+  const prop = faceDescriptorName(name);
+  const raw = value.trim();
+  const said = raw ? faceDescriptor(prop, raw) : '';
+  if (said === null) return null;
+  const decls = faceDeclarations(block);
+  const at = decls.findIndex((d) => d.prop === prop);
+  const kept = decls.filter((d) => d.prop !== prop);
+  if (raw) {
+    kept.splice(at < 0 ? kept.length : at, 0, {
+      prop,
+      value: said ?? raw,
+      important: false,
+    });
+  }
+  return serializeDeclarations(kept);
 }
 
 /** The properties a block declares, in order, joined by commas. */
@@ -4123,6 +4189,10 @@ export class DomHost {
     this.entries.call('__selectionMoved', null);
   }
   private _selectionHeard = false;
+  /** Whether the page's frame has its first contentful paint still to
+   *  mark (`paintTiming`), and what it was last answered. */
+  private _paintsOwed = false;
+  private _paintsSeen: 0 | 1 | 2 = 0;
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
   private _slotsWatched = false;
@@ -4139,6 +4209,17 @@ export class DomHost {
 
   renderingMoved(): void {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
+    // what the page's first paints are marked by, which only a paint
+    // moves, and nothing else wakes a frame for
+    if (this._paintsOwed) {
+      const state = this._handle.paintTiming?.() ?? 0;
+      if (state > this._paintsSeen) {
+        this._paintsSeen = state;
+        this._viewportsWoken = true;
+        this.entries.call('__rendering', null);
+        return;
+      }
+    }
     for (const [id, was] of this._viewports) {
       if (this._viewportKey(id) === was) continue;
       this._viewportsWoken = true;
@@ -6230,17 +6311,27 @@ export class DomHost {
       // the same of a rule's block, handed over as its text, which the
       // facade writes back to the rule itself (`replaceRule`)
       case 'blockValue':
-        return declarationValue(text(a), text(b));
+        return c === 'font-face'
+          ? faceDeclarationValue(text(a), text(b))
+          : declarationValue(text(a), text(b));
       case 'blockPriority':
-        return declarationPriority(text(a), text(b));
+        return c === 'font-face' ? '' : declarationPriority(text(a), text(b));
       case 'blockNames':
-        return declarationNames(text(a));
+        return b === 'font-face'
+          ? faceDeclarations(text(a))
+              .map((d) => d.prop)
+              .join(',')
+          : declarationNames(text(a));
       // the style fields a property sets, joined by commas, a shorthand's
       // its longhands': what replacing an animation counts properties by
       case 'longhands':
         return fieldsOfProperty(text(a)).join(',');
       case 'blockText':
-        return declarationText(text(a));
+        return b === 'font-face'
+          ? serializeDeclarations(faceDeclarations(text(a)))
+          : declarationText(text(a));
+      case 'faceBlockSet':
+        return withFaceDescriptor(text(a), text(b), text(c));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
       // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
@@ -8473,6 +8564,17 @@ export class DomHost {
           this._renderBlocking.blocked(a === true) ||
           this._handle.renderBlocked() === true
         );
+      // what the document has painted, as Paint Timing has it: what the
+      // page's frame marks its first paint and its first contentful paint
+      // by, and the host asks again after each paint until both are marked
+      // — `a` is true once it has, which asks nothing
+      case 'paintTiming': {
+        this._paintsOwed = a !== true;
+        if (a === true) return null;
+        const state = this._handle.paintTiming?.() ?? null;
+        this._paintsSeen = state ?? 0;
+        return state;
+      }
       // what a render-blocking element fetches settled
       case 'renderUnblock': {
         const node = this._nodes.get(Number(a));
@@ -8828,6 +8930,12 @@ export class DomHost {
       case 'mediaState': {
         const el = this._element(a);
         const name = text(b);
+        // a video has a frame to show (`mediaReady`): contentful to Paint
+        // Timing from then on
+        if (name === 'framed') {
+          if (el && tagOf(el) === 'video') FRAMED_VIDEOS.add(el);
+          return null;
+        }
         if (name === 'paused' || name === 'muted') {
           this._handle.setMediaState(el, { [name]: c === true });
           // `:muted` reads it, told as an attribute nothing has
@@ -11746,11 +11854,17 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
-    // never from inside the op that sent it
+    // never from inside the op that sent it, and before the document's
+    // `load`, which waits for it (`navigateToJavascript`)
+    this.onLoadDelayed?.(true);
     setTimeout(() => {
-      if (this._disposed || this._frames.get(frame) !== doc) return;
-      if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-      else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      try {
+        if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
+        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+      } finally {
+        this.onLoadDelayed?.(false);
+      }
     }, 0);
   }
 
@@ -12084,6 +12198,18 @@ export class DomHost {
       this._frameDone(frame);
       this._javascriptSent(frame, this._resolve(raw.trim()));
       return;
+    }
+    // and by its first one too, which still shows its `about:blank` and
+    // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
+    // `javascript:` URL is navigated to whether or not it is the first)
+    if (
+      !navigated &&
+      frame.name !== 'object' &&
+      raw !== null &&
+      /^javascript:/i.test(raw.trim()) &&
+      this._frames.has(frame)
+    ) {
+      this._javascriptSent(frame, this._resolve(raw.trim()));
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -12973,14 +13099,15 @@ export class DomHost {
 
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
-   * anything but a sheet, whose `<Html>` holds to its own: asked for, so
+   * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
+   * a sheet, an image, a script, a font): asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
   private _preloadLink(el: Element): void {
     const { rel, href } = el.attribs;
-    if (!rel || !href || isForeign(el) || isStylePreload(el)) return;
+    if (!rel || !href || isForeign(el) || preloadKind(el)) return;
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     if (!prefetch && !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)) {
       return;

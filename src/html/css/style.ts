@@ -3446,10 +3446,16 @@ export function applyDeclaration(
     }
     case 'orphans':
     case 'widows': {
-      // a whole number of lines, one or more
+      // a whole number of lines, one or more, or a calculation of one,
+      // rounded (CSS Values 4, 10.9): `calc(1 + 234)` is 235
       const v = value.trim();
-      if (!/^\+?\d+$/.test(v) || Number(v) < 1) return;
-      style[name] = Number(v);
+      const n = /^\+?\d+$/.test(v)
+        ? Number(v)
+        : isMathFunction(v)
+          ? parseNumber(v, LARGEST_INTEGER)
+          : null;
+      if (n === null || Math.round(n) < 1) return;
+      style[name] = Math.round(n);
       return;
     }
     case '-webkit-column-span':
@@ -3475,6 +3481,12 @@ export function applyDeclaration(
         // the legacy property knows `avoid` alone
         if (name === 'page-break-inside' && v !== 'avoid') return;
         style.breakInside = 'avoid';
+      } else return;
+      // the keyword itself, which a page reads back (`computed.ts`): only
+      // columns are laid out here, where `avoid-page` and `avoid-region`
+      // avoid nothing, and `avoid-column` what `avoid` does
+      if (style.passive['break-inside'] !== v) {
+        style.passive = { ...style.passive, 'break-inside': v };
       }
       return;
     }
@@ -7969,6 +7981,7 @@ function filteredImageOf(
   if (typeof image === 'string')
     return { url: image, density: 1, filter: list };
   if ('url' in image) return { ...image, filter: list };
+  if (list.some((f) => f.fn === 'url')) return image;
   const colour = colourFilter(list);
   if (!colour) return image;
   if (colour.steps || colour.blur > 0) return undefined;

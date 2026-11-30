@@ -154,6 +154,8 @@ const PROPS: Record<string, boolean> = {
   opacity: false,
   display: false,
   'clip-path': false,
+  // what the drawing's copy draws through the document (`DrawingFilter`)
+  filter: false,
   'stop-color': false,
   'stop-opacity': false,
   // the geometry properties (SVG 2, 6.1), each of the elements
@@ -222,6 +224,7 @@ export const ROOT_BOX_PROPS: ReadonlySet<string> = new Set([
   'visibility',
   'opacity',
   'clip-path',
+  'filter',
   // and where it is and how large, which its box is laid out by
   'x',
   'y',
@@ -253,6 +256,7 @@ const INITIAL: Record<string, string> = {
   opacity: '1',
   display: 'inline',
   'clip-path': 'none',
+  filter: 'none',
   'stop-color': '#000000',
   'stop-opacity': '1',
   x: '0',
@@ -482,6 +486,9 @@ export function shapeValue(
       const v = value.toLowerCase();
       return v === 'nonzero' || v === 'evenodd' ? v : null;
     }
+    case 'filter':
+      // a list as written, which the copy reads (`filterListOf`)
+      return value.trim() || null;
     case 'clip-path': {
       // `none`, or the `<clipPath>` a `url()` names in the drawing
       if (value.toLowerCase() === 'none') return 'none';

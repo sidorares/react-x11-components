@@ -621,6 +621,20 @@ export function linesUp(
   );
 }
 
+/** Whether a container at `at` on an axis rests at an area's place
+ *  there: at it, or inside the range an area larger than the snapport
+ *  covers it from. */
+export function restsAt(
+  c: SnapContainer,
+  box: Box,
+  axis: Axis,
+  at: number,
+): boolean {
+  const area = c.areas.find((a) => a.box === box);
+  const place = area && placeOf(c, area, axis);
+  return !!place && at > place.at - 0.5 && at < place.to + 0.5;
+}
+
 /**
  * Where a container comes to rest with one area lined up (`box`): on each
  * axis the area lines up on — of those the container snaps on, or all of

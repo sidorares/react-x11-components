@@ -854,7 +854,6 @@ function floatsPutBack(
       if (
         child.kind === 'text' ||
         child.kind === 'break' ||
-        child.kind === 'replaced' ||
         FRAME_ROOTS.has(child)
       ) {
         continue;
@@ -865,6 +864,8 @@ function floatsPutBack(
           root.contentY + (root === frame ? extent : root.contentHeight);
         out.push({ float: child, root, y: bottom - child.y - child.height });
       }
+      // a floated image is put back as any float is, and holds nothing
+      if (child.kind === 'replaced') continue;
       const leftToRight =
         child.style.writingMode === 'vertical-lr' ||
         child.style.writingMode === 'sideways-lr';

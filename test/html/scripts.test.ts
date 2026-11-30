@@ -984,6 +984,19 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script xlink:href="ext.js"></script></svg>' +
+      '<script>r.push("after");</script>' +
+      '<svg><script xlink:href="">r.push("inline");</script></svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>',
+    { scripts: { 'https://example.test/dir/ext.js': 'r.push("external");' } },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -1436,6 +1449,43 @@ test('script blocking=render holds animation frames until it loads, then paint t
   assert.equal(
     await settled(doc, 'out', (t) => t.includes('first-paint')),
     'held|fired|first-paint,first-contentful-paint',
+    doc.logs.join('\n'),
+  );
+});
+
+test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
+  // Paint Timing 1: a gradient is paint and no content, whitespace is
+  // neither, and text that is not displayed is not painted
+  const doc = await hosted(
+    '<html id="root"><head><style>' +
+      '#text { display: none } .on #text { display: block }' +
+      '#paint { width: 50px; height: 50px;' +
+      '  background-image: linear-gradient(orange, blue) }' +
+      '</style><script>' +
+      ROOT_NOTE +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function names() {' +
+      '  return performance.getEntriesByType("paint").map(function (e) {' +
+      '    return e.name;' +
+      '  }).join(",");' +
+      '}' +
+      'addEventListener("load", function () { frames(3, function () {' +
+      '  note("before:" + names());' +
+      '  document.body.className = "on";' +
+      '  frames(3, function () {' +
+      '    var e = performance.getEntriesByName("first-contentful-paint")[0];' +
+      '    note("after:" + names() + ":" + (e.paintTime === e.startTime) +' +
+      '      ":" + e.presentationTime + ":" + ("paintTime" in e.toJSON()));' +
+      '  });' +
+      '}) });' +
+      '</script></head><body><div id="paint"></div><div>   </div>' +
+      '<div id="text">TEXT</div></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('after')),
+    'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
     doc.logs.join('\n'),
   );
 });
@@ -18867,6 +18917,31 @@ test("el.style keeps scroll snapping's values as their grammars take them, and g
   );
 });
 
+test("a snap from a container's ::before to its ::after is a change of area, told with the container as its target", async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT snap-events-with-pseudo-target): the event
+  // names a pseudo-element's area by the element it is of, and still tells
+  // a snap from one of its pseudo-elements to another
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' #s::before, #s::after { content: ""; display: block; height: 50px; scroll-snap-align: start }' +
+      ' #s::after { margin-top: 100px; height: 200px } .space { height: 400px }</style>' +
+      '<div id="s"><div class="space"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push((e.snapTargetBlock && e.snapTargetBlock.id) + "@" + s.scrollTop); });' +
+      's.addEventListener("scrollend", function () {' +
+      ' document.getElementById("out").textContent = r.join("|"); });' +
+      'requestAnimationFrame(function () { s.scrollTo(0, 560); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    's@560',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a snap container tells scrollsnapchanging as it scrolls to another area and scrollsnapchange before its scrollend, with the area it snaps to', async () => {
   const doc = await hosted(
     '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
@@ -18936,6 +19011,30 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '275|235|1058',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
+  // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
+  // shown in part is brought to its nearest edge and one out of sight
+  // centred, and the container snaps from there
+  const doc = await hosted(
+    '<style>#s { width: 100px; height: 50px; overflow-x: scroll; scroll-snap-type: x mandatory; white-space: nowrap; font-size: 0 }' +
+      ' .c { display: inline-block; width: 32px; height: 40px; margin-right: 8px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="c"></div><div class="c"></div><div class="c" id="c2" tabindex="-1"></div>' +
+      '<div class="c" id="c3" tabindex="-1"></div><div class="c"></div><div class="c"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("c2").focus(); r.push(s.scrollLeft);' +
+      'document.getElementById("c3").focus(); r.push(s.scrollLeft);' +
+      's.scrollLeft = 0; document.getElementById("c3").scrollIntoView(); r.push(s.scrollLeft);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|80|120',
     doc.logs.join('\n'),
   );
 });
@@ -22552,6 +22651,31 @@ test("a frame running its own realm tells its document's readystatechange, its f
       6000,
     ),
     'pagehide|interactive|dcl|complete|load|pageshow',
+    logs.join('\n'),
+  );
+});
+
+test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
+  // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
+  // run, and the page's load waits for it (WPT's
+  // iframe_javascript_url_initial_insertion)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0;</script>' +
+      '<iframe id="f" src="javascript:parent.ran++, \'<b>made</b>\'"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      '  var at = ran; setTimeout(function () {' +
+      '    var d = document.getElementById("f").contentDocument;' +
+      '    document.getElementById("out").textContent =' +
+      '      at + "|" + d.URL + "|" + d.body.textContent; }, 50); });</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1|about:blank|made',
     logs.join('\n'),
   );
 });
