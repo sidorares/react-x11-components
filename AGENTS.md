@@ -9532,16 +9532,31 @@ anywhere — an item with a height and nothing in it, room a box is taller
 than its content by — is never grouped with it: it is cut in whatever of
 the strip the solid groups leave, and a unit knows the group it starts in
 and the one it ends in (`group`, `ends`). Four things are load-bearing.
-**A break is at one place down the strip for everything beside it**, where
-a browser breaks each item on its own account: a line that does not fit
-in one item takes the others' content with it to the next column, which
-is the case to build next, and it needs the strip's offsets by flow and
-not by column alone. **What overflows a flex item takes no part in where the
-columns break** (`clipped`, `below`): an item of a height of its own
-holds what follows it to that height, and content past it grouped with
-what follows would push it a column on. A flex container's items are no
-such overflow: they break, and a break that pushes something of theirs
-on grows the container. It is still cut into
+**The items of a row are broken each on its own account**
+(`Parallel`, `laneFill`, `LanePlace`): the items that overlap down the
+strip are a row, one lane an item — a column flex box that wraps has its
+lines for lanes, its items one under another in each — and the row is
+one group, which `fill`
+sets a lane at a time where it does not fit what is left of its column.
+Each lane goes on in the next column from before its own first unit that
+does not fit, `orphans` and `widows` kept, and the row ends in the column
+the last lane ends in, as far down it as that lane reaches; an item the
+row stretches goes on to there, and what follows the row goes on from
+there. A lane whose first unit fits nothing of the column the row starts
+in, after something, takes the row on whole, as Blink breaks before a row
+an item would leave empty. So the strip's offsets are a lane's, not the
+column's: **anything that moves a unit of a lane by its column asks
+`LanePlace`, or the box of its lane's placing** (`lanePlacing`, which
+`place` takes from the item's box on, `LANE_BOXES`). Where a break clones
+edges or repeats a header, and in rows of columns of their own heights,
+a row goes as its units do (`laned`): each would need its lanes to know
+the clones and the rows. `GRID_ROW_CONTEXTS_RECTS` holds all of it to
+Chromium. **What overflows a flex item takes no
+part in where the columns break** (`clipped`, `below`): an item of a height
+of its own holds what follows it to that height, and content past it
+grouped with what follows would push it a column on. A flex container's
+items are no such overflow: they break, and a break that pushes something
+of theirs on grows the container. It is still cut into
 the columns it reaches, as a browser carries an item's overflow on: where
 it ends is found among all the groups once they are made (`endBelow`),
 and asked while they were still being made it found only those before it,
