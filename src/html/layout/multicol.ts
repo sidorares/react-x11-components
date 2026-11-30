@@ -1368,6 +1368,7 @@ export function layoutColumns(
   // where the strip it is cut from starts, which the columns are set from
   // `top`
   const from = row ? row.from : top;
+  ROWS_CUT.delete(box);
   const gatherAll = (tall?: Set<Box>): Gathered => {
     const into: Gathered = {
       units: [],
@@ -1625,6 +1626,8 @@ export function layoutColumns(
     reach = groups.length ? rowTop(end) + foot - top : 0;
     if (nested && end > 0) NESTED_ROWS.add(box);
     else NESTED_ROWS.delete(box);
+    if (nested) ROWS_CUT.add(box);
+    else ROWS_CUT.delete(box);
   } else if (grid) {
     // no height to wrap at: one row, but where forced breaks make more
     // columns than there are, rows of them, each as tall as its tallest
@@ -1992,6 +1995,11 @@ export const stripReach = {
  *  foot of a column, and what they hold moved by where it is down the
  *  strip (`moveNested`). */
 const NESTED_ROWS = new WeakSet<Box>();
+
+/** The multicol containers whose rows the columns about them cut, however
+ *  few of those rows their flow fills: what is out of their flow may reach
+ *  further (`intoOuterColumns`). */
+const ROWS_CUT = new WeakSet<Box>();
 
 /** The rows a multicol container's columns wrap into (CSS Multi-column 2,
  *  3.6 and 3.7): as tall as `column-height` says, or as the container's
@@ -2676,18 +2684,34 @@ function columnAt(y: number, tops: number[]): number {
  * it is in there: its lines, and its boxes or their pieces, by where each
  * starts. A row starts at a column's top, which is that column's.
  */
-function moveNested(box: Box, to: Placing): void {
-  const at = (y: number): number => {
-    let c = 0;
-    while (c + 1 < to.tops.length && to.tops[c + 1] <= y + EPS) c += 1;
-    return c;
-  };
+function moveNested(box: Box, to: Moving): void {
   for (const line of box.lines ?? []) {
-    const c = at(line.y);
+    const c = startsIn(line.y, to.tops);
     shiftLine(line, to.dx(c), to.dy(c));
   }
   for (const child of box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
+    moveOne(child, to);
+    moveNested(child, to);
+  }
+}
+
+/** The column a row that starts at `y` down the strip is in: at a
+ *  column's top, that column. */
+function startsIn(y: number, tops: number[]): number {
+  let c = 0;
+  while (c + 1 < tops.length && tops[c + 1] <= y + EPS) c += 1;
+  return c;
+}
+
+/** What moves a box by the column of the strip it is in. */
+type Moving = Pick<Placing, 'tops' | 'dx' | 'dy'>;
+
+/** Move a box, or each of its pieces, by the column it is in, and not
+ *  what it holds (`moveNested`). */
+function moveOne(child: Box, to: Moving): void {
+  const at = (y: number): number => startsIn(y, to.tops);
+  {
     const pieces = COLUMN_PIECES.get(child);
     if (pieces?.length) {
       let x1 = Infinity;
@@ -2717,7 +2741,44 @@ function moveNested(box: Box, to: Placing): void {
         child.marker.y += to.dy(c);
       }
     }
-    moveNested(child, to);
+  }
+}
+
+/**
+ * An out-of-flow box cut into the columns of a multicol container whose
+ * rows the columns about it cut (`NESTED_ROWS`), set on in those columns,
+ * as `moveNested` set the container's content in them: what is out of the
+ * flow is laid out after the flow, and the columns about the container had
+ * moved what is in it by then (WPT's css-break/
+ * out-of-flow-in-multicolumn-020). And on out through each container
+ * around that one whose rows its columns cut.
+ */
+export function intoOuterColumns(box: Box, geometry: ColumnGeometry): void {
+  let container = geometry.container;
+  for (let depth = 0; depth < 32 && ROWS_CUT.has(container); depth += 1) {
+    let outer: ColumnGeometry | null = null;
+    for (let at = container.parent; at; at = at.parent) {
+      const g = GEOMETRY.get(at);
+      if (g) {
+        outer = g;
+        break;
+      }
+    }
+    if (!outer || !outer.tops.length) return;
+    // as many columns as reach past what the box reaches
+    const tops = [...outer.tops];
+    const bottom = box.y + box.height;
+    while (
+      tops.length < MOST_COLUMNS &&
+      tops[tops.length - 1] + outer.height < bottom - EPS &&
+      outer.height >= 1
+    ) {
+      tops.push(tops[tops.length - 1] + outer.height);
+    }
+    const to: Moving = { tops, dx: outer.dx, dy: outer.dy };
+    moveOne(box, to);
+    moveNested(box, to);
+    container = outer.container;
   }
 }
 

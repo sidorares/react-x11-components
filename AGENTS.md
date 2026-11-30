@@ -9564,6 +9564,13 @@ edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
 
+**What is positioned in a multicol container whose rows the columns about
+it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):
+it is laid out after the flow, against the strip, by which time
+`moveNested` has moved the rest of the container. So **anything new that
+cuts an out-of-flow box into columns after the flow calls it after**, or
+the box stands in one column past the foot of the outer one.
+
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's

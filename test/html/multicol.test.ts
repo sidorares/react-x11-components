@@ -2622,6 +2622,32 @@ test('a multicol container in another’s columns starts a row of its columns at
   assert.deepStrictEqual([a.x, a.y], [100, 90], 'what follows');
 });
 
+test('a box positioned in a multicol container whose rows the columns about it cut is set on in those columns', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      '.m{column-count:2;column-fill:auto;column-gap:0}</style></head><body>' +
+      '<div class="m" style="height:100px;width:100px">' +
+      '<div class="m" style="width:50px"><div style="position:relative;height:200px">' +
+      '<div id="a" style="position:absolute;width:25px;height:350px"></div>' +
+      '</div></div></div></body></html>',
+    300,
+  );
+  const box = boxOf(view(node), 'a') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
+  // the inner columns' second row is in the outer second column
+  assert.deepStrictEqual(rects, [
+    [0, 0, 25, 100],
+    [25, 0, 25, 100],
+    [50, 0, 25, 100],
+    [75, 0, 25, 50],
+  ]);
+});
+
 test('lines orphans keeps together go to the next row where a row is cut short', async () => {
   // The inner container has 90px left of the outer column: two lines of
   // 50px under `orphans: 2` do not fit, and go together to the row at the
