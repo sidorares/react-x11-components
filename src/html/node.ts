@@ -481,7 +481,7 @@ import {
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
-import { bboxOf, svgElementAt } from './scripts/svg-geometry.js';
+import { bboxOf, strokeBoxOf, svgElementAt } from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
 // Through the inline module rather than a second cache: the offsets table for
@@ -1766,6 +1766,7 @@ export class HtmlViewNode extends Node {
     const clock = new ShapeAnimations(() => animationClock.now());
     clock.running = () => this._animating();
     clock.bbox = (el) => bboxOf(el, this._svgMeasureNow());
+    clock.strokeBox = (el) => strokeBoxOf(el, this._svgMeasureNow());
     clock.onDue = () => this._armShapes();
     return clock;
   })();
