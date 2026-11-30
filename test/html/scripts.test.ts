@@ -12686,6 +12686,26 @@ test('a text field’s selection is what a script set, kept to its value, and to
   );
 });
 
+test('a text field nothing selected in has its caret at its start, and a value that changes moves it to the end', async () => {
+  // WPT defaultSelection, selection-start-end-extra: a browser's caret
+  // starts at 0, in a widget and in a field with none
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" value="foo"><textarea id="t">foo</textarea><script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t"), r = [];' +
+      'var away = document.createElement("textarea"); away.defaultValue = "123";' +
+      'function at(f) { r.push(f.selectionStart + "-" + f.selectionEnd); }' +
+      'at(i); at(t); at(away);' +
+      'i.value = "foo"; t.value = "foo"; at(i); at(t);' +
+      'i.value = "Foo"; t.value = "Foo"; away.value = "abcdef"; at(i); at(t); at(away);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0-0|0-0|0-0|0-0|0-0|3-3|3-3|6-6',
+  );
+});
+
 test("setRangeText edits a field's text and selects as its mode says, and a value set moves the caret to the end only where it changed the value", async () => {
   const doc = await hosted(
     '<p id="out"></p><input id="i" value="0123456789"><textarea id="t">abc</textarea>' +
