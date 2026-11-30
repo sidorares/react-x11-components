@@ -983,6 +983,21 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("Image's prototype is its interface's and fixed, and an area's toString reads its own href", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var d = Object.getOwnPropertyDescriptor(Image, "prototype");' +
+      'var a = document.createElement("area"); a.setAttribute("href", "x");' +
+      'var href = a.href; Object.defineProperty(a, "href", { get: function () { throw 1; } });' +
+      'var threw = false; try { HTMLAreaElement.prototype.toString.call({}); } catch (e) { threw = e instanceof TypeError; }' +
+      'document.getElementById("out").textContent = [Image.prototype === HTMLImageElement.prototype,' +
+      '  d.writable, d.enumerable, d.configurable, a.toString() === href, threw].join("|");</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|false|false|false|true|true',
+  );
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
