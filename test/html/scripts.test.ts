@@ -4067,6 +4067,36 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
+  // a worker's thread had a table of its own, so a page and its worker
+  // could both hold one exclusive lock
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onmessage = function (e) {" +' +
+      "  \"  if (e.data === 'try') navigator.locks.request('w', { ifAvailable: true }, function (l) { postMessage('try:' + l); });\" +" +
+      "  \"  if (e.data === 'query') navigator.locks.query().then(function (q) { postMessage('held:' + q.held.map(function (h) { return h.name; }).join()); });\" +" +
+      "  \"  if (e.data === 'wait') navigator.locks.request('w', function (l) { postMessage('got:' + l.mode); });\" +" +
+      '  "};";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'var heard = [];' +
+      'var release;' +
+      'navigator.locks.request("w", function () { return new Promise(function (go) { release = go; }); });' +
+      'w.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (heard.length === 1) w.postMessage("query");' +
+      '  else if (heard.length === 2) { w.postMessage("wait"); setTimeout(function () { heard.push("released"); release(); }, 50); }' +
+      '  else document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      'w.postMessage("try");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
   // Google's sign-in page aborts a request whose body is on the way, and
   // the body's read rejected with nothing to catch it
@@ -10337,6 +10367,40 @@ test('a popover shown with another popover as its source is that one’s child, 
       '</script>',
   );
   assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
+test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
+  // WPT popover-active-document, dialog-active-document,
+  // popover-move-documents: "check popover validity" and showModal()'s
+  // fully active document, and the expected document after the events
+  const doc = await hosted(
+    '<iframe id="f" srcdoc="<p>f</p>"></iframe><div id="p" popover></div>' +
+      '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const tried = (f) => { try { f(); return "shown"; } catch (e) { return e.name; } };' +
+      'const away = document.implementation.createHTMLDocument();' +
+      'const q = away.createElement("div"); q.popover = "auto"; away.body.append(q);' +
+      'const d = away.createElement("dialog"); away.body.append(d);' +
+      'seen.push(tried(() => q.showPopover()), q.matches(":popover-open"));' +
+      'seen.push(tried(() => d.showModal()), d.open);' +
+      'const p2 = document.createElement("div"); p2.popover = "auto"; document.body.append(p2);' +
+      'const shown = document.createElement("dialog"); document.body.append(shown);' +
+      'p2.showPopover(); shown.show(); seen.push(p2.matches(":popover-open")); shown.close();' +
+      'const p = document.getElementById("p"), f = document.getElementById("f");' +
+      'const moved = () => {' +
+      '  if (!f.contentDocument || !f.contentDocument.body) return setTimeout(moved, 10);' +
+      '  p.addEventListener("beforetoggle", () => f.contentDocument.body.append(p), { once: true });' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'moved();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'InvalidStateError,false,InvalidStateError,false,false,InvalidStateError,false',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
