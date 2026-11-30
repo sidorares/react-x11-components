@@ -46,6 +46,7 @@ import {
   parserDocumentOf,
   scriptForOther,
   scriptTypeOf,
+  scriptUrlOf,
   sourcePositionOf,
 } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
@@ -468,6 +469,8 @@ export class ScriptRunner {
     });
     this.host.entries = this.engine;
     this.host.letGo = () => this._letGo();
+    // a kept document's timers wait what they had left once it is shown
+    this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
@@ -558,7 +561,7 @@ export class ScriptRunner {
     // a window goes by the name it was opened under, and a frame's by its
     // element's, whichever document it shows
     const name = _link
-      ? _link.frame.attribs.name
+      ? _link.parent.host.frameName(_link.frame)
       : !slot && _options.windowName;
     if (name) {
       this.engine.call('__windowNamed', [name]);
@@ -692,6 +695,7 @@ export class ScriptRunner {
             : !this.engine.frozen && !this._disposed,
         visibility: () => (this.engine.frozen ? 'hidden' : 'visible'),
         frozen: () => this.engine.frozen,
+        evict: () => this._letGo(),
         tell: (text) => {
           this._told.push(text);
           if (this._told.length === 1) this._tellNext();
@@ -994,7 +998,7 @@ export class ScriptRunner {
     // (`DomHost._connected`)
     if (
       request.src === null &&
-      request.element.attribs.src === undefined &&
+      scriptUrlOf(request.element) === null &&
       !request.text
     ) {
       this.host.unstarted(request.element);
@@ -1023,7 +1027,7 @@ export class ScriptRunner {
     if (type === 'importmap') {
       // an external one is no import map and is its element's `error`, a
       // task later (HTML 4.12.1.1, step 26.2)
-      if (request.element.attribs.src !== undefined) {
+      if (scriptUrlOf(request.element) !== null) {
         const element = this.host.idOf(request.element);
         this._delaying += 1;
         setTimeout(() => {
@@ -1054,7 +1058,7 @@ export class ScriptRunner {
     if (!module && scriptForOther(request.element)) return;
     // a `src` that names nothing is the element's `error`, a task later
     // (step 31.2)
-    if (request.element.attribs.src !== undefined && !request.src) {
+    if (scriptUrlOf(request.element) !== null && !request.src) {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
@@ -1065,7 +1069,7 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?")
-    if (request.src === null && request.element.attribs.src === undefined) {
+    if (request.src === null && scriptUrlOf(request.element) === null) {
       this.host.cspScan(request.element);
       if (
         !this.host.csp.inline(
@@ -1441,6 +1445,17 @@ export class ScriptRunner {
     this._scrollPending(document);
   }
 
+  /** A snap container of the page's view a layout snapped where it did
+   *  not scroll (`onSnapsOwed`): a rendering update, whose scroll steps
+   *  tell its `scrollsnapchange`, where the page asks for none. */
+  snapsOwed(): void {
+    if (this._disposed) return;
+    this._scrollsWake ??= setTimeout(() => {
+      this._scrollsWake = null;
+      if (!this._disposed) this.engine.call('__scrollsOwed', null);
+    }, 0);
+  }
+
   private _scrollPending(target: Element | Document): void {
     if (this._disposed) return;
     this._scrolledAt = Date.now();
@@ -1564,9 +1579,19 @@ export class ScriptRunner {
   freeze(swap: PageSwap | null = null): boolean {
     if (this._disposed || this.engine.frozen) return false;
     if (!this.salvageable()) return false;
+    for (const seat of this._seats.values()) seat.runner._hideAll();
     this.engine.call('__freeze', swap ? [swap] : null);
     this._freezeAll();
     return true;
+  }
+
+  /** A frame's document in a realm of its own hidden as the page it is in
+   *  goes into the cache, as one of the page's realm is (`hideTree`): its
+   *  `pagehide` with `persisted` true, its own frames' first. */
+  private _hideAll(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner._hideAll();
+    this.engine.call('__freeze', null);
   }
 
   /** This document's engine and its frames' frozen, the frames' first, and
@@ -1575,6 +1600,7 @@ export class ScriptRunner {
   private _freezeAll(): void {
     for (const seat of this._seats.values()) seat.runner._freezeAll();
     this.engine.freeze();
+    this.host.pauseTimers();
     this.host.contextCleanup();
     this._workers?.freeze();
   }
@@ -1595,7 +1621,6 @@ export class ScriptRunner {
    */
   reactivate(view: string | null): void {
     if (this._disposed || !this.engine.frozen) return;
-    for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
     this.engine.thaw(() => {
       let seed: unknown = null;
@@ -1604,13 +1629,18 @@ export class ScriptRunner {
       } catch {}
       this.engine.call('__reactivate', [seed]);
     });
+    for (const seat of this._seats.values()) seat.runner._thawAll();
   }
 
-  /** A frame's engine thawed, its own frames' first. */
+  /** A frame's engine thawed after the document around it, told `pageshow`
+   *  with `persisted` true as one of the page's realm is (`showTree`): the
+   *  document before its frames. */
   private _thawAll(): void {
-    for (const seat of this._seats.values()) seat.runner._thawAll();
     this._workers?.thaw();
-    this.engine.thaw();
+    if (this.engine.frozen) {
+      this.engine.thaw(() => this.engine.call('__reactivate', [null]));
+    }
+    for (const seat of this._seats.values()) seat.runner._thawAll();
   }
 
   /**

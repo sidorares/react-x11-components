@@ -11,8 +11,288 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
+import { AUTO, parseLength } from './values.js';
+import type { Len, UnitContext } from './values.js';
+import { parseAngle } from './transform.js';
+import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
+
 /** A value of a property in its canonical form, or null for none. */
 type Take = (value: string) => string | null;
+
+/** A value's parts at its top level: split at white space outside any
+ *  function, so `calc(20% + 10px)` is one. */
+function topLevel(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let part = '';
+  for (const c of value.trim()) {
+    if (c === '(') depth += 1;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && /\s/.test(c)) {
+      if (part) out.push(part);
+      part = '';
+    } else part += c;
+  }
+  if (part) out.push(part);
+  return out;
+}
+
+const EDGES_ACROSS = new Set(['left', 'right']);
+const EDGES_DOWN = new Set(['top', 'bottom']);
+const PLACE: Record<string, number> = {
+  left: 0,
+  top: 0,
+  center: 50,
+  right: 100,
+  bottom: 100,
+};
+
+/** A `<position>` as CSS Values 4, 9.4 has it — one value, two, or four
+ *  (each edge with its offset) — its parts across then down, or null. */
+function positionParts(
+  value: string,
+): { across: [string, string | null]; down: [string, string | null] } | null {
+  const words = topLevel(value).map((w) =>
+    /\(/.test(w) ? w : w.toLowerCase(),
+  );
+  const isWord = (w: string) => w in PLACE;
+  const isLength = (w: string) => !isWord(w) && lengthOf(w, true) !== null;
+  if (words.length === 1) {
+    const [w] = words;
+    if (EDGES_DOWN.has(w)) return { across: ['center', null], down: [w, null] };
+    if (isWord(w) || isLength(w)) {
+      return { across: [w, null], down: ['center', null] };
+    }
+    return null;
+  }
+  if (words.length === 2) {
+    const [a, b] = words;
+    if (isWord(a) && isWord(b)) {
+      // two keywords, in either order
+      if (EDGES_DOWN.has(a) || EDGES_ACROSS.has(b)) {
+        if (EDGES_DOWN.has(b) || EDGES_ACROSS.has(a)) return null;
+        return { across: [b, null], down: [a, null] };
+      }
+      return { across: [a, null], down: [b, null] };
+    }
+    const across = isWord(a) ? !EDGES_DOWN.has(a) : isLength(a);
+    const down = isWord(b) ? !EDGES_ACROSS.has(b) : isLength(b);
+    return across && down ? { across: [a, null], down: [b, null] } : null;
+  }
+  if (words.length === 4) {
+    const [k1, o1, k2, o2] = words;
+    if (!isLength(o1) || !isLength(o2)) return null;
+    if (EDGES_ACROSS.has(k1) && EDGES_DOWN.has(k2)) {
+      return { across: [k1, o1], down: [k2, o2] };
+    }
+    if (EDGES_DOWN.has(k1) && EDGES_ACROSS.has(k2)) {
+      return { across: [k2, o2], down: [k1, o1] };
+    }
+  }
+  return null;
+}
+
+/** A `<position>` as written, in lower case, or null. */
+const positionTake = (value: string): string | null =>
+  positionParts(value) ? topLevel(value).map(normalWord).join(' ') : null;
+
+function normalWord(w: string): string {
+  if (/\(/.test(w)) return w;
+  return lengthOf(w, true) ?? w.toLowerCase();
+}
+
+/** A number as a computed value says it: three places at most. */
+function num(n: number): string {
+  const r = Math.round(n * 1000) / 1000;
+  return Object.is(r, -0) ? '0' : String(r);
+}
+
+/** A length's or a percentage's computed value: pixels, a percentage, or
+ *  `calc()` of the two; null where it reads as neither. */
+function lengthText(len: Len | null, scale: number): string | null {
+  if (len === null || len === AUTO) return null;
+  if (typeof len === 'number') return `${num(len / scale)}px`;
+  if (len.of) return null;
+  const pct = `${num(len.pct)}%`;
+  if (!len.px) return pct;
+  const sign = len.px < 0 ? '-' : '+';
+  return `calc(${pct} ${sign} ${num(Math.abs(len.px) / scale)}px)`;
+}
+
+/** One axis of a `<position>`, computed (CSS Values 4, 9.4): a keyword as
+ *  its percentage, and an offset from the far edge as 100% less it. */
+function axisText(
+  [word, offset]: [string, string | null],
+  ctx: UnitContext,
+): string | null {
+  if (!(word in PLACE)) return lengthText(parseLength(word, ctx), ctx.scale);
+  const at = PLACE[word];
+  if (offset === null) return `${at}%`;
+  const len = parseLength(offset, ctx);
+  if (len === null || len === AUTO) return null;
+  if (at === 0) return lengthText(len, ctx.scale);
+  if (typeof len === 'number') {
+    return lengthText({ pct: 100, px: -len }, ctx.scale);
+  }
+  if (len.of) return null;
+  return lengthText({ pct: 100 - len.pct, px: -(len.px ?? 0) }, ctx.scale);
+}
+
+/** A `<position>` computed, or as taken where a part reads as nothing. */
+function positionComputed(taken: string, ctx: UnitContext): string {
+  const parts = positionParts(taken);
+  if (!parts) return taken;
+  const x = axisText(parts.across, ctx);
+  const y = axisText(parts.down, ctx);
+  return x === null || y === null ? taken : `${x} ${y}`;
+}
+
+/** A `<length-percentage>` computed, or as taken. */
+function lengthComputed(taken: string, ctx: UnitContext): string {
+  return lengthText(parseLength(taken, ctx), ctx.scale) ?? taken;
+}
+
+/** An angle: a dimension of an angle's units, or a math function, as
+ *  written; a bare zero is none here. */
+const ANGLE_TOKEN =
+  /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)|(?:calc|min|max|clamp)\(.*\))$/i;
+
+/** `offset-rotate` computed (CSS Motion Path 1, 3.5): its angle in
+ *  degrees, after `auto` where it says one — `reverse` is `auto` and half
+ *  a turn more — and `auto` alone where that is all. */
+function rotateComputed(taken: string, ctx: UnitContext): string {
+  void ctx;
+  let auto = false;
+  let angle = 0;
+  for (const w of topLevel(taken)) {
+    if (w === 'auto') auto = true;
+    else if (w === 'reverse') {
+      auto = true;
+      angle += 180;
+    } else {
+      const a = parseAngle(w);
+      if (a === null) return taken;
+      angle += a;
+    }
+  }
+  if (auto)
+    return angle === 0 && !/reverse/.test(taken)
+      ? 'auto'
+      : `auto ${num(angle)}deg`;
+  return `${num(angle)}deg`;
+}
+
+const COORD_BOXES = /^(?:content|padding|border|margin|fill|stroke|view)-box$/i;
+const RAY_SIZES =
+  /^(?:closest-side|closest-corner|farthest-side|farthest-corner|sides)$/i;
+
+/** `ray()`'s arguments in their canonical order (CSS Motion Path 1,
+ *  2.1.1) — the angle, a size but the default `closest-side`, `contain`,
+ *  and `at` its position — each once, or null. */
+function rayParts(inner: string): {
+  angle: string;
+  size: string | null;
+  contain: boolean;
+  at: string | null;
+} | null {
+  const parts = topLevel(inner);
+  let angle: string | null = null;
+  let size: string | null = null;
+  let contain = false;
+  let at: string | null = null;
+  for (let i = 0; i < parts.length; i += 1) {
+    const w = parts[i];
+    const lower = w.toLowerCase();
+    if (lower === 'at') {
+      if (at !== null) return null;
+      // the position runs to the next part it cannot hold
+      let end = parts.length;
+      for (let j = i + 1; j < parts.length; j += 1) {
+        const p = parts[j].toLowerCase();
+        if (
+          p === 'contain' ||
+          RAY_SIZES.test(p) ||
+          ANGLE_TOKEN.test(parts[j])
+        ) {
+          end = j;
+          break;
+        }
+      }
+      at = parts.slice(i + 1, end).join(' ');
+      if (!positionTake(at)) return null;
+      at = positionTake(at);
+      i = end - 1;
+    } else if (lower === 'contain') {
+      if (contain) return null;
+      contain = true;
+    } else if (RAY_SIZES.test(lower)) {
+      if (size !== null) return null;
+      size = lower;
+    } else if (ANGLE_TOKEN.test(w)) {
+      if (angle !== null) return null;
+      angle = /\(/.test(w) ? w : lower;
+    } else return null;
+  }
+  if (angle === null) return null;
+  return { angle, size: size === 'closest-side' ? null : size, contain, at };
+}
+
+const rayText = (r: NonNullable<ReturnType<typeof rayParts>>): string =>
+  `ray(${[r.angle, r.size, r.contain ? 'contain' : null, r.at && `at ${r.at}`]
+    .filter(Boolean)
+    .join(' ')})`;
+
+/** `offset-path` as `el.style` keeps it: `none`; a path, a `<coord-box>`,
+ *  or both, the path first and the default `border-box` beside one left
+ *  out; or null. */
+function offsetPathTake(value: string): string | null {
+  const v = value.trim();
+  if (/^none$/i.test(v)) return 'none';
+  const parts = topLevel(v);
+  if (!parts.length || parts.length > 2) return null;
+  let box: string | null = null;
+  let path: string | null = null;
+  for (const part of parts) {
+    if (COORD_BOXES.test(part)) {
+      if (box) return null;
+      box = part.toLowerCase();
+      continue;
+    }
+    if (path) return null;
+    const fn = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(part);
+    if (!fn) return null;
+    const name = fn[1].toLowerCase();
+    if (name === 'ray') {
+      const ray = rayParts(fn[2]);
+      if (!ray) return null;
+      path = rayText(ray);
+    } else if (name === 'url') path = part;
+    else if (name === 'shape') {
+      const shape = shapeOutsideSpecified(part);
+      if (!shape) return null;
+      path = shape;
+    } else {
+      const shape = basicShapeSpecified(part);
+      if (!shape) return null;
+      path = shape;
+    }
+  }
+  if (!path) return box;
+  return box && box !== 'border-box' ? `${path} ${box}` : path;
+}
+
+/** `offset-path` computed: a ray's angle in degrees and its position
+ *  computed (CSS Motion Path 1, 2.1); the rest as taken. */
+function offsetPathComputed(taken: string, ctx: UnitContext): string {
+  const m = /^ray\(([\s\S]*)\)(\s+[a-z-]+)?$/i.exec(taken);
+  if (!m) return taken;
+  const ray = rayParts(m[1]);
+  if (!ray) return taken;
+  const angle = parseAngle(ray.angle);
+  if (angle === null) return taken;
+  const at = ray.at === null ? null : positionComputed(ray.at, ctx);
+  return rayText({ ...ray, angle: `${num(angle)}deg`, at }) + (m[2] ?? '');
+}
 
 /** One keyword of a list, in lower case. */
 const keyword =
@@ -62,18 +342,6 @@ const lengthOf = (
   if (!unit) return n === 0 ? '0px' : null;
   if (unit === '%' ? !percent : !LENGTH_UNIT.test(unit)) return null;
   return `${Object.is(n, -0) ? 0 : n}${unit}`;
-};
-
-/** A `<position>` of one to four words as written, in lower case. */
-const positionOf = (value: string): string | null => {
-  const words = wordsOf(value);
-  if (!words.length || words.length > 4) return null;
-  const ok = words.every(
-    (w) =>
-      /^(?:left|right|top|bottom|center)$/.test(w) ||
-      lengthOf(w, true) !== null,
-  );
-  return ok ? words.map((w) => lengthOf(w, true) ?? w).join(' ') : null;
 };
 
 const BLEND_MODES = [
@@ -128,6 +396,9 @@ export interface PassiveProperty {
   initial: string;
   inherited: boolean;
   take: Take;
+  /** What a value `take` kept computes to, which is what the record keeps
+   *  and `getComputedStyle` reads: as taken where this is absent. */
+  computed?: (taken: string, ctx: UnitContext) => string;
 }
 
 const own = (initial: string, take: Take): PassiveProperty => ({
@@ -154,6 +425,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         ? items.join(', ')
         : null;
     }),
+    // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
+    // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
+    'baseline-source': own('auto', keyword('auto', 'first', 'last')),
     'baseline-shift': own('0px', (v) => {
       const w = v.trim().toLowerCase();
       if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
@@ -180,6 +454,7 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       keyword('auto', 'none', 'oblique-only'),
     ),
     'font-synthesis-small-caps': inherited('auto', keyword('auto', 'none')),
+    'font-synthesis-position': inherited('auto', keyword('auto', 'none')),
     // `none` is read as the boxes are built, and takes a soft hyphen's
     // break away (`heldText`)
     hyphens: inherited('manual', keyword('none', 'manual', 'auto')),
@@ -201,37 +476,47 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // Core, 4.3 and 4.4)
     'math-style': inherited('normal', keyword('normal', 'compact')),
     'math-shift': inherited('normal', keyword('normal', 'compact')),
-    'offset-anchor': own('auto', (v) =>
-      /^auto$/i.test(v.trim()) ? 'auto' : positionOf(v),
-    ),
-    'offset-distance': own('0px', (v) => lengthOf(v.trim(), true)),
-    'offset-path': own('none', (v) => {
-      const w = v.trim();
-      if (/^none$/i.test(w)) return 'none';
-      return /^[a-z-]+\(.*\)(?:\s+[a-z-]+)?$/is.test(w) ? w : null;
-    }),
-    'offset-position': own('normal', (v) =>
-      /^(?:normal|auto)$/i.test(v.trim())
-        ? v.trim().toLowerCase()
-        : positionOf(v),
-    ),
-    'offset-rotate': own('auto', (v) => {
-      const words = wordsOf(v);
-      if (!words.length || words.length > 2) return null;
-      let mode: string | null = null;
-      let angle: string | null = null;
-      for (const w of words) {
-        if (!mode && /^(?:auto|reverse)$/.test(w)) mode = w;
-        else if (
-          !angle &&
-          /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|grad|rad|turn)$/.test(w)
-        ) {
-          angle = w;
-        } else if (!angle && w === '0') angle = '0deg';
-        else return null;
-      }
-      return [mode, angle].filter(Boolean).join(' ');
-    }),
+    'offset-anchor': {
+      ...own('auto', (v) =>
+        /^auto$/i.test(v.trim()) ? 'auto' : positionTake(v),
+      ),
+      computed: (v: string, ctx: UnitContext) =>
+        v === 'auto' ? v : positionComputed(v, ctx),
+    },
+    'offset-distance': {
+      ...own('0px', (v) => lengthOf(v.trim(), true)),
+      computed: lengthComputed,
+    },
+    'offset-path': {
+      ...own('none', offsetPathTake),
+      computed: offsetPathComputed,
+    },
+    'offset-position': {
+      ...own('normal', (v) =>
+        /^(?:normal|auto)$/i.test(v.trim())
+          ? v.trim().toLowerCase()
+          : positionTake(v),
+      ),
+      computed: (v: string, ctx: UnitContext) =>
+        v === 'normal' || v === 'auto' ? v : positionComputed(v, ctx),
+    },
+    'offset-rotate': {
+      ...own('auto', (v) => {
+        const words = topLevel(v);
+        if (!words.length || words.length > 2) return null;
+        let mode: string | null = null;
+        let angle: string | null = null;
+        for (const w of words) {
+          const lower = w.toLowerCase();
+          if (!mode && (lower === 'auto' || lower === 'reverse')) mode = lower;
+          else if (!angle && ANGLE_TOKEN.test(w)) {
+            angle = /\(/.test(w) ? w : lower;
+          } else return null;
+        }
+        return [mode, angle].filter(Boolean).join(' ');
+      }),
+      computed: rotateComputed,
+    },
     // which edges of a container trim the margins of what it holds (CSS
     // Box 4, 3.3): read by layout (`marginTrimOf`), which is why it is no
     // longer only passive

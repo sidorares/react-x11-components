@@ -128,7 +128,11 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   const { attribs } = el;
   if (!isClassicScriptType(scriptTypeOf(el))) return false;
   if (attribs.nomodule !== undefined) return false;
+  // a drawing's script has no `async` or `defer`, and its source is its
+  // `href` (`scriptUrlOf`): the parser waits at it either way (HTML
+  // 13.2.6.5, "process the SVG script element")
   if (
+    namespaceOf(el) !== SVG_NS &&
     attribs.src !== undefined &&
     (attribs.async !== undefined || attribs.defer !== undefined)
   ) {
@@ -153,7 +157,7 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
  *  nothing of a `<script>` in a drawing). */
 export function scriptUrlOf(el: Element): string | null {
   const { attribs } = el;
-  if (el.namespace === SVG_NS) {
+  if (namespaceOf(el) === SVG_NS) {
     return attribs.href ?? attribs['xlink:href'] ?? null;
   }
   return attribs.src ?? null;
@@ -2695,12 +2699,20 @@ export function enableLink(el: Element): void {
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
  *  4.2.4, 4.6.7): not while it is `disabled`, which it is not even asked
  *  for under, and an alternate one with a title only once a script
- *  enabled it, since no style sheet set is chosen here. */
+ *  enabled it, since no style sheet set is chosen here. Nor where its
+ *  `type` names a styling language that is not CSS, which is not fetched
+ *  at all (HTML 4.6.7.13, "fetch and process the linked resource"): one
+ *  whose essence is `text/css`, or that is empty, is CSS. */
 export function linkApplies(
   el: Element,
   rel: string[],
 ): 'no' | 'fetch' | 'yes' {
   if (attr(el, 'disabled') !== undefined) return 'no';
+  const type = attr(el, 'type');
+  if (type !== undefined) {
+    const essence = type.split(';')[0].trim().toLowerCase();
+    if (essence !== '' && essence !== 'text/css') return 'no';
+  }
   if (
     rel.includes('alternate') &&
     (attr(el, 'title') ?? '') !== '' &&
