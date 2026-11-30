@@ -362,5 +362,15 @@ test('an object has a form owner and the constraint validation members, never va
        document.getElementById('s').type,
      ];`,
   );
-  assert.deepEqual(out, ['f', null, false, true, true, '', 'function', false, 'fieldset']);
+  assert.deepEqual(out, [
+    'f',
+    null,
+    false,
+    true,
+    true,
+    '',
+    'function',
+    false,
+    'fieldset',
+  ]);
 });
