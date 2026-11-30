@@ -1590,6 +1590,12 @@ function cssomAt(
   animationProperties(out, style, scale);
   transitionProperties(out, style);
   ruleAndScrollProperties(out, style, scale);
+  // the keyword as declared: `avoid-page` and `avoid-region` among them,
+  // which avoid nothing in columns (`style.ts`)
+  out['break-inside'] =
+    style.breakInside === 'avoid'
+      ? (style.passive['break-inside'] ?? 'avoid')
+      : 'auto';
   out.font = fontText(style, out['font-size'], out['font-family'], scale);
   out['text-decoration'] = textDecorationText(out, style);
   // the trigger properties, each by its name

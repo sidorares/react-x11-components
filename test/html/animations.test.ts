@@ -4850,3 +4850,11 @@ test('font-style runs between normal and an oblique as an angle, and italic goes
   assert.strictEqual(interpolateField('fontStyleAngle', -90, 90, -2), -90);
   assert.strictEqual(interpolateField('fontStyleAngle', -90, 90, 1.5), 90);
 });
+
+test('orphans, widows and a column count run as whole numbers no less than one', () => {
+  for (const key of ['orphans', 'widows', 'columnCount']) {
+    assert.strictEqual(interpolateField(key, 10, 20, -3), 1, key);
+    assert.strictEqual(interpolateField(key, 10, 20, 0.26), 13, key);
+  }
+  assert.strictEqual(interpolateField('zIndex', 10, 20, -3), -20);
+});

@@ -376,6 +376,57 @@ export interface ConicGradient {
 
 export type Gradient = LinearGradient | RadialGradient | ConicGradient;
 
+/** A linear gradient's angle across a box `w` by `h`: its own, or the
+ *  one a corner gives it there, whose perpendicular runs through the other
+ *  two corners. */
+export function lineAngle(
+  gradient: LinearGradient,
+  w: number,
+  h: number,
+): number {
+  if (!gradient.corner) return gradient.angle;
+  const turn = Math.atan2(h, w);
+  return gradient.corner === 'top right'
+    ? turn
+    : gradient.corner === 'bottom right'
+      ? Math.PI - turn
+      : gradient.corner === 'bottom left'
+        ? Math.PI + turn
+        : 2 * Math.PI - turn;
+}
+
+/**
+ * Where each of a gradient's stops is along a line `length` long, as a
+ * fraction of it (CSS Images 3, 3.5.1): a stop without a position is
+ * spread evenly between its neighbours', the first at 0 and the last at 1
+ * where they have none, and none is before the one before it.
+ */
+export function stopOffsets(stops: GradientStop[], length: number): number[] {
+  const at: (number | null)[] = stops.map((stop) =>
+    stop.at === null
+      ? null
+      : length > 0
+        ? resolve(stop.at, length) / length
+        : 0,
+  );
+  if (at[0] === null) at[0] = 0;
+  if (at[at.length - 1] === null) at[at.length - 1] = 1;
+  for (let i = 1; i < at.length; i += 1) {
+    if (at[i] === null) {
+      // spread the ones without a position between the ones with
+      let j = i;
+      while (at[j] === null) j += 1;
+      const from = at[i - 1]!;
+      const to = at[j]!;
+      for (let k = i; k < j; k += 1) {
+        at[k] = from + ((to - from) * (k - i + 1)) / (j - i + 1);
+      }
+    }
+    at[i] = Math.max(at[i]!, at[i - 1]!);
+  }
+  return at as number[];
+}
+
 /** Where a grid item starts or ends (CSS Grid 1, 8.3): a line, counted
  *  among the lines of a name where it has one; a span, to a line of a name
  *  where it has one; a name alone, an area's edge or a line's; or auto. */
@@ -3436,10 +3487,16 @@ export function applyDeclaration(
     }
     case 'orphans':
     case 'widows': {
-      // a whole number of lines, one or more
+      // a whole number of lines, one or more, or a calculation of one,
+      // rounded (CSS Values 4, 10.9): `calc(1 + 234)` is 235
       const v = value.trim();
-      if (!/^\+?\d+$/.test(v) || Number(v) < 1) return;
-      style[name] = Number(v);
+      const n = /^\+?\d+$/.test(v)
+        ? Number(v)
+        : isMathFunction(v)
+          ? parseNumber(v, LARGEST_INTEGER)
+          : null;
+      if (n === null || Math.round(n) < 1) return;
+      style[name] = Math.round(n);
       return;
     }
     case '-webkit-column-span':
@@ -3465,6 +3522,12 @@ export function applyDeclaration(
         // the legacy property knows `avoid` alone
         if (name === 'page-break-inside' && v !== 'avoid') return;
         style.breakInside = 'avoid';
+      } else return;
+      // the keyword itself, which a page reads back (`computed.ts`): only
+      // columns are laid out here, where `avoid-page` and `avoid-region`
+      // avoid nothing, and `avoid-column` what `avoid` does
+      if (style.passive['break-inside'] !== v) {
+        style.passive = { ...style.passive, 'break-inside': v };
       }
       return;
     }
@@ -4894,81 +4957,24 @@ export function applyDeclaration(
     // Each `-webkit-` name is the same property's (Compatibility, 5): every
     // engine takes both, and a page writes both — Wikipedia's icons do.
     case 'mask':
-    case '-webkit-mask': {
-      const mask = readMask(value, ctx);
-      if (mask) style.mask = mask;
-      return;
-    }
+    case '-webkit-mask':
     case 'mask-image':
-    case '-webkit-mask-image': {
-      // `none` a layer as much as an image is; a bad url drops it all
-      const images: BackgroundImage[] = [];
-      for (const part of splitCommas(value)) {
-        const image = maskImageOf(part, ctx);
-        if (image === undefined) return;
-        images.push(image);
-      }
-      if (images.length) {
-        const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
-        );
-        style.mask = { ...style.mask, images, imageTexts };
-      }
-      return;
-    }
-    case 'mask-mode': {
-      const modes = layerValues(value, (part) => {
-        const v = part.trim().toLowerCase();
-        return v === 'alpha' || v === 'luminance' || v === 'match-source'
-          ? (v as MaskMode)
-          : null;
-      });
-      if (modes) style.mask = { ...style.mask, modes };
-      return;
-    }
+    case '-webkit-mask-image':
+    case 'mask-mode':
     case 'mask-repeat':
-    case '-webkit-mask-repeat': {
-      const repeats = layerValues(value, (part) => {
-        const words = splitValue(part.toLowerCase());
-        return words.length <= 2 ? readRepeat(words) : null;
-      });
-      if (repeats) style.mask = { ...style.mask, repeats };
-      return;
-    }
+    case '-webkit-mask-repeat':
     case 'mask-size':
-    case '-webkit-mask-size': {
-      const sizes = layerValues(value, (part) =>
-        backgroundSizeOf(splitValue(part), ctx),
-      );
-      if (sizes) style.mask = { ...style.mask, sizes };
-      return;
-    }
+    case '-webkit-mask-size':
     case 'mask-position':
-    case '-webkit-mask-position': {
-      const positions = layerValues(value, (part) =>
-        positionPair(splitValue(part), ctx),
-      );
-      if (positions) style.mask = { ...style.mask, positions };
-      return;
-    }
+    case '-webkit-mask-position':
     case 'mask-origin':
-    case '-webkit-mask-origin': {
-      const origins = layerValues(value, (part) => maskBox(part));
-      if (origins) style.mask = { ...style.mask, origins };
-      return;
-    }
+    case '-webkit-mask-origin':
     case 'mask-clip':
-    case '-webkit-mask-clip': {
-      const clips = layerValues(value, (part): MaskClip | null =>
-        part.trim().toLowerCase() === 'no-clip' ? 'no-clip' : maskBox(part),
-      );
-      if (clips) style.mask = { ...style.mask, clips };
-      return;
-    }
+    case '-webkit-mask-clip':
     case 'mask-composite':
     case '-webkit-mask-composite': {
-      const composites = layerValues(value, maskCompositeOf);
-      if (composites) style.mask = { ...style.mask, composites };
+      const mask = maskPropertyOf(style.mask, name, value, ctx);
+      if (mask) style.mask = mask;
       return;
     }
 
@@ -7377,6 +7383,100 @@ function maskImageOf(
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   return backgroundImageOf(text, ctx);
+}
+
+/**
+ * A mask's layers with a mask property set (CSS Masking 1, 7): the
+ * shorthand, or a longhand's list of a value a layer; null where the value
+ * is none of the property's, which drops the declaration. An HTML
+ * element's style and a drawing's element's (`drawingMask`) read them so.
+ */
+export function maskPropertyOf(
+  mask: MaskLayers,
+  name: string,
+  value: string,
+  ctx: UnitContext,
+): MaskLayers | null {
+  switch (name) {
+    case 'mask':
+    case '-webkit-mask': {
+      return readMask(value, ctx);
+    }
+    case 'mask-image':
+    case '-webkit-mask-image': {
+      // `none` a layer as much as an image is; a bad url drops it all
+      const images: BackgroundImage[] = [];
+      for (const part of splitCommas(value)) {
+        const image = maskImageOf(part, ctx);
+        if (image === undefined) return null;
+        images.push(image);
+      }
+      if (images.length) {
+        const imageTexts = splitCommas(value).map((part) =>
+          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+        );
+        return { ...mask, images, imageTexts };
+      }
+      return null;
+    }
+    case 'mask-mode': {
+      const modes = layerValues(value, (part) => {
+        const v = part.trim().toLowerCase();
+        return v === 'alpha' || v === 'luminance' || v === 'match-source'
+          ? (v as MaskMode)
+          : null;
+      });
+      if (modes) return { ...mask, modes };
+      return null;
+    }
+    case 'mask-repeat':
+    case '-webkit-mask-repeat': {
+      const repeats = layerValues(value, (part) => {
+        const words = splitValue(part.toLowerCase());
+        return words.length <= 2 ? readRepeat(words) : null;
+      });
+      if (repeats) return { ...mask, repeats };
+      return null;
+    }
+    case 'mask-size':
+    case '-webkit-mask-size': {
+      const sizes = layerValues(value, (part) =>
+        backgroundSizeOf(splitValue(part), ctx),
+      );
+      if (sizes) return { ...mask, sizes };
+      return null;
+    }
+    case 'mask-position':
+    case '-webkit-mask-position': {
+      const positions = layerValues(value, (part) =>
+        positionPair(splitValue(part), ctx),
+      );
+      if (positions) return { ...mask, positions };
+      return null;
+    }
+    case 'mask-origin':
+    case '-webkit-mask-origin': {
+      const origins = layerValues(value, (part) => maskBox(part));
+      if (origins) return { ...mask, origins };
+      return null;
+    }
+    case 'mask-clip':
+    case '-webkit-mask-clip': {
+      const clips = layerValues(value, (part): MaskClip | null =>
+        part.trim().toLowerCase() === 'no-clip' ? 'no-clip' : maskBox(part),
+      );
+      if (clips) return { ...mask, clips };
+      return null;
+    }
+    case 'mask-composite':
+    case '-webkit-mask-composite': {
+      const composites = layerValues(value, maskCompositeOf);
+      if (composites) return { ...mask, composites };
+      return null;
+    }
+    default:
+      return null;
+  }
 }
 
 /** A `<coord-box>` (CSS Masking 1, 7.5), by its name: what it is to an
