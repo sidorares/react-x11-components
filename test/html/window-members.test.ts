@@ -116,3 +116,37 @@ test('the window has the handlers HTML gives it', async () => {
     'onafterprint',
   ]);
 });
+
+test("a frame's window counts its own frames and names them, by index and by name, and none once it is gone", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f" srcdoc="<iframe name=x srcdoc='<iframe name=z></iframe>'></iframe><iframe name=y></iframe>"></iframe><script>
+      var f = document.getElementById("f");
+      f.onload = function () {
+        var w = f.contentWindow;
+        var r = [w.length, w.x !== undefined, w.y !== undefined, w.z === undefined,
+          w.x === w[0], w.y === w[1], w[2] === undefined];
+        // (what the grandchild holds may not be in yet as this one loads)
+        var x = w.x;
+        f.remove();
+        r.push(w.length, w.x === undefined, w[0] === undefined, x.length, x.z === undefined);
+        console.log("out " + JSON.stringify(r));
+      };
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    2,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    0,
+    true,
+    true,
+    0,
+    true,
+  ]);
+});
