@@ -5914,7 +5914,14 @@ function maskElementImage(
   const key = `${width} ${height} ${type}`;
   let image = kept.drawings.get(key);
   if (!image) {
-    image = maskDrawing(mask, ids, width, height, type);
+    image = maskDrawing(
+      mask,
+      ids,
+      width,
+      height,
+      type,
+      typer?.shapes?.(mask) ?? null,
+    );
     kept.drawings.set(key, image);
   }
   return { image, width, height, ratio: width / height };
