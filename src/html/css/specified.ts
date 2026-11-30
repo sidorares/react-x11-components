@@ -5,6 +5,11 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import {
+  gapRuleComposed,
+  gapRuleLonghands,
+  gapRuleSpecified,
+} from './gap-rule-specified.js';
 import { colorLayersText, colorValid } from './color-syntax.js';
 import { GRAMMARS } from './grammars.js';
 import { PASSIVE } from './passive-properties.js';
@@ -300,6 +305,13 @@ export function specifiedValue(
   // box alignment's, the gaps' and flex layout's (`align-specified.ts`)
   if (ALIGN_SPECIFIED.has(name) && !/(?<![\w-])calc-size\(/i.test(value)) {
     return alignSpecified(name, value, specifiedValue);
+  }
+  // a gap's rule, its lists and its shorthands (`gap-rule-specified.ts`)
+  if (name.includes('rule')) {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const rule = gapRuleSpecified(name, word);
+    if (rule !== undefined) return rule;
   }
   // SVG's properties (`svg-properties.ts`), and `marker`, which is one
   // value for all three of its longhands
@@ -1385,6 +1397,8 @@ export function expandShorthand(
   if (border) return border;
   const corners = cornerShapeLonghands(name, value);
   if (corners) return corners;
+  const rule = gapRuleLonghands(name, value);
+  if (rule) return rule;
   if (name === 'animation') return animationLonghandsOf(value);
   if (name === 'animation-range') {
     // `none` is no range, and is asked here only for the longhands' names,
@@ -1508,6 +1522,8 @@ export function composeShorthand(
   if (border !== null) return border;
   const corners = cornerShapeComposed(name, longhand);
   if (corners !== null) return corners;
+  const rule = gapRuleComposed(name, longhand);
+  if (rule !== null) return rule;
   if (name === 'marker') {
     const sides = MARKER_LONGHANDS.map(longhand);
     if (sides.some((v) => v === null)) return '';

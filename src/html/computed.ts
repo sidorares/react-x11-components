@@ -34,7 +34,16 @@ import {
   serializeIdent,
   specifiedValue,
 } from './css/specified.js';
-import { fontVariantPartText, fontVariantText, urlOf } from './css/style.js';
+import {
+  CONTAIN_INLINE_SIZE,
+  CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
+  CONTAIN_SIZE,
+  CONTAIN_STYLE,
+  fontVariantPartText,
+  fontVariantText,
+  urlOf,
+} from './css/style.js';
 import type { CounterChange } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
@@ -117,6 +126,13 @@ const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 
 /** A number as CSSOM writes it: no more than three decimals, and none it
  *  does not need. */
+/** An oblique's angle as `font-style` computes it: of nought, `normal`
+ *  (CSS Fonts 4, 2.4), which an animation between it and an oblique
+ *  passes through. */
+function obliqueText(angle: number): string {
+  return angle === 0 ? 'normal' : `oblique ${num(angle)}deg`;
+}
+
 function num(n: number): string {
   const r = Math.round(n * 1000) / 1000;
   return Object.is(r, -0) ? '0' : String(r);
@@ -534,6 +550,7 @@ function transformMatrixText(
     rotate: null,
     scale: null,
     perspective: null,
+    motion: null,
   };
   const solid = matrix4Of(only, box.width, box.height);
   const planar =
@@ -747,6 +764,15 @@ function colorText(word: string): string | null {
   return cssomColor(parsed, keptColorText(word, parsed), parsed, null);
 }
 
+/** `text-emphasis-style` as it computes (CSS Text Decoration 3, 3.1): a
+ *  fill said alone takes the shape of the writing mode, a circle across and
+ *  a sesame down, and `filled` is left out where there is a shape. */
+function emphasisStyleText(value: string, style: ComputedStyle): string {
+  if (value !== 'filled' && value !== 'open') return value;
+  const shape = style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame';
+  return value === 'open' ? `open ${shape}` : shape;
+}
+
 /** A URL as CSSOM serializes one: a `url()` of a string. */
 function urlText(url: string): string {
   const escaped = url
@@ -843,7 +869,12 @@ function fontText(
   ) {
     return '';
   }
-  let text = style.fontStyle === 'normal' ? '' : `${style.fontStyle} `;
+  let text =
+    style.fontStyle === 'normal'
+      ? ''
+      : style.fontStyle === 'oblique' && style.fontStyleAngle !== null
+        ? obliqueText(style.fontStyleAngle) + ' '
+        : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
   if (style.fontWeight !== 400) text += `${style.fontWeight} `;
   if (width !== 'normal') text += `${width} `;
@@ -1453,7 +1484,10 @@ function cssomAt(
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
     'font-weight': String(style.fontWeight),
-    'font-style': style.fontStyle,
+    'font-style':
+      style.fontStyle === 'oblique' && style.fontStyleAngle !== null
+        ? obliqueText(style.fontStyleAngle)
+        : style.fontStyle,
     'line-height':
       style.lineHeight === 'normal'
         ? 'normal'
@@ -1575,6 +1609,12 @@ function cssomAt(
   animationProperties(out, style, scale);
   transitionProperties(out, style);
   ruleAndScrollProperties(out, style, scale);
+  // the keyword as declared: `avoid-page` and `avoid-region` among them,
+  // which avoid nothing in columns (`style.ts`)
+  out['break-inside'] =
+    style.breakInside === 'avoid'
+      ? (style.passive['break-inside'] ?? 'avoid')
+      : 'auto';
   out.font = fontText(style, out['font-size'], out['font-family'], scale);
   out['text-decoration'] = textDecorationText(out, style);
   // the trigger properties, each by its name
@@ -1627,6 +1667,7 @@ function cssomAt(
   );
   out['text-box-trim'] = style.textBoxTrim;
   out['text-box-edge'] = style.textBoxEdge;
+  out.contain = containText(style.contain & ~style.containFromVisibility);
   // each shadow as Chrome writes it, its colour first and `inset` last
   out['box-shadow'] = style.boxShadow
     ? style.boxShadow
@@ -1772,8 +1813,48 @@ function cssomAt(
     );
   }
   logicalProperties(out, style);
-  (out as Longhands)[READ_FROM] = [style, scale];
-  return Object.setPrototypeOf(out, COMPOSED);
+  return fastRecord(out, [style, scale]);
+}
+
+type MakeRecord = new (
+  from: Record<string, string>,
+  read: [ComputedStyle, number],
+  key: symbol,
+) => Record<string, string>;
+
+/** A constructor for each list of keys a record has. */
+const RECORDS = new Map<string, MakeRecord>();
+
+/**
+ * The record, copied into an object V8 keeps fast. An object made from a
+ * literal is a dictionary past some 250 keys whatever the literal holds:
+ * V8 holds what is added after a literal to as many keys as the literal
+ * has, and a literal of 128 keys is a dictionary itself. A constructor that
+ * sets every key on `this` is laid out with room for some 250 in the
+ * object and as many again after, so `cssomAt` writes into what it likes,
+ * and what a page reads is made here. There is a constructor for each list
+ * of keys, which comes to one, since every record has the same keys.
+ */
+function fastRecord(
+  out: Record<string, string>,
+  read: [ComputedStyle, number],
+): Record<string, string> {
+  const keys = Object.keys(out);
+  const list = keys.join('\n');
+  let Make = RECORDS.get(list);
+  if (!Make) {
+    Make = new Function(
+      'from',
+      'read',
+      'key',
+      keys
+        .map((k) => `this[${JSON.stringify(k)}] = from[${JSON.stringify(k)}];`)
+        .join('\n') + '\nthis[key] = read;',
+    ) as unknown as MakeRecord;
+    Make.prototype = COMPOSED;
+    RECORDS.set(list, Make);
+  }
+  return new Make(out, read, READ_FROM);
 }
 
 /** The physical sides a style's flow puts at `LOGICAL_SIDES`' four. */
@@ -2683,8 +2764,15 @@ const SHORTHANDS: Record<string, Composer> = {
     style.fontUnsaidText['font-variant-alternates'] ?? 'normal',
   'font-variant-emoji': (_, style) =>
     style.fontUnsaidText['font-variant-emoji'] ?? 'normal',
-  'font-size-adjust': (_, style) =>
-    style.fontUnsaidText['font-size-adjust'] ?? 'none',
+  // from what the text is set by, where a `from-font` has come to the
+  // font's own aspect (`Cascade._settleAdjust`)
+  'font-size-adjust': (_, style) => {
+    const adjust = style.fontSizeAdjust;
+    if (!adjust) return 'none';
+    const said =
+      typeof adjust.value === 'number' ? num(adjust.value) : 'from-font';
+    return adjust.metric === 'ex-height' ? said : `${adjust.metric} ${said}`;
+  },
   'font-variation-settings': (_, style) =>
     style.fontUnsaidText['font-variation-settings'] ?? 'normal',
   'font-optical-sizing': (_, style) =>
@@ -2740,6 +2828,27 @@ const SHORTHANDS: Record<string, Composer> = {
       ? all['container-name']
       : `${all['container-name']} / ${all['container-type']}`,
   'text-box': (_, style) => textBoxText(style.textBoxTrim, style.textBoxEdge),
+  // its style and its colour, each as it computes (CSS Text Decoration 3,
+  // 3.3)
+  'text-emphasis': (_, style) => {
+    const mark = emphasisStyleText(
+      passiveValue(style.passiveInherited, 'text-emphasis-style'),
+      style,
+    );
+    const said = parseColor(
+      passiveValue(style.passiveInherited, 'text-emphasis-color'),
+    );
+    return `${mark} ${cssomColor(said ?? 'currentColor', null, style.color, style.colorSource)}`;
+  },
+  // three longhands read as the shorthands are, since the record has as
+  // many keys added by name as it can take and stay a fast object
+  'line-break': (_, style) =>
+    style.lineBreakAnywhere ? 'anywhere' : style.lineBreak,
+  'text-wrap-mode': (_, style) =>
+    style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre'
+      ? 'nowrap'
+      : 'wrap',
+  'text-wrap-style': (_, style) => style.textWrapStyle,
   'text-wrap': (_, style) => {
     const nowrap = style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre';
     const kind = style.textWrapStyle;
@@ -2776,10 +2885,13 @@ const COMPOSED: object = Object.create(
       {
         get(this: Longhands): string {
           const [style] = this[READ_FROM];
-          return passiveValue(
+          const value = passiveValue(
             PASSIVE[name].inherited ? style.passiveInherited : style.passive,
             name,
           );
+          return name === 'text-emphasis-style'
+            ? emphasisStyleText(value, style)
+            : value;
         },
       },
     ]),
@@ -2806,4 +2918,24 @@ export function cssomShorthands(
   const out: Record<string, string> = {};
   for (const name of COMPOSED_NAMES) out[name] = all[name];
   return out;
+}
+
+/**
+ * `contain` as it computes (CSS Containment 2, 3): what the declaration
+ * set, without what `content-visibility` brings, which is no part of its
+ * value. `strict` and `content` where the bits are theirs, and otherwise
+ * the keywords in the grammar's order, as all three engines write them.
+ */
+function containText(bits: number): string {
+  const all = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
+  if (bits === 0) return 'none';
+  if (bits === (all | CONTAIN_SIZE)) return 'strict';
+  if (bits === all) return 'content';
+  const words: string[] = [];
+  if (bits & CONTAIN_SIZE) words.push('size');
+  if (bits & CONTAIN_INLINE_SIZE) words.push('inline-size');
+  if (bits & CONTAIN_LAYOUT) words.push('layout');
+  if (bits & CONTAIN_STYLE) words.push('style');
+  if (bits & CONTAIN_PAINT) words.push('paint');
+  return words.join(' ');
 }
