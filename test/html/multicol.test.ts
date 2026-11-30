@@ -3209,3 +3209,39 @@ test("a page of WPT's file-control-crash is laid out in a bounded time", async (
   const took = performance.now() - started;
   assert.ok(took < 30_000, `took ${Math.round(took)}ms`);
 });
+
+test('a box cut where it holds nothing keeps its border whole: one whose top border does not fit goes on to the next column', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px">' +
+      '<div style="height:95px"></div>' +
+      '<div id="b" style="border:10px solid;height:100px"></div></div></body></html>',
+    500,
+  );
+  const el = view(node);
+  const rects = el
+    .elementRects(findById(el.document, 'b') as never)!
+    .map((r) => [r.x, r.y, r.width, r.height]);
+  // its top border in the second column, its bottom one in the third
+  assert.deepStrictEqual(rects, [
+    [110, 0, 100, 100],
+    [220, 0, 100, 20],
+  ]);
+});
+
+test('a box’s bottom padding goes with its last content, which no break comes between', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div id="c" style="columns:2;width:100px;column-gap:0">' +
+      '<div style="padding:25px 0"><div style="contain:size;height:50px"></div></div>' +
+      '</div></body></html>',
+    300,
+  );
+  const el = view(node);
+  // the content and the padding under it are one thing no break falls in,
+  // which the balanced columns are as tall as
+  assert.equal(
+    el.elementRect(findById(el.document, 'c') as never)!.height,
+    100,
+  );
+});
