@@ -22456,6 +22456,37 @@ test('a frame runs in a realm of its own, linked to the page: its window, its pa
   assert.equal(text('f', 'got'), '21:true:https://example.test');
 });
 
+test("a secure page's frame sends nothing to an insecure URL, at the first hop or at a redirect, and still hears its load", async () => {
+  const { text, fetched } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var heard = [];' +
+      'function put(tag, src) {' +
+      '  var f = document.createElement(tag);' +
+      '  f.onload = function () { heard.push(tag + ":" + src); heard.sort(); document.getElementById("out").textContent = heard.join(","); };' +
+      '  if (tag === "object") f.data = src; else f.src = src;' +
+      '  document.body.appendChild(f);' +
+      '}' +
+      'put("iframe", "http://insecure.test/a.html");' +
+      'put("iframe", "one.html");' +
+      '</script>',
+    { 'one.html': '<!doctype html><p>one</p>' },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t.split(',').length === 2,
+  );
+  assert.equal(out, 'iframe:http://insecure.test/a.html,iframe:one.html');
+  const urls = fetched.map((r) => r.url);
+  assert.ok(!urls.some((u) => u.startsWith('http:')), urls.join(' '));
+  const one = fetched.find((r) => r.url.endsWith('/one.html'));
+  assert.ok(one?.nextHop, 'the secure frame holds each hop');
+  assert.equal(one.nextHop('http://insecure.test/b.html'), null);
+  assert.equal(
+    one.nextHop('https://example.test/b.html'),
+    'https://example.test/b.html',
+  );
+});
+
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {
   const frame = (name: string): string =>
     `<!doctype html><script>parent.postMessage("${name}", "*")</script>`;

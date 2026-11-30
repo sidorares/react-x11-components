@@ -11805,6 +11805,11 @@ export class DomHost {
       this.cspScan(frame);
       if (!this.csp.request({ url: src, destination }, frame)) src = null;
     }
+    // nor, from a secure document, an insecure one (Mixed Content 2, 4.3:
+    // a nested navigation is blockable), at the first hop and at each a
+    // redirect makes, which `nextHop` below holds to the same
+    const mixed = this.prohibitsMixedContent();
+    if (src && mixed && insecureUrl(src)) src = null;
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -11890,9 +11895,10 @@ export class DomHost {
               referrer,
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
-              ...(this.csp.policies.length && {
+              ...((this.csp.policies.length || mixed) && {
                 nextHop: (to: string) => {
                   const upgraded = this.csp.upgrade(to);
+                  if (mixed && insecureUrl(upgraded)) return null;
                   return this.csp.request({ url: src!, destination }, frame, [
                     upgraded,
                   ])
