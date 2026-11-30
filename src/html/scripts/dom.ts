@@ -11607,7 +11607,9 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       const asked = call('setAttr', this._id, n, str(value));
+      if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a frame of this realm's sent somewhere by its `src` or `srcdoc`,
       // whose window hears it first (`_attributeNavigation`)
       if (typeof asked === 'string' && asked) {
@@ -11667,7 +11669,9 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
         mediaLazyResume(this);
@@ -15837,7 +15841,7 @@ export function installDom(
     expectShowing: boolean,
     raise: boolean,
   ): boolean => {
-    if (popoverType(el) === null) {
+    if (popoverType(el) === null && !typeChanging.has(el)) {
       if (!raise) return false;
       throw new DOMException(
         "Not supported on elements that do not have a valid value for the 'popover' attribute.",
@@ -16102,6 +16106,22 @@ export function installDom(
       queuePopoverToggle(el, 'closed', source);
     } finally {
       showingPopover = false;
+    }
+  };
+  /** The popovers being hidden for a change of their type: one whose
+   *  attribute went is still hidden, whatever its state is now. */
+  const typeChanging = new Set<Any>();
+  /** HTML's popover attribute change steps: a showing popover whose state
+   *  changed is hidden, firing events, after the attribute is set, so a
+   *  type its `beforetoggle` sets is the one it ends with. */
+  const popoverAttributeChanged = (el: Any, before: string | null): void => {
+    if (popoverType(el) === before || !popoverShowing(el)) return;
+    const outer = !typeChanging.has(el);
+    typeChanging.add(el);
+    try {
+      hidePopoverOf(el, true, true, false);
+    } finally {
+      if (outer) typeChanging.delete(el);
     }
   };
   /** HTML's "hide popover": the popovers above it hidden first, out of the
@@ -16428,7 +16448,8 @@ export function installDom(
         return popoverType(this);
       },
       set(this: Any, v: Any) {
-        if (v === null) this.removeAttribute('popover');
+        // `DOMString?`: undefined is null, and takes the attribute away
+        if (v === null || v === undefined) this.removeAttribute('popover');
         else this.setAttribute('popover', str(v));
       },
       configurable: true,
