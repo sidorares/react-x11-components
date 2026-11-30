@@ -43,6 +43,9 @@ export interface SnapArea {
   y: number;
   width: number;
   height: number;
+  /** The one axis it is the container's area on, where a single-axis
+   *  scroll container between them holds it on the other. */
+  only?: Axis;
 }
 
 /** What a snap came to: where on each axis, and the area each axis lined
@@ -153,7 +156,7 @@ function placeOf(
   axis: Axis,
   align: SnapAlign = alignOn(c, area.box, axis),
 ): { at: number; to: number } | null {
-  if (align === 'none') return null;
+  if (align === 'none' || (area.only && area.only !== axis)) return null;
   const st = area.box.style;
   const client = axis === 'x' ? c.width : c.height;
   const { pad: padStart, end: padEnd, size: port } = snapportOn(c, axis);
