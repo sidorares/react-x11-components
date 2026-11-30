@@ -2866,6 +2866,10 @@ export class DomShared {
   /** Each document's encoding where its bytes came through here, by its
    *  name. One a host handed over is the host's to say (`charset`). */
   readonly encodings = new WeakMap<Document, string>();
+  /** The content type of each document a frame loaded that is neither
+   *  HTML's nor XML's: an image, a media file, a text a `<pre>` shows. Its
+   *  `contentType` is the response's (DOM 4.5), where its tree is HTML's. */
+  readonly contentTypes = new WeakMap<Document, string>();
   /** The `<script>`s a page's script made, and whether each still has its
    *  `async` forced on (HTML 4.12.1, "force async"): true until a script
    *  sets `async` or adds the attribute. A script the parser made has
@@ -9483,6 +9487,8 @@ export class DomHost {
           typeof b === 'number' && b ? this._node(b) : null,
           c === true,
         );
+      case 'contentType':
+        return this._s.contentTypes.get(this._node(a) as Document) ?? '';
       case 'characterSet':
         return this._encodingOf(
           a ? (this._node(a) as Document) : this.document,
@@ -12607,6 +12613,9 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
+        if (type && type !== 'text/html' && !isXmlType(type)) {
+          this._s.contentTypes.set(doc, type);
+        }
         this._s.referrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here

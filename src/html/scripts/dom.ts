@@ -442,6 +442,7 @@ export function installDom(
     'resolve',
     'syncRequests',
     'characterSet',
+    'contentType',
     'encodingLabel',
     'textDecode',
     'urlPattern',
@@ -28720,7 +28721,9 @@ export function installDom(
       return this.characterSet;
     }
     get contentType(): string {
-      return this._type ?? 'text/html';
+      // an XML document's type is known as it is made; an image, a text or
+      // a media file a frame loaded is HTML's tree, of the response's type
+      return this._type ?? (str(call('contentType', this._id)) || 'text/html');
     }
     get inputEncoding(): string {
       return this.characterSet;
