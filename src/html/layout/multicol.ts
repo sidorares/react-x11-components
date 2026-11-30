@@ -301,6 +301,7 @@ function sliceable(box: Box, avoiding = true): boolean {
   if (
     (box.kind !== 'block' &&
       box.kind !== 'flex' &&
+      box.kind !== 'table' &&
       box.kind !== 'table-cell') ||
     box.marker
   ) {
@@ -554,7 +555,27 @@ function gather(
     box.kind === 'table' && into.repeats?.has(box)
       ? laidOrder(box.children)
       : box.children;
-  for (const child of children) {
+  // a table with no rows has its grid as tall as its height makes it, and
+  // nothing in it: room a break may fall anywhere in, between its captions
+  // (WPT's css-break/table/specified-block-size-004)
+  const emptyGrid =
+    box.kind === 'table' &&
+    !box.children.some((c) => flows(c) && c.kind !== 'table-caption');
+  let under = box.contentY;
+  const gridRoom = (to: number): void => {
+    if (to - under > EPS) {
+      const room = space(under, to, null, into);
+      first ??= room;
+      last = room;
+    }
+  };
+  for (const child of emptyGrid
+    ? children.slice().sort((a, b) => a.y - b.y)
+    : children) {
+    if (emptyGrid && flows(child)) {
+      gridRoom(child.y - Math.max(0, child.marginTop));
+      under = Math.max(under, child.y + child.height);
+    }
     if (child.isFloat && !child.outOfFlow) {
       floatUnit(child, box, into);
       continue;
@@ -747,6 +768,7 @@ function gather(
     // a break avoided after a box's last child is avoided after the box
     shunning ||= avoidInside === true;
   }
+  if (emptyGrid) gridRoom(box.contentY + box.contentHeight);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
