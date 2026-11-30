@@ -999,6 +999,38 @@ test("Image's prototype is its interface's and fixed, and an area's toString rea
   );
 });
 
+test("a script written into a frame's document it opened runs as write reads it, and one with a source holds the parse until it has run", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      'var r = []; window.log = function (s) { r.push(s); };' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'r.push("write");' +
+      'd.write(\'<p id="in">x</p><script>top.log("inline " + !!document.getElementById("in"));' +
+      'document.write("<i id=w>w</i>"); top.log("wrote " + !!document.getElementById("w"));<\\/script>\');' +
+      'd.write(\'<script src="ext.js"><\\/script><b id="after"></b><script>top.log("last")<\\/script>\');' +
+      'r.push("close"); d.close();' +
+      'document.getElementById("f").onload = function () {' +
+      '  r.push("load " + !!d.getElementById("after"));' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/ext.js':
+          'top.log("external " + !!document.getElementById("after"));',
+      },
+    },
+  );
+  assert.deepEqual((await settled(doc, 'out', (t) => t !== '')).split('|'), [
+    'write',
+    'inline true',
+    'wrote true',
+    'close',
+    'external false',
+    'last',
+    'load true',
+  ]);
+});
+
 test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>var r = [];</script>' +
@@ -10480,6 +10512,22 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a popover shown with another popover as its source is that one’s child, and leaves it showing', async () => {
+  // WPT imperative-invokers: "topmost popover ancestor" checks the source
+  // itself as well as its ancestors
+  const doc = await hosted(
+    '<div id="a" popover><span id="in"></span></div><div id="b" popover></div><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
+      'var open = function (p) { return p.matches(":popover-open"); };' +
+      'a.showPopover(); b.showPopover({ source: a }); r.push(open(a), open(b)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.togglePopover({ source: a }); r.push(open(a)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.showPopover(); r.push(open(a)); b.hidePopover();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
   // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
   const doc = await hosted(
@@ -18819,6 +18867,30 @@ test('focus() brings the element into view through the scroll containers around 
   assert.strictEqual(doc.text('out'), 'true|0|0', doc.logs.join('\n'));
 });
 
+test("a page's scrollBy() of the viewport straight after another snaps from where the first left it, and stops at an always area on its way", async () => {
+  // WPT scroll-snap-stop-change on the root: the second scroll began where
+  // the pane was, which the first had not moved yet, and passed the stop
+  const doc = await hosted(
+    '<!DOCTYPE html><html style="scroll-snap-type: y mandatory">' +
+      '<body style="margin: 0">' +
+      '<style>.a { height: 100px; margin-bottom: 100px; scroll-snap-align: start; scroll-snap-stop: always }</style>' +
+      '<div class="a"></div><div class="a"></div><div class="a"></div><div class="a"></div>' +
+      '<div style="height: 2000px"></div><p id="out"></p><script>' +
+      'var e = document.scrollingElement, r = [];' +
+      'function stop(v) { document.querySelectorAll(".a").forEach(function (a) { a.style.scrollSnapStop = v; }); }' +
+      'stop("normal"); e.scrollBy(0, 600); r.push(e.scrollTop);' +
+      'stop("always"); e.scrollBy(0, -600); r.push(e.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '600|400',
+    doc.logs.join('\n'),
+  );
+});
+
 test('focus() leaves what shows whole, takes what shows in part to its nearest edge and centres what is out of sight; a container scrolls to a whole pixel at its end', async () => {
   // Chromium's focus brings an element into view centre-if-needed; and its
   // largest scroll offset is the pixel-snapped scrollHeight less
@@ -18902,6 +18974,36 @@ test("focus() of a text field brings its selection into view, the line its end i
   // padding, is out of sight, and is centred
   const top = Number(doc.text('out'));
   assert.ok(top > 55 && top < 70, `${top}\n${doc.logs.join('\n')}`);
+});
+
+test('focus() takes a scroll container that scrolls on an axis and not one that hides or clips, and the scroll keys then scroll it', async () => {
+  // a scrollable region is a focusable area (HTML 6.6.2), by script alone,
+  // as Chromium and Firefox have it: `overflow: hidden` and `clip` make none
+  const doc = await hosted(
+    '<style>.s { height: 100px; width: 100px } .s div { height: 400px }</style>' +
+      '<div class="s" id="a" style="overflow: auto"><div></div></div>' +
+      '<div class="s" id="b" style="overflow: hidden"><div></div></div>' +
+      '<div class="s" id="c" style="overflow: clip"><div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      '["a", "b", "c"].forEach(function (id) { var el = document.getElementById(id);' +
+      ' document.body.focus(); el.focus(); r.push(id + ":" + (document.activeElement === el) + ":" + el.tabIndex); });' +
+      'document.getElementById("a").focus();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a:true:-1|b:false:-1|c:false:-1',
+    doc.logs.join('\n'),
+  );
+  // and a key goes to it, which scrolls it
+  await userEvent.key(0xff54); // XK_Down
+  await settle(200);
+  assert.ok(
+    (doc.view.scrollStateOf(doc.byId('a'))?.y ?? 0) > 0,
+    'scrolled by the key',
+  );
 });
 
 test("el.style keeps scroll snapping's values as their grammars take them, and getComputedStyle reads the flow-relative scroll-padding and scroll-margin by the element's writing mode", async () => {
@@ -19026,6 +19128,30 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '275|235|1058',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
+  // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
+  // shown in part is brought to its nearest edge and one out of sight
+  // centred, and the container snaps from there
+  const doc = await hosted(
+    '<style>#s { width: 100px; height: 50px; overflow-x: scroll; scroll-snap-type: x mandatory; white-space: nowrap; font-size: 0 }' +
+      ' .c { display: inline-block; width: 32px; height: 40px; margin-right: 8px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="c"></div><div class="c"></div><div class="c" id="c2" tabindex="-1"></div>' +
+      '<div class="c" id="c3" tabindex="-1"></div><div class="c"></div><div class="c"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("c2").focus(); r.push(s.scrollLeft);' +
+      'document.getElementById("c3").focus(); r.push(s.scrollLeft);' +
+      's.scrollLeft = 0; document.getElementById("c3").scrollIntoView(); r.push(s.scrollLeft);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|80|120',
     doc.logs.join('\n'),
   );
 });
@@ -22646,6 +22772,31 @@ test("a frame running its own realm tells its document's readystatechange, its f
   );
 });
 
+test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
+  // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
+  // run, and the page's load waits for it (WPT's
+  // iframe_javascript_url_initial_insertion)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0;</script>' +
+      '<iframe id="f" src="javascript:parent.ran++, \'<b>made</b>\'"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      '  var at = ran; setTimeout(function () {' +
+      '    var d = document.getElementById("f").contentDocument;' +
+      '    document.getElementById("out").textContent =' +
+      '      at + "|" + d.URL + "|" + d.body.textContent; }, 50); });</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1|about:blank|made',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,
@@ -22885,6 +23036,37 @@ test('a frame runs in a realm of its own, linked to the page: its window, its pa
     logs.join('\n'),
   );
   assert.equal(text('f', 'got'), '21:true:https://example.test');
+});
+
+test("a secure page's frame sends nothing to an insecure URL, at the first hop or at a redirect, and still hears its load", async () => {
+  const { text, fetched } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var heard = [];' +
+      'function put(tag, src) {' +
+      '  var f = document.createElement(tag);' +
+      '  f.onload = function () { heard.push(tag + ":" + src); heard.sort(); document.getElementById("out").textContent = heard.join(","); };' +
+      '  if (tag === "object") f.data = src; else f.src = src;' +
+      '  document.body.appendChild(f);' +
+      '}' +
+      'put("iframe", "http://insecure.test/a.html");' +
+      'put("iframe", "one.html");' +
+      '</script>',
+    { 'one.html': '<!doctype html><p>one</p>' },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t.split(',').length === 2,
+  );
+  assert.equal(out, 'iframe:http://insecure.test/a.html,iframe:one.html');
+  const urls = fetched.map((r) => r.url);
+  assert.ok(!urls.some((u) => u.startsWith('http:')), urls.join(' '));
+  const one = fetched.find((r) => r.url.endsWith('/one.html'));
+  assert.ok(one?.nextHop, 'the secure frame holds each hop');
+  assert.equal(one.nextHop('http://insecure.test/b.html'), null);
+  assert.equal(
+    one.nextHop('https://example.test/b.html'),
+    'https://example.test/b.html',
+  );
 });
 
 test("a frame's about:blank a script wrote a script into runs it in a realm of its own: a global one script declares for the next, and a message listener", async () => {

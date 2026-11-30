@@ -62,10 +62,10 @@ export function frameTurn(frame: Box): WritingMode {
  *  box, which turns back what it turned. A frame that is put back across
  *  (`reflectFrame`) moves what it holds after it is laid out, and a block
  *  in its flow, or a grid's item, in its flow or placed in its area, is
- *  moved whole with its own frame; a float, or a box at its static
- *  position, is placed from where the flow put back across put it, which a
- *  frame of its own does not yet follow, so it is laid out turned with the
- *  flow. */
+ *  moved whole with its own frame, as an absolute or a fixed box is, which
+ *  is placed after the flow was put back (`placedAfterReflection`); a float
+ *  is placed from where the flow put back across put it, which a frame of
+ *  its own does not yet follow, so it is laid out turned with the flow. */
 export function holdsTurnBack(
   mode: WritingMode,
   style: ComputedStyle,
@@ -77,7 +77,11 @@ export function holdsTurnBack(
   return (
     (into.kind === 'flex' && into.style.grid) ||
     style.position === 'static' ||
-    style.position === 'relative'
+    style.position === 'relative' ||
+    // and a box out of the flow, which is placed after the frame was put
+    // back across (`placedAfterReflection`) and is not put back itself
+    style.position === 'absolute' ||
+    style.position === 'fixed'
   );
 }
 
@@ -854,7 +858,6 @@ function floatsPutBack(
       if (
         child.kind === 'text' ||
         child.kind === 'break' ||
-        child.kind === 'replaced' ||
         FRAME_ROOTS.has(child)
       ) {
         continue;
@@ -865,6 +868,8 @@ function floatsPutBack(
           root.contentY + (root === frame ? extent : root.contentHeight);
         out.push({ float: child, root, y: bottom - child.y - child.height });
       }
+      // a floated image is put back as any float is, and holds nothing
+      if (child.kind === 'replaced') continue;
       const leftToRight =
         child.style.writingMode === 'vertical-lr' ||
         child.style.writingMode === 'sideways-lr';

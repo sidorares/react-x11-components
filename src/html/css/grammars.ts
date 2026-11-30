@@ -7,10 +7,11 @@
 // what Chromium, Firefox and WebKit all refuse, from WPT's `-invalid`
 // parsing tests and the `-valid` ones beside them.
 import { positionSpecified } from './backgrounds-specified.js';
+import { lengthSpecified } from './borders-specified.js';
 import { mathNumber } from './math.js';
 import { parseShapeFunction } from './shape-function.js';
 import { basicShapeSpecified } from './shape-outside.js';
-import { parseLength, splitValue } from './values.js';
+import { parseColor, parseLength, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
@@ -173,6 +174,60 @@ function textDecorationLine(word: string): string | null {
   if (/^(?:none|spelling-error|grammar-error)$/.test(lower)) return lower;
   const words = keywordsOf(word, new Set(DECORATION_LINES));
   return words && inOrder(words, DECORATION_LINES);
+}
+
+/** `text-decoration` (CSS Text Decoration 4, 2.6): the lines, together,
+ *  a style, a colour and a thickness, each at most once and in any order,
+ *  written back lines, thickness, style, colour, each left out where it is
+ *  at its initial value, and `none` where all of them are. */
+function textDecoration(word: string): string | null | undefined {
+  const words = splitValue(word);
+  const lines: string[] = [];
+  let lineAt = -1;
+  let none = false;
+  let style: string | null = null;
+  let color: string | null = null;
+  let thickness: string | null = null;
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    const lower = w.toLowerCase();
+    if (DECORATION_LINES.includes(lower)) {
+      // the lines are one value, and nothing comes between them
+      if (none || lines.includes(lower)) return null;
+      if (lines.length && lineAt !== i - 1) return null;
+      lines.push(lower);
+      lineAt = i;
+    } else if (/^(?:none|spelling-error|grammar-error)$/.test(lower)) {
+      if (none || lines.length) return null;
+      none = true;
+      lines.push(lower);
+    } else if (/^(?:solid|double|dotted|dashed|wavy)$/.test(lower)) {
+      if (style !== null) return null;
+      style = lower;
+    } else if (
+      lower === 'auto' ||
+      lower === 'from-font' ||
+      /^(?:calc|min|max|clamp)\(/.test(lower) ||
+      /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)$/.test(lower) ||
+      lower === '0'
+    ) {
+      if (thickness !== null) return null;
+      thickness = lower === '0' ? '0px' : lower;
+    } else if (parseColor(w) !== null) {
+      if (color !== null) return null;
+      color = /^[a-z-]+$/i.test(w) ? lower : w;
+    } else return w.includes('(') ? undefined : null;
+  }
+  if (!words.length) return null;
+  const parts = [
+    lines.length && lines[0] !== 'none'
+      ? inOrder(lines, DECORATION_LINES) || lines[0]
+      : null,
+    thickness === 'auto' ? null : thickness,
+    style === 'solid' ? null : style,
+    color === 'currentcolor' ? null : color,
+  ];
+  return parts.filter(Boolean).join(' ') || 'none';
 }
 
 /** `text-overflow` (CSS Overflow 4, 4.1): one or two of `clip`,
@@ -434,8 +489,80 @@ function borderShape(word: string): string | null {
   return shapes ? out.join(' ') : null;
 }
 
+/** A `column-width` (CSS Multi-column 1, 3.1): `auto`, or a length not
+ *  below nought, `0` kept as `0px`. */
+function columnWidth(word: string): string | null {
+  if (/^auto$/i.test(word)) return 'auto';
+  return lengthSpecified(word, false);
+}
+
+/** `columns` (CSS Multi-column 2, 3.3): a width and a count in either
+ *  order, `auto` for either, each said once, then a `column-height` after
+ *  a slash. Each `auto` is left out, the width goes first, and a height of
+ *  `auto` goes too: `2 10px / auto` is `10px 2`. */
+function columns(word: string): string | null {
+  const slash = word.indexOf('/');
+  const before = slash < 0 ? word : word.slice(0, slash);
+  const words = splitValue(before.trim()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  let width: string | null = null;
+  let count: string | null = null;
+  for (const w of words) {
+    if (/^auto$/i.test(w)) continue;
+    // a count is an integer of one or more; `0` is a width
+    if (/^\+?\d+$/.test(w) && Number(w) >= 1) {
+      if (count !== null) return null;
+      count = String(Number(w));
+      continue;
+    }
+    const len = lengthSpecified(w, false);
+    if (len === null || width !== null) return null;
+    width = len;
+  }
+  let height = '';
+  if (slash >= 0) {
+    const h = word.slice(slash + 1).trim();
+    if (!h) return null;
+    if (!/^auto$/i.test(h)) {
+      const len = lengthSpecified(h, false);
+      if (len === null) return null;
+      height = ` / ${len}`;
+    }
+  }
+  const head = [width, count].filter(Boolean).join(' ') || 'auto';
+  return head + height;
+}
+
+/** `column-span` (CSS Multi-column 2, 6.1): one keyword, or an integer of
+ *  one or more. */
+function columnSpan(word: string): string | null {
+  const w = word.toLowerCase();
+  if (w === 'none' || w === 'all' || w === 'auto') return w;
+  return /^\+?\d+$/.test(w) && Number(w) >= 1 ? String(Number(w)) : null;
+}
+
 const BOXES =
   /^(?:margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
+
+/** `text-wrap` (CSS Text 4, 6.1): `text-wrap-mode` and `text-wrap-style`
+ *  in either order, each at most once, written with what is at its
+ *  initial value left out, and `wrap` where both are. */
+function textWrap(word: string): string | null {
+  let mode: string | null = null;
+  let kind: string | null = null;
+  for (const w of splitValue(word.toLowerCase())) {
+    if ((w === 'wrap' || w === 'nowrap') && mode === null) mode = w;
+    else if (/^(?:auto|balance|pretty|stable)$/.test(w) && kind === null) {
+      kind = w;
+    } else return null;
+  }
+  if (mode === null && kind === null) return null;
+  const parts = [
+    mode === 'nowrap' ? mode : null,
+    kind === 'auto' ? null : kind,
+  ];
+  return parts.filter(Boolean).join(' ') || 'wrap';
+}
 
 /** The properties read here, by name. */
 export const GRAMMARS: Readonly<
@@ -448,6 +575,7 @@ export const GRAMMARS: Readonly<
   'font-synthesis': fontSynthesis,
   'font-style': fontStyle,
   'text-decoration-line': textDecorationLine,
+  'text-decoration': textDecoration,
   'text-overflow': textOverflow,
   'vertical-align': verticalAlign,
   display,
@@ -462,4 +590,30 @@ export const GRAMMARS: Readonly<
   'max-lines': maxLines,
   'border-shape': borderShape,
   continue: oneOf('normal', 'discard', 'collapse', '-webkit-legacy'),
+  'word-break': oneOf(
+    'normal',
+    'keep-all',
+    'break-all',
+    'break-word',
+    'manual',
+    'auto-phrase',
+  ),
+  'text-align': oneOf(
+    'start',
+    'end',
+    'left',
+    'right',
+    'center',
+    'justify',
+    'match-parent',
+    'justify-all',
+    '-webkit-left',
+    '-webkit-right',
+    '-webkit-center',
+    '-webkit-match-parent',
+  ),
+  'text-wrap': textWrap,
+  'column-width': columnWidth,
+  columns,
+  'column-span': columnSpan,
 };

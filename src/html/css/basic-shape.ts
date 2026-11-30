@@ -722,10 +722,13 @@ function arc(
 }
 
 /**
- * A band `width` wide along each of `polys`' edges, closed, and round at
- * its corners: what a stroke of the outline is, as polygons that all wind
- * one way, so that filled together under the non-zero rule they are one
- * shape — a context here fills, and strokes nothing.
+ * A band `width` wide along each of `polys`' edges, closed, and mitred at
+ * its corners as SVG's default stroke is — out to a miter four times half
+ * the width, and bevelled past it (`stroke-miterlimit: 4`), which is what
+ * a `border-shape`'s stroke and its shadow's spread are drawn as in
+ * Chrome: as polygons that all wind one way, so that filled together
+ * under the non-zero rule they are one shape — a context here fills, and
+ * strokes nothing.
  */
 export function strokeBands(
   polys: readonly (readonly number[])[],
@@ -735,30 +738,73 @@ export function strokeBands(
   const out: number[][] = [];
   for (const p of polys) {
     const n = p.length / 2;
+    // each edge's unit normal, none for an edge of no length
+    const normals: ([number, number] | null)[] = [];
     for (let i = 0; i < n; i += 1) {
       const ax = p[2 * i];
       const ay = p[2 * i + 1];
       const bx = p[2 * ((i + 1) % n)];
       const by = p[2 * ((i + 1) % n) + 1];
       const len = Math.hypot(bx - ax, by - ay);
-      if (len > 0) {
-        const nx = (-(by - ay) / len) * half;
-        const ny = ((bx - ax) / len) * half;
-        out.push(
-          clockwise([
-            ax + nx,
-            ay + ny,
-            bx + nx,
-            by + ny,
-            bx - nx,
-            by - ny,
-            ax - nx,
-            ay - ny,
-          ]),
-        );
+      if (!(len > 0)) {
+        normals.push(null);
+        continue;
       }
-      // a round join at each corner
-      out.push(clockwise(ellipsePoints(ax, ay, half, half)));
+      const nx = -(by - ay) / len;
+      const ny = (bx - ax) / len;
+      normals.push([nx, ny]);
+      out.push(
+        clockwise([
+          ax + nx * half,
+          ay + ny * half,
+          bx + nx * half,
+          by + ny * half,
+          bx - nx * half,
+          by - ny * half,
+          ax - nx * half,
+          ay - ny * half,
+        ]),
+      );
+    }
+    // the join at each corner, between the edge into it and the one out
+    for (let i = 0; i < n; i += 1) {
+      let a = (i + n - 1) % n;
+      while (!normals[a] && a !== i) a = (a + n - 1) % n;
+      let b = i;
+      while (!normals[b] && (b + 1) % n !== i) b = (b + 1) % n;
+      const na = normals[a];
+      const nb = normals[b];
+      if (!na || !nb || a === b) continue;
+      const vx = p[2 * i];
+      const vy = p[2 * i + 1];
+      const dot = na[0] * nb[0] + na[1] * nb[1];
+      if (dot > 1 - 1e-9) continue;
+      for (const side of [1, -1]) {
+        const ax = vx + side * na[0] * half;
+        const ay = vy + side * na[1] * half;
+        const bx = vx + side * nb[0] * half;
+        const by = vy + side * nb[1] * half;
+        // the miter's tip, half / cos of half the turn from the corner
+        const reach =
+          1 + dot > 1e-9 ? half / Math.sqrt((1 + dot) / 2) : Infinity;
+        if (reach <= 4 * half) {
+          const mx = na[0] + nb[0];
+          const my = na[1] + nb[1];
+          const ml = Math.hypot(mx, my);
+          out.push(
+            clockwise([
+              vx,
+              vy,
+              ax,
+              ay,
+              vx + (side * mx * reach) / ml,
+              vy + (side * my * reach) / ml,
+              bx,
+              by,
+            ]),
+          );
+        } else out.push(clockwise([vx, vy, ax, ay, bx, by]));
+      }
     }
   }
   return out;

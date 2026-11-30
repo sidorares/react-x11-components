@@ -329,6 +329,27 @@ test('an inline element in another writing mode than its parent is an inline-blo
   assert.strictEqual(computed(el, 'u').display, 'inline', 'as its parent');
 });
 
+test("an over-constrained relative box in a vertical-lr flow takes its left, which starts the flow's block axis", async () => {
+  // CSS Position 3, 3.4: of two insets in an axis, the one at the start of
+  // the containing block's axis wins; across a `vertical-lr` flow that is
+  // `left`, which is the bottom of the frame it is laid out in (WPT's
+  // css-writing-modes/overconstrained-rel-pos-ltr-left-right-vlr-005)
+  for (const [mode, x] of [
+    ['vertical-lr', 80],
+    ['vertical-rl', -80],
+  ] as const) {
+    const { node } = await render(
+      `<style>body{margin:0}#v{writing-mode:${mode};width:300px;height:100px}` +
+        '#r{position:relative;left:80px;right:80px;width:50px;height:50px}' +
+        `</style><div id="v"><div id="r"></div></div>`,
+    );
+    const el = view(node);
+    const still = mode === 'vertical-lr' ? 0 : 250;
+    assert.strictEqual(rectOf(el, 'r').x, still + x, mode);
+    cleanup();
+  }
+});
+
 test("an absolute box in a vertical writing mode is no taller than what its insets leave of its containing block's height", async () => {
   // CSS Position 3, 4.1: the room an orthogonal flow fits its content in is
   // its inset-modified containing block's (WPT css-anchor-position/
@@ -434,6 +455,44 @@ metric(
   },
 );
 
+test('a horizontal block in a vertical root, with no width to go by, is as wide as the initial containing block across the page', async () => {
+  // CSS Writing Modes 4, 7.3.1: the room an orthogonal flow falls back to
+  // is the initial containing block's along its inline axis, which runs
+  // across the page for a horizontal box in a vertical flow's frame — the
+  // viewport's width, whatever the body's margins leave (WPT's
+  // css-writing-modes/sizing-orthog-htb-in-vlr-001)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<!doctype html><style>html{writing-mode:${mode}}body{margin:0 50px;font:10px/1 monospace}` +
+        '#h{writing-mode:horizontal-tb}</style>' +
+        `<div><div id="h">${'ab '.repeat(200)}</div></div>`,
+    );
+    assert.strictEqual(rectOf(view(node), 'h').width, 400, mode);
+    cleanup();
+  }
+});
+
+test("an orthogonal flow's percentage of a size its containing block does not have is of the room it falls back to", async () => {
+  // CSS Writing Modes 4, 7.3.1: `height: 50%` on a vertical box whose
+  // containing block's height is `auto` is half the initial containing
+  // block's, and `width: 50%` on a horizontal box in a vertical flow half
+  // its width, as all three engines take it (WPT's
+  // css-writing-modes/sizing-orthog-prct-vlr-in-htb-001 and
+  // two-levels-of-orthogonal-flows-percentage)
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0;font:10px/1 monospace}</style>' +
+      '<div id="r" style="height:50vh"></div>' +
+      `<div><div id="v" style="writing-mode:vertical-lr;height:50%">${'ab '.repeat(300)}</div></div>` +
+      '<div style="writing-mode:vertical-rl"><div id="h" ' +
+      `style="writing-mode:horizontal-tb;width:50%">${'ab '.repeat(300)}</div></div>`,
+  );
+  const el = view(node);
+  const { height } = el.elementRect(findById(el.document, 'v')!)!;
+  const { width } = rectOf(el, 'h');
+  assert.strictEqual(width, 200, 'half the width across');
+  assert.strictEqual(height, rectOf(el, 'r').height, 'half the height down');
+});
+
 test('a horizontal block in a vertical flow is a frame of its own, which turns back what the flow turned', async () => {
   // CSS Writing Modes 4, 7.3: an orthogonal flow inside an orthogonal flow
   // (WPT css-anchor-position/anchor-center-vrl-htb). Its width is the room
@@ -463,6 +522,28 @@ test('a horizontal block in a vertical flow is a frame of its own, which turns b
   assert.strictEqual(short.x + short.width, 100);
   assert.strictEqual(short.height, 10, 'one line, across the page');
 });
+
+metric(
+  "vertical-align: middle in a vertical line sets a box's middle half the parent's x-height over its central baseline",
+  async () => {
+    // CSS Writing Modes 4, 7.5: in a vertical line set upright or mixed the
+    // parent's dominant baseline is its central one, and `middle` is half its
+    // x-height over that, towards the line's over side — the right of a
+    // `vertical-rl` line (WPT's css-writing-modes/vertical-alignment-vrl-022)
+    const { node } = await render(
+      '<style>body{margin:0}#v{writing-mode:vertical-rl;font:40px/3 serif}' +
+        'span{font-size:10px}</style>' +
+        '<div id="v">x<span id="b">x</span><span id="m" style="vertical-align:middle">x</span></div>',
+    );
+    const el = view(node);
+    const centre = (id: string) => {
+      const r = rectOf(el, id);
+      return r.x + r.width / 2;
+    };
+    const over = centre('m') - centre('b');
+    assert.ok(over > 4 && over < 20, `over the central baseline: ${over}`);
+  },
+);
 
 test("an inline-block's and an inline-table's baseline in a vertical-lr line are where the flow is put back to", async () => {
   // A `vertical-lr` flow is laid out as `vertical-rl` and put back across
@@ -499,6 +580,25 @@ test("an inline-block's and an inline-table's baseline in a vertical-lr line are
     Math.abs(middle('to') - middle('tf')) < 1,
     `on its first row: ${middle('to')} by ${middle('tf')}`,
   );
+});
+
+test('an absolute horizontal box in a vertical-lr root is a frame of its own, its lines across the page', async () => {
+  // A box out of the flow in a `vertical-lr` flow's frame is placed after
+  // the frame is put back across (`placedAfterReflection`), so it holds a
+  // frame that turns back what the flow turned, as one in `vertical-rl`
+  // does: laid out turned with the flow, its text ran down the page (WPT's
+  // css-writing-modes/sizing-orthog-vlr-in-htb-001, whose reference is so)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<!doctype html><style>html{writing-mode:${mode}}body{margin:0}` +
+        'p{position:absolute;writing-mode:horizontal-tb;top:10px;left:20px;' +
+        'margin:0;font:10px/1 monospace}</style><p id="p">aaa bbb ccc</p>',
+    );
+    const r = rectOf(view(node), 'p');
+    assert.deepStrictEqual([r.x, r.y, r.height], [20, 10, 10], mode);
+    assert.ok(r.width > 50, `${mode}: its line runs across: ${r.width}`);
+    cleanup();
+  }
 });
 
 test('a horizontal block in a vertical-lr flow is a frame of its own too, and holds its lines', async () => {
@@ -1911,3 +2011,30 @@ metric(
     assert.strictEqual(near[0] - far[0], 99);
   },
 );
+
+test('a floated image in a vertical-lr flow is put back across with the floats beside it', async () => {
+  // A float is put back across the formatting context it is in, a replaced
+  // one as much as a block (`floatsPutBack`): left standing, the floated
+  // images of a `vertical-lr` box were in the columns `vertical-rl` would
+  // give them (WPT's css-writing-modes/float-contiguous-vlr-003)
+  const { node } = await render(
+    '<style>body{margin:0}#v{writing-mode:vertical-lr;height:250px}' +
+      'canvas{float:left}</style><div id="v">' +
+      '<canvas id="a" width="100" height="100"></canvas>' +
+      '<canvas id="b" width="100" height="100"></canvas>' +
+      '<canvas id="c" width="100" height="100"></canvas></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const r = rectOf(el, id);
+    return [r.x, r.y];
+  };
+  assert.deepStrictEqual(
+    [at('a'), at('b'), at('c')],
+    [
+      [0, 0],
+      [0, 100],
+      [100, 0],
+    ],
+  );
+});
