@@ -1977,7 +1977,14 @@ computed face and size, the page's where it set its own (`font: inherit`).
 `<textinput>` and `<textarea>` are elements rather than components and draw
 no frame of their own, so the component supplies one from those tokens — a
 form in a document and a form in the window around it have to be the same
-height. Two things are not widgets
+height.
+**A control runs along its own lines**: a field, a button or a range in a
+vertical writing mode of its own is measured as a horizontal one and its box
+turned (`Builder._replaced`), so it is as tall as the horizontal one is wide,
+and the UA sheet sizes a `<meter>` and a `<progress>` by `inline-size` and
+`block-size`. One a vertical flow's frame holds is not turned again: the
+frame's turn is what makes it tall.
+Two things are not widgets
 of the palette's: a `<button>`, whose content is the document's and which is
 drawn like any box (its press reported through `onControlChange`), and a
 field the page styled — a border, a background, or `appearance: none`

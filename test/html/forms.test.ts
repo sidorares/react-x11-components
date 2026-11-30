@@ -3928,6 +3928,44 @@ const RANGE_SIZES: readonly [string, string, number, number][] = [
 ];
 
 metric(
+  'a field, a button and a gauge in a vertical writing mode run along their own lines',
+  async () => {
+    // A control is as tall in a vertical writing mode of its own as it is
+    // wide in a horizontal one, as a range is, and a meter's and a progress
+    // bar's sizes are logical (WPT's
+    // css-writing-modes/forms/text-input-block-size)
+    const v = 'style="writing-mode:vertical-lr"';
+    const { node } = await render(
+      '<style>body{font:16px serif}</style>' +
+        '<div><input id="h"></div><div><input id="v" ' + v + '></div>' +
+        '<div><textarea id="th"></textarea></div><div><textarea id="tv" ' + v + '></textarea></div>' +
+        '<div><input type="submit" id="bh"></div><div><input type="submit" id="bv" ' + v + '></div>' +
+        '<div><meter id="mh"></meter></div><div><meter id="mv" ' + v + '></meter></div>' +
+        '<div><progress id="ph"></progress></div><div><progress id="pv" ' + v + '></progress></div>',
+      600,
+    );
+    await act();
+    const el = view(node);
+    await waitFor(() => assert.ok(el.document));
+    const size = (id: string) => {
+      const box = el.elementRect(findById(el.document, id)!)!;
+      return [box.width, box.height];
+    };
+    for (const [h, v] of [
+      ['h', 'v'],
+      ['th', 'tv'],
+      ['bh', 'bv'],
+      ['mh', 'mv'],
+      ['ph', 'pv'],
+    ]) {
+      const [w, t] = size(h);
+      assert.ok(w > t, `${h} is wider than tall: ${w} ${t}`);
+      assert.deepStrictEqual(size(v), [t, w], `${v} turns ${h}`);
+    }
+  },
+);
+
+metric(
   "a range is the size Chromium's is, which way round it runs",
   async () => {
     const { result, node } = await render(

@@ -5082,10 +5082,12 @@ class Builder {
     }
 
     const size = this._options.controlSize(el, replaced, style);
-    // a range runs along its own lines, and a frame is laid out across
-    // what it draws down the page (`makeFrame`)
+    // a control runs along its own lines — a field, a range, a button —
+    // and a frame is laid out across what it draws down the page
+    // (`makeFrame`): a vertical one in a horizontal flow is as tall as a
+    // horizontal one is wide, as all three engines size it (WPT's
+    // css-writing-modes/forms/text-input-block-size)
     const across =
-      replaced === 'range' &&
       verticalMode(style.writingMode) !== this._inOrthogonal(into);
     box.intrinsic = {
       width: across ? size.height : size.width,
