@@ -47153,7 +47153,8 @@ export function installDom(
     /** How many steps the joint history has (HTML 7.4.3, "length"), for
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
-      return jointOn ? jointSteps().length : historyOf(this).entries.length;
+      const s = historyOf(this);
+      return jointOn ? jointSteps().length : s.entries.length;
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
