@@ -18808,6 +18808,30 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   );
 });
 
+test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
+  // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
+  // shown in part is brought to its nearest edge and one out of sight
+  // centred, and the container snaps from there
+  const doc = await hosted(
+    '<style>#s { width: 100px; height: 50px; overflow-x: scroll; scroll-snap-type: x mandatory; white-space: nowrap; font-size: 0 }' +
+      ' .c { display: inline-block; width: 32px; height: 40px; margin-right: 8px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="c"></div><div class="c"></div><div class="c" id="c2" tabindex="-1"></div>' +
+      '<div class="c" id="c3" tabindex="-1"></div><div class="c"></div><div class="c"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("c2").focus(); r.push(s.scrollLeft);' +
+      'document.getElementById("c3").focus(); r.push(s.scrollLeft);' +
+      's.scrollLeft = 0; document.getElementById("c3").scrollIntoView(); r.push(s.scrollLeft);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|80|120',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page that scrolls the viewport as it loads reads back where it went, before the pane takes it, and the viewport reaches as far as what is positioned out of the flow', async () => {
   // the default seams, in a pane of core's, which holds a scroll its extent
   // cannot take yet for its next pass

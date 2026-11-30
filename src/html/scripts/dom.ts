@@ -12253,6 +12253,12 @@ export function installDom(
       let pendY = 0;
       const moved = (r: number[] | null): number[] | null =>
         r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      // the element a snap container lines up as its `scroll-snap-align`
+      // says: a scroll into view's, and not the focus's, which comes to
+      // rest at the snap position nearest where it brought the element, as
+      // Chromium and Firefox have it, so a focus centred in a carousel
+      // rests on the slide nearest the middle
+      const lined = quiet ? undefined : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {
@@ -12286,7 +12292,7 @@ export function installDom(
           pendX += toX - s[0];
           pendY += toY - s[1];
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
-            call('scrollElement', at._id, x, y, last ? this._id : undefined),
+            call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
           continue;
         }
@@ -12296,7 +12302,7 @@ export function installDom(
           at._id,
           byX ? s[0] + byX : undefined,
           byY ? s[1] + byY : undefined,
-          this._id,
+          lined,
         );
       }
       // the axes a scroll of the viewport moves it on: none for what is
@@ -12332,7 +12338,7 @@ export function installDom(
           own._id,
           `${v.scrollX + byX},${v.scrollY + byY},0`,
           undefined,
-          this._id,
+          lined,
         );
         return;
       }
@@ -12347,7 +12353,7 @@ export function installDom(
         return;
       }
       if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, this._id);
+      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
