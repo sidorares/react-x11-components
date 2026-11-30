@@ -1045,7 +1045,12 @@ export type ShapeStyler = (box: Box) => ShapeStyles | null;
 
 /** A `<mask>`'s `mask-type` as the document's rules give it, which
  *  `maskDrawing` composites it by; null where they give it none. */
-export type MaskTyper = (mask: Element) => 'alpha' | 'luminance' | null;
+export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
+  /** And what they give the mask and all it holds: the styles of the
+   *  drawing it is in, which its drawing for a mask layer is drawn with
+   *  (`maskDrawing`). */
+  shapes?: (mask: Element) => ShapeStyles | null;
+};
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
  *  asked of, which are the ones painted: a box restyled where it is has
@@ -4306,7 +4311,7 @@ class Builder {
     const cascade = this._options.cascade;
     const styles = this._styles;
     const kept = new WeakMap<Element, ShapeStyles | null>();
-    return (mask) => {
+    const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
         let at = mask.parent as Element | null;
@@ -4322,9 +4327,14 @@ class Builder {
         shapes = cascade.shapeStyles(root, own.style, copies);
         kept.set(root, shapes);
       }
-      const type = shapes?.of.get(mask)?.['mask-type'];
+      return shapes;
+    };
+    const typer: MaskTyper = (mask) => {
+      const type = shapesOf(mask)?.of.get(mask)?.['mask-type'];
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
+    typer.shapes = shapesOf;
+    return typer;
   }
 
   /** `BoxTree.firstLineStyler`, over this build's cascade. */

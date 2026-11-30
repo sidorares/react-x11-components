@@ -609,6 +609,10 @@ export class SvgDrawing {
     this._target = target;
   }
 
+  /** What the document's rules give a drawing made of its elements, which
+   *  it is drawn with where it has no rules of its own (`maskDrawing`). */
+  given: ShapeStyles | null = null;
+
   private _luminance: SvgDrawing | null = null;
 
   /**
@@ -1029,7 +1033,9 @@ export class SvgDrawing {
       own?.color,
       own?.fill ?? null,
       own?.stroke ?? null,
-      own?.shapes ?? null,
+      // a drawing made of the document's elements has no sheets of its own,
+      // and what the document's rules give them is what it is drawn with
+      this.given ?? own?.shapes ?? null,
       surface,
       null,
       '',
@@ -2668,6 +2674,10 @@ export function maskDrawing(
   width: number,
   height: number,
   type: 'alpha' | 'luminance' | null,
+  /** What the document's rules give the mask and what it holds, where
+   *  they give anything: its drawing is drawn with it, by each copy, as the
+   *  drawing the mask stands in would be (`SvgDrawing.given`). */
+  shapes: ShapeStyles | null = null,
 ): SvgDrawing {
   const attribs: Record<string, string> = { ...mask.attribs, id: MASK_COPY };
   if (type) {
@@ -2715,7 +2725,30 @@ export function maskDrawing(
     height: String(height),
   });
   adopt(root, [defs, copy, ground]);
-  return new SvgDrawing(root, svgIntrinsics(root), true, null);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    // each copy styled as what it is a copy of: a basic shape it is clipped
+    // to (`clipCopies`), a fill from a class. Drawn raw, a mask's
+    // `clip-path: circle()` cut nothing (WPT mask-image-3f to 3h)
+    const of = new Map<Element, ShapeStyle>();
+    const pair = (from: ChildNode, to: ChildNode): void => {
+      if (from.type !== 'tag' || to.type !== 'tag') return;
+      const own = shapes.of.get(from as Element);
+      if (own) of.set(to as Element, own);
+      const a = (from as Element).children;
+      const b = (to as Element).children;
+      for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
+    };
+    const a = mask.children;
+    for (let i = 0; i < a.length && i < copy.children.length; i += 1) {
+      pair(a[i], copy.children[i]);
+    }
+    brought.forEach((el, i) => pair(el, defs.children[i]));
+    const own = shapes.of.get(mask);
+    if (own) of.set(copy, own);
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
 }
 
 /** `children` made `parent`'s, in order. */

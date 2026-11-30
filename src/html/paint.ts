@@ -5735,7 +5735,14 @@ function maskLayerOptions(
       const key = `${width} ${height} ${type}`;
       let image = kept.drawings.get(key);
       if (!image) {
-        image = maskDrawing(mask, documentIds(box)!, width, height, type);
+        image = maskDrawing(
+          mask,
+          documentIds(box)!,
+          width,
+          height,
+          type,
+          options.maskType?.shapes?.(mask) ?? null,
+        );
         kept.drawings.set(key, image);
       }
       return { image, width, height, ratio: width / height };
