@@ -541,8 +541,8 @@ metric(
     const a = doc.byId('a');
     assert.deepStrictEqual(
       api.controlSelection(a),
-      { start: 14, end: 14, direction: 'none' },
-      'a caret at the end of the text, where nothing set one',
+      { start: 0, end: 0, direction: 'none' },
+      'a caret at the start of the text, where nothing set one, as a browser has it',
     );
     assert.strictEqual(api.controlSelection(doc.byId('p')), null);
     const field = textbox();

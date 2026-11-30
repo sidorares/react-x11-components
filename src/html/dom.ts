@@ -3088,7 +3088,7 @@ class Handler extends TreeHandler {
     }
     if (
       this.form &&
-      FORM_CONTROLS.has(name) &&
+      (FORM_CONTROLS.has(name) || name === 'img') &&
       !isForeign(opened) &&
       !this.tagStack.includes(this.form)
     ) {
