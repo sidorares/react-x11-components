@@ -1962,6 +1962,45 @@ test("a flex box's row gap that a column break falls in has no rule, however nar
   );
 });
 
+test('a box cut where it holds nothing keeps its border whole: one whose top border does not fit goes on to the next column', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px">' +
+      '<div style="height:95px"></div>' +
+      '<div id="b" style="border:10px solid;height:100px"></div></div></body></html>',
+    500,
+  );
+  const box = boxOf(view(node), 'b') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
+  // its top border in the second column, its bottom one in the third
+  assert.deepStrictEqual(rects, [
+    [110, 0, 100, 100],
+    [220, 0, 100, 20],
+  ]);
+});
+
+test('a box’s bottom padding goes with its last content, which no break comes between', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div id="c" style="columns:2;width:100px;column-gap:0">' +
+      '<div style="padding:25px 0"><div style="contain:size;height:50px"></div></div>' +
+      '</div></body></html>',
+    300,
+  );
+  const el = view(node);
+  // the content and the padding under it are one thing no break falls in,
+  // which the balanced columns are as tall as
+  assert.equal(
+    el.elementRect(findById(el.document, 'c') as never)!.height,
+    100,
+  );
+});
+
 test('a box that clones its edges at a break has them in every column, and they take room', async () => {
   const { node } = await render(
     '<style>body{margin:0}.m{columns:2;column-fill:auto;gap:0;' +
@@ -2172,6 +2211,37 @@ test('a piece of a box that clones its edges fills the column a break ends it in
     [
       [0, 0, 100],
       [50, 0, 100],
+    ],
+  );
+});
+
+test('a box columns broke casts its shadow from each piece, and none at a break', async () => {
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:3;column-gap:50px;column-fill:auto;margin:50px;width:400px;height:100px">' +
+      '<div style="box-shadow:0 0 0 10px red;width:50px;height:250px"></div>' +
+      '</div></body></html>',
+    600,
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops);
+  const reds = ops.filter(
+    (op) => op.op === 'fill' && op.style === parseColor('red'),
+  );
+  // one a piece, where there were none
+  assert.equal(reds.length, 3, JSON.stringify(reds));
+  // each cut to its piece and the shadow's reach past its sides, and past
+  // the top of the first and the bottom of the last alone
+  const clips = ops.filter(
+    (op): op is Extract<PaintOp, { op: 'clip' }> =>
+      op.op === 'clip' && op.w === 70,
+  );
+  assert.deepStrictEqual(
+    clips.map((c) => [c.x, c.y, c.h]),
+    [
+      [40, 40, 110],
+      [190, 50, 100],
+      [340, 50, 60],
     ],
   );
 });
