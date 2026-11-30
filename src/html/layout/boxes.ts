@@ -1581,6 +1581,19 @@ export interface BuildOptions {
   };
 }
 
+/** Build the tree of what a `content-visibility: hidden` box holds
+ *  (`Builder.runSkipped`). */
+export function buildSkipped(
+  el: Element,
+  style: ComputedStyle,
+  parentStyle: ComputedStyle,
+  width: number,
+  height: number,
+  options: BuildOptions,
+): BoxTree {
+  return new Builder(options).runSkipped(el, style, parentStyle, width, height);
+}
+
 /** Build the box tree for a document. */
 export function buildBoxes(
   root: Element | { children: unknown },
@@ -3901,6 +3914,80 @@ class Builder {
       impliedRoot: false,
       // drawn in the scheme of the drawing it is in, and on no canvas of
       // its own: it is transparent, as an `<iframe>`'s document is not
+      paletteScheme: style.colorScheme,
+      viewportOverflow: VIEWPORT_AUTO,
+    });
+  }
+
+  /**
+   * The tree of what a `content-visibility: hidden` box holds, which the
+   * document's build makes no box of (`_element`'s `skips`): `el` built in
+   * `style` with the skipping taken off, as the one child of a root block,
+   * at the size `width` by `height` its box came to in the document, and
+   * with nothing of its own that places it — no margin, inset or float —
+   * since its box is where the document's layout put it. Built outside a
+   * build of the document, whose cascade it is styled by, as a page's read
+   * of what is in the box asks (`HtmlViewNode._skippedBoxOf`).
+   */
+  runSkipped(
+    el: Element,
+    style: ComputedStyle,
+    parentStyle: ComputedStyle,
+    width: number,
+    height: number,
+  ): BoxTree {
+    const cascade = this._options.cascade;
+    let top: Element = el;
+    while (isElement(top.parent)) top = top.parent;
+    this._copies = new ShapeCopies(idIndex(top));
+    cascade.beginSharing(null);
+    const styles = this._styles;
+    const outer = cascade.stylesOf;
+    cascade.stylesOf = (at) => styles.get(at)?.style ?? outer?.(at);
+    const rootStyle = copyStyle(cascade.initial);
+    rootStyle.display = 'block';
+    rootStyle.direction = parentStyle.direction;
+    const rootBox = new Box('block', null, rootStyle);
+    const used = copyStyle(style);
+    used.contentVisibility = 'visible';
+    used.contain &= ~(CONTAIN_SIZE & used.containFromVisibility);
+    used.containFromVisibility &= ~CONTAIN_SIZE;
+    if (used.display.startsWith('inline-')) {
+      used.display = used.display.slice(7) as ComputedStyle['display'];
+    }
+    used.float = 'none';
+    used.top = used.right = used.bottom = used.left = AUTO;
+    used.marginTop = used.marginRight = used.marginBottom = used.marginLeft = 0;
+    used.boxSizing = 'border-box';
+    used.width = width;
+    used.height = height;
+    used.minWidth = used.minHeight = AUTO;
+    used.maxWidth = used.maxHeight = 'none';
+    used.widthKeyword = used.heightKeyword = null;
+    used.minWidthKeyword = used.minHeightKeyword = null;
+    used.maxWidthKeyword = used.maxHeightKeyword = null;
+    used.widthSize = used.heightSize = null;
+    used.minWidthSize = used.maxWidthSize = null;
+    used.minHeightSize = used.maxHeightSize = null;
+    used.aspectRatio = null;
+    const key = cascade.freshShareKey();
+    this._styles.set(el, { style: used, inFlex: false });
+    this._scopes.open();
+    try {
+      this._elementIn(el, tagOf(el), used, key, rootBox, false, {
+        node: el,
+        style: used,
+        key,
+        parent: { style: rootStyle, key: ROOT_SHARE_KEY, inFlex: false },
+      });
+      this._endLine();
+    } finally {
+      cascade.stylesOf = outer;
+      cascade.endSharing();
+    }
+    return this._finish(rootBox, rootStyle, {
+      impliedHtml: null,
+      impliedRoot: false,
       paletteScheme: style.colorScheme,
       viewportOverflow: VIEWPORT_AUTO,
     });
