@@ -321,6 +321,7 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
     });
@@ -983,6 +984,19 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script xlink:href="ext.js"></script></svg>' +
+      '<script>r.push("after");</script>' +
+      '<svg><script xlink:href="">r.push("inline");</script></svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>',
+    { scripts: { 'https://example.test/dir/ext.js': 'r.push("external");' } },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -1439,6 +1453,43 @@ test('script blocking=render holds animation frames until it loads, then paint t
   );
 });
 
+test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
+  // Paint Timing 1: a gradient is paint and no content, whitespace is
+  // neither, and text that is not displayed is not painted
+  const doc = await hosted(
+    '<html id="root"><head><style>' +
+      '#text { display: none } .on #text { display: block }' +
+      '#paint { width: 50px; height: 50px;' +
+      '  background-image: linear-gradient(orange, blue) }' +
+      '</style><script>' +
+      ROOT_NOTE +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function names() {' +
+      '  return performance.getEntriesByType("paint").map(function (e) {' +
+      '    return e.name;' +
+      '  }).join(",");' +
+      '}' +
+      'addEventListener("load", function () { frames(3, function () {' +
+      '  note("before:" + names());' +
+      '  document.body.className = "on";' +
+      '  frames(3, function () {' +
+      '    var e = performance.getEntriesByName("first-contentful-paint")[0];' +
+      '    note("after:" + names() + ":" + (e.paintTime === e.startTime) +' +
+      '      ":" + e.presentationTime + ":" + ("paintTime" in e.toJSON()));' +
+      '  });' +
+      '}) });' +
+      '</script></head><body><div id="paint"></div><div>   </div>' +
+      '<div id="text">TEXT</div></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('after')),
+    'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
@@ -1775,6 +1826,67 @@ test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the pr
     'TypeError',
     'TypeError',
     'get marginTop',
+    true,
+    'TypeError',
+  ]);
+});
+
+test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page reads and sets as their grammars take them, and the counter is written by', async () => {
+  // WPT css-counter-styles/cssom and counter-style-at-rule/*-syntax: each
+  // descriptor serialized, one its grammar refuses left out, a name no
+  // counter style may take no rule; a setter that its grammar refuses,
+  // or that would change the system's algorithm, does nothing, and one
+  // it takes writes the rule again in its sheet
+  const doc = await hosted(
+    '<style>@counter-style foo { system: fixed; symbols: A "B" C; pad: "0" 2;' +
+      ' additive-symbols: 1 X; range: 0 -1; speak-as: none; prefix: url(a.png) }' +
+      '@counter-style decimal { system: cyclic; symbols: X }' +
+      '#c::before { content: counter(n, foo) } #c { counter-reset: n 1; display: inline-block }' +
+      '</style><p id="out">-</p><span id="c"></span><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var w = function () { return document.getElementById("c").getBoundingClientRect().width; };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSCounterStyleRule, rule.constructor.name,' +
+      '  rule.type, CSSRule.COUNTER_STYLE_RULE, rule.name, rule.system, rule.symbols, rule.pad,' +
+      '  rule.additiveSymbols, rule.range, rule.speakAs, rule.prefix, rule.cssText);' +
+      'var narrow = w();' +
+      'rule.symbols = "WWWWWW"; r.push(rule.symbols, w() > narrow);' +
+      'rule.symbols = "initial"; rule.system = "cyclic"; rule.name = "none";' +
+      'r.push(rule.symbols, rule.system, rule.name);' +
+      'rule.system = "fixed 3"; rule.name = "bar"; rule.range = "infinite 10, 5 infinite";' +
+      'r.push(rule.system, rule.range, rule.cssText, sheet.cssRules[0] === rule);' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } };' +
+      'var d = Object.getOwnPropertyDescriptor(CSSCounterStyleRule.prototype, "additiveSymbols");' +
+      'r.push(idl(function () { new CSSCounterStyleRule(); }), d.enumerable, !!d.set,' +
+      '  idl(function () { return CSSCounterStyleRule.prototype.name; }));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  // three rules: foo, and the two style rules; @counter-style decimal is none
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    'CSSCounterStyleRule',
+    11,
+    11,
+    'foo',
+    'fixed',
+    'A "B" C',
+    '2 "0"',
+    '1 X',
+    '',
+    '',
+    'url("a.png")',
+    '@counter-style foo { system: fixed; symbols: A "B" C; additive-symbols: 1 X; prefix: url("a.png"); pad: 2 "0"; }',
+    'WWWWWW',
+    true,
+    'WWWWWW',
+    'fixed',
+    'foo',
+    'fixed 3',
+    'infinite 10, 5 infinite',
+    '@counter-style bar { system: fixed 3; symbols: WWWWWW; additive-symbols: 1 X; prefix: url("a.png"); range: infinite 10, 5 infinite; pad: 2 "0"; }',
+    true,
+    'TypeError',
+    true,
     true,
     'TypeError',
   ]);
@@ -10353,6 +10465,20 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
+  // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
+  const doc = await hosted(
+    '<div style="visibility: hidden"><dialog id="d">d</dialog></div><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.show(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.style.visibility = "hidden"; d.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'hidden|visible|hidden');
+});
+
 test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
   // WPT popover-active-document, dialog-active-document,
   // popover-move-documents: "check popover validity" and showModal()'s
@@ -17326,6 +17452,36 @@ metric(
 );
 
 metric(
+  "a script's fragment navigation lights its text directive in ::target-text, and is the document's :target",
+  async () => {
+    // the directive is the user agent's (HTML, "remove the fragment
+    // directive"): the page reads `#`, and the view seeks the text, as for
+    // a URL the document came with; a fragment after it is `:target`
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } .mark { background-color: #ffff00; color: #000000 }' +
+        ' #sec:target { background-color: #00ff00 }' +
+        ' #ref3 { background-color: #00ff00 }' +
+        '</style>' +
+        '<p id="t">one two three</p>' +
+        '<p id="ref">one <span class="mark">two</span> three</p>' +
+        '<p id="sec">sec</p><p id="ref3">sec</p>' +
+        '<p id="out"></p><script>' +
+        'location.hash = "#:~:text=two";' +
+        'document.getElementById("out").textContent = "[" + location.hash + "]";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === '[]');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'the text directive');
+    assert.notEqual(await differing(doc, 'sec', 'ref3'), 0, 'no :target yet');
+    doc.run('location.hash = "#sec"');
+    await settle(40);
+    assert.equal(await differing(doc, 'sec', 'ref3'), 0, ':target');
+  },
+);
+
+metric(
   "a highlight's text-decoration and text-shadow are drawn as the element's would be, its container units the container's",
   async () => {
     // CSS Pseudo 4, 3.6: the lines and the shadows a ::highlight() sets are
@@ -18761,6 +18917,31 @@ test("el.style keeps scroll snapping's values as their grammars take them, and g
   );
 });
 
+test("a snap from a container's ::before to its ::after is a change of area, told with the container as its target", async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT snap-events-with-pseudo-target): the event
+  // names a pseudo-element's area by the element it is of, and still tells
+  // a snap from one of its pseudo-elements to another
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' #s::before, #s::after { content: ""; display: block; height: 50px; scroll-snap-align: start }' +
+      ' #s::after { margin-top: 100px; height: 200px } .space { height: 400px }</style>' +
+      '<div id="s"><div class="space"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push((e.snapTargetBlock && e.snapTargetBlock.id) + "@" + s.scrollTop); });' +
+      's.addEventListener("scrollend", function () {' +
+      ' document.getElementById("out").textContent = r.join("|"); });' +
+      'requestAnimationFrame(function () { s.scrollTo(0, 560); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    's@560',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a snap container tells scrollsnapchanging as it scrolls to another area and scrollsnapchange before its scrollend, with the area it snaps to', async () => {
   const doc = await hosted(
     '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
@@ -18785,6 +18966,32 @@ test('a snap container tells scrollsnapchanging as it scrolls to another area an
   );
 });
 
+test('a snap container a restyle snaps to other targets where nothing scrolls tells scrollsnapchange, to none as it stops snapping and back as it snaps again', async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT scrollsnapchange-after-layout-change): a
+  // layout change that changes the snap targets with no scroll has no
+  // scrollend to tell it, and is told at the next rendering update
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' .a { height: 100px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="a" id="a1"></div><div class="a" id="a2"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push(e.snapTargetBlock && e.snapTargetBlock.id); step(); });' +
+      'var steps = [function () { s.style.scrollSnapType = "none"; },' +
+      ' function () { s.style.scrollSnapType = "y mandatory"; },' +
+      ' function () { document.getElementById("out").textContent = r.join("|") + "|" + s.scrollTop; }];' +
+      'function step() { requestAnimationFrame(function () { steps.shift()(); }); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(step); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|a1|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('scrollIntoView lines up the element outset by its scroll-margin in the scrollport inset by scroll-padding, in a container and in the viewport', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html style="scroll-padding-top: 30px"><body style="margin: 0">' +
@@ -18804,6 +19011,30 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '275|235|1058',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
+  // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
+  // shown in part is brought to its nearest edge and one out of sight
+  // centred, and the container snaps from there
+  const doc = await hosted(
+    '<style>#s { width: 100px; height: 50px; overflow-x: scroll; scroll-snap-type: x mandatory; white-space: nowrap; font-size: 0 }' +
+      ' .c { display: inline-block; width: 32px; height: 40px; margin-right: 8px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="c"></div><div class="c"></div><div class="c" id="c2" tabindex="-1"></div>' +
+      '<div class="c" id="c3" tabindex="-1"></div><div class="c"></div><div class="c"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("c2").focus(); r.push(s.scrollLeft);' +
+      'document.getElementById("c3").focus(); r.push(s.scrollLeft);' +
+      's.scrollLeft = 0; document.getElementById("c3").scrollIntoView(); r.push(s.scrollLeft);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|80|120',
     doc.logs.join('\n'),
   );
 });
@@ -22446,6 +22677,31 @@ test('an object whose data is a javascript: URL hears no load', async () => {
   );
 });
 
+test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
+  // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
+  // run, and the page's load waits for it (WPT's
+  // iframe_javascript_url_initial_insertion)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0;</script>' +
+      '<iframe id="f" src="javascript:parent.ran++, \'<b>made</b>\'"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      '  var at = ran; setTimeout(function () {' +
+      '    var d = document.getElementById("f").contentDocument;' +
+      '    document.getElementById("out").textContent =' +
+      '      at + "|" + d.URL + "|" + d.body.textContent; }, 50); });</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1|about:blank|made',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,
@@ -22685,6 +22941,37 @@ test('a frame runs in a realm of its own, linked to the page: its window, its pa
     logs.join('\n'),
   );
   assert.equal(text('f', 'got'), '21:true:https://example.test');
+});
+
+test("a frame's about:blank a script wrote a script into runs it in a realm of its own: a global one script declares for the next, and a message listener", async () => {
+  // WPT's security-features harness writes its listener into a frame's first
+  // document with open, write and close; filled as the page realm's, the
+  // written scripts never ran and the page waited for an answer for good
+  const written =
+    '<!DOCTYPE html><html><head><script>var libValue = 1;</script>' +
+    '<script>addEventListener("message", function (e) {' +
+    '  parent.postMessage([e.data, typeof libValue, window !== parent, document.body !== null].join(","), "*");' +
+    '});</script></head><body></body></html>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'var r = [];' +
+      'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
+      'f.onload = function () {' +
+      '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
+      '  f.contentDocument.open(); f.contentDocument.write(' +
+      JSON.stringify(written).replace(/<\//g, '<\\/') +
+      '); f.contentDocument.close();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {},
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('ping'),
+  );
+  assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
 });
 
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {

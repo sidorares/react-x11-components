@@ -632,6 +632,10 @@ function Tab(props: {
   const [session] = useState(
     () => new HtmlSessionHistory(undefined, { backForwardCache: BFCACHE }),
   );
+  // the address of the entry shown, which a fragment the page went to
+  // itself moves with no new document: what `baseUrl` hands `<Html>` for
+  // `:target`, as the example browser's tab hands it the entry's address
+  const [entryUrl, setEntryUrl] = useState<string | null>(null);
   const [win, setWin] = useState<{ docs: WindowDoc[]; shown: number }>({
     docs: popup
       ? // the `about:blank` it opened with, which no session has
@@ -738,13 +742,24 @@ function Tab(props: {
   useEffect(() => {
     // the first document came in before this listened
     setWin((w) => follow(w, session, mounted.current));
-    return session.onChange(() =>
-      setWin((w) => follow(w, session, mounted.current)),
-    );
+    setEntryUrl(session.current?.url ?? null);
+    return session.onChange(() => {
+      setWin((w) => follow(w, session, mounted.current));
+      setEntryUrl(session.current?.url ?? null);
+    });
   }, []);
   if (!docs.length) return null;
-  const html = ({ n, doc }: WindowDoc): React.ReactElement => {
+  const html = ({ n, doc, number }: WindowDoc): React.ReactElement => {
     const visible = n === shown;
+    // the entry's address where it is this document's and differs only in
+    // its fragment: the document's own address otherwise
+    const at =
+      visible &&
+      entryUrl &&
+      session.current?.document === number &&
+      entryUrl.split('#')[0] === doc.baseUrl.split('#')[0]
+        ? entryUrl
+        : doc.baseUrl;
     const resources = network.resources(doc.baseUrl);
     const onResource = (request: ResourceRequest) => {
       if (request.kind === 'script') {
@@ -899,7 +914,7 @@ function Tab(props: {
       contentType: doc.contentType,
       charset: doc.charset,
       partial: false,
-      baseUrl: doc.baseUrl,
+      baseUrl: at,
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
@@ -1482,10 +1497,17 @@ async function render(
   return { page, pixels: last, source: doc.source };
 }
 
+/**
+ * A reftest against its references, as WPT has a test with several
+ * (docs/writing-tests/reftests.md, "Multiple References"): it passes where
+ * one of its match references matches, if it has any, and every mismatch
+ * reference does not. A match reference after one that matched is not
+ * rendered, and the outcome's `diff` is the nearest match's.
+ */
 async function runReftest(test: string, source: string): Promise<Outcome> {
   const started = performance.now();
   const url = urlFor(test);
-  const ref = referencesOf(source)[0];
+  const refs = referencesOf(source);
   const ms = () => Math.round(performance.now() - started);
   const shot = await render(url, 10000);
   if (!shot.pixels) {
@@ -1497,37 +1519,61 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
       ms: ms(),
     };
   }
-  const refShot = await render(referenceUrl(ref.href, url), 10000);
-  if (!refShot.pixels) {
-    return {
-      test,
-      kind: 'reftest',
-      status: 'ERROR',
-      message: `reference: ${refShot.error}`,
-      ms: ms(),
-    };
-  }
   const allowed = fuzzyOf(source);
-  let diff = 0;
-  let maxDiff = 0;
   const a = shot.pixels;
-  const b = refShot.pixels;
-  for (let i = 0; i < a.length; i += 4) {
-    const d = Math.max(
-      Math.abs(a[i] - b[i]),
-      Math.abs(a[i + 1] - b[i + 1]),
-      Math.abs(a[i + 2] - b[i + 2]),
-    );
-    if (d > 0) {
-      diff++;
-      if (d > maxDiff) maxDiff = d;
+  const compare = (b: Uint8ClampedArray) => {
+    let diff = 0;
+    let maxDiff = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const d = Math.max(
+        Math.abs(a[i] - b[i]),
+        Math.abs(a[i + 1] - b[i + 1]),
+        Math.abs(a[i + 2] - b[i + 2]),
+      );
+      if (d > 0) {
+        diff++;
+        if (d > maxDiff) maxDiff = d;
+      }
+    }
+    const same =
+      diff === 0 ||
+      (maxDiff <= allowed.maxDifference && diff <= allowed.totalPixels);
+    return { diff, same };
+  };
+  const matches = refs.filter((ref) => ref.kind === 'match');
+  let matched = matches.length === 0;
+  let mismatched = true;
+  let diff: number | undefined;
+  let shown: Uint8ClampedArray | null = null;
+  for (const ref of refs) {
+    if (ref.kind === 'match' && matched) continue;
+    const refShot = await render(referenceUrl(ref.href, url), 10000);
+    if (!refShot.pixels) {
+      return {
+        test,
+        kind: 'reftest',
+        status: 'ERROR',
+        message: `reference: ${refShot.error}`,
+        ms: ms(),
+      };
+    }
+    const result = compare(refShot.pixels);
+    if (ref.kind === 'match') {
+      if (diff === undefined || result.diff < diff || result.same) {
+        diff = result.diff;
+        shown = refShot.pixels;
+      }
+      if (result.same) matched = true;
+    } else {
+      if (result.same) mismatched = false;
+      if (!shown) {
+        diff = result.diff;
+        shown = refShot.pixels;
+      }
     }
   }
-  if (process.env.WPT_SHOTS) shots(test, a, b);
-  const same =
-    diff === 0 ||
-    (maxDiff <= allowed.maxDifference && diff <= allowed.totalPixels);
-  const pass = ref.kind === 'match' ? same : !same;
+  if (process.env.WPT_SHOTS && shown) shots(test, a, shown);
+  const pass = matched && mismatched;
   return {
     test,
     kind: 'reftest',
