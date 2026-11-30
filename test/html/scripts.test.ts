@@ -18889,6 +18889,36 @@ test("focus() of a text field brings its selection into view, the line its end i
   assert.ok(top > 55 && top < 70, `${top}\n${doc.logs.join('\n')}`);
 });
 
+test('focus() takes a scroll container that scrolls on an axis and not one that hides or clips, and the scroll keys then scroll it', async () => {
+  // a scrollable region is a focusable area (HTML 6.6.2), by script alone,
+  // as Chromium and Firefox have it: `overflow: hidden` and `clip` make none
+  const doc = await hosted(
+    '<style>.s { height: 100px; width: 100px } .s div { height: 400px }</style>' +
+      '<div class="s" id="a" style="overflow: auto"><div></div></div>' +
+      '<div class="s" id="b" style="overflow: hidden"><div></div></div>' +
+      '<div class="s" id="c" style="overflow: clip"><div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      '["a", "b", "c"].forEach(function (id) { var el = document.getElementById(id);' +
+      ' document.body.focus(); el.focus(); r.push(id + ":" + (document.activeElement === el) + ":" + el.tabIndex); });' +
+      'document.getElementById("a").focus();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a:true:-1|b:false:-1|c:false:-1',
+    doc.logs.join('\n'),
+  );
+  // and a key goes to it, which scrolls it
+  await userEvent.key(0xff54); // XK_Down
+  await settle(200);
+  assert.ok(
+    (doc.view.scrollStateOf(doc.byId('a'))?.y ?? 0) > 0,
+    'scrolled by the key',
+  );
+});
+
 test("el.style keeps scroll snapping's values as their grammars take them, and getComputedStyle reads the flow-relative scroll-padding and scroll-margin by the element's writing mode", async () => {
   const doc = await hosted(
     '<p id="out"></p><div id="e"></div>' +

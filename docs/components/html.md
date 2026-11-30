@@ -5570,6 +5570,7 @@ is `visibility: hidden` or `inert`, or inside one that is. A negative
 positive one is read as zero, as it is on a control's widget: it would put
 a page's element ahead of the application's own, and the order between a
 document and the window around it is not the document's to set.
+A scroll container whose `overflow` is `auto` or `scroll` on an axis is a scrollable region, which a script's `focus()` takes, as Chromium and Firefox have it, and which neither Tab nor a press reaches; the scroll keys then scroll it. One that is `hidden` or `clip` is none.
 
 **`reading-flow`** (CSS Display 4) changes the order Tab reaches a
 container's items in, where the markup's is not the order they are seen

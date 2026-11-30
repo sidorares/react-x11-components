@@ -1035,6 +1035,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether an element is a scrollable region, which `focus()` takes and
+   *  Tab does not (`HtmlViewNode.scrollableRegion`). */
+  scrollableRegion?(element: Element): boolean;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -6478,7 +6481,13 @@ export class DomHost {
       // does not, 0 for none
       case 'focusable': {
         const el = this._element(a);
-        if (!focusableElement(el) || isInert(el)) return 0;
+        if (isInert(el)) return 0;
+        // a scrollable region, by script alone (HTML 6.6.2): focusable,
+        // and no stop Tab reaches
+        if (!focusableElement(el)) {
+          this.flush();
+          return this._handle.scrollableRegion?.(el) ? 1 : 0;
+        }
         this.flush();
         const shown =
           this._handle.checkVisibility?.(el, {
@@ -9154,7 +9163,11 @@ export class DomHost {
           this._frameDocument(el);
         }
         const inFrame = this._s.frames.get(el);
-        const to = inFrame ?? (focusableElement(el) ? this._ownerOf(el) : null);
+        // what takes the focus: what its markup makes focusable, or a
+        // scrollable region, which `focus()` alone takes
+        const area =
+          focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);
           this.focusCameTo(to);
@@ -9172,7 +9185,7 @@ export class DomHost {
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
           // of a carousel was focused a frame late and never scrolled to
-          if (this._handle.activeElement !== el && focusableElement(el)) {
+          if (this._handle.activeElement !== el && area) {
             this._focusing = el;
             setTimeout(() => {
               if (!this._disposed && this._focusing === el) {
@@ -9181,7 +9194,7 @@ export class DomHost {
             }, 16);
           }
         } else {
-          const pending = focusableElement(el);
+          const pending = area;
           if (pending) {
             this._focusing = el;
             // and its focus events now, as a browser's are

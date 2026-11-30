@@ -16480,6 +16480,24 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /**
+   * Whether an element is a scrollable region (HTML 6.6.2): a scroll
+   * container the user can scroll on an axis, its `overflow` there `auto`
+   * or `scroll`. Such a one is a focusable area by script alone, as
+   * Chromium and Firefox have it: `focus()` takes it, and neither a press
+   * nor Tab does. `hidden` and `clip` make none.
+   */
+  scrollableRegion(element: Element): boolean {
+    this._prepare(this.abs.width || 1);
+    const box = this._scrollerOf(element);
+    if (!box) return false;
+    const user = (axis: 'x' | 'y') => {
+      const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
+      return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
+    };
+    return user('x') || user('y');
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this.abs.width || 1);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
