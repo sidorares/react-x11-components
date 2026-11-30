@@ -4174,7 +4174,7 @@ And **an op's answer that a page's bytes can start is marked** (`textDecode`,
 `=`): an answer starting with U+0001 is a host error, so a byte 1 decoded came
 out as a `DOMException` with no message.
 
-**A document that names no encoding is detected, and never as UTF-8**
+**A document that names no encoding is detected, and as UTF-8 only late**
 (`encoding-detect.ts`, HTML's sniffing step 8). Each candidate decodes the
 bytes and the text is scored against the languages that encoding is written
 in, chardetng's shape over the decoders already here, so it loads with them
@@ -4187,7 +4187,11 @@ pooled, ISO-8859-2's Czech š took windows-1250's Polish ą. And **the
 detection runs only where the codecs are loaded**, since `sniffEncoding` is
 synchronous: anything new that sniffs a document's bytes from an async path
 calls `sniffDocumentEncoding`, or a page in GBK reads as windows-1252 until
-something else happened to load them.
+something else happened to load them. UTF-8 is what browsers make of it
+and no more (`LATE`): valid UTF-8 whose first byte past ASCII is past the
+first kilobyte is UTF-8, which WPT's text-box-trim tests draw a █ with, and
+UTF-8 from the start is not, which `encoding-detection/utf-8.html` holds; and
+a best score of nothing or less is no detection, or that █ is windows-1251.
 
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
