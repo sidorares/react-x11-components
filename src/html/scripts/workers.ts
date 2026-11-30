@@ -32,6 +32,7 @@ import type {
   WorkerThreadsModule,
 } from './platform.js';
 import { wholeBytes } from './host.js';
+import type { Primitive } from './dom.js';
 import { keepFrameAs } from '../frame-store.js';
 import { gpuLockBuffer } from '../webgl.js';
 import type {
@@ -56,6 +57,12 @@ import type {
 } from '../notifications.js';
 import type { ChannelRelay } from './peers.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
+import {
+  queryLocks,
+  releaseClient,
+  releaseLock,
+  requestLock,
+} from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
@@ -230,6 +237,8 @@ export type ToWorker =
   | { kind: 'fetchEnd'; id: number; error: string | null }
   /** The word that says whether the page's document is frozen changed. */
   | { kind: 'suspended' }
+  /** A lock the worker asked for is held, or was stolen from it. */
+  | { kind: 'lock'; id: number; stolen?: true }
   /** What a worker's own `Worker` said: a message, or an error, by the
    *  number the worker knows it by. */
   | { kind: 'nested'; op: 'message'; child: number; data: string }
@@ -278,6 +287,20 @@ type SyncAsk =
   /** An op on the origin private file system (`opfs.ts`), which this
    *  process holds for the worker's page and its workers alike. */
   | { id: number; opfs: [string, string, string, string, string] }
+  /** A `navigator.locks` op (`HostSeams.locks`), which this process holds
+   *  by origin for the page, its frames and every worker of theirs. */
+  | {
+      id: number;
+      locks: [
+        string,
+        string,
+        'request' | 'release' | 'query',
+        number,
+        string,
+        boolean,
+        string,
+      ];
+    }
   /** An op on the page's GPU (`HtmlWebGL`), which a worker's WebGL contexts
    *  draw through: a context is the page process's, its calls are asked
    *  and slept on, since `getError` and `readPixels` answer at once. */
@@ -334,6 +357,9 @@ interface Running {
   text: CanvasText | null;
   /** The workers it started itself, run from here, made the first time it
    *  starts one: what each is known by there, and here. */
+  /** The clients the worker's locks went by, and their origins: let go of
+   *  as its thread ends. */
+  lockClients: Map<string, string>;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -468,6 +494,7 @@ export class PageWorkers implements PageWorkersLike {
       transports: null,
       sockets: null,
       nested: null,
+      lockClients: new Map(),
     };
     this._running.set(id, running);
     this._seams.started?.(id, init);
@@ -482,6 +509,9 @@ export class PageWorkers implements PageWorkersLike {
         running.nested!.workers.end(sub);
       }
       releaseOwner(owner);
+      for (const [client, origin] of running.lockClients) {
+        releaseClient(origin, client);
+      }
       for (const context of running.gl.values()) context.dispose();
       running.gl.clear();
       running.text?.destroy();
@@ -515,6 +545,10 @@ export class PageWorkers implements PageWorkersLike {
         if (done instanceof Promise) {
           void done.then((value) => answer({ id: m.id, ...value }));
         } else answer({ id: m.id, ...done });
+        return;
+      }
+      if ('locks' in m) {
+        answer({ id: m.id, value: this._locks(id, running, m.locks) });
         return;
       }
       if ('opfs' in m) {
@@ -924,6 +958,47 @@ export class PageWorkers implements PageWorkersLike {
       running.nested!.workers.end(sub);
       running.nested!.ids.delete(m.child);
     }
+  }
+
+  /**
+   * A worker's `navigator.locks` op, on the origin's table this process
+   * keeps (`page-channels.ts`). A worker of a document in the back-forward
+   * cache is frozen with it, and what it holds is let go of with the
+   * document as another asks for it (`evictFrozen`).
+   */
+  private _locks(
+    worker: number,
+    running: Running,
+    [origin, client, op, id, name, exclusive, flags]: Extract<
+      SyncAsk,
+      { locks: unknown }
+    >['locks'],
+  ): Primitive {
+    if (op === 'query') return queryLocks(origin);
+    if (op === 'release') {
+      releaseLock(origin, id, client);
+      return null;
+    }
+    running.lockClients.set(client, origin);
+    const tell = (message: ToWorker): void => {
+      if (this._running.get(worker) === running)
+        running.thread.postMessage(message);
+    };
+    return requestLock(
+      origin,
+      {
+        id,
+        name,
+        exclusive,
+        client,
+        granted: (held) => tell({ kind: 'lock', id: held }),
+        stolen: (held) => tell({ kind: 'lock', id: held, stolen: true }),
+        frozen: () => this._kept,
+        evict: () => this._seams.letGo(),
+      },
+      flags.includes('i'),
+      flags.includes('s'),
+    );
   }
 
   /** A worker's `caches`, in the page's store. */
