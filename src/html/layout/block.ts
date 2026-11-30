@@ -5354,6 +5354,16 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   // the initial containing block's, which is the viewport's height, read
   // as a percentage height on the root reads it (`readsViewportHeight`)
   let base = box.percentHeightBase;
+  // The initial containing block's size along the frame's inline axis on
+  // the page: its height for a frame turned a quarter from the page, and
+  // its width for a horizontal box's in a vertical flow's frame, which
+  // turns back what that one turned (CSS Writing Modes 4, 7.3.1: WPT's
+  // css-writing-modes/sizing-orthog-htb-in-vlr-001)
+  const across = frameRunsAcross(frame);
+  const icb = across ? ctx.viewportWidth : ctx.viewportHeight;
+  const readIcb = (): void => {
+    if (!across) ctx.readViewportHeight = true;
+  };
   // else its containing block's greatest height, where that is definite,
   // and no more than the initial containing block's (CSS Writing Modes 4,
   // 7.3.1, step 2: WPT's css-writing-modes/available-size-001, and -015,
@@ -5361,8 +5371,8 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (!Number.isFinite(base)) {
     const most = maxContentHeightOf(box.parent);
     if (Number.isFinite(most)) {
-      base = Math.min(most, ctx.viewportHeight);
-      ctx.readViewportHeight = true;
+      base = Math.min(most, icb);
+      readIcb();
     }
   }
   // else the nearest scroll container's above it, where its height is
@@ -5372,13 +5382,13 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (!Number.isFinite(base)) {
     const port = scrollportHeightAbove(box);
     if (Number.isFinite(port)) {
-      base = Math.min(port, ctx.viewportHeight);
-      ctx.readViewportHeight = true;
+      base = Math.min(port, icb);
+      readIcb();
     }
   }
   if (!Number.isFinite(base)) {
-    base = ctx.viewportHeight;
-    ctx.readViewportHeight = true;
+    base = icb;
+    readIcb();
   }
   // an absolute box's room is its inset-modified containing block's (CSS
   // Position 3, 4.1): what its insets down the page leave of the height
@@ -5387,6 +5397,19 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
     insets =
       (resolveOrNull(box.style.top, base) ?? 0) +
       (resolveOrNull(box.style.bottom, base) ?? 0);
+  }
+  // a percentage of a containing block with no height of its own is of
+  // the room the flow falls back to, as all three engines take it (7.3.1:
+  // WPT's css-writing-modes/sizing-orthog-prct-vlr-in-htb-001)
+  if (!box.style.heightKeyword && Number.isFinite(base)) {
+    const set = resolveOrNull(box.style.height, base);
+    if (set !== null && Number.isFinite(set)) {
+      const borderBox =
+        box.style.boxSizing === 'border-box'
+          ? Math.max(set, box.verticalExtra)
+          : Math.max(0, set) + box.verticalExtra;
+      return Math.max(0, clampHeight(box, borderBox) - box.verticalExtra);
+    }
   }
   const room = clampHeight(
     box,
@@ -5489,6 +5512,14 @@ function scrollportHeightAbove(box: Box): number {
  *  says so definitely: a length, or a percentage of a height it has to be
  *  one of; NaN where it says nothing definite. An anonymous block is no
  *  containing block, and hands on its parent's. */
+/** Whether a frame's inline axis runs across the page: the frame of a
+ *  horizontal box in a vertical flow's frame, whose turn takes back the one
+ *  around it, where every other frame's runs down the page. */
+function frameRunsAcross(frame: Box): boolean {
+  const own = turnsUp(frameTurn(frame)) ? 3 : 1;
+  return (quarterTurnsOf(frame) + own) % 2 === 0;
+}
+
 function maxContentHeightOf(box: Box | null): number {
   while (box && !box.el && !box.pseudo && box.parent) box = box.parent;
   if (!box || box.style.maxHeight === 'none' || box.style.maxHeightKeyword) {
