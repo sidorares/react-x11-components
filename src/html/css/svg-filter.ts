@@ -226,9 +226,10 @@ function regionLength(
 ): number | undefined {
   if (value === undefined) return undefined;
   const v = value.trim();
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|ex|pt|pc|in|cm|mm)?$/i.exec(
-    v,
-  );
+  const m =
+    /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|ex|pt|pc|in|cm|mm)?$/i.exec(
+      v,
+    );
   if (!m) return undefined;
   const n = Number(m[1]);
   const unit = (m[2] ?? '').toLowerCase();
@@ -265,7 +266,7 @@ function filterChain(
   lookup: (id: string) => Element | null,
 ): Element[] {
   const chain: Element[] = [filter];
-  for (let at = filter; chain.length < 8; ) {
+  for (let at = filter; chain.length < 8;) {
     const href = attr(at, 'href') ?? attr(at, 'xlink:href');
     if (!href || !href.trim().startsWith('#')) break;
     const next = lookup(href.trim().slice(1));
@@ -323,7 +324,12 @@ function deviceBox(m: readonly number[], r: FRect): DeviceRect {
   const y0 = Math.floor(Math.min(...ys) + 1e-6);
   const x1 = Math.ceil(Math.max(...xs) - 1e-6);
   const y1 = Math.ceil(Math.max(...ys) - 1e-6);
-  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+  return {
+    x: x0,
+    y: y0,
+    width: Math.max(0, x1 - x0),
+    height: Math.max(0, y1 - y0),
+  };
 }
 
 function intersect(a: DeviceRect, b: DeviceRect): DeviceRect {
@@ -331,7 +337,12 @@ function intersect(a: DeviceRect, b: DeviceRect): DeviceRect {
   const y0 = Math.max(a.y, b.y);
   const x1 = Math.min(a.x + a.width, b.x + b.width);
   const y1 = Math.min(a.y + a.height, b.y + b.height);
-  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+  return {
+    x: x0,
+    y: y0,
+    width: Math.max(0, x1 - x0),
+    height: Math.max(0, y1 - y0),
+  };
 }
 
 function union(a: DeviceRect, b: DeviceRect): DeviceRect {
@@ -369,7 +380,10 @@ export function compileFilter(
   const primByBox =
     (chainAttr(chain, 'primitiveUnits') ?? '').trim() === 'objectBoundingBox';
   const bbox = space.bbox;
-  if ((filterByBox || primByBox) && (!bbox || !(bbox.width > 0 && bbox.height > 0))) {
+  if (
+    (filterByBox || primByBox) &&
+    (!bbox || !(bbox.width > 0 && bbox.height > 0))
+  ) {
     // nothing for the units to be a share of: the element is not drawn
     return 'none';
   }
@@ -398,7 +412,8 @@ export function compileFilter(
     };
   }
   if (!(region.width > 0 && region.height > 0)) return 'none';
-  const holder = chain.find((el) => elementChildren(el).some(isPrimitive)) ?? filter;
+  const holder =
+    chain.find((el) => elementChildren(el).some(isPrimitive)) ?? filter;
   const prims: CompiledPrimitive[] = [];
   const named = new Map<string, number>();
   const primUnits = primByBox ? bbox : null;
@@ -522,7 +537,9 @@ function subregionOf(
   if (given.every((v) => v === undefined)) return fallback;
   // what is not given is the default's, in user units
   const inv = invert(m);
-  const corner = inv ? apply(inv, fallback.x, fallback.y) : [userRegion.x, userRegion.y];
+  const corner = inv
+    ? apply(inv, fallback.x, fallback.y)
+    : [userRegion.x, userRegion.y];
   const far = inv
     ? apply(inv, fallback.x + fallback.width, fallback.y + fallback.height)
     : [userRegion.x + userRegion.width, userRegion.y + userRegion.height];
@@ -530,7 +547,8 @@ function subregionOf(
   const y = given[1] ?? Math.min(corner[1], far[1]);
   const w = given[2] ?? Math.abs(far[0] - corner[0]);
   const h = given[3] ?? Math.abs(far[1] - corner[1]);
-  if (!(w > 0 && h > 0)) return { x: region.x, y: region.y, width: 0, height: 0 };
+  if (!(w > 0 && h > 0))
+    return { x: region.x, y: region.y, width: 0, height: 0 };
   return deviceBox(m, { x, y, width: w, height: h });
 }
 
@@ -662,7 +680,8 @@ function paramsOf(
       p.tx = tx;
       p.ty = ty;
       p.edge = (attr(el, 'edgeMode') ?? 'duplicate').trim();
-      p.preserveAlpha = (attr(el, 'preserveAlpha') ?? 'false').trim() === 'true';
+      p.preserveAlpha =
+        (attr(el, 'preserveAlpha') ?? 'false').trim() === 'true';
       break;
     }
     case 'fediffuselighting':
@@ -726,10 +745,26 @@ function colourMatrix(type: string, v: number[], given: boolean): number[] {
       const s = given ? (v.length === 1 ? v[0] : NaN) : 1;
       if (!Number.isFinite(s)) return identity;
       return [
-        0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0, 0,
-        0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0, 0,
-        0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0, 0,
-        0, 0, 0, 1, 0,
+        0.213 + 0.787 * s,
+        0.715 - 0.715 * s,
+        0.072 - 0.072 * s,
+        0,
+        0,
+        0.213 - 0.213 * s,
+        0.715 + 0.285 * s,
+        0.072 - 0.072 * s,
+        0,
+        0,
+        0.213 - 0.213 * s,
+        0.715 - 0.715 * s,
+        0.072 + 0.928 * s,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
       ];
     }
     case 'hueRotate': {
@@ -739,14 +774,33 @@ function colourMatrix(type: string, v: number[], given: boolean): number[] {
       const c = Math.cos(a);
       const s = Math.sin(a);
       return [
-        0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0, 0,
-        0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283, 0, 0,
-        0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0, 0,
-        0, 0, 0, 1, 0,
+        0.213 + c * 0.787 - s * 0.213,
+        0.715 - c * 0.715 - s * 0.715,
+        0.072 - c * 0.072 + s * 0.928,
+        0,
+        0,
+        0.213 - c * 0.213 + s * 0.143,
+        0.715 + c * 0.285 + s * 0.14,
+        0.072 - c * 0.072 - s * 0.283,
+        0,
+        0,
+        0.213 - c * 0.213 - s * 0.787,
+        0.715 - c * 0.715 + s * 0.715,
+        0.072 + c * 0.928 + s * 0.072,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
       ];
     }
     case 'luminanceToAlpha':
-      return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0, 0];
+      return [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0,
+        0,
+      ];
     default:
       return v.length === 20 ? v : identity;
   }
@@ -867,7 +921,13 @@ function inSpace(plane: Plane, space: Space): Plane {
 }
 
 /** Everything outside `sub` set to nothing, in place. */
-function clipTo(data: Float32Array, W: number, H: number, sub: DeviceRect, region: DeviceRect): void {
+function clipTo(
+  data: Float32Array,
+  W: number,
+  H: number,
+  sub: DeviceRect,
+  region: DeviceRect,
+): void {
   const x0 = sub.x - region.x;
   const y0 = sub.y - region.y;
   const x1 = x0 + sub.width;
@@ -910,7 +970,11 @@ export function runFilter(
   }
   const sourceGraphic: Plane = { data: src, space: 'srgb', tainted: true };
   let sourceAlpha: Plane | null = null;
-  const empty = (): Plane => ({ data: new Float32Array(n), space: 'srgb', tainted: false });
+  const empty = (): Plane => ({
+    data: new Float32Array(n),
+    space: 'srgb',
+    tainted: false,
+  });
   const results: Plane[] = [];
   const input = (ref: string | number | null, space: Space): Plane => {
     let plane: Plane;
@@ -996,7 +1060,15 @@ function run(
     }
     case 'fegaussianblur': {
       const out = inputs[0].data.slice();
-      gaussian(out, W, H, (p.sdx as number) * c.ux, (p.sdy as number) * c.uy, prim, c);
+      gaussian(
+        out,
+        W,
+        H,
+        (p.sdx as number) * c.ux,
+        (p.sdy as number) * c.uy,
+        prim,
+        c,
+      );
       return made(out);
     }
     case 'fedropshadow': {
@@ -1014,7 +1086,15 @@ function run(
         shadow[i + 2] = b * a;
         shadow[i + 3] = a;
       }
-      gaussian(shadow, W, H, (p.sdx as number) * c.ux, (p.sdy as number) * c.uy, prim, c);
+      gaussian(
+        shadow,
+        W,
+        H,
+        (p.sdx as number) * c.ux,
+        (p.sdy as number) * c.uy,
+        prim,
+        c,
+      );
       const moved = shift(
         shadow,
         W,
@@ -1074,7 +1154,14 @@ function run(
       return made(out);
     }
     case 'fecomposite':
-      return made(composite(inputs[0].data, inputs[1].data, p.op as string, p.k as number[]));
+      return made(
+        composite(
+          inputs[0].data,
+          inputs[1].data,
+          p.op as string,
+          p.k as number[],
+        ),
+      );
     case 'feblend':
       return made(blend(inputs[0].data, inputs[1].data, p.mode as string));
     case 'femerge': {
@@ -1093,8 +1180,7 @@ function run(
     }
     case 'fetile': {
       const ref = prim.inputs[0];
-      const from =
-        typeof ref === 'number' ? c.primitives[ref].sub : c.region;
+      const from = typeof ref === 'number' ? c.primitives[ref].sub : c.region;
       return made(tile(inputs[0].data, W, H, from, prim.sub, c.region));
     }
     case 'femorphology':
@@ -1116,10 +1202,23 @@ function run(
       const map = inputs[1];
       // a tainted map moves nothing (9.13, the restrictions)
       if (map.tainted || !(p.scale as number)) {
-        return { data: raw.data.slice(), space: raw.space, tainted: raw.tainted };
+        return {
+          data: raw.data.slice(),
+          space: raw.space,
+          tainted: raw.tainted,
+        };
       }
       return {
-        data: displace(raw.data, map.data, W, H, (p.scale as number) * c.ux, (p.scale as number) * c.uy, p.xc as number, p.yc as number),
+        data: displace(
+          raw.data,
+          map.data,
+          W,
+          H,
+          (p.scale as number) * c.ux,
+          (p.scale as number) * c.uy,
+          p.xc as number,
+          p.yc as number,
+        ),
         space: raw.space,
         tainted: pic.tainted,
       };
@@ -1154,7 +1253,13 @@ function clamp(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function shift(src: Float32Array, W: number, H: number, dx: number, dy: number): Float32Array {
+function shift(
+  src: Float32Array,
+  W: number,
+  H: number,
+  dx: number,
+  dy: number,
+): Float32Array {
   const out = new Float32Array(src.length);
   for (let y = 0; y < H; y += 1) {
     const sy = y - dy;
@@ -1201,7 +1306,8 @@ function gaussian(
     const pass = blurPass(sdx);
     for (let ch = 0; ch < 4; ch += 1) {
       for (let y = y0; y < y0 + h; y += 1) {
-        for (let x = 0; x < w; x += 1) line[x] = data[(y * W + x0 + x) * 4 + ch];
+        for (let x = 0; x < w; x += 1)
+          line[x] = data[(y * W + x0 + x) * 4 + ch];
         const out = pass(line, spare, w);
         for (let x = 0; x < w; x += 1) data[(y * W + x0 + x) * 4 + ch] = out[x];
       }
@@ -1211,15 +1317,22 @@ function gaussian(
     const pass = blurPass(sdy);
     for (let ch = 0; ch < 4; ch += 1) {
       for (let x = x0; x < x0 + w; x += 1) {
-        for (let y = 0; y < h; y += 1) line[y] = data[((y0 + y) * W + x) * 4 + ch];
+        for (let y = 0; y < h; y += 1)
+          line[y] = data[((y0 + y) * W + x) * 4 + ch];
         const out = pass(line, spare, h);
-        for (let y = 0; y < h; y += 1) data[((y0 + y) * W + x) * 4 + ch] = out[y];
+        for (let y = 0; y < h; y += 1)
+          data[((y0 + y) * W + x) * 4 + ch] = out[y];
       }
     }
   }
 }
 
-function composite(a: Float32Array, b: Float32Array, op: string, k: number[]): Float32Array {
+function composite(
+  a: Float32Array,
+  b: Float32Array,
+  op: string,
+  k: number[],
+): Float32Array {
   const n = a.length;
   const out = new Float32Array(n);
   for (let i = 0; i < n; i += 4) {
@@ -1251,7 +1364,10 @@ function composite(a: Float32Array, b: Float32Array, op: string, k: number[]): F
       case 'arithmetic':
         for (let ch = 0; ch < 4; ch += 1) {
           out[i + ch] = clamp(
-            k[0] * a[i + ch] * b[i + ch] + k[1] * a[i + ch] + k[2] * b[i + ch] + k[3],
+            k[0] * a[i + ch] * b[i + ch] +
+              k[1] * a[i + ch] +
+              k[2] * b[i + ch] +
+              k[3],
           );
         }
         // premultiplied: no colour past its alpha
@@ -1279,8 +1395,16 @@ function blend(a: Float32Array, b: Float32Array, mode: string): Float32Array {
     const ab = b[i + 3];
     const ao = as + ab - as * ab;
     out[i + 3] = ao;
-    const cs = [as > 0 ? a[i] / as : 0, as > 0 ? a[i + 1] / as : 0, as > 0 ? a[i + 2] / as : 0];
-    const cb = [ab > 0 ? b[i] / ab : 0, ab > 0 ? b[i + 1] / ab : 0, ab > 0 ? b[i + 2] / ab : 0];
+    const cs = [
+      as > 0 ? a[i] / as : 0,
+      as > 0 ? a[i + 1] / as : 0,
+      as > 0 ? a[i + 2] / as : 0,
+    ];
+    const cb = [
+      ab > 0 ? b[i] / ab : 0,
+      ab > 0 ? b[i + 1] / ab : 0,
+      ab > 0 ? b[i + 2] / ab : 0,
+    ];
     const mixed = blendColour(mode, cs, cb);
     for (let ch = 0; ch < 3; ch += 1) {
       const blended = (1 - ab) * cs[ch] + ab * mixed[ch];
@@ -1327,7 +1451,8 @@ function setSat(c: number[], s: number): number[] {
 }
 
 function blendColour(mode: string, s: number[], b: number[]): number[] {
-  const each = (f: (cs: number, cb: number) => number) => [0, 1, 2].map((k) => f(s[k], b[k]));
+  const each = (f: (cs: number, cb: number) => number) =>
+    [0, 1, 2].map((k) => f(s[k], b[k]));
   switch (mode) {
     case 'multiply':
       return each((cs, cb) => cs * cb);
@@ -1340,9 +1465,13 @@ function blendColour(mode: string, s: number[], b: number[]): number[] {
     case 'lighten':
       return each(Math.max);
     case 'color-dodge':
-      return each((cs, cb) => (cb === 0 ? 0 : cs === 1 ? 1 : Math.min(1, cb / (1 - cs))));
+      return each((cs, cb) =>
+        cb === 0 ? 0 : cs === 1 ? 1 : Math.min(1, cb / (1 - cs)),
+      );
     case 'color-burn':
-      return each((cs, cb) => (cb === 1 ? 1 : cs === 0 ? 0 : 1 - Math.min(1, (1 - cb) / cs)));
+      return each((cs, cb) =>
+        cb === 1 ? 1 : cs === 0 ? 0 : 1 - Math.min(1, (1 - cb) / cs),
+      );
     case 'hard-light':
       return each(hardLight);
     case 'soft-light':
@@ -1418,7 +1547,11 @@ function morphology(
   const kx = Math.round(rx);
   const ky = Math.round(ry);
   const dilate = op === 'dilate';
-  const pass = (from: Float32Array, horizontal: boolean, r: number): Float32Array => {
+  const pass = (
+    from: Float32Array,
+    horizontal: boolean,
+    r: number,
+  ): Float32Array => {
     const out = new Float32Array(from.length);
     for (let y = 0; y < H; y += 1) {
       for (let x = 0; x < W; x += 1) {
@@ -1429,7 +1562,9 @@ function morphology(
             const xx = horizontal ? x + k : x;
             const yy = horizontal ? y : y + k;
             const v =
-              xx < 0 || xx >= W || yy < 0 || yy >= H ? 0 : from[(yy * W + xx) * 4 + ch];
+              xx < 0 || xx >= W || yy < 0 || yy >= H
+                ? 0
+                : from[(yy * W + xx) * 4 + ch];
             best = dilate ? Math.max(best, v) : Math.min(best, v);
           }
           out[i + ch] = best;
@@ -1528,7 +1663,8 @@ function convolve(
               sums[ch] += (a > 0 ? at(xx, yy, ch) / a : 0) * weight;
             }
           } else {
-            for (let ch = 0; ch < 4; ch += 1) sums[ch] += at(xx, yy, ch) * weight;
+            for (let ch = 0; ch < 4; ch += 1)
+              sums[ch] += at(xx, yy, ch) * weight;
           }
         }
       }
@@ -1600,20 +1736,30 @@ function lighting(
     sdir = [d[0] / len, d[1] / len, d[2] / len];
   }
   const cosCone =
-    light.cone === null ? -2 : Math.cos((Math.min(90, Math.abs(light.cone)) * Math.PI) / 180);
+    light.cone === null
+      ? -2
+      : Math.cos((Math.min(90, Math.abs(light.cone)) * Math.PI) / 180);
   for (let y = 0; y < H; y += 1) {
     for (let x = 0; x < W; x += 1) {
       // Sobel, as 9.14's table has it at the edges (clamped neighbours)
       const nx =
         -ss *
         0.25 *
-        (alphaAt(x + 1, y - 1) + 2 * alphaAt(x + 1, y) + alphaAt(x + 1, y + 1) -
-          alphaAt(x - 1, y - 1) - 2 * alphaAt(x - 1, y) - alphaAt(x - 1, y + 1));
+        (alphaAt(x + 1, y - 1) +
+          2 * alphaAt(x + 1, y) +
+          alphaAt(x + 1, y + 1) -
+          alphaAt(x - 1, y - 1) -
+          2 * alphaAt(x - 1, y) -
+          alphaAt(x - 1, y + 1));
       const ny =
         -ss *
         0.25 *
-        (alphaAt(x - 1, y + 1) + 2 * alphaAt(x, y + 1) + alphaAt(x + 1, y + 1) -
-          alphaAt(x - 1, y - 1) - 2 * alphaAt(x, y - 1) - alphaAt(x + 1, y - 1));
+        (alphaAt(x - 1, y + 1) +
+          2 * alphaAt(x, y + 1) +
+          alphaAt(x + 1, y + 1) -
+          alphaAt(x - 1, y - 1) -
+          2 * alphaAt(x, y - 1) -
+          alphaAt(x + 1, y - 1));
       const nlen = Math.hypot(nx, ny, 1);
       const N = [nx / nlen, ny / nlen, 1 / nlen];
       const z = ss * alphaAt(x, y);
@@ -1835,7 +1981,11 @@ export function shiftedFilter(
   dx: number,
   dy: number,
 ): CompiledFilter {
-  const move = (r: DeviceRect): DeviceRect => ({ ...r, x: r.x + dx, y: r.y + dy });
+  const move = (r: DeviceRect): DeviceRect => ({
+    ...r,
+    x: r.x + dx,
+    y: r.y + dy,
+  });
   const m = compiled.matrix;
   return {
     ...compiled,
