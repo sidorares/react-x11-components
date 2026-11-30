@@ -3219,10 +3219,13 @@ test('a table with no rows is cut wherever a column ends, as tall as its height'
       '</div></div></body></html>',
     300,
   );
-  const el = view(node);
-  const rects = el
-    .elementRects(findById(el.document, 't') as never)!
-    .map((r) => [r.x, r.y, r.width, r.height]);
+  const box = boxOf(view(node), 't') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
   assert.deepStrictEqual(rects, [
     [0, 0, 25, 100],
     [25, 0, 25, 100],
