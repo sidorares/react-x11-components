@@ -31695,44 +31695,70 @@ export function installDom(
     G.FinalizationRegistry = PageFinalizationRegistry;
   }
 
-  /** `location`, over the host's address for the document. */
-  const location: Any = {
+  /** What `location` stands over: its members are its own, as
+   *  `[LegacyUnforgeable]` has them, each checking it is called on it. */
+  const locationOwn: Any = {
     get href(): string {
+      isLocation(this);
       return String(call('location'));
     },
     set href(v: Any) {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(v))), false);
     },
     assign(url: Any): void {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(url))), false);
     },
     replace(url: Any): void {
+      isLocation(this);
       navigateDocument(String(call('resolve', str(url))), true);
     },
     // another document, which unloads this one — but `navigate` fires first
     // (HTML 7.2.4 / 7.2.6.10), as `navigation.reload()` does, so a handler
     // may intercept or cancel it (WPT navigate-destination-getState-reload)
     reload(): void {
+      isLocation(this);
       void navigation.reload();
     },
     toString(): string {
-      return this.href;
+      isLocation(this);
+      return String(call('location'));
     },
   };
+  /** `location`, over the host's address for the document: an immutable
+   *  prototype, and no `Location` stops taking properties (HTML 7.2.4,
+   *  [[SetPrototypeOf]] and [[PreventExtensions]]). */
+  const location: Any = new Proxy(locationOwn, {
+    setPrototypeOf: (t, proto) => proto === Reflect.getPrototypeOf(t),
+    preventExtensions: () => false,
+  });
+  /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
+   *  but this realm's `location`, a `TypeError`. */
+  function isLocation(self: Any): void {
+    if (self !== location && self !== locationOwn) {
+      throw new TypeError('Illegal invocation');
+    }
+  }
   /** Whether this is a `srcdoc` a sandbox took its origin from, which a
    *  realm is for as long as it lives. */
   let opaqueSrcdoc: boolean | null = null;
   for (const part of URL_PARTS) {
-    Object.defineProperty(location, part, {
+    // `URL`'s parts but its credentials, and `origin` read-only (HTML 7.2.4)
+    if (part === 'username' || part === 'password') continue;
+    Object.defineProperty(locationOwn, part, {
       get(): string {
+        isLocation(this);
         // a sandbox's `srcdoc` goes by its page's address here, and an
         // `about:srcdoc` has no origin to read from one
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(this.href)?.[part] ?? '';
+        return urlParts(String(call('location')))?.[part] ?? '';
       },
       set(v: Any) {
+        isLocation(this);
+        if (part === 'protocol') protocolSettable(v);
         if (part === 'hash') {
           const hash = str(v).replace(/^#?/, '#');
           // an empty fragment set on an address with none is no change,
@@ -31746,8 +31772,25 @@ export function installDom(
         }
       },
       enumerable: true,
+      // fixed with the rest once the object is made (`[LegacyUnforgeable]`)
+      configurable: true,
     });
   }
+  Object.defineProperty(locationOwn, 'origin', { set: undefined });
+
+  /** Whether a scheme can be set on a `Location`: its `protocol` setter
+   *  throws a `SyntaxError` where the value with a colon after it fails the
+   *  URL parser's scheme start state (HTML 7.2.4), which `URL`'s setter
+   *  ignores. Tabs and newlines are removed first, as the parser does. */
+  const protocolSettable = (v: Any): void => {
+    const scheme = str(v).replace(/[\t\n\r]/g, '').split(':')[0];
+    if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) {
+      throw new DOMException(
+        `'${str(v)}' is an invalid or illegal URL scheme.`,
+        'SyntaxError',
+      );
+    }
+  };
 
   /** A `URLPatternInit`'s members, in the order WebIDL reads a
    *  dictionary's, and a pattern's parts, in the order the IDL has them. */
@@ -51800,8 +51843,35 @@ export function installDom(
       value: name,
       configurable: true,
     });
-    Object.setPrototypeOf(object, Interface.prototype);
+    Object.setPrototypeOf(
+      object === location ? locationOwn : object,
+      Interface.prototype,
+    );
     define(name, Interface);
+  }
+  // every member of a `Location` is its own and stays as it is
+  // (`[LegacyUnforgeable]`), with `valueOf` and `@@toPrimitive` beside them
+  // that no page can put back (HTML 7.2.4, "Location object setup")
+  Object.defineProperty(locationOwn, 'valueOf', {
+    value: Object.prototype.valueOf,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  Object.defineProperty(locationOwn, Symbol.toPrimitive, {
+    value: undefined,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  for (const key of Reflect.ownKeys(locationOwn)) {
+    const d = Object.getOwnPropertyDescriptor(locationOwn, key)!;
+    d.configurable = false;
+    if ('value' in d) {
+      d.writable = false;
+      if (typeof key === 'string' && key !== 'valueOf') d.enumerable = true;
+    }
+    Object.defineProperty(locationOwn, key, d);
   }
   // `storage` is `Navigator`'s attribute, on the prototype it has now
   placeStorage();
