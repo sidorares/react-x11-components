@@ -10415,6 +10415,20 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
+  // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
+  const doc = await hosted(
+    '<div style="visibility: hidden"><dialog id="d">d</dialog></div><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.show(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'd.style.visibility = "hidden"; d.showModal(); r.push(getComputedStyle(d).visibility); d.close();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'hidden|visible|hidden');
+});
+
 test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
   // WPT popover-active-document, dialog-active-document,
   // popover-move-documents: "check popover validity" and showModal()'s
