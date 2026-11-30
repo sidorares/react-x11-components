@@ -2695,7 +2695,10 @@ things are load-bearing.
 - **A length read from a face is computed again** (`readsFace`, `_exOf`,
   `_chOf`, `_lineHeightOf`): anything new that reads a face as a style is
   computed sets `_faceRead`, or `max-width: 65ch` stays the old face's. Such
-  an element waits with its box, in `_stylesOwed` until then.
+  an element waits with its box, in `_stylesOwed` until then. One is asked
+  again where its own face or its parent's took the arrival, and where it read
+  the root's (`ROOT_FACE`, `readsRootFace`): an `rex` under a monospace
+  parent stayed the fallback's, since neither face it has is the root's.
 - **A box built from a face is built again** (`READS_FACE_AS_BUILT`): a
   widget's size and a drawing's text are read as the boxes are built, so a
   kept box would keep them. Anything new the builder reads of a face joins

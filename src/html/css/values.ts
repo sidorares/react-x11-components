@@ -903,4 +903,6 @@ export function fontSizeBasis(
   return parent === 'absolute' ? 'absolute' : 'relative';
 }
 
-const RELATIVE_SIZE = new RegExp(`^${NUMBER_SRC}(?:em|ex|cap|ch|r?lh|%)$`);
+// relative to the parent's size: a root-relative unit — an `rem`, an
+// `rlh` — is the root's whatever the parent's family, as Blink has it
+const RELATIVE_SIZE = new RegExp(`^${NUMBER_SRC}(?:em|ex|cap|ch|lh|%)$`);
