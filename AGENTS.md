@@ -6540,7 +6540,16 @@ not before. Three things are load-bearing:
   a script there declares is its function's. It is left for a host with
   `frames: false`. **`hasScripts` asks `tagOf` and `isStyleOrScript`**, since
   an XML document's scripts have a namespace and a prefix, and a `<script>` in
-  no namespace is no script.
+  no namespace is no script. **What a script writes into a frame's document
+  with a script in it takes a realm as `close()` ends the writing**
+  (`DomHost._writtenLive`): the same document, in `DomShared.realms` from
+  then on, its view mounted again with a runner (`FramePage`'s key says
+  whether it is a realm's), which runs its scripts and tells its frame's
+  `load`. Filled as the page realm's, it ran nothing: WPT's security-features
+  harness writes its message listener into an `about:blank` that way, and
+  every `iframe-blank` case waited for good. So **anything new that fills a
+  frame's document goes through `_writtenLive`** first, and **anything that
+  keys a frame's view keys it by whether it is a realm's** too.
 - **An `<object>` and an `<embed>` hold a document as an `<iframe>` does, and
   a drawing in either is shown two ways** (`DomHost.framed`, `DomShared.live`).
   A drawing is also an image, which the store decodes from what `onResource`
@@ -7073,7 +7082,7 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run, and in
-one `document.write` fills, which is parsed at `close` and runs none.
+one `document.write` fills, which is parsed at `close` and runs them only then.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,
