@@ -4617,6 +4617,28 @@ each styled all of the page again. Six things are load-bearing:
   parse, in order, and its `document.write` is the fragment the host puts
   after the script. An `async` script queued behind one of them waits for
   that pass, as it always did.
+- **A frame's document a script opened is read as it is written, by a
+  parser of its own** (`DomHost._frameWrite`, HTML 8.4.2 and 8.4.3): a
+  yielding `HtmlSource` per document, whose inline scripts run inside the
+  `write` that closed them and whose scripts with a source hold the parse
+  until the runner has fetched them (`frameScriptSource`), each in the
+  page's realm with the frame's window for its names (`__frameScript`,
+  `scoped`). The parser builds in a tree of its own, so **anything new it
+  makes reaches the frame's document through `_frameParsed`**, which moves
+  what it made at the top in and tells each node as `_put` does: a node it
+  put in without that is in no record, no index and no `_connected`. The
+  scripts it made are its own to run (`_frameParserMade`), and one a script
+  puts into such a document runs from `_prepareFrameScript`. Where the host
+  has no parser for it, `close` still fills the document whole
+  (`fillDocument`), through `_writtenLive`. **A document that takes a realm
+  as its writing ends is never this parser's** (`_takesRealmWritten`): run
+  here, in the page's realm with the frame's window for their names, a
+  `var` one script declares is the function's and gone for the next, and a
+  cross-origin message to the document reaches no listener. So the parser
+  has the documents no realm is made for, and WPT's execution-timing 070 to
+  075 and 101, which write into a frame that does take one and look at what
+  ran before `write` returned, wait for that realm to be made as the writing
+  starts.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
@@ -7318,8 +7340,7 @@ them, a `</b` at the end of the input; processing instructions, which Chrome alo
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
-meets them in a frame's document, which is parsed whole before they run, and in
-one `document.write` fills, which is parsed at `close` and runs them only then.
+meets them in a frame's document, which is parsed whole before they run.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,

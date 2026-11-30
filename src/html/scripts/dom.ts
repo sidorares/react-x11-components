@@ -28466,6 +28466,9 @@ export function installDom(
     /** What `document.write` has written since `open`, where a page
      *  opened a document of its own: parsed at `close`. */
     _written: string | null = null;
+    /** Whether what is written since `open` goes to the host's parser of
+     *  the document (`frameWrite`): undefined until the first write asks. */
+    declare _parsing: boolean | undefined;
     /** Where the document is in its life as a navigation leaves it (HTML
      *  7.4.2.4, "unload a document"): its `pageshow` told and no
      *  `pagehide` since ("page showing"), its visibility, how many of the
@@ -29137,6 +29140,13 @@ export function installDom(
         // written since `open` is its markup at `close`, and a write to
         // one not opened opens it, as HTML's has it
         if (this._written == null) this.open();
+        // read there and then by the document's own parser, which runs
+        // the scripts it closes (`DomHost._frameWrite`), where the host
+        // has one for it; else its markup is taken whole at `close`
+        if (this._parsing !== false) {
+          this._parsing = call('frameWrite', this._id, text) === true;
+          if (this._parsing) return;
+        }
         this._written += text;
         return;
       }
@@ -29163,6 +29173,10 @@ export function installDom(
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
         this._written = '';
+        this._parsing = undefined;
+        // at the address of the document whose script opened it (HTML
+        // 8.4.2, "document open steps")
+        if (this._ownUrl === undefined) this._ownUrl = String(call('location'));
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
@@ -29181,6 +29195,9 @@ export function installDom(
       if (this === document || this._written == null) return;
       const markup = this._written;
       this._written = null;
+      const parsing = this._parsing;
+      this._parsing = undefined;
+      if (parsing && call('frameClose', this._id) === true) return;
       // nothing written leaves what the page put there, or the empty
       // document the parser makes of no input
       if (markup || !this.documentElement) {
@@ -55504,7 +55521,12 @@ export function installDom(
   // and the window's own methods a script calls by name, which answer for
   // the frame's viewport and not the page's
   entry('__frameScript', () => {
-    const [id, code, url] = input();
+    const [id, given, url, scoped] = input();
+    // a script of a document a script opened and wrote, whose names reach
+    // what that document's own scripts set on its window first
+    // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
+    // there, which the frame's next script calls by name
+    const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
     const win = windowOfDocument(doc);
