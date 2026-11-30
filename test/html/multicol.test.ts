@@ -3220,10 +3220,13 @@ test('a box positioned in a multicol container whose rows the columns about it c
       '</div></div></div></body></html>',
     300,
   );
-  const el = view(node);
-  const rects = el
-    .elementRects(findById(el.document, 'a') as never)!
-    .map((r) => [r.x, r.y, r.width, r.height]);
+  const box = boxOf(view(node), 'a') as unknown as Box;
+  const rects = (COLUMN_PIECES.get(box) ?? []).map((r) => [
+    r.x,
+    r.y,
+    r.width,
+    r.height,
+  ]);
   // the inner columns' second row is in the outer second column
   assert.deepStrictEqual(rects, [
     [0, 0, 25, 100],
