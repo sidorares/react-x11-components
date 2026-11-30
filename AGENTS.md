@@ -4057,6 +4057,18 @@ as the rule for buttons already says, or an aligned container keeps its
 content where its old height put it. `establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
 
+**A passive property that has a computed form keeps that form in its
+record** (`PassiveProperty.computed`, `passive-properties.ts`). `take` is
+what `el.style` keeps, the specified value, and the cascade hands what it
+took to `computed` with the element's unit context, after `font-size`, so
+`getComputedStyle` reads `offset-position: right 3em` as `100% 120px` and
+`offset-rotate: reverse` as `auto 180deg`. What the record keeps is what
+inherits and what anything reading the record later parses, so **anything
+that reads a passive record reads the computed form**: a keyword is a
+percentage and an `em` is pixels there. A `<position>` is one value, two,
+or four, and its parts are split at the top level (`topLevel`), since a
+`calc()` holds spaces.
+
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
 and the field holds that, whatever it was written in. Where its computed
