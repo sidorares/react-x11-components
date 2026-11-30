@@ -2050,7 +2050,10 @@ did nothing. The render that mounts a widget or a stop hands the focus on,
 and `activeElement` answers for it until then. **Wait for what takes it, as
 for a layout, and never for a count of turns.** Anything that moves the focus
 before then goes through `Forms.focused` or `letGo`, which take the debt
-back, and a press on the document does, as it lands (`pressLanded`).
+back, and a press on the document does, as it lands (`pressLanded`). A
+dialog with nothing in it to focus takes the focus itself the same way
+(HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
+something else does or it closes, which lets it go (`closeDialog`).
 
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a

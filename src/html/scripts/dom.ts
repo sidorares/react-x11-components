@@ -14428,6 +14428,9 @@ export function installDom(
       const active = focusedIn(document);
       if (wasModal || (active && el.contains(active))) previous.focus();
     }
+    // a dialog that held the focus itself, with nothing to give it back
+    // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
+    if (focusedIn(document) === el) el.blur();
     setTimer(
       () => {
         const ev = new Event('close');
