@@ -10802,14 +10802,18 @@ export interface CornerEdge {
 }
 
 /** `c`'s edge moved by `ax` across and `ay` down at each corner, from the
- *  edge `c` was moved from where it was. */
+ *  edge `c` was moved from where it was: none where neither has moved, so
+ *  a padding edge with no border inside it is the box's own curve. */
 function movedEdge(
   c: Corners,
   ax: readonly number[],
   ay: readonly number[],
-): CornerEdge {
+): CornerEdge | undefined {
   const e = c.edge;
-  if (!e) return { x: c.x.slice(), y: c.y.slice(), dx: ax, dy: ay };
+  if (!e) {
+    if (ax.every((d) => d === 0) && ay.every((d) => d === 0)) return undefined;
+    return { x: c.x.slice(), y: c.y.slice(), dx: ax, dy: ay };
+  }
   return {
     x: e.x,
     y: e.y,
