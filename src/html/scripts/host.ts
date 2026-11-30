@@ -201,6 +201,12 @@ import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
 import {
+  counterStyleDescriptorText,
+  counterStyleDescriptorsWork,
+  counterStyleNameAllowed,
+  counterStyleRuleParts,
+} from '../css/counter-styles.js';
+import {
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -6129,6 +6135,30 @@ export class DomHost {
         return declarationText(text(a));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
+      // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
+      // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
+      // each serialized, or null where its name is no counter style's
+      case 'counterStyle': {
+        const rule = text(a);
+        const open = rule.indexOf('{');
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = counterStyleRuleParts(
+          rule.slice(0, open).replace(/^@counter-style/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null ? null : JSON.stringify(parts);
+      }
+      // a descriptor's value as its grammar takes it, serialized, or null
+      case 'counterStyleValue':
+        return counterStyleDescriptorText(text(a), text(b));
+      case 'counterStyleName':
+        return counterStyleNameAllowed(text(a));
+      // whether descriptors make a rule its system can count with
+      case 'counterStyleWorks':
+        return counterStyleDescriptorsWork(JSON.parse(text(a)));
       // a keyframe's block, without what no keyframe takes: the animation
       // properties but its timing function and its composition (CSS
       // Animations 1, 3; CSS Animations 2, 4), dropped as they are read,

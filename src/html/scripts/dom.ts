@@ -372,6 +372,10 @@ export function installDom(
     'blockPriority',
     'blockNames',
     'blockText',
+    'counterStyle',
+    'counterStyleValue',
+    'counterStyleName',
+    'counterStyleWorks',
     'shadowRoot',
     'shadowHost',
     'shadowFlags',
@@ -25059,6 +25063,7 @@ export function installDom(
     static readonly KEYFRAMES_RULE = 7;
     static readonly KEYFRAME_RULE = 8;
     static readonly NAMESPACE_RULE = 10;
+    static readonly COUNTER_STYLE_RULE = 11;
     static readonly SUPPORTS_RULE = 12;
     _type = 0;
     _text: string;
@@ -26133,6 +26138,171 @@ export function installDom(
     override set cssText(_v: Any) {}
   }
   idlAttributes(CSSPositionTryRule);
+  /** What a `CSSCounterStyleRule` keeps of its text: its name and its
+   *  descriptors, each as the host serializes it. */
+  type CounterStyleParts = {
+    name: string;
+    descriptors: Record<string, string>;
+  };
+  /** The order a counter style's descriptors are written in. */
+  const COUNTER_DESCRIPTORS = [
+    'system',
+    'symbols',
+    'additive-symbols',
+    'negative',
+    'prefix',
+    'suffix',
+    'range',
+    'pad',
+    'fallback',
+    'speak-as',
+  ];
+  /** A system's algorithm, which no setter may change (CSS Counter Styles
+   *  3, 9): `fixed 3` is `fixed`'s, and `extends` any style's. */
+  const counterAlgorithm = (system: string | undefined): string =>
+    (system || 'symbolic').split(' ')[0];
+  /**
+   * An `@counter-style` rule (CSS Counter Styles 3, 9): its name and its
+   * descriptors, read from its text as the host's grammar takes them. A
+   * setter that its grammar takes, and that leaves the rule one its system
+   * can count with, writes the rule again in its sheet, which the cascade
+   * reads it from; any other does nothing.
+   */
+  class CSSCounterStyleRule extends CSSRule {
+    override _type = 11;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): CounterStyleParts {
+      const json = call('counterStyle', this._text);
+      return typeof json === 'string'
+        ? (JSON.parse(json) as CounterStyleParts)
+        : {
+            name: preludeOf(this._text)
+              .replace(/^@counter-style/i, '')
+              .trim(),
+            descriptors: {},
+          };
+    }
+    _write(parts: CounterStyleParts): void {
+      const body = COUNTER_DESCRIPTORS.filter(
+        (name) => parts.descriptors[name] !== undefined,
+      )
+        .map((name) => `${name}: ${parts.descriptors[name]};`)
+        .join(' ');
+      replaceRule(
+        this,
+        `@counter-style ${parts.name} { ${body ? `${body} ` : ''}}`,
+      );
+    }
+    _descriptor(name: string): string {
+      return this._parts().descriptors[name] ?? '';
+    }
+    _set(name: string, v: Any): void {
+      const value = call('counterStyleValue', name, str(v));
+      if (typeof value !== 'string') return;
+      const parts = this._parts();
+      const was = parts.descriptors;
+      if (
+        name === 'system' &&
+        counterAlgorithm(value) !== counterAlgorithm(was.system)
+      ) {
+        return;
+      }
+      const next = { ...was, [name]: value };
+      // a value that leaves its system without the symbols it needs
+      if (
+        call('counterStyleWorks', JSON.stringify(was)) === true &&
+        call('counterStyleWorks', JSON.stringify(next)) !== true
+      ) {
+        return;
+      }
+      this._write({ name: parts.name, descriptors: next });
+    }
+    override get cssText(): string {
+      const parts = this._parts();
+      const body = COUNTER_DESCRIPTORS.filter(
+        (name) => parts.descriptors[name] !== undefined,
+      )
+        .map((name) => `${name}: ${parts.descriptors[name]};`)
+        .join(' ');
+      return `@counter-style ${parts.name} { ${body ? `${body} ` : ''}}`;
+    }
+    override set cssText(_v: Any) {}
+    get name(): string {
+      return this._parts().name;
+    }
+    set name(v: Any) {
+      const name = str(v);
+      if (call('counterStyleName', name) !== true) return;
+      this._write({ ...this._parts(), name: name.trim() });
+    }
+    get system(): string {
+      return this._descriptor('system');
+    }
+    set system(v: Any) {
+      this._set('system', v);
+    }
+    get symbols(): string {
+      return this._descriptor('symbols');
+    }
+    set symbols(v: Any) {
+      this._set('symbols', v);
+    }
+    get additiveSymbols(): string {
+      return this._descriptor('additive-symbols');
+    }
+    set additiveSymbols(v: Any) {
+      this._set('additive-symbols', v);
+    }
+    get negative(): string {
+      return this._descriptor('negative');
+    }
+    set negative(v: Any) {
+      this._set('negative', v);
+    }
+    get prefix(): string {
+      return this._descriptor('prefix');
+    }
+    set prefix(v: Any) {
+      this._set('prefix', v);
+    }
+    get suffix(): string {
+      return this._descriptor('suffix');
+    }
+    set suffix(v: Any) {
+      this._set('suffix', v);
+    }
+    get range(): string {
+      return this._descriptor('range');
+    }
+    set range(v: Any) {
+      this._set('range', v);
+    }
+    get pad(): string {
+      return this._descriptor('pad');
+    }
+    set pad(v: Any) {
+      this._set('pad', v);
+    }
+    get speakAs(): string {
+      return this._descriptor('speak-as');
+    }
+    set speakAs(v: Any) {
+      this._set('speak-as', v);
+    }
+    get fallback(): string {
+      return this._descriptor('fallback');
+    }
+    set fallback(v: Any) {
+      this._set('fallback', v);
+    }
+  }
+  idlAttributes(CSSCounterStyleRule);
   /** A container condition's parts at its top level: a group in
    *  parentheses, a function, or a word, each as written. */
   const conditionParts = (
@@ -26396,7 +26566,10 @@ export function installDom(
       !/^--\S+$/.test(preludeOf(text).slice('@position-try'.length).trim())) ||
     // a `@keyframes` names an identifier or a string (CSS Animations 1, 3)
     (/^@(?:-[a-z]+-)?keyframes(?![\w-])/i.test(text) &&
-      !keyframesNameValid(conditionOf(text)));
+      !keyframesNameValid(conditionOf(text))) ||
+    // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
+    (/^@counter-style(?![\w-])/i.test(text) &&
+      call('counterStyleName', conditionOf(text)) !== true);
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
    *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
    *  `@layer a, b;` has no block and an empty list. */
@@ -26431,6 +26604,7 @@ export function installDom(
     'font-face': CSSFontFaceRule,
     keyframes: CSSKeyframesRule,
     'position-try': CSSPositionTryRule,
+    'counter-style': CSSCounterStyleRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
   };
@@ -51590,6 +51764,7 @@ export function installDom(
     CSSKeyframeRule,
     CSSViewTransitionRule,
     CSSPositionTryRule,
+    CSSCounterStyleRule,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,

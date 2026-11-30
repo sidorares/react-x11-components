@@ -8766,6 +8766,18 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
+the cascade by the renderer's** (`counterStyleDescriptorText`,
+`counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
+`symbols: url(a.png)` is a value a page reads back, and the cascade, which
+draws no image in a counter, takes the descriptor for none. A setter writes
+the rule again in its sheet (`replaceRule`), which is the restyle, and does
+nothing where its grammar refuses the value, where `system` would change its
+algorithm (`fixed 3` is `fixed`'s, `extends` any style's), or where a rule
+that counted would count no more (`counterStyleDescriptorsWork`). **Anything
+new a descriptor takes goes in both**, or a page reads back what nothing
+draws by, or the other way round.
+
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
 `setAdopted`), but where the document's reaches `<Html>` as the `stylesheet`
