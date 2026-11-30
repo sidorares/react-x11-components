@@ -8215,6 +8215,37 @@ end where the window says one is under way (`liveResizing`, which a
 is still dragging, and a long document laid out whole at each pause held
 the next frame 60 to 100 ms.
 
+**A layout a change asks for keeps each scroll anchor where it is in its
+scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
+the start of a layout the viewport and each scroll container scrolled away
+from its start select an anchor node from where the last layout placed the
+boxes (2.2): the first in tree order wholly in the scrollport less its
+`scroll-padding`, looked in where it is partly there, a scroll container's
+own content left to it, passing over `overflow-anchor: none`, fixed and
+sticky boxes, and an absolute box placed against something outside the
+scroller, and looking in a box that clips but in none a user scrolls. Only
+the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+anchor moved — a scroll container through `_scrollBox`, the viewport
+through the pane's `anchorScrollBy` inside core's pass and as a held scroll
+outside one, which is where a page's script reads it straight after its
+change. Five things are load-bearing. **The anchors are taken as a change
+is told** (`touchDocument`), before a restyle in place puts the new styles
+on the boxes and before a build, whose boxes have no place yet, and taken
+again at the layout where anything scrolled since (`_anchorsAt`): a text
+anchor is found again as its element's nth text box, anything else by its
+element. **A snap container, and a scroll container only a layout scrolled
+— to its `scroll-initial-target` — take no anchor**: the layout puts them
+where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
+undo it. **What moves the
+anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
+position, offsets, margins, padding, size or transform of a box from the
+anchor up to its scroller, or to how many of the elements beside one are out
+of the flow, keeps the scroll where it is. **A block's place is its border
+box, and its overflow only says whether it is seen** (`_anchorCorner`,
+`_anchorRect`). And **the width-drag path stays the viewport's while it
+runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
+answers a question about size takes no anchors.
+
 **A drag the document cannot keep up with is drawn cheaper while it
 moves, and as at rest when it does not.** Where the window says its edge is
 being dragged (`liveResizing`), the element times its own work between

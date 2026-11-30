@@ -10660,6 +10660,15 @@ whatever is in them, and its end padding past that. A page that scrolls across a
 box is mounted, is moved there once it is, a frame later, where a browser
 has it there at once: `scrollX` reads 0 until then.
 
+**What a scrollport shows stays where it is when a change above it lays
+the document out** (CSS Scroll Anchoring 1).
+The viewport and each scroll container scrolled away from its start choose an anchor node before the change is laid out, and are scrolled by as far as the layout moved it, so a page that grows content above what is read reads `scrollTop` moved by as much straight after its change.
+The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
+A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
+Only the block axis is anchored, and a scroller at its start is not.
+A snap container keeps what it shows by snapping again instead.
+Not yet: a document in a vertical writing mode, an anchor inside a scroll container a user scrolls nested in the one anchored, and the suppression an edit in a `contenteditable` or a text field asks for.
+
 **A snap container comes to rest where an area lines up** (CSS Scroll
 Snap 1, `layout/snap.ts`). `scroll-snap-type` makes a scroll container, or
 the viewport by the root's, snap on an axis, and `scroll-snap-align` makes a
