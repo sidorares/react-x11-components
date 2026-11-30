@@ -215,6 +215,8 @@ const CANCELABLE = new Set<HtmlDomEventType>([
   'mousedown',
   'mouseup',
   'wheel',
+  // the move that would make a finger a pan
+  'touchmove',
   'contextmenu',
   'keydown',
   'keyup',
