@@ -5867,6 +5867,12 @@ closes a way out a DOM binding opens by accident:
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
   and its window's `navigation` answers for a document that is gone.
+- **A frame's document in a realm of its own is hidden and shown with the page
+  it is in** (`_hideAll`, `_thawAll`): `pagehide` with `persisted` true frames
+  first, and `pageshow` the page first, as `hideTree` and `showTree` order a
+  realm's own frames. Before, its engine was frozen and thawed and its
+  document told nothing, so WPT's `order-in-bfcache-restore-iframe` saw no
+  `pageshow`.
 - **A frame whose document runs in a realm of its own is still one with the
   history above it** (`__frameStepped`, `DomHost.frameStepped`). Its realm
   keeps no joint history, so what it does to its own session is told up: a
@@ -5983,10 +5989,7 @@ closes a way out a DOM binding opens by accident:
   and its worker each held one exclusive lock. So **anything new that a
   page's documents and workers share by origin is kept in the page process,
   and what a kept document could hold up in it carries `frozen` and
-  `evict`**. **A frame's document in a realm of its own is hidden and shown with the
-  page** (`_hideAll`, `_thawAll`): `pagehide` frames first and `pageshow` the
-  page first, as `hideTree` and `showTree` order a realm's own frames. A kept
-  document shown again
+  `evict`**. A kept document shown again
   re-reads the session (`reseedSession`), keeping its own entries'
   `NavigationHistoryEntry` objects — WPT holds `currentEntry` to the one a
   script kept — and disposing the rest in a task after `pageshow`. A step to
