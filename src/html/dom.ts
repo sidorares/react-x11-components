@@ -2347,6 +2347,16 @@ export class HtmlSource {
     return made;
   }
 
+  /** Note what the parser puts in the tree from here on, for `takeMade`,
+   *  where it would only from the first script it waits at: a frame's
+   *  document a script opened, which a host parses into a tree of its own
+   *  and tells of every node (`DomHost._frameWrite`). */
+  recordMade(): void {
+    if (this._made) return;
+    this._made = [];
+    this._handler.inserted = this._made;
+  }
+
   /** The tree grew: anything kept by the revision is stale. */
   private _changed(): void {
     this.revision += 1;

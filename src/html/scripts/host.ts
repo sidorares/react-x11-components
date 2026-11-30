@@ -116,6 +116,7 @@ import {
   leftByParser,
   scriptForOther,
   scriptTypeOf,
+  scriptUrlOf,
   namespaceFor,
   namespaceOf,
   ATTRIBUTE_SPACES,
@@ -3372,6 +3373,12 @@ export class DomHost {
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
   onLoadDelayed: ((on: boolean) => void) | null = null;
+  /** The source of a classic script a frame's document holds, asked for as
+   *  this document's script would be (its runner's `_scriptFrom`): what a
+   *  script-created parser waits at (`_frameDrive`). Null where it did not
+   *  come. */
+  frameScriptSource:
+    ((url: string, element: Element) => Promise<string | null>) | null = null;
   /** This document's opaque origin, where it has one: `'null'` is what it
    *  serializes to, and this is which it is. */
   private readonly _opaqueOwn = {};
@@ -7642,7 +7649,14 @@ export class DomHost {
         return this.idOf(this._documentOf(text(a)));
       // a frame's document opened for writing: what the frame was loading
       // goes no further, and holds no `load` of the page's
+      // what a script writes into a frame's document it opened, and its
+      // end: read by a parser of the document's own (`_frameWrite`)
+      case 'frameWrite':
+        return this._frameWrite(this._node(a) as Document, text(b));
+      case 'frameClose':
+        return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
+        this._openParsers.delete(this._node(a) as Document);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -12344,6 +12358,270 @@ export class DomHost {
     }
   }
 
+  /** The script-created parsers of the frames' documents a script opened
+   *  (HTML 8.4.2, "document open steps"), by document. */
+  private readonly _openParsers = new Map<Document, FrameParser>();
+
+  /**
+   * `document.write` into a frame's document this realm runs, that a script
+   * opened (HTML 8.4.3): what it writes is read there and then by the
+   * document's own parser, and a script it closes runs before `write`
+   * returns, an inline one at once and one with a source once it is here,
+   * the parse waiting for it (`_frameDrive`). False where the document is
+   * none this can parse into, which then takes its markup whole at `close`
+   * (`fillDocument`).
+   */
+  private _frameWrite(doc: Document, markup: string): boolean {
+    if (doc === this.document || !this._documents.has(doc)) return false;
+    if (this._xml.has(doc) || !this.entries) return false;
+    let parser = this._openParsers.get(doc);
+    if (!parser) {
+      // one `open` emptied, which nothing has put anything in since
+      if (doc.children.length) return false;
+      const source = new HtmlSource();
+      source.setScripting(true);
+      source.setDocument(true, true);
+      source.setYields(true);
+      source.recordMade();
+      parser = {
+        source,
+        text: '',
+        running: [],
+        waiting: false,
+        driving: false,
+      };
+      this._openParsers.set(doc, parser);
+    }
+    const running = parser.running[parser.running.length - 1];
+    // from a script of its own as it runs: in at the insertion point after
+    // it, an inline script it writes run there and then
+    if (
+      !running ||
+      !parser.source.write(running, markup, (inline) =>
+        this._frameRun(doc, parser!, inline, null),
+      )
+    ) {
+      parser.text += markup;
+      parser.source.setSource(parser.text, false);
+    }
+    this._frameParsed(doc, parser);
+    this._frameDrive(doc, parser);
+    return true;
+  }
+
+  /** `document.close` of a frame's document `_frameWrite` parses: the end
+   *  of its input, read once what the parse waits for has run. */
+  private _frameClose(doc: Document): boolean {
+    const parser = this._openParsers.get(doc);
+    if (!parser) return false;
+    parser.source.setSource(parser.text, true);
+    this._frameParsed(doc, parser);
+    this._frameDrive(doc, parser);
+    return true;
+  }
+
+  /** What a frame's parser made since it was last asked, put in the
+   *  document: what it made at the top moved in, and every node told as a
+   *  node put in is (`_put`'s records), but for what is in one told. */
+  private _frameParsed(doc: Document, parser: FrameParser): void {
+    const made = parser.source.takeMade();
+    const root = parser.source.document;
+    for (const kid of root.children.slice()) {
+      DomUtils.removeElement(kid);
+      DomUtils.appendChild(doc, kid);
+    }
+    if (!made.length) return;
+    this._scriptOpened.add(doc);
+    for (const node of made) {
+      if (node instanceof Element && tagOf(node) === 'script') {
+        this._frameParserMade.add(node);
+      }
+    }
+    const told = new Set<AnyNode>(made);
+    for (const node of made) {
+      const parent = node.parent;
+      if (!parent || (parent !== doc && told.has(parent))) continue;
+      this._childList(parent, [node], [], node.prev, node.next);
+      this._connected([node], parent);
+    }
+  }
+
+  /** The parse of a frame's document goes on through each script it waits
+   *  at, an inline one run where it is, until one with a source it has to
+   *  wait for; then, once all of it is read, its deferred scripts, in
+   *  order, and its end. */
+  private _frameDrive(doc: Document, parser: FrameParser): void {
+    if (parser.driving || parser.waiting) return;
+    parser.driving = true;
+    try {
+      for (;;) {
+        this._frameParsed(doc, parser);
+        const held = parser.source.held;
+        if (!held) break;
+        if (scriptUrlOf(held) !== null) {
+          this._frameFetch(doc, parser, held, () => {
+            parser.source.resume(held);
+            this._frameDrive(doc, parser);
+          });
+          return;
+        }
+        this._frameRun(doc, parser, held, null);
+        if (this._openParsers.get(doc) !== parser) return;
+        parser.source.resume(held);
+      }
+      if (parser.source.complete) this._frameDeferred(doc, parser);
+    } finally {
+      parser.driving = false;
+    }
+  }
+
+  /** The frames' documents a script opened and wrote into, which this realm
+   *  runs the scripts of (`_frameWrite`), and the scripts their parsers
+   *  made, which are theirs to run. */
+  private readonly _scriptOpened = new WeakSet<Document>();
+  private readonly _frameParserMade = new WeakSet<Element>();
+
+  /**
+   * A script a page's script put into a frame's document that a script
+   * opened and wrote: run as one of its own, in the page's realm with the
+   * frame's window for its globals (`__frameScript`) — an inline one now,
+   * one with a source once it is here, its element told `load` or `error`.
+   */
+  private _prepareFrameScript(el: Element): void {
+    if (this._frameParserMade.has(el)) return;
+    const root = shadowIncludingRoot(el);
+    if (!(root instanceof Document) || !this._scriptOpened.has(root)) return;
+    if (!isClassicScriptType(scriptTypeOf(el))) return;
+    if (el.attribs.nomodule !== undefined) return;
+    const raw = scriptUrlOf(el);
+    if (raw === null) {
+      let code = '';
+      for (const kid of el.children) if (kid instanceof Text) code += kid.data;
+      if (!code) return;
+      this.inert.add(el);
+      this.entries?.call('__frameScript', [
+        this.idOf(root),
+        code,
+        this.url,
+        true,
+      ]);
+      return;
+    }
+    this.inert.add(el);
+    const url = raw.trim() ? this._resolve(raw.trim()) : '';
+    const ask = this.frameScriptSource;
+    this.onLoadDelayed?.(true);
+    void (url && ask ? ask(url, el) : Promise.resolve(null))
+      .catch(() => null)
+      .then((code) => {
+        try {
+          if (this._disposed || !this.entries) return;
+          const id = this.idOf(el);
+          if (code === null) {
+            this.entries.call('__fire', [id, 'error']);
+            return;
+          }
+          if (shadowIncludingRoot(el) === root) {
+            this.entries.call('__frameScript', [
+              this.idOf(root),
+              code,
+              url,
+              true,
+            ]);
+          }
+          this.entries.call('__fire', [id, 'load']);
+        } finally {
+          this.onLoadDelayed?.(false);
+        }
+      });
+  }
+
+  /** A frame's script with a source: asked for, the parse waiting, and run
+   *  once it is here, its element told `load` or `error`. */
+  private _frameFetch(
+    doc: Document,
+    parser: FrameParser,
+    el: Element,
+    then: () => void,
+  ): void {
+    const raw = (scriptUrlOf(el) ?? '').trim();
+    const url = raw ? this._resolve(raw) : '';
+    const ask = this.frameScriptSource;
+    parser.waiting = true;
+    this.onLoadDelayed?.(true);
+    const asked = url && ask ? ask(url, el) : Promise.resolve(null);
+    void asked
+      .catch(() => null)
+      .then((code) => {
+        parser.waiting = false;
+        try {
+          if (this._disposed || this._openParsers.get(doc) !== parser) return;
+          const id = this.idOf(el);
+          if (code === null) this.entries?.call('__fire', [id, 'error']);
+          else {
+            this._frameRun(doc, parser, el, code, url);
+            this.entries?.call('__fire', [id, 'load']);
+          }
+          then();
+        } finally {
+          this.onLoadDelayed?.(false);
+        }
+      });
+  }
+
+  /** The parse has read all of a frame's document: its deferred scripts,
+   *  each once all before it have run (HTML 13.2.7, "the end"), and its
+   *  frame's `load`. */
+  private _frameDeferred(doc: Document, parser: FrameParser): void {
+    const left = DomUtils.findAll(
+      (el) =>
+        tagOf(el) === 'script' &&
+        isStyleOrScript(el) &&
+        !this.inert.has(el) &&
+        el.attribs.src !== undefined &&
+        (el.attribs.defer !== undefined || el.attribs.async !== undefined),
+      doc.children,
+    );
+    const next = (): void => {
+      const el = left.shift();
+      if (!el) {
+        this._openParsers.delete(doc);
+        this._wroteFrame(doc);
+        return;
+      }
+      this._frameFetch(doc, parser, el, next);
+    };
+    next();
+  }
+
+  /** One of a frame's scripts run, in the page's realm with the frame's
+   *  window and document for its globals (`__frameScript`), as a script
+   *  of the frame's parser: what it writes goes in after it. */
+  private _frameRun(
+    doc: Document,
+    parser: FrameParser,
+    el: Element,
+    code: string | null,
+    url = this.url,
+  ): void {
+    if (this.inert.has(el)) return;
+    this.inert.add(el);
+    if (!isClassicScriptType(scriptTypeOf(el))) return;
+    if (el.attribs.nomodule !== undefined) return;
+    let text = code;
+    if (text === null) {
+      text = '';
+      for (const kid of el.children) if (kid instanceof Text) text += kid.data;
+    }
+    if (!text) return;
+    parser.running.push(el);
+    try {
+      this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+    } finally {
+      parser.running.pop();
+    }
+  }
+
   /** A document's content made again of markup, by the parser `<Html>`
    *  reads a document with, the document itself kept: `document.open`,
    *  `write` and `close`'s. */
@@ -12698,7 +12976,10 @@ export class DomHost {
   private _prepareScript(el: Element): void {
     const exec = this.entries?.exec;
     if (!exec || this.inert.has(el) || !isStyleOrScript(el)) return;
-    if (!this._inDocument(el)) return;
+    if (!this._inDocument(el)) {
+      this._prepareFrameScript(el);
+      return;
+    }
     const { attribs } = el;
     const type = scriptTypeOf(el);
     const classic = isClassicScriptType(type);
@@ -15876,3 +16157,17 @@ function urlJson(href: string, base: string): string {
  *  every element's alike (CSS Properties and Values 1, 2.5). */
 const RELATIVE_LENGTH =
   /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+
+/** A frame's document a script opened, and the parser that reads what is
+ *  written to it (`DomHost._frameWrite`). */
+interface FrameParser {
+  source: HtmlSource;
+  /** All that was written, which the source is set to. */
+  text: string;
+  /** Its scripts that are running, the innermost last. */
+  running: Element[];
+  /** Whether it waits for a script's source. */
+  waiting: boolean;
+  /** Whether `_frameDrive` is under way, which a write inside it leaves. */
+  driving: boolean;
+}

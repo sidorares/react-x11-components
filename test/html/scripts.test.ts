@@ -983,6 +983,38 @@ test('a frame opened for writing and never closed tells no load, and holds no lo
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'page loaded, 0');
 });
 
+test("a script written into a frame's document it opened runs as write reads it, and one with a source holds the parse until it has run", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      'var r = []; window.log = function (s) { r.push(s); };' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'r.push("write");' +
+      'd.write(\'<p id="in">x</p><script>top.log("inline " + !!document.getElementById("in"));' +
+      'document.write("<i id=w>w</i>"); top.log("wrote " + !!document.getElementById("w"));<\\/script>\');' +
+      'd.write(\'<script src="ext.js"><\\/script><b id="after"></b><script>top.log("last")<\\/script>\');' +
+      'r.push("close"); d.close();' +
+      'document.getElementById("f").onload = function () {' +
+      '  r.push("load " + !!d.getElementById("after"));' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/ext.js':
+          'top.log("external " + !!document.getElementById("after"));',
+      },
+    },
+  );
+  assert.deepEqual((await settled(doc, 'out', (t) => t !== '')).split('|'), [
+    'write',
+    'inline true',
+    'wrote true',
+    'close',
+    'external false',
+    'last',
+    'load true',
+  ]);
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
