@@ -1180,6 +1180,56 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
     }
   }
 }
+/**
+ * An element's stroke bounding box (SVG 2, 8.10) in its own user units: a
+ * shape's fill box grown by half its stroke's width all round where it is
+ * stroked, and a container's the union of what it holds, each through its
+ * transform. What a `stroke-box` is of: a group's took no stroke of what
+ * is in it, and a circle cut to it was the fill box's (WPT's
+ * clip-path-strokeBox-1c).
+ */
+export function strokeBoxOf(el: Element, measure: SvgMeasure): Box | null {
+  const name = tag(el);
+  switch (name) {
+    case 'path':
+    case 'rect':
+    case 'circle':
+    case 'ellipse':
+    case 'line':
+    case 'polyline':
+    case 'polygon': {
+      const box = bboxOf(el, measure);
+      if (!box) return null;
+      const stroke = inheritedProperty(el, 'stroke');
+      if (!stroke || stroke.toLowerCase() === 'none') return box;
+      const em = measure.fontSize(el);
+      const width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+      const half = width > 0 ? width / 2 : 0;
+      return {
+        x: box.x - half,
+        y: box.y - half,
+        width: box.width + 2 * half,
+        height: box.height + 2 * half,
+      };
+    }
+    case 'g':
+    case 'a':
+    case 'switch':
+    case 'svg': {
+      let box: Box | null = null;
+      for (const kid of kids(el)) {
+        if (/^(title|desc|metadata|style|script)$/i.test(kid.name)) continue;
+        if (unrendered(kid, measure)) continue;
+        const inner = strokeBoxOf(kid, measure);
+        if (inner) box = union(box, through(ownTransform(kid), inner));
+      }
+      return box;
+    }
+    default:
+      return bboxOf(el, measure);
+  }
+}
+
 /** Where an element is drawn, in the document's CSS pixels. */
 export function drawnBox(el: Element, measure: SvgMeasure): Box | null {
   const box = bboxOf(el, measure);

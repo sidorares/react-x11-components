@@ -105,6 +105,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
+import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { cornerInset, cornerReach } from './css/corner-shape.js';
 import {
@@ -5688,8 +5689,10 @@ function luminanceImage(image: unknown): unknown {
  * The options a mask layer is painted with: one whose image is a
  * `url(#id)` is the `<mask>` it names in the document, drawn over the box
  * (CSS Masking 1, 7.1), and a transparent layer where it names none, as
- * an image that cannot be had is (7.2); and a luminance layer's images
- * handed over as their luminance. A `url(#id)` layer's drawing is the
+ * an image that cannot be had is (7.2); one whose url names a `<mask>` in
+ * an SVG document by its fragment is that `<mask>`, the same way, where
+ * it names anything else it is the image; and a luminance layer's images
+ * handed over as their luminance. A `<mask>` layer's drawing is the
  * `<mask>` composited by the layer's mode already, so is not made one again.
  */
 function maskLayerOptions(
@@ -5700,12 +5703,32 @@ function maskLayerOptions(
   const url = urlOf(layer.backgroundImage);
   const images = options.backgroundImageFor;
   if (url === null || url[0] !== '#') {
-    if (!LUMINANCE_LAYERS.has(layer) || !images) return options;
+    if (url === null || !images) return options;
+    const luminance = LUMINANCE_LAYERS.has(layer);
+    // a fragment may name a `<mask>` in the document the url is of
+    if (!luminance && !url.includes('#')) return options;
     return {
       ...options,
       backgroundImageFor: (asked, at) => {
         const loaded = images(asked, at);
-        return loaded && { ...loaded, image: luminanceImage(loaded.image) };
+        if (!loaded) return loaded;
+        if (asked === url && loaded.image instanceof SvgDrawing) {
+          const named = loaded.image.maskNamed();
+          if (named) {
+            // whose `mask-type` is its own document's to say, not the rules'
+            return maskElementImage(
+              box,
+              layer,
+              options,
+              null,
+              named.mask,
+              named.ids,
+            );
+          }
+        }
+        return luminance
+          ? { ...loaded, image: luminanceImage(loaded.image) }
+          : loaded;
       },
     };
   }
@@ -5713,42 +5736,62 @@ function maskLayerOptions(
     ...options,
     backgroundImageFor: (asked, at) => {
       if (asked !== url) return images?.(asked, at) ?? null;
-      const mask = documentIds(box)?.get(decodeURIComponent(url.slice(1)));
+      const ids = documentIds(box);
+      const mask = ids?.get(decodeURIComponent(url.slice(1)));
       if (!mask || mask.name.toLowerCase() !== 'mask') return null;
-      // in the box's CSS pixels, its border box's
-      const unit = (options.scale ?? 1) * box.style.effectiveZoom;
-      const width = box.width / unit;
-      const height = frameHeight(box) / unit;
-      if (!(width > 0 && height > 0)) return null;
-      const mode = LAYER_MODES.get(layer);
-      // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
-      // a rule may set as well as the attribute (CSS Masking 1, 7.3.1)
-      const type =
-        mode === 'alpha' || mode === 'luminance'
-          ? mode
-          : (options.maskType?.(mask) ?? null);
-      const generation = treeGeneration();
-      let kept = MASK_DRAWINGS.get(mask);
-      if (!kept || kept.generation !== generation) {
-        kept = { generation, drawings: new Map() };
-        MASK_DRAWINGS.set(mask, kept);
-      }
-      const key = `${width} ${height} ${type}`;
-      let image = kept.drawings.get(key);
-      if (!image) {
-        image = maskDrawing(
-          mask,
-          documentIds(box)!,
-          width,
-          height,
-          type,
-          options.maskType?.shapes?.(mask) ?? null,
-        );
-        kept.drawings.set(key, image);
-      }
-      return { image, width, height, ratio: width / height };
+      return maskElementImage(
+        box,
+        layer,
+        options,
+        options.maskType,
+        mask,
+        ids!,
+      );
     },
   };
+}
+
+/** A `<mask>` drawn as a mask layer's image over a box's border box, in
+ *  its CSS pixels (`maskDrawing`), made once a size and a mode; null where
+ *  the box has no area. `ids` is the mask's document's, which what it
+ *  names is found in. */
+function maskElementImage(
+  box: Box,
+  layer: ComputedStyle,
+  options: PaintOptions,
+  typer: MaskTyper | null | undefined,
+  mask: Element,
+  ids: ReadonlyMap<string, Element>,
+): { image: unknown; width: number; height: number; ratio: number } | null {
+  const unit = (options.scale ?? 1) * box.style.effectiveZoom;
+  const width = box.width / unit;
+  const height = frameHeight(box) / unit;
+  if (!(width > 0 && height > 0)) return null;
+  const mode = LAYER_MODES.get(layer);
+  // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
+  // a rule may set as well as the attribute (CSS Masking 1, 7.3.1)
+  const type =
+    mode === 'alpha' || mode === 'luminance' ? mode : (typer?.(mask) ?? null);
+  const generation = treeGeneration();
+  let kept = MASK_DRAWINGS.get(mask);
+  if (!kept || kept.generation !== generation) {
+    kept = { generation, drawings: new Map() };
+    MASK_DRAWINGS.set(mask, kept);
+  }
+  const key = `${width} ${height} ${type}`;
+  let image = kept.drawings.get(key);
+  if (!image) {
+    image = maskDrawing(
+      mask,
+      ids,
+      width,
+      height,
+      type,
+      typer?.shapes?.(mask) ?? null,
+    );
+    kept.drawings.set(key, image);
+  }
+  return { image, width, height, ratio: width / height };
 }
 
 /** The mask layers whose `mask-clip` is `no-clip`: painted as far as the
@@ -6230,10 +6273,11 @@ function paintContent(
   }
   if (visible) paintOwnBackground(ctx, box, options);
   // `content-visibility: hidden` skips what the box holds, its own
-  // background, borders and outline drawn (CSS Containment 2, 4)
+  // background, borders and outline drawn (CSS Containment 2, 4): of a
+  // replaced element, its picture, as Blink, Gecko and WebKit leave an
+  // image, a drawing, a canvas and a video undrawn
   if (
     box.style.contentVisibility === 'hidden' &&
-    box.kind !== 'replaced' &&
     contained(box, CONTAIN_SIZE)
   ) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
@@ -10373,6 +10417,10 @@ function clipSourceOf(
   const unit = bounding ? 1000 : url.scale;
   const polys: number[][] = [];
   let rule: FillRule | null = null;
+  // the `<clipPath>`'s own transform, and each shape's within it, in its
+  // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
+  // `scale(0.01)` into a box's fractions was a hundred boxes wide
+  const own = svgTransformMatrix(source.attribs.transform ?? '');
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
     const el = child as Element;
@@ -10383,7 +10431,17 @@ function clipSourceOf(
     rule ??= /evenodd/i.test(el.attribs['clip-rule'] ?? el.attribs.style ?? '')
       ? 'evenodd'
       : 'nonzero';
+    const shape = svgTransformMatrix(el.attribs.transform ?? '');
+    const m = own && shape ? multiply(own, shape) : (own ?? shape);
     for (const poly of read) {
+      if (m) {
+        for (let i = 0; i + 1 < poly.length; i += 2) {
+          const x = poly[i];
+          const y = poly[i + 1];
+          poly[i] = m[0] * x + m[2] * y + m[4] * unit;
+          poly[i + 1] = m[1] * x + m[3] * y + m[5] * unit;
+        }
+      }
       if (bounding) {
         for (let i = 0; i + 1 < poly.length; i += 2) {
           poly[i] = (poly[i] / unit) * w;
@@ -18037,7 +18095,9 @@ function paintLinePart(
     }
     paintSelection(ctx, line, options, skip);
   }
-  if (SHADOWED_TEXT.has(box)) paintTextShadows(ctx, visible, options, skip);
+  if (SHADOWED_TEXT.has(box)) {
+    paintTextShadows(ctx, visible, options, skip, box);
+  }
   paintHighlightShadows(ctx, visible, options, skip);
 
   // an underline goes under the glyphs, a line through over them (CSS 2.1
@@ -18876,10 +18936,17 @@ function paintTextShadows(
   options: PaintOptions,
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
+  /** The block whose lines these are, whose decorations cast the text's
+   *  shadows as its glyphs do; none for the glyphs alone. */
+  paragraph?: Box,
 ): void {
   if (!('shadowBlur' in ctx) || !ctx.save || !ctx.restore) return;
   const dx = options.originX;
   const dy = options.originY;
+  // each text's decorations, drawn in each of its shadows with its glyphs
+  const rules = paragraph
+    ? ruleCasters(ctx, paragraph, lines, options, skip)
+    : null;
   const whole = new Set<unknown>();
   for (const line of lines) {
     for (const text of line.texts) {
@@ -18898,22 +18965,48 @@ function paintTextShadows(
         whole.add(rows ?? layout);
         const clipped =
           rows !== undefined && clipToRows(ctx, text, rows, left, top);
-        castShadows(ctx, options, text, left, top, cast, null);
+        castShadows(
+          ctx,
+          options,
+          text,
+          left,
+          top,
+          cast,
+          null,
+          rules?.get(rows ?? layout),
+        );
         if (clipped) ctx.restore();
         continue;
       }
       const natural = layout.lines[text.layoutLine];
       if (!natural || !text.spans.boxAt) continue;
+      const own = rules?.get(text);
       for (const [stretch, from, to] of stretchesOf(text, natural)) {
-        castShadows(ctx, options, text, left, top, stretch, {
-          x: left + natural.x + from,
-          y: text.drawY + dy + natural.y,
-          width: to - from,
-          height: natural.height,
-        });
+        castShadows(
+          ctx,
+          options,
+          text,
+          left,
+          top,
+          stretch,
+          {
+            x: left + natural.x + from,
+            y: text.drawY + dy + natural.y,
+            width: to - from,
+            height: natural.height,
+          },
+          own,
+        );
       }
     }
   }
+}
+
+/** Whether a run draws a decoration of its own. */
+function runDecorated(run: { span?: unknown }): boolean {
+  const span = run.span as
+    { underline?: unknown; strike?: unknown } | undefined;
+  return !!(span && (span.underline || span.strike));
 }
 
 /** A layout whose runs do not all cast the same shadows. */
@@ -19016,6 +19109,9 @@ function castShadows(
   top: number,
   cast: Cast,
   stretch: { x: number; y: number; width: number; height: number } | null,
+  /** The decorations drawn with the glyphs, moved by as much
+   *  (`ruleCasters`). */
+  rules?: (dx: number, dy: number) => void,
 ): void {
   if (cast.fade <= 0) return;
   // faded by the inline boxes around the text, as its glyphs are — which
@@ -19061,8 +19157,62 @@ function castShadows(
     ctx.shadowOffsetX = move.offsetX;
     ctx.shadowOffsetY = move.offsetY;
     layout.draw(ctx, left + move.x, top + move.y);
+    rules?.(move.x, move.y);
     ctx.restore!();
   }
+}
+
+/**
+ * What draws the decorations of the texts whose shadows are cast, by what
+ * casts them: the layout (or the rows of it a column holds) where every run
+ * casts the same, and the text where they do not. A shadow is of the glyphs
+ * and their decorations together (CSS Text Decoration 3, 4), each shadow
+ * whole under the next, so `castShadows` draws them in the shadow it draws
+ * the glyphs in, clear of the window by as much.
+ */
+function ruleCasters(
+  ctx: PaintContext,
+  paragraph: Box,
+  lines: LineBox[],
+  options: PaintOptions,
+  skip?: ReadonlySet<unknown>,
+): Map<unknown, (dx: number, dy: number) => void> | null {
+  let out: Map<unknown, (dx: number, dy: number) => void> | null = null;
+  const scale = options.scale ?? 1;
+  const state = ruleState();
+  for (const line of lines) {
+    for (const text of line.texts) {
+      if (skip?.has(text)) continue;
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural?.runs.some(runDecorated)) continue;
+      const cast = castOf(text);
+      if (cast === null) continue;
+      const key =
+        cast === MIXED
+          ? text
+          : ((columned.any ? COLUMN_ROWS.get(text) : undefined) ?? text.layout);
+      const before = out?.get(key);
+      const draw = (dx: number, dy: number): void => {
+        before?.(dx, dy);
+        for (const rules of ['under', 'over'] as const) {
+          paintTextRules(
+            ctx,
+            paragraph,
+            lines,
+            line,
+            text,
+            options.originX + dx,
+            options.originY + dy,
+            scale,
+            rules,
+            state,
+          );
+        }
+      };
+      (out ??= new Map()).set(key, draw);
+    }
+  }
+  return out;
 }
 
 /** One pass of the lines' run rules, `under` or `over` their glyphs. */
@@ -19079,63 +19229,103 @@ function paintRules(
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
 ): void {
-  // whose each rule is and how far in it is drawn, where any element has
-  // said (`text-decoration-inset`): nothing is asked of a page that has not
-  const seen = decorationInsetsSeen();
-  const whole = seen ? new Map<Box, number>() : null;
-  const ranges = seen ? new Map<Box, readonly [number, number]>() : null;
+  const state = ruleState();
   for (const line of lines) {
-    const shifted = SHIFTED_LINES.has(line);
     for (const text of line.texts) {
       if (skip?.has(text)) continue;
-      const natural = text.layout.lines[text.layoutLine];
-      if (!natural) continue;
-      const insets =
-        whole && ranges
-          ? ruleInsets(text, paragraph, lines, whole, ranges, scale)
-          : undefined;
-      const spaces = paragraph.style.passiveInherited
-        ? passiveValue(
-            paragraph.style.passiveInherited,
-            'text-decoration-skip-spaces',
-          )
-        : 'start end';
-      const drop = shifted ? ruleDrop(text) : 0;
-      // the glyphs' ink, where an underline leaves it out: a rule a raise
-      // moved is that much further down the glyphs than its line says
-      const gaps: InkGaps | undefined =
-        rules === 'under'
-          ? (top, thickness, first, last) =>
-              skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
-                ? inkGapsOf(natural, top + drop, thickness)
-                : null
-          : undefined;
-      for (const whole of [natural, trailOf(text, natural)]) {
-        if (!whole) continue;
-        const laid =
-          whole === natural
-            ? skippingSpaces(
-                text,
-                natural,
-                spaces,
-                lineEnds(line, text),
-                paragraph.style.whiteSpace !== 'normal' &&
-                  paragraph.style.whiteSpace !== 'nowrap' &&
-                  paragraph.style.whiteSpace !== 'pre-line',
-              )
-            : whole;
-        paintRunRules(
-          ctx,
-          laid,
-          text.drawX + dx,
-          text.drawY + dy + drop,
-          scale,
-          rules,
-          insets,
-          gaps,
-        );
-      }
+      paintTextRules(
+        ctx,
+        paragraph,
+        lines,
+        line,
+        text,
+        dx,
+        dy,
+        scale,
+        rules,
+        state,
+      );
     }
+  }
+}
+
+/** What a pass of rules keeps across its texts: whose each rule is and
+ *  how far in it is drawn, where any element has said
+ *  (`text-decoration-inset`): nothing is asked of a page that has not. */
+interface RuleState {
+  whole: Map<Box, number> | null;
+  ranges: Map<Box, readonly [number, number]> | null;
+}
+
+function ruleState(): RuleState {
+  const seen = decorationInsetsSeen();
+  return {
+    whole: seen ? new Map<Box, number>() : null,
+    ranges: seen ? new Map<Box, readonly [number, number]>() : null,
+  };
+}
+
+/** One text's run rules, `under` or `over` its glyphs, its draw origin
+ *  moved by `dx` and `dy`. */
+function paintTextRules(
+  ctx: PaintContext,
+  paragraph: Box,
+  lines: LineBox[],
+  line: LineBox,
+  text: LineText,
+  dx: number,
+  dy: number,
+  scale: number,
+  rules: 'under' | 'over',
+  state: RuleState,
+): void {
+  const natural = text.layout.lines[text.layoutLine];
+  if (!natural) return;
+  const { whole: wholes, ranges } = state;
+  const insets =
+    wholes && ranges
+      ? ruleInsets(text, paragraph, lines, wholes, ranges, scale)
+      : undefined;
+  const spaces = paragraph.style.passiveInherited
+    ? passiveValue(
+        paragraph.style.passiveInherited,
+        'text-decoration-skip-spaces',
+      )
+    : 'start end';
+  const drop = SHIFTED_LINES.has(line) ? ruleDrop(text) : 0;
+  // the glyphs' ink, where an underline leaves it out: a rule a raise
+  // moved is that much further down the glyphs than its line says
+  const gaps: InkGaps | undefined =
+    rules === 'under'
+      ? (top, thickness, first, last) =>
+          skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
+            ? inkGapsOf(natural, top + drop, thickness)
+            : null
+      : undefined;
+  for (const whole of [natural, trailOf(text, natural)]) {
+    if (!whole) continue;
+    const laid =
+      whole === natural
+        ? skippingSpaces(
+            text,
+            natural,
+            spaces,
+            lineEnds(line, text),
+            paragraph.style.whiteSpace !== 'normal' &&
+              paragraph.style.whiteSpace !== 'nowrap' &&
+              paragraph.style.whiteSpace !== 'pre-line',
+          )
+        : whole;
+    paintRunRules(
+      ctx,
+      laid,
+      text.drawX + dx,
+      text.drawY + dy + drop,
+      scale,
+      rules,
+      insets,
+      gaps,
+    );
   }
 }
 

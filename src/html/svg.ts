@@ -613,6 +613,37 @@ export class SvgDrawing {
    *  it is drawn with where it has no rules of its own (`maskDrawing`). */
   given: ShapeStyles | null = null;
 
+  private _maskNamed:
+    { mask: Element; ids: Map<string, Element> } | null | undefined = undefined;
+
+  /**
+   * The `<mask>` an SVG image's URL names by its fragment, with its
+   * document's elements by their ids, which what it names is found in:
+   * such a mask layer is that mask and not the image (CSS Masking 1, 7.1).
+   * Null where the fragment names no `<mask>`. An image is never changed
+   * once it is read, so this is worked out once.
+   */
+  maskNamed(): { mask: Element; ids: Map<string, Element> } | null {
+    if (this._maskNamed !== undefined) return this._maskNamed;
+    const target = this._target;
+    if (!target || localName(target.name) !== 'mask') {
+      return (this._maskNamed = null);
+    }
+    const ids = new Map<string, Element>();
+    // in document order, the first of an id taking it
+    const stack: ChildNode[] = [...documentOf(this._root).children].reverse();
+    for (let at = stack.pop(); at; at = stack.pop()) {
+      if (at.type !== 'tag') continue;
+      const el = at as Element;
+      const id = el.attribs.id;
+      if (id && !ids.has(id)) ids.set(id, el);
+      for (let i = el.children.length - 1; i >= 0; i -= 1) {
+        stack.push(el.children[i]);
+      }
+    }
+    return (this._maskNamed = { mask: target, ids });
+  }
+
   private _luminance: SvgDrawing | null = null;
 
   /**

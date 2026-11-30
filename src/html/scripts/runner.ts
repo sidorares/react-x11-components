@@ -463,6 +463,7 @@ export class ScriptRunner {
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
+    this.host.letGo = () => this._letGo();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
@@ -553,7 +554,7 @@ export class ScriptRunner {
     // a window goes by the name it was opened under, and a frame's by its
     // element's, whichever document it shows
     const name = _link
-      ? _link.frame.attribs.name
+      ? _link.parent.host.frameName(_link.frame)
       : !slot && _options.windowName;
     if (name) {
       this.engine.call('__windowNamed', [name]);
@@ -1418,6 +1419,17 @@ export class ScriptRunner {
    *  the same targets. */
   frameScrolled(document: Document): void {
     this._scrollPending(document);
+  }
+
+  /** A snap container of the page's view a layout snapped where it did
+   *  not scroll (`onSnapsOwed`): a rendering update, whose scroll steps
+   *  tell its `scrollsnapchange`, where the page asks for none. */
+  snapsOwed(): void {
+    if (this._disposed) return;
+    this._scrollsWake ??= setTimeout(() => {
+      this._scrollsWake = null;
+      if (!this._disposed) this.engine.call('__scrollsOwed', null);
+    }, 0);
   }
 
   private _scrollPending(target: Element | Document): void {

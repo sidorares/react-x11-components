@@ -5457,6 +5457,9 @@ function ownBaseline(box: Box): number | null {
     );
   }
   const button = isButton(box);
+  // `baseline-source` names the first or the last (CSS Inline 3, 4.1), and
+  // the legacy rule for a box that clips is `auto`'s alone
+  const source = passiveValue(box.style.passive, 'baseline-source');
   if (
     box.kind === 'replaced' ||
     // a box that clips sits on its bottom margin edge, for legacy reasons
@@ -5466,20 +5469,27 @@ function ownBaseline(box: Box): number | null {
     // is an `overflow: hidden` inline flex box of one icon, and stood its
     // whole height on the baseline, the line under it the strut's descent
     // taller. Nor a `<button>`, which sits on its label clipped or not
-    (scrolls(box.style) && box.kind !== 'flex' && !button) ||
+    (source === 'auto' &&
+      scrolls(box.style) &&
+      box.kind !== 'flex' &&
+      !button) ||
     // layout containment keeps its baseline in (CSS Containment 2, 3.3)
     box.style.contain & CONTAIN_LAYOUT
   ) {
     return null;
   }
   const baseline =
-    box.kind === 'table'
-      ? tableBaseline(box)
-      : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
-        // inline block sits on its last line's
-        box.kind === 'flex'
-        ? firstBaselineIn(box)
-        : lastBaselineIn(box);
+    source === 'first'
+      ? firstBaselineIn(box)
+      : source === 'last'
+        ? alignmentLast(box)
+        : box.kind === 'table'
+          ? tableBaseline(box)
+          : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
+            // inline block sits on its last line's
+            box.kind === 'flex'
+            ? firstBaselineIn(box)
+            : lastBaselineIn(box);
   if (baseline === null) return null;
   return box.marginTop + (putBack(box, baseline) - box.y);
 }

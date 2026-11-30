@@ -159,6 +159,7 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
   readsFace,
+  readsRootFace,
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
@@ -481,7 +482,7 @@ import {
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
-import { bboxOf, svgElementAt } from './scripts/svg-geometry.js';
+import { bboxOf, strokeBoxOf, svgElementAt } from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
 // Through the inline module rather than a second cache: the offsets table for
@@ -761,6 +762,10 @@ export interface HtmlViewProps {
    *  ends is held at its end until its `animationend` is taken
    *  (`holdsEnds`). */
   onCssEventsOwed?: () => void;
+  /** A snap container a layout or a restyle snapped to other targets
+   *  where nothing scrolled it owes a `scrollsnapchange` its page hears at
+   *  its next rendering update (`takeSnapsLaidOut`). */
+  onSnapsOwed?: () => void;
   /** What an `<img>` came to, for the image it asks for now (`askImage`):
    *  what a page hears as the element's `load` or `error`. An image told
    *  of is watched, one in no document with the rest, and a host with no
@@ -1012,6 +1017,7 @@ export function registerHtmlView(): void {
       'onViewportScroll',
       'onPaint',
       'onCssEventsOwed',
+      'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
       'caretBlink',
@@ -1766,6 +1772,7 @@ export class HtmlViewNode extends Node {
     const clock = new ShapeAnimations(() => animationClock.now());
     clock.running = () => this._animating();
     clock.bbox = (el) => bboxOf(el, this._svgMeasureNow());
+    clock.strokeBox = (el) => strokeBoxOf(el, this._svgMeasureNow());
     clock.onDue = () => this._armShapes();
     return clock;
   })();
@@ -2276,6 +2283,13 @@ export class HtmlViewNode extends Node {
     };
     const readers = new Set<Element>();
     const parents = new Map<Element, ComputedStyle | undefined>();
+    let rootFace: ComputedStyle | undefined;
+    for (const [el, { style }] of tree.styles) {
+      if (isRootElement(el)) {
+        rootFace = style;
+        break;
+      }
+    }
     for (const [el, { style }] of tree.styles) {
       take(style);
       if (!affects || !readsFace(style)) continue;
@@ -2286,6 +2300,11 @@ export class HtmlViewNode extends Node {
         parents.set(el, above);
       }
       if (affects(style) || (above && affects(above))) readers.add(el);
+      // a root-relative unit of the root's face, which neither the
+      // element's face nor its parent's has to be
+      else if (rootFace && readsRootFace(style) && affects(rootFace)) {
+        readers.add(el);
+      }
     }
     for (const style of anonymousMade(tree.anonymous)) take(style);
     if (tree.impliedHtml) take(tree.impliedHtml);
@@ -17245,6 +17264,39 @@ export class HtmlViewNode extends Node {
     }
     return { block, inline, key: `${id(block)},${id(inline)}` };
   }
+  /**
+   * The snap containers, by element and the viewport's by the document,
+   * whose targets a layout or a restyle changed where it did not scroll
+   * them: each owes a `scrollsnapchange` no `scrollend` will tell (CSS
+   * Scroll Snap 2, 6.1), which the realm's next scroll steps take
+   * (`takeSnapsLaidOut`). One that scrolled is told at its `scrollend`.
+   */
+  private _snapsLaidOut = new Set<Element | Document>();
+  private _noteSnapLaidOut(
+    of: Element | Document,
+    was: string,
+    moves: boolean,
+  ): void {
+    if (moves) {
+      this._snapsLaidOut.delete(of);
+      return;
+    }
+    if (this._snapTargets(of).key === was) return;
+    this._snapsLaidOut.add(of);
+    // and a rendering update to tell it at, where the page asks for none
+    this._props().onSnapsOwed?.();
+  }
+  /** Those containers, the viewport as null, since this was last asked. */
+  takeSnapsLaidOut(): (Element | null)[] {
+    if (!this._snapsLaidOut.size) return [];
+    const doc = this._source.document;
+    const out = [...this._snapsLaidOut].map((of) =>
+      of === doc ? null : (of as Element),
+    );
+    this._snapsLaidOut.clear();
+    return out;
+  }
+
   /** A number for each element a snap event has named, for its key. */
   private _snapIds = new WeakMap<Element, number>();
   private _snapIdNext = 0;
@@ -17458,11 +17510,24 @@ export class HtmlViewNode extends Node {
           pane.scrollY,
           snapBoxes(snap, keys, this._focus.element ?? null),
         );
+        const was = this._snapTargets(el).key;
         this._noteViewportSnap(at);
+        const moves =
+          Math.abs(at.x - pane.scrollX) >= 0.5 ||
+          Math.abs(at.y - pane.scrollY) >= 0.5;
+        this._noteSnapLaidOut(el, was, moves);
         this._scrollPaneTo(pane, at.x, at.y);
         continue;
       }
       const box = this._scrollerOf(el as Element);
+      if (box && !box.style.scrollSnapType && (keys.x || keys.y)) {
+        // no snap container now: snapped to nothing, which its next
+        // `scrollsnapchange` tells (CSS Scroll Snap 2, 6.1)
+        const was = this._snapTargets(el).key;
+        this._snapped.set(el, { x: null, y: null });
+        this._noteSnapLaidOut(el, was, false);
+        continue;
+      }
       const snap = box && this._snapContainerOf(box);
       if (!box || !snap) continue;
       const state = scrollStateOf(box);
@@ -17473,10 +17538,12 @@ export class HtmlViewNode extends Node {
         state.y,
         snapBoxes(snap, keys, this._focus.element ?? null),
       );
+      const was = this._snapTargets(el).key;
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
-      if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
-        this._layoutScroll(box, at.x / s, at.y / s);
-      }
+      const moves =
+        Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5;
+      this._noteSnapLaidOut(el, was, moves);
+      if (moves) this._layoutScroll(box, at.x / s, at.y / s);
     }
     // a mandatory container must be at rest at a snap position, whether or
     // not a script scrolled it — the viewport too, where the root is one
@@ -22895,7 +22962,8 @@ function changesCascade(
         ((name === 'href' ||
           name === 'media' ||
           name === 'disabled' ||
-          name === 'title') &&
+          name === 'title' ||
+          name === 'type') &&
           isSheetLink(el))
       );
     case 'meta':
@@ -25343,9 +25411,10 @@ function snapAreasIn(container: Box, at: SnapPlace): SnapArea[] {
   const out: SnapArea[] = [];
   const walk = (b: Box): void => {
     for (const child of b.children) {
-      if (canBeArea(child) && holdsArea(container, child)) {
-        const area = areaAt(child, at);
-        if (area) out.push(area);
+      if (canBeArea(child)) {
+        const axes = holdsArea(container, child);
+        const area = axes && areaAt(child, at);
+        if (area) out.push(axes === 'xy' ? area : { ...area, only: axes });
       }
       walk(child);
     }
@@ -25367,9 +25436,11 @@ function areaIn(
   if (!canBeArea(box, anyAlign)) return null;
   let a = box.parent;
   while (a && a !== container) a = a.parent;
-  if (!a || !holdsArea(container, box)) return null;
+  const axes = a && holdsArea(container, box);
+  if (!axes) return null;
   const area = areaAt(box, at);
-  return area ? [area] : null;
+  if (!area) return null;
+  return [axes === 'xy' ? area : { ...area, only: axes }];
 }
 
 /** Whether a box can be a snap area: an element's or a pseudo-element's,
@@ -25385,14 +25456,24 @@ function canBeArea(box: Box, anyAlign = false): boolean {
   );
 }
 
-/** Whether a container is a box's nearest scroll container on its
- *  containing blocks: one positioned past a scroll container inside it is
- *  its own. */
-function holdsArea(container: Box, box: Box): boolean {
+/**
+ * On which axes a container is a box's nearest scroll container on its
+ * containing blocks: one positioned past a scroll container inside it is
+ * its own. A scroll container between them that scrolls on one axis alone
+ * — the other `clip` — takes the box on that axis and leaves it the outer
+ * one's on the other (CSS Overflow 4, single-axis scroll containers; CSS
+ * Scroll Snap 1, 5.1). Null where it is none of the container's.
+ */
+function holdsArea(container: Box, box: Box): 'x' | 'y' | 'xy' | null {
+  let x = true;
+  let y = true;
   for (let a = box.parent; a && a !== container; a = a.parent) {
-    if (isScroller(a) && scrollMoves(a, box)) return false;
+    if (!isScroller(a) || !scrollMoves(a, box)) continue;
+    if (scrollsAlong(a.style, 'x')) x = false;
+    if (scrollsAlong(a.style, 'y')) y = false;
+    if (!x && !y) return null;
   }
-  return true;
+  return x && y ? 'xy' : x ? 'x' : 'y';
 }
 
 function areaAt(box: Box, at: SnapPlace): SnapArea | null {
