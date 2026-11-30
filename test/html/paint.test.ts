@@ -1692,6 +1692,31 @@ metric(
 );
 
 metric(
+  "a mask-image url(#id)'s <mask> draws what it holds as the document's rules style it",
+  async () => {
+    // a basic-shape clip-path and a fill a rule gives the mask's content:
+    // its drawing for the layer was made of the raw elements, and a circle
+    // the mask's content was cut to was drawn whole (WPT mask-image-3f to
+    // 3h)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:40px;' +
+        'background:#ff0000;mask-image:url(#m)}.w{fill:#ffffff}</style>' +
+        `<div></div><svg ${SVG_NS} width="0" height="0"><mask id="m">` +
+        '<rect class="w" width="40" height="40" ' +
+        'style="clip-path:circle(50% at 50% 50%)"/></mask></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 20, 20, '#ff0000', {
+      message: 'in the circle, white by the rule',
+    });
+    await expectPixel(ctx, 2, 2, '#ffffff', {
+      message: 'a corner the circle cuts away',
+    });
+  },
+);
+
+metric(
   "a mask-image url's fragment that names a <mask> in its SVG document is that mask",
   async () => {
     // CSS Masking 1, 7.1: the image's document read for the element its

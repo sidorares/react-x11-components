@@ -8965,6 +8965,23 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where each of an element's fragments is drawn, in the coordinates
+   * `elementRect` answers in (`getClientRects()`, CSSOM View 6.1): a box's
+   * border box, or its pieces where columns break it, and an inline box's
+   * fragment on each line it is on. Null where it has no box.
+   */
+  elementRects(element: Element): Rect[] | null {
+    this._settleRead();
+    const tree = this._tree;
+    const box = tree ? this._ownBoxOf(tree, element) : null;
+    const fragments = tree && box ? this._fragmentsOf(tree, box) : null;
+    if (!fragments) return null;
+    return fragments.each.map((r) =>
+      this._moveToViewport(box!, throughTransforms(r, box)),
+    );
+  }
+
+  /**
    * Where an element a `<foreignObject>` holds was laid out, in the object's
    * user units from its corner, with the object: null for one in no object.
    * It is in no box of the document's, and what the drawing's matrices do
@@ -10270,7 +10287,7 @@ export class HtmlViewNode extends Node {
   private _fragmentsOf(
     tree: BoxTree,
     box: Box,
-  ): { first: Rect; all: Rect } | null {
+  ): { first: Rect; all: Rect; each: Rect[] } | null {
     // a `<br>` is a break on a line, and no block: where the line has it
     if (box.kind !== 'inline' && box.kind !== 'text' && box.kind !== 'break') {
       const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
@@ -10282,9 +10299,15 @@ export class HtmlViewNode extends Node {
         return {
           first: { x: p.x, y: p.y, width: p.width, height: p.height },
           all: rect,
+          each: pieces.map((q) => ({
+            x: q.x,
+            y: q.y,
+            width: q.width,
+            height: q.height,
+          })),
         };
       }
-      return { first: rect, all: rect };
+      return { first: rect, all: rect, each: [rect] };
     }
     const bands: Rect[] = [];
     const fonts = this._layouts?.fonts ?? null;
@@ -10339,14 +10362,14 @@ export class HtmlViewNode extends Node {
         width: 0,
         height: band.height,
       };
-      return { first: rect, all: rect };
+      return { first: rect, all: rect, each: [rect] };
     }
     if (bands.length) {
       let all = bands[0];
       for (let i = 1; i < bands.length; i += 1) {
         all = unionRect(all, bands[i]);
       }
-      return { first: bands[0], all };
+      return { first: bands[0], all, each: bands };
     }
     // on no line, where its block has none: text set at no size takes
     // no room and gets no box, and CSS puts it on lines of no height
@@ -10381,7 +10404,7 @@ export class HtmlViewNode extends Node {
       }
       rect = empty[0];
     }
-    return { first: rect, all: rect };
+    return { first: rect, all: rect, each: [rect] };
   }
 
   /**
@@ -16480,6 +16503,24 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /**
+   * Whether an element is a scrollable region (HTML 6.6.2): a scroll
+   * container the user can scroll on an axis, its `overflow` there `auto`
+   * or `scroll`. Such a one is a focusable area by script alone, as
+   * Chromium and Firefox have it: `focus()` takes it, and neither a press
+   * nor Tab does. `hidden` and `clip` make none.
+   */
+  scrollableRegion(element: Element): boolean {
+    this._prepare(this.abs.width || 1);
+    const box = this._scrollerOf(element);
+    if (!box) return false;
+    const user = (axis: 'x' | 'y') => {
+      const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
+      return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
+    };
+    return user('x') || user('y');
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this.abs.width || 1);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
@@ -17542,15 +17583,24 @@ export class HtmlViewNode extends Node {
     /** A relative scroll — `scrollBy()` — which snaps the way it went
      *  from where the pane is. */
     relative = false,
+    /** Where it began, in CSS pixels, as the page has it: the pane's
+     *  where it says nothing, which a scroll the same task made earlier
+     *  may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number } {
     this._prepare(this.abs.width || 1);
     this._scrolledBy.add(this._source.document);
     const s = this._scale;
-    const pane = relative ? this._pane() : null;
+    const pane = relative && !from ? this._pane() : null;
+    const began = from
+      ? { x: from.x * s, y: from.y * s }
+      : pane
+        ? { x: pane.scrollX, y: pane.scrollY }
+        : null;
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      pane ? { from: { x: pane.scrollX, y: pane.scrollY } } : {},
+      relative && began ? { from: began } : {},
       target,
     );
     return { x: at.x / s, y: at.y / s };
@@ -20461,6 +20511,7 @@ export class HtmlViewNode extends Node {
       drawingKept: (key, width, height, draw) =>
         this._drawingKept(key, width, height, draw as (ctx: unknown) => void),
       sprites: this._spriteSource,
+      svgBox: (el) => bboxOf(el, this._svgMeasureNow()),
       filters: (this._filtered ??= new FilterStore(
         this.app,
         this._filterArrived,
@@ -24650,6 +24701,7 @@ const LENGTH_FIELDS: ReadonlySet<string> = new Set([
  */
 const FONT_FIELDS: ReadonlySet<string> = new Set([
   'fontSize',
+  'textSize',
   'lineHeight',
   'textIndent',
 ]);

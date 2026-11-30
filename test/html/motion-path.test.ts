@@ -1,0 +1,177 @@
+// <Html> — motion paths: `offset-path` and the properties with it place a
+// box on a path, as one of its transforms, between `scale` and `transform`
+// (CSS Motion Path 1, 4), and the box is drawn and found where that puts it.
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert';
+import { cleanup, expectPixel } from 'react-x11/test';
+import {
+  offsetMatrix,
+  pathLength,
+  pathSubpaths,
+  pointAlong,
+} from '../../src/html/css/motion.js';
+import type { Motion, MotionFrame } from '../../src/html/css/motion.js';
+import { findById, render, render2x, view } from './harness.js';
+
+afterEach(cleanup);
+
+const near = (a: readonly number[], b: readonly number[], by = 1e-6) =>
+  a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < by);
+
+const PAGE = '<style>html{background:#ffffff}body{margin:0}</style>';
+const GREEN = '#008000';
+const WHITE = '#ffffff';
+
+const frame = (
+  width: number,
+  height: number,
+  origin: [number, number],
+): MotionFrame => ({
+  width,
+  height,
+  origin,
+  ref: { x: 0, y: 0, w: 800, h: 600 },
+  radii: [0, 0, 0, 0],
+  radiiY: null,
+  scale: 1,
+});
+
+const onPath = (d: string, distance: Motion['distance']): Motion => ({
+  path: { kind: 'path', segments: pathSubpaths(d, 1)! },
+  box: 'border-box',
+  distance,
+  position: 'normal',
+  anchor: 'auto',
+  rotate: { auto: true, angle: 0 },
+});
+
+test('a distance along a path is taken round a closed one and held to an open one', () => {
+  // WPT's offset-distance-00x: 600 round, 200 across then 150 down
+  const loop = pathSubpaths('m 0 0 h 200 v 150 z', 1)!;
+  assert.strictEqual(pathLength(loop), 600);
+  const at = (motion: Motion) => offsetMatrix(motion, frame(100, 40, [0, 0]));
+  // 20%, 120% and -280% of a loop are all 120 along it
+  for (const d of [{ pct: 20 }, { pct: 120 }, { pct: -280 }]) {
+    assert.ok(
+      near(at(onPath('m 0 0 h 200 v 150 z', d)), [1, 0, 0, 1, 120, 0]),
+      JSON.stringify(d),
+    );
+  }
+  // an open path stops at its ends, turned the way its last piece goes
+  assert.ok(
+    near(at(onPath('m -80 0 h 200', { pct: 120 })), [1, 0, 0, 1, 120, 0]),
+  );
+  assert.ok(
+    near(
+      at(onPath('m 120 0 h 200 v 150', { pct: -280 })),
+      [1, 0, 0, 1, 120, 0],
+    ),
+  );
+  // and one of no length holds the box at its start
+  assert.ok(
+    near(at(onPath('m 120 0 h 0 v 0 z', { pct: 20 })), [1, 0, 0, 1, 120, 0]),
+  );
+});
+
+test('a curve is followed along its length, turned the way it goes', () => {
+  // a quarter of a circle, from the right going down: halfway round is at
+  // 45 degrees, going down and left
+  const arc = pathSubpaths('M 100 0 A 100 100 0 0 1 0 100', 1)!;
+  assert.ok(Math.abs(pathLength(arc) - (Math.PI * 100) / 2) < 0.05);
+  const half = pointAlong(arc, pathLength(arc) / 2);
+  const r = 100 * Math.SQRT1_2;
+  assert.ok(near([half.x, half.y], [r, r], 0.05), JSON.stringify(half));
+  assert.ok(Math.abs(half.angle - 135) < 0.1, String(half.angle));
+});
+
+test('the anchor point goes on the path, and the box turns about it', () => {
+  // WPT's offset-path-string-001: down a path 120px, turned a quarter
+  // about its top left; and about its centre, where the anchor is
+  const down = onPath('m 0 0 v 200', 120);
+  assert.ok(
+    near(offsetMatrix(down, frame(300, 200, [0, 0])), [0, 1, -1, 0, 0, 120]),
+  );
+  // with the origin at the centre, the centre goes to (0, 120), from it
+  assert.ok(
+    near(
+      offsetMatrix(down, frame(300, 200, [150, 100])),
+      [0, 1, -1, 0, -150, 20],
+    ),
+  );
+  // an anchor of its own: its top left goes on the path, turned about the
+  // origin's coordinates as before
+  const anchored: Motion = { ...down, anchor: [0, 0] };
+  const m = offsetMatrix(anchored, frame(300, 200, [150, 100]));
+  // the top left (-150, -100 from the origin) lands on (0, 120)
+  assert.ok(
+    near(
+      [
+        m[0] * -150 + m[2] * -100 + m[4] + 150,
+        m[1] * -150 + m[3] * -100 + m[5] + 100,
+      ],
+      [0, 120],
+    ),
+  );
+});
+
+test('a box is drawn and measured where its path puts it', async () => {
+  // a 20px square 50px along a line across from where it is, and one on a
+  // circle laid down in its containing block, a quarter round from its
+  // rightmost point, which is its bottom
+  const { result, node } = await render(
+    PAGE +
+      '<div style="position:relative;width:200px;height:200px">' +
+      '<div id="a" style="width:20px;height:20px;background:#008000;' +
+      "transform-origin:0 0;offset-path:path('m 0 0 h 100');" +
+      'offset-distance:50px"></div>' +
+      '<div id="b" style="position:absolute;top:0;left:0;width:20px;' +
+      'height:20px;background:#008000;offset-path:circle(80px at 100px 100px);' +
+      'offset-distance:25%;offset-rotate:0deg"></div></div>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!);
+  assert.deepStrictEqual(rect('a'), { x: 50, y: 0, width: 20, height: 20 });
+  const b = rect('b')!;
+  assert.ok(
+    near([b.x, b.y, b.width, b.height], [90, 170, 20, 20], 1e-6),
+    JSON.stringify(b),
+  );
+  await expectPixel(result.ctx, 60, 10, GREEN);
+  await expectPixel(result.ctx, 5, 10, WHITE);
+  await expectPixel(result.ctx, 100, 180, GREEN);
+});
+
+test('a ray goes from where the box is, and turns it the way it goes', async () => {
+  // WPT's offset-path-ray-001's shape: from the box's own corner, down and
+  // to the right at 135 degrees, 20px — turned an eighth about its corner
+  const { node } = await render(
+    PAGE +
+      '<div id="r" style="position:absolute;left:100px;top:50px;width:40px;' +
+      'height:40px;transform-origin:0 0;offset-path:ray(180deg closest-side);' +
+      'offset-position:auto;offset-distance:30px"></div>',
+  );
+  const el = view(node);
+  // a ray down turns the box a quarter, its corner 30px below where it was
+  assert.deepStrictEqual(el.elementRect(findById(el.document, 'r')!), {
+    x: 60,
+    y: 80,
+    width: 40,
+    height: 40,
+  });
+});
+
+test('a path is laid down in CSS pixels on a display of two device ones', async () => {
+  const { node } = await render2x(
+    PAGE +
+      '<div id="a" style="width:20px;height:20px;background:#008000;' +
+      "transform-origin:0 0;offset-path:path('m 0 0 h 100');" +
+      'offset-distance:50%"></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(el.elementRect(findById(el.document, 'a')!), {
+    x: 50,
+    y: 0,
+    width: 20,
+    height: 20,
+  });
+});
