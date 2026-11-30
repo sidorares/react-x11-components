@@ -9710,10 +9710,14 @@ not to be put back. Nor into the root's own frame when the root's flow is
 put back: the frame is placed in its root turned, so its box is not where it
 draws, and mirrored in the root it took every horizontal block's text out
 of its border (`reflectFrame` skips a child in `FRAME_ROOTS`). A block in
-the flow, or relatively positioned, and a grid's item have one there
-(`holdsTurnBack`); a float and a box at its static position are placed from
-where the flow was put back across, which a frame of their own does not yet
-follow, and are laid out turned with the flow.
+the flow, or relatively positioned, a grid's item, and an absolute or a
+fixed box, which is placed after the flow was put back across
+(`placedAfterReflection`) and moves whole with its frame, have one there
+(`holdsTurnBack`); a float is placed from where the flow was put back
+across, which a frame of its own does not yet follow, and is laid out turned
+with the flow. Laid out turned, the absolute horizontal sentences of WPT's
+`sizing-orthog-*-in-htb` references in a `vertical-lr` root ran down the
+page.
 
 **A box positioned in a `vertical-lr` frame is placed after the frame was
 put back across, and is not put back itself** (`placedAfterReflection`, in
