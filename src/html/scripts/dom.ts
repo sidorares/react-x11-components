@@ -15861,11 +15861,15 @@ export function installDom(
     // nor shown in a document with no window to show it in (HTML 6.12,
     // "check popover validity" step 4): createHTMLDocument()'s
     if (!expectShowing && !documentFullyActive(el.ownerDocument)) {
-      return fail('Invalid for popovers within documents that are not fully active.');
+      return fail(
+        'Invalid for popovers within documents that are not fully active.',
+      );
     }
     // and not one its events moved to another document
     if (expectedDocument && el.ownerDocument !== expectedDocument) {
-      return fail('Invalid when the document changes while showing or hiding a popover element.');
+      return fail(
+        'Invalid when the document changes while showing or hiding a popover element.',
+      );
     }
     if (el instanceof HTMLDialogElement && isModalDialog(el)) {
       return fail('Invalid on popover elements that are modal dialogs.');
