@@ -12430,13 +12430,7 @@ export class HtmlViewNode extends Node {
       engine && this._layouts?.engine === engine
         ? this._layouts.fonts
         : this._layoutFonts();
-    layoutDocument(
-      side,
-      fonts,
-      box.width,
-      box.height,
-      this._scale,
-    );
+    layoutDocument(side, fonts, box.width, box.height, this._scale);
     const stand = side.root.children.find((b) => b.el === holder);
     if (!stand) return null;
     translate(stand, box.x - stand.x, box.y - stand.y);
