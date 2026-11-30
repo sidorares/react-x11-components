@@ -329,6 +329,23 @@ seams.fetchSync = (request, timeout) => {
 /** The origin private file system's ops, which the page process holds
  *  (`opfs.ts`): a window and its workers have one store, and an access
  *  handle's reads are synchronous, so each is asked and slept on. */
+/** `navigator.locks`, which the page process holds for the origin: a worker's
+ *  requests contend with its page's, its frames' and its other workers', and
+ *  what it is granted comes back as a message (`lock`). */
+seams.locks = (origin, client, op, id, name, exclusive, flags) => {
+  const ask = ++syncSeq;
+  sync.postMessage({
+    id: ask,
+    locks: [origin, client, op, id, name, exclusive, flags],
+  });
+  const answer = waitFor(
+    (m): m is { id: number; value?: Primitive } =>
+      (m as { id?: number }).id === ask,
+    performance.now() + 60_000,
+  );
+  return answer?.value ?? null;
+};
+
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;
   sync.postMessage({ id, opfs: [origin, op, a, b, c] });
@@ -787,6 +804,8 @@ port.on('message', (m: ToWorker) => {
     heardNotification(m.id, m.told);
   } else if (m.kind === 'suspended') {
     followPage();
+  } else if (m.kind === 'lock') {
+    engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
   } else if (m.kind === 'fetched') {
     const pending = fetches.get(m.id);
     if (!pending) return;
