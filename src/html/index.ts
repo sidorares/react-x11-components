@@ -2352,13 +2352,16 @@ function useDocumentEvents(
   const barPress = React.useRef(false);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
-   *  as it lets go, and whether it has become a pan — which no click, no
-   *  link and no more of the page's events come of. */
+   *  as it lets go, whether it has become a pan — which no click, no
+   *  link and no more of the page's events come of — and whether the page
+   *  cancelled the `touchmove` that would have made it one, which keeps it
+   *  a press to its release. */
   const finger = React.useRef<{
     x: number;
     y: number;
     samples: [number, number, number][];
     panning: boolean;
+    held?: boolean;
   } | null>(null);
   /** Whether the last press was a finger's that panned. */
   const panned = React.useRef(false);
@@ -2544,11 +2547,19 @@ function useDocumentEvents(
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
     if (!f.panning) {
+      if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
+      // the page hears the move that would pan first, as its `touchmove`,
+      // and may keep it a press, as Chromium tells a touch before it
+      // scrolls (Touch Events 2, 8)
+      const target = pressed.current;
+      if (onDomEvent && target && !fire('touchmove', target, mouse(ev))) {
+        f.held = true;
+        return false;
+      }
       // the whole way from the press, as the content follows the finger
       if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
       f.panning = true;
-      const target = pressed.current;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
     }

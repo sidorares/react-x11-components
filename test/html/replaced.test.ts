@@ -1822,6 +1822,32 @@ metric(
 );
 
 metric(
+  "a group's stroke-box is what it holds with their strokes, through their transforms",
+  async () => {
+    // SVG 2, 8.10: a container's stroke bounding box is the union of what
+    // is in it, each grown by its stroke; the group's was its fill box, and
+    // a circle of its stroke box was the fill box's, 20 across too small
+    // (WPT clip-path-strokeBox-1c)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="100">' +
+        '<g style="clip-path:circle(50%) stroke-box">' +
+        '<rect x="0" y="20" width="40" height="40" fill="#0000ff" ' +
+        'stroke="#0000ff" stroke-width="20" transform="translate(30,0)"/>' +
+        '</g></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    // the stroke box is 20..80 across and 10..70 down: a circle of radius
+    // 30 about (50, 40), where the fill box's was of radius 20
+    await expectPixel(ctx, 50, 13, '#0000ff', {
+      message: 'inside the stroke box circle, outside the fill box one',
+    });
+    await expectPixel(ctx, 22, 12, '#ffffff', { message: 'its corner cut' });
+  },
+);
+
+metric(
   "a drawing's element clipped to a circle() or a rounded inset() is set as a <circle> or a rounded <rect> is",
   async () => {
     // The circle was handed to `SvgView` as chords of our own, a quarter of
