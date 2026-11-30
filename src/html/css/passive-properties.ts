@@ -451,6 +451,7 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       keyword('auto', 'none', 'oblique-only'),
     ),
     'font-synthesis-small-caps': inherited('auto', keyword('auto', 'none')),
+    'font-synthesis-position': inherited('auto', keyword('auto', 'none')),
     // `none` is read as the boxes are built, and takes a soft hyphen's
     // break away (`heldText`)
     hyphens: inherited('manual', keyword('none', 'manual', 'auto')),

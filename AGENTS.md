@@ -6773,7 +6773,12 @@ all three engines do: a width that is no keyword, capitals other than
 `small-caps`, and anything but the initial value of what it only sets back.
 Longhands no text is set by here are held for that alone, a bit each of
 `fontUnsaid` (`UNSAID_FONT`), since `font` sets them back as it does the rest.
-**Anything new that holds a longhand of `font` is set back by
+What each computes to is beside the bit, by its name (`fontUnsaidText`,
+`unsaidText`), which `getComputedStyle` reads: a calculation the number it
+comes to, a list of variations a tag each, sorted, as all three engines write
+it. **A bit and its text change together** (`withUnsaid`), in the longhand's
+case, in `font-variant`'s, in `font`'s and in an `inherit`, or a page reads a
+value the bit says is not there. **Anything new that holds a longhand of `font` is set back by
 `applyFontShorthand`, inherits by `INHERIT_TARGETS.font` or `UNSAID_BITS`, and
 is asked in `fontText`**, or a page reads a font it did not set, and hands a
 canvas none. `font` is no item of a computed style's list, which is of
