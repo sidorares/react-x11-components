@@ -18697,6 +18697,31 @@ test("el.style keeps scroll snapping's values as their grammars take them, and g
   );
 });
 
+test("a snap from a container's ::before to its ::after is a change of area, told with the container as its target", async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT snap-events-with-pseudo-target): the event
+  // names a pseudo-element's area by the element it is of, and still tells
+  // a snap from one of its pseudo-elements to another
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' #s::before, #s::after { content: ""; display: block; height: 50px; scroll-snap-align: start }' +
+      ' #s::after { margin-top: 100px; height: 200px } .space { height: 400px }</style>' +
+      '<div id="s"><div class="space"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push((e.snapTargetBlock && e.snapTargetBlock.id) + "@" + s.scrollTop); });' +
+      's.addEventListener("scrollend", function () {' +
+      ' document.getElementById("out").textContent = r.join("|"); });' +
+      'requestAnimationFrame(function () { s.scrollTo(0, 560); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    's@560',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a snap container tells scrollsnapchanging as it scrolls to another area and scrollsnapchange before its scrollend, with the area it snaps to', async () => {
   const doc = await hosted(
     '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +

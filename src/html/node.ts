@@ -17235,15 +17235,21 @@ export class HtmlViewNode extends Node {
         ? this._viewportStyle()
         : this._scrollerOf(of as Element)?.style;
     const vertical = !!style && style.writingMode !== 'horizontal-tb';
-    const block = (vertical ? keys?.x : keys?.y)?.el ?? null;
-    const inline = (vertical ? keys?.y : keys?.x)?.el ?? null;
-    const id = (el: Element | null) => (el ? this._snapIds.get(el) : 0);
+    const blockKey = (vertical ? keys?.x : keys?.y) ?? null;
+    const inlineKey = (vertical ? keys?.y : keys?.x) ?? null;
+    const block = blockKey?.el ?? null;
+    const inline = inlineKey?.el ?? null;
     for (const el of [block, inline]) {
       if (el && !this._snapIds.has(el)) {
         this._snapIds.set(el, ++this._snapIdNext);
       }
     }
-    return { block, inline, key: `${id(block)},${id(inline)}` };
+    // an area is told as its element, a pseudo-element's as the one it is
+    // of, and a snap from its `::before` to its `::after` is still a change
+    // of area (CSS Scroll Snap 2, 6.1)
+    const id = (k: SnapKey | null) =>
+      k ? `${this._snapIds.get(k.el)}${k.pseudo ? `:${k.pseudo}` : ''}` : 0;
+    return { block, inline, key: `${id(blockKey)},${id(inlineKey)}` };
   }
   /** A number for each element a snap event has named, for its key. */
   private _snapIds = new WeakMap<Element, number>();
