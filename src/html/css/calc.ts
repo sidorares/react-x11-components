@@ -96,6 +96,20 @@ export function parseMathNumberWith(
   return censor(term.px, largest);
 }
 
+/** A math function's value as an angle, in degrees, where a length in it is
+ *  read by `dimension` — so `calc(sign(1rem - 1px) * 10deg)` is an angle —
+ *  or null where it is none. */
+export function parseMathAngleWith(
+  value: string,
+  dimension: (token: string) => number | null,
+): number | null {
+  const term = parseTerm(value, dimension);
+  if (!term || term.kind !== 'linear' || term.length || !term.angle) {
+    return null;
+  }
+  return censor(term.px);
+}
+
 /**
  * A math function standing for a colour's channel (CSS Color 4, 4.1): a
  * number, a percentage or an angle, and one of them throughout —

@@ -4828,3 +4828,25 @@ test('a mask runs its positions, a list repeated to the length both divide, and 
   const c = mask({ positions: [[20, 40]], composites: ['exclude'] });
   assert.strictEqual(interpolateField('mask', a, c, 0.5), undefined);
 });
+
+test('font-style runs between normal and an oblique as an angle, and italic goes over at the half', () => {
+  // CSS Fonts 4, 2.4: `normal` is an oblique of nought, an oblique that
+  // says no angle is 14deg, and an angle stops at ninety degrees
+  assert.strictEqual(
+    interpolateField('fontStyle', 'normal', 'oblique', 0.3),
+    'oblique',
+  );
+  assert.strictEqual(
+    interpolateField('fontStyle', 'oblique', 'normal', 1.5),
+    'oblique',
+  );
+  assert.strictEqual(
+    interpolateField('fontStyle', 'normal', 'italic', 0.3),
+    undefined,
+  );
+  assert.strictEqual(interpolateField('fontStyleAngle', 0, 10, 0.3), 3);
+  assert.strictEqual(interpolateField('fontStyleAngle', 20, 0, 1.5), -10);
+  assert.strictEqual(interpolateField('fontStyleAngle', null, 0, 0.5), 7);
+  assert.strictEqual(interpolateField('fontStyleAngle', -90, 90, -2), -90);
+  assert.strictEqual(interpolateField('fontStyleAngle', -90, 90, 1.5), 90);
+});

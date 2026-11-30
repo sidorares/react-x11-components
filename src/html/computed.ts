@@ -117,6 +117,13 @@ const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 
 /** A number as CSSOM writes it: no more than three decimals, and none it
  *  does not need. */
+/** An oblique's angle as `font-style` computes it: of nought, `normal`
+ *  (CSS Fonts 4, 2.4), which an animation between it and an oblique
+ *  passes through. */
+function obliqueText(angle: number): string {
+  return angle === 0 ? 'normal' : `oblique ${num(angle)}deg`;
+}
+
 function num(n: number): string {
   const r = Math.round(n * 1000) / 1000;
   return Object.is(r, -0) ? '0' : String(r);
@@ -832,7 +839,12 @@ function fontText(
   ) {
     return '';
   }
-  let text = style.fontStyle === 'normal' ? '' : `${style.fontStyle} `;
+  let text =
+    style.fontStyle === 'normal'
+      ? ''
+      : style.fontStyle === 'oblique' && style.fontStyleAngle !== null
+        ? obliqueText(style.fontStyleAngle) + ' '
+        : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
   if (style.fontWeight !== 400) text += `${style.fontWeight} `;
   if (width !== 'normal') text += `${width} `;
@@ -1442,7 +1454,10 @@ function cssomAt(
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
     'font-weight': String(style.fontWeight),
-    'font-style': style.fontStyle,
+    'font-style':
+      style.fontStyle === 'oblique' && style.fontStyleAngle !== null
+        ? obliqueText(style.fontStyleAngle)
+        : style.fontStyle,
     'line-height':
       style.lineHeight === 'normal'
         ? 'normal'
