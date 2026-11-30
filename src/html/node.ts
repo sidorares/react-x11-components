@@ -96,7 +96,8 @@ import {
   loadsLazily,
   madeByParser,
   heldSheet,
-  isStylePreload,
+  preloadCors,
+  preloadKind,
   NON_RENDERED,
   ShadowRoot,
   shadowRootAround,
@@ -2884,7 +2885,7 @@ export class HtmlViewNode extends Node {
     const tag = tagOf(el);
     const props = this._props();
     let url: string | null | undefined;
-    let kind: 'image' | 'stylesheet' | 'script';
+    let kind: 'image' | 'stylesheet' | 'script' | 'font';
     let destination: SpeculativeDestination;
     let cors: ResourceCors | undefined;
     if (tag === 'img') {
@@ -2912,14 +2913,28 @@ export class HtmlViewNode extends Node {
       const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
       const href = attr(el, 'href');
       // as the scan has it (`scanElements`): a sheet's link that is asked
-      // for, or a sheet's preload where it is no sheet's link
+      // for, or a preload where it is no sheet's link, asked for as what it
+      // preloads (`preloadKind`)
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       const sheet = !!applies && applies !== 'no';
-      if (!sheet && (applies || !isStylePreload(el))) return;
+      const preload = applies ? null : preloadKind(el);
+      if (!href || (!sheet && !preload)) return;
       url = href;
-      kind = 'stylesheet';
-      destination = 'style';
+      if (preload === 'image') {
+        url = corsKeyed(href, preloadCors(el));
+        kind = 'image';
+        destination = 'image';
+      } else if (preload === 'script' || preload === 'font') {
+        const mode = preloadCors(el);
+        const base = this._urls.base;
+        if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+        kind = preload;
+        destination = preload;
+      } else {
+        kind = 'stylesheet';
+        destination = 'style';
+      }
     } else if (tag === 'script') {
       const type = scriptTypeOf(el);
       const module = type === 'module';
@@ -2970,9 +2985,10 @@ export class HtmlViewNode extends Node {
       ...(referrerPolicy && { referrerPolicy }),
       ...(cors && { cors }),
     };
-    if (kind === 'script') {
-      // a script is the engine's to keep, which asks for it by the same
-      // URL as its element is met: a host's cache answers that
+    if (kind === 'script' || kind === 'font') {
+      // a script is the engine's to keep, and a face the fonts', which ask
+      // for it by the same URL as its element is met: a host's cache
+      // answers that
       try {
         const answer = props.onResource?.(request);
         if (
@@ -3235,12 +3251,22 @@ export class HtmlViewNode extends Node {
       const tag = tagOf(el);
       const url = tag === 'link' ? attr(el, 'href') : imageUrlOf(el);
       if (!url) continue;
-      // a sheet a `<link rel=preload>` fetches is nobody's yet: its
-      // arrival changes nothing, until a sheet's link asks for it too
+      const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload === 'script' || preload === 'font') {
+        this._askPreload(el, url, preload);
+        continue;
+      }
+      // what a `<link rel=preload>` fetches is nobody's yet: its arrival
+      // changes nothing, until a sheet's link or an image asks for it too
       if (tag !== 'img' || !this._waitsLazily(el, url)) {
         this._resources.request(
-          { url, kind: tag === 'link' ? 'stylesheet' : 'image', element: el },
-          isStylePreload(el),
+          {
+            url: preload === 'image' ? corsKeyed(url, preloadCors(el)) : url,
+            kind:
+              tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
+            element: el,
+          },
+          !!preload,
           this._waited.has(el) && 'lazily',
         );
       }
@@ -3250,6 +3276,63 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+  }
+
+  /** What each `<link rel=preload>` of a script or a font was last asked
+   *  for, and what that came to. */
+  private _preloadsAsked = new WeakMap<
+    Element,
+    { href: string; state: 'pending' | 'ready' | 'failed' }
+  >();
+
+  /**
+   * Ask for what a `<link rel=preload>` of a script or a font preloads, as
+   * the script or the face it stands in for asks (`preloadKind`): through
+   * the host, whose cache the element finds it in, since the engine keeps
+   * a script and the fonts keep a face, and not in the store. Once an
+   * `href`, and told as it settles (`_tellSheets`).
+   */
+  private _askPreload(el: Element, url: string, kind: 'script' | 'font'): void {
+    if (this._preloadsAsked.get(el)?.href === url) return;
+    const entry = {
+      href: url,
+      state: 'pending' as 'pending' | 'ready' | 'failed',
+    };
+    this._preloadsAsked.set(el, entry);
+    const cors = preloadCors(el);
+    const base = this._urls.base;
+    const request: ResourceRequest = {
+      url: this._urls.resolve(url),
+      kind,
+      element: el,
+      ...(cors && {
+        cors: { origin: base ? originOf(base) : 'null', mode: cors },
+      }),
+    };
+    const settle = (ok: boolean) => {
+      if (this.destroyed || this._preloadsAsked.get(el) !== entry) return;
+      entry.state = ok ? 'ready' : 'failed';
+      this._tellSheets();
+    };
+    let answer: unknown;
+    try {
+      answer = this._props().onResource?.(request) ?? null;
+    } catch {
+      answer = null;
+    }
+    Promise.resolve(answer).then(
+      (result) => settle(!!result),
+      () => settle(false),
+    );
+  }
+
+  /** What a script's or a font's preload came to, as the store's states. */
+  private _preloadOutcome(
+    el: Element,
+    href: string,
+  ): 'pending' | 'ready' | 'failed' | null {
+    const asked = this._preloadsAsked.get(el);
+    return asked?.href === href ? asked.state : null;
   }
 
   // --- what an `<img>` came to --------------------------------------------
@@ -5113,7 +5196,7 @@ export class HtmlViewNode extends Node {
    * where the host declined it, it failed, or an import of it did. Once an
    * `href`: a link given another is told again. A microtask later, as
    * `onParsed` is: this runs inside a layout. A sheet's preload is told
-   * as its sheet settles (`isStylePreload`), which waits for no restyle,
+   * as what it fetches settles (`preloadKind`), which waits for no restyle,
    * since nothing reads it.
    */
   private _tellSheets(): void {
@@ -5153,11 +5236,17 @@ export class HtmlViewNode extends Node {
       // `href` as any sheet is: one a page's `onload` gives the media it
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
-      if (!held && !isStylePreload(el)) continue;
+      const preload = held ? null : preloadKind(el);
+      if (!held && !preload) continue;
       const href = attr(el, 'href')!;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
-      const state = this._resources.state(href);
+      const state =
+        preload === 'script' || preload === 'font'
+          ? this._preloadOutcome(el, href)
+          : this._resources.state(
+              preload === 'image' ? corsKeyed(href, preloadCors(el)) : href,
+            );
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
       (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
