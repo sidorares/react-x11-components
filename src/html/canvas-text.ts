@@ -17,7 +17,7 @@ import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
 import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
-import { fontOf } from './layout/inline.js';
+import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
 import type { FontsLike } from './layout/inline.js';
 import { SDF_CUTOFF, distanceField } from '../internal/sdf.js';
 
@@ -42,6 +42,8 @@ export interface TextSetting {
   kerning: string;
   /** `fontVariantCaps`' OpenType feature, or null. */
   caps: string | null;
+  /** The context's language, a BCP 47 tag, or '' for none. */
+  language?: string;
 }
 
 /** The font's lengths at a size. */
@@ -290,23 +292,42 @@ export class CanvasText {
     const face = { ...fontOf(style), size };
     const features: Record<string, number> = {};
     if (setting.kerning === 'none') features.kern = 0;
-    if (setting.caps) features[setting.caps] = 1;
+    // the context's `fontVariantCaps`, else the capitals its `font` names
+    const caps = setting.caps
+      ? [setting.caps]
+      : (style.fontVariantCaps ?? '')
+          .split(',')
+          .map((tag) => tag.split('=')[0])
+          .filter(Boolean);
+    for (const tag of caps) features[tag] = 1;
+    // small capitals the face does not have are its capitals set smaller
+    // (CSS Fonts 4, 6.2), as a document's text has them
+    const small = caps.includes('smcp') || caps.includes('c2sc');
+    const all = caps.includes('c2sc');
+    const synthesize = small && !hasSmallCaps(fonts, face, all);
+    if (synthesize) {
+      delete features.smcp;
+      delete features.c2sc;
+    }
+    const language = openTypeLanguage(setting.language);
     const shared = {
       ...face,
       ...(Object.keys(features).length ? { features } : {}),
+      ...(language ? { language } : {}),
     };
     const letter = setting.letterSpacing * scale;
     const word = setting.wordSpacing * scale;
     // word spacing is no property of a run, so each space is a run of its
     // own with the difference added to it
     const pieces = word ? text.split(/( )/).filter(Boolean) : [text];
-    const runs = pieces.map((piece) => {
+    const runs = pieces.flatMap((piece) => {
       const spacing = letter + (word && piece === ' ' ? word : 0);
-      return {
+      const run = {
         ...shared,
         text: piece,
         ...(spacing ? { letterSpacing: spacing } : {}),
       };
+      return synthesize ? smallCapsRuns(run, all) : [run];
     });
     return fonts.layout(runs, face, {
       wrap: false,
@@ -372,8 +393,11 @@ export class CanvasText {
     const size = style.fontSize;
     const lengths = this._lengths(fonts, style, size);
     if (!text) return { ...lengths, width: 0 };
-    const layout = this._layout(fonts, style, text, size, setting);
-    const width = this._advance(fonts, style, layout, text, size, setting);
+    let width = 0;
+    for (const piece of onOneLine(text)) {
+      const layout = this._layout(fonts, style, piece, size, setting);
+      width += this._advance(fonts, style, layout, piece, size, setting);
+    }
     return { ...lengths, width };
   }
 
@@ -416,6 +440,9 @@ export class CanvasText {
     setting: TextSetting,
     stroke: number,
   ): TextRaster | null {
+    const pieces = onOneLine(text);
+    if (pieces.length > 1)
+      return this._rasters(font, pieces, size, setting, stroke);
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
@@ -448,7 +475,231 @@ export class CanvasText {
       advance,
     };
   }
+
+  /** The rasters of a string's pieces (`onOneLine`) side by side on their
+   *  baseline, in the order the direction sets them. */
+  private _rasters(
+    font: string,
+    pieces: string[],
+    size: number,
+    setting: TextSetting,
+    stroke: number,
+  ): TextRaster | null {
+    const parts: TextRaster[] = [];
+    for (const piece of pieces) {
+      const part = this.raster(font, piece, size, setting, stroke);
+      if (!part) return null;
+      parts.push(part);
+    }
+    if (setting.direction === 'rtl') parts.reverse();
+    let above = 0;
+    let below = 0;
+    let left = 0;
+    let right = 0;
+    let at = 0;
+    for (const part of parts) {
+      above = Math.max(above, part.y);
+      below = Math.max(below, part.height - part.y);
+      left = Math.max(left, part.x - at);
+      right = Math.max(right, at + part.width - part.x);
+      at += part.advance;
+    }
+    const x = Math.ceil(left);
+    const y = Math.ceil(above);
+    const width = x + Math.ceil(right);
+    const height = y + Math.ceil(below);
+    const data = new Uint8Array(width * height);
+    at = 0;
+    for (const part of parts) {
+      const ox = Math.round(x + at - part.x);
+      const oy = y - Math.round(part.y);
+      for (let row = 0; row < part.height; row += 1) {
+        const ty = oy + row;
+        if (ty < 0 || ty >= height) continue;
+        for (let col = 0; col < part.width; col += 1) {
+          const v = part.data[row * part.width + col];
+          const tx = ox + col;
+          if (!v || tx < 0 || tx >= width) continue;
+          const i = ty * width + tx;
+          if (v > data[i]) data[i] = v;
+        }
+      }
+      at += part.advance;
+    }
+    const advance = parts.reduce((sum, part) => sum + part.advance, 0);
+    return { ...parts[0], width, height, data, x, y, advance };
+  }
 }
+
+/** A run cut where its letters turn to synthesized small capitals and
+ *  back: each that would be one is its capital at a share of the size, and
+ *  for `all-small-caps` the rest of the text too (`synthesizeSmallCaps` in
+ *  the inline layout, which a document's text is set by). */
+function smallCapsRuns<R extends { text: string; size?: number }>(
+  run: R,
+  all: boolean,
+): R[] {
+  const out: R[] = [];
+  let text = '';
+  let small = false;
+  const cut = (): void => {
+    if (!text) return;
+    out.push(
+      small
+        ? {
+            ...run,
+            text,
+            size: Math.round((run.size ?? 16) * SMALL_CAPS_SCALE),
+          }
+        : { ...run, text },
+    );
+    text = '';
+  };
+  for (const ch of run.text) {
+    const upper = ch.toUpperCase();
+    const becomes = (all || upper !== ch) && upper.length === ch.length;
+    if (becomes !== small) {
+      cut();
+      small = becomes;
+    }
+    text += becomes ? upper : ch;
+  }
+  cut();
+  return out;
+}
+
+/**
+ * A string cut after each character UAX #14 breaks a line at whatever
+ * follows — a line tabulation, a next line, a line or paragraph separator —
+ * which the engine would set on a line of its own. A context's text is one
+ * line (HTML 4.12.5.1.8, which takes only the ASCII white space for a
+ * space), so each piece is set alone and put after the one before, the
+ * character drawn as its glyph.
+ */
+function onOneLine(text: string): string[] {
+  return MANDATORY.test(text) ? text.split(AFTER_MANDATORY) : [text];
+}
+
+const MANDATORY = /[\v\x85\u2028\u2029]/;
+const AFTER_MANDATORY = /(?<=[\v\x85\u2028\u2029])/;
+
+/**
+ * The OpenType language system a BCP 47 tag is set in, which a font's
+ * `locl` forms go by — Turkish keeps its dotted i out of an `fi` ligature —
+ * or null for a language no font is likely to have a system of its own
+ * for, which is set as the script's default. The common ones of
+ * HarfBuzz's table (`hb-ot-tag-table.hh`), by the tag's language subtag,
+ * and Chinese by its script or region too.
+ */
+export function openTypeLanguage(tag: string | undefined): string | null {
+  if (!tag) return null;
+  const parts = tag.toLowerCase().split(/[-_]/);
+  const lang = parts[0];
+  if (lang === 'zh') {
+    if (parts.includes('hant') || parts.includes('tw')) return 'ZHT ';
+    if (parts.includes('hk') || parts.includes('mo')) return 'ZHH ';
+    return 'ZHS ';
+  }
+  return OPENTYPE_LANGUAGES[lang] ?? null;
+}
+
+const OPENTYPE_LANGUAGES: Record<string, string> = {
+  af: 'AFK ',
+  am: 'AMH ',
+  ar: 'ARA ',
+  az: 'AZE ',
+  ba: 'BSH ',
+  be: 'BEL ',
+  bg: 'BGR ',
+  bn: 'BEN ',
+  bo: 'TIB ',
+  bs: 'BOS ',
+  ca: 'CAT ',
+  crh: 'CRT ',
+  cs: 'CSY ',
+  cv: 'CHU ',
+  cy: 'WEL ',
+  da: 'DAN ',
+  de: 'DEU ',
+  dz: 'DZN ',
+  el: 'ELL ',
+  en: 'ENG ',
+  eo: 'NTO ',
+  es: 'ESP ',
+  et: 'ETI ',
+  eu: 'EUQ ',
+  fa: 'FAR ',
+  fi: 'FIN ',
+  fo: 'FOS ',
+  fr: 'FRA ',
+  ga: 'IRI ',
+  gd: 'GAE ',
+  gl: 'GAL ',
+  gu: 'GUJ ',
+  ha: 'HAU ',
+  he: 'IWR ',
+  hi: 'HIN ',
+  hr: 'HRV ',
+  hu: 'HUN ',
+  hy: 'HYE ',
+  id: 'IND ',
+  is: 'ISL ',
+  it: 'ITA ',
+  ja: 'JAN ',
+  ka: 'KAT ',
+  kk: 'KAZ ',
+  km: 'KHM ',
+  kn: 'KAN ',
+  ko: 'KOR ',
+  ku: 'KUR ',
+  ky: 'KIR ',
+  la: 'LAT ',
+  lo: 'LAO ',
+  lt: 'LTH ',
+  lv: 'LVI ',
+  mk: 'MKD ',
+  ml: 'MAL ',
+  mn: 'MNG ',
+  mo: 'MOL ',
+  mr: 'MAR ',
+  ms: 'MLY ',
+  mt: 'MTS ',
+  my: 'BRM ',
+  nb: 'NOR ',
+  ne: 'NEP ',
+  nl: 'NLD ',
+  nn: 'NYN ',
+  no: 'NOR ',
+  pa: 'PAN ',
+  pl: 'PLK ',
+  ps: 'PAS ',
+  pt: 'PTG ',
+  ro: 'ROM ',
+  ru: 'RUS ',
+  sa: 'SAN ',
+  sah: 'YAK ',
+  sd: 'SND ',
+  si: 'SNH ',
+  sk: 'SKY ',
+  sl: 'SLV ',
+  sq: 'SQI ',
+  sr: 'SRB ',
+  sv: 'SVE ',
+  sw: 'SWK ',
+  ta: 'TAM ',
+  te: 'TEL ',
+  tg: 'TAJ ',
+  th: 'THA ',
+  tr: 'TRK ',
+  tt: 'TAT ',
+  uk: 'UKR ',
+  ur: 'URD ',
+  uz: 'UZB ',
+  vi: 'VIT ',
+  xh: 'XHS ',
+  yo: 'YBA ',
+  zu: 'ZUL ',
+};
 
 /** Whether any of a coverage's edge pixels is covered. */
 function touchesEdge(data: Uint8Array, width: number, height: number): boolean {

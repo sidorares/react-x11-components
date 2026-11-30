@@ -140,6 +140,9 @@ export class ShapeAnimations {
   /** Where an element takes up its user space (`getBBox`), for a
    *  `transform-box: fill-box`; null where it cannot be measured. */
   bbox: ((el: Element) => ShapeBox | null) | null = null;
+  /** And its stroke bounding box, where it is a container: what is in it
+   *  grown by the strokes it has (`strokeBoxOf`). */
+  strokeBox: ((el: Element) => ShapeBox | null) | null = null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
@@ -334,6 +337,10 @@ export class ShapeAnimations {
     which: string | null,
     own: Record<string, string> | null,
   ): ShapeBox {
+    if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
+      const box = this.strokeBox?.(el) ?? null;
+      if (box) return box;
+    }
     if (which === 'fill-box' || which === 'stroke-box') {
       const box = this.bbox?.(el) ?? null;
       // the stroke's box is the fill's grown by half the stroke's width
@@ -376,6 +383,9 @@ export class ShapeAnimations {
     };
   }
 }
+
+/** The elements whose stroke box is what they hold's (`strokeBoxOf`). */
+const CONTAINERS = new Set(['g', 'a', 'switch', 'svg']);
 
 /** A length, or a percentage of `of`. */
 function lengthOf(len: Len, of: number): number {
@@ -516,49 +526,11 @@ const SVG_ARITY: Record<string, readonly number[]> = {
  * element by them.
  */
 export function svgTransformCss(text: string): string {
-  let at = 0;
+  const list = svgTransformFunctions(text);
+  if (!list) return 'none';
   const out: string[] = [];
-  const space = (): void => {
-    while (at < text.length && /[\s]/.test(text[at])) at += 1;
-  };
-  const separator = (): boolean => {
-    const from = at;
-    space();
-    if (text[at] === ',') {
-      at += 1;
-      space();
-    }
-    return at > from;
-  };
-  space();
-  while (at < text.length) {
-    // functions may stand with nothing between them (SVG 1.1, 7.6)
-    if (out.length) separator();
-    if (at >= text.length) break;
-    const name = /^[a-zA-Z]+/.exec(text.slice(at))?.[0];
-    const arity = name !== undefined ? SVG_ARITY[name] : undefined;
-    if (!name || !arity) return 'none';
-    at += name.length;
-    space();
-    if (text[at] !== '(') return 'none';
-    at += 1;
-    space();
-    const n: number[] = [];
-    while (text[at] !== ')') {
-      if (n.length) {
-        separator();
-        if (text[at] === ')') return 'none';
-      }
-      const number = SVG_NUMBER.exec(text.slice(at))?.[0];
-      if (number === undefined) return 'none';
-      at += number.length;
-      n.push(Number(number));
-      space();
-      if (at >= text.length) return 'none';
-    }
-    at += 1;
-    if (!arity.includes(n.length)) return 'none';
-    const px = (v: number): string => `${v}px`;
+  const px = (v: number): string => `${v}px`;
+  for (const { name, n } of list) {
     switch (name) {
       case 'matrix':
         out.push(`matrix(${n.join(',')})`);
@@ -584,9 +556,101 @@ export function svgTransformCss(text: string): string {
         out.push(`skewY(${n[0]}deg)`);
         break;
     }
-    space();
   }
   return out.length ? out.join(' ') : 'none';
+}
+
+/**
+ * A `transform` attribute as the matrix it comes to, in user units, read
+ * as `svgTransformCss` reads it; null for none, and for a list that is
+ * none of SVG's, which leaves the element untransformed.
+ */
+export function svgTransformMatrix(text: string): Matrix | null {
+  const list = svgTransformFunctions(text);
+  if (!list?.length) return null;
+  let m: Matrix = [1, 0, 0, 1, 0, 0];
+  const rad = (deg: number): number => (deg * Math.PI) / 180;
+  for (const { name, n } of list) {
+    let f: Matrix;
+    switch (name) {
+      case 'matrix':
+        f = [n[0], n[1], n[2], n[3], n[4], n[5]];
+        break;
+      case 'translate':
+        f = [1, 0, 0, 1, n[0], n[1] ?? 0];
+        break;
+      case 'scale':
+        f = [n[0], 0, 0, n[1] ?? n[0], 0, 0];
+        break;
+      case 'rotate': {
+        const c = Math.cos(rad(n[0]));
+        const sn = Math.sin(rad(n[0]));
+        const [cx, cy] = n.length === 3 ? [n[1], n[2]] : [0, 0];
+        f = [c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy];
+        break;
+      }
+      case 'skewX':
+        f = [1, 0, Math.tan(rad(n[0])), 1, 0, 0];
+        break;
+      default:
+        f = [1, Math.tan(rad(n[0])), 0, 1, 0, 0];
+    }
+    m = multiply(m, f);
+  }
+  return m;
+}
+
+/** A `transform` attribute's functions and their numbers, read by SVG's
+ *  grammar (SVG 1.1, 7.6); null for a list that is none of SVG's. */
+function svgTransformFunctions(
+  text: string,
+): { name: string; n: number[] }[] | null {
+  let at = 0;
+  const out: { name: string; n: number[] }[] = [];
+  const space = (): void => {
+    while (at < text.length && /[\s]/.test(text[at])) at += 1;
+  };
+  const separator = (): boolean => {
+    const from = at;
+    space();
+    if (text[at] === ',') {
+      at += 1;
+      space();
+    }
+    return at > from;
+  };
+  space();
+  while (at < text.length) {
+    // functions may stand with nothing between them (SVG 1.1, 7.6)
+    if (out.length) separator();
+    if (at >= text.length) break;
+    const name = /^[a-zA-Z]+/.exec(text.slice(at))?.[0];
+    const arity = name !== undefined ? SVG_ARITY[name] : undefined;
+    if (!name || !arity) return null;
+    at += name.length;
+    space();
+    if (text[at] !== '(') return null;
+    at += 1;
+    space();
+    const n: number[] = [];
+    while (text[at] !== ')') {
+      if (n.length) {
+        separator();
+        if (text[at] === ')') return null;
+      }
+      const number = SVG_NUMBER.exec(text.slice(at))?.[0];
+      if (number === undefined) return null;
+      at += number.length;
+      n.push(Number(number));
+      space();
+      if (at >= text.length) return null;
+    }
+    at += 1;
+    if (!arity.includes(n.length)) return null;
+    out.push({ name, n });
+    space();
+  }
+  return out;
 }
 
 /** Lists read, by their text: a drawing has the same few many times. */

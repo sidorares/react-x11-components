@@ -150,3 +150,29 @@ test("a frame's window counts its own frames and names them, by index and by nam
     true,
   ]);
 });
+
+test("a frame's window.name is its navigable's: it outlives the document, follows its attribute, and is nothing once the frame is gone", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f" name="A"></iframe><script>
+      var f = document.getElementById("f"), w = f.contentWindow;
+      var r = [w.name];
+      w.name = "B";
+      r.push(f.getAttribute("name"), w.name);
+      f.onload = function () {
+        f.onload = null;
+        r.push(f.contentWindow.name);
+        f.setAttribute("name", "C");
+        r.push(f.contentWindow.name);
+        f.remove();
+        r.push(w.name);
+        w.name = "D";
+        r.push(w.name, f.getAttribute("name"));
+        console.log("out " + JSON.stringify(r));
+      };
+      f.srcdoc = "<p>next</p>";
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['A', 'A', 'B', 'B', 'C', '', '', 'C']);
+});

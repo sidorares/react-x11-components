@@ -21,7 +21,14 @@
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import { diffFrames, takeFrame } from '../frame-store.js';
 import { numericTaken } from '../css/typed-om-numbers.js';
-import { parseFilter } from '../css/filter.js';
+import {
+  applyMatrices,
+  blurPixels,
+  colourFilter,
+  filterOutsets,
+  parseFilter,
+  runSteps,
+} from '../css/filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
@@ -163,6 +170,7 @@ import {
   highlightKey,
   matchesLang,
 } from '../css/cascade.js';
+import { languageOf } from '../css/cascade.js';
 import type { HighlightPseudoStyle } from '../css/cascade.js';
 import { uaStylesheet } from '../css/ua.js';
 import {
@@ -192,6 +200,12 @@ import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import {
+  counterStyleDescriptorText,
+  counterStyleDescriptorsWork,
+  counterStyleNameAllowed,
+  counterStyleRuleParts,
+} from '../css/counter-styles.js';
 import {
   mediaMatches,
   parseDeclarations,
@@ -392,12 +406,20 @@ const MEDIA_TAGS = new Set(['video', 'audio']);
 
 /** A context's setting of its text as it crosses: its direction, its
  *  spacings in CSS pixels, its kerning and its capitals. */
-const textSetting = ([direction, letter, word, kerning, caps]: string[]) => ({
+const textSetting = ([
+  direction,
+  letter,
+  word,
+  kerning,
+  caps,
+  language,
+]: string[]) => ({
   direction: direction === 'rtl' ? ('rtl' as const) : ('ltr' as const),
   letterSpacing: Number(letter) || 0,
   wordSpacing: Number(word) || 0,
   kerning: kerning ?? 'auto',
   caps: caps || null,
+  language: language ?? '',
 });
 
 /** The runtime's Web Crypto and its clock, which Node and Bun both have. */
@@ -1201,6 +1223,20 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** A `navigator.locks` op where this realm's locks are another thread's:
+   *  a worker's, whose page process holds the origin's (`page-channels.ts`),
+   *  which tells it what it was granted and what was stolen as
+   *  `__lockGranted` and `__lockStolen`. `client` is this realm's, which
+   *  its requests and releases go by. */
+  locks?(
+    origin: string,
+    client: string,
+    op: 'request' | 'release' | 'query',
+    id: number,
+    name: string,
+    exclusive: boolean,
+    flags: string,
+  ): Primitive;
   userAgent: string;
   language: string;
   /** The label of the encoding the host decoded the document from. */
@@ -1357,6 +1393,9 @@ const FRAME_SIZE = { width: 300, height: 150 };
  *  (`_loadsFrame`): a document that frames itself is refused before this, and a
  *  chain of others' stops here. */
 const MAX_FRAME_DEPTH = 32;
+/** An address whose document is a blank one or a `srcdoc`, with a query or
+ *  a fragment or neither: of the origin of what made it (HTML 7.1.1). */
+const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
  *  or an `::after`, and the highlights (`highlightKey`). */
@@ -2637,6 +2676,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
+  readonly frozen?: boolean;
 }
 
 /**
@@ -2715,6 +2756,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each frame's navigable's name (HTML 7.3.1, target name), where its
+   *  window set one or its `name` attribute changed: what the next document
+   *  it shows is named, whichever realm runs it. Its `name` attribute until
+   *  then (`DomHost.frameName`). */
+  readonly frameNames = new WeakMap<Element, string>();
   readonly inert = new WeakSet<Element>();
   /** The domain `document.domain` was set to (HTML 7.5.2), by the document
    *  whose origin it is (`DomHost._originRoot`): two documents are of one
@@ -3014,6 +3060,9 @@ export class DomHost {
   private _foreignSeen = -1;
   /** Where timers and fetches call back into the page. */
   entries: Entries | null = null;
+  /** The document in the back-forward cache let go of, with the page it is
+   *  in (`ScriptRunner._letGo`): what it holds another asked about. */
+  letGo: (() => void) | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -6094,6 +6143,30 @@ export class DomHost {
         return declarationText(text(a));
       case 'blockSet':
         return withDeclaration(text(a), text(b), text(c), d);
+      // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
+      // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
+      // each serialized, or null where its name is no counter style's
+      case 'counterStyle': {
+        const rule = text(a);
+        const open = rule.indexOf('{');
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = counterStyleRuleParts(
+          rule.slice(0, open).replace(/^@counter-style/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null ? null : JSON.stringify(parts);
+      }
+      // a descriptor's value as its grammar takes it, serialized, or null
+      case 'counterStyleValue':
+        return counterStyleDescriptorText(text(a), text(b));
+      case 'counterStyleName':
+        return counterStyleNameAllowed(text(a));
+      // whether descriptors make a rule its system can count with
+      case 'counterStyleWorks':
+        return counterStyleDescriptorsWork(JSON.parse(text(a)));
       // a keyframe's block, without what no keyframe takes: the animation
       // properties but its timing function and its composition (CSS
       // Animations 1, 3; CSS Animations 2, 4), dropped as they are read,
@@ -7096,6 +7169,73 @@ export class DomHost {
           parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
           undefined
         );
+      // how far past what a draw paints its filter reaches, as `[left, top,
+      // right, bottom]`, or '' where the filter does nothing to it
+      case 'canvasFilterOf': {
+        const list = parseFilter(text(a), {
+          em: Number(b) || 10,
+          rem: 16,
+          vw: 0,
+          vh: 0,
+          scale: 1,
+        });
+        if (!colourFilter(list ?? null)) return '';
+        const out = filterOutsets(list ?? null);
+        return JSON.stringify(
+          out ? [out.left, out.top, out.right, out.bottom] : [0, 0, 0, 0],
+        );
+      }
+      // a context's filter run over the pixels a draw was painted on, in a
+      // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
+      // its height and the context's font size, which an em is of, and `d`
+      // its straight RGBA pixels as base64. Null for a list that does
+      // nothing, which leaves the layer as it is
+      case 'canvasFilterRun': {
+        const [width, height, em] = text(b).split(',').map(Number);
+        const list = parseFilter(text(a), {
+          em,
+          rem: 16,
+          vw: 0,
+          vh: 0,
+          scale: 1,
+        });
+        const filter = colourFilter(list ?? null);
+        if (!filter) return null;
+        const bytes = Buffer.from(text(c), 'base64');
+        const data = new Uint8ClampedArray(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.length,
+        );
+        if (data.length !== width * height * 4) return null;
+        if (filter.steps) {
+          // a shadow's colour as the context reads one, a system colour
+          // among them; its `currentColor` is the canvas's colour, which
+          // the context's own colours never are: black where none is known
+          const steps = filter.steps.map((step) =>
+            step.kind !== 'shadow'
+              ? step
+              : {
+                  ...step,
+                  color: /^currentcolor$/i.test(step.color)
+                    ? 'black'
+                    : canvasColorValue(step.color),
+                },
+          );
+          runSteps(data, width, height, steps);
+        } else {
+          if (filter.matrices.length) {
+            applyMatrices(data, data, filter.matrices);
+          }
+          if (filter.blur > 0) blurPixels(data, width, height, filter.blur);
+        }
+        if (filter.alpha < 1) {
+          for (let i = 3; i < data.length; i += 4) data[i] *= filter.alpha;
+        }
+        return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+          'base64',
+        );
+      }
       case 'canvasColor': {
         const value = canvasColorValue(text(a));
         const rgba = rgbaOf(value);
@@ -7332,6 +7472,14 @@ export class DomHost {
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
+      }
+      // a frame's navigable's name, which its window reads and sets
+      case 'frameName': {
+        const frame = this._element(a);
+        if (b !== undefined && b !== null) {
+          this._s.frameNames.set(frame, text(b));
+        }
+        return this.frameName(frame);
       }
       case 'frameDocument': {
         const doc = this._frameDocument(this._element(a));
@@ -8336,7 +8484,10 @@ export class DomHost {
       case 'canvasTextNow': {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
-        return `${fonts.generation},${fonts.direction(this._canvasOf(a))}`;
+        const canvas = this._canvasOf(a);
+        // and its language, which a context's `lang` of `inherit` takes
+        const language = canvas ? languageOf(canvas).replace(/,/g, '') : '';
+        return `${fonts.generation},${fonts.direction(canvas)},${language}`;
       }
       case 'canvasMeasure': {
         const answer = this._canvasFonts(a)?.measure(
@@ -9488,6 +9639,17 @@ export class DomHost {
       // a page's `navigator.locks` (`page-channels.ts`)
       case 'lockRequest':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'request',
+            Number(a),
+            text(b),
+            c === true,
+            text(d),
+          );
+        }
         return requestLock(
           this._origin(),
           {
@@ -9497,17 +9659,40 @@ export class DomHost {
             client: this._lockClient,
             granted: this._lockGranted,
             stolen: this._lockStolen,
+            frozen: () => !!this.entries?.frozen,
+            evict: () => this.letGo?.(),
           },
           text(d).includes('i'),
           text(d).includes('s'),
         );
       case 'lockRelease':
-        if (!this.originless) {
-          releaseLock(this._origin(), Number(a), this._lockClient);
-        }
+        if (this.originless) return null;
+        if (this._seams.locks) {
+          const origin = this._origin();
+          this._seams.locks(
+            origin,
+            this._lockClient,
+            'release',
+            Number(a),
+            '',
+            false,
+            '',
+          );
+        } else releaseLock(this._origin(), Number(a), this._lockClient);
         return null;
       case 'lockQuery':
         this._holdsLocks();
+        if (this._seams.locks) {
+          return this._seams.locks(
+            this._origin(),
+            this._lockClient,
+            'query',
+            0,
+            '',
+            false,
+            '',
+          );
+        }
         return queryLocks(this._origin());
       case 'lockClient':
         return this._lockClient;
@@ -9956,6 +10141,14 @@ export class DomHost {
       });
       if (target instanceof Element)
         this._renderBlocking.changed(target, name!);
+      // a frame's `name` set is its navigable's name (HTML 4.8.5)
+      if (
+        name === 'name' &&
+        target instanceof Element &&
+        (target.name === 'iframe' || target.name === 'frame')
+      ) {
+        this._s.frameNames.set(target, target.attribs.name ?? '');
+      }
       if (
         target instanceof Element &&
         target.name === 'details' &&
@@ -11492,6 +11685,12 @@ export class DomHost {
     return this._reaches(frame) ? doc : null;
   }
 
+  /** A frame's navigable's name: what its windows set, else its element's
+   *  `name` (HTML 7.3.1). */
+  frameName(frame: Element): string {
+    return this._s.frameNames.get(frame) ?? frame.attribs.name ?? '';
+  }
+
   /** Whether a frame's document is of this document's origin: where it was
    *  loaded from, unless its sandbox gave it an origin of its own. */
   private _reaches(frame: Element): boolean {
@@ -11521,7 +11720,7 @@ export class DomHost {
       if (!holder) break;
       const flags = this._s.sandboxes.get(doc) ?? 0;
       const at = this._frameAt.get(holder) ?? 'about:blank';
-      const blank = at === 'about:blank' || at === 'about:srcdoc';
+      const blank = BLANK_OR_SRCDOC.test(at);
       out.push(
         flags & SB_ORIGIN
           ? 'null'
@@ -11557,7 +11756,9 @@ export class DomHost {
   /** Whether an address is the page's own origin's: `about:blank` is the
    *  origin of the document that made it (HTML 7.1.1). */
   private _sameOrigin(url: string): boolean {
-    if (url === 'about:blank' || url === 'about:srcdoc') return true;
+    // with a query or a fragment as much as without: a fragment a frame's
+    // `location.hash` or `pushState` gave its blank is still that blank
+    if (BLANK_OR_SRCDOC.test(url)) return true;
     // an opaque origin is no other, a `file:` page's frame included, as
     // Chromium and Firefox have them
     const origin = this._origin();
@@ -11816,6 +12017,13 @@ export class DomHost {
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
     // it is
+    // an `about:blank` with a query or a fragment is a blank document as much
+    // as one with neither, at that address, and nothing to fetch
+    let blankAt: string | null = null;
+    if (src && /^about:blank(?:[?#]|$)/i.test(src)) {
+      blankAt = src;
+      src = null;
+    }
     const foreign = !!src && !blob && !this._sameOrigin(src);
     // a cross-origin document breaks the contiguous same-origin joint the
     // Navigation API shows: forget the window and session this realm kept
@@ -11826,7 +12034,7 @@ export class DomHost {
     }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
-        if (src) this._frameAt.set(frame, src);
+        if (src ?? blankAt) this._frameAt.set(frame, (src ?? blankAt)!);
         // an `<iframe>` whose first document is `about:blank` runs its load
         // event steps as it is put in (HTML 4.8.5, "process the iframe
         // attributes" with initialInsertion), before the script that put it
@@ -11853,6 +12061,7 @@ export class DomHost {
           // opaque URL another origin to the policy (HTML 7.4.2.2)
           const referrer = this._frameReferrer(frame, 'about:blank');
           this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+          if (blankAt) this._frameAt.set(frame, blankAt);
         }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing

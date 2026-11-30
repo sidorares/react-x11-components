@@ -463,6 +463,7 @@ export class ScriptRunner {
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
+    this.host.letGo = () => this._letGo();
     this.host.scriptConnected = (request) => this.add(request);
     if (arrival) {
       // told once the page's code is done, where it is running: the host
@@ -553,7 +554,7 @@ export class ScriptRunner {
     // a window goes by the name it was opened under, and a frame's by its
     // element's, whichever document it shows
     const name = _link
-      ? _link.frame.attribs.name
+      ? _link.parent.host.frameName(_link.frame)
       : !slot && _options.windowName;
     if (name) {
       this.engine.call('__windowNamed', [name]);
