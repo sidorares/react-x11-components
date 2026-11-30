@@ -766,10 +766,24 @@ export function parseWeight(value: string, inherited: number): number {
       return 700;
     // Relative weights are relative to the *parent's* computed weight, which
     // is why this takes it rather than reading a constant.
+    // CSS Fonts 4, 2.2's table, which keeps a weight past either end as
+    // it is
     case 'bolder':
-      return inherited >= 600 ? 900 : inherited >= 400 ? 700 : 400;
+      return inherited < 350
+        ? 400
+        : inherited < 550
+          ? 700
+          : inherited < 900
+            ? 900
+            : inherited;
     case 'lighter':
-      return inherited >= 700 ? 400 : inherited >= 500 ? 300 : 100;
+      return inherited < 100
+        ? inherited
+        : inherited < 550
+          ? 100
+          : inherited < 750
+            ? 400
+            : 700;
     default: {
       const n = Number(v);
       return Number.isFinite(n) ? Math.max(1, Math.min(1000, n)) : inherited;

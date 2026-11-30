@@ -1572,6 +1572,7 @@ test("a box's leading is split as a browser splits it: the half above rounded do
     ({
       fontFamily: 'Blink',
       fontSize,
+      textSize: fontSize,
       fontWeight: 400,
       fontStyle: 'normal',
       lineHeight,

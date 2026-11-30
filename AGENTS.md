@@ -1977,7 +1977,14 @@ computed face and size, the page's where it set its own (`font: inherit`).
 `<textinput>` and `<textarea>` are elements rather than components and draw
 no frame of their own, so the component supplies one from those tokens — a
 form in a document and a form in the window around it have to be the same
-height. Two things are not widgets
+height.
+**A control runs along its own lines**: a field, a button or a range in a
+vertical writing mode of its own is measured as a horizontal one and its box
+turned (`Builder._replaced`), so it is as tall as the horizontal one is wide,
+and the UA sheet sizes a `<meter>` and a `<progress>` by `inline-size` and
+`block-size`. One a vertical flow's frame holds is not turned again: the
+frame's turn is what makes it tall.
+Two things are not widgets
 of the palette's: a `<button>`, whose content is the document's and which is
 drawn like any box (its press reported through `onControlChange`), and a
 field the page styled — a border, a background, or `appearance: none`
@@ -4048,9 +4055,11 @@ regenerate it, do not write it by hand. A composed shorthand reads these
 longhands from the record and not the fields, or it reads what layout reads.
 One sent with them joins `COMPUTED_SHORTHANDS` in the facade, or a page that
 copies a style item by item sets it over them. **And what `cssomAt` answers stays a fast
-object**, its literal under 128 keys with the rest added after it, or every
-`getComputedStyle` of a page takes three times as long with nothing failing
-but the one test that asks V8. The facade reads a property of the parsed
+object**, copied at its end into an object a constructor made for its keys
+(`fastRecord`), or every `getComputedStyle` of a page takes three times as
+long with nothing failing but the one test that asks V8. A literal and the
+names added after it come to a dictionary past some 255 keys, whatever the
+literal holds, and three PRs a key each crossed that in one batch. The facade reads a property of the parsed
 record, and makes its lists only where a page asks for them: built at every
 read, they were most of what a read cost a page.
 
@@ -4079,6 +4088,15 @@ line's and an inline flex box's first. The legacy rule that stands a block
 container that clips on its bottom margin edge is `auto`'s alone, and
 `vertical-align` sets the property back to `auto` (`applyDeclaration`), since
 it is its shorthand.
+
+**An inline box's `text-box-trim` trims its content area and nothing else**
+(`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
+backgrounds and borders are drawn over (`InlineDecoration`), each side to the
+edge `text-box-edge` names in its own font (`edgeMetric`, which a block's
+trim of its first and last lines reads too), on every line it is on. Its
+line keeps the height it had. A line's over side is the frame's top in both
+vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
+the start trims the under side.
 
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
@@ -4599,6 +4617,28 @@ each styled all of the page again. Six things are load-bearing:
   parse, in order, and its `document.write` is the fragment the host puts
   after the script. An `async` script queued behind one of them waits for
   that pass, as it always did.
+- **A frame's document a script opened is read as it is written, by a
+  parser of its own** (`DomHost._frameWrite`, HTML 8.4.2 and 8.4.3): a
+  yielding `HtmlSource` per document, whose inline scripts run inside the
+  `write` that closed them and whose scripts with a source hold the parse
+  until the runner has fetched them (`frameScriptSource`), each in the
+  page's realm with the frame's window for its names (`__frameScript`,
+  `scoped`). The parser builds in a tree of its own, so **anything new it
+  makes reaches the frame's document through `_frameParsed`**, which moves
+  what it made at the top in and tells each node as `_put` does: a node it
+  put in without that is in no record, no index and no `_connected`. The
+  scripts it made are its own to run (`_frameParserMade`), and one a script
+  puts into such a document runs from `_prepareFrameScript`. Where the host
+  has no parser for it, `close` still fills the document whole
+  (`fillDocument`), through `_writtenLive`. **A document that takes a realm
+  as its writing ends is never this parser's** (`_takesRealmWritten`): run
+  here, in the page's realm with the frame's window for their names, a
+  `var` one script declares is the function's and gone for the next, and a
+  cross-origin message to the document reaches no listener. So the parser
+  has the documents no realm is made for, and WPT's execution-timing 070 to
+  075 and 101, which write into a frame that does take one and look at what
+  ran before `write` returned, wait for that realm to be made as the writing
+  starts.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
@@ -4620,9 +4660,10 @@ so only the scan ever sees them. Five things are load-bearing.
   for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
-  content, and what a drawing or a formula holds, a `<script href>` among
-  it, are asked for by nobody here, since the parse reads a drawing's
-  `<script>` by its `src` and asks for no drawing's `<image>`.
+  content, and what a drawing or a formula holds but a drawing's
+  `<script>`, which goes by its `href` (`scriptUrlOf`), are asked for
+  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
+  `SvgView` draws none.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -4775,6 +4816,16 @@ profile, per-host pacing,
 `file:` only for `file:` pages, no mixed content (a secure page's
 stylesheets and fonts over an insecure connection are blocked and its images
 upgraded, as a browser has it), no cookies.
+
+**Mixed Content holds at every hop, and by who asks** (`mixedContent`, its
+`element`). `load` holds each redirect to it as it holds the first request
+(`nextHop`), and so does a frame's navigation (`_loadFrame`, through
+`prohibitsMixedContent`), where an `<iframe>`, and an `<object>` that may
+hold a document, were sent to an insecure URL at either hop. An image is
+upgradeable only as an `<img>`'s: an `<object>`'s or an `<embed>`'s is
+blockable, since its destination is no image's. **Anything new that sends a
+secure document's request holds each hop to Mixed Content, and says which
+element asked.**
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -6991,6 +7042,9 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
+Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
+So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
@@ -7008,6 +7062,13 @@ answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
 And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
 The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
+
+**An element's `font-size-adjust` sets its text at a size of its own, and
+nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
+The cascade works it out as a style is finished (`_settleAdjust`): the first available font's metric over `font-size`, against the aspect the property says, a `from-font` made the number it is so that a child inherits it.
+`ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
+So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
+A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
@@ -7172,8 +7233,10 @@ load-bearing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an `HTMLStyleElement` to a page. So
-  `document.scripts` lists a drawing's, which no engine does, and it reads `src`
-  where all three read `href`. A `<style>` or a `<script>` is asked
+  `document.scripts` lists a drawing's, which no engine does. Its source is its
+  `href`, as all three read it, and never its `src`: **anything that asks where a
+  script's source is asks `scriptUrlOf`**, never `attribs.src`, since it
+  goes by where the element stands (`namespaceOf`). A `<style>` or a `<script>` is asked
   `isStyleOrScript` and never `isForeign`, or a sheet a script makes with
   `createElementNS` is none.
 - **A title is the first of HTML's, wherever it stands**, and a drawing's only
@@ -7294,8 +7357,7 @@ them, a `</b` at the end of the input; processing instructions, which Chrome alo
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
-meets them in a frame's document, which is parsed whole before they run, and in
-one `document.write` fills, which is parsed at `close` and runs them only then.
+meets them in a frame's document, which is parsed whole before they run.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,
@@ -7741,6 +7803,25 @@ Garden's design list, a card hovered to `scale(1.01)`, cast its glow 20px
 left of itself on macOS, where every box is drawn through its matrix.
 `PaintOptions.matrix` is the matrix the context draws through, and a box
 painted on a surface as it was laid out (`onSurface`) has none.
+
+**A motion path is one of a box's transforms, and only layout can say what
+it is** (`css/motion.ts`, CSS Motion Path 1). `offset-path` and the
+properties with it place the box's anchor point on a path and turn it the
+way the path goes there, after `translate`, `rotate` and `scale` and before
+`transform`, about the same origin. Where that is turns on where the box is
+in its containing block, so the cascade only reads the properties
+(`style.motion`), and layout works the transform out as it moves each box by
+its transforms (`placeOnPath`, in `applyRelativeOffsets`) and keeps it by the
+box (`setOffsetMatrix`): a matrix of the plane in the coordinates centred on
+the origin, the form `matrixOf` multiplies the rest in. So **anything that
+reads a box's transform hands `matrixOf`, `matrix4Of` and `linearOf` the
+box's `offsetMatrixOf`**, or it reads the box as though it had no path: a
+style alone cannot say, and `linearOf` keeps nothing by a style that has one.
+A `path()` is laid down from the box's own corner, as all three engines lay
+it down, and every other path in the containing block's reference box,
+moved into the box's coordinates; each is lines and cubic curves, an arc a
+quarter turn at most, whose direction is the curve's own and not a chord's,
+since a turn a tenth of a degree out moves a box's far corner a pixel.
 
 **Out of the plane, `placedMatrix` is a projection, and only one context
 draws through one.** A style out of the plane — by a function of its list,
@@ -8522,12 +8603,55 @@ nor in one, and no video is mounted in one: neither runs the matrices.
 The core seam that lifts the round trip — `ctx.filter` — is planned in
 `docs/prd-filter.md`.
 
+**An SVG `<filter>` is a graph this package runs over pixels read back**
+(`src/html/css/svg-filter.ts`): no context here runs one, ntk's least of
+all, and `SvgView` draws nothing of a filtered element. `compileFilter`
+reads a `<filter>` for one element as it is drawn — the region and each
+primitive's subregion in device pixels, from the units, the element's
+bounding box and the matrix its user space is drawn through — and
+`runFilter` runs the primitives over premultiplied planes, each in its
+`color-interpolation-filters` space. Both are pure, and held with no
+display. An HTML box's `url()` is a step of its `filter` list
+(`FilterStep`'s `svg`, compiled for the box into a `graph` by
+`graphStepsFor`), run over the read the colour functions are run over, so
+everything above holds for it. A drawing's element goes another way, since
+`SvgView` hands nothing over but a `<foreignObject>`: the copy stands an
+object for it (`DrawingFilter`), in a group with what comes after the
+filter — its transform, clip, mask and opacity — and the document draws it
+when `SvgView` hands the object over (`drawingFilterPainter`): the element
+alone on a surface the region's size, from a tree of the copy's ids undrawn
+and the element in what it inherits (`solo`), read back, filtered and drawn
+in place. Four things are load-bearing. **A `url()` that names no `<filter>`
+has the whole list ignored** (Filter Effects 1, 4), so a list is compiled
+before anything is read, and null from `compileFor` paints the box as it
+is, where `'none'` — a region of no area, a filter of no primitive — paints
+nothing. **A region is ink**: a box's bounds take its filters' regions in
+(`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
+**What an `feImage` names is read with the source**, drawn below it a
+region's height apart on the one surface (`CompiledFilter.stacked`), since
+a second read would land a round trip apart from the first. And **a drawing
+with a filter in it keeps no raster, and is asked so before it is drawn**
+(`filteredWith`): what it shows arrives after the paint that asked for it, and
+a paint asks before the first draw has read the tree. Worked out in that draw,
+a drawing made again after a page's change was painted as one with no filter,
+and its filtered elements drew nothing; asked of the attributes alone, so was
+one whose filter a rule gives. **Anything new that decides how a drawing is
+drawn asks `filteredWith(shapes)`**, never `hasFilters`.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
 the blur's deviation two pixels across, its edges mirrored out — through a
-surface's `filter`, `blur()` and all, which react-x11's native context runs
-and ntk's does not. Three things are load-bearing. **A paint that makes a
+surface's `filter`, `blur()` and all, which react-x11's native context runs.
+Where it runs none — ntk's — the padded surface is read back through the
+`FilterStore` and the colour functions and the blur run over the pixels
+(`readBackdrop`), keyed by `treeGeneration()`, so a change anywhere asks
+for a new read, and the surface it is drawn from is the store's, which the
+paint does not destroy (`Backdrop.kept`): destroyed, the next paint drew
+another surface's pixels. **The canvas is painted into the backdrop**
+(`groundCanvas`): the window's ground is under the document and in no
+surface of it, so a page's white under `brightness(50%)` came out white.
+Three more things are load-bearing. **A paint that makes a
 backdrop stops at its box**: `paintBox` returns there, and `stoppingAt`
 drops every draw after it, so a thing painted after the box from outside
 `paintBox` — the root box's outline is one — stays out. **A backdrop is
@@ -8767,6 +8891,14 @@ shadow, are drawn from a copy of ntk's layout whose runs are cut at the
 highlight's characters (`cutRun`, `inColours`, `onlyOf`), since ntk's text
 shadow sets each run on a whole pixel and a cast glyph came out a pixel
 aside; other engines cast, clipped to the bands.
+A highlight's background is handed to paint as a colour a context takes,
+never `currentColor`: the cascade works it out with the highlight's own
+colour, the originating element's where no highlight up the chain sets one
+(`highlightBackground`), and keeps the colour as it computed
+(`backgroundWaits`) for a highlight that inherits it to work out again with
+its own. **Anything new a highlight hands paint in a colour goes through
+the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
+drawn blank.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -9665,7 +9797,10 @@ its parent in the page's axes, and lays its frame out in the flow's
 (`layoutFramed` in `block.ts`): the frame as wide as the root is tall, fit
 to its content within the room down the page — the containing block's
 height, or the viewport's, which marks the layout as reading it
-(`readsViewportHeight`) — and the root as wide as the frame came to down its
+(`readsViewportHeight`), or its width for a horizontal box in a vertical
+flow's frame, whose lines run across the page (`frameRunsAcross`), and a
+percentage of that size, which the containing block does not have, is of
+the same room — and the root as wide as the frame came to down its
 block axis, which is the root's intrinsic width at its least and its most
 (`intrinsicWidth`). In a block's flow, where `auto` would fill the line,
 `framedWidth` lays the frame out before the root is placed and takes the
@@ -9974,10 +10109,14 @@ not to be put back. Nor into the root's own frame when the root's flow is
 put back: the frame is placed in its root turned, so its box is not where it
 draws, and mirrored in the root it took every horizontal block's text out
 of its border (`reflectFrame` skips a child in `FRAME_ROOTS`). A block in
-the flow, or relatively positioned, and a grid's item have one there
-(`holdsTurnBack`); a float and a box at its static position are placed from
-where the flow was put back across, which a frame of their own does not yet
-follow, and are laid out turned with the flow.
+the flow, or relatively positioned, a grid's item, and an absolute or a
+fixed box, which is placed after the flow was put back across
+(`placedAfterReflection`) and moves whole with its frame, have one there
+(`holdsTurnBack`); a float is placed from where the flow was put back
+across, which a frame of its own does not yet follow, and is laid out turned
+with the flow. Laid out turned, the absolute horizontal sentences of WPT's
+`sizing-orthog-*-in-htb` references in a `vertical-lr` root ran down the
+page.
 
 **A box positioned in a `vertical-lr` frame is placed after the frame was
 put back across, and is not put back itself** (`placedAfterReflection`, in

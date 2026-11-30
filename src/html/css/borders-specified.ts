@@ -91,7 +91,10 @@ export function colorSpecified(value: string): string | null {
 
 /** A length not below nought, as kept: `0` is `0px`; null for none. With
  *  `percent`, a percentage too. */
-function lengthSpecified(token: string, percent: boolean): string | null {
+export function lengthSpecified(
+  token: string,
+  percent: boolean,
+): string | null {
   const t = token.trim();
   if (MATH.test(t)) {
     const v = parseLength(t, CHECK);
@@ -112,13 +115,13 @@ function lengthSpecified(token: string, percent: boolean): string | null {
 
 /** A `<line-width>` (3.2, and CSS Borders 4's `hairline`): a keyword or a
  *  length not below nought. */
-function widthSpecified(token: string): string | null {
+export function widthSpecified(token: string): string | null {
   const w = token.trim().toLowerCase();
   if (w === 'thin' || w === 'medium' || w === 'thick' || w === 'hairline')
     return w;
   return lengthSpecified(token, false);
 }
-const styleSpecified = (token: string): string | null => {
+export const styleSpecified = (token: string): string | null => {
   const w = token.trim().toLowerCase();
   return STYLES.has(w) ? w : null;
 };
@@ -146,7 +149,7 @@ function shortest(v: readonly string[]): string {
 
 /** `border` or a side's: a width, a style and a colour in any order, each
  *  once, each left at its initial value where it is not said. */
-function lineOf(value: string): [string, string, string] | null {
+export function lineOf(value: string): [string, string, string] | null {
   const words = splitValue(value.trim()).filter(Boolean);
   if (!words.length || words.length > 3) return null;
   let width: string | null = null;
@@ -172,7 +175,7 @@ function lineOf(value: string): [string, string, string] | null {
   }
   return [width ?? 'medium', style ?? 'none', color ?? 'currentcolor'];
 }
-const lineText = ([w, s, c]: readonly string[]): string => {
+export const lineText = ([w, s, c]: readonly string[]): string => {
   const parts = [
     w === 'medium' ? '' : w,
     s === 'none' ? '' : s,
