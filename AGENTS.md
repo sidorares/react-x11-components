@@ -4780,8 +4780,12 @@ closes a way out a DOM binding opens by accident:
   runs for a key that is no array index, and own keys are the indices and a
   page's expandos, never the facade's fields: **anything new the facade keeps
   on a wrapper begins with `_`**, or `Object.getOwnPropertyNames(form)` lists
-  it. A form's named properties override its members, which the facade reads
-  itself, so they are not here.
+  it. A form's named properties (`formNamedItem`, HTML 4.10.3) are found only
+  for a name nothing on its prototype chain has, and never for one that
+  begins with `_`: HTML has them override its members, and the facade reads
+  those members itself through the proxy, so `<input name=submit>` would take
+  `submit()` from the facade's own code. **Anything new the facade reads off a
+  form reads a member or a `_` field**, never a name a control could have.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
