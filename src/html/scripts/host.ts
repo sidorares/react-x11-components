@@ -451,6 +451,11 @@ const nextAlphaVersion = (): number => (alphaEpoch += 1);
 /** A `<canvas>`'s pixels as the page's script drew them (`canvasPut`):
  *  straight RGBA, and a count of the changes, which a view that draws them
  *  re-renders on. */
+
+/** The user's events that end Largest Contentful Paint (Largest Contentful
+ *  Paint 1, 3.3: an input, or a scroll), as `<Html>` tells them. */
+const LCP_ENDS = new Set(['keydown', 'mousedown', 'pointerdown', 'wheel']);
+
 export interface CanvasPixels {
   width: number;
   height: number;
@@ -1091,6 +1096,10 @@ export interface HandleInternals {
    *  1 something paintable, 2 something contentful, null with no document
    *  (`HtmlViewNode.paintTiming`). */
   paintTiming?(): 0 | 1 | 2 | null;
+  /** What Largest Contentful Paint counts of what the document paints now
+   *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
+  contentCandidates?(): { el: Element; url: string; size: number }[];
+  contentKey?(): string;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -3395,6 +3404,9 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // the user's first input or scroll ends Largest Contentful Paint (Largest
+    // Contentful Paint 1, 3.3): what paints after it is no candidate
+    if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
     // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
     // a document's fully active state changes, its focused area of the
     // document will stay the same"): the blur `<Html>` reports as it is
@@ -4220,6 +4232,80 @@ export class DomHost {
    *  mark (`paintTiming`), and what it was last answered. */
   private _paintsOwed = false;
   private _paintsSeen: 0 | 1 | 2 = 0;
+  /**
+   * Largest Contentful Paint (`lcp`): whether candidates are still looked
+   * for, the content each element was a candidate with (an image's URL, ''
+   * for its text), each considered once whatever it later becomes, the
+   * largest reported, and when each candidate not yet reported was first
+   * found painted, which an image's `loadTime` is. The boxes are walked
+   * again only where `contentKey` moved (`_lcpWalk`).
+   */
+  private _lcpOn = true;
+  private _lcpSeen = new WeakMap<Element, Set<string>>();
+  private _lcpLargest = 0;
+  private _lcpFound = new WeakMap<Element, Map<string, number>>();
+  private _lcpWalked: {
+    key: string;
+    found: { el: Element; url: string; size: number }[];
+  } | null = null;
+  /** Whether a candidate is waiting for the page's next frame to report. */
+  private _lcpOwed = false;
+
+  /** What the document paints that Largest Contentful Paint counts, walked
+   *  again only where its key moved; each candidate's first sighting is
+   *  noted. */
+  private _lcpWalk(): { el: Element; url: string; size: number }[] {
+    const key = this._handle.contentKey?.() ?? '';
+    if (key && this._lcpWalked?.key === key) return this._lcpWalked.found;
+    const found = this._handle.contentCandidates?.() ?? [];
+    // a layout the walk itself did moves the key: what it answers is the
+    // key after it
+    this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
+    const at = performance.now();
+    for (const c of found) {
+      if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
+      let times = this._lcpFound.get(c.el);
+      if (!times) this._lcpFound.set(c.el, (times = new Map()));
+      if (!times.has(c.url)) times.set(c.url, at);
+    }
+    return found;
+  }
+
+  /** Whether a candidate not yet considered paints larger than the largest
+   *  reported, which a frame reports (`lcp`). */
+  private _lcpWaiting(): boolean {
+    if (!this._lcpOn) return false;
+    for (const c of this._lcpWalk()) {
+      if (c.size <= this._lcpLargest) continue;
+      if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
+    }
+    return false;
+  }
+
+  /** The largest of the candidates this frame paints for the first time,
+   *  where it is larger than every one before (Largest Contentful Paint 1,
+   *  3.4, one entry a frame), as `[id, size, url, loadTime]`; every one of
+   *  them is considered, and none is again. */
+  private _lcpTake(): [number, number, string, number] | null {
+    this._lcpOwed = false;
+    if (!this._lcpOn) return null;
+    let best: { el: Element; url: string; size: number } | null = null;
+    for (const c of this._lcpWalk()) {
+      let seen = this._lcpSeen.get(c.el);
+      if (seen?.has(c.url)) continue;
+      if (!seen) this._lcpSeen.set(c.el, (seen = new Set()));
+      seen.add(c.url);
+      if (c.size > this._lcpLargest && (!best || c.size > best.size)) {
+        best = c;
+      }
+    }
+    if (!best) return null;
+    this._lcpLargest = best.size;
+    const loaded = best.url
+      ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
+      : 0;
+    return [this.idOf(best.el), best.size, best.url, loaded];
+  }
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
   private _slotsWatched = false;
@@ -4246,6 +4332,14 @@ export class DomHost {
         this.entries.call('__rendering', null);
         return;
       }
+    }
+    // a candidate for Largest Contentful Paint the page has yet to hear of,
+    // which only a paint shows
+    if (!this._lcpOwed && this._lcpWaiting()) {
+      this._lcpOwed = true;
+      this._viewportsWoken = true;
+      this.entries.call('__rendering', null);
+      return;
     }
     for (const [id, was] of this._viewports) {
       if (this._viewportKey(id) === was) continue;
@@ -8655,6 +8749,12 @@ export class DomHost {
         const state = this._handle.paintTiming?.() ?? null;
         this._paintsSeen = state ?? 0;
         return state;
+      }
+      // Largest Contentful Paint's entry for this frame, if it has one:
+      // `[id, size, url, loadTime]`, or null
+      case 'lcp': {
+        const taken = this._lcpTake();
+        return taken ? JSON.stringify(taken) : null;
       }
       // what a render-blocking element fetches settled
       case 'renderUnblock': {

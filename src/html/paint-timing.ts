@@ -196,3 +196,189 @@ function transparent(color: string): boolean {
   const m = /^rgba\(.*,\s*([\d.]+)\)$/.exec(color);
   return m !== null && Number(m[1]) === 0;
 }
+
+/**
+ * A Largest Contentful Paint candidate (Largest Contentful Paint 1, 3.2):
+ * an element's image, or the text it aggregates, with where it is drawn
+ * cut to the viewport. `drawnArea` is all of where an image is drawn, and
+ * `natural` its natural area, which bound its size where it is drawn
+ * larger than it is: `size` is the visible area, scaled down by
+ * `natural / drawnArea` where that is less than 1. Areas are in the units
+ * the boxes were laid out in; text has neither.
+ */
+export interface ContentCandidate {
+  el: Element;
+  /** The image's URL; '' for text. */
+  url: string;
+  visibleArea: number;
+  drawnArea?: number;
+  natural?: number;
+}
+
+export interface ContentCandidateSeams extends PaintTimingSeams {
+  /** What the viewport shows, in the document's coordinates. */
+  view: Rect;
+  /** A replaced box's image that is in: its URL and its natural size in
+   *  the units the boxes were laid out in; null for anything else. */
+  imageOf(box: Box): { url: string; width: number; height: number } | null;
+  /** A background image's natural size, in the same units, where it is in. */
+  backgroundSize(url: string): { width: number; height: number } | null;
+  /** The element a box's content is the content of: its own, or the one
+   *  it was generated from. */
+  elementOf(box: Box): Element | null;
+}
+
+/**
+ * Every candidate the document paints now: each element's images whose
+ * pixels are in and its background images, and the text it aggregates —
+ * the text of the lines of the nearest box up that is an element's, all of
+ * its fragments' rectangles unioned (Element Timing's text aggregation).
+ * Nothing at no opacity, hidden, outside the viewport, of no area, or
+ * text that draws nothing — transparent, with no shadow.
+ */
+export function contentCandidatesOf(
+  tree: BoxTree,
+  seams: ContentCandidateSeams,
+): ContentCandidate[] {
+  const out: ContentCandidate[] = [];
+  const view = seams.view;
+  const cut = (r: Rect): number => {
+    const x0 = Math.max(r.x, view.x);
+    const y0 = Math.max(r.y, view.y);
+    const x1 = Math.min(r.x + r.width, view.x + view.width);
+    const y1 = Math.min(r.y + r.height, view.y + view.height);
+    return x1 > x0 && y1 > y0 ? (x1 - x0) * (y1 - y0) : 0;
+  };
+  /** Each element's text, as the union of where it is drawn. */
+  const texts = new Map<Element, Rect>();
+  const textBoxAt = (offset: number): Box | null => {
+    const boxes = tree.textBoxes;
+    let lo = 0;
+    let hi = boxes.length - 1;
+    let found: Box | null = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (boxes[mid].textStart <= offset) {
+        found = boxes[mid];
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found;
+  };
+  /** Whether an inline box's opacities, up to its block, leave it ink. */
+  const inkOf = (box: Box): boolean => {
+    for (let at: Box | null = box; at && !at.lines; at = at.parent) {
+      if (!(at.style.opacity > 0)) return false;
+    }
+    return true;
+  };
+  const ownerOf = (box: Box | null): Element | null => {
+    for (let at = box; at; at = at.parent) {
+      const el = seams.elementOf(at);
+      if (el) return el;
+    }
+    return null;
+  };
+  const visit = (box: Box, opacity: number): void => {
+    const style = box.style;
+    const own = opacity * style.opacity;
+    if (!(own > 0)) return;
+    const el = seams.elementOf(box);
+    if (el && style.visibility === 'visible' && box.kind !== 'text') {
+      const border = seams.drawn(
+        { x: box.x, y: box.y, width: box.width, height: box.height },
+        box,
+      );
+      const image = box.replaced === 'image' ? seams.imageOf(box) : null;
+      if (image) {
+        // inside its border; an image's padding is rarely anything, and
+        // a length of it is resolved only by layout
+        const content = seams.drawn(
+          {
+            x: box.x + style.borderLeftWidth,
+            y: box.y + style.borderTopWidth,
+            width: box.width - style.borderLeftWidth - style.borderRightWidth,
+            height:
+              box.height - style.borderTopWidth - style.borderBottomWidth,
+          },
+          box,
+        );
+        const area = content.width * content.height;
+        const visible = cut(content);
+        if (visible > 0) {
+          out.push({
+            el,
+            url: image.url,
+            visibleArea: visible,
+            drawnArea: area,
+            natural: image.width * image.height,
+          });
+        }
+      }
+      const visible = cut(border);
+      if (visible > 0) {
+        const layers: readonly BackgroundImage[] = style.backgroundImages ?? [
+          style.backgroundImage,
+        ];
+        for (const layer of layers) {
+          const url = urlOf(layer);
+          if (url === null || !seams.loaded(url)) continue;
+          const size = seams.backgroundSize(url);
+          out.push({
+            el,
+            url,
+            visibleArea: visible,
+            drawnArea: border.width * border.height,
+            natural: size ? size.width * size.height : undefined,
+          });
+        }
+      }
+    }
+    if (box.lines) {
+      for (const line of box.lines) {
+        for (const text of line.texts) {
+          const ink = tree.text.slice(text.textStart, text.textEnd);
+          if (!INK.test(ink)) continue;
+          const of = textBoxAt(text.textStart) ?? box;
+          const s = of.style;
+          if (s.visibility !== 'visible') continue;
+          if (of !== box && !inkOf(of)) continue;
+          if (transparent(s.color) && !s.textShadow?.length) continue;
+          const l = text.layout.lines[text.layoutLine];
+          if (!l) continue;
+          const r = seams.drawn(
+            {
+              x: text.drawX + l.x,
+              y: text.drawY + l.y,
+              width: l.width,
+              height: l.height,
+            },
+            box,
+          );
+          if (!(r.width > 0 && r.height > 0)) continue;
+          const owner = ownerOf(box);
+          if (!owner) continue;
+          const was = texts.get(owner);
+          if (!was) texts.set(owner, r);
+          else {
+            const x = Math.min(was.x, r.x);
+            const y = Math.min(was.y, r.y);
+            texts.set(owner, {
+              x,
+              y,
+              width: Math.max(was.x + was.width, r.x + r.width) - x,
+              height: Math.max(was.y + was.height, r.y + r.height) - y,
+            });
+          }
+        }
+      }
+    }
+    for (const child of box.children) visit(child, own);
+  };
+  visit(tree.root, 1);
+  for (const [el, rect] of texts) {
+    const visible = cut(rect);
+    if (visible > 0) out.push({ el, url: '', visibleArea: visible });
+  }
+  return out;
+}

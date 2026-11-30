@@ -1522,6 +1522,54 @@ test('first contentful paint waits for something contentful, and an entry has it
   );
 });
 
+test('largest contentful paint reports the largest text a frame paints first, once an element', async () => {
+  // Largest Contentful Paint 1: one entry a frame, for the largest candidate
+  // painted for the first time and larger than every one before; an
+  // element's text grown later is not considered again
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) {' +
+      '    seen.push(e.id + ":" + (e.size > 0) + ":" + e.url + ":" +' +
+      '      e.loadTime + ":" + (e.element === document.getElementById(e.id)) +' +
+      '      ":" + (e.startTime === e.renderTime) + ":" + e.toJSON().id);' +
+      '  });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function add(id, text) {' +
+      '  var d = document.createElement("div"); d.id = id;' +
+      '  d.textContent = text; document.body.appendChild(d); return d;' +
+      '}' +
+      'addEventListener("load", function () { frames(2, function () {' +
+      '  add("a", "AB"); add("b", "ABCDEF"); add("c", "A");' +
+      '  frames(3, function () {' +
+      '    document.getElementById("a").textContent = "ABCDEFGHIJKLMNOP";' +
+      '    add("d", "ABC");' +
+      '    frames(3, function () {' +
+      '      add("e", "ABCDEFGHIJ");' +
+      '      frames(3, function () {' +
+      '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
+      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '            "largest-contentful-paint") + "|" +' +
+      '          performance.getEntries().filter(function (e) {' +
+      '            return e.entryType === "largest-contentful-paint" }).length);' +
+      '      });' +
+      '    });' +
+      '  });' +
+      '}) });' +
+      '</script></head><body></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('|')),
+    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(

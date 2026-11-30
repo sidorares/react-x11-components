@@ -56,6 +56,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
+    /** A Largest Contentful Paint entry, at a rendering update's time:
+     *  `element` answers the element while it is connected in a fully active
+     *  document, and null after. */
+    largestPaint(record: {
+      paintTime: number;
+      loadTime: number;
+      size: number;
+      id: string;
+      url: string;
+      element: () => unknown;
+    }): unknown;
   };
 } {
   'use strict';
@@ -370,6 +381,45 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   tag(PerformancePaintTiming.prototype, 'PerformancePaintTiming');
   Object.defineProperty(PerformancePaintTiming, 'length', { value: 0 });
 
+  /** Largest Contentful Paint 1, 2.1: the largest image or text painted so
+   *  far, with the PaintTimingMixin's times. Its `renderTime` is the
+   *  rendering update's, as its `paintTime` is, and its `presentationTime`
+   *  null, as a paint timing entry's is. */
+  class LargestContentfulPaint extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get element(): Any {
+      return slotOf(this, 'element').element();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      for (const name of LCP_FIELDS) json[name] = this[name];
+      return json;
+    }
+  }
+  const LCP_FIELDS = [
+    'renderTime',
+    'loadTime',
+    'size',
+    'id',
+    'url',
+    'element',
+    'paintTime',
+    'presentationTime',
+  ];
+  reader(
+    LargestContentfulPaint.prototype,
+    LCP_FIELDS.filter((n) => n !== 'element'),
+  );
+  for (const name of ['element', 'toJSON']) {
+    Object.defineProperty(LargestContentfulPaint.prototype, name, {
+      enumerable: true,
+    });
+  }
+  tag(LargestContentfulPaint.prototype, 'LargestContentfulPaint');
+  Object.defineProperty(LargestContentfulPaint, 'length', { value: 0 });
+
   /** User Timing 3, 3.1.3, "convert a mark to a timestamp". */
   const markTime = (mark: Any): number => {
     if (typeof mark === 'number') {
@@ -569,6 +619,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceMark,
       PerformanceMeasure,
       PerformancePaintTiming,
+      LargestContentfulPaint,
       PerformanceResourceTiming,
       PerformanceServerTiming,
     },
@@ -611,6 +662,24 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           startTime: paintTime,
           duration: 0,
           paintTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      largestPaint(record) {
+        const entry = new LargestContentfulPaint(KEY);
+        slots.set(entry, {
+          name: '',
+          entryType: 'largest-contentful-paint',
+          startTime: record.paintTime,
+          duration: 0,
+          renderTime: record.paintTime,
+          loadTime: record.loadTime,
+          size: record.size,
+          id: record.id,
+          url: record.url,
+          element: record.element,
+          paintTime: record.paintTime,
           presentationTime: null,
         });
         return entry;
