@@ -15081,6 +15081,11 @@ export class HtmlViewNode extends Node {
     // changed is reached by nothing, and still matches what it names
     if (scope.drawings.size) this._tree?.shapeCopies?.forget();
     this._restyleChanged(scope);
+    // what a box's `clip-path`, `mask` or `filter` names by a `url(#id)` is
+    // drawn for the box, not where it stands, and a change in it reaches
+    // no box: a `<clipPath>` in a drawing of no size is all the change is
+    // in. So what is drawn of every such reference goes (`_imagePainted`)
+    if (inReferencedResource(changes!)) this._imagePainted();
   }
 
   /** Whether a rule reads a control's state (`useForms`): one that none
@@ -20627,6 +20632,22 @@ export class HtmlViewNode extends Node {
       )),
     };
   }
+}
+
+/** The elements a box may name by a `url(#id)` that are drawn for it and
+ *  not where they stand (`touchDocument`). */
+const REFERENCED_RESOURCES = new Set(['clippath', 'mask', 'filter']);
+
+/** Whether a change told of is in, or at, a `<clipPath>`, a `<mask>` or a
+ *  `<filter>`. */
+function inReferencedResource(changes: readonly HtmlChange[]): boolean {
+  for (const change of changes) {
+    for (let at: AnyNode | null = change.target; at; at = at.parent) {
+      const name = (at as Element).name;
+      if (name && REFERENCED_RESOURCES.has(name.toLowerCase())) return true;
+    }
+  }
+  return false;
 }
 
 const EMPTY_SET: ReadonlySet<Element> = new Set();
