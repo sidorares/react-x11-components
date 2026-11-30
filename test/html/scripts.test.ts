@@ -13525,6 +13525,59 @@ metric(
 );
 
 metric(
+  'a slow click is timed to the next rendering update, one interaction from press to click',
+  async () => {
+    // Event Timing 1: a user's event is counted, and one of 16 ms or more
+    // is an entry, its pointerdown held until its pointerup says which
+    // interaction it is, and the first input is an entry whatever it took
+    const doc = await hosted(
+      '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
+        'var seen = [];' +
+        'new PerformanceObserver(function (list) {' +
+        '  list.getEntries().forEach(function (e) {' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '  });' +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        "document.getElementById('b').addEventListener('pointerdown', function () {" +
+        '  var end = performance.now() + 30; while (performance.now() < end);' +
+        '});' +
+        "document.getElementById('b').addEventListener('click', function () {" +
+        '  setTimeout(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+        '    var ids = {};' +
+        '    seen.forEach(function (s) { var p = s.split(":"); ids[p[1]] = +p[2]; });' +
+        '    var fi = performance.getEntriesByType("first-input")[0];' +
+        "    document.getElementById('out').textContent = [" +
+        '      performance.eventCounts.get("click"),' +
+        '      performance.eventCounts.get("pointerdown"),' +
+        '      performance.eventCounts.get("keydown"),' +
+        '      performance.interactionCount,' +
+        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        '      fi.name, fi.target === document.getElementById("b"),' +
+        '      fi.duration >= 24,' +
+        '      fi.processingEnd - fi.processingStart >= 29,' +
+        '      fi.interactionId === ids.pointerdown,' +
+        '      PerformanceObserver.supportedEntryTypes.indexOf("event") >= 0' +
+        "    ].join(' ');" +
+        '  }, 50) }) }, 0);' +
+        '});</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('b'))!;
+    await act(async () => {
+      const dx = rect.x + rect.width / 2 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      '1 1 0 1 true pointerdown true true true true true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
