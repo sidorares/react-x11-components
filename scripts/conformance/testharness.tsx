@@ -150,6 +150,16 @@ const FONTS: Record<string, string> = existsSync(LIBERATION)
       monospace: `${MAC}/Courier New.ttf`,
     };
 if (MATH_FONT) FONTS.math = MATH_FONT;
+/** A face behind the others for what none of them has, as a browser falls
+ *  back to the system's: every face is a fallback candidate to ntk, and
+ *  with only the three above, a U+3000 was the missing-glyph box, with ink,
+ *  where Chrome finds a blank in a CJK face. */
+const FALLBACK_FONT = [
+  `${MAC}/Arial Unicode.ttf`,
+  '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
+  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+].find((file) => existsSync(file));
+if (FALLBACK_FONT) FONTS['Arial Unicode MS'] = FALLBACK_FONT;
 
 const PALETTE = {
   text: '#000000',
