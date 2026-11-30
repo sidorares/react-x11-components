@@ -374,3 +374,50 @@ test('an object has a form owner and the constraint validation members, never va
     'fieldset',
   ]);
 });
+
+test("a control's autocomplete reads as its autofill tokens normalized, and as nothing where HTML takes none", async () => {
+  // WPT form-autocomplete: HTML 4.10.18.7.1's IDL-exposed autofill value
+  const out = await inPage(
+    '',
+    `var read = function (tag, value, type) {
+       var e = document.createElement(tag);
+       if (type) e.type = type;
+       if (value !== null) e.setAttribute('autocomplete', value);
+       return e.autocomplete;
+     };
+     return [
+       read('input', null),
+       read('input', 'on'),
+       read('input', 'OFF'),
+       read('input', 'foobar'),
+       read('input', ' GIVEN-NAME\\t'),
+       read('input', 'on', 'hidden'),
+       read('select', '  \\n'),
+       read('select', 'foo off'),
+       read('select', 'foo section-bar billing work tel'),
+       read('textarea', ' HOME\\ntel'),
+       read('textarea', 'billing  work  email'),
+       read('textarea', '  section-FOO  bday'),
+       read('textarea', '\\tusername webauthn'),
+       read('textarea', '  section-LOGIN  shipping work tel webauthn '),
+       read('textarea', 'call-sign'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '',
+    'on',
+    'off',
+    '',
+    'given-name',
+    '',
+    '',
+    '',
+    '',
+    'home tel',
+    'billing work email',
+    'section-foo bday',
+    'username webauthn',
+    'section-login shipping work tel webauthn',
+    '',
+  ]);
+});
