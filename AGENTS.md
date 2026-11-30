@@ -8642,8 +8642,16 @@ drawn asks `filteredWith(shapes)`**, never `hasFilters`.
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
 the blur's deviation two pixels across, its edges mirrored out — through a
-surface's `filter`, `blur()` and all, which react-x11's native context runs
-and ntk's does not. Three things are load-bearing. **A paint that makes a
+surface's `filter`, `blur()` and all, which react-x11's native context runs.
+Where it runs none — ntk's — the padded surface is read back through the
+`FilterStore` and the colour functions and the blur run over the pixels
+(`readBackdrop`), keyed by `treeGeneration()`, so a change anywhere asks
+for a new read, and the surface it is drawn from is the store's, which the
+paint does not destroy (`Backdrop.kept`): destroyed, the next paint drew
+another surface's pixels. **The canvas is painted into the backdrop**
+(`groundCanvas`): the window's ground is under the document and in no
+surface of it, so a page's white under `brightness(50%)` came out white.
+Three more things are load-bearing. **A paint that makes a
 backdrop stops at its box**: `paintBox` returns there, and `stoppingAt`
 drops every draw after it, so a thing painted after the box from outside
 `paintBox` — the root box's outline is one — stays out. **A backdrop is

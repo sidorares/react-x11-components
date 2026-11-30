@@ -261,7 +261,7 @@ import {
 } from './css/filter.js';
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
-import type { FilterStore } from './filters.js';
+import type { FilterStore, Filtered } from './filters.js';
 import { compileFilter, shiftedFilter } from './css/svg-filter.js';
 import type { CompiledFilter } from './css/svg-filter.js';
 
@@ -1744,7 +1744,9 @@ export function paintDocument(
   // surface it is kept on, after everything the paint drew
   held?.hold.flush();
   if (!options.backdrop) {
-    for (const made of backdrop.made.values()) made?.surface.destroy?.();
+    for (const made of backdrop.made.values()) {
+      if (made && !made.kept) made.surface.destroy?.();
+    }
     backdrop.canvas?.surface.destroy?.();
   }
 }
@@ -1799,7 +1801,9 @@ export function paintCapture(
     bars = outer;
   }
   ctx.restore();
-  for (const made of backdrop.made.values()) made?.surface.destroy?.();
+  for (const made of backdrop.made.values()) {
+    if (made && !made.kept) made.surface.destroy?.();
+  }
   backdrop.canvas?.surface.destroy?.();
 }
 
@@ -4594,6 +4598,10 @@ interface BackdropPaint {
  *  drawn over the window's rectangle at (`x`, `y`), `width` by `height`. */
 interface Backdrop {
   surface: Offscreen;
+  /** The surface is the `FilterStore`'s, kept from paint to paint, and not
+   *  the paint's to destroy: one destroyed was drawn from at the next
+   *  paint, by then another surface's pixels. */
+  kept?: boolean;
   across: number;
   down: number;
   x: number;
@@ -4791,9 +4799,23 @@ function makeBackdrop(
   // a context with no `filter` of its own takes the property and does
   // nothing with it: asked first, as `FilterStore` asks
   if ('filter' in to) to.filter = css;
-  if (!on.transform || !to.drawImage || to.filter !== css) {
+  const store = root.filters;
+  // where none runs it, what is behind is read back and filtered here
+  const reading = to.filter !== css && !!store && !!on.transform;
+  if (!on.transform || !to.drawImage || (to.filter !== css && !reading)) {
     for (const s of surfaces) s.destroy?.();
     return null;
+  }
+  let kept: Filtered | null = null;
+  if (reading) {
+    const key =
+      `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
+      `${filter.colours} ${filter.blur}`;
+    kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
+    if (kept.fresh || kept.reading) {
+      for (const s of surfaces) s.destroy?.();
+      return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+    }
   }
   const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
   const until = { box, reached: false };
@@ -4810,6 +4832,10 @@ function makeBackdrop(
     sprites: null,
     filters: null,
     drawingKept: undefined,
+    // the canvas is behind the root's boxes, so it is behind the box: a
+    // page's white under `brightness(50%)` is grey (the window's ground
+    // is under the document and in no surface of it)
+    groundCanvas: true,
     backdrop: { ...bp, until, matrix },
   });
   on.restore();
@@ -4822,6 +4848,12 @@ function makeBackdrop(
       pad,
     );
   }
+  if (kept) {
+    // the store destroys what it reads
+    for (const s of surfaces) if (s !== padded) s.destroy?.();
+    if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
+    return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+  }
   to.drawImage(padded, -pad, -pad);
   for (const s of surfaces) if (s !== out) s.destroy?.();
   return {
@@ -4832,6 +4864,55 @@ function makeBackdrop(
     y,
     width: across * k,
     height: down * k,
+  };
+}
+
+/**
+ * What is behind a box, filtered, where no surface runs the filter — ntk's,
+ * on X11 and Wayland: the backdrop painted as `makeBackdrop` paints it,
+ * its edges mirrored out, read back (`FilterStore`), and the colour
+ * functions and the blur run over the pixels (`applyMatrices`,
+ * `blurPixels`). Null until a read has arrived, whose arrival paints the
+ * box again.
+ */
+function readBackdrop(
+  store: FilterStore,
+  kept: Filtered,
+  box: Box,
+  x: number,
+  y: number,
+  k: number,
+  pad: number,
+  outW: number,
+  outH: number,
+): Backdrop | null {
+  if (!kept.raw) return null;
+  const list = box.style.backdropFilter!.filter(
+    (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
+  );
+  const colour = colourOf(list);
+  let blur2 = 0;
+  for (const f of box.style.backdropFilter!) {
+    if (f.fn === 'blur') blur2 += f.radius * f.radius;
+  }
+  const blur = Math.sqrt(blur2) / k;
+  const matrices = colour?.matrices ?? [];
+  const surface = store.filtered(
+    kept,
+    matrices,
+    `${colour?.key ?? ''} blur ${blur}`,
+    blur,
+  );
+  if (!surface) return null;
+  return {
+    surface,
+    kept: true,
+    across: outW,
+    down: outH,
+    x: x - pad * k,
+    y: y - pad * k,
+    width: outW * k,
+    height: outH * k,
   };
 }
 
