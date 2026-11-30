@@ -329,6 +329,27 @@ test('an inline element in another writing mode than its parent is an inline-blo
   assert.strictEqual(computed(el, 'u').display, 'inline', 'as its parent');
 });
 
+test("an over-constrained relative box in a vertical-lr flow takes its left, which starts the flow's block axis", async () => {
+  // CSS Position 3, 3.4: of two insets in an axis, the one at the start of
+  // the containing block's axis wins; across a `vertical-lr` flow that is
+  // `left`, which is the bottom of the frame it is laid out in (WPT's
+  // css-writing-modes/overconstrained-rel-pos-ltr-left-right-vlr-005)
+  for (const [mode, x] of [
+    ['vertical-lr', 80],
+    ['vertical-rl', -80],
+  ] as const) {
+    const { node } = await render(
+      `<style>body{margin:0}#v{writing-mode:${mode};width:300px;height:100px}` +
+        '#r{position:relative;left:80px;right:80px;width:50px;height:50px}' +
+        `</style><div id="v"><div id="r"></div></div>`,
+    );
+    const el = view(node);
+    const still = mode === 'vertical-lr' ? 0 : 250;
+    assert.strictEqual(rectOf(el, 'r').x, still + x, mode);
+    cleanup();
+  }
+});
+
 test("an absolute box in a vertical writing mode is no taller than what its insets leave of its containing block's height", async () => {
   // CSS Position 3, 4.1: the room an orthogonal flow fits its content in is
   // its inset-modified containing block's (WPT css-anchor-position/
@@ -1911,27 +1932,6 @@ metric(
     assert.strictEqual(near[0] - far[0], 99);
   },
 );
-
-test("an over-constrained relative box in a vertical-lr flow takes its left, which starts the flow's block axis", async () => {
-  // CSS Position 3, 3.4: of two insets in an axis, the one at the start of
-  // the containing block's axis wins; across a `vertical-lr` flow that is
-  // `left`, which is the bottom of the frame it is laid out in (WPT's
-  // css-writing-modes/overconstrained-rel-pos-ltr-left-right-vlr-005)
-  for (const [mode, x] of [
-    ['vertical-lr', 80],
-    ['vertical-rl', -80],
-  ] as const) {
-    const { node } = await render(
-      `<style>body{margin:0}#v{writing-mode:${mode};width:300px;height:100px}` +
-        '#r{position:relative;left:80px;right:80px;width:50px;height:50px}' +
-        `</style><div id="v"><div id="r"></div></div>`,
-    );
-    const el = view(node);
-    const still = mode === 'vertical-lr' ? 0 : 250;
-    assert.strictEqual(rectOf(el, 'r').x, still + x, mode);
-    cleanup();
-  }
-});
 
 test('a floated image in a vertical-lr flow is put back across with the floats beside it', async () => {
   // A float is put back across the formatting context it is in, a replaced
