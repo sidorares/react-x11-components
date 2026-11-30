@@ -1296,6 +1296,30 @@ test('what is painted behind a box with a backdrop filter is painted small, its 
   assert.ok(first >= 0 && own > first, 'before the box paints its own');
 });
 
+test("where the context runs no filter, what is behind a box with a backdrop filter is read back and filtered here, the page's canvas with it", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // ntk has no `ctx.filter`, so the backdrop was dropped: drawn as it was
+  // read, through the colour matrices. The canvas is behind every box, so
+  // it is in the backdrop too, as WPT's backdrop-filters-invert has it
+  const result = await drawn(
+    // no background of the body's, which the canvas would take
+    '<style>body { margin: 0; background: none !important }' +
+      ' div { position: absolute }' +
+      ' #under { left: 0; top: 0; width: 40px; height: 40px; background: #ff0000 }' +
+      ' #glass { left: 0; top: 0; width: 80px; height: 40px;' +
+      ' backdrop-filter: invert(1) }</style>' +
+      '<div id="under"></div><div id="glass"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 20, 20, '#00ffff', { message: 'red, inverted' });
+  await waitForPixel(ctx, 60, 20, '#000000', {
+    message: 'the canvas, inverted',
+  });
+  await waitForPixel(ctx, 100, 20, '#ffffff', {
+    message: 'and none past the box',
+  });
+});
+
 test("a box's clip, clip-path and mask cut what its filter made, after it", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Masking 1, 1.1: the filter, then the clips, then the mask. Cut

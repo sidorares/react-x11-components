@@ -7300,9 +7300,12 @@ does not bleed in; then drawn through canvas's `filter`, `blur()` and the
 colour functions, which react-x11's native context runs, onto a surface the
 box's size, kept for the paint: a later box's backdrop draws an earlier one's
 from it.
-It is drawn only where a surface runs the filter — macOS, and Windows — and
-not on X11 or Wayland, whose contexts run none; nor where the box's own
-background is opaque, which hides it, or the box is drawn through a transform.
+On X11 and Wayland, whose contexts run no filter, the backdrop is read back
+and the colour functions and the blur are run over its pixels here, a round
+trip late: it shows from the paint after the read lands.
+A `drop-shadow()` in a backdrop list is not run there.
+It is not drawn where the box's own background is opaque, which hides it, or
+the box is drawn through a transform.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
