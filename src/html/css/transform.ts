@@ -539,7 +539,7 @@ export function parseScale(
 
 type Transformed = Pick<
   ComputedStyle,
-  'translate' | 'rotate' | 'scale' | 'transform' | 'perspective'
+  'translate' | 'rotate' | 'scale' | 'transform' | 'perspective' | 'motion'
 >;
 
 /** Whether a style transforms its box: any of the four properties at
@@ -553,7 +553,8 @@ export function transformed(style: Transformed): boolean {
     style.translate !== null ||
     style.rotate !== null ||
     style.scale !== null ||
-    style.perspective !== null
+    style.perspective !== null ||
+    style.motion !== null
   );
 }
 
@@ -567,6 +568,7 @@ export function drawnThrough(style: Transformed): boolean {
     style.transform !== null ||
     style.rotate !== null ||
     style.scale !== null ||
+    style.motion !== null ||
     (style.translate !== null && style.translate[2] !== 0)
   );
 }
@@ -606,6 +608,7 @@ export function matrix4Of(
   style: Transformed,
   width: number,
   height: number,
+  offset: Matrix | null = null,
 ): Mat4 | null {
   if (!outOfPlane(style)) return null;
   let m: Mat4 = IDENTITY4;
@@ -620,6 +623,7 @@ export function matrix4Of(
   if (style.rotate) m = multiply4(m, primitiveSolid(style.rotate));
   const scale = style.scale;
   if (scale) m = multiply4(m, scale4(scale[0], scale[1], scale[2]));
+  if (offset) m = multiply4(m, lift(offset));
   if (style.transform) {
     for (const fn of style.transform) {
       m = multiply4(m, solidOf(fn, width, height));
@@ -648,8 +652,9 @@ export function matrixOf(
   style: Transformed,
   width: number,
   height: number,
+  offset: Matrix | null = null,
 ): Matrix {
-  const solid = matrix4Of(style, width, height);
+  const solid = matrix4Of(style, width, height, offset);
   if (solid) {
     // what it does across and down, and how far it moves its origin there
     const [tx, ty] = translation4(solid);
@@ -666,6 +671,8 @@ export function matrixOf(
   if (style.scale) {
     m = multiply(m, [style.scale[0], 0, 0, style.scale[1], 0, 0]);
   }
+  // the motion path's, worked out by layout for the box (`css/motion.ts`)
+  if (offset) m = multiply(m, offset);
   if (style.transform) {
     for (const fn of style.transform) {
       m = multiply(
@@ -699,8 +706,13 @@ const LINEAR = new WeakMap<object, Linear | null>();
  * size — a translation's percentages are no part of it — so kept by the
  * style.
  */
-export function linearOf(style: Transformed): Linear | null {
+export function linearOf(
+  style: Transformed,
+  offset: Matrix | null = null,
+): Linear | null {
   if (!drawnThrough(style)) return null;
+  // a motion path's turn is the box's, as layout found it, and no style's
+  if (offset || style.motion) return linearPart(matrixOf(style, 0, 0, offset));
   let linear = LINEAR.get(style);
   if (linear === undefined) {
     const m = matrixOf(style, 0, 0);
@@ -712,6 +724,13 @@ export function linearOf(style: Transformed): Linear | null {
     LINEAR.set(style, linear);
   }
   return linear;
+}
+
+function linearPart(m: Matrix): Linear | null {
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  return near(m[0], 1) && near(m[1], 0) && near(m[2], 0) && near(m[3], 1)
+    ? null
+    : [m[0], m[1], m[2], m[3]];
 }
 
 /** `linear` about a point: the matrix a box at that origin is drawn

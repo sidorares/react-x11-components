@@ -452,6 +452,9 @@ function liftableBox(
   // in: inside another part's, it would be seen in the other's plane,
   // which a perspective outside it does not move with
   if (within && outOfPlane(box.style)) return false;
+  // a motion path's transform is layout's, by the box, which the frames a
+  // layer is handed are sampled without (`css/motion.ts`)
+  if (box.style.motion) return false;
   if (box.style.clipPath || masked(box.style)) return false;
   // a filter's colour functions are run over the box's pixels as the
   // document draws them (`paintFiltered`), which a layer does not do

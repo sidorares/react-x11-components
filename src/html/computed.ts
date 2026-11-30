@@ -543,6 +543,7 @@ function transformMatrixText(
     rotate: null,
     scale: null,
     perspective: null,
+    motion: null,
   };
   const solid = matrix4Of(only, box.width, box.height);
   const planar =
@@ -754,6 +755,15 @@ function colorText(word: string): string | null {
   if (parsed === null) return null;
   if (parsed === 'currentColor') return 'currentcolor';
   return cssomColor(parsed, keptColorText(word, parsed), parsed, null);
+}
+
+/** `text-emphasis-style` as it computes (CSS Text Decoration 3, 3.1): a
+ *  fill said alone takes the shape of the writing mode, a circle across and
+ *  a sesame down, and `filled` is left out where there is a shape. */
+function emphasisStyleText(value: string, style: ComputedStyle): string {
+  if (value !== 'filled' && value !== 'open') return value;
+  const shape = style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame';
+  return value === 'open' ? `open ${shape}` : shape;
 }
 
 /** A URL as CSSOM serializes one: a `url()` of a string. */
@@ -1788,8 +1798,48 @@ function cssomAt(
     );
   }
   logicalProperties(out, style);
-  (out as Longhands)[READ_FROM] = [style, scale];
-  return Object.setPrototypeOf(out, COMPOSED);
+  return fastRecord(out, [style, scale]);
+}
+
+type MakeRecord = new (
+  from: Record<string, string>,
+  read: [ComputedStyle, number],
+  key: symbol,
+) => Record<string, string>;
+
+/** A constructor for each list of keys a record has. */
+const RECORDS = new Map<string, MakeRecord>();
+
+/**
+ * The record, copied into an object V8 keeps fast. An object made from a
+ * literal is a dictionary past some 250 keys whatever the literal holds:
+ * V8 holds what is added after a literal to as many keys as the literal
+ * has, and a literal of 128 keys is a dictionary itself. A constructor that
+ * sets every key on `this` is laid out with room for some 250 in the
+ * object and as many again after, so `cssomAt` writes into what it likes,
+ * and what a page reads is made here. There is a constructor for each list
+ * of keys, which comes to one, since every record has the same keys.
+ */
+function fastRecord(
+  out: Record<string, string>,
+  read: [ComputedStyle, number],
+): Record<string, string> {
+  const keys = Object.keys(out);
+  const list = keys.join('\n');
+  let Make = RECORDS.get(list);
+  if (!Make) {
+    Make = new Function(
+      'from',
+      'read',
+      'key',
+      keys
+        .map((k) => `this[${JSON.stringify(k)}] = from[${JSON.stringify(k)}];`)
+        .join('\n') + '\nthis[key] = read;',
+    ) as unknown as MakeRecord;
+    Make.prototype = COMPOSED;
+    RECORDS.set(list, Make);
+  }
+  return new Make(out, read, READ_FROM);
 }
 
 /** The physical sides a style's flow puts at `LOGICAL_SIDES`' four. */
@@ -2763,6 +2813,27 @@ const SHORTHANDS: Record<string, Composer> = {
       ? all['container-name']
       : `${all['container-name']} / ${all['container-type']}`,
   'text-box': (_, style) => textBoxText(style.textBoxTrim, style.textBoxEdge),
+  // its style and its colour, each as it computes (CSS Text Decoration 3,
+  // 3.3)
+  'text-emphasis': (_, style) => {
+    const mark = emphasisStyleText(
+      passiveValue(style.passiveInherited, 'text-emphasis-style'),
+      style,
+    );
+    const said = parseColor(
+      passiveValue(style.passiveInherited, 'text-emphasis-color'),
+    );
+    return `${mark} ${cssomColor(said ?? 'currentColor', null, style.color, style.colorSource)}`;
+  },
+  // three longhands read as the shorthands are, since the record has as
+  // many keys added by name as it can take and stay a fast object
+  'line-break': (_, style) =>
+    style.lineBreakAnywhere ? 'anywhere' : style.lineBreak,
+  'text-wrap-mode': (_, style) =>
+    style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre'
+      ? 'nowrap'
+      : 'wrap',
+  'text-wrap-style': (_, style) => style.textWrapStyle,
   'text-wrap': (_, style) => {
     const nowrap = style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre';
     const kind = style.textWrapStyle;
@@ -2799,10 +2870,13 @@ const COMPOSED: object = Object.create(
       {
         get(this: Longhands): string {
           const [style] = this[READ_FROM];
-          return passiveValue(
+          const value = passiveValue(
             PASSIVE[name].inherited ? style.passiveInherited : style.passive,
             name,
           );
+          return name === 'text-emphasis-style'
+            ? emphasisStyleText(value, style)
+            : value;
         },
       },
     ]),

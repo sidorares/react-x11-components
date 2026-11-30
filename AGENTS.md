@@ -4055,9 +4055,11 @@ regenerate it, do not write it by hand. A composed shorthand reads these
 longhands from the record and not the fields, or it reads what layout reads.
 One sent with them joins `COMPUTED_SHORTHANDS` in the facade, or a page that
 copies a style item by item sets it over them. **And what `cssomAt` answers stays a fast
-object**, its literal under 128 keys with the rest added after it, or every
-`getComputedStyle` of a page takes three times as long with nothing failing
-but the one test that asks V8. The facade reads a property of the parsed
+object**, copied at its end into an object a constructor made for its keys
+(`fastRecord`), or every `getComputedStyle` of a page takes three times as
+long with nothing failing but the one test that asks V8. A literal and the
+names added after it come to a dictionary past some 255 keys, whatever the
+literal holds, and three PRs a key each crossed that in one batch. The facade reads a property of the parsed
 record, and makes its lists only where a page asks for them: built at every
 read, they were most of what a read cost a page.
 
@@ -4627,9 +4629,10 @@ so only the scan ever sees them. Five things are load-bearing.
   for, or stops asking for, changes `_speculatedAsk` with it**, or the scan
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
-  content, and what a drawing or a formula holds, a `<script href>` among
-  it, are asked for by nobody here, since the parse reads a drawing's
-  `<script>` by its `src` and asks for no drawing's `<image>`.
+  content, and what a drawing or a formula holds but a drawing's
+  `<script>`, which goes by its `href` (`scriptUrlOf`), are asked for
+  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
+  `SvgView` draws none.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -7189,8 +7192,10 @@ load-bearing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an `HTMLStyleElement` to a page. So
-  `document.scripts` lists a drawing's, which no engine does, and it reads `src`
-  where all three read `href`. A `<style>` or a `<script>` is asked
+  `document.scripts` lists a drawing's, which no engine does. Its source is its
+  `href`, as all three read it, and never its `src`: **anything that asks where a
+  script's source is asks `scriptUrlOf`**, never `attribs.src`, since it
+  goes by where the element stands (`namespaceOf`). A `<style>` or a `<script>` is asked
   `isStyleOrScript` and never `isForeign`, or a sheet a script makes with
   `createElementNS` is none.
 - **A title is the first of HTML's, wherever it stands**, and a drawing's only
@@ -7758,6 +7763,25 @@ Garden's design list, a card hovered to `scale(1.01)`, cast its glow 20px
 left of itself on macOS, where every box is drawn through its matrix.
 `PaintOptions.matrix` is the matrix the context draws through, and a box
 painted on a surface as it was laid out (`onSurface`) has none.
+
+**A motion path is one of a box's transforms, and only layout can say what
+it is** (`css/motion.ts`, CSS Motion Path 1). `offset-path` and the
+properties with it place the box's anchor point on a path and turn it the
+way the path goes there, after `translate`, `rotate` and `scale` and before
+`transform`, about the same origin. Where that is turns on where the box is
+in its containing block, so the cascade only reads the properties
+(`style.motion`), and layout works the transform out as it moves each box by
+its transforms (`placeOnPath`, in `applyRelativeOffsets`) and keeps it by the
+box (`setOffsetMatrix`): a matrix of the plane in the coordinates centred on
+the origin, the form `matrixOf` multiplies the rest in. So **anything that
+reads a box's transform hands `matrixOf`, `matrix4Of` and `linearOf` the
+box's `offsetMatrixOf`**, or it reads the box as though it had no path: a
+style alone cannot say, and `linearOf` keeps nothing by a style that has one.
+A `path()` is laid down from the box's own corner, as all three engines lay
+it down, and every other path in the containing block's reference box,
+moved into the box's coordinates; each is lines and cubic curves, an arc a
+quarter turn at most, whose direction is the curve's own and not a chord's,
+since a turn a tenth of a degree out moves a box's far corner a pixel.
 
 **Out of the plane, `placedMatrix` is a projection, and only one context
 draws through one.** A style out of the plane — by a function of its list,
