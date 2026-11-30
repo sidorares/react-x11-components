@@ -16480,6 +16480,24 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /**
+   * Whether an element is a scrollable region (HTML 6.6.2): a scroll
+   * container the user can scroll on an axis, its `overflow` there `auto`
+   * or `scroll`. Such a one is a focusable area by script alone, as
+   * Chromium and Firefox have it: `focus()` takes it, and neither a press
+   * nor Tab does. `hidden` and `clip` make none.
+   */
+  scrollableRegion(element: Element): boolean {
+    this._prepare(this.abs.width || 1);
+    const box = this._scrollerOf(element);
+    if (!box) return false;
+    const user = (axis: 'x' | 'y') => {
+      const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
+      return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
+    };
+    return user('x') || user('y');
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this.abs.width || 1);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
@@ -17542,15 +17560,24 @@ export class HtmlViewNode extends Node {
     /** A relative scroll — `scrollBy()` — which snaps the way it went
      *  from where the pane is. */
     relative = false,
+    /** Where it began, in CSS pixels, as the page has it: the pane's
+     *  where it says nothing, which a scroll the same task made earlier
+     *  may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number } {
     this._prepare(this.abs.width || 1);
     this._scrolledBy.add(this._source.document);
     const s = this._scale;
-    const pane = relative ? this._pane() : null;
+    const pane = relative && !from ? this._pane() : null;
+    const began = from
+      ? { x: from.x * s, y: from.y * s }
+      : pane
+        ? { x: pane.scrollX, y: pane.scrollY }
+        : null;
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      pane ? { from: { x: pane.scrollX, y: pane.scrollY } } : {},
+      relative && began ? { from: began } : {},
       target,
     );
     return { x: at.x / s, y: at.y / s };
@@ -20461,6 +20488,7 @@ export class HtmlViewNode extends Node {
       drawingKept: (key, width, height, draw) =>
         this._drawingKept(key, width, height, draw as (ctx: unknown) => void),
       sprites: this._spriteSource,
+      svgBox: (el) => bboxOf(el, this._svgMeasureNow()),
       filters: (this._filtered ??= new FilterStore(
         this.app,
         this._filterArrived,

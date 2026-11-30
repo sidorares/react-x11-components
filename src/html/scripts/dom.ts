@@ -12098,7 +12098,9 @@ export function installDom(
           ok(x) ? x : pageScrollX(v),
           ok(y) ? y : pageScrollY(v),
           undefined,
-          relative,
+          // relative, from where it began as the page reads it, which the
+          // pane a scroll earlier in the task asked to move may not be at
+          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
         );
         return;
       }
@@ -16272,9 +16274,12 @@ export function installDom(
     for (let i = combined.length - 1; i >= 0 && at < 0; i -= 1) {
       if (flatlyIn(combined[i], el)) at = i;
     }
+    // the source counts itself (HTML's "topmost popover ancestor" checks
+    // the source and its ancestors, the new popover its ancestors alone):
+    // a popover shown from another popover is that one's child
     if (source) {
       for (let i = combined.length - 1; i > at; i -= 1) {
-        if (flatlyIn(combined[i], source)) {
+        if (combined[i] === source || flatlyIn(combined[i], source)) {
           at = i;
           break;
         }
@@ -17665,7 +17670,7 @@ export function installDom(
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
-      length: () => 0,
+      length: () => childFramesOf(current).length,
       innerWidth: () => size()[0],
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
@@ -18071,7 +18076,12 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      seen: (_key, value) => value,
+      // what its window has not got may be one of its own frames' windows,
+      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
+      seen: (key, value) =>
+        value !== undefined || typeof key !== 'string'
+          ? value
+          : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -18456,6 +18466,18 @@ export function installDom(
         configurable: true,
       });
     }
+    let ancestorsKept: { key: string; list: Any } | null = null;
+    Object.defineProperty(loc, 'ancestorOrigins', {
+      get(): Any {
+        ancestorsKept = ancestorOriginsList(
+          ancestorsKept,
+          str(call('ancestorOrigins', frame._id)),
+        );
+        return ancestorsKept.list;
+      },
+      enumerable: true,
+      configurable: true,
+    });
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -31450,6 +31472,36 @@ export function installDom(
     const frame = wrap(Number(call('frameElement', doc._id)));
     return !!frame && frame.isConnected && frameDocumentOf(frame) === doc;
   };
+  /** Whether a document of the realm's is fully active all the way up: its
+   *  frame's document is, and so on to this realm's own (HTML 7.3.3). */
+  const activeToTheTop = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      if (at === document) return documentFullyActive(at);
+      if (!frameFullyActive(at)) return false;
+      at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
+    }
+    return false;
+  };
+  /** A document's child navigables' containers, in tree order, which its
+   *  window's `length` and indices count (HTML 7.2.3.3): none where it is
+   *  not fully active, a removed frame's. */
+  const childFramesOf = (doc: Any): Any[] =>
+    doc && activeToTheTop(doc)
+      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      : [];
+  /** The window of a document's child navigable a key names: by its index,
+   *  else by its name. */
+  const childWindowOf = (doc: Any, key: string): Any => {
+    const first = key.charCodeAt(0);
+    const index = first >= 48 && first <= 57 && `${+key}` === key;
+    if (!index && !doc) return undefined;
+    const frames = childFramesOf(doc);
+    if (index) return frames[+key]?.contentWindow ?? undefined;
+    for (const f of frames) {
+      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+    }
+    return undefined;
+  };
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
@@ -32562,6 +32614,32 @@ export function installDom(
       );
     }
   };
+
+  /** A location's `ancestorOrigins` (HTML 7.2.4): its document's list, as a
+   *  `DOMStringList` that stays one object while the list is the same. */
+  const ancestorOriginsList = (
+    kept: { key: string; list: Any } | null,
+    json: string,
+  ): { key: string; list: Any } => {
+    if (kept && kept.key === json) return kept;
+    const origins = (JSON.parse(json) as Any[]).map(str);
+    return {
+      key: json,
+      list: listMade(DOMStringList, origins, null, false, null),
+    };
+  };
+  let ancestorsKept: { key: string; list: Any } | null = null;
+  Object.defineProperty(location, 'ancestorOrigins', {
+    get(): Any {
+      ancestorsKept = ancestorOriginsList(
+        ancestorsKept,
+        str(call('ancestorOrigins', 0)),
+      );
+      return ancestorsKept.list;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   /** A `URLPatternInit`'s members, in the order WebIDL reads a
    *  dictionary's, and a pattern's parts, in the order the IDL has them. */
@@ -47118,7 +47196,8 @@ export function installDom(
     /** How many steps the joint history has (HTML 7.4.3, "length"), for
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
-      return jointOn ? jointSteps().length : historyOf(this).entries.length;
+      const s = historyOf(this);
+      return jointOn ? jointSteps().length : s.entries.length;
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));

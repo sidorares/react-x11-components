@@ -10465,6 +10465,22 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
 });
 
+test('a popover shown with another popover as its source is that one’s child, and leaves it showing', async () => {
+  // WPT imperative-invokers: "topmost popover ancestor" checks the source
+  // itself as well as its ancestors
+  const doc = await hosted(
+    '<div id="a" popover><span id="in"></span></div><div id="b" popover></div><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
+      'var open = function (p) { return p.matches(":popover-open"); };' +
+      'a.showPopover(); b.showPopover({ source: a }); r.push(open(a), open(b)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.togglePopover({ source: a }); r.push(open(a)); b.hidePopover(); a.hidePopover();' +
+      'a.showPopover(); b.showPopover(); r.push(open(a)); b.hidePopover();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
   // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
   const doc = await hosted(
@@ -18804,6 +18820,30 @@ test('focus() brings the element into view through the scroll containers around 
   assert.strictEqual(doc.text('out'), 'true|0|0', doc.logs.join('\n'));
 });
 
+test("a page's scrollBy() of the viewport straight after another snaps from where the first left it, and stops at an always area on its way", async () => {
+  // WPT scroll-snap-stop-change on the root: the second scroll began where
+  // the pane was, which the first had not moved yet, and passed the stop
+  const doc = await hosted(
+    '<!DOCTYPE html><html style="scroll-snap-type: y mandatory">' +
+      '<body style="margin: 0">' +
+      '<style>.a { height: 100px; margin-bottom: 100px; scroll-snap-align: start; scroll-snap-stop: always }</style>' +
+      '<div class="a"></div><div class="a"></div><div class="a"></div><div class="a"></div>' +
+      '<div style="height: 2000px"></div><p id="out"></p><script>' +
+      'var e = document.scrollingElement, r = [];' +
+      'function stop(v) { document.querySelectorAll(".a").forEach(function (a) { a.style.scrollSnapStop = v; }); }' +
+      'stop("normal"); e.scrollBy(0, 600); r.push(e.scrollTop);' +
+      'stop("always"); e.scrollBy(0, -600); r.push(e.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '600|400',
+    doc.logs.join('\n'),
+  );
+});
+
 test('focus() leaves what shows whole, takes what shows in part to its nearest edge and centres what is out of sight; a container scrolls to a whole pixel at its end', async () => {
   // Chromium's focus brings an element into view centre-if-needed; and its
   // largest scroll offset is the pixel-snapped scrollHeight less
@@ -18887,6 +18927,36 @@ test("focus() of a text field brings its selection into view, the line its end i
   // padding, is out of sight, and is centred
   const top = Number(doc.text('out'));
   assert.ok(top > 55 && top < 70, `${top}\n${doc.logs.join('\n')}`);
+});
+
+test('focus() takes a scroll container that scrolls on an axis and not one that hides or clips, and the scroll keys then scroll it', async () => {
+  // a scrollable region is a focusable area (HTML 6.6.2), by script alone,
+  // as Chromium and Firefox have it: `overflow: hidden` and `clip` make none
+  const doc = await hosted(
+    '<style>.s { height: 100px; width: 100px } .s div { height: 400px }</style>' +
+      '<div class="s" id="a" style="overflow: auto"><div></div></div>' +
+      '<div class="s" id="b" style="overflow: hidden"><div></div></div>' +
+      '<div class="s" id="c" style="overflow: clip"><div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      '["a", "b", "c"].forEach(function (id) { var el = document.getElementById(id);' +
+      ' document.body.focus(); el.focus(); r.push(id + ":" + (document.activeElement === el) + ":" + el.tabIndex); });' +
+      'document.getElementById("a").focus();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a:true:-1|b:false:-1|c:false:-1',
+    doc.logs.join('\n'),
+  );
+  // and a key goes to it, which scrolls it
+  await userEvent.key(0xff54); // XK_Down
+  await settle(200);
+  assert.ok(
+    (doc.view.scrollStateOf(doc.byId('a'))?.y ?? 0) > 0,
+    'scrolled by the key',
+  );
 });
 
 test("el.style keeps scroll snapping's values as their grammars take them, and getComputedStyle reads the flow-relative scroll-padding and scroll-margin by the element's writing mode", async () => {

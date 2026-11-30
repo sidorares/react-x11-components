@@ -1035,6 +1035,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether an element is a scrollable region, which `focus()` takes and
+   *  Tab does not (`HtmlViewNode.scrollableRegion`). */
+  scrollableRegion?(element: Element): boolean;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -1115,6 +1118,10 @@ export interface HandleInternals {
     y: number,
     target?: Element | null,
     relative?: boolean,
+    /** Where a relative scroll began, as the page has it, in CSS pixels
+     *  from the viewport's corner: ahead of the pane, which a scroll made
+     *  earlier in the task may not have moved yet. */
+    from?: { x: number; y: number },
   ): { x: number; y: number };
   /** Where the viewport is scrolled, in CSS pixels, and a scroll of it
    *  where it snaps: what a frame's document with no realm of its own has
@@ -2831,6 +2838,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** Each document's ancestor origins list (HTML 7.2.4,
+   *  `location.ancestorOrigins`), made the first time it is asked for and
+   *  kept: what the attributes of the frames around it say after that
+   *  changes nothing of it (`DomHost.ancestorOriginsOf`). */
+  readonly ancestorLists = new WeakMap<Document, string[]>();
   /** Each frame's navigable's name (HTML 7.3.1, target name), where its
    *  window set one or its `name` attribute changed: what the next document
    *  it shows is named, whichever realm runs it. Its `name` attribute until
@@ -6478,7 +6490,13 @@ export class DomHost {
       // does not, 0 for none
       case 'focusable': {
         const el = this._element(a);
-        if (!focusableElement(el) || isInert(el)) return 0;
+        if (isInert(el)) return 0;
+        // a scrollable region, by script alone (HTML 6.6.2): focusable,
+        // and no stop Tab reaches
+        if (!focusableElement(el)) {
+          this.flush();
+          return this._handle.scrollableRegion?.(el) ? 1 : 0;
+        }
         this.flush();
         const shown =
           this._handle.checkVisibility?.(el, {
@@ -7664,6 +7682,12 @@ export class DomHost {
           !/^javascript:/i.test(src)
         );
       }
+      // a document's `location.ancestorOrigins`: this one's, or that of the
+      // document a frame of this realm's shows
+      case 'ancestorOrigins': {
+        const doc = a ? this._frames.get(this._element(a)) : this.document;
+        return JSON.stringify(doc ? this.ancestorOriginsOf(doc) : []);
+      }
       // a frame's navigable's name, which its window reads and sets
       case 'frameName': {
         const frame = this._element(a);
@@ -8536,10 +8560,27 @@ export class DomHost {
         const x = Math.max(0, (Number(a) || 0) + (at.originX ?? 0));
         const y = Math.max(0, (Number(b) || 0) + (at.originY ?? 0));
         const target = typeof c === 'number' ? this._element(c) : null;
+        // relative where `d` is true, or where it is where the scroll
+        // began as the page reads it
+        const relative = d === true || typeof d === 'string';
+        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const from =
+          began && began.every(Number.isFinite)
+            ? {
+                x: Math.max(0, began[0] + (at.originX ?? 0)),
+                y: Math.max(0, began[1] + (at.originY ?? 0)),
+              }
+            : undefined;
         // against the style the page has now, as a scroll is (CSSOM View
         // 4, "perform a scroll" runs after the style is up to date)
         this.flush();
-        const to = this._handle.snapViewport?.(x, y, target, d === true) ?? {
+        const to = this._handle.snapViewport?.(
+          x,
+          y,
+          target,
+          relative,
+          from,
+        ) ?? {
           x,
           y,
         };
@@ -9154,7 +9195,11 @@ export class DomHost {
           this._frameDocument(el);
         }
         const inFrame = this._s.frames.get(el);
-        const to = inFrame ?? (focusableElement(el) ? this._ownerOf(el) : null);
+        // what takes the focus: what its markup makes focusable, or a
+        // scrollable region, which `focus()` alone takes
+        const area =
+          focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);
           this.focusCameTo(to);
@@ -9172,7 +9217,7 @@ export class DomHost {
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
           // of a carousel was focused a frame late and never scrolled to
-          if (this._handle.activeElement !== el && focusableElement(el)) {
+          if (this._handle.activeElement !== el && area) {
             this._focusing = el;
             setTimeout(() => {
               if (!this._disposed && this._focusing === el) {
@@ -9181,7 +9226,7 @@ export class DomHost {
             }, 16);
           }
         } else {
-          const pending = focusableElement(el);
+          const pending = area;
           if (pending) {
             this._focusing = el;
             // and its focus events now, as a browser's are
@@ -11945,6 +11990,37 @@ export class DomHost {
 
   /** The origin of each document around a frame of this realm's, nearest
    *  first, for what a document asks of what frames it (`./framing.ts`). */
+  ancestorOriginsOf(doc: Document): string[] {
+    // a document no frame in a document shows has none: one whose frame was
+    // taken out among them, whatever it had
+    const parent = this._frameParent(doc);
+    const frame = this._s.frameOf.get(doc);
+    if (!parent || !frame) return [];
+    const kept = this._s.ancestorLists.get(doc);
+    if (kept) return kept;
+    const parentRealm = this._realmOf(parent);
+    const parentOrigin = parentRealm?._originOfDocument(parent) ?? 'null';
+    const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
+    const above = parentRealm?.ancestorOriginsOf(parent) ?? [];
+    // an `<iframe>`'s `referrerpolicy` alone hides the parent's origin from
+    // what it holds, wherever else that origin is in the list: `no-referrer`
+    // always, `same-origin` from another origin, as WPT's
+    // `location-ancestor-origins` tests have it
+    const policy =
+      frame.name === 'iframe'
+        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+        : '';
+    const masked =
+      policy === 'no-referrer' ||
+      (policy === 'same-origin' &&
+        (origin === 'null' || origin !== parentOrigin));
+    const list = masked
+      ? ['null', ...above.map((o) => (o === parentOrigin ? 'null' : o))]
+      : [parentOrigin, ...above];
+    this._s.ancestorLists.set(doc, list);
+    return list;
+  }
+
   private _ancestorOrigins(frame: Element): string[] {
     const out: string[] = [];
     let doc: Document | undefined = this._ownerOf(frame);

@@ -5570,6 +5570,7 @@ is `visibility: hidden` or `inert`, or inside one that is. A negative
 positive one is read as zero, as it is on a control's widget: it would put
 a page's element ahead of the application's own, and the order between a
 document and the window around it is not the document's to set.
+A scroll container whose `overflow` is `auto` or `scroll` on an axis is a scrollable region, which a script's `focus()` takes, as Chromium and Firefox have it, and which neither Tab nor a press reaches; the scroll keys then scroll it. One that is `hidden` or `clip` is none.
 
 **`reading-flow`** (CSS Display 4) changes the order Tab reaches a
 container's items in, where the markup's is not the order they are seen
@@ -7284,9 +7285,25 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn, nor is a `url()` to an SVG `<filter>`,
-which has the whole list ignored, as a reference to a filter that is not there
-has (Filter Effects 1, 4).
+An inline box's filter is not drawn.
+A `url()` to an SVG `<filter>` runs its primitives over the box in the order
+the list has it, read back as the colour functions are, on every backend:
+`feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
+`feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
+`feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
+the two lighting primitives, and `feImage` of an element in an inline
+drawing; each in its `color-interpolation-filters` space, cut to its
+subregion and the filter region, a tenth of the border box past it each way
+where the filter says nothing.
+A `url()` that names nothing has the whole list ignored, as a reference to a
+filter that is not there has (Filter Effects 1, 4), and a filter with no
+primitive, or a region of no area, draws nothing of the box.
+An element of an inline `<svg>` is filtered the same way, its `filter`
+attribute or its `style`, a `url()` or the functions: it is drawn alone,
+read back, run through the list and drawn where it was, its transform, clip,
+mask and opacity after the filter.
+`feImage` of an image file draws nothing yet, and a turned or skewed user
+space is taken by its scale.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -10655,7 +10672,9 @@ can be scrolled to is as far as it can go that way. A scroll with a
 direction — `scrollBy`, the scroll keys, the wheel once it has rested on the
 container — rests only at a place ahead of where it began, the one nearest
 where it would have gone: a step from one snap position goes on to the next,
-however near the last. A page — PageDown, PageUp, Space, Shift+Space — takes
+however near the last.
+A page's `scrollBy()` of the viewport goes from where the page has it, which a scroll it made earlier in the same task may not have moved the pane to yet.
+A page — PageDown, PageUp, Space, Shift+Space — takes
 a place within a snapport of where it began before any farther, so that it
 skips no area, and goes farther only where none is that near; Home and End
 go to the place nearest the end. None of them passes over a place of an area

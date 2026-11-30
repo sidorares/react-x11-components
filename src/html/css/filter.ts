@@ -23,6 +23,8 @@ import { rgbaOf } from './color.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import { splitValue } from './values.js';
+import { runFilter } from './svg-filter.js';
+import type { CompiledFilter, StraightPixels } from './svg-filter.js';
 
 /** A function of a `filter` list, as computed: an amount a number (a
  *  percentage as its fraction), a turn in degrees, and lengths in device
@@ -49,8 +51,9 @@ export type FilterFunction =
       /** A colour as `parseColor` leaves it, `currentColor` included. */
       color: string;
     }
-  /** A reference to an SVG `<filter>`, which nothing here draws. */
-  | { fn: 'url'; url: string };
+  /** A reference to an SVG `<filter>`, and the device pixels a CSS pixel
+   *  is where it was computed, which its user units are drawn at. */
+  | { fn: 'url'; url: string; scale: number };
 
 /** What an amount is with none written: what leaves the image as it is,
  *  but for the four whose argument says how much of the effect to take,
@@ -96,7 +99,7 @@ function filterFunction(
   ctx: UnitContext,
 ): FilterFunction | undefined {
   const url = /^url\(\s*(['"]?)(.*?)\1\s*\)$/is.exec(part);
-  if (url) return { fn: 'url', url: url[2] };
+  if (url) return { fn: 'url', url: url[2], scale: ctx.scale };
   const m = /^([a-z-]+)\((.*)\)$/is.exec(part);
   if (!m) return undefined;
   const name = m[1].toLowerCase();
@@ -302,7 +305,14 @@ export type FilterStep =
       /** As `parseColor` left it, `currentColor` included: the caller's
        *  to resolve against the box's colour (`inkColor`). */
       color: string;
-    };
+    }
+  /** A `url()`'s `<filter>`, by the id it names, as the list has it: the
+   *  caller's to compile for the box (`compileFilter`) into a `graph` step,
+   *  or to drop the list for where it names no `<filter>`. */
+  | { kind: 'svg'; url: string; scale: number }
+  /** A `<filter>` compiled for the box and the surface it is run on: its
+   *  region and subregions in the surface's pixels. */
+  | { kind: 'graph'; filter: CompiledFilter; key: string };
 
 /** The colour functions, the blur and the shadows of a `filter` list
  *  (`ColourFilter`); null where there are none and alpha is left as it is,
@@ -330,9 +340,13 @@ export function colourFilter(
   };
   for (const f of list) {
     if (f.fn === 'url') {
-      // a reference to a `<filter>` that is not there has the whole list
-      // ignored (Filter Effects 1, 4), and nothing here draws one
-      return null;
+      // a step of its own, run over the pixels in its place in the list;
+      // one that names no `<filter>` has the whole list ignored (Filter
+      // Effects 1, 4), which only the caller can tell
+      close();
+      shadows = true;
+      steps.push({ kind: 'svg', url: f.url, scale: f.scale });
+      continue;
     }
     if (f.fn === 'opacity') {
       alpha *= unit(f.amount);
@@ -397,7 +411,11 @@ export function stepsKey(steps: readonly FilterStep[]): string {
     key +=
       step.kind === 'colour'
         ? `${matricesKey(step.matrices)} blur ${step.blur}|`
-        : `shadow ${step.x} ${step.y} ${step.blur} ${step.color}|`;
+        : step.kind === 'shadow'
+          ? `shadow ${step.x} ${step.y} ${step.blur} ${step.color}|`
+          : step.kind === 'svg'
+            ? `svg ${step.url}|`
+            : `graph ${step.key}|`;
   }
   return key;
 }
@@ -438,7 +456,8 @@ export function filterOutsets(
   let right = 0;
   let bottom = 0;
   for (const f of list) {
-    if (f.fn === 'url') return null;
+    // a `<filter>`'s region is the caller's to add, for the box
+    if (f.fn === 'url') continue;
     if (f.fn === 'blur' && f.radius > 0) {
       const reach = Math.ceil(3 * f.radius);
       left += reach;
@@ -745,8 +764,88 @@ export function runSteps(
     if (step.kind === 'colour') {
       if (step.matrices.length) applyMatrices(data, data, step.matrices);
       if (step.blur > 0) blurPixels(data, width, height, step.blur);
-    } else {
+    } else if (step.kind === 'shadow') {
       castShadow(data, width, height, step);
+    } else if (step.kind === 'graph') {
+      runGraph(data, width, height, step.filter);
+    }
+  }
+}
+
+/**
+ * A `<filter>` compiled for the pixels it is run over, in place: what is
+ * in its region is the source graphic, and what it makes there is all
+ * there is, past the region nothing (Filter Effects 1, 9.5).
+ */
+function runGraph(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  filter: CompiledFilter,
+): void {
+  const { x: rx, y: ry, width: rw, height: rh } = filter.region;
+  const source = new Uint8ClampedArray(rw * rh * 4);
+  for (let y = 0; y < rh; y += 1) {
+    const sy = ry + y;
+    if (sy < 0 || sy >= height) continue;
+    for (let x = 0; x < rw; x += 1) {
+      const sx = rx + x;
+      if (sx < 0 || sx >= width) continue;
+      const i = (y * rw + x) * 4;
+      const j = (sy * width + sx) * 4;
+      source[i] = data[j];
+      source[i + 1] = data[j + 1];
+      source[i + 2] = data[j + 2];
+      source[i + 3] = data[j + 3];
+    }
+  }
+  // what each `feImage` of an element shows is read below the source, a
+  // region's height apart
+  const stacked = filter.stacked;
+  const image = (id: string): StraightPixels | null => {
+    const at = stacked ? stacked.indexOf(id) : -1;
+    if (at < 0) return null;
+    const top = ry + (at + 1) * rh;
+    const out = new Uint8ClampedArray(rw * rh * 4);
+    for (let y = 0; y < rh; y += 1) {
+      const sy = top + y;
+      if (sy < 0 || sy >= height) continue;
+      for (let x = 0; x < rw; x += 1) {
+        const sx = rx + x;
+        if (sx < 0 || sx >= width) continue;
+        const i = (y * rw + x) * 4;
+        const j = (sy * width + sx) * 4;
+        out[i] = data[j];
+        out[i + 1] = data[j + 1];
+        out[i + 2] = data[j + 2];
+        out[i + 3] = data[j + 3];
+      }
+    }
+    return { width: rw, height: rh, data: out };
+  };
+  const out = runFilter(
+    filter,
+    { width: rw, height: rh, data: source },
+    {
+      image: (prim) => {
+        const href = String(prim.params.href ?? '');
+        return image(href.startsWith('#') ? href.slice(1) : href);
+      },
+    },
+  );
+  data.fill(0);
+  for (let y = 0; y < rh; y += 1) {
+    const sy = ry + y;
+    if (sy < 0 || sy >= height) continue;
+    for (let x = 0; x < rw; x += 1) {
+      const sx = rx + x;
+      if (sx < 0 || sx >= width) continue;
+      const i = (y * rw + x) * 4;
+      const j = (sy * width + sx) * 4;
+      data[j] = out.data[i];
+      data[j + 1] = out.data[i + 1];
+      data[j + 2] = out.data[i + 2];
+      data[j + 3] = out.data[i + 3];
     }
   }
 }
@@ -839,7 +938,7 @@ export function castShadow(
  * `d` centred on the boundaries either side of the pixel and one of `d + 1`
  * centred on it.
  */
-function blurPass(
+export function blurPass(
   sigma: number,
 ): (line: Float64Array, spare: Float64Array, len: number) => Float64Array {
   if (sigma >= 2) {
