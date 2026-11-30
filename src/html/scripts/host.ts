@@ -148,6 +148,9 @@ import {
   setStyleGate,
   sourcePositionOf,
   xmlTree,
+  childTextOf,
+  scriptTextOf,
+  setScriptText,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -5135,6 +5138,8 @@ export class DomHost {
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
       if (this.inert.has(from[i])) this.inert.add(to[i]);
+      // and its `[[ScriptText]]` (Trusted Types, the cloning steps)
+      setScriptText(to[i], scriptTextOf(from[i]));
     }
   }
 
@@ -6151,6 +6156,11 @@ export class DomHost {
       case 'scriptAsyncSet': {
         const el = this._element(a);
         if (this._forceAsync.has(el)) this._forceAsync.set(el, false);
+        return null;
+      }
+      // a script's text as a Trusted Types sink set it (`SCRIPT_TEXTS`)
+      case 'scriptText': {
+        setScriptText(this._element(a), text(b));
         return null;
       }
       case 'clone': {
@@ -13620,8 +13630,8 @@ export class DomHost {
     // (HTML 4.12.1.1: an inline one "immediately executes"), so a
     // resolution on the next line reads it
     if (type === 'importmap') {
-      let text = '';
-      for (const kid of el.children) if (kid instanceof Text) text += kid.data;
+      const text = this._trustedScriptText(el);
+      if (text === null) return;
       this.scriptConnected?.({
         type,
         src:
@@ -13635,9 +13645,10 @@ export class DomHost {
     }
     if (!classic && !module) return;
     // its child text content: the text of its children, and not of what
-    // they hold
-    let code = '';
-    for (const kid of el.children) if (kid instanceof Text) code += kid.data;
+    // they hold, held to Trusted Types where it is not what the parser or
+    // a sink set (`_trustedScriptText`)
+    const code = this._trustedScriptText(el);
+    if (code === null) return;
     // an SVG script's source is its `href`, and a `src` is no attribute
     // of its
     const src =
@@ -13658,6 +13669,36 @@ export class DomHost {
     if (attribs.nomodule !== undefined || scriptForOther(el)) return;
     if (!this._inlineAllowed(el, code, true)) return;
     exec.call(this.entries, code, this.url, this.idOf(el));
+  }
+
+  /**
+   * A script's source text as it is prepared (Trusted Types, 4.9.1, the
+   * "prepare the script element" steps): its child text content, unless
+   * that is no longer its `[[ScriptText]]` and the document's policies
+   * require Trusted Types — text put in by a way that takes no Trusted Type,
+   * a `Text` appended, a `nodeValue`, `innerHTML` — when it is what the
+   * default policy makes of it, under the sink its element's interface
+   * names. Null where that is refused, and the script is not run, nor
+   * marked started, so going in again asks again.
+   */
+  private _trustedScriptText(el: Element): string | null {
+    const code = childTextOf(el);
+    if (code === scriptTextOf(el) || !this._requiresTrustedTypes()) {
+      return code;
+    }
+    const answer = this.entries?.call('__scriptText', [
+      code,
+      namespaceOf(el) === SVG_NS,
+    ]);
+    return typeof answer === 'string' ? answer : null;
+  }
+  /** Whether a policy of the document's, enforced or reported, says
+   *  `require-trusted-types-for`. */
+  private _requiresTrustedTypes(): boolean {
+    this.cspScan();
+    return this.csp.policies.some((p) =>
+      p.directives.has('require-trusted-types-for'),
+    );
   }
 
   /** What the policies said of each `<style>`'s text, kept: the scan asks
