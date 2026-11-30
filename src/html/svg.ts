@@ -35,8 +35,11 @@ import {
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
+import { MASK_LAYERS } from './css/shape-masks.js';
+import type { ShapeMask } from './css/shape-masks.js';
 import type { RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
+import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
 import { LIGHT_DARK, lightDark } from './css/color.js';
 import {
@@ -271,6 +274,230 @@ function svgViewClass(): SvgViewConstructor | null {
  *  copy: what `SvgView` hands over is the copy, and what paints it is
  *  found by the element. */
 const FOREIGN_COPIES = new WeakMap<Element, Element>();
+
+/**
+ * An element of a drawing a `filter="url(#…)"` names a `<filter>` for: what
+ * `SvgView` draws nothing of, since it runs no filter. The copy stands an
+ * object in its place (`FILTER_JOBS`), in a group that carries what comes
+ * after the filter — the element's transform, its clip, its mask and its
+ * opacity (CSS Masking 1, 1.1) — and the document draws the filtered pixels
+ * into it when `SvgView` hands it over (`FilterPainter`). The source is the
+ * element alone, drawn from `solo`: a tree of the copy's ids, undrawn in a
+ * `<defs>`, and the element in groups that hand on what it inherits.
+ */
+export interface DrawingFilter {
+  /** The element, as the document has it. */
+  element: Element;
+  /** Its `filter` list, its lengths in user units. */
+  list: FilterFunction[];
+  /** The `<filter>` each `url()` in it names, by the url. */
+  filters: Map<string, Element>;
+  /** What draws the element alone, made at the end of the copy. */
+  solo: Element | null;
+  /** The view `solo` is drawn by, made the first time it is. */
+  view?: SvgViewLike;
+  /** The viewport a percentage is of, in user units. */
+  viewport: [number, number];
+  /** The ids its `feImage`s name in the drawing, each drawn alone from a
+   *  tree of its own (`images`), in the order of `imageIds`. */
+  imageIds: string[];
+  images: Map<string, Element>;
+  imageViews?: Map<string, SvgViewLike>;
+  /** What an `feImage` of a `data:image/svg+xml` URL shows, by the URL,
+   *  with the `feImage`'s `preserveAspectRatio` its root's: drawn into its
+   *  subregion, and read with the source as an element's is. */
+  dataImages: Map<string, SvgDrawing | null>;
+}
+
+/** The drawing a `data:image/svg+xml` URL holds, its root fitted by
+ *  `fit`; null for one that does not read. */
+function dataDrawing(url: string, fit: string | undefined): SvgDrawing | null {
+  const m = /^data:image\/svg\+xml([^,]*),(.*)$/is.exec(url);
+  if (!m) return null;
+  let text = m[2];
+  try {
+    text = /;base64/i.test(m[1]) ? fromBase64(text) : decodeURIComponent(text);
+  } catch {
+    // as written
+  }
+  try {
+    const doc = parseDocument(text, { xmlMode: true });
+    const root = findRoot(doc.children);
+    if (!root) return null;
+    if (fit) root.attribs.preserveAspectRatio = fit;
+    return new SvgDrawing(root, svgIntrinsics(root), true);
+  } catch {
+    return null;
+  }
+}
+
+/** Base64 as Latin-1 text, which a drawing's ASCII is. */
+function fromBase64(b64: string): string {
+  const digits =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let bits = 0;
+  let n = 0;
+  let out = '';
+  for (const ch of b64.replace(/[^A-Za-z0-9+/]/g, '')) {
+    bits = (bits << 6) | digits.indexOf(ch);
+    n += 6;
+    if (n >= 8) {
+      n -= 8;
+      out += String.fromCharCode((bits >> n) & 0xff);
+    }
+  }
+  return out;
+}
+
+/** What draws a filtered element of a drawing into its place: handed the
+ *  element, the context with the element's user space on it, and what
+ *  draws the element unfiltered on a context with a user space on it. */
+export type FilterPainter = (
+  job: DrawingFilter,
+  ctx: ClipContext,
+  source: (on: unknown) => void,
+  /** What draws the element an `feImage` names, by its id, as `source`. */
+  image: (id: string, on: unknown) => void,
+) => void;
+
+/** The objects `copyTree` stood in for filtered elements, by the object. */
+const FILTER_JOBS = new WeakMap<Element, DrawingFilter>();
+
+/** The filtered elements of a copied tree, by the tree. */
+const TREE_JOBS = new WeakMap<Element, DrawingFilter[]>();
+
+/** An element's `filter`, as an attribute or in its `style`, read as a
+ *  list in user units; null for none, or what is no list. */
+function filterListOf(
+  attribs: Record<string, string>,
+  em: number,
+  viewport: [number, number] | null,
+): FilterFunction[] | null {
+  let value: string | undefined;
+  const style = attribs.style;
+  if (style && style.includes('filter')) {
+    const m = /(?:^|;)\s*filter\s*:\s*([^;]*)/i.exec(style);
+    if (m) value = m[1].replace(/!\s*important\s*$/i, '');
+  }
+  value ??= attribs.filter;
+  if (!value || !value.trim()) return null;
+  const list = parseFilter(value, {
+    em,
+    rem: 16,
+    vw: viewport ? viewport[0] / 100 : 3,
+    vh: viewport ? viewport[1] / 100 : 1.5,
+    scale: 1,
+    effectiveZoom: 1,
+  } as Parameters<typeof parseFilter>[1]);
+  return list && list.length ? list : null;
+}
+
+/** Whether a drawing has a `filter` on one of its elements. */
+/** Whether the rules give an element of a drawing a `filter`. */
+const SHAPES_FILTER = new WeakMap<ShapeStyles, boolean>();
+
+function shapesFilter(shapes: ShapeStyles | null): boolean {
+  if (!shapes) return false;
+  let known = SHAPES_FILTER.get(shapes);
+  if (known === undefined) {
+    known = anyShapeFilter(shapes);
+    SHAPES_FILTER.set(shapes, known);
+  }
+  return known;
+}
+
+function anyShapeFilter(shapes: ShapeStyles): boolean {
+  const filters = (of: ReadonlyMap<Element, ShapeStyle>) => {
+    for (const style of of.values()) {
+      const f = style.filter;
+      if (f && f.trim() !== 'none') return true;
+    }
+    return false;
+  };
+  if (filters(shapes.of)) return true;
+  for (const of of shapes.used?.values() ?? []) if (filters(of)) return true;
+  return false;
+}
+
+function holdsFilters(root: Element): boolean {
+  const stack: AnyNode[] = [...root.children];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    if (at.type !== 'tag') continue;
+    const el = at as Element;
+    if (el.attribs.filter && el.attribs.filter.trim() !== 'none') return true;
+    if (el.attribs.style && /filter\s*:/i.test(el.attribs.style)) return true;
+    stack.push(...el.children);
+  }
+  return false;
+}
+
+/** Attributes that come after the filter, or place the element, and go on
+ *  the group around its object rather than on its source. */
+const AFTER_FILTER = ['transform', 'opacity', 'clip-path', 'mask', 'filter'];
+
+/** What an ancestor hands on to an element drawn alone: its attributes
+ *  but those that place it, cut or fade it, or name it. */
+function handedOn(attribs: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name in attribs) {
+    if (
+      AFTER_FILTER.includes(name) ||
+      name === 'id' ||
+      name === 'x' ||
+      name === 'y' ||
+      name === 'width' ||
+      name === 'height' ||
+      name === 'viewBox' ||
+      name === 'viewbox' ||
+      name === 'preserveAspectRatio' ||
+      name === 'style'
+    ) {
+      continue;
+    }
+    out[name] = attribs[name];
+  }
+  const style = attribs.style;
+  if (style) {
+    const kept = style
+      .split(';')
+      .filter((d) => {
+        const name = d.slice(0, d.indexOf(':')).trim().toLowerCase();
+        return name && !AFTER_FILTER.includes(name);
+      })
+      .join(';');
+    if (kept) out.style = kept;
+  }
+  return out;
+}
+
+/** An element's attributes with what comes after its filter taken out,
+ *  and that, to go on the group around its object. */
+function splitAfterFilter(
+  attribs: Record<string, string>,
+): [Record<string, string>, Record<string, string>] {
+  const own: Record<string, string> = {};
+  const after: Record<string, string> = {};
+  for (const name in attribs) {
+    if (name === 'style') continue;
+    if (AFTER_FILTER.includes(name)) {
+      if (name !== 'filter') after[name] = attribs[name];
+    } else own[name] = attribs[name];
+  }
+  const style = attribs.style;
+  if (style) {
+    const kept: string[] = [];
+    const moved: string[] = [];
+    for (const d of style.split(';')) {
+      const name = d.slice(0, d.indexOf(':')).trim().toLowerCase();
+      if (!name) continue;
+      if (name === 'filter') continue;
+      (AFTER_FILTER.includes(name) ? moved : kept).push(d);
+    }
+    if (kept.length) own.style = kept.join(';');
+    if (moved.length) after.style = moved.join(';');
+  }
+  return [own, after];
+}
 
 /** Whether `SvgView` hands an object over, by the `draw` it was asked of:
  *  a test's stand-in for the hook wraps it. */
@@ -538,6 +765,11 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
+   *  which the copy draws through the document (`DrawingFilter`). Null until
+   *  asked: a paint asks before the first draw works it out, and a drawing
+   *  made again after a page's change was drawn as one with none. */
+  private _filters: boolean | null = null;
   private _scheme: 'light' | 'dark' = 'light';
   /** The document's last node when a `<use>` was last looked up and its
    *  element not found: a streamed document may bring it yet, and has
@@ -608,6 +840,10 @@ export class SvgDrawing {
     this._standalone = standalone;
     this._target = target;
   }
+
+  /** What the document's rules give a drawing made of its elements, which
+   *  it is drawn with where it has no rules of its own (`maskDrawing`). */
+  given: ShapeStyles | null = null;
 
   private _maskNamed:
     { mask: Element; ids: Map<string, Element> } | null | undefined = undefined;
@@ -743,6 +979,9 @@ export class SvgDrawing {
     /** The colour scheme a `light-dark()` in it picks by: the box's, for an
      *  inline drawing, and for an image that of what embeds it. */
     scheme: 'light' | 'dark' = 'light',
+    /** What draws its filtered elements (`FilterPainter`); none draws
+     *  nothing of them. */
+    filtered: FilterPainter | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     // the mock backend has no path API, and SvgView draws paths
@@ -836,10 +1075,29 @@ export class SvgDrawing {
       if (color) opts.color = color;
       if (surface) opts.surface = surface;
       if (font) opts.font = font;
-      if (foreign) {
-        // what is handed over is the tree's: a copy, where it was copied
-        opts.foreignObject = (node, on, object) =>
-          foreign(FOREIGN_COPIES.get(node) ?? node, on, object);
+      if (foreign || this.filteredWith(shapes)) {
+        // what is handed over is the tree's: a copy, where it was copied;
+        // and an object that stands for a filtered element draws it
+        const handed = (
+          node: Element,
+          on: ClipContext,
+          object: ForeignBox,
+        ): void => {
+          const job = FILTER_JOBS.get(node);
+          if (job) {
+            if (filtered && job.solo) {
+              filtered(
+                job,
+                on,
+                (to) => this._drawSolo(job, to, opts),
+                (id, to) => this._drawSolo(job, to, opts, id),
+              );
+            }
+            return;
+          }
+          foreign?.(FOREIGN_COPIES.get(node) ?? node, on, object);
+        };
+        opts.foreignObject = handed;
       }
       if (!box) {
         // the viewport it has here and not the one its attributes say, of
@@ -885,6 +1143,58 @@ export class SvgDrawing {
       lent.open = outer;
       lent.alpha = outerAlpha;
       ctx.restore();
+    }
+  }
+
+  /** Whether it names a `<filter>` for one of its elements, which is drawn
+   *  from pixels read back: no raster can be kept of it. */
+  get hasFilters(): boolean {
+    return (this._filters ??=
+      holdsFilters(this._root) && drawsForeignObjects());
+  }
+
+  /** Whether it is filtered drawn with `shapes`, whose rules may give an
+   *  element a `filter` no attribute of the drawing's names. */
+  filteredWith(shapes: ShapeStyles | null): boolean {
+    return this.hasFilters || (shapesFilter(shapes) && drawsForeignObjects());
+  }
+
+  /** A filtered element drawn alone, unfiltered, on `ctx` in the user space
+   *  its object is drawn in, which the caller has set on it. */
+  private _drawSolo(
+    job: DrawingFilter,
+    ctx: unknown,
+    opts: ViewOptions,
+    /** The id of what an `feImage` names, to draw that instead. */
+    image?: string,
+  ): void {
+    const View = svgViewClass();
+    if (!View || !job.solo) return;
+    let view: SvgViewLike | undefined;
+    if (image === undefined) {
+      if (!job.view) {
+        job.view = new View(null);
+        job.view.setSvgDom(job.solo);
+      }
+      view = job.view;
+    } else {
+      const tree = job.images.get(image);
+      if (!tree) return;
+      job.imageViews ??= new Map();
+      view = job.imageViews.get(image);
+      if (!view) {
+        view = new View(null);
+        view.setSvgDom(tree);
+        job.imageViews.set(image, view);
+      }
+    }
+    const [vw, vh] = job.viewport;
+    view.naturalWidth = vw;
+    view.naturalHeight = vh;
+    try {
+      view.draw(ctx, 0, 0, vw, vh, opts);
+    } catch {
+      // what ntk cannot draw of it is nothing
     }
   }
 
@@ -1060,7 +1370,9 @@ export class SvgDrawing {
       own?.color,
       own?.fill ?? null,
       own?.stroke ?? null,
-      own?.shapes ?? null,
+      // a drawing made of the document's elements has no sheets of its own,
+      // and what the document's rules give them is what it is drawn with
+      this.given ?? own?.shapes ?? null,
       surface,
       null,
       '',
@@ -1187,8 +1499,14 @@ export class SvgDrawing {
       this._uses = needsExpanding(root);
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
+      this._filters = holdsFilters(root) && drawsForeignObjects();
     }
-    const sized = this._lengths || this._uses || placesByPercent(shapes);
+    // a filter's percentages in user space are of the viewport too
+    const sized =
+      this._lengths ||
+      this._uses ||
+      placesByPercent(shapes) ||
+      this.filteredWith(shapes);
     // and, for a drawing with lengths to work out, what they are of
     const viewport = !sized
       ? ''
@@ -1218,6 +1536,7 @@ export class SvgDrawing {
         shapes ||
         this._outside ||
         this._colours ||
+        this.filteredWith(shapes) ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -1232,6 +1551,13 @@ export class SvgDrawing {
       view.setSvgDom(
         paint || inherited ? withPaint(tree, paint, inherited) : tree,
       );
+      for (const job of TREE_JOBS.get(tree) ?? []) {
+        if (job.solo && (paint || inherited)) {
+          job.solo = withPaint(job.solo, paint, inherited);
+        }
+        job.view = undefined;
+        job.imageViews = undefined;
+      }
       const ends = [endOf(root)];
       let missing = false;
       for (const el of named.values()) {
@@ -2252,6 +2578,11 @@ const CONTEXT_COPY = 'rx-context copy ';
 /** The id of a `<clipPath>` made of a basic shape (`clipCopies`). */
 const CLIP_COPY = 'rx-clip-copy-\u2063';
 
+/** The ids of what a drawing's element's CSS mask is made into
+ *  (`maskCopied`): its `<mask>`, its gradients, and a `<mask>` a layer
+ *  names copied with the type the layer's mode gives it. */
+const MASK_COPY_ID = 'rx-mask-copy-\u2063';
+
 /** What a `<use>` says of where its element goes, and not of how it looks:
  *  the rest is the group's the element is drawn in. */
 const USE_PLACEMENT = new Set([
@@ -2342,6 +2673,16 @@ function copyTree(
     ? Math.sqrt((viewport[0] ** 2 + viewport[1] ** 2) / 2)
     : 0;
   let ids: Map<string, Element> | null = null;
+  /** What each element copied so far hands on, root first: what a
+   *  filtered element is drawn alone in. */
+  const ancestry: Record<string, string>[] = [];
+  const jobs: {
+    job: DrawingFilter;
+    made: Element;
+    chain: Record<string, string>[];
+  }[] = [];
+  // asked of the view only where an element has a filter: the probe draws
+  let filtering: boolean | undefined;
   const expand = (
     use: Element,
     resolve: boolean,
@@ -2452,6 +2793,166 @@ function copyTree(
     );
     return { ...own, 'clip-path': `url(#${id})` };
   };
+  /** The `<mask>`s a drawing's element's CSS mask is made into, and what
+   *  they hold, which the cascade laid down as layers (`MASK_LAYERS`):
+   *  `SvgView` masks by a `<mask>` alone. Under ids no document can name. */
+  const maskCopies: Element[] = [];
+  let maskIds = 0;
+  const maskCopied = (
+    own: ShapeStyle,
+    resolve: boolean,
+    depth: number,
+    size: number,
+    styles: ReadonlyMap<Element, ShapeStyle> | null,
+  ): ShapeStyle => {
+    const value = own.mask;
+    if (!value?.startsWith(MASK_LAYERS)) return own;
+    let spec: ShapeMask;
+    try {
+      spec = JSON.parse(value.slice(MASK_LAYERS.length)) as ShapeMask;
+    } catch {
+      return { ...own, mask: 'none' };
+    }
+    const id = (): string => `${MASK_COPY_ID}${maskIds++}`;
+    const n = (v: number): string => String(+v.toFixed(4));
+    const content: Element[] = [];
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    const reach = (x: number, y: number, w: number, h: number): void => {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w);
+      y1 = Math.max(y1, y + h);
+    };
+    for (const layer of spec.layers) {
+      if (layer.mask && layer.fill) {
+        // the `<mask>` over the element's fill box, as the `mask` property
+        // would draw it; a copy of it where the layer says its type
+        let ref = layer.mask;
+        if (layer.type) {
+          ids ??= idsUnder(root);
+          const target =
+            ids.get(ref) ?? elementById(documentOf(root), ref) ?? null;
+          if (!target || localName(target.name) !== 'mask') continue;
+          const typed = copy(target, resolve, depth + 1, false, styles, size);
+          ref = id();
+          typed.attribs.id = ref;
+          typed.attribs['mask-type'] = layer.type;
+          if (typed.attribs.style) {
+            typed.attribs.style += `;mask-type:${layer.type}`;
+          }
+          maskCopies.push(typed);
+        } else {
+          urlIds('rect', { mask: `url(#${ref})` }, (named) =>
+            bring(named, resolve, depth, size, styles),
+          );
+        }
+        const [x, y, w, h] = layer.fill;
+        reach(x, y, w, h);
+        content.push(
+          new Element(
+            'rect',
+            {
+              x: n(x),
+              y: n(y),
+              width: n(w),
+              height: n(h),
+              fill: 'white',
+              mask: `url(#${ref})`,
+            },
+            [],
+          ),
+        );
+        continue;
+      }
+      if (!layer.tiles || !layer.line || !layer.stops) continue;
+      const gradient = id();
+      const [gx1, gy1, gx2, gy2] = layer.line;
+      maskCopies.push(
+        new Element(
+          'linearGradient',
+          {
+            id: gradient,
+            gradientUnits: 'userSpaceOnUse',
+            x1: n(gx1),
+            y1: n(gy1),
+            x2: n(gx2),
+            y2: n(gy2),
+          },
+          layer.stops.map(
+            ([offset, color, opacity]) =>
+              new Element(
+                'stop',
+                {
+                  offset: n(offset),
+                  'stop-color': color,
+                  'stop-opacity': n(opacity),
+                },
+                [],
+              ),
+          ),
+        ),
+      );
+      const clip = layer.clip;
+      for (const [tx, ty, tw, th] of layer.tiles) {
+        // the tile cut to where the layer may paint, its gradient from the
+        // tile's corner all the same
+        let ax = tx;
+        let ay = ty;
+        let bx = tx + tw;
+        let by = ty + th;
+        if (clip) {
+          ax = Math.max(ax, clip[0]);
+          ay = Math.max(ay, clip[1]);
+          bx = Math.min(bx, clip[0] + clip[2]);
+          by = Math.min(by, clip[1] + clip[3]);
+        }
+        if (!(bx > ax && by > ay)) continue;
+        reach(ax, ay, bx - ax, by - ay);
+        const rect = new Element(
+          'rect',
+          {
+            x: n(ax - tx),
+            y: n(ay - ty),
+            width: n(bx - ax),
+            height: n(by - ay),
+            fill: `url(#${gradient})`,
+          },
+          [],
+        );
+        content.push(
+          new Element('g', { transform: `translate(${n(tx)} ${n(ty)})` }, [
+            rect,
+          ]),
+        );
+      }
+    }
+    const mask = id();
+    const region =
+      x1 > x0 && y1 > y0
+        ? { x: n(x0), y: n(y0), width: n(x1 - x0), height: n(y1 - y0) }
+        : { x: '0', y: '0', width: '0', height: '0' };
+    const made = new Element(
+      'mask',
+      {
+        id: mask,
+        maskUnits: 'userSpaceOnUse',
+        maskContentUnits: 'userSpaceOnUse',
+        'mask-type': 'alpha',
+        ...region,
+      },
+      content,
+    );
+    content.forEach((child, i) => {
+      child.parent = made;
+      child.prev = content[i - 1] ?? null;
+      child.next = content[i + 1] ?? null;
+    });
+    maskCopies.push(made);
+    return { ...own, mask: `url(#${mask})` };
+  };
   /** What the drawing names outside the root, copied, by its id: an
    *  element a `<use>` in a `<clipPath>` names, and one a `url(#…)` names
    *  (`urlIds`) — a marker, a gradient, a clip path. `SvgView` looks a
@@ -2527,7 +3028,10 @@ function copyTree(
     const attribs = { ...el.attribs };
     if (scheme) workOutColours(attribs, scheme);
     if (own) {
-      restyle(attribs, clipCopied(own));
+      restyle(
+        attribs,
+        maskCopied(clipCopied(own), resolve, depth, inherited, styles),
+      );
       placeBy(attribs, own, localName(el.name), el === root);
     }
     // its own font size, which an `em` in its lengths is of, written out
@@ -2566,7 +3070,77 @@ function copyTree(
     // into it (`ForeignPainter`) from the element: the copy holds none of
     // it, and is mapped to the element
     const object = localName(el.name) === 'foreignobject';
+    // a `<filter>` the element names: it is drawn as an object in a group
+    // that does what comes after the filter (`DrawingFilter`)
+    let list = el !== root ? filterListOf(attribs, size, viewport) : null;
+    if (list && !(filtering ??= drawsForeignObjects())) list = null;
+    const filters = new Map<string, Element>();
+    for (const f of list ?? []) {
+      if (f.fn !== 'url') continue;
+      // a `url()` that names no `<filter>` has the whole list ignored
+      // (Filter Effects 1, 4)
+      const hash = f.url.indexOf('#');
+      const id = hash < 0 ? null : f.url.slice(hash + 1);
+      ids ??= idsUnder(root);
+      const found =
+        id === null ? null : (ids.get(id) ?? elementById(documentOf(root), id));
+      if (!found || localName(found.name) !== 'filter') {
+        list = null;
+        break;
+      }
+      filters.set(f.url, found);
+    }
+    ancestry.push(handedOn(attribs));
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
+    ancestry.pop();
+    if (list) {
+      const [own, after] = splitAfterFilter(attribs);
+      const made = new Element(strip(el.name), own, children);
+      const imageIds: string[] = [];
+      const dataImages = new Map<string, SvgDrawing | null>();
+      for (const prim of [...filters.values()].flatMap((f) => f.children)) {
+        if (prim.type !== 'tag') continue;
+        const pe = prim as Element;
+        if (localName(pe.name) !== 'feimage') continue;
+        const href = (pe.attribs.href ?? pe.attribs['xlink:href'] ?? '').trim();
+        if (/^data:image\/svg\+xml/i.test(href)) {
+          if (!imageIds.includes(href)) {
+            imageIds.push(href);
+            dataImages.set(
+              href,
+              dataDrawing(
+                href,
+                pe.attribs.preserveAspectRatio ??
+                  pe.attribs.preserveaspectratio,
+              ),
+            );
+          }
+          continue;
+        }
+        if (!href.startsWith('#')) continue;
+        const id = href.slice(1);
+        if (!imageIds.includes(id)) imageIds.push(id);
+        bring(id, resolve, depth, size, shapes?.of ?? null);
+      }
+      const job: DrawingFilter = {
+        element: el,
+        list,
+        filters,
+        solo: null,
+        viewport: viewport ?? [300, 150],
+        imageIds,
+        images: new Map(),
+        dataImages,
+      };
+      jobs.push({ job, made, chain: ancestry.slice() });
+      const stand = new Element(
+        'foreignObject',
+        { x: '-1e6', y: '-1e6', width: '2e6', height: '2e6' },
+        [],
+      );
+      FILTER_JOBS.set(stand, job);
+      return new Element('g', after, [stand]);
+    }
     const made = new Element(strip(el.name), attribs, children);
     if (object) FOREIGN_COPIES.set(made, el);
     return made;
@@ -2574,8 +3148,36 @@ function copyTree(
   const tree = copy(root, true);
   const defs: Element[] = [];
   for (const el of brought.values()) if (el) defs.push(el);
-  defs.push(...contextCopies, ...clipCopies);
+  defs.push(...contextCopies, ...clipCopies, ...maskCopies);
   if (defs.length) tree.children.push(new Element('defs', {}, defs));
+  if (jobs.length) {
+    // each filtered element alone: the tree's ids undrawn in a `<defs>`,
+    // and the element in what it inherits from
+    for (const { job, made, chain } of jobs) {
+      let inner: Element = made;
+      for (let i = chain.length - 1; i >= 1; i -= 1) {
+        inner = new Element('g', chain[i], [inner]);
+      }
+      job.solo = new Element('svg', chain[0] ?? {}, [
+        new Element('defs', {}, tree.children.slice()),
+        inner,
+      ]);
+      for (const id of job.imageIds) {
+        // what an `feImage` names is drawn as a `<use>` of it would be
+        job.images.set(
+          id,
+          new Element('svg', {}, [
+            new Element('defs', {}, tree.children.slice()),
+            new Element('use', { href: `#${id}` }, []),
+          ]),
+        );
+      }
+    }
+    TREE_JOBS.set(
+      tree,
+      jobs.map((j) => j.job),
+    );
+  }
   return tree;
 }
 
@@ -2699,6 +3301,10 @@ export function maskDrawing(
   width: number,
   height: number,
   type: 'alpha' | 'luminance' | null,
+  /** What the document's rules give the mask and what it holds, where
+   *  they give anything: its drawing is drawn with it, by each copy, as the
+   *  drawing the mask stands in would be (`SvgDrawing.given`). */
+  shapes: ShapeStyles | null = null,
 ): SvgDrawing {
   const attribs: Record<string, string> = { ...mask.attribs, id: MASK_COPY };
   if (type) {
@@ -2746,7 +3352,30 @@ export function maskDrawing(
     height: String(height),
   });
   adopt(root, [defs, copy, ground]);
-  return new SvgDrawing(root, svgIntrinsics(root), true, null);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    // each copy styled as what it is a copy of: a basic shape it is clipped
+    // to (`clipCopies`), a fill from a class. Drawn raw, a mask's
+    // `clip-path: circle()` cut nothing (WPT mask-image-3f to 3h)
+    const of = new Map<Element, ShapeStyle>();
+    const pair = (from: ChildNode, to: ChildNode): void => {
+      if (from.type !== 'tag' || to.type !== 'tag') return;
+      const own = shapes.of.get(from as Element);
+      if (own) of.set(to as Element, own);
+      const a = (from as Element).children;
+      const b = (to as Element).children;
+      for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
+    };
+    const a = mask.children;
+    for (let i = 0; i < a.length && i < copy.children.length; i += 1) {
+      pair(a[i], copy.children[i]);
+    }
+    brought.forEach((el, i) => pair(el, defs.children[i]));
+    const own = shapes.of.get(mask);
+    if (own) of.set(copy, own);
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
 }
 
 /** `children` made `parent`'s, in order. */

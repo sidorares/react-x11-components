@@ -142,7 +142,11 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
           }
           if (setting) {
             if (setting.family !== family) set.family = setting.family;
-            if (setting.variations) set.variations = setting.variations;
+            if (setting.variations) {
+              set.variations = run.variations
+                ? overSetting(setting.variations, run.variations)
+                : setting.variations;
+            }
             // the face's features, and over them the run's own, which its
             // style asked for (CSS Fonts 4, 7.2)
             if (setting.features) {
@@ -186,6 +190,24 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
       return Reflect.get(target, key, target);
     },
   });
+}
+
+/** What two points on a face's axes come to, one object for the pair. */
+type Point = Readonly<Record<string, number>>;
+const MERGED = new WeakMap<object, WeakMap<Point, Point>>();
+
+/** The point the weight and the width set a face at, with the axes a
+ *  page's `font-variation-settings` names put over it (CSS Fonts 4, 7.7,
+ *  which is applied last): one object for the pair, as the engine tells
+ *  two runs' variations apart by identity. */
+function overSetting(face: object, page: Point): Point {
+  let byPage = MERGED.get(face);
+  if (!byPage) MERGED.set(face, (byPage = new WeakMap()));
+  let merged = byPage.get(page);
+  if (!merged) {
+    byPage.set(page, (merged = Object.freeze({ ...face, ...page }) as Point));
+  }
+  return merged;
 }
 
 type Features = Readonly<Record<string, number>>;

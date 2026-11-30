@@ -29,8 +29,10 @@ import { Element } from 'domhandler';
 import type { AnyNode } from 'domhandler';
 import {
   BREAKS_OUT,
+  IN_SVG,
   NOSCRIPT_END,
   NOT_FOREIGN,
+  SVG_NS,
   ShadowRoot,
   frameOf,
   isElement,
@@ -52,7 +54,8 @@ import { referrerPolicyOfMeta } from './referrer.js';
 export interface Speculated {
   /**
    * A stand-in for the element: its name and attributes as the markup has
-   * them, HTML's — what a drawing or a formula holds is not asked for here —
+   * them, HTML's — of what a drawing or a formula holds, only a drawing's
+   * `<script>` is asked for here, which says it is SVG's —
    * and, for an `<img>` in a `<picture>`, in a stand-in for the picture,
    * after the `<source>`s before it, which is what it chooses among.
    */
@@ -262,8 +265,18 @@ class SpeculativeParser extends Parser {
       tokenizer.isSpecial = true;
       tokenizer.currentSequence = NOSCRIPT_END;
     }
-    if (this._priming || this._halted || !html || this._inert) return;
-    this._found(name, attribs, parent, entry);
+    if (this._priming || this._halted || this._inert) return;
+    if (html) this._found(name, attribs, parent, entry);
+    else if (around === IN_SVG && name === 'script') {
+      // a drawing's names its source in `href`, or `xlink:href`, and a
+      // `src` is none of its (`scriptUrlOf`)
+      if (attribs.href === undefined && attribs['xlink:href'] === undefined) {
+        return;
+      }
+      const script = new Element(name, attribs);
+      script.namespace = SVG_NS;
+      this._ask(script);
+    }
   }
 
   /** What a start tag of HTML's, not in a template's inert content, says. */
@@ -403,7 +416,7 @@ function contextOf(script: Element): string[] {
 
 /** The destination a speculated request is fetched as, which a policy
  *  holds it to (Fetch 2.2.5). */
-export type SpeculativeDestination = 'image' | 'style' | 'script';
+export type SpeculativeDestination = 'image' | 'style' | 'script' | 'font';
 
 /**
  * Whether the policies a speculative parse met itself, in `<meta>`s that

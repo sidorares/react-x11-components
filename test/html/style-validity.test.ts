@@ -358,3 +358,95 @@ test('a system colour is taken by every colour property, as a page that paints a
   }
   assert.deepEqual(out.at(-1), ['', '', '', false]);
 });
+
+test("a @font-face's descriptors read back by their own grammar, as all three browsers read them", async () => {
+  // WPT's css-fonts/parsing/font-face-*.html and variations/
+  // at-font-face-descriptors.html: what reads '' is dropped
+  const cases: [string, string, string][] = [
+    ['src', 'local(A) dummy()', ''],
+    ['src', 'local(  A  B )', 'local("A B")'],
+    ['src', 'local(inherit)', ''],
+    ['src', 'local("inherit")', 'local("inherit")'],
+    ['src', 'local(two idents)', 'local("two idents")'],
+    ['src', 'url(/path/to/font.ttf)', 'url("/path/to/font.ttf")'],
+    [
+      'src',
+      'url("foo.ttf") format(opentype) tech(features-opentype, color-COLRv0)',
+      'url("foo.ttf") format(opentype) tech(features-opentype, color-colrv0)',
+    ],
+    ['src', 'url("foo.ttf") tech(features-opentype) format(opentype)', ''],
+    ['src', 'url("foo.ttf") tech("variations")', ''],
+    ['src', 'url("foo.ttf") format("opentype", "truetype")', ''],
+    ['src', 'url("foo.ttf") format(xyzzy)', ''],
+    // an entry that is none is dropped, and the rest stand
+    ['src', 'url(foo.ttf) format(bad), url(bar.ttf)', 'url("bar.ttf")'],
+    ['src', 'local(), local(initial)', ''],
+    ['size-adjust', '110%', '110%'],
+    ['size-adjust', '-1%', ''],
+    ['ascent-override', 'normal', 'normal'],
+    ['ascent-override', '10px', ''],
+    ['line-gap-override', '-1%', ''],
+    ['font-weight', 'auto', 'auto'],
+    ['font-weight', 'lighter', ''],
+    ['font-weight', '500 500', '500'],
+    ['font-weight', '400 200', '400 200'],
+    ['font-weight', 'calc(100.5*3 + 50.5)', 'calc(352)'],
+    ['font-weight', '1000.001', ''],
+    ['font-stretch', 'auto', 'auto'],
+    ['font-stretch', '125', ''],
+    ['font-stretch', 'calc(50%*2 - 20%)', 'calc(80%)'],
+    ['font-width', '75% 125%', '75% 125%'],
+    ['font-style', 'auto', 'auto'],
+    ['font-style', 'oblique 0deg', 'normal'],
+    ['font-style', 'oblique 0rad', 'normal'],
+    ['font-style', 'oblique 10deg 10deg', 'oblique 10deg'],
+    ['font-style', 'oblique 20deg 10deg', 'oblique 20deg 10deg'],
+    ['font-style', 'oblique -100deg 20deg', ''],
+    ['font-style', 'oblique 20', ''],
+    ['font-style', 'italic 20deg', ''],
+  ];
+  const page = await scriptedPage(
+    `<style id="s"></style><script>
+    var sheet = document.getElementById('s').sheet;
+    var out = ${JSON.stringify(cases)}.map(function (c) {
+      sheet.insertRule('@font-face { ' + c[0] + ': ' + c[1] + ' }');
+      var style = sheet.cssRules[0].style;
+      var read = style.getPropertyValue(c[0]);
+      sheet.deleteRule(0);
+      return read;
+    });
+    sheet.insertRule('@font-face { font-family: A; font-stretch: condensed; font-width: expanded; font-weight: lighter }');
+    var rule = sheet.cssRules[0];
+    rule.style.fontWeight = 'bold';
+    rule.style.fontWeight = 'bolder';
+    out.push(rule.style.getPropertyValue('font-stretch'), rule.cssText);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  cases.forEach(([name, value, want], i) =>
+    assert.equal(out[i], want, `${name}: ${value}`),
+  );
+  assert.deepEqual(out.slice(cases.length), [
+    'expanded',
+    '@font-face { font-family: A; font-stretch: expanded; font-weight: bold; }',
+  ]);
+});
+
+test("a face's FontFace attributes serialize its descriptors as the rule wrote them", async () => {
+  const page = await scriptedPage(
+    `<style>@font-face { font-family: r; src: local(Arial); font-stretch: 200% 50%; font-style: oblique 90deg -90deg; font-weight: 900 100 }
+    @font-face { font-family: o; src: local(Arial); font-style: oblique 0deg }
+    @font-face { font-family: p; src: local(Arial); font-style: oblique 0deg 10deg }</style>
+    <script>var out = [];
+    document.fonts.forEach(function (f) { out.push([f.family, f.style, f.weight, f.stretch]); });
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['r', 'oblique 90deg -90deg', '900 100', '200% 50%'],
+    ['o', 'normal', '400', 'normal'],
+    ['p', 'oblique 0deg 10deg', '400', 'normal'],
+  ]);
+});

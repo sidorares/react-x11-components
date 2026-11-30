@@ -646,6 +646,9 @@ export class FilterStore {
           if (step.kind === 'colour') {
             took = runs(ctx, step.css || 'none');
             if (took) ctx.drawImage(from, 0, 0);
+          } else if (step.kind !== 'shadow') {
+            // a `<filter>` is run over pixels read back, and never here
+            took = false;
           } else {
             // a wide blur is smooth, so it is made on a copy a fraction of the
             // size and drawn up: its cost is its pixels, and a window's

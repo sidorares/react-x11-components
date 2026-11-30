@@ -45,6 +45,10 @@ import {
 } from './harness.js';
 import type { PaintOp } from './harness.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { parseDocument } from 'htmlparser2';
+import type { Element as DomElement } from 'domhandler';
+import { compileFilter, runFilter } from '../../src/html/css/svg-filter.js';
+import type { FilterSpace } from '../../src/html/css/svg-filter.js';
 
 afterEach(cleanup);
 
@@ -109,7 +113,7 @@ test('a filter list is read into its functions, an amount left out taking all of
     { fn: 'drop-shadow', x: 1, y: 2, blur: 3, color: 'red' },
   ]);
   assert.deepStrictEqual(styleOf(node, 'f').filter, [
-    { fn: 'url', url: '#f' },
+    { fn: 'url', url: '#f', scale: 1 },
     { fn: 'opacity', amount: 1 },
   ]);
   assert.deepStrictEqual(styleOf(node, 'g').filter, [
@@ -195,12 +199,14 @@ test('the colour functions come to the matrices Filter Effects 1 gives them, opa
     null,
     'nothing to run',
   );
-  assert.strictEqual(
+  // a url() is a step of its own, which the paint compiles for the box
+  // or, where it names no `<filter>`, ignores the whole list for
+  assert.deepStrictEqual(
     colourFilter([
-      { fn: 'url', url: '#missing' },
+      { fn: 'url', url: '#missing', scale: 1 },
       { fn: 'invert', amount: 1 },
-    ]),
-    null,
+    ])?.steps?.map((step) => step.kind),
+    ['svg', 'colour'],
   );
   const blurred = colourFilter([
     { fn: 'grayscale', amount: 1 },
@@ -252,19 +258,21 @@ test('the colour functions come to the matrices Filter Effects 1 gives them, opa
     shadowed.steps!.map((step) =>
       step.kind === 'colour'
         ? `${step.css} ${step.matrices.length}`
-        : `shadow ${step.x} ${step.y} ${step.blur} ${step.color}`,
+        : step.kind === 'shadow'
+          ? `shadow ${step.x} ${step.y} ${step.blur} ${step.color}`
+          : step.kind,
     ),
     ['invert(1) blur(2px) 1', 'shadow 1 2 3 currentColor', 'grayscale(1) 1'],
     'a list with a shadow is its steps, in the order written',
   );
   assert.strictEqual(shadowed.alpha, 0.5, 'and opacity() is the box’s');
-  assert.strictEqual(
+  assert.deepStrictEqual(
     filterOutsets([
       { fn: 'blur', radius: 4 },
-      { fn: 'url', url: '#missing' },
+      { fn: 'url', url: '#missing', scale: 1 },
     ]),
-    null,
-    'a list with a url() in it is ignored',
+    { left: 12, top: 12, right: 12, bottom: 12 },
+    "a url()'s region is the paint's to add",
   );
 });
 
@@ -353,8 +361,8 @@ test('two filter lists interpolate function by function, `none` and a shorter li
   );
   assert.strictEqual(
     interpolateFilters(
-      [{ fn: 'url', url: '#a' }],
-      [{ fn: 'url', url: '#b' }],
+      [{ fn: 'url', url: '#a', scale: 1 }],
+      [{ fn: 'url', url: '#b', scale: 1 }],
       0.5,
       () => 0,
     ),
@@ -431,6 +439,73 @@ test("a filter's colour functions are run over the box and all it draws, an abso
   });
   await expectPixel(result.ctx, 10, 90, '#ff0000', {
     message: 'a list with a url() in it is ignored',
+  });
+});
+
+test("a filter's url() runs the <filter> it names over the box and its region: a flood, an offset and a matrix", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const result = await drawn(
+    '<svg width="0" height="0" style="position:absolute">' +
+      '<filter id="flood" x="0" y="0" width="1" height="1">' +
+      '<feFlood flood-color="#00ff00"/></filter>' +
+      '<filter id="moved" color-interpolation-filters="sRGB">' +
+      '<feOffset dx="20"/></filter>' +
+      '<filter id="swap" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix values="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>' +
+      '</filter>' +
+      '<filter id="empty"></filter></svg>' +
+      '<div style="filter:url(#flood);height:20px;width:100px;background:#ff0000"></div>' +
+      '<div style="filter:url(#moved);height:20px;width:100px;background:#ff0000"></div>' +
+      '<div style="filter:url(#swap);height:20px;width:100px;background:#ff0000"></div>' +
+      '<div style="filter:url(#empty);height:20px;width:100px;background:#ff0000"></div>' +
+      '<div style="filter:url(#missing);height:20px;width:100px;background:#ff0000"></div>',
+  );
+  await waitForPixel(result.ctx, 10, 10, '#00ff00', { message: 'feFlood' });
+  await waitForPixel(result.ctx, 10, 30, '#ffffff', {
+    message: 'feOffset moves the box 20px on',
+  });
+  await expectPixel(result.ctx, 30, 30, '#ff0000', {
+    message: 'and draws it there',
+  });
+  await expectPixel(result.ctx, 105, 30, '#ff0000', {
+    message: 'past its border box, inside the region a tenth wider',
+  });
+  await waitForPixel(result.ctx, 10, 50, '#0000ff', {
+    message: 'feColorMatrix swaps red and blue',
+  });
+  await expectPixel(result.ctx, 10, 70, '#ffffff', {
+    message: 'a filter with no primitives draws nothing',
+  });
+  await expectPixel(result.ctx, 10, 90, '#ff0000', {
+    message: 'a url() that names nothing has the list ignored',
+  });
+});
+
+test("a drawing's element is filtered by the <filter> its attribute names, and by a filter the rules give it", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // SvgView draws nothing of a filtered element: the copy stands an object
+  // for it, which the document draws through the filter. A rule's filter
+  // names no attribute of the drawing's, and drew nothing at all
+  const result = await drawn(
+    '<style>.shadowed { filter: drop-shadow(40px 0 0 #0000ff) }</style>' +
+      '<svg width="200" height="20" style="display:block">' +
+      '<filter id="flood" x="0" y="0" width="1" height="1">' +
+      '<feFlood flood-color="#00ff00"/></filter>' +
+      '<rect width="20" height="20" fill="#ff0000" filter="url(#flood)"/>' +
+      '</svg>' +
+      // a drawing of its own, with no filter attribute in it
+      '<svg width="200" height="20" style="display:block">' +
+      '<rect width="20" height="20" fill="#ff0000" class="shadowed"/>' +
+      '</svg>',
+  );
+  await waitForPixel(result.ctx, 10, 10, '#00ff00', {
+    message: "the attribute's feFlood",
+  });
+  await waitForPixel(result.ctx, 50, 30, '#0000ff', {
+    message: "the rule's drop shadow",
+  });
+  await expectPixel(result.ctx, 10, 30, '#ff0000', {
+    message: 'over the element it was cast from',
   });
 });
 
@@ -1494,4 +1569,156 @@ test('a shadow cast from the same silhouette is made once and is what a fresh ca
   d[(10 * width + 17) * 4 + 3] = 255;
   castShadow(d, width, height, shadow);
   assert.notDeepEqual(Array.from(d), Array.from(b));
+});
+
+/** The `<filter>` with `id` in `markup`, and a lookup of the rest. */
+function filterIn(markup: string, id = 'f') {
+  const doc = parseDocument(markup, { xmlMode: true });
+  const find = (n: unknown, want: string): DomElement | null => {
+    const el = n as DomElement;
+    if (el.attribs?.id === want) return el;
+    for (const c of (el as { children?: unknown[] }).children ?? []) {
+      const r = find(c, want);
+      if (r) return r;
+    }
+    return null;
+  };
+  return { el: find(doc, id)!, lookup: (want: string) => find(doc, want) };
+}
+
+const SPACE: FilterSpace = {
+  matrix: [1, 0, 0, 1, 0, 0],
+  bbox: { x: 0, y: 0, width: 100, height: 100 },
+  viewport: [300, 150],
+  color: '#008000',
+};
+
+/** `compileFilter` run over a 100 by 100 box, the left half red and the
+ *  right green, and the pixel at (`x`, `y`) in user units. */
+function filtered(markup: string, space: FilterSpace = SPACE) {
+  const { el, lookup } = filterIn(markup);
+  const compiled = compileFilter(el, space, lookup);
+  if (!compiled || compiled === 'none') return compiled;
+  const { x: rx, y: ry, width: W, height: H } = compiled.region;
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const ux = x + rx;
+      const uy = y + ry;
+      if (ux < 0 || ux >= 100 || uy < 0 || uy >= 100) continue;
+      const i = (y * W + x) * 4;
+      if (ux < 50) data[i] = 255;
+      else data[i + 1] = 128;
+      data[i + 3] = 255;
+    }
+  }
+  const out = runFilter(compiled, { width: W, height: H, data });
+  return {
+    region: compiled.region,
+    at: (x: number, y: number) => {
+      const i = ((y - ry) * W + (x - rx)) * 4;
+      return [...out.data.slice(i, i + 4)];
+    },
+  };
+}
+
+test("a <filter>'s region is a tenth of the box past it each way, and nothing past it is drawn", () => {
+  const run = filtered('<filter id="f"><feOffset/></filter>');
+  assert.ok(run && run !== 'none');
+  assert.deepStrictEqual(run.region, {
+    x: -10,
+    y: -10,
+    width: 120,
+    height: 120,
+  });
+  const user = filtered(
+    '<filter id="f" filterUnits="userSpaceOnUse" x="10" y="0" width="20" height="10"><feOffset/></filter>',
+  );
+  assert.ok(user && user !== 'none');
+  assert.deepStrictEqual(user.region, { x: 10, y: 0, width: 20, height: 10 });
+  assert.strictEqual(
+    filtered('<filter id="f"></filter>'),
+    'none',
+    'a filter with no primitive draws nothing',
+  );
+  assert.strictEqual(
+    filtered('<filter id="f" width="0"><feOffset/></filter>'),
+    'none',
+    'nor one of no area',
+  );
+  assert.strictEqual(
+    filtered('<filter id="f"><feOffset/></filter>', { ...SPACE, bbox: null }),
+    'none',
+    'nor one in units of a box that has none',
+  );
+});
+
+test('feFlood, feOffset and feColorMatrix, in sRGB and in linearRGB', () => {
+  const flood = filtered(
+    '<filter id="f" color-interpolation-filters="sRGB"><feFlood flood-color="rgb(0%, 100%, 50%)" flood-opacity=".5"/></filter>',
+  );
+  assert.ok(flood && flood !== 'none');
+  assert.deepStrictEqual(flood.at(-5, -5), [0, 255, 128, 128]);
+  // a flood in linearRGB comes out the colour it was given, give or take
+  // a level of the round trip
+  const linear = filtered(
+    '<filter id="f"><feFlood flood-color="rgb(0%, 100%, 50%)"/></filter>',
+  );
+  assert.ok(linear && linear !== 'none');
+  const [r, g, b, a] = linear.at(50, 50);
+  assert.deepStrictEqual([r, g, a], [0, 255, 255]);
+  assert.ok(Math.abs(b - 128) <= 1, `blue ${b}`);
+  const moved = filtered(
+    '<filter id="f" color-interpolation-filters="sRGB"><feOffset dx="60"/></filter>',
+  );
+  assert.ok(moved && moved !== 'none');
+  assert.deepStrictEqual(moved.at(50, 50), [0, 0, 0, 0], 'nothing moved there');
+  assert.deepStrictEqual(
+    moved.at(70, 50),
+    [255, 0, 0, 255],
+    'the red half, on',
+  );
+  const swapped = filtered(
+    '<filter id="f" color-interpolation-filters="sRGB"><feColorMatrix values="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/></filter>',
+  );
+  assert.ok(swapped && swapped !== 'none');
+  assert.deepStrictEqual(swapped.at(10, 10), [0, 0, 255, 255]);
+});
+
+test('feDisplacementMap moves by its map, and a tainted map moves nothing', () => {
+  const map = (flood: string) =>
+    filtered(
+      '<filter id="f" color-interpolation-filters="sRGB">' +
+        `<feFlood flood-color="${flood}"/>` +
+        '<feDisplacementMap in="SourceGraphic" xChannelSelector="G" yChannelSelector="B" scale="100"/></filter>',
+      { ...SPACE, color: 'rgb(0%, 100%, 50%)' },
+    );
+  const moved = map('rgb(0%, 100%, 50%)');
+  assert.ok(moved && moved !== 'none');
+  // each pixel takes the one 50 across: the green half comes left
+  assert.deepStrictEqual(moved.at(10, 50), [0, 128, 0, 255]);
+  assert.deepStrictEqual(moved.at(70, 50), [0, 0, 0, 0]);
+  const tainted = map('currentColor');
+  assert.ok(tainted && tainted !== 'none');
+  assert.deepStrictEqual(tainted.at(10, 50), [255, 0, 0, 255], 'as it was');
+});
+
+test('a primitive reads the result it names, the one before for a name nothing made, and its subregion cuts it', () => {
+  const run = filtered(
+    '<filter id="f" color-interpolation-filters="sRGB">' +
+      '<feFlood flood-color="#0000ff" result="blue"/>' +
+      '<feFlood flood-color="#ffff00" x="0" y="0" width="20" height="20"/>' +
+      '<feMerge><feMergeNode in="blue"/><feMergeNode in="nothing"/></feMerge></filter>',
+  );
+  assert.ok(run && run !== 'none');
+  assert.deepStrictEqual(run.at(5, 5), [255, 255, 0, 255], 'the yellow corner');
+  assert.deepStrictEqual(run.at(50, 50), [0, 0, 255, 255], 'blue under it');
+  const composed = filtered(
+    '<filter id="f" color-interpolation-filters="sRGB">' +
+      '<feFlood flood-color="#0000ff" x="0" y="0" width="30" height="100"/>' +
+      '<feComposite in="SourceGraphic" operator="in"/></filter>',
+  );
+  assert.ok(composed && composed !== 'none');
+  assert.deepStrictEqual(composed.at(10, 50), [255, 0, 0, 255]);
+  assert.deepStrictEqual(composed.at(40, 50), [0, 0, 0, 0], 'out of the flood');
 });

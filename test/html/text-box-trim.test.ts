@@ -6,7 +6,14 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
-import { findById, metric, render, view } from './harness.js';
+import {
+  baselinesOf,
+  fillsOf,
+  findById,
+  metric,
+  render,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -187,6 +194,59 @@ metric(
     assert.ok(
       Math.abs(height('high') - 90) < 0.5,
       `as low as the float: ${height('high')}`,
+    );
+  },
+);
+
+metric(
+  "an inline box's background is trimmed to the edges it names, on every line, and its line is not",
+  async () => {
+    // CSS Inline 3, 5.1: `text-box-trim` on an inline box trims its content
+    // area, which its background is drawn over, at the sides it names, to
+    // the edges `text-box-edge` names in its own font — on each of its
+    // fragments. The line it is on keeps its height.
+    const { node } = await render(
+      '<style>body{margin:0} p{font:20px/40px monospace;margin:0;width:60px}' +
+        'span{background:rgb(0,128,0)}</style>' +
+        '<p id="plain"><span>x x</span></p>' +
+        '<p id="both"><span style="text-box:trim-both text alphabetic">' +
+        'xxx xxx</span></p>' +
+        '<p id="start"><span style="text-box-trim:trim-start;' +
+        'text-box-edge:text">x</span></p>',
+    );
+    const el = view(node);
+    await act();
+    const fills = (await fillsOf(el)).filter((f) =>
+      /128|008000/i.test(String(f.style)),
+    );
+    const baselines = (id: string) => [
+      ...new Set(baselinesOf(el, id).map((b) => b.at)),
+    ];
+    const [plain, ...both] = fills.slice(0, 3);
+    const start = fills[3];
+    const [p] = baselines('plain');
+    const descent = plain.y + plain.h - p;
+    // A fill lands on whole device pixels and a baseline may not, so each
+    // edge is held to within a pixel, and the descent to more than two.
+    assert.ok(descent > 2, `an untrimmed span reaches below: ${descent}`);
+    const bs = baselines('both');
+    assert.equal(both.length, 2, 'a fragment a line');
+    both.forEach((f, i) => {
+      assert.ok(
+        Math.abs(f.y + f.h - bs[i]) < 1,
+        `line ${i}: to the baseline, ${f.y + f.h} and ${bs[i]}`,
+      );
+      assert.ok(Math.abs(f.y - plain.y - (bs[i] - p)) < 1, 'the top kept');
+    });
+    const [s] = baselines('start');
+    assert.ok(
+      Math.abs(start.y + start.h - s - descent) < 1,
+      'trim-start keeps the bottom',
+    );
+    assert.equal(
+      el.elementRect(findById(el.document, 'both')!)!.height,
+      80,
+      'two lines, untrimmed',
     );
   },
 );

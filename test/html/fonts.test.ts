@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
-import { featuresOf } from '../../src/html/layout/inline.js';
+import { featuresOf, runFor } from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -561,6 +561,58 @@ metric(
     assert.strictEqual(asked.filter((a) => a === 'warm 600 normal').length, 1);
   },
 );
+
+test("font-variation-settings is handed to the text engine with the run, over a face's own point", async () => {
+  // CSS Fonts 4, 7.7: what the page names is applied last, over what the
+  // weight and the width set a face of the document's at
+  const { node } = await render(
+    "<div style=\"font-variation-settings: 'UPWD' 350, 'wght' 300, 'UPWD' 100\">" +
+      '<p id="a">a</p><p id="b" style="font: 12px serif">b</p>' +
+      '<p id="c" style="font-variation-settings: normal">c</p></div>' +
+      '<p id="d" style="font-variation-settings: \'UPWD\' 100, \'wght\' 300">d</p>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  const run = (id: string) => runFor('x', style(id));
+  assert.deepStrictEqual(run('a').variations, { UPWD: 100, wght: 300 });
+  // `font` sets it back, and `normal` is none
+  assert.strictEqual(run('b').variations, undefined);
+  assert.strictEqual(run('c').variations, undefined);
+  // one object for one value, as the engine compares runs' variations
+  assert.strictEqual(run('a').variations, run('d').variations);
+  // and below the layout cache, the page's axes over the face's point
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { variations?: unknown }[]) {
+      seen.push(...content.map((r) => r.variations));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  // one setting a face, as `WebFonts.setting` keeps them
+  const point = { family: 'f', variations: { wght: 700, wdth: 80 } };
+  const faces = {
+    active: true,
+    ranged: false,
+    setting: () => point,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  };
+  const laid = fontAxes(engine, faces);
+  laid.layout(
+    [
+      { ...run('a'), family: 'f' },
+      { ...run('d'), family: 'f' },
+    ],
+    {},
+    {},
+  );
+  assert.deepStrictEqual(seen[0], { wght: 300, wdth: 80, UPWD: 100 });
+  assert.strictEqual(seen[0], seen[1]);
+});
 
 test("a root-relative size is the root's under a monospace parent, which scales only what is relative to it", async () => {
   // WPT's css-fonts/rlh-in-monospace.html: the generic monospace sets a

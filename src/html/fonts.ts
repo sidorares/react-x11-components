@@ -108,6 +108,7 @@
 // unregistered — the font manager has no way to. A session that visits many
 // sites keeps their faces, one registration per distinct declaration.
 import { loadFont, openFont } from 'react-x11';
+import { faceDescriptor } from './css/font-face-descriptors.js';
 import type { Element } from 'domhandler';
 
 import { faceMatching } from './css/parse.js';
@@ -964,9 +965,13 @@ export class WebFonts implements FontFamilies {
       out.push({
         key,
         family: rule.family,
-        style: rule.style,
-        weight: spanText(rule.weight, ''),
-        stretch: rule.stretch ? spanText(rule.stretch, '%') : 'normal',
+        style: writtenAs('font-style', rule.written?.style) ?? rule.style,
+        weight:
+          writtenAs('font-weight', rule.written?.weight) ??
+          spanText(rule.weight, ''),
+        stretch:
+          writtenAs('font-stretch', rule.written?.stretch) ??
+          (rule.stretch ? spanText(rule.stretch, '%') : 'normal'),
         unicodeRange: rule.unicodeRange
           ? rule.unicodeRange.map(([lo, hi]) => rangeText(lo, hi)).join(', ')
           : 'U+0-10FFFF',
@@ -1538,6 +1543,13 @@ const STATUS: Readonly<Record<Face['state'], DocumentFontFace['status']>> = {
 
 /** A descriptor's range as `FontFace` serializes it: one value where both
  *  ends are one. */
+/** A matching descriptor as a rule wrote it, serialized as `FontFace`'s
+ *  attribute is: its bounds in the order written. */
+function writtenAs(name: string, value: string | undefined): string | null {
+  if (value === undefined) return null;
+  return faceDescriptor(name, value) ?? null;
+}
+
 function spanText([lo, hi]: [number, number], unit: string): string {
   return lo === hi ? `${lo}${unit}` : `${lo}${unit} ${hi}${unit}`;
 }
@@ -1731,9 +1743,10 @@ interface OpenedFace {
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
  *  weight and `opsz` from the size (its `docs/fonts.md`), the document sets
- *  `wdth` from the width (`setting`), and nothing here hands it a
- *  `font-variation-settings`. A face with none of them is set as its file
- *  has it, whatever else varies in it. */
+ *  `wdth` from the width (`setting`). A face with none of them is set as
+ *  its file has it, whatever else varies in it but for what a page's
+ *  `font-variation-settings` names, which a run hands over itself
+ *  (`runFor`, `axes.ts`). */
 const DRIVEN_AXES = ['wght', 'wdth', 'opsz'];
 
 /**
