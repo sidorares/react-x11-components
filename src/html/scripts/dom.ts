@@ -28564,7 +28564,14 @@ export function installDom(
     }
     get URL(): string {
       if (this._blank) return 'about:blank';
-      return this._ownUrl ?? String(call('location'));
+      if (this._ownUrl !== undefined) return this._ownUrl;
+      // a frame's document this realm runs is at the frame's address: its
+      // first `about:blank`, or what it loaded
+      if (this !== document) {
+        const frame = Number(call('frameElement', this._id));
+        if (frame) return String(call('frameLocation', frame));
+      }
+      return String(call('location'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -45941,22 +45948,33 @@ export function installDom(
     ) {
       return;
     }
+    // it is part of what the document's `load` waits for, as a frame's
+    // first navigation to one runs before its parent's `load` in every
+    // engine (WPT's `iframe_javascript_url_initial_insertion`)
+    call('loadDelayed', true);
     setTimer(
       () => {
-        if (!s.ctx.active() || s.ctx.owner() !== owner) return;
-        const value = s.ctx.evaluate?.(javascriptSource(url));
-        if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
-          // the documents it unloads are not asked first: no `beforeunload`
-          for (const [d] of documentTree(owner, s.ctx.target)) {
-            d._leaveChecked = true;
-          }
-          s.ctx.replaceWith(value);
+        try {
+          ranJavascriptUrl();
+        } finally {
+          call('loadDelayed', false);
         }
       },
       0,
       [],
       false,
     );
+    const ranJavascriptUrl = (): void => {
+      if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      const value = s.ctx.evaluate?.(javascriptSource(url));
+      if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
+        // the documents it unloads are not asked first: no `beforeunload`
+        for (const [d] of documentTree(owner, s.ctx.target)) {
+          d._leaveChecked = true;
+        }
+        s.ctx.replaceWith(value);
+      }
+    };
   };
 
   /** A navigation to a URL — `location`'s, `navigate()`'s: a fragment of
