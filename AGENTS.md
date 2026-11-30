@@ -8200,6 +8200,20 @@ shows none of it. **Count how often a clip is pushed before timing what is
 under one**, and **anything new that pushes a box's clip goes through
 `squaredFor`**.
 
+**A shaped corner moved in or out keeps its curve's thickness, not its
+shape at smaller radii** (`CornerEdge`, `offsetEdge`, CSS Borders 4, 3.9).
+A padding edge inside a border, a shadow's spread and an overflow clip's
+margin are the box's edge moved, and a `corner-shape` curve is moved along
+its own normals: a notch's padding edge is the notch moved in by the
+border, its radius no smaller. So a shaped `Corners` that `insetCorners`,
+`spreadCorners` or `grownCorners` made keeps the radii it was moved from
+and how far each corner moved (`edge`), and is drawn as the rectangle less
+each corner's region outside its curve, worked out as WPT's
+`render-corner-shape.js` works it out (`offsetCorner`); its `x` and `y` are
+then only near what is drawn. **Anything new that moves a shaped edge goes
+through `movedEdge`**, or it is drawn as the same shape at smaller radii,
+which every corner but a round one is not.
+
 **A large gradient straight down or across is a strip copied**
 (`gradientStrip`): shaded 64 pixels wide on a scratch surface, copied along
 the axis it does not change on, only where the context draws in whole
