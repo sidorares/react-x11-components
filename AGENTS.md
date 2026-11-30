@@ -9551,10 +9551,12 @@ column's: **anything that moves a unit of a lane by its column asks
 edges or repeats a header, and in rows of columns of their own heights,
 a row goes as its units do (`laned`): each would need its lanes to know
 the clones and the rows. `GRID_ROW_CONTEXTS_RECTS` holds all of it to
-Chromium. **What overflows a flex container or an item takes no
-part in where the columns break** (`clipped`, `below`): a box of a height
+Chromium. **What overflows a flex item takes no
+part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
-grouped with what follows would push it a column on. It is still cut into
+grouped with what follows would push it a column on. A flex container's
+items are no such overflow: they break, and a break that pushes something
+of theirs on grows the container. It is still cut into
 the columns it reaches, as a browser carries an item's overflow on: where
 it ends is found among all the groups once they are made (`endBelow`),
 and asked while they were still being made it found only those before it,
