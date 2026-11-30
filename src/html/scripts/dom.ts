@@ -405,6 +405,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'rects',
     'svg',
     'svgLength',
     'smil',
@@ -11872,6 +11873,25 @@ export function installDom(
       return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
+      // a rectangle a fragment: each piece columns broke a box into, each
+      // line an inline box is on (CSSOM View 6.1)
+      const flat = String(call('rects', this._id) ?? '');
+      if (flat) {
+        const n = flat.split(',').map(Number);
+        const v = viewport();
+        const out: Any[] = [];
+        for (let i = 0; i + 3 < n.length; i += 4) {
+          out.push(
+            new DOMRect(
+              n[i] - v.scrollX,
+              n[i + 1] - v.scrollY,
+              n[i + 2],
+              n[i + 3],
+            ),
+          );
+        }
+        return listMade(DOMRectList, out, null, false, null);
+      }
       const r = docRect(this);
       return listMade(
         DOMRectList,
