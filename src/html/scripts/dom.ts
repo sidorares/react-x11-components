@@ -55088,23 +55088,31 @@ export function installDom(
 
   // where the document has got to: `DOMContentLoaded`, then `load`
   entry('__ready', () => {
-    const [state, framed] = input();
+    const [state, framed, phase] = input();
+    // `interactive` is told in two steps where the parse ended with scripts
+    // to run once it has: the readiness, before them, and the rest after
+    // (HTML 13.2.7, "the end")
+    const readiness = phase === 'readiness';
+    const told = state === 'interactive' && document._ready === 'interactive';
     document._ready = state;
     // the size the first resize steps compare with, where no frame took it
-    if (state === 'interactive') watchViewport(ownViewport);
+    if (state === 'interactive' && !told) watchViewport(ownViewport);
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
-    if (state === 'interactive' && textTracksOf) {
+    if (state === 'interactive' && !told && textTracksOf) {
       textTracksOf.sweep(document.getElementsByTagName('track'));
     }
-    noteReadiness(
-      navigationTimingOf(document, String(call('location')), pageArrival()),
-      state,
-      now(),
-    );
-    const change = new Event('readystatechange');
-    change.isTrusted = true;
-    dispatch(document, change);
+    if (!told) {
+      noteReadiness(
+        navigationTimingOf(document, String(call('location')), pageArrival()),
+        state,
+        now(),
+      );
+      const change = new Event('readystatechange');
+      change.isTrusted = true;
+      dispatch(document, change);
+    }
+    if (readiness) return true;
     if (state === 'interactive') {
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;

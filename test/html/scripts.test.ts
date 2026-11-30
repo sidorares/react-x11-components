@@ -1565,6 +1565,27 @@ test('a deferred script and a module wait for the parse to end, and find what fo
   );
 });
 
+test('a deferred script runs once the document is interactive, and before DOMContentLoaded', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'document.onreadystatechange = function () { r.push(document.readyState); };' +
+      'document.addEventListener("DOMContentLoaded", function () { r.push("dcl");' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>' +
+      '<script id="d" defer src="d.js"></script>' +
+      '<script>document.getElementById("d").removeAttribute("defer");</script>',
+    {
+      scripts: {
+        'https://example.test/dir/d.js':
+          'r.push("deferred " + document.readyState);',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'interactive|deferred interactive|dcl',
+  );
+});
+
 test("a classic script's declarations are the window's, a strict one's and its let, const and class too, and one that does not parse is the page's SyntaxError", async () => {
   const doc = await hosted(
     '<p id="out">-</p>' +
