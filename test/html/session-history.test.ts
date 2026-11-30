@@ -21,7 +21,7 @@ import { preloadHtmlScripts, useScripts } from '../../src/html/scripts/hook.js';
 import type { ScriptRunner } from '../../src/html/scripts/runner.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
@@ -683,4 +683,43 @@ test('with no session each document’s history is its own, and the one it repla
   doc.run('history.back()');
   await settle();
   assert.ok(doc.asked.includes('go -1'), doc.asked.join('\n'));
+});
+
+test("a removed frame's history is a SecurityError at every member, before its rate limit", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f"></iframe><script>
+      var f = document.getElementById("f");
+      var h = f.contentWindow.history, E = f.contentWindow.DOMException;
+      var live = [h.length >= 1, h.state === null];
+      f.remove();
+      var calls = [
+        function () { return h.length; },
+        function () { return h.state; },
+        function () { return h.scrollRestoration; },
+        function () { h.scrollRestoration = "manual"; },
+        function () { h.go(0); },
+        function () { h.back(); },
+        function () { h.forward(); },
+        function () { h.pushState(1, "", "?x=1"); },
+        function () { h.replaceState(2, "", "?x=2"); },
+      ];
+      var names = calls.map(function (go) {
+        try { go(); return "none"; } catch (e) { return e instanceof E ? e.name : "other"; }
+      });
+      // never the rate limit's silence, however many times it is asked
+      var all = true;
+      for (var i = 0; i < 300; i++) {
+        try { h.go(0); all = false; } catch (e) { all = all && e.name === "SecurityError"; }
+      }
+      console.log("out " + JSON.stringify([live, names, all, history.length >= 1]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    [true, true],
+    Array(9).fill('SecurityError'),
+    true,
+    true,
+  ]);
 });

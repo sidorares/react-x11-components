@@ -46225,6 +46225,15 @@ export function installDom(
   const historyOf = (h: Any): Session => {
     const s = historySessions.get(h);
     if (!s) throw new TypeError('Illegal invocation');
+    // every member of a `History` whose document is not fully active is a
+    // `SecurityError`, before anything else it checks, the rate limit among
+    // them (HTML 7.4.3): a removed frame's, held by the page
+    if (!fullyActive(s)) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'SecurityError',
+      );
+    }
     return s;
   };
   /** `History` (HTML 7.4.3), its attributes and methods on its prototype,
@@ -46237,7 +46246,8 @@ export function installDom(
     /** How many steps the joint history has (HTML 7.4.3, "length"), for
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
-      return jointOn ? jointSteps().length : historyOf(this).entries.length;
+      const s = historyOf(this);
+      return jointOn ? jointSteps().length : s.entries.length;
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
