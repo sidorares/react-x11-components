@@ -4817,6 +4817,16 @@ profile, per-host pacing,
 stylesheets and fonts over an insecure connection are blocked and its images
 upgraded, as a browser has it), no cookies.
 
+**Mixed Content holds at every hop, and by who asks** (`mixedContent`, its
+`element`). `load` holds each redirect to it as it holds the first request
+(`nextHop`), and so does a frame's navigation (`_loadFrame`, through
+`prohibitsMixedContent`), where an `<iframe>`, and an `<object>` that may
+hold a document, were sent to an insecure URL at either hop. An image is
+upgradeable only as an `<img>`'s: an `<object>`'s or an `<embed>`'s is
+blockable, since its destination is no image's. **Anything new that sends a
+secure document's request holds each hop to Mixed Content, and says which
+element asked.**
+
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
 real child window on X11, so the pointer decides who gets a key: X hands it
