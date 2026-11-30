@@ -25344,9 +25344,10 @@ function snapAreasIn(container: Box, at: SnapPlace): SnapArea[] {
   const out: SnapArea[] = [];
   const walk = (b: Box): void => {
     for (const child of b.children) {
-      if (canBeArea(child) && holdsArea(container, child)) {
-        const area = areaAt(child, at);
-        if (area) out.push(area);
+      if (canBeArea(child)) {
+        const axes = holdsArea(container, child);
+        const area = axes && areaAt(child, at);
+        if (area) out.push(axes === 'xy' ? area : { ...area, only: axes });
       }
       walk(child);
     }
@@ -25368,9 +25369,11 @@ function areaIn(
   if (!canBeArea(box, anyAlign)) return null;
   let a = box.parent;
   while (a && a !== container) a = a.parent;
-  if (!a || !holdsArea(container, box)) return null;
+  const axes = a && holdsArea(container, box);
+  if (!axes) return null;
   const area = areaAt(box, at);
-  return area ? [area] : null;
+  if (!area) return null;
+  return [axes === 'xy' ? area : { ...area, only: axes }];
 }
 
 /** Whether a box can be a snap area: an element's or a pseudo-element's,
@@ -25386,14 +25389,24 @@ function canBeArea(box: Box, anyAlign = false): boolean {
   );
 }
 
-/** Whether a container is a box's nearest scroll container on its
- *  containing blocks: one positioned past a scroll container inside it is
- *  its own. */
-function holdsArea(container: Box, box: Box): boolean {
+/**
+ * On which axes a container is a box's nearest scroll container on its
+ * containing blocks: one positioned past a scroll container inside it is
+ * its own. A scroll container between them that scrolls on one axis alone
+ * — the other `clip` — takes the box on that axis and leaves it the outer
+ * one's on the other (CSS Overflow 4, single-axis scroll containers; CSS
+ * Scroll Snap 1, 5.1). Null where it is none of the container's.
+ */
+function holdsArea(container: Box, box: Box): 'x' | 'y' | 'xy' | null {
+  let x = true;
+  let y = true;
   for (let a = box.parent; a && a !== container; a = a.parent) {
-    if (isScroller(a) && scrollMoves(a, box)) return false;
+    if (!isScroller(a) || !scrollMoves(a, box)) continue;
+    if (scrollsAlong(a.style, 'x')) x = false;
+    if (scrollsAlong(a.style, 'y')) y = false;
+    if (!x && !y) return null;
   }
-  return true;
+  return x && y ? 'xy' : x ? 'x' : 'y';
 }
 
 function areaAt(box: Box, at: SnapPlace): SnapArea | null {
