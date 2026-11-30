@@ -45,6 +45,7 @@ import {
 } from '../css/style.js';
 import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
+import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
@@ -132,6 +133,11 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** The value on each axis `font-variation-settings` names (CSS Fonts 4,
+   *  7.7), which the engine sets the face at, over what the weight and the
+   *  width set a face of the document's at (`axes.ts`); absent for
+   *  `normal`. */
+  variations?: Readonly<Record<string, number>>;
   /** The emphasis marks drawn over or under each character (CSS Text
    *  Decoration 3, 3): `emphasisOf`'s, which `emphasisMark` reads back. */
   emphasis?: string;
@@ -170,10 +176,12 @@ export function emphasisOf(
     mark = [...(JSON.parse(said) as string)][0] ?? '';
     if (!mark) return null;
   } else {
+    // `open` or `filled` where said, and a shape where said
     const words = said.split(' ');
     const open = words[0] === 'open';
     const shape =
-      words[1] ?? (style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame');
+      words.find((w) => w !== 'open' && w !== 'filled') ??
+      (style.writingMode === 'horizontal-tb' ? 'circle' : 'sesame');
     mark = (open ? OPEN_MARKS : FILLED_MARKS)[shape] ?? '';
   }
   let position = passiveValue(style.passiveInherited, 'text-emphasis-position');
@@ -1514,7 +1522,7 @@ function linesOf(
       );
   const base = {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle,
     ...slantField(style),
@@ -2926,7 +2934,7 @@ function spacerRun(
   if (!spacer) {
     const face = {
       family: style.fontFamily,
-      size: style.fontSize,
+      size: style.textSize,
       weight: style.fontWeight,
       style:
         style.fontStyle === 'normal'
@@ -6284,7 +6292,7 @@ function collect(
           run: {
             text: '\n',
             family: child.style.fontFamily,
-            size: child.style.fontSize,
+            size: child.style.textSize,
           },
           box: child,
           length: 1,
@@ -6963,7 +6971,37 @@ export function inlineDecoration(
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||
     masked(s);
-  return !decorated ? null : fonts ? faceExtent(fonts, s) : NO_EXTENT;
+  if (!decorated) return null;
+  if (!fonts) return NO_EXTENT;
+  const face = faceExtent(fonts, s);
+  return s.textBoxTrim === 'none' ? face : trimmedExtent(fonts, s, face);
+}
+
+/**
+ * An inline box's content area trimmed by its own `text-box-trim` (CSS
+ * Inline 3, 5.1): its block-start side, its block-end side or both, to the
+ * edges `text-box-edge` names in its own font — which moves where its
+ * background and border are drawn on every line it is on, and nothing that
+ * lays the line out. The over side is the frame's top in either vertical
+ * flow (`reflectFrame` puts the lines back across whole), so in
+ * `vertical-lr`, where the block start is on the line's under side, the
+ * start trims the under side and the end the over.
+ */
+function trimmedExtent(
+  fonts: FontsLike,
+  s: ComputedStyle,
+  face: InlineDecoration,
+): InlineDecoration {
+  const trim = s.textBoxTrim;
+  const start = trim !== 'trim-end';
+  const end = trim !== 'trim-start';
+  const flipped = s.writingMode === 'vertical-lr';
+  const over = flipped ? end : start;
+  const under = flipped ? start : end;
+  return {
+    ascent: over ? edgeMetric(fonts, s, true) : face.ascent,
+    descent: under ? edgeMetric(fonts, s, false) : face.descent,
+  };
 }
 
 /** A border's width, or none where its style draws none. */
@@ -7006,26 +7044,79 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
   }
   let extent = cache.byStyle.get(style);
   if (extent) return extent;
-  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
+  // the font the text is set in, at the size `font-size-adjust` sets it
+  const size = style.textSize;
+  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
   extent = cache.byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
         .match(style.fontFamily, {
-          size: style.fontSize,
+          size,
           weight: style.fontWeight,
           style: style.fontStyle,
         })
-        .metrics(style.fontSize);
+        .metrics(size);
       extent = { ascent: m.ascent, descent: m.descent };
     } catch {
-      extent = { ascent: style.fontSize * 0.8, descent: style.fontSize * 0.2 };
+      extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
     if (cache.byFace.size > 64) cache.byFace.clear();
     cache.byFace.set(key, extent);
   }
   cache.byStyle.set(style, extent);
   return extent;
+}
+
+/**
+ * How far above the baseline an inline box's over edge is that
+ * `text-box-edge` names, or below it its under edge: the face's ascent or
+ * descent for `text`, the height of a capital or an x for `cap` and `ex`,
+ * nothing for `alphabetic`, and an em box centred between the ascent and
+ * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
+ * here says. A face that gives no capital or x height has one synthesized
+ * from its size.
+ */
+export function edgeMetric(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  over: boolean,
+): number {
+  const face = faceExtentOf(fonts, style);
+  const kind = over
+    ? overEdge(style.textBoxEdge)
+    : underEdge(style.textBoxEdge);
+  switch (kind) {
+    case 'text':
+      return over ? face.ascent : face.descent;
+    case 'alphabetic':
+      return 0;
+    case 'cap':
+    case 'ex': {
+      const size = style.fontSize;
+      let metrics: FaceMetrics | null = null;
+      try {
+        metrics = fonts
+          .match(style.fontFamily, {
+            size,
+            weight: style.fontWeight,
+            style: style.fontStyle,
+          })
+          .metrics(size);
+      } catch {
+        // a face that cannot be had is measured as none
+      }
+      const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
+      return typeof measured === 'number' && measured > 0
+        ? measured
+        : size * (kind === 'cap' ? 0.7 : 0.5);
+    }
+    default: {
+      const centre = (face.ascent - face.descent) / 2;
+      const half = style.fontSize / 2;
+      return over ? centre + half : half - centre;
+    }
+  }
 }
 
 /** A first line in its `::first-line` fonts (`firstLineSetting`). */
@@ -7090,7 +7181,7 @@ function firstLineSetting(
   const lineHeight = lineHeightMultiplier(fonts, style);
   const base = {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle,
     ...slantField(style),
@@ -7429,7 +7520,7 @@ type Face = Pick<
 export function fontOf(style: ComputedStyle): Face {
   return {
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     stretch: style.fontStretch,
@@ -8071,7 +8162,7 @@ export function runFor(
   const run: DocumentRun = {
     text,
     family: style.fontFamily,
-    size: style.fontSize,
+    size: style.textSize,
     weight: style.fontWeight,
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     // in every run, so that the runs have one shape (`shapeApart`)
@@ -8106,6 +8197,11 @@ export function runFor(
   }
   const features = featuresOf(style);
   if (features) run.features = features;
+  // and the axes the page set, one object a value, as the engine compares
+  // them (`axes.ts` puts them over what a face of the document's is set at)
+  if (style.fontVariationSettings) {
+    run.variations = style.fontVariationSettings;
+  }
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
   // (CSS 2.1 11.2): drawn in no ink, it is laid out as it was
@@ -10625,17 +10721,17 @@ function xHeightOf(fonts: FontsLike, style: ComputedStyle): number {
   try {
     const metrics = fonts
       .match(style.fontFamily, {
-        size: style.fontSize,
+        size: style.textSize,
         weight: style.fontWeight,
         style: style.fontStyle,
       })
-      .metrics(style.fontSize) as { xHeight?: number | null };
+      .metrics(style.textSize) as { xHeight?: number | null };
     const x = metrics.xHeight;
     if (typeof x === 'number' && x > 0) return x;
   } catch {
     // no font to ask
   }
-  return style.fontSize / 2;
+  return style.textSize / 2;
 }
 
 /** Whether a line has nothing on it yet. */

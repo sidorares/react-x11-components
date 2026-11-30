@@ -680,6 +680,27 @@ test('a page key in a snap container rests within a page where a snap position i
   assert.equal(y(), 100);
 });
 
+test('a relative scroll of the viewport snaps from where the page says it began, which the pane may not have reached', async () => {
+  // WPT scroll-snap-stop-change on the root: a page's scrollBy() straight
+  // after its scrollTo() began where the pane still was
+  const { el: node } = await renderScrolled(
+    '<!DOCTYPE html><html><head><style>html{scroll-snap-type:y mandatory}' +
+      'body{margin:0}.a{height:100px;margin-bottom:100px;scroll-snap-align:start;' +
+      'scroll-snap-stop:always}</style></head><body><div class="a"></div>' +
+      '<div class="a"></div><div class="a"></div><div class="a"></div>' +
+      '<div style="height:2000px"></div></body></html>',
+    300,
+  );
+  assert.equal(paneOf(node).scrollY, 0);
+  // up from 600, the first area that stops it is the one at 400
+  assert.deepEqual(node.snapViewport(0, 0, null, true, { x: 0, y: 600 }), {
+    x: 0,
+    y: 400,
+  });
+  // and from where the pane is, at 0, it goes nowhere
+  assert.deepEqual(node.snapViewport(0, 0, null, true), { x: 0, y: 0 });
+});
+
 test('a scroll with a direction passes over no area whose scroll-snap-stop is always, and stops at the first it reaches', async () => {
   // CSS Scroll Snap 1, "scroll-snap-stop", as WPT's scroll-snap-stop-002
   // has it: a stop the scroll would pass is where it rests, however much
@@ -938,6 +959,32 @@ test('the viewport re-snapped after a layout follows the area it came to rest at
   });
   await act();
   assert.equal(pane.scrollY, 500);
+});
+
+test('a snap container follows the area it rests at when a transform moves it, where no layout does', async () => {
+  // CSS Scroll Snap 1, 5.4 (WPT move-current-target): a restyle in place
+  // that moves the area moves no box a layout places, so the container is
+  // asked whether it still rests where the area is
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}div{position:relative}#b{height:100px}' +
+      '#s{height:500px;width:500px;overflow:hidden;scroll-snap-type:both mandatory}' +
+      '#t{width:300px;height:300px;left:100px;scroll-snap-align:start}' +
+      '.area{width:2000px;height:2000px}</style>' +
+      '<div id="s"><div id="b"></div><div id="t"></div><div class="area"></div></div>',
+    600,
+    800,
+  );
+  const s = el(node, 's');
+  assert.deepEqual(node.scrollElementTo(s, { x: 0, y: 0 }), { x: 100, y: 100 });
+  await act(async () => {
+    el(node, 't').attribs.style = 'transform: translate(0, 100px)';
+    node.touchDocument([
+      { type: 'attributes', target: el(node, 't'), attributeName: 'style' },
+    ]);
+  });
+  await act();
+  assert.equal(node.scrollStateOf(s)?.y, 200, 'down with it');
+  assert.equal(node.scrollStateOf(s)?.x, 100, 'and across where it was');
 });
 
 test('a scroll container moves the boxes positioned against it and leaves the ones positioned against what is around it', async () => {

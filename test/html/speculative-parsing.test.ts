@@ -68,7 +68,8 @@ function scan(
 function named(found: Speculated[]): string[] {
   return found.map(({ element: el }) => {
     const a = el.attribs;
-    const what = a.src ?? a.href ?? a.srcset ?? a.poster ?? '';
+    const what =
+      a.src ?? a.href ?? a['xlink:href'] ?? a.srcset ?? a.poster ?? '';
     return `${el.name}:${what}`;
   });
 }
@@ -147,7 +148,7 @@ nodeTest(
 );
 
 nodeTest(
-  'in a drawing and a formula only what breaks out of them is HTML’s',
+  'in a drawing and a formula only what breaks out of them is HTML’s, and a drawing’s script by its href',
   () => {
     assert.deepEqual(
       named(
@@ -161,7 +162,15 @@ nodeTest(
             '<img src=after.png>',
         ),
       ),
-      ['img:fo.png', 'script:mff.js', 'img:after.png'],
+      // a drawing's `<script>` names its source in `href` or `xlink:href`,
+      // and a `src` is none of its
+      [
+        'script:sh.js',
+        'script:sx.js',
+        'img:fo.png',
+        'script:mff.js',
+        'img:after.png',
+      ],
     );
   },
 );
@@ -427,17 +436,56 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
     HEAD +
       '<script src=plain.js type=text/plain></script><script src=nm.js nomodule></script>' +
       '<link href=norel.css><link rel="stylesheet" href=disabled.css disabled>' +
-      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
-      '<link rel=preload as=style href=ps.css>' +
+      '<link rel=preload as=fetch href=pf.json><link rel=preload href=pnone.js>' +
+      '<link rel=preload as=image href=pm.png media="not all">' +
       '<body><img src=lazy.png loading=lazy><img data-src=data.png>' +
       '<picture><source srcset=plain.png type=text/plain><img></picture>' +
       '<picture><source srcset=nomatch.png media="not all"><img></picture>' +
-      '<svg><script href=svg.js></script><image href=svg.png></image></svg>' +
+      '<svg><script src=svgsrc.js></script><image href=svg.png></image></svg>' +
       '<template><img src=template.png></template>',
     { held },
   );
-  // a preload is asked for where it is a sheet's, as the parse asks for it
-  assert.deepEqual(doc.speculated(), ['stylesheet ps.css']);
+  assert.deepEqual(doc.speculated(), []);
+});
+
+test('a preload is asked for ahead of the parse as what it preloads', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
+      '<link rel=preload as=style href=ps.css>' +
+      '<link rel=preload as=font href=pf.woff2 crossorigin>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'font pf.woff2',
+    'image pi.png',
+    'script ps.js',
+    'stylesheet ps.css',
+  ]);
+  const font = doc.asked.find((r) => r.speculative && r.kind === 'font')!;
+  assert.equal(font.cors?.mode, 'anonymous', 'by CORS, as its element says');
+});
+
+test('what the parse itself makes asks for what a preload preloads', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    // no script before them, so the parse waits at nothing and reads none
+    // of them ahead
+    '<!doctype html><html id=root><head>' +
+      '<link rel=preload as=image href=pi.png><link rel=preload as=script href=ps.js>' +
+      '<link rel=preload as=font href=pf.woff2 crossorigin>' +
+      '<link rel=preload as=fetch href=pf.json>',
+    { held },
+  );
+  const asked = doc.asked.filter((r) => !r.speculative);
+  const of = (end: string) => asked.filter((r) => r.url.endsWith(end));
+  assert.equal(of('pi.png').length, 1);
+  assert.equal(of('pi.png')[0].kind, 'image');
+  assert.equal(of('ps.js')[0]?.kind, 'script');
+  assert.equal(of('pf.woff2')[0]?.kind, 'font');
+  assert.equal(of('pf.woff2')[0]?.cors?.mode, 'anonymous');
+  assert.equal(of('pf.json').length, 0, 'nothing here asks for a fetch');
 });
 
 test('a speculative request goes by the <base> and the <meta name=referrer> before it, and by CORS where its element says', async () => {
@@ -529,6 +577,30 @@ test('nothing is read ahead where the response says no linked resource is worth 
     },
   );
   assert.deepEqual(doc.speculated(), []);
+});
+
+test('a drawing’s script is asked for ahead of the parse by its href, and runs its href and no src', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<body><svg><script href=svg.js></script><script xlink:href=svgx.js></script>' +
+      '<script src=svgsrc.js></script></svg>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'script svg.js',
+    'script svgx.js',
+  ]);
+  // and the parse, with nothing to wait at before them
+  const parsed = await hosted(
+    '<!doctype html><html id=root><body>' +
+      '<svg><script src=svgsrc.js></script><script href=svg.js></script></svg>',
+    { held: new Held() },
+  );
+  const of = (end: string) =>
+    parsed.asked.filter((r) => !r.speculative && r.url.endsWith(end));
+  assert.equal(of('svgsrc.js').length, 0, 'a src is none of a drawing’s');
+  assert.ok(of('svg.js').length, 'a drawing’s script by its href');
 });
 
 test('a stylesheet link whose type is no CSS is not asked for ahead of the parse', async () => {

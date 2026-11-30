@@ -115,7 +115,7 @@ function recording(routes: Record<string, string>): {
 test('each hop of a resource says what it is for, and a redirect off the site or to insecure ground changes what it says', async () => {
   const { network, seen } = recording({
     'https://a.example/img': 'https://b.example/img',
-    'https://b.example/img': 'http://a.example/img',
+    'https://b.example/img': 'http://c.example/img',
   });
   await network.resource('https://a.example/img', 'image', PAGE);
   assert.deepEqual(
@@ -130,7 +130,21 @@ test('each hop of a resource says what it is for, and a redirect off the site or
     seen.get('https://b.example/img')!['sec-fetch-site'],
     'cross-site',
   );
-  const insecure = seen.get('http://a.example/img')!;
+  // a secure page's image is upgraded at an insecure hop (Mixed Content),
+  // and so says what it is for there too
+  assert.equal(seen.has('http://c.example/img'), false);
+  assert.equal(
+    seen.get('https://c.example/img')!['sec-fetch-site'],
+    'cross-site',
+  );
+  // an insecure page's goes where it was sent, which hears none of it
+  const plain = recording({ 'https://a.example/img': 'http://a.example/img' });
+  await plain.network.resource(
+    'https://a.example/img',
+    'image',
+    'http://a.example/page',
+  );
+  const insecure = plain.seen.get('http://a.example/img')!;
   assert.equal(
     Object.keys(insecure).some((k) => k.startsWith('sec-fetch-')),
     false,

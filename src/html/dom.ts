@@ -128,7 +128,11 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   const { attribs } = el;
   if (!isClassicScriptType(scriptTypeOf(el))) return false;
   if (attribs.nomodule !== undefined) return false;
+  // a drawing's script has no `async` or `defer`, and its source is its
+  // `href` (`scriptUrlOf`): the parser waits at it either way (HTML
+  // 13.2.6.5, "process the SVG script element")
   if (
+    namespaceOf(el) !== SVG_NS &&
     attribs.src !== undefined &&
     (attribs.async !== undefined || attribs.defer !== undefined)
   ) {
@@ -153,7 +157,7 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
  *  nothing of a `<script>` in a drawing). */
 export function scriptUrlOf(el: Element): string | null {
   const { attribs } = el;
-  if (el.namespace === SVG_NS) {
+  if (namespaceOf(el) === SVG_NS) {
     return attribs.href ?? attribs['xlink:href'] ?? null;
   }
   return attribs.src ?? null;
@@ -346,7 +350,7 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
@@ -680,21 +684,51 @@ export function imageCors(el: Element): CorsMode | null {
     : 'anonymous';
 }
 
+/** What a `<link rel=preload>` is asked for as, by its `as` (HTML
+ *  4.6.7.12): a sheet, an image, a script or a font, which are what the
+ *  document goes on to ask for itself and finds on its way. */
+export type PreloadKind = 'stylesheet' | 'image' | 'script' | 'font';
+
+const PRELOAD_KINDS: Record<string, PreloadKind> = {
+  style: 'stylesheet',
+  image: 'image',
+  script: 'script',
+  font: 'font',
+};
+
 /**
- * Whether a `<link>` preloads a sheet (`rel=preload as=style`, HTML
- * 4.6.7.12): asked for as a sheet is, and told a `load` or an `error` as
- * that settles. A page waits on these: React's commit of a `precedence`
- * sheet waits for the sheet's preload, and loadCSS turns a preload into a
- * sheet from its `onload`. A preload of anything else is asked for nothing,
- * as before: what nothing waits on is not worth fetching ahead of whatever
- * the page asks for it.
+ * What a `<link>` preloads (`rel=preload`, HTML 4.6.7.12): null for no
+ * preload, one that is a sheet's link too, one whose `media` holds nowhere,
+ * and one `as` something nothing here asks for. A sheet's is asked for as a
+ * sheet is, and the others as the element they stand in for asks, so what
+ * the document asks for later finds it on its way, and each is told a
+ * `load` or an `error` as it settles. A page waits on these: React's commit
+ * of a `precedence` sheet waits for the sheet's preload, and loadCSS turns a
+ * preload into a sheet from its `onload`.
  */
-export function isStylePreload(el: Element): boolean {
-  if (tagOf(el) !== 'link' || !attr(el, 'href')) return false;
+export function preloadKind(el: Element): PreloadKind | null {
+  if (tagOf(el) !== 'link' || !attr(el, 'href')) return null;
   const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
-  if (!rel.includes('preload') || rel.includes('stylesheet')) return false;
-  if (sheetConditions(attr(el, 'media') ?? '') === false) return false;
-  return (attr(el, 'as') ?? '').trim().toLowerCase() === 'style';
+  if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
+  if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
+  const as = (attr(el, 'as') ?? '').trim().toLowerCase();
+  return Object.hasOwn(PRELOAD_KINDS, as) ? PRELOAD_KINDS[as] : null;
+}
+
+/** The CORS mode a `<link rel=preload>` asks in, by its `crossorigin`
+ *  attribute, as an `<img>`'s does (`imageCors`). */
+export function preloadCors(el: Element): CorsMode | null {
+  const raw = attr(el, 'crossorigin');
+  if (raw === undefined) return null;
+  return raw.toLowerCase() === 'use-credentials'
+    ? 'use-credentials'
+    : 'anonymous';
+}
+
+/** Whether a `<link>` preloads a sheet (`rel=preload as=style`): asked for
+ *  as a sheet is, and told a `load` or an `error` as that settles. */
+export function isStylePreload(el: Element): boolean {
+  return preloadKind(el) === 'stylesheet';
 }
 
 /**
@@ -2347,6 +2381,16 @@ export class HtmlSource {
     return made;
   }
 
+  /** Note what the parser puts in the tree from here on, for `takeMade`,
+   *  where it would only from the first script it waits at: a frame's
+   *  document a script opened, which a host parses into a tree of its own
+   *  and tells of every node (`DomHost._frameWrite`). */
+  recordMade(): void {
+    if (this._made) return;
+    this._made = [];
+    this._handler.inserted = this._made;
+  }
+
   /** The tree grew: anything kept by the revision is stale. */
   private _changed(): void {
     this.revision += 1;
@@ -2786,7 +2830,7 @@ function scanElements(
           sheets.push({ kind: 'link', href, element: el, media });
         }
         facts.resources.push(el);
-      } else if (!applies && isStylePreload(el)) facts.resources.push(el);
+      } else if (!applies && preloadKind(el)) facts.resources.push(el);
     } else if (tag === 'script' && isStyleOrScript(el)) {
       facts.scripts.push(el);
     } else if (tag === 'img' && choosesSource(el)) {

@@ -829,6 +829,35 @@ metric(
 );
 
 metric(
+  "a ::selection's background of currentColor is the highlight's colour",
+  async () => {
+    // CSS Pseudo 4, 3.6: `currentColor` in a highlight is its own colour,
+    // and where no highlight up the chain sets one, the originating
+    // element's; a context takes no `currentColor`, which threw from the
+    // paint and left the document blank (css-pseudo/highlight-cascade/
+    // highlight-currentcolor-root-explicit-default-001). A child whose own
+    // rule sets only a colour lights its text in that colour
+    const { fills } = await paintSelected(
+      '<style>body{margin:0}p{margin:0}' +
+        '#a{color:#00ff00}#a::selection{background-color:currentcolor}' +
+        '#b::selection{color:#0000ff;background-color:currentColor}' +
+        '#c::selection{background:color-mix(in srgb, currentColor, #ffffff)}' +
+        '#c{color:#000000}#d{color:#ff0000}' +
+        '#d span::selection{color:#00ff00}' +
+        '#d::selection{background-color:currentcolor}</style>' +
+        '<p id="a">a</p><p id="b">b</p><p id="c">c</p>' +
+        '<p id="d"><span>d</span></p>',
+      0,
+    );
+    const is = (re: RegExp) => fills.filter((f) => re.test(f)).length;
+    assert.strictEqual(is(/^(#00ff00|rgb\(0, 255, 0\))$/i), 2, `${fills}`);
+    assert.strictEqual(is(/^(#0000ff|rgb\(0, 0, 255\))$/i), 1, `${fills}`);
+    assert.strictEqual(is(/^(#808080|rgb\(128, 128, 128\))$/i), 1, `${fills}`);
+    assert.ok(!fills.some((f) => /currentcolor/i.test(f)), `${fills}`);
+  },
+);
+
+metric(
   'text no ::selection reaches is drawn once, in its own colours',
   async () => {
     // a document with no rule for one asks nothing: no clip, no cast

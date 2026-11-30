@@ -7146,29 +7146,44 @@ export function installDom(
       // no view yet
     }
   };
-  /** First paint timing entries, once a rendering opportunity runs. */
-  let paintsNoted = false;
+  /**
+   * Paint Timing 1, 4.1 "mark paint timing", at each rendering opportunity
+   * until the first contentful paint is marked: the host says what the
+   * document has painted (`HtmlViewNode.paintTiming`) — nothing, something
+   * paintable, something contentful — and a paint that moves it wakes a
+   * frame (`DomHost.renderingMoved`). An entry's `paintTime` is the
+   * rendering update's; its `presentationTime` is null, since nothing says
+   * when the window server shows the frame, so its `startTime` is the
+   * `paintTime`.
+   */
+  let firstPaintMarked = false;
+  let contentfulPaintMarked = false;
+  const markPaint = (name: string, paintTime: number): void => {
+    noteEntry(resourceTiming.internals.paint(name, paintTime));
+  };
   const notePaints = (): void => {
-    if (paintsNoted) return;
-    paintsNoted = true;
-    const startTime = now();
-    for (const name of ['first-paint', 'first-contentful-paint'] as const) {
-      noteEntry(
-        Object.assign(Object.create(PerformancePaintTiming.prototype), {
-          name,
-          entryType: 'paint',
-          startTime,
-          duration: 0,
-          toJSON() {
-            return {
-              name: this.name,
-              entryType: this.entryType,
-              startTime: this.startTime,
-              duration: this.duration,
-            };
-          },
-        }),
-      );
+    if (contentfulPaintMarked) return;
+    let state: unknown;
+    try {
+      state = call('paintTiming', false);
+    } catch {
+      // no view yet: nothing is painted
+      return;
+    }
+    if (state !== 1 && state !== 2) return;
+    const paintTime = now();
+    if (!firstPaintMarked) {
+      firstPaintMarked = true;
+      markPaint('first-paint', paintTime);
+    }
+    if (state === 2) {
+      contentfulPaintMarked = true;
+      markPaint('first-contentful-paint', paintTime);
+      try {
+        call('paintTiming', true);
+      } catch {
+        // no view
+      }
     }
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
@@ -11690,6 +11705,7 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -11744,6 +11760,7 @@ export function installDom(
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -12081,7 +12098,9 @@ export function installDom(
           ok(x) ? x : pageScrollX(v),
           ok(y) ? y : pageScrollY(v),
           undefined,
-          relative,
+          // relative, from where it began as the page reads it, which the
+          // pane a scroll earlier in the task asked to move may not be at
+          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
         );
         return;
       }
@@ -12276,6 +12295,12 @@ export function installDom(
       let pendY = 0;
       const moved = (r: number[] | null): number[] | null =>
         r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      // the element a snap container lines up as its `scroll-snap-align`
+      // says: a scroll into view's, and not the focus's, which comes to
+      // rest at the snap position nearest where it brought the element, as
+      // Chromium and Firefox have it, so a focus centred in a carousel
+      // rests on the slide nearest the middle
+      const lined = quiet ? undefined : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {
@@ -12309,7 +12334,7 @@ export function installDom(
           pendX += toX - s[0];
           pendY += toY - s[1];
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
-            call('scrollElement', at._id, x, y, last ? this._id : undefined),
+            call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
           continue;
         }
@@ -12319,7 +12344,7 @@ export function installDom(
           at._id,
           byX ? s[0] + byX : undefined,
           byY ? s[1] + byY : undefined,
-          this._id,
+          lined,
         );
       }
       // the axes a scroll of the viewport moves it on: none for what is
@@ -12355,7 +12380,7 @@ export function installDom(
           own._id,
           `${v.scrollX + byX},${v.scrollY + byY},0`,
           undefined,
-          this._id,
+          lined,
         );
         return;
       }
@@ -12370,7 +12395,7 @@ export function installDom(
         return;
       }
       if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, this._id);
+      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
@@ -13873,33 +13898,101 @@ export function installDom(
     get currentSrc(): string {
       return call('image', this._id, 'src') as string;
     }
+    /**
+     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
+     * fully active, or a request already broken, rejects; otherwise it waits
+     * for the current request to come, and rejects where the document stops
+     * being fully active or "update the image data" takes another request
+     * first (`imageRequestChanged`): a `src` set straight after it rejects
+     * the decode of the image before it.
+     */
     decode(): Promise<void> {
+      // what the request is as it is called: one a later `src` takes over
+      // runs its update a microtask after this one would have looked
+      const asked = imageRequests.get(this) ?? 0;
+      const came =
+        this.complete && call('image', this._id, 'available') === true;
       return new Promise((resolve, reject) => {
-        const settle = () => {
-          if (call('image', this._id, 'available') === true) resolve();
-          else {
-            reject(
-              new DOMException(
-                'The source image cannot be decoded.',
-                'EncodingError',
-              ),
-            );
+        const fail = (): void =>
+          reject(
+            new DOMException(
+              'The source image cannot be decoded.',
+              'EncodingError',
+            ),
+          );
+        queueMicrotask(() => {
+          const doc = this.ownerDocument;
+          if (!documentFullyActive(doc)) {
+            fail();
+            return;
           }
-        };
-        if (this.complete) {
-          settle();
-          return;
-        }
-        const done = () => {
-          this.removeEventListener('load', done);
-          this.removeEventListener('error', done);
-          settle();
-        };
-        this.addEventListener('load', done);
-        this.addEventListener('error', done);
+          // a request that had come as it was called is decoded, whatever
+          // takes its place after (WPT's image-decode-with-quick-attach:
+          // the cached image in an empty picture)
+          if (came) {
+            resolve();
+            return;
+          }
+          if ((imageRequests.get(this) ?? 0) !== asked) {
+            fail();
+            return;
+          }
+          let done = false;
+          const pending = imageDecodesWaiting.get(this) ?? new Set();
+          imageDecodesWaiting.set(this, pending);
+          const finish = (ok: boolean): void => {
+            if (done) return;
+            done = true;
+            pending.delete(abort);
+            this.removeEventListener('load', settle);
+            this.removeEventListener('error', settle);
+            if (
+              ok &&
+              this.ownerDocument === doc &&
+              documentFullyActive(doc) &&
+              call('image', this._id, 'available') === true
+            ) {
+              resolve();
+            } else fail();
+          };
+          const abort = (): void => finish(false);
+          const settle = (): void => finish(true);
+          pending.add(abort);
+          if (this.complete) {
+            settle();
+            return;
+          }
+          this.addEventListener('load', settle);
+          this.addEventListener('error', settle);
+        });
       });
     }
   }
+  /** The decodes an image waits on, each rejected where its request is
+   *  changed before it comes (`decode()`). */
+  const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
+  /** How many times each image's request has been taken over. */
+  const imageRequests = new WeakMap<Any, number>();
+  /** The attributes whose change is a relevant mutation of an image (HTML
+   *  4.8.4.3.6), which runs "update the image data" and takes a new current
+   *  request. */
+  const IMAGE_REQUEST_ATTRIBUTES = new Set([
+    'src',
+    'srcset',
+    'sizes',
+    'crossorigin',
+    'referrerpolicy',
+  ]);
+  /** An image whose current request is taken over: what waited on the one
+   *  before rejects (`decode()`). */
+  const imageRequestChanged = (img: Any, name: string): void => {
+    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
+    const pending = imageDecodesWaiting.get(img);
+    if (!pending?.size) return;
+    imageDecodesWaiting.delete(img);
+    for (const abort of [...pending]) abort();
+  };
 
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
@@ -16181,9 +16274,12 @@ export function installDom(
     for (let i = combined.length - 1; i >= 0 && at < 0; i -= 1) {
       if (flatlyIn(combined[i], el)) at = i;
     }
+    // the source counts itself (HTML's "topmost popover ancestor" checks
+    // the source and its ancestors, the new popover its ancestors alone):
+    // a popover shown from another popover is that one's child
     if (source) {
       for (let i = combined.length - 1; i > at; i -= 1) {
-        if (flatlyIn(combined[i], source)) {
+        if (combined[i] === source || flatlyIn(combined[i], source)) {
           at = i;
           break;
         }
@@ -17574,7 +17670,7 @@ export function installDom(
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
-      length: () => 0,
+      length: () => childFramesOf(current).length,
       innerWidth: () => size()[0],
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
@@ -17980,7 +18076,12 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      seen: (_key, value) => value,
+      // what its window has not got may be one of its own frames' windows,
+      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
+      seen: (key, value) =>
+        value !== undefined || typeof key !== 'string'
+          ? value
+          : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -18365,6 +18466,18 @@ export function installDom(
         configurable: true,
       });
     }
+    let ancestorsKept: { key: string; list: Any } | null = null;
+    Object.defineProperty(loc, 'ancestorOrigins', {
+      get(): Any {
+        ancestorsKept = ancestorOriginsList(
+          ancestorsKept,
+          str(call('ancestorOrigins', frame._id)),
+        );
+        return ancestorsKept.list;
+      },
+      enumerable: true,
+      configurable: true,
+    });
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -23010,8 +23123,15 @@ export function installDom(
     if (ready <= was) return;
     ask.ready = ready;
     mediaSync(el);
-    // its first frame is in: the document's `load` no longer waits for it
+    // its first frame is in: the document's `load` no longer waits for it,
+    // and a video shows it, which Paint Timing counts as contentful
     if (ready >= 2) mediaDelay(el, false);
+    if (ready >= 2 && was < 2 && el instanceof HTMLVideoElement) {
+      call('mediaState', el._id, 'framed', true);
+      // which no paint follows, since nothing moved: the frame that marks
+      // it is asked for here
+      if (!contentfulPaintMarked) wantFrame();
+    }
     // a `<source>` that loaded ends the selection: no pointer moves again
     if (ask.selection) {
       ask.selection = null;
@@ -25027,7 +25147,9 @@ export function installDom(
    *  from its text and written back as they change, which edits the rule
    *  in its sheet (`replaceRule`). A rule inside another, whose sheet that
    *  does not edit, changes only its own text. */
-  const ruleStyleOf = (rule: Any, properties = true): Any => {
+  const ruleStyleOf = (rule: Any, properties = true, kind = ''): Any => {
+    // what kind of block it is, where its declarations are descriptors of
+    // a grammar of their own: a `@font-face`'s
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
       replaceRule(
@@ -25036,18 +25158,21 @@ export function installDom(
       );
     return writableStyle(
       {
-        value: (name) => String(call('blockValue', block(), name) ?? ''),
-        priority: (name) => String(call('blockPriority', block(), name) ?? ''),
+        value: (name) => String(call('blockValue', block(), name, kind) ?? ''),
+        priority: (name) =>
+          String(call('blockPriority', block(), name, kind) ?? ''),
         set: (name, value, priority) => {
-          const next = call('blockSet', block(), name, value, priority);
+          const next = kind
+            ? call('faceBlockSet', block(), name, value, priority)
+            : call('blockSet', block(), name, value, priority);
           if (typeof next === 'string') write(next);
         },
         names: () =>
-          String(call('blockNames', block()) ?? '')
+          String(call('blockNames', block(), kind) ?? '')
             .split(',')
             .filter(Boolean),
-        text: () => String(call('blockText', block()) ?? ''),
-        setText: (text) => write(String(call('blockText', text) ?? '')),
+        text: () => String(call('blockText', block(), kind) ?? ''),
+        setText: (text) => write(String(call('blockText', text, kind) ?? '')),
         rule,
       },
       properties,
@@ -25554,7 +25679,13 @@ export function installDom(
     override _type = 5;
     _style: Any = null;
     get style(): Any {
-      return (this._style ??= ruleStyleOf(this, false));
+      return (this._style ??= ruleStyleOf(this, false, 'font-face'));
+    }
+    // its descriptors as they read back, which drops what is none of their
+    // grammar (CSSOM 6.4.4)
+    override get cssText(): string {
+      const body = this.style.cssText as string;
+      return `@font-face { ${body ? `${body} ` : ''}}`;
     }
     set style(v: Any) {
       this.style.cssText = v;
@@ -28335,6 +28466,9 @@ export function installDom(
     /** What `document.write` has written since `open`, where a page
      *  opened a document of its own: parsed at `close`. */
     _written: string | null = null;
+    /** Whether what is written since `open` goes to the host's parser of
+     *  the document (`frameWrite`): undefined until the first write asks. */
+    declare _parsing: boolean | undefined;
     /** Where the document is in its life as a navigation leaves it (HTML
      *  7.4.2.4, "unload a document"): its `pageshow` told and no
      *  `pagehide` since ("page showing"), its visibility, how many of the
@@ -28461,7 +28595,14 @@ export function installDom(
     }
     get URL(): string {
       if (this._blank) return 'about:blank';
-      return this._ownUrl ?? String(call('location'));
+      if (this._ownUrl !== undefined) return this._ownUrl;
+      // a frame's document this realm runs is at the frame's address: its
+      // first `about:blank`, or what it loaded
+      if (this !== document) {
+        const frame = Number(call('frameElement', this._id));
+        if (frame) return String(call('frameLocation', frame));
+      }
+      return String(call('location'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -28999,6 +29140,13 @@ export function installDom(
         // written since `open` is its markup at `close`, and a write to
         // one not opened opens it, as HTML's has it
         if (this._written == null) this.open();
+        // read there and then by the document's own parser, which runs
+        // the scripts it closes (`DomHost._frameWrite`), where the host
+        // has one for it; else its markup is taken whole at `close`
+        if (this._parsing !== false) {
+          this._parsing = call('frameWrite', this._id, text) === true;
+          if (this._parsing) return;
+        }
         this._written += text;
         return;
       }
@@ -29025,6 +29173,10 @@ export function installDom(
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
         this._written = '';
+        this._parsing = undefined;
+        // at the address of the document whose script opened it (HTML
+        // 8.4.2, "document open steps")
+        if (this._ownUrl === undefined) this._ownUrl = String(call('location'));
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
@@ -29043,6 +29195,9 @@ export function installDom(
       if (this === document || this._written == null) return;
       const markup = this._written;
       this._written = null;
+      const parsing = this._parsing;
+      this._parsing = undefined;
+      if (parsing && call('frameClose', this._id) === true) return;
       // nothing written leaves what the page put there, or the empty
       // document the parser makes of no input
       if (markup || !this.documentElement) {
@@ -31334,6 +31489,36 @@ export function installDom(
     const frame = wrap(Number(call('frameElement', doc._id)));
     return !!frame && frame.isConnected && frameDocumentOf(frame) === doc;
   };
+  /** Whether a document of the realm's is fully active all the way up: its
+   *  frame's document is, and so on to this realm's own (HTML 7.3.3). */
+  const activeToTheTop = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      if (at === document) return documentFullyActive(at);
+      if (!frameFullyActive(at)) return false;
+      at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
+    }
+    return false;
+  };
+  /** A document's child navigables' containers, in tree order, which its
+   *  window's `length` and indices count (HTML 7.2.3.3): none where it is
+   *  not fully active, a removed frame's. */
+  const childFramesOf = (doc: Any): Any[] =>
+    doc && activeToTheTop(doc)
+      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      : [];
+  /** The window of a document's child navigable a key names: by its index,
+   *  else by its name. */
+  const childWindowOf = (doc: Any, key: string): Any => {
+    const first = key.charCodeAt(0);
+    const index = first >= 48 && first <= 57 && `${+key}` === key;
+    if (!index && !doc) return undefined;
+    const frames = childFramesOf(doc);
+    if (index) return frames[+key]?.contentWindow ?? undefined;
+    for (const f of frames) {
+      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+    }
+    return undefined;
+  };
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
@@ -32446,6 +32631,32 @@ export function installDom(
       );
     }
   };
+
+  /** A location's `ancestorOrigins` (HTML 7.2.4): its document's list, as a
+   *  `DOMStringList` that stays one object while the list is the same. */
+  const ancestorOriginsList = (
+    kept: { key: string; list: Any } | null,
+    json: string,
+  ): { key: string; list: Any } => {
+    if (kept && kept.key === json) return kept;
+    const origins = (JSON.parse(json) as Any[]).map(str);
+    return {
+      key: json,
+      list: listMade(DOMStringList, origins, null, false, null),
+    };
+  };
+  let ancestorsKept: { key: string; list: Any } | null = null;
+  Object.defineProperty(location, 'ancestorOrigins', {
+    get(): Any {
+      ancestorsKept = ancestorOriginsList(
+        ancestorsKept,
+        str(call('ancestorOrigins', 0)),
+      );
+      return ancestorsKept.list;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   /** A `URLPatternInit`'s members, in the order WebIDL reads a
    *  dictionary's, and a pattern's parts, in the order the IDL has them. */
@@ -36010,12 +36221,6 @@ export function installDom(
     framePerformances.set(doc, made);
     return made;
   };
-  /** Paint Timing 1: `performance.getEntriesByType('paint')` entries. */
-  class PerformancePaintTiming {
-    constructor() {
-      throw new TypeError('Illegal constructor');
-    }
-  }
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
       'mark',
@@ -37942,6 +38147,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
+    'PerformancePaintTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -45842,22 +46049,33 @@ export function installDom(
     ) {
       return;
     }
+    // it is part of what the document's `load` waits for, as a frame's
+    // first navigation to one runs before its parent's `load` in every
+    // engine (WPT's `iframe_javascript_url_initial_insertion`)
+    call('loadDelayed', true);
     setTimer(
       () => {
-        if (!s.ctx.active() || s.ctx.owner() !== owner) return;
-        const value = s.ctx.evaluate?.(javascriptSource(url));
-        if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
-          // the documents it unloads are not asked first: no `beforeunload`
-          for (const [d] of documentTree(owner, s.ctx.target)) {
-            d._leaveChecked = true;
-          }
-          s.ctx.replaceWith(value);
+        try {
+          ranJavascriptUrl();
+        } finally {
+          call('loadDelayed', false);
         }
       },
       0,
       [],
       false,
     );
+    const ranJavascriptUrl = (): void => {
+      if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      const value = s.ctx.evaluate?.(javascriptSource(url));
+      if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
+        // the documents it unloads are not asked first: no `beforeunload`
+        for (const [d] of documentTree(owner, s.ctx.target)) {
+          d._leaveChecked = true;
+        }
+        s.ctx.replaceWith(value);
+      }
+    };
   };
 
   /** A navigation to a URL — `location`'s, `navigate()`'s: a fragment of
@@ -46995,7 +47213,8 @@ export function installDom(
     /** How many steps the joint history has (HTML 7.4.3, "length"), for
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
-      return jointOn ? jointSteps().length : historyOf(this).entries.length;
+      const s = historyOf(this);
+      return jointOn ? jointSteps().length : s.entries.length;
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -51790,7 +52009,6 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
-    PerformancePaintTiming,
     MessageEvent,
     MessageChannel,
     MessagePort,
@@ -55303,7 +55521,12 @@ export function installDom(
   // and the window's own methods a script calls by name, which answer for
   // the frame's viewport and not the page's
   entry('__frameScript', () => {
-    const [id, code, url] = input();
+    const [id, given, url, scoped] = input();
+    // a script of a document a script opened and wrote, whose names reach
+    // what that document's own scripts set on its window first
+    // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
+    // there, which the frame's next script calls by name
+    const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
     const win = windowOfDocument(doc);

@@ -16,6 +16,7 @@
 // could possibly match it. That is the same index a browser keeps, and it is
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
+import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
 import { Element as DomElement, isDocument, isTag } from 'domhandler';
@@ -204,10 +205,12 @@ import {
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
+  inkColor,
   keywordFontSize,
   legacyColor,
   parseColor,
   parseLength,
+  waitsForColor,
 } from './values.js';
 import {
   CustomProps,
@@ -1173,6 +1176,37 @@ function setsColour(value: string | null): boolean {
 const CSS_WIDE_KEYWORDS = new Set(['inherit', 'initial', 'unset']);
 
 /**
+ * A highlight's background, `own` where its rules set one and its parent's
+ * highlight's where they do not (CSS Pseudo 4, 3.5), with `currentColor`
+ * worked out to the highlight's own colour — `current`, the originating
+ * element's where no highlight up the chain sets one (3.6) — since a
+ * context takes no `currentColor`. One that waits for the colour is kept as
+ * it computed (`backgroundWaits`), and a highlight that inherits it works it
+ * out again with its own: a `<span>` whose `::selection` sets a colour, in
+ * a `div::selection { background: currentColor }`, is lit in that colour.
+ * A custom highlight with no colour up its chain passes `current` null and
+ * keeps the value as it computed: its `currentColor` is the colour of the
+ * highlight layer under it (3.6.3), which only the painter knows
+ * (`_litReplaced`).
+ */
+function highlightBackground(
+  own: string | null | undefined,
+  parent: SelectionStyle | null,
+  current: string | null,
+): Pick<SelectionStyle, 'background' | 'backgroundWaits'> {
+  const given =
+    own !== undefined
+      ? own
+      : (parent?.backgroundWaits ?? parent?.background ?? null);
+  if (given === null) return { background: null };
+  if (given !== 'currentColor' && !waitsForColor(given)) {
+    return { background: given };
+  }
+  if (current === null) return { background: given, backgroundWaits: given };
+  return { background: inkColor(given, current), backgroundWaits: given };
+}
+
+/**
  * What a `::selection` makes of the text it covers (CSS Pseudo 4, 3.2): the
  * colour the text is drawn in, null for its own, and the band under it,
  * null for none.
@@ -1180,6 +1214,10 @@ const CSS_WIDE_KEYWORDS = new Set(['inherit', 'initial', 'unset']);
 export interface SelectionStyle {
   color: string | null;
   background: string | null;
+  /** The background as it computed, where it is `currentColor` or waits for
+   *  it (a mix): what a highlight that inherits it works out again with its
+   *  own colour (`highlightBackground`). Absent for any other. */
+  backgroundWaits?: string;
   /** A custom highlight's own `text-decoration`, as a style whose
    *  `underline` and `lineThrough` are its lines and nothing it inherits:
    *  drawn over the text it lights (`paintHighlightRules`). Null or absent
@@ -4675,7 +4713,11 @@ export type FaceMetric = (face: MetricFace, text?: string) => number | null;
 type FaceSource = Pick<
   ComputedStyle,
   'fontFamily' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontStretch'
->;
+> & {
+  /** What the font's size is scaled by, where it is a style's
+   *  (`Cascade._adjustFactor`). */
+  fontSizeAdjust?: ComputedStyle['fontSizeAdjust'];
+};
 
 /** The names `text-orientation` is declared under, read with the face
  *  where a sheet declares a writing mode: what a `ch` is measured as. */
@@ -9083,11 +9125,14 @@ export class Cascade {
     const { color, background } = highlightSets(candidates);
     if (!color && !background) return parent;
     const own = this._computeStyle(el, style, false, candidates);
+    const ink = color ? own.color : (parent?.color ?? null);
     return {
-      color: color ? own.color : (parent?.color ?? null),
-      background: background
-        ? own.backgroundColor
-        : (parent?.background ?? null),
+      color: ink,
+      ...highlightBackground(
+        background ? own.backgroundColor : undefined,
+        parent,
+        ink ?? style.color,
+      ),
     };
   }
 
@@ -9139,11 +9184,14 @@ export class Cascade {
         ? { shadows: own.textShadow, color: own.color }
         : null;
     }
+    const ink = color ? own.color : (parent?.color ?? null);
     return {
-      color: color ? own.color : (parent?.color ?? null),
-      background: background
-        ? own.backgroundColor
-        : (parent?.background ?? null),
+      color: ink,
+      ...highlightBackground(
+        background ? own.backgroundColor : undefined,
+        parent,
+        ink,
+      ),
       decoration,
       shadow,
     };
@@ -9438,6 +9486,12 @@ export class Cascade {
   /** The x-height of a style's font: the font's own, asked once per face,
    *  or half an em. */
   private _exOf(style: FaceSource): number {
+    return this._rawEx(style) * this._adjustFactor(style);
+  }
+
+  /** The x-height of a style's font at its `font-size`, before
+   *  `font-size-adjust` scales it. */
+  private _rawEx(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let ex = this._xHeights.get(key);
@@ -9449,10 +9503,66 @@ export class Cascade {
     return ex;
   }
 
+  /**
+   * What `font-size-adjust` scales a style's font by (CSS Fonts 5, 2.5): the
+   * aspect it says over the one its metric of the first available font has,
+   * at the style's `font-size`. 1 where it says none, or `from-font`, which
+   * is the font's own aspect, or where the font has no such metric.
+   */
+  private _adjustFactor(style: FaceSource): number {
+    const adjust = style.fontSizeAdjust;
+    if (!adjust || adjust.value === 'from-font' || !(style.fontSize > 0)) {
+      return 1;
+    }
+    const metric = this._metricOf(style, adjust.metric);
+    return metric > 0 ? (adjust.value * style.fontSize) / metric : 1;
+  }
+
+  /** One of `font-size-adjust`'s metrics of a style's first available
+   *  font at its `font-size`, in device pixels. An ideograph's height is an
+   *  em, which no engine here measures otherwise. */
+  private _metricOf(
+    style: FaceSource,
+    metric: NonNullable<ComputedStyle['fontSizeAdjust']>['metric'],
+  ): number {
+    switch (metric) {
+      case 'cap-height':
+        return this._rawCap(style);
+      case 'ch-width':
+        return this._rawCh(style);
+      case 'ic-width':
+        return this._rawIc(style);
+      case 'ic-height':
+        return style.fontSize;
+      default:
+        return this._rawEx(style);
+    }
+  }
+
+  /** The size `font-size-adjust` sets a style's text at, and the value it
+   *  computes to, a `from-font` the font's own aspect (CSS Fonts 5, 2.5). */
+  private _settleAdjust(style: ComputedStyle): void {
+    let adjust = style.fontSizeAdjust;
+    if (adjust?.value === 'from-font') {
+      const size = style.fontSize;
+      const metric = size > 0 ? this._metricOf(style, adjust.metric) : 0;
+      adjust = { metric: adjust.metric, value: size > 0 ? metric / size : 1 };
+      style.fontSizeAdjust = adjust;
+    }
+    const size = adjust
+      ? style.fontSize * this._adjustFactor(style)
+      : style.fontSize;
+    if (style.textSize !== size) style.textSize = size;
+  }
+
   /** The height of the capitals of a style's font: the font's own, asked
    *  once per face, its ascent where it states none, or seven tenths of an
    *  em. */
   private _capOf(style: FaceSource): number {
+    return this._rawCap(style) * this._adjustFactor(style);
+  }
+
+  private _rawCap(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let cap = this._capHeights.get(key);
@@ -9477,7 +9587,7 @@ export class Cascade {
         style.writingMode === 'vertical-lr') &&
       style.textOrientation === 'upright'
     ) {
-      return face.fontSize;
+      return face.fontSize * this._adjustFactor(face);
     }
     return this._chOf(face);
   }
@@ -9494,8 +9604,13 @@ export class Cascade {
       style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr'
     ) {
-      return face.fontSize;
+      return face.fontSize * this._adjustFactor(face);
     }
+    return this._rawIc(face) * this._adjustFactor(face);
+  }
+
+  /** The advance of a style's font's "水" at its `font-size`. */
+  private _rawIc(face: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(face);
     let ic = this._waterWidths.get(key);
@@ -9510,6 +9625,10 @@ export class Cascade {
   /** The advance of a style's font's "0": the font's own, asked once per
    *  face, or half an em. */
   private _chOf(style: FaceSource): number {
+    return this._rawCh(style) * this._adjustFactor(style);
+  }
+
+  private _rawCh(style: FaceSource): number {
     this._faceRead = true;
     const key = faceKey(style);
     let ch = this._zeroWidths.get(key);
@@ -9580,6 +9699,7 @@ export class Cascade {
       own,
       target,
     );
+    this._settleAdjust(style);
     const sides = this._sidesRead;
     this._sidesRead = outer | sides;
     if (sides) {
@@ -10351,6 +10471,8 @@ export class Cascade {
           d.prop === 'font-stretch' ||
           d.prop === 'color-scheme' ||
           d.prop === 'font-size' ||
+          // and what it scales the text by, which an `ex` reads
+          d.prop === 'font-size-adjust' ||
           d.prop === 'font' ||
           d.prop === 'all' ||
           // and how deep in a formula, which `font-size: math` scales by
@@ -10411,6 +10533,7 @@ export class Cascade {
       fontWeight: style.fontWeight,
       fontStyle: style.fontStyle,
       fontStretch: style.fontStretch,
+      fontSizeAdjust: style.fontSizeAdjust,
     };
     const settled = style.fontSize;
     let line: LineSource | null = rolling?.line ?? null;
@@ -11094,7 +11217,8 @@ export class Cascade {
           !inCopy &&
           el !== root &&
           (presentedMotion(el) !== null ||
-            (!!inline && INLINE_MOTION.test(inline)) ||
+            (!!inline &&
+              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
             clipsToShape(el));
         if (!ruled && !placed && !presented && !inlineVars && !moves) {
           each(el, null);
@@ -11182,6 +11306,8 @@ export class Cascade {
       };
       let own: Record<string, string> | null = null;
       let motion: ShapeMotion | null = null;
+      /** Its CSS mask's declarations, in cascade order (`drawingMask`). */
+      let masks: [string, string][] | null = null;
       for (const c of candidates) {
         for (const d of pick(c)) {
           if (isShapeMotion(d.prop)) {
@@ -11191,6 +11317,15 @@ export class Cascade {
               ? substituteIn(d.value, custom, this._ifEnv)
               : d.value;
             if (raw !== null) motion = addMotion(motion, d.prop, raw);
+            continue;
+          }
+          if (isShapeMask(d.prop)) {
+            // the root's mask is its box's, which the document draws
+            if (isRoot || !el) continue;
+            const raw = d.vars
+              ? substituteIn(d.value, custom, this._ifEnv)
+              : d.value;
+            if (raw !== null) (masks ??= []).push([d.prop, raw]);
             continue;
           }
           if (!isShapeProp(d.prop)) continue;
@@ -11249,6 +11384,12 @@ export class Cascade {
           ctx,
           this.shapeAnimations,
         );
+      }
+      // its CSS mask, laid down in its boxes as the layers its copy makes a
+      // `<mask>` of (`maskCopied`)
+      if (masks && el && !isRoot) {
+        own ??= {};
+        own.mask = drawingMask(masks, el, root, own, ctx, this.shapeAnimations);
       }
       if (el && !isRoot) motion = underAttributes(el, motion);
       const clock = this.shapeAnimations;
@@ -12754,7 +12895,13 @@ export function drawingVars(
     if (el !== root && (presentedMotion(el) || clipsToShape(el))) return true;
     // the root's own custom properties are its box's already
     const style = el.attribs.style;
-    if (el !== root && style && INLINE_MOTION.test(style)) return true;
+    if (
+      el !== root &&
+      style &&
+      (INLINE_MOTION.test(style) || INLINE_MASK.test(style))
+    ) {
+      return true;
+    }
     if (style && (hasVar(style) || (el !== root && style.includes('--')))) {
       return true;
     }
@@ -12849,7 +12996,9 @@ function ownCustoms(el: Element): Map<string, string> | null {
 function declaresShape(declarations: readonly Declaration[]): boolean {
   for (const d of declarations) {
     if (GEOMETRY_OF[d.prop]) continue;
-    if (isShapeProp(d.prop) || isShapeMotion(d.prop)) return true;
+    if (isShapeProp(d.prop) || isShapeMotion(d.prop) || isShapeMask(d.prop)) {
+      return true;
+    }
   }
   return false;
 }
@@ -12879,7 +13028,7 @@ function pushInlineShapes(
   tree: ShadowRoot | null,
 ): void {
   const declarations = parseDeclarations(inline).filter(
-    (d) => isShapeProp(d.prop) || isShapeMotion(d.prop),
+    (d) => isShapeProp(d.prop) || isShapeMotion(d.prop) || isShapeMask(d.prop),
   );
   pushInline(out, declarations, context, tree);
 }

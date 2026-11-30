@@ -45,7 +45,7 @@ import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
-import { parseMath, parseMathNumberWith } from './calc.js';
+import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { joinFamilies, parseUrl, readFamilies, resolutionOf } from './parse.js';
 import { readString } from './grammars.js';
@@ -62,7 +62,14 @@ import {
   parseQuotes,
 } from './content.js';
 import type { ContentItem, CounterChange } from './content.js';
-import { parseRotate, parseScale, parseTransform } from './transform.js';
+import {
+  parseAngle,
+  parseRotate,
+  parseScale,
+  parseTransform,
+} from './transform.js';
+import { pathSubpaths } from './motion.js';
+import type { CoordBox, Motion, MotionPath, RaySize } from './motion.js';
 import type { TransformFunction, Turn } from './transform.js';
 import { colourFilter, parseFilter } from './filter.js';
 import type { FilterFunction } from './filter.js';
@@ -370,6 +377,57 @@ export interface ConicGradient {
 }
 
 export type Gradient = LinearGradient | RadialGradient | ConicGradient;
+
+/** A linear gradient's angle across a box `w` by `h`: its own, or the
+ *  one a corner gives it there, whose perpendicular runs through the other
+ *  two corners. */
+export function lineAngle(
+  gradient: LinearGradient,
+  w: number,
+  h: number,
+): number {
+  if (!gradient.corner) return gradient.angle;
+  const turn = Math.atan2(h, w);
+  return gradient.corner === 'top right'
+    ? turn
+    : gradient.corner === 'bottom right'
+      ? Math.PI - turn
+      : gradient.corner === 'bottom left'
+        ? Math.PI + turn
+        : 2 * Math.PI - turn;
+}
+
+/**
+ * Where each of a gradient's stops is along a line `length` long, as a
+ * fraction of it (CSS Images 3, 3.5.1): a stop without a position is
+ * spread evenly between its neighbours', the first at 0 and the last at 1
+ * where they have none, and none is before the one before it.
+ */
+export function stopOffsets(stops: GradientStop[], length: number): number[] {
+  const at: (number | null)[] = stops.map((stop) =>
+    stop.at === null
+      ? null
+      : length > 0
+        ? resolve(stop.at, length) / length
+        : 0,
+  );
+  if (at[0] === null) at[0] = 0;
+  if (at[at.length - 1] === null) at[at.length - 1] = 1;
+  for (let i = 1; i < at.length; i += 1) {
+    if (at[i] === null) {
+      // spread the ones without a position between the ones with
+      let j = i;
+      while (at[j] === null) j += 1;
+      const from = at[i - 1]!;
+      const to = at[j]!;
+      for (let k = i; k < j; k += 1) {
+        at[k] = from + ((to - from) * (k - i + 1)) / (j - i + 1);
+      }
+    }
+    at[i] = Math.max(at[i]!, at[i - 1]!);
+  }
+  return at as number[];
+}
 
 /** Where a grid item starts or ends (CSS Grid 1, 8.3): a line, counted
  *  among the lines of a name where it has one; a span, to a line of a name
@@ -898,6 +956,16 @@ export interface ComputedStyle {
    *  sheet names for that generic. */
   fontFamilyText: string;
   fontSize: number;
+  /** `font-size-adjust` (CSS Fonts 5, 2.5): the aspect a metric of the first
+   *  available font is held to, or null for `none`. A `from-font` is the
+   *  element's own font's, which the cascade works out as it computes the
+   *  style (`Cascade._computeStyle`), so it inherits as a number. */
+  fontSizeAdjust: SizeAdjust | null;
+  /** The size the element's glyphs are set at: `fontSize`, scaled by what
+   *  `font-size-adjust` asks of the first available font. An `em` and a
+   *  number's line height are `fontSize`'s, and the text, an `ex`, a `ch`,
+   *  a `cap` and an `ic` are this one's. */
+  textSize: number;
   /** What `fontSize` is worked out from — an absolute-size keyword, a size
    *  relative to such a keyword's, or a length that is its own — which
    *  Blink keeps beside the size: what the generic `monospace`'s smaller
@@ -910,6 +978,12 @@ export interface ComputedStyle {
   genericMonospace: boolean;
   fontWeight: number;
   fontStyle: 'normal' | 'italic' | 'oblique';
+  /** The angle of an `oblique`, in degrees (CSS Fonts 4, 2.4): null for one
+   *  that says none, which is 14deg, and 0 for `normal` and `italic`. A
+   *  number where it can be, so that it interpolates by itself, field by
+   *  field as every animation and transition here runs, `normal` and an
+   *  oblique meeting in between (`interpolateField`). */
+  fontStyleAngle: number | null;
   /** `font-stretch`: how wide the text is set, as a percentage of its
    *  face's normal width (CSS Fonts 4, 2.3). A variable face is set at it
    *  on its `wdth` axis, and a family the document declares faces of
@@ -995,6 +1069,11 @@ export interface ComputedStyle {
   /** Which of the longhands `font` sets that no text is set by here have a
    *  value other than their initial one, a bit each (`UNSAID_FONT`). */
   fontUnsaid: number;
+  /** `font-variation-settings` (CSS Fonts 4, 7.7): a value on each axis it
+   *  names, the last of a tag's, or null for `normal`. One object a value,
+   *  since the text engine tells two runs' variations apart by identity
+   *  (`variationSettingsOf`). */
+  fontVariationSettings: Readonly<Record<string, number>> | null;
   /** What each of those longhands computes to where its bit is set, by its
    *  name: what `getComputedStyle` reads (`unsaidText`). */
   fontUnsaidText: Readonly<Record<string, string>>;
@@ -1035,7 +1114,7 @@ export interface ComputedStyle {
    *  paragraph's lines out, `pretty` keeps its last word off a line of its
    *  own as Chrome does (`layout/pretty.ts`); `stable` wraps as `auto`
    *  does, which is all it asks of a text that is not being edited. */
-  textWrapStyle: 'auto' | 'balance' | 'pretty';
+  textWrapStyle: 'auto' | 'balance' | 'pretty' | 'stable';
   direction: 'ltr' | 'rtl';
   /** `writing-mode` (CSS Writing Modes 4, 3.1): which way lines run and
    *  which way they stack. Inherited; a box whose mode is vertical and
@@ -1494,6 +1573,16 @@ export interface ComputedStyle {
    *  a stacking context, and paints it with the positioned boxes (CSS
    *  Transforms 1, 3; `transformed`). */
   transform: TransformFunction[] | null;
+  /** The motion path the offset properties place the box on
+   *  (`css/motion.ts`), which is one of its transforms, between `scale` and
+   *  `transform`; null where `offset-path` is `none`. */
+  motion: Motion | null;
+  /** `offset-path` as written, which the motion is laid down from: the
+   *  passive record holds its serialization, whose numbers are rounded as
+   *  a browser rounds them to read back, and a path a hair off draws a few
+   *  pixels apart from the same path written exactly; null where the
+   *  record is as written. */
+  offsetPathText: string | null;
   /** `transform-origin`: the point a transform turns and scales about,
    *  from the border box's top left, a percentage of its width and height. */
   transformOrigin: [Len, Len];
@@ -1965,10 +2054,13 @@ export const INHERITED = [
   'familyWritten',
   'fontFamilyText',
   'fontSize',
+  'fontSizeAdjust',
+  'textSize',
   'fontSizeBasis',
   'genericMonospace',
   'fontWeight',
   'fontStyle',
+  'fontStyleAngle',
   'fontStretch',
   'lineHeight',
   'lineHeightIsLength',
@@ -2004,6 +2096,7 @@ export const INHERITED = [
   'fontVariantAlternates',
   'fontAlternateFeatures',
   'fontUnsaid',
+  'fontVariationSettings',
   'fontUnsaidText',
   'tabSize',
   'tabSizeIsLength',
@@ -2154,11 +2247,14 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     familyWritten: '',
     fontFamilyText: '',
     fontSize: look.fontSize,
+    fontSizeAdjust: null,
+    textSize: look.fontSize,
     // the host's font is a browser's standard font, which is no generic
     fontSizeBasis: 'medium',
     genericMonospace: false,
     fontWeight: 400,
     fontStyle: 'normal',
+    fontStyleAngle: 0,
     fontStretch: 100,
     lineHeight: 'normal',
     lineHeightIsLength: false,
@@ -2191,6 +2287,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontVariantAlternates: '',
     fontAlternateFeatures: '',
     fontUnsaid: 0,
+    fontVariationSettings: null,
     fontUnsaidText: NO_UNSAID,
     tabSize: 8,
     tabSizeIsLength: false,
@@ -2355,6 +2452,8 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     rotate: null,
     scale: null,
     transform: null,
+    motion: null,
+    offsetPathText: null,
     transformOrigin: [{ pct: 50 }, { pct: 50 }],
     transformOriginZ: 0,
     perspective: null,
@@ -2608,10 +2707,13 @@ export function inherit(
   out.familyWritten = parent.familyWritten;
   out.fontFamilyText = parent.fontFamilyText;
   out.fontSize = parent.fontSize;
+  out.fontSizeAdjust = parent.fontSizeAdjust;
+  out.textSize = parent.textSize;
   out.fontSizeBasis = parent.fontSizeBasis;
   out.genericMonospace = parent.genericMonospace;
   out.fontWeight = parent.fontWeight;
   out.fontStyle = parent.fontStyle;
+  out.fontStyleAngle = parent.fontStyleAngle;
   out.fontStretch = parent.fontStretch;
   out.lineHeight = parent.lineHeight;
   out.lineHeightIsLength = parent.lineHeightIsLength;
@@ -2646,6 +2748,7 @@ export function inherit(
   out.fontVariantAlternates = parent.fontVariantAlternates;
   out.fontAlternateFeatures = parent.fontAlternateFeatures;
   out.fontUnsaid = parent.fontUnsaid;
+  out.fontVariationSettings = parent.fontVariationSettings;
   out.fontUnsaidText = parent.fontUnsaidText;
   out.tabSize = parent.tabSize;
   out.tabSizeIsLength = parent.tabSizeIsLength;
@@ -2754,6 +2857,7 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   const out = copyStyle(style);
   const at = (v: number | null): number | null => (v === null ? v : v * r);
   out.fontSize *= r;
+  out.textSize *= r;
   if (style.lineHeightIsLength && typeof style.lineHeight === 'number') {
     out.lineHeight = style.lineHeight * r;
   }
@@ -2804,10 +2908,13 @@ export const FIRST_LINE_INHERITED = [
   'familyWritten',
   'fontFamilyText',
   'fontSize',
+  'fontSizeAdjust',
+  'textSize',
   'fontSizeBasis',
   'genericMonospace',
   'fontWeight',
   'fontStyle',
+  'fontStyleAngle',
   'fontStretch',
   'lineHeight',
   'lineHeightIsLength',
@@ -2944,6 +3051,32 @@ const BORDER_WIDTH_KEYWORDS: Record<string, number> = {
   medium: 3,
   thick: 5,
 };
+
+/** A math function's number, a length in it the element's. */
+function mathNumberIn(value: string, ctx: UnitContext): number | null {
+  return parseMathNumberWith(value, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  });
+}
+
+/** The angle of `oblique <angle>` (CSS Fonts 4, 2.4), in degrees: one from
+ *  -90deg to 90deg, or a calculation held to them, a length in it the
+ *  element's. Null for anything else. */
+function obliqueAngle(value: string, ctx: UnitContext): number | null {
+  const words = splitValue(value);
+  if (words.length !== 2 || words[0] !== 'oblique') return null;
+  const word = words[1];
+  if (!isMathFunction(word)) {
+    const deg = parseAngle(word, false);
+    return deg !== null && deg >= -90 && deg <= 90 ? deg : null;
+  }
+  const deg = parseMathAngleWith(word, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  });
+  return deg === null ? null : Math.max(-90, Math.min(90, deg));
+}
 
 /** The words `font-synthesis` takes. */
 const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
@@ -3179,9 +3312,14 @@ export function applyDeclaration(
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const kept = passive.computed ? passive.computed(taken, ctx) : taken;
     style[key] = { ...style[key], [name]: kept };
+    if (name === 'offset-path') {
+      const text = value.trim();
+      style.offsetPathText = text === kept ? null : text;
+    }
     if (name === 'column-height' || name === 'column-wrap') {
       columnRows(style, ctx);
     }
+    if (name.startsWith('offset-')) motionOf(style, ctx);
     return;
   }
   // a system colour is a `light-dark()` of its own, in a property that
@@ -3369,15 +3507,26 @@ export function applyDeclaration(
       for (const part of parts) {
         const v = part.toLowerCase();
         if (v === 'auto') continue;
-        if (/^\d+$/.test(v) && Number(v) >= 1) {
+        // an integer, one or more, or a calculation of one, rounded
+        // (CSS Values 4, 10.9): `calc(1 + 234)` is 235
+        const math = isMathFunction(v);
+        const n = /^\d+$/.test(v)
+          ? Number(v)
+          : math && bit & 1
+            ? parseNumber(v, MOST_COLUMN_COUNT)
+            : null;
+        if (n !== null && Math.round(n) >= 1) {
           if (count !== null || !(bit & 1)) return;
-          count = Math.min(Number(v), MOST_COLUMN_COUNT);
+          count = Math.min(Math.round(n), MOST_COLUMN_COUNT);
           continue;
         }
+        // a length not below nought, 0 among them, which is a column a
+        // pixel wide (`columnsOf`); a calculation below it is 0 (CSS
+        // Values 4, 10.12)
         const len = parseLength(part, ctx);
-        if (typeof len !== 'number' || !(len > 0)) return;
+        if (typeof len !== 'number' || !(len >= 0 || math)) return;
         if (width !== null || !(bit & 2)) return;
-        width = len;
+        width = Math.max(0, len);
       }
       if (bit & 1) style.columnCount = count;
       if (bit & 2) style.columnWidth = width;
@@ -3395,10 +3544,16 @@ export function applyDeclaration(
     }
     case 'orphans':
     case 'widows': {
-      // a whole number of lines, one or more
+      // a whole number of lines, one or more, or a calculation of one,
+      // rounded (CSS Values 4, 10.9): `calc(1 + 234)` is 235
       const v = value.trim();
-      if (!/^\+?\d+$/.test(v) || Number(v) < 1) return;
-      style[name] = Number(v);
+      const n = /^\+?\d+$/.test(v)
+        ? Number(v)
+        : isMathFunction(v)
+          ? parseNumber(v, LARGEST_INTEGER)
+          : null;
+      if (n === null || Math.round(n) < 1) return;
+      style[name] = Math.round(n);
       return;
     }
     case '-webkit-column-span':
@@ -3424,6 +3579,12 @@ export function applyDeclaration(
         // the legacy property knows `avoid` alone
         if (name === 'page-break-inside' && v !== 'avoid') return;
         style.breakInside = 'avoid';
+      } else return;
+      // the keyword itself, which a page reads back (`computed.ts`): only
+      // columns are laid out here, where `avoid-page` and `avoid-region`
+      // avoid nothing, and `avoid-column` what `avoid` does
+      if (style.passive['break-inside'] !== v) {
+        style.passive = { ...style.passive, 'break-inside': v };
       }
       return;
     }
@@ -4853,81 +5014,24 @@ export function applyDeclaration(
     // Each `-webkit-` name is the same property's (Compatibility, 5): every
     // engine takes both, and a page writes both — Wikipedia's icons do.
     case 'mask':
-    case '-webkit-mask': {
-      const mask = readMask(value, ctx);
-      if (mask) style.mask = mask;
-      return;
-    }
+    case '-webkit-mask':
     case 'mask-image':
-    case '-webkit-mask-image': {
-      // `none` a layer as much as an image is; a bad url drops it all
-      const images: BackgroundImage[] = [];
-      for (const part of splitCommas(value)) {
-        const image = maskImageOf(part, ctx);
-        if (image === undefined) return;
-        images.push(image);
-      }
-      if (images.length) {
-        const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
-        );
-        style.mask = { ...style.mask, images, imageTexts };
-      }
-      return;
-    }
-    case 'mask-mode': {
-      const modes = layerValues(value, (part) => {
-        const v = part.trim().toLowerCase();
-        return v === 'alpha' || v === 'luminance' || v === 'match-source'
-          ? (v as MaskMode)
-          : null;
-      });
-      if (modes) style.mask = { ...style.mask, modes };
-      return;
-    }
+    case '-webkit-mask-image':
+    case 'mask-mode':
     case 'mask-repeat':
-    case '-webkit-mask-repeat': {
-      const repeats = layerValues(value, (part) => {
-        const words = splitValue(part.toLowerCase());
-        return words.length <= 2 ? readRepeat(words) : null;
-      });
-      if (repeats) style.mask = { ...style.mask, repeats };
-      return;
-    }
+    case '-webkit-mask-repeat':
     case 'mask-size':
-    case '-webkit-mask-size': {
-      const sizes = layerValues(value, (part) =>
-        backgroundSizeOf(splitValue(part), ctx),
-      );
-      if (sizes) style.mask = { ...style.mask, sizes };
-      return;
-    }
+    case '-webkit-mask-size':
     case 'mask-position':
-    case '-webkit-mask-position': {
-      const positions = layerValues(value, (part) =>
-        positionPair(splitValue(part), ctx),
-      );
-      if (positions) style.mask = { ...style.mask, positions };
-      return;
-    }
+    case '-webkit-mask-position':
     case 'mask-origin':
-    case '-webkit-mask-origin': {
-      const origins = layerValues(value, (part) => maskBox(part));
-      if (origins) style.mask = { ...style.mask, origins };
-      return;
-    }
+    case '-webkit-mask-origin':
     case 'mask-clip':
-    case '-webkit-mask-clip': {
-      const clips = layerValues(value, (part): MaskClip | null =>
-        part.trim().toLowerCase() === 'no-clip' ? 'no-clip' : maskBox(part),
-      );
-      if (clips) style.mask = { ...style.mask, clips };
-      return;
-    }
+    case '-webkit-mask-clip':
     case 'mask-composite':
     case '-webkit-mask-composite': {
-      const composites = layerValues(value, maskCompositeOf);
-      if (composites) style.mask = { ...style.mask, composites };
+      const mask = maskPropertyOf(style.mask, name, value, ctx);
+      if (mask) style.mask = mask;
       return;
     }
 
@@ -5079,19 +5183,32 @@ export function applyDeclaration(
     case 'font-weight': {
       // a keyword, or a number from 1 to 1000; anything else is dropped,
       // and leaves the weight an earlier declaration gave (CSS Fonts 4,
-      // 2.2), where it had been the parent's
+      // 2.2), where it had been the parent's. A calculation is held to the
+      // range rather than refused by it (CSS Values 4, 10.12), and a length
+      // in one is the element's (`sign(1rem - 1px)`)
       const v = value.trim().toLowerCase();
-      if (!/^(?:normal|bold|bolder|lighter)$/.test(v)) {
-        const n = parseNumber(v);
-        if (n === null || n < 1 || n > 1000) return;
+      if (/^(?:normal|bold|bolder|lighter)$/.test(v)) {
+        style.fontWeight = parseWeight(v, parent.fontWeight);
+        return;
       }
-      style.fontWeight = parseWeight(value, parent.fontWeight);
+      const math = isMathFunction(v);
+      const n = math ? mathNumberIn(v, ctx) : parseNumber(v);
+      if (n === null || (!math && (n < 1 || n > 1000))) return;
+      style.fontWeight = Math.max(1, Math.min(1000, n));
       return;
     }
     case 'font-style': {
-      const v = value.toLowerCase();
-      if (v === 'italic' || v === 'oblique' || v === 'normal')
+      const v = value.trim().toLowerCase();
+      if (v === 'italic' || v === 'oblique' || v === 'normal') {
         style.fontStyle = v;
+        style.fontStyleAngle = v === 'oblique' ? null : 0;
+        return;
+      }
+      const angle = obliqueAngle(v, ctx);
+      if (angle === null) return;
+      // `oblique 0deg` is `normal` (CSS Fonts 4, 2.4)
+      style.fontStyle = angle === 0 ? 'normal' : 'oblique';
+      style.fontStyleAngle = angle;
       return;
     }
     case 'font-stretch': {
@@ -5314,6 +5431,13 @@ export function applyDeclaration(
       if (text === null) style.fontUnsaid &= ~bit;
       else style.fontUnsaid |= bit;
       style.fontUnsaidText = withUnsaid(style.fontUnsaidText, name, text);
+      if (name === 'font-size-adjust') {
+        style.fontSizeAdjust = v === initial ? null : sizeAdjustOf(v, ctx);
+      }
+      if (name === 'font-variation-settings') {
+        style.fontVariationSettings =
+          text === null ? null : variationSettingsOf(text);
+      }
       if (name === 'font-variant-east-asian') {
         style.fontVariantEastAsian = eastAsianFeatures(v);
       } else if (name === 'font-variant-alternates') {
@@ -5440,7 +5564,9 @@ export function applyDeclaration(
         if (mode && wrap === null && name !== 'text-wrap-style') {
           wrap = word === 'wrap';
         } else if (styled && kind === null && name !== 'text-wrap-mode') {
-          kind = word === 'balance' || word === 'pretty' ? word : 'auto';
+          // `stable` lays lines out as `auto` does here, a line at a time,
+          // and is kept to be read back (CSS Text 4, 6.1)
+          kind = word as ComputedStyle['textWrapStyle'];
         } else return;
       }
       if (wrap === null && kind === null) return;
@@ -7325,6 +7451,100 @@ function maskImageOf(
   return backgroundImageOf(text, ctx);
 }
 
+/**
+ * A mask's layers with a mask property set (CSS Masking 1, 7): the
+ * shorthand, or a longhand's list of a value a layer; null where the value
+ * is none of the property's, which drops the declaration. An HTML
+ * element's style and a drawing's element's (`drawingMask`) read them so.
+ */
+export function maskPropertyOf(
+  mask: MaskLayers,
+  name: string,
+  value: string,
+  ctx: UnitContext,
+): MaskLayers | null {
+  switch (name) {
+    case 'mask':
+    case '-webkit-mask': {
+      return readMask(value, ctx);
+    }
+    case 'mask-image':
+    case '-webkit-mask-image': {
+      // `none` a layer as much as an image is; a bad url drops it all
+      const images: BackgroundImage[] = [];
+      for (const part of splitCommas(value)) {
+        const image = maskImageOf(part, ctx);
+        if (image === undefined) return null;
+        images.push(image);
+      }
+      if (images.length) {
+        const imageTexts = splitCommas(value).map((part) =>
+          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+        );
+        return { ...mask, images, imageTexts };
+      }
+      return null;
+    }
+    case 'mask-mode': {
+      const modes = layerValues(value, (part) => {
+        const v = part.trim().toLowerCase();
+        return v === 'alpha' || v === 'luminance' || v === 'match-source'
+          ? (v as MaskMode)
+          : null;
+      });
+      if (modes) return { ...mask, modes };
+      return null;
+    }
+    case 'mask-repeat':
+    case '-webkit-mask-repeat': {
+      const repeats = layerValues(value, (part) => {
+        const words = splitValue(part.toLowerCase());
+        return words.length <= 2 ? readRepeat(words) : null;
+      });
+      if (repeats) return { ...mask, repeats };
+      return null;
+    }
+    case 'mask-size':
+    case '-webkit-mask-size': {
+      const sizes = layerValues(value, (part) =>
+        backgroundSizeOf(splitValue(part), ctx),
+      );
+      if (sizes) return { ...mask, sizes };
+      return null;
+    }
+    case 'mask-position':
+    case '-webkit-mask-position': {
+      const positions = layerValues(value, (part) =>
+        positionPair(splitValue(part), ctx),
+      );
+      if (positions) return { ...mask, positions };
+      return null;
+    }
+    case 'mask-origin':
+    case '-webkit-mask-origin': {
+      const origins = layerValues(value, (part) => maskBox(part));
+      if (origins) return { ...mask, origins };
+      return null;
+    }
+    case 'mask-clip':
+    case '-webkit-mask-clip': {
+      const clips = layerValues(value, (part): MaskClip | null =>
+        part.trim().toLowerCase() === 'no-clip' ? 'no-clip' : maskBox(part),
+      );
+      if (clips) return { ...mask, clips };
+      return null;
+    }
+    case 'mask-composite':
+    case '-webkit-mask-composite': {
+      const composites = layerValues(value, maskCompositeOf);
+      if (composites) return { ...mask, composites };
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
 /** A `<coord-box>` (CSS Masking 1, 7.5), by its name: what it is to an
  *  HTML element is worked out where the layer is painted
  *  (`htmlMaskBox`). */
@@ -7881,6 +8101,7 @@ function filteredImageOf(
   if (typeof image === 'string')
     return { url: image, density: 1, filter: list };
   if ('url' in image) return { ...image, filter: list };
+  if (list.some((f) => f.fn === 'url')) return image;
   const colour = colourFilter(list);
   if (!colour) return image;
   if (colour.steps || colour.blur > 0) return undefined;
@@ -9210,7 +9431,65 @@ function isSizeAdjust(value: string): boolean {
   }
   const last = second ?? first;
   const n = parseNumber(last);
-  return last === 'from-font' || (n !== null && n >= 0);
+  // a calculation is held to nought, where a number below it is refused
+  return last === 'from-font' || (n !== null && n >= 0) || isMathFunction(last);
+}
+
+/** What `font-size-adjust` holds the first available font to. */
+export interface SizeAdjust {
+  metric: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width' | 'ic-height';
+  /** The aspect, a metric over the size, or the font's own. */
+  value: number | 'from-font';
+}
+
+/** A `font-size-adjust` other than `none` (CSS Fonts 5, 2.5), which
+ *  `isSizeAdjust` has taken: a calculation the number it comes to, held to
+ *  nought, a length in it the element's. */
+function sizeAdjustOf(value: string, ctx: UnitContext): SizeAdjust | null {
+  const words = splitValue(value.trim().toLowerCase());
+  const metric = (
+    words.length === 2 ? words[0] : 'ex-height'
+  ) as SizeAdjust['metric'];
+  const last = words[words.length - 1];
+  if (last === 'from-font') return { metric, value: 'from-font' };
+  let n = parseNumber(last);
+  if (n === null && isMathFunction(last)) {
+    n = parseMathNumberWith(last, (token) => {
+      const len = parseLength(token, ctx);
+      return typeof len === 'number' ? len : null;
+    });
+  }
+  return n === null ? null : { metric, value: Math.max(0, n) };
+}
+
+/** One object a value of `font-variation-settings`, by its text. */
+const VARIATION_SETTINGS = new Map<string, Readonly<Record<string, number>>>();
+
+/** `font-variation-settings`' axes and values, a tag's last value standing,
+ *  or null where it names none: one object for a value, as the text engine
+ *  compares them. */
+function variationSettingsOf(
+  value: string,
+): Readonly<Record<string, number>> | null {
+  const axes = new Map<string, number>();
+  for (const part of splitCommas(value)) {
+    const m = /^(["'])([\x20-\x7e]{4})\1\s*(.+)$/.exec(part.trim());
+    const n = m ? parseNumber(m[3]) : null;
+    if (!m || n === null) return null;
+    axes.delete(m[2]);
+    axes.set(m[2], n);
+  }
+  if (!axes.size) return null;
+  // by the tags' order, so that one value is one object however written
+  const sorted = [...axes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = sorted.map(([tag, n]) => `${tag}=${n}`).join(',');
+  let settings = VARIATION_SETTINGS.get(key);
+  if (!settings) {
+    if (VARIATION_SETTINGS.size > 256) VARIATION_SETTINGS.clear();
+    settings = Object.freeze(Object.fromEntries(sorted));
+    VARIATION_SETTINGS.set(key, settings);
+  }
+  return settings;
 }
 
 /** `font-variation-settings`: `"wght" 500, "wdth" 90`. */
@@ -9653,6 +9932,7 @@ function applyFontShorthand(
   // than keeping the parent's (CSS 2.1 15.8): `p { font: 12pt serif }`
   // inside a document set at `20px/1em` has lines of normal height, not 20px.
   style.fontStyle = font.style;
+  style.fontStyleAngle = font.style === 'oblique' ? null : 0;
   style.fontWeight = font.weight
     ? parseWeight(font.weight, parent.fontWeight)
     : 400;
@@ -9668,6 +9948,8 @@ function applyFontShorthand(
   style.fontVariantEastAsian = '';
   style.fontVariantAlternates = '';
   style.fontUnsaid = 0;
+  style.fontSizeAdjust = null;
+  style.fontVariationSettings = null;
   style.fontUnsaidText = NO_UNSAID;
   style.lineHeight = 'normal';
   style.lineHeightIsLength = false;
@@ -11562,11 +11844,13 @@ function inheritOne(
     if (v === undefined) delete next[name];
     else next[name] = v;
     style[key] = next;
+    if (name === 'offset-path') style.offsetPathText = parent.offsetPathText;
     if (name === 'column-height' || name === 'column-wrap') {
       style.columnHeight = parent.columnHeight;
       style.columnWrap = parent.columnWrap;
       columnRows(style, null);
     }
+    if (name.startsWith('offset-')) motionOf(style, null, parent);
     return;
   }
   const list = MASK_LISTS[name];
@@ -11782,6 +12066,143 @@ function triggerEdge(list: 'activation' | 'active', edge: 0 | 1): FieldPart {
 /** A style's `column-height` and `column-wrap` from its passive record,
  *  where they are kept as written: a length resolved with `ctx`, or, with
  *  none, the field as it stands. */
+/** The CSS boxes a `<coord-box>` names, `fill-box` the content box and
+ *  `stroke-box` and `view-box` the border box (CSS Box 4, 3.2). */
+const COORD_BOXES: Record<string, CoordBox> = {
+  'content-box': 'content-box',
+  'padding-box': 'padding-box',
+  'border-box': 'border-box',
+  'margin-box': 'margin-box',
+  'fill-box': 'content-box',
+  'stroke-box': 'border-box',
+  'view-box': 'border-box',
+};
+
+const RAY_SIZES = new Set([
+  'closest-side',
+  'closest-corner',
+  'farthest-side',
+  'farthest-corner',
+  'sides',
+]);
+
+/** The last unit context a style's offset properties were read with, for
+ *  one that inherits one of them, which is handed none. */
+let motionUnits: UnitContext | null = null;
+
+/** A style's motion path (`style.motion`) from the offset properties in its
+ *  passive record, which keeps them as written: null where `offset-path`
+ *  is `none` or reads as none here. */
+function motionOf(
+  style: ComputedStyle,
+  ctx: UnitContext | null,
+  parent?: ComputedStyle,
+): void {
+  if (ctx) motionUnits = ctx;
+  const units = ctx ?? motionUnits;
+  const p = style.passive;
+  const kept = p['offset-path'];
+  const written =
+    kept === undefined || kept === 'none'
+      ? kept
+      : (style.offsetPathText ?? kept);
+  if (written === undefined || written === 'none' || !units) {
+    style.motion = written === undefined ? null : (parent?.motion ?? null);
+    if (written === 'none') style.motion = null;
+    return;
+  }
+  let box: CoordBox = 'border-box';
+  let fn: string | null = null;
+  for (const part of splitValue(written)) {
+    const word = part.toLowerCase();
+    if (word in COORD_BOXES) box = COORD_BOXES[word];
+    else fn = part;
+  }
+  let path: MotionPath | null = null;
+  if (fn === null) path = { kind: 'box' };
+  else {
+    const m = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(fn.trim());
+    const name = m?.[1].toLowerCase();
+    const inner = m?.[2].trim() ?? '';
+    if (name === 'ray') path = rayOf(inner, units);
+    else if (name === 'url') {
+      const id = /^["']?#([^"')]*)["']?$/.exec(inner)?.[1];
+      path = id ? { kind: 'url', id } : null;
+    } else if (name === 'path') {
+      const d = /(["'])([\s\S]*)\1\s*$/.exec(inner)?.[2];
+      const segments = d === undefined ? null : pathSubpaths(d, units.scale);
+      path = { kind: 'path', segments: segments ?? [] };
+    } else if (m) {
+      const shape = parseBasicShape(fn, units, (radii) =>
+        parseRadii(radii, units),
+      );
+      if (shape) path = { kind: 'shape', shape, at: /\bat\b/i.test(inner) };
+    }
+  }
+  if (!path) {
+    style.motion = null;
+    return;
+  }
+  const distance = parseLength(p['offset-distance'] ?? '0px', units);
+  const place = (value: string | undefined) => {
+    if (value === undefined) return null;
+    return positionPair(splitValue(value), units);
+  };
+  const position = p['offset-position'];
+  const anchor = p['offset-anchor'];
+  const rotate = (p['offset-rotate'] ?? 'auto').split(/\s+/);
+  let auto = false;
+  let reverse = false;
+  let angle = 0;
+  for (const w of rotate) {
+    if (w === 'auto') auto = true;
+    else if (w === 'reverse') auto = reverse = true;
+    else angle = parseAngle(w) ?? 0;
+  }
+  style.motion = {
+    path,
+    box,
+    distance: distance === null || distance === AUTO ? 0 : distance,
+    position:
+      position === undefined || position === 'normal'
+        ? 'normal'
+        : position === 'auto'
+          ? 'auto'
+          : (place(position) ?? 'normal'),
+    anchor:
+      anchor === undefined || anchor === 'auto'
+        ? 'auto'
+        : (place(anchor) ?? 'auto'),
+    rotate: { auto, angle: angle + (reverse ? 180 : 0) },
+  };
+}
+
+/** `ray()`'s arguments, in any order (CSS Motion Path 1, 2.1.1). */
+function rayOf(inner: string, ctx: UnitContext): MotionPath | null {
+  const parts = splitValue(inner);
+  let angle: number | null = null;
+  let size: RaySize = 'closest-side';
+  let contain = false;
+  let at: [Len, Len] | null = null;
+  for (let i = 0; i < parts.length; i += 1) {
+    const word = parts[i].toLowerCase();
+    if (word === 'at') {
+      at = positionPair(parts.slice(i + 1), ctx);
+      if (!at) return null;
+      break;
+    }
+    if (word === 'contain') contain = true;
+    else if (RAY_SIZES.has(word)) size = word as RaySize;
+    else {
+      const a = parseAngle(parts[i], false);
+      if (a === null) return null;
+      angle = a;
+    }
+  }
+  if (angle === null) return null;
+  return { kind: 'ray', angle, size, contain, at };
+}
+
 function columnRows(style: ComputedStyle, ctx: UnitContext | null): void {
   const height = style.passive['column-height'];
   if (height === undefined || height === 'auto') style.columnHeight = null;
@@ -11987,9 +12408,10 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontFamilyText',
     'genericMonospace',
   ],
-  'font-size': ['fontSize', 'fontSizeBasis'],
+  'font-size': ['fontSize', 'fontSizeBasis', 'textSize'],
+  'font-size-adjust': ['fontSizeAdjust'],
   'font-weight': ['fontWeight'],
-  'font-style': ['fontStyle'],
+  'font-style': ['fontStyle', 'fontStyleAngle'],
   'font-stretch': ['fontStretch'],
   // the unit travels with the height: a length inherited as a bare number
   // would be read as a multiple of the font size
@@ -11999,9 +12421,12 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontFamilyText',
     'genericMonospace',
     'fontSize',
+    'fontSizeAdjust',
+    'textSize',
     'fontSizeBasis',
     'fontWeight',
     'fontStyle',
+    'fontStyleAngle',
     'fontStretch',
     'lineHeight',
     'lineHeightIsLength',
@@ -12014,7 +12439,9 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'fontVariantEastAsian',
     'fontVariantAlternates',
     'fontAlternateFeatures',
+    'fontVariationSettings',
   ],
+  'font-variation-settings': ['fontVariationSettings'],
   'line-height': ['lineHeight', 'lineHeightIsLength'],
   'text-align': ['textAlign', 'alignBlocks'],
   'text-align-last': ['textAlignLast'],
@@ -12626,13 +13053,7 @@ const UNASKED = new Set([
   'box-shadow-position',
   'box-shadow-spread',
   'caret-color',
-  'column-rule',
-  'column-rule-color',
   'column-rule-inset',
-  'column-rule-style',
-  'column-rule-width',
-  'column-span',
-  'columns',
   'content',
   'continue',
   'counter-increment',
@@ -12648,17 +13069,9 @@ const UNASKED = new Set([
   'outline-color',
   'outline-offset',
   'quotes',
-  'row-rule',
-  'row-rule-color',
   'row-rule-inset',
-  'row-rule-style',
-  'row-rule-width',
   'ruby-merge',
-  'rule',
-  'rule-color',
   'rule-inset',
-  'rule-style',
-  'rule-width',
   'text-align',
   'text-align-all',
   'text-decoration',
