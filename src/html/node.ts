@@ -228,6 +228,7 @@ import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations } from './css/scripted.js';
 import type {
   ComputedStyle,
+  ContentSize,
   FontQuery,
   RootLook,
   TimelineRef,
@@ -22099,13 +22100,30 @@ function closeIntrinsic(
  * make them, where nothing takes either as a share or a suggestion. A
  * percentage is a share of something a shrink-to-fit width is measured
  * from the image to find, and a flex or grid item's automatic minimum is
- * its content's size (CSS Flexbox 1, 4.5).
+ * its content's size (CSS Flexbox 1, 4.5). Nor is one held by a limit
+ * that is its content's, `min-width: min-content` and its kin, which an
+ * image's ratio makes of its other size (CSS Sizing 3, 5.1): such a box
+ * built before its image came was held to no ratio, and stayed so.
  */
 function sizedAnyway(box: Box): boolean {
-  const { width, height } = box.style;
+  const style = box.style;
+  const { width, height } = style;
   if (typeof width !== 'number' || typeof height !== 'number') return false;
+  if (
+    contentLimit(style.minWidthKeyword) ||
+    contentLimit(style.maxWidthKeyword) ||
+    contentLimit(style.minHeightKeyword) ||
+    contentLimit(style.maxHeightKeyword)
+  ) {
+    return false;
+  }
   const parent = box.parent;
   return !parent || (parent.kind !== 'flex' && !parent.style.grid);
+}
+
+/** Whether a limit is a size of the content, which `stretch` is not. */
+function contentLimit(keyword: ContentSize | null): boolean {
+  return keyword !== null && keyword !== 'stretch';
 }
 
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {

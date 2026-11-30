@@ -576,6 +576,23 @@ test('an image its own size lays out lays the document out again where it arrive
   assert.strictEqual(boxOf(doc.el(), 'p').y, before + 20 - 10, 'what follows');
 });
 
+test('an image held by a limit that is its content lays out again where it arrives, sized or not', async () => {
+  // a width and a height of its own, and a `min-width: min-content` its
+  // ratio makes of the height (CSS Sizing 3, 5.1), which there was none of
+  // before the image came
+  const doc = await choosing(
+    '<img id="a" style="width:30px;height:40px;min-width:min-content" ' +
+      'src="small.png"><img id="b" style="width:80px;height:10px;' +
+      'max-width:min-content" src="small.png">',
+    { 'small.png': SMALL },
+    { later: true },
+  );
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [30, 40]));
+  await doc.release();
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [80, 40]));
+  assert.deepStrictEqual(doc.size('b'), [20, 10], 'a maximum alike');
+});
+
 /** Hold every decode `resources.ts` hands core's ladder, for the rest of
  *  `t`: each lands, as `pixels` says, only when the test lets it go. */
 function holdDecodes(
