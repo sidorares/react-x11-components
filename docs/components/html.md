@@ -10703,7 +10703,7 @@ and 6.2): a heading `scroll-margin-top: 12px` under a page's
 `scroll-padding-top: 30px` comes to rest 42px below the top. A target in a
 sticky box stuck in the container is lined up in the whole scrollport,
 since no scroll takes it clear of the padding. The area each axis lined up is kept by its
-element, and a layout that moves it scrolls the container with it — the
+element, and a layout that moves it scrolls the container with it, and so does a restyle that moves it with no layout, a `transform` — the
 viewport as far as the document reaches after that layout; where the
 snapport can no longer show the areas both axes lined up, the container
 keeps the focused one, then the URL's target, then the block axis's, and
