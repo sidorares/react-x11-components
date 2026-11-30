@@ -563,3 +563,14 @@ test('a drawing’s script is asked for ahead of the parse by its href, and runs
   assert.equal(of('svgsrc.js').length, 0, 'a src is none of a drawing’s');
   assert.ok(of('svg.js').length, 'a drawing’s script by its href');
 });
+
+test('a stylesheet link whose type is no CSS is not asked for ahead of the parse', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=stylesheet href=plain.css type=text/plain>' +
+      '<link rel=stylesheet href=css.css type="text/css; charset=utf-8">',
+    { held },
+  );
+  assert.deepEqual(doc.speculated(), ['stylesheet css.css']);
+});

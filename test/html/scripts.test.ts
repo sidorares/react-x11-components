@@ -321,6 +321,7 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
     });
@@ -1775,6 +1776,67 @@ test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the pr
     'TypeError',
     'TypeError',
     'get marginTop',
+    true,
+    'TypeError',
+  ]);
+});
+
+test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page reads and sets as their grammars take them, and the counter is written by', async () => {
+  // WPT css-counter-styles/cssom and counter-style-at-rule/*-syntax: each
+  // descriptor serialized, one its grammar refuses left out, a name no
+  // counter style may take no rule; a setter that its grammar refuses,
+  // or that would change the system's algorithm, does nothing, and one
+  // it takes writes the rule again in its sheet
+  const doc = await hosted(
+    '<style>@counter-style foo { system: fixed; symbols: A "B" C; pad: "0" 2;' +
+      ' additive-symbols: 1 X; range: 0 -1; speak-as: none; prefix: url(a.png) }' +
+      '@counter-style decimal { system: cyclic; symbols: X }' +
+      '#c::before { content: counter(n, foo) } #c { counter-reset: n 1; display: inline-block }' +
+      '</style><p id="out">-</p><span id="c"></span><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var w = function () { return document.getElementById("c").getBoundingClientRect().width; };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSCounterStyleRule, rule.constructor.name,' +
+      '  rule.type, CSSRule.COUNTER_STYLE_RULE, rule.name, rule.system, rule.symbols, rule.pad,' +
+      '  rule.additiveSymbols, rule.range, rule.speakAs, rule.prefix, rule.cssText);' +
+      'var narrow = w();' +
+      'rule.symbols = "WWWWWW"; r.push(rule.symbols, w() > narrow);' +
+      'rule.symbols = "initial"; rule.system = "cyclic"; rule.name = "none";' +
+      'r.push(rule.symbols, rule.system, rule.name);' +
+      'rule.system = "fixed 3"; rule.name = "bar"; rule.range = "infinite 10, 5 infinite";' +
+      'r.push(rule.system, rule.range, rule.cssText, sheet.cssRules[0] === rule);' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } };' +
+      'var d = Object.getOwnPropertyDescriptor(CSSCounterStyleRule.prototype, "additiveSymbols");' +
+      'r.push(idl(function () { new CSSCounterStyleRule(); }), d.enumerable, !!d.set,' +
+      '  idl(function () { return CSSCounterStyleRule.prototype.name; }));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  // three rules: foo, and the two style rules; @counter-style decimal is none
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    'CSSCounterStyleRule',
+    11,
+    11,
+    'foo',
+    'fixed',
+    'A "B" C',
+    '2 "0"',
+    '1 X',
+    '',
+    '',
+    'url("a.png")',
+    '@counter-style foo { system: fixed; symbols: A "B" C; additive-symbols: 1 X; prefix: url("a.png"); pad: 2 "0"; }',
+    'WWWWWW',
+    true,
+    'WWWWWW',
+    'fixed',
+    'foo',
+    'fixed 3',
+    'infinite 10, 5 infinite',
+    '@counter-style bar { system: fixed 3; symbols: WWWWWW; additive-symbols: 1 X; prefix: url("a.png"); range: infinite 10, 5 infinite; pad: 2 "0"; }',
+    true,
+    'TypeError',
+    true,
     true,
     'TypeError',
   ]);
@@ -4065,6 +4127,36 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
     heard: ['1:https://example.test'],
     order: ['free:null', 'first:exclusive', '2:1', 'second:exclusive'],
   });
+});
+
+test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
+  // a worker's thread had a table of its own, so a page and its worker
+  // could both hold one exclusive lock
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onmessage = function (e) {" +' +
+      "  \"  if (e.data === 'try') navigator.locks.request('w', { ifAvailable: true }, function (l) { postMessage('try:' + l); });\" +" +
+      "  \"  if (e.data === 'query') navigator.locks.query().then(function (q) { postMessage('held:' + q.held.map(function (h) { return h.name; }).join()); });\" +" +
+      "  \"  if (e.data === 'wait') navigator.locks.request('w', function (l) { postMessage('got:' + l.mode); });\" +" +
+      '  "};";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'var heard = [];' +
+      'var release;' +
+      'navigator.locks.request("w", function () { return new Promise(function (go) { release = go; }); });' +
+      'w.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (heard.length === 1) w.postMessage("query");' +
+      '  else if (heard.length === 2) { w.postMessage("wait"); setTimeout(function () { heard.push("released"); release(); }, 50); }' +
+      '  else document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      'w.postMessage("try");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
@@ -10321,6 +10413,40 @@ test('a popover is anchored to what showed it, its popovertarget button or showP
   await act(async () => doc.pane!.scrollTo({ y: 50 }));
   await act();
   assert.deepEqual(at('q'), [140, 120], 'with its anchor');
+});
+
+test('a popover or a modal dialog in a document no window shows, or moved to another by its beforetoggle, is not shown, and a dialog shown closes the popovers', async () => {
+  // WPT popover-active-document, dialog-active-document,
+  // popover-move-documents: "check popover validity" and showModal()'s
+  // fully active document, and the expected document after the events
+  const doc = await hosted(
+    '<iframe id="f" srcdoc="<p>f</p>"></iframe><div id="p" popover></div>' +
+      '<p id="out"></p><script>' +
+      'const seen = [];' +
+      'const tried = (f) => { try { f(); return "shown"; } catch (e) { return e.name; } };' +
+      'const away = document.implementation.createHTMLDocument();' +
+      'const q = away.createElement("div"); q.popover = "auto"; away.body.append(q);' +
+      'const d = away.createElement("dialog"); away.body.append(d);' +
+      'seen.push(tried(() => q.showPopover()), q.matches(":popover-open"));' +
+      'seen.push(tried(() => d.showModal()), d.open);' +
+      'const p2 = document.createElement("div"); p2.popover = "auto"; document.body.append(p2);' +
+      'const shown = document.createElement("dialog"); document.body.append(shown);' +
+      'p2.showPopover(); shown.show(); seen.push(p2.matches(":popover-open")); shown.close();' +
+      'const p = document.getElementById("p"), f = document.getElementById("f");' +
+      'const moved = () => {' +
+      '  if (!f.contentDocument || !f.contentDocument.body) return setTimeout(moved, 10);' +
+      '  p.addEventListener("beforetoggle", () => f.contentDocument.body.append(p), { once: true });' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'moved();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'InvalidStateError,false,InvalidStateError,false,false,InvalidStateError,false',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
@@ -18717,6 +18843,32 @@ test('a snap container tells scrollsnapchanging as it scrolls to another area an
     await settled(doc, 'out', (t) => t !== ''),
     'scrollsnapchanging:a2:null:false:true|scrollsnapchange:a2:null:false:true|end|' +
       'scrollsnapchanging:a1:null:false:true|scrollsnapchange:a1:null:false:true|end',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a snap container a restyle snaps to other targets where nothing scrolls tells scrollsnapchange, to none as it stops snapping and back as it snaps again', async () => {
+  // CSS Scroll Snap 2, 6.1 (WPT scrollsnapchange-after-layout-change): a
+  // layout change that changes the snap targets with no scroll has no
+  // scrollend to tell it, and is told at the next rendering update
+  const doc = await hosted(
+    '<style>#s { height: 100px; overflow: scroll; scroll-snap-type: y mandatory }' +
+      ' .a { height: 100px; scroll-snap-align: start }</style>' +
+      '<div id="s"><div class="a" id="a1"></div><div class="a" id="a2"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      's.addEventListener("scrollsnapchange", function (e) {' +
+      ' r.push(e.snapTargetBlock && e.snapTargetBlock.id); step(); });' +
+      'var steps = [function () { s.style.scrollSnapType = "none"; },' +
+      ' function () { s.style.scrollSnapType = "y mandatory"; },' +
+      ' function () { document.getElementById("out").textContent = r.join("|") + "|" + s.scrollTop; }];' +
+      'function step() { requestAnimationFrame(function () { steps.shift()(); }); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(step); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|a1|0',
     doc.logs.join('\n'),
   );
 });
