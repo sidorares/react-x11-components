@@ -10661,7 +10661,9 @@ an area larger than the snapport, it stops short of where such an area out
 of the snapport would come into it, unless that area's own place is nearer.
 On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
-an area of no width shows where it touches the snapport. On both axes a
+an area of no width shows where it touches the snapport.
+An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
 one axis and another's on the other. Where several areas
@@ -10768,6 +10770,7 @@ owning element, and a host for what is in a shadow tree the container is
 not in — at the element, and the viewport's at the document, which alone
 bubbles. What a container snapped to as it was first laid out is what it
 was last told, so a scroll that comes back to it tells nothing.
+A layout or a restyle that snaps a container to other areas where it does not scroll it, or that leaves it no snap container or no areas, tells `scrollsnapchange` at the next rendering update, after the scroll steps, since no `scrollend` will (`takeSnapsLaidOut`).
 
 **A scroll container starts at its initial target** (CSS Scroll Snap 2,
 3.1): the first box in tree order with `scroll-initial-target: nearest` of

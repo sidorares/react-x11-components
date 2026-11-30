@@ -575,6 +575,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _frameElement?: Element;
   /** The document owes CSS events (`HtmlViewProps.onCssEventsOwed`). */
   _onCssEventsOwed?: () => void;
+  /** A snap container owes a `scrollsnapchange` no scroll tells
+   *  (`HtmlViewProps.onSnapsOwed`). */
+  _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
   _onImage?: (element: Element, outcome: 'load' | 'error') => void;
   /** What a player with no picture said, for the page that played it
@@ -1189,6 +1192,7 @@ export function useScriptedHtml(
     _onViewportScroll: scripts.scrolled,
     _onPaint: scripts.painted,
     _onCssEventsOwed: scripts.cssEventsOwed,
+    _onSnapsOwed: scripts.snapsOwed,
     ...(scripts.imageSettled && { _onImage: onImage }),
     _onMediaEvent: scripts.mediaEvent,
     _unloadCheck: unloadCheck,
