@@ -1630,12 +1630,6 @@ function cssomAt(
   // agent's own, which no page sets (CSS Position 4, 3.2)
   out.overlay = style.overlay;
   out['word-space-transform'] = style.wordSpaceTransform;
-  out['line-break'] = style.lineBreakAnywhere ? 'anywhere' : style.lineBreak;
-  out['text-wrap-mode'] =
-    style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre'
-      ? 'nowrap'
-      : 'wrap';
-  out['text-wrap-style'] = style.textWrapStyle;
   out['text-decoration-inset'] = decorationInsetText(
     style.textDecorationInset,
     scale,
@@ -2737,6 +2731,15 @@ const SHORTHANDS: Record<string, Composer> = {
     );
     return `${mark} ${cssomColor(said ?? 'currentColor', null, style.color, style.colorSource)}`;
   },
+  // three longhands read as the shorthands are, since the record has as
+  // many keys added by name as it can take and stay a fast object
+  'line-break': (_, style) =>
+    style.lineBreakAnywhere ? 'anywhere' : style.lineBreak,
+  'text-wrap-mode': (_, style) =>
+    style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre'
+      ? 'nowrap'
+      : 'wrap',
+  'text-wrap-style': (_, style) => style.textWrapStyle,
   'text-wrap': (_, style) => {
     const nowrap = style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre';
     const kind = style.textWrapStyle;

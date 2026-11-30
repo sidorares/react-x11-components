@@ -1449,7 +1449,8 @@ test('text-wrap and white-space-collapse change their halves of white-space', as
   assert.deepStrictEqual(seen('j'), ['normal', 'balance'], 'inherited');
   assert.deepStrictEqual(seen('k'), ['normal', 'pretty']);
   assert.deepStrictEqual(seen('l'), ['nowrap', 'pretty']);
-  assert.deepStrictEqual(seen('m'), ['normal', 'auto'], 'stable wraps as auto');
+  // kept to be read back, and laid out as `auto` is
+  assert.deepStrictEqual(seen('m'), ['normal', 'stable']);
 });
 
 metric(
