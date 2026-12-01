@@ -12936,7 +12936,9 @@ export function installDom(
     set innerText(v: Any) {
       // HTML's rendered text fragment: a line break of any kind a `<br>`
       const fragment = renderedTextFragment(this, str(v));
-      this.textContent = '';
+      // emptied as `Node`'s `textContent` empties it, which a script's own
+      // setter, a sink of Trusted Types, would not be
+      call('setText', this._id, '');
       this.appendChild(fragment);
     }
     get outerText(): string {
@@ -14115,30 +14117,25 @@ export function installDom(
     // The text goes to the host itself: `Node.prototype.textContent` answers
     // by the node's own kind, this one, so `super.textContent` would call
     // this setter again
+    // and what one sets is the script's `[[ScriptText]]` (Trusted Types,
+    // 4.9.1), which keeps it trusted as it is prepared
     set text(v: Any) {
-      call(
-        'setText',
-        this._id,
-        trustedString(v, 'TrustedScript', 'HTMLScriptElement text'),
-      );
+      const text = trustedString(v, 'TrustedScript', 'HTMLScriptElement text');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get textContent(): Any {
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      call(
-        'setText',
-        this._id,
+      const text =
         v === null
           ? ''
-          : scriptTextChecked
-            ? str(v)
-            : trustedString(
-                v,
-                'TrustedScript',
-                'HTMLScriptElement textContent',
-              ),
-      );
+          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get innerText(): Any {
       return super.innerText;
@@ -14148,19 +14145,10 @@ export function installDom(
         v === null
           ? ''
           : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
-      // HTMLElement's setter empties the element through `textContent`
-      // before it puts the fragment in, which is no second sink
-      scriptTextChecked = true;
-      try {
-        super.innerText = text;
-      } finally {
-        scriptTextChecked = false;
-      }
+      call('scriptText', this._id, text);
+      super.innerText = text;
     }
   }
-  /** Whether a script's text being set has been held to Trusted Types
-   *  already, by `innerText`. */
-  let scriptTextChecked = false;
   // true in a script a script made until it is set, as the attribute's
   // absence alone would not say (HTML 4.12.1, "force async"): set false,
   // the script runs in the order it went in, which Google's module loader
@@ -57026,6 +57014,23 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // a script's text as it is prepared where it is not its `[[ScriptText]]`
+  // (Trusted Types, 4.9.1): what the default policy makes of it under the
+  // sink its interface names, or null where that is refused
+  entry('__scriptText', () => {
+    const [text, svg] = input();
+    try {
+      return ttOf
+        ? ttOf.comply(
+            str(text),
+            'TrustedScript',
+            svg ? 'SVGScriptElement text' : 'HTMLScriptElement text',
+          )
+        : str(text);
+    } catch {
+      return null;
+    }
   });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {

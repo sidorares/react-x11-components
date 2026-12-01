@@ -182,6 +182,31 @@ const PARSER_SHEETS = new WeakSet<Element>();
  *  no longer (`leftByParser`). */
 const PARSER_SCRIPTS = new WeakMap<Element, Document>();
 
+/**
+ * A `<script>`'s `[[ScriptText]]` (Trusted Types, 4.9.1): the text it held
+ * as its parser closed it, or as a Trusted Types sink set it, and the empty
+ * string for one that neither did. A script whose child text content is
+ * something else has had its text changed by a way that takes no Trusted
+ * Type, and is held to the default policy as it is prepared.
+ */
+const SCRIPT_TEXTS = new WeakMap<Element, string>();
+/** A script's child text content: its text children's, and not what an
+ *  element in it holds (HTML 4.12.1). */
+export function childTextOf(el: Element): string {
+  let text = '';
+  for (const kid of el.children) if (kid instanceof Text) text += kid.data;
+  return text;
+}
+/** A script's `[[ScriptText]]` (`SCRIPT_TEXTS`). */
+export function scriptTextOf(el: Element): string {
+  return SCRIPT_TEXTS.get(el) ?? '';
+}
+/** Sets a script's `[[ScriptText]]` (`SCRIPT_TEXTS`). */
+export function setScriptText(el: Element, text: string): void {
+  if (text) SCRIPT_TEXTS.set(el, text);
+  else SCRIPT_TEXTS.delete(el);
+}
+
 /** Whether a classic script's `for` and `event` say it is for something
  *  other than the window's `load`, which it then is not run for (HTML
  *  4.12.1.1, "prepare the script element", step 14): both attributes, and
@@ -3402,6 +3427,7 @@ class Handler extends TreeHandler {
     }
     if (closing instanceof Element && closing.name === 'script') {
       this.closedScript = closing;
+      setScriptText(closing, childTextOf(closing));
     }
     this._optionParsed(closing);
   }
@@ -3675,6 +3701,9 @@ class XmlHandler extends TreeHandler {
     this._scopes.pop();
     const closing = this.tagStack[this.tagStack.length - 1];
     super.onclosetag();
+    if (closing instanceof Element && tagOf(closing) === 'script') {
+      setScriptText(closing, childTextOf(closing));
+    }
     if (
       closing instanceof Element &&
       tagOf(closing) === 'script' &&
