@@ -253,6 +253,12 @@ hr {
 hr[color], hr[noshade] { border-style: solid; }
 
 img { display: inline-block; }
+/* a picture is cut to its content box unless the page shows what overflows
+   it (CSS Overflow 4, 3.1), as Blink's and WebKit's sheets have it */
+img, video, canvas, iframe, embed, object {
+  overflow: clip;
+  overflow-clip-margin: content-box;
+}
 /* an image whose sizes is its laid-out width is laid out as though it had
    no image, so the candidate that width picks cannot change it (HTML
    15.4.2), and over every author's rule */

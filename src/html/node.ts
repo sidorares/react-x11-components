@@ -36,8 +36,11 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
+import { rememberSize } from './layout/block.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement } from './dom.js';
+import { isMathMLElement, topLayerOf } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -164,6 +167,7 @@ import {
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
+  INHERITS_EXPLICITLY,
 } from './css/cascade.js';
 import type {
   BelowReach,
@@ -383,6 +387,7 @@ import {
   anchorScrollsOf,
   movesAnchors,
   followPane,
+  forgetExtentsAround,
   positionVisibilityBoxes,
   refitAnchored,
   scrollContent,
@@ -604,6 +609,7 @@ import {
 } from './speculate.js';
 import type { Speculated, SpeculativeDestination } from './speculate.js';
 import { documentReferrerPolicy } from './referrer.js';
+import type { ReferrerPolicy } from './referrer.js';
 import { ImageSources } from './srcset.js';
 import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
@@ -1224,6 +1230,69 @@ export function restoreAfter(ctx: Context2D, mark: number): void {
  *  a stylesheet; sixteen of them is a loop that changes its URL each time. */
 const MAX_IMPORT_DEPTH = 16;
 
+/** Whether a user can scroll a box: `overflow: auto` or `scroll` on either
+ *  axis, where `hidden` and `clip` only clip. */
+function userScrolls(box: Box): boolean {
+  if (!isScroller(box)) return false;
+  const { overflowX: x, overflowY: y } = box.style;
+  return x === 'auto' || x === 'scroll' || y === 'auto' || y === 'scroll';
+}
+
+/** How deep anchor selection looks for a scroll anchor (`_anchorIn`):
+ *  deeper than any document nests what it is reading in. */
+const MAX_ANCHOR_DEPTH = 64;
+
+/**
+ * What a scroll anchor's adjustment is suppressed by a change to (CSS Scroll
+ * Anchoring 1, 2.4): the properties that move a box, of the anchor and of
+ * each box up to its scroller, a key a box. A change to the size of what is
+ * above the anchor is what anchoring is for, and moves no key here.
+ */
+function suppressionKeys(anchor: Box, scroller: Box): string[] {
+  const keys: string[] = [];
+  for (let at: Box | null = anchor; at && at !== scroller; at = at.parent) {
+    if (!at.el) continue;
+    // and which of the elements beside it are in the flow, which a change
+    // of `position` out of it or into it moves the anchor by (2.4): a
+    // header made fixed as the page scrolls past it. Counted, so that what
+    // a page puts in beside it, which is what anchoring is for, moves none
+    let out = 0;
+    for (const sibling of at.parent?.children ?? []) {
+      if (sibling.el && sibling.outOfFlow) out += 1;
+    }
+    keys.push(String(out));
+    const st = at.style;
+    keys.push(
+      JSON.stringify([
+        st.position,
+        st.top,
+        st.right,
+        st.bottom,
+        st.left,
+        st.marginTop,
+        st.marginRight,
+        st.marginBottom,
+        st.marginLeft,
+        st.paddingTop,
+        st.paddingRight,
+        st.paddingBottom,
+        st.paddingLeft,
+        st.width,
+        st.height,
+        st.minWidth,
+        st.minHeight,
+        st.maxWidth,
+        st.maxHeight,
+        st.transform,
+        st.translate,
+        st.rotate,
+        st.scale,
+      ]),
+    );
+  }
+  return keys;
+}
+
 /** A scheme at the start: an absolute URL, a base that means something. */
 const ABSOLUTE_URL = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
@@ -1239,6 +1308,29 @@ interface Anchor {
   box: Box;
   el: Element | null;
   y: number;
+}
+
+/**
+ * A scroll container's anchor node, or the viewport's, as the last layout
+ * placed it (CSS Scroll Anchoring 1, 2): what a layout a change asks for
+ * keeps where it is in the scrollport (`_takeAnchors`, `_keepAnchors`).
+ */
+interface ScrollAnchor {
+  /** The scroll container's element; null for the viewport. */
+  scroller: Element | null;
+  /** The anchor's box as selected, and what finds it again in a tree a
+   *  build made since: its element, and for a text box which of its
+   *  element's text boxes it is. */
+  box: Box;
+  el: Element | null;
+  text: number;
+  /** Its bounding rect's corner against the scrollport's, in device
+   *  pixels. */
+  x: number;
+  y: number;
+  /** What a change to which on the path from the anchor up to the
+   *  scroller suppresses the adjustment (2.4): each box's own. */
+  keys: string[];
 }
 
 interface WarmingFonts {
@@ -1514,6 +1606,8 @@ export class HtmlViewNode extends Node {
     // one new to the tree had no style before whatever the sheets did
     const kept = tree.styles.get(el)?.style;
     if (!kept) return UNRENDERED;
+    // taken out of the document since it was styled (`_takenOut`)
+    if (this._movedOut.get(el) === kept) return UNRENDERED;
     if (this._styledWith !== this._cascade) return null;
     if (pseudo === '') return kept;
     // a `::backdrop`'s, which it has where its element is in the top layer
@@ -1888,32 +1982,57 @@ export class HtmlViewNode extends Node {
   private _widgets: ReadonlySet<Element> = new Set();
   private _widgetsOf: ControlRect[] | null = null;
   private _reportedDomRevision = -1;
-  /** What a stylesheet of another origin than the document's names — its
-   *  imports, its fonts, its images — which a page sees nothing of having
-   *  been fetched (`ResourceRequest.opaqueSheet`). */
-  private _opaqueSheetUrls = new Set<string>();
+  /** What a stylesheet the document fetched names — its imports, its
+   *  fonts, its images — by the sheet: its URL and referrer policy, which
+   *  a request it makes is referred by (CSS Values 4, 4.5.5, "fetch a style
+   *  resource": the sheet's URL, under the sheet's policy), and whether it
+   *  is of another origin than the document's, which a page sees nothing of
+   *  having been fetched (`ResourceRequest.opaqueSheet`). */
+  private _sheetNamed = new Map<
+    string,
+    { sheet: string; policy: ReferrerPolicy; opaque: boolean }
+  >();
 
-  /** A sheet read from `base`: where that is another origin than the
-   *  document's, the URLs its rules name are noted as an opaque sheet's. */
-  private _noteSheetOrigin(text: string, base: string | null): void {
+  /** A sheet read from `base`, fetched as `url`: the URLs its rules name
+   *  are noted as named by it. */
+  private _noteSheet(text: string, base: string | null, url: string): void {
+    if (!base) return;
     const own = this._urls.base;
-    if (!base || !own || originOf(base) === originOf(own)) return;
+    const named = {
+      sheet: base,
+      policy: this._resources.sheetReferrerPolicy(url),
+      opaque: !!own && originOf(base) !== originOf(own),
+    };
     for (const m of text.matchAll(
       /(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))|@import\s+(?:"([^"]*)"|'([^']*)'))/gi,
     )) {
-      const named = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
-      if (named) this._opaqueSheetUrls.add(resolveUrl(named, base));
+      const written = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
+      if (written && !written.startsWith('#')) {
+        this._sheetNamed.set(resolveUrl(written, base), named);
+      }
     }
   }
 
   constructor(props: Record<string, unknown>, app: NtkApp) {
     super(ELEMENT, props, app);
-    const ask = (request: ResourceRequest) =>
-      this._props().onResource?.(
-        this._opaqueSheetUrls.has(request.url)
-          ? { ...request, opaqueSheet: true }
-          : request,
-      ) ?? null;
+    const ask = (request: ResourceRequest) => {
+      const named = this._sheetNamed.get(request.url);
+      return (
+        this._props().onResource?.(
+          named
+            ? {
+                ...request,
+                referrer: named.sheet,
+                // a sheet that says no policy is the default's, whatever
+                // its document's says
+                referrerPolicy:
+                  named.policy || 'strict-origin-when-cross-origin',
+                ...(named.opaque && { opaqueSheet: true }),
+              }
+            : request,
+        ) ?? null
+      );
+    };
     this._resources = new ResourceStore(
       ask,
       (what, layout, lazily) => {
@@ -4159,7 +4278,7 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheetOrigin(text, base ?? ref.href);
+        this._noteSheet(text, base, ref.href);
       }
       read.push({
         text,
@@ -4470,7 +4589,7 @@ export class HtmlViewNode extends Node {
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheetOrigin(fetched.text, base ?? url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
@@ -5489,6 +5608,9 @@ export class HtmlViewNode extends Node {
     if (this._laidOutWidth !== target || this._partial || this._owedAsk) {
       this._anchorFrame();
     }
+    // and what is in the scrollports of the viewport and of each scroll
+    // container scrolled away from its start, which a change above it moves
+    this._takeAnchors(target);
 
     // the styles a build may keep (`_restyleOnly`), unless something
     // found below changes them all
@@ -5606,6 +5728,7 @@ export class HtmlViewNode extends Node {
     cascade.viewportWidth = target;
     cascade.viewportHeight = viewport;
     cascade.dimensionSource = this._dimensionSource;
+    cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
@@ -6119,10 +6242,22 @@ export class HtmlViewNode extends Node {
       // the document's least width, which no answer moves: a container's
       // inline size is its own, whatever is in it, and nothing outside one
       // is under its query.
-      const queried =
+      let queried =
         pass < CONTAINER_PASSES && !question
           ? this._containersMoved(this._tree)
           : null;
+      // and the `content-visibility: auto` elements laid out for the first
+      // time, whose relevance to the user is decided from where they came
+      // to and laid out again: in the same layout, before anything reads it
+      // or paints it (CSS Containment 2, 4.1, "initial determination")
+      const decided =
+        pass < CONTAINER_PASSES && !question && !this._partial
+          ? this._relevanceMoved(this._tree, true)
+          : null;
+      if (decided) {
+        if (queried) for (const el of decided) queried.add(el);
+        else queried = decided;
+      }
       if (!chose && !queried) break;
       this._stale = Stale.Boxes;
       restyleOnly = seededWith = queried ?? new Set<Element>();
@@ -6135,6 +6270,7 @@ export class HtmlViewNode extends Node {
       parsed = false;
     }
     this._stale = Stale.Nothing;
+    this._keepAnchors();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -6401,6 +6537,375 @@ export class HtmlViewNode extends Node {
     (
       this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
     ).anchorScrollBy(0, shift);
+  }
+
+  /** The anchor nodes a layout under way keeps where they are in their
+   *  scrollports (`_takeAnchors`), or null. */
+  private _scrollAnchors: ScrollAnchor[] | null = null;
+
+  /**
+   * Select the anchor node of the viewport and of each scroll container
+   * scrolled away from its start, from where the last layout placed them,
+   * for the layout about to run to keep where they are (CSS Scroll
+   * Anchoring 1, 2.2): what a page's change above what it shows moves,
+   * which a browser moves the scroll by as far, so what is read stays on
+   * screen. Not for a layout that only answers a question about the
+   * document's size, which is drawn at no width it lays out at, nor where
+   * the last one was, or stopped short; and the viewport not where a
+   * layout at another width keeps what is at its top already
+   * (`_frameAnchor`).
+   */
+  private _takeAnchors(target: number): void {
+    // taken as a change was told, and scrolled since by a user, which
+    // chooses others
+    if (this._anchorsTaken && this._anchorsAt === this._scrolledTo()) return;
+    this._anchorsTaken = false;
+    this._scrollAnchors = null;
+    const tree = this._tree;
+    if (!tree || this._laidOutWidth < 0 || this._questioned) return;
+    if (this._partial || target * 2 < this.abs.width) return;
+    if (tree.vertical) return;
+    let anchors: ScrollAnchor[] | null = null;
+    if (!this._frameAnchor && this._pane()) {
+      const anchor = this._selectAnchor(tree, null);
+      if (anchor) (anchors ??= []).push(anchor);
+    }
+    for (const el of this._scrollOffsets.keys()) {
+      // one only a layout scrolled — to its `scroll-initial-target` — is
+      // where that layout put it, and the next lines it up again
+      if (!this._scrolledBy.has(el)) continue;
+      const anchor = this._selectAnchor(tree, el);
+      if (anchor) (anchors ??= []).push(anchor);
+    }
+    this._scrollAnchors = anchors;
+    this._anchorsTaken = true;
+    this._anchorsAt = this._scrolledTo();
+  }
+
+  /** Where the viewport and the scroll containers were scrolled to when
+   *  the anchors were selected (`_scrolledTo`). */
+  private _anchorsAt = '';
+
+  /** Where the viewport and each scroll container are scrolled to, as one
+   *  string. */
+  private _scrolledTo(): string {
+    const pane = this._pane();
+    let at = pane ? String(this._heldDown() ?? pane.scrollY) : '';
+    for (const offset of this._scrollOffsets.values()) {
+      at += `|${offset.x},${offset.y}`;
+    }
+    return at;
+  }
+
+  /** Whether the anchors of the layout to come are selected
+   *  (`_takeAnchors`): as a change is told, before a restyle in place puts
+   *  the new styles on the boxes, which suppression compares the old ones
+   *  with, or at the layout's start. */
+  private _anchorsTaken = false;
+
+  /**
+   * The anchor node of a scroll container, or of the viewport for null
+   * (2.2): its descendants in tree order, the first one wholly in the
+   * scrollport less its `scroll-padding`, or looked in where it is partly
+   * there and the anchor where nothing in it is, passing over what is
+   * excluded (2.2.1). Null where it is scrolled to its start (2.4, 'the
+   * scroll offset is zero') or nothing in it is seen.
+   */
+  private _selectAnchor(
+    tree: BoxTree,
+    scroller: Element | null,
+  ): ScrollAnchor | null {
+    const box = scroller ? this._scrollerOf(scroller) : null;
+    if (scroller && !box) return null;
+    if (box && this._excludedAnchor(box, null)) return null;
+    // a snap container snaps again to what it was snapped to after a
+    // layout (`_resnap`), which is its own way of keeping what it shows
+    if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
+    const port = this._anchorPort(box);
+    // anchored along the block axis alone, and not at the start of it
+    if (!port || port.offsetY === 0) return null;
+    const root = box ?? tree.root;
+    if (!box && this._excludedAnchor(root, null)) return null;
+    const anchor = this._anchorIn(tree, root, box, port, 0);
+    if (!anchor) return null;
+    const rect = this._anchorCorner(tree, anchor);
+    if (!rect) return null;
+    let text = -1;
+    const el = anchor.el;
+    if (anchor.kind === 'text' && el) {
+      text = this._textBoxesOf(tree, el).indexOf(anchor);
+      if (text < 0) return null;
+    }
+    return {
+      scroller,
+      box: anchor,
+      el,
+      text,
+      x: rect.x - port.left,
+      y: rect.y - port.top,
+      keys: suppressionKeys(anchor, box ?? tree.root),
+    };
+  }
+
+  /** The scrollport of a scroll container, or of the viewport for null, in
+   *  document coordinates and device pixels, less its `scroll-padding`
+   *  (2.2's optimal viewing region), and how far it is scrolled. */
+  private _anchorPort(scroller: Box | null): {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    offsetX: number;
+    offsetY: number;
+  } | null {
+    const down = this._scrollportOf(scroller, true);
+    const across = this._scrollportOf(scroller, false);
+    let top = down.start;
+    let offsetY = down.offset;
+    if (!scroller) {
+      // where a page's scroll down is held for the pane's next pass, as the
+      // page reads it (`pageScrollY`)
+      const pane = this._pane();
+      if (!pane) return null;
+      const held = this._heldDown();
+      if (held !== null) {
+        top += held - pane.scrollY;
+        offsetY = held;
+      }
+    }
+    const [pt, pb] = this._scrollPadding(scroller, true, down.size);
+    const [pl, pr] = this._scrollPadding(scroller, false, across.size);
+    return {
+      left: across.start + pl,
+      top: top + pt,
+      right: across.start + across.size - pr,
+      bottom: top + down.size - pb,
+      offsetX: across.offset,
+      offsetY,
+    };
+  }
+
+  private _anchorIn(
+    tree: BoxTree,
+    box: Box,
+    scroller: Box | null,
+    port: { left: number; top: number; right: number; bottom: number },
+    depth: number,
+  ): Box | null {
+    if (depth > MAX_ANCHOR_DEPTH) return null;
+    for (const child of box.children) {
+      if (child.kind === 'break' || this._excludedAnchor(child, scroller)) {
+        continue;
+      }
+      const rect = this._anchorRect(tree, child);
+      if (!rect) continue;
+      if (
+        rect.y + rect.height <= port.top ||
+        rect.y >= port.bottom ||
+        rect.x + rect.width <= port.left ||
+        rect.x >= port.right
+      ) {
+        continue;
+      }
+      // an anonymous box is no node, and is looked in whatever it shows
+      const node = child.el !== null || child.kind === 'text';
+      const whole =
+        rect.y >= port.top &&
+        rect.y + rect.height <= port.bottom &&
+        rect.x >= port.left &&
+        rect.x + rect.width <= port.right;
+      if (whole && node) return child;
+      // what a scroll container a user scrolls holds is its own to anchor;
+      // one that only clips is looked in
+      if (!userScrolls(child)) {
+        const inside = this._anchorIn(tree, child, scroller, port, depth + 1);
+        if (inside) return inside;
+      }
+      if (node) return child;
+    }
+    return null;
+  }
+
+  /**
+   * Whether a box and all it holds are no anchor node of `scroller`'s
+   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, and an
+   * absolute box placed against something outside the scroller, none of
+   * which a change in the scroller's flow moves.
+   */
+  private _excludedAnchor(box: Box, scroller: Box | null): boolean {
+    if (box.kind === 'text') return false;
+    if (box.el && box.style.passive?.['overflow-anchor'] === 'none') {
+      return true;
+    }
+    if (box.topLayer) return true;
+    const position = box.style.position;
+    if (position === 'fixed' || position === 'sticky') return !!box.parent;
+    if (position === 'absolute' && box.outOfFlow && scroller) {
+      return !holds(scroller, containingBlockOf(box));
+    }
+    return false;
+  }
+
+  /** An anchor candidate's bounding rect (2.2): a block's border box and
+   *  what overflows it where it does not clip that, an inline box's or a
+   *  text's fragments. */
+  private _anchorRect(tree: BoxTree, box: Box): Rect | null {
+    if (box.kind === 'inline' || box.kind === 'text') {
+      return this._fragmentsOf(tree, box)?.all ?? null;
+    }
+    const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+    if (clipsOverflow(box) || !(box.boundsWidth > 0 && box.boundsHeight > 0)) {
+      return rect;
+    }
+    const x = Math.min(rect.x, box.boundsX);
+    const y = Math.min(rect.y, box.boundsY);
+    return {
+      x,
+      y,
+      width: Math.max(rect.x + rect.width, box.boundsX + box.boundsWidth) - x,
+      height:
+        Math.max(rect.y + rect.height, box.boundsY + box.boundsHeight) - y,
+    };
+  }
+
+  /** Where an anchor is, to keep: a block's border box, whatever its own
+   *  overflow does — a relative box in it moved further up is no move of
+   *  the anchor's — and an inline box's or a text's fragments. */
+  private _anchorCorner(
+    tree: BoxTree,
+    box: Box,
+  ): { x: number; y: number } | null {
+    if (box.kind === 'inline' || box.kind === 'text') {
+      return this._fragmentsOf(tree, box)?.all ?? null;
+    }
+    return { x: box.x, y: box.y };
+  }
+
+  /** An element's own text boxes in tree order: what finds a text anchor
+   *  again in a tree a build made since. */
+  private _textBoxesOf(tree: BoxTree, el: Element): Box[] {
+    const out: Box[] = [];
+    const first = this._firstBoxesOf(tree).get(el);
+    if (!first) return out;
+    const stack: Box[] = [first];
+    while (stack.length) {
+      const box = stack.pop()!;
+      if (box.kind === 'text') {
+        if (box.el === el) out.push(box);
+        continue;
+      }
+      if (box !== first && box.el && box.el !== el) continue;
+      for (let i = box.children.length - 1; i >= 0; i -= 1) {
+        stack.push(box.children[i]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Keep each anchor node the layout just run moved where it was in its
+   * scrollport (2.3): its scroll container, or the viewport, scrolled by as
+   * far as the anchor moved, within how far it can be — but where a
+   * property that moves it changed on the path from it up to the scroller
+   * (2.4), or it has no box now.
+   */
+  private _keepAnchors(): void {
+    // a layout that answered a question about the document's size moved
+    // nothing on screen, and the anchors wait for the one drawn
+    if (this._questioned) return;
+    const anchors = this._scrollAnchors;
+    this._scrollAnchors = null;
+    this._anchorsTaken = false;
+    const tree = this._tree;
+    if (!anchors || !tree) return;
+    for (const anchor of anchors) {
+      // the viewport's anchor is a width's own where one is under way
+      if (!anchor.scroller && this._frameAnchor) continue;
+      const scroller = anchor.scroller
+        ? this._scrollerOf(anchor.scroller)
+        : null;
+      if (anchor.scroller && !scroller) continue;
+      const box = this._anchorAgain(tree, anchor);
+      if (!box) continue;
+      // `overflow-anchor: none` put on the anchor, on what it is in or on
+      // the scroller since it was selected takes it out (2.2.1)
+      let out = false;
+      for (let at: Box | null = box; at; at = at.parent) {
+        if (
+          at.kind !== 'text' &&
+          at.el &&
+          at.style.passive?.['overflow-anchor'] === 'none'
+        ) {
+          out = true;
+          break;
+        }
+        if (at === scroller) break;
+      }
+      if (out) continue;
+      const keys = suppressionKeys(box, scroller ?? tree.root);
+      if (
+        keys.length !== anchor.keys.length ||
+        keys.some((key, i) => key !== anchor.keys[i])
+      ) {
+        continue;
+      }
+      const rect = this._anchorCorner(tree, box);
+      const port = this._anchorPort(scroller);
+      if (!rect || !port) continue;
+      const dy = rect.y - port.top - anchor.y;
+      if (Math.abs(dy) < 0.01) continue;
+      if (scroller) {
+        const state = scrollStateOf(scroller);
+        const s = this._scale;
+        // no user's or script's scroll (`_scrolledBy`)
+        const was = this._layoutScrolling;
+        this._layoutScrolling = true;
+        try {
+          this._scrollBox(scroller, state.x / s, (state.y + dy) / s);
+        } finally {
+          this._layoutScrolling = was;
+        }
+      } else {
+        this._anchorViewportBy(dy);
+      }
+    }
+  }
+
+  /** An anchor's box in the tree as it is now. */
+  private _anchorAgain(tree: BoxTree, anchor: ScrollAnchor): Box | null {
+    let root: Box = anchor.box;
+    while (root.parent) root = root.parent;
+    if (root === tree.root) return anchor.box;
+    if (!anchor.el) return null;
+    if (anchor.text >= 0) {
+      return this._textBoxesOf(tree, anchor.el)[anchor.text] ?? null;
+    }
+    return this._firstBoxesOf(tree).get(anchor.el) ?? null;
+  }
+
+  /** Scroll the viewport by `dx`, `dy` device pixels for an anchor that
+   *  moved: in core's pass the pane's own anchoring takes it
+   *  (`anchorScrollBy`), and outside one it is a scroll the pane is handed
+   *  as a page's is, held for its next pass where it cannot take it yet. */
+  private _anchorViewportBy(dy: number): void {
+    const pane = this._pane();
+    if (!pane) return;
+    const root = this.root as { _inFlush?: boolean } | null;
+    if (root?._inFlush && this._anchors()) {
+      (
+        this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
+      ).anchorScrollBy(0, dy);
+      return;
+    }
+    const scale = pane.scale || 1;
+    const x = this.heldScrollX() ?? pane.scrollX;
+    const most = Math.max(0, this._documentHeight - pane.abs.height);
+    const y = Math.min(
+      Math.max(0, (this._heldDown() ?? pane.scrollY) + dy),
+      most,
+    );
+    pane.scrollTo({ x: x / scale, y: y / scale });
+    this.oweScrollDown(y / scale);
   }
 
   /** How far down the document what can be seen of it reaches: the bottom
@@ -7646,6 +8151,40 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * An element a page sought an animation of, or animates by script, that
+   * is around `element` and whose style now is other than the one it was
+   * last styled and laid out in: styled and laid out again, so that a
+   * query of a container it is (CSS Conditional 5, 3.1) — its size, or a
+   * custom property a style query reads — answers for the time the page
+   * sought, as a browser's style and layout are brought up to date for a
+   * read. Only the element itself is otherwise worked out at this moment
+   * (`_styledNow`), and the frame the seek asked for comes later.
+   */
+  private _settleSoughtAround(element: Element): void {
+    if (!this._animating() && this._scripts.empty) return;
+    const tree = this._tree;
+    const cascade = this._cascade;
+    if (!tree || !cascade) return;
+    let moved: Set<Element> | null = null;
+    for (
+      let at = flatParentOf(element);
+      at && isElement(at);
+      at = flatParentOf(at)
+    ) {
+      if (!this._scripts.has(at) && !this._timeline.sought(at)) continue;
+      const kept = this._styleOf(at);
+      const now = kept && this._styledNow(at);
+      if (!kept || !now) continue;
+      if (laidOutDiffers(kept, now) || kept.custom !== now.custom) {
+        (moved ??= new Set()).add(at);
+      }
+    }
+    if (!moved) return;
+    this._invalidate(Stale.Boxes, moved, true, moved);
+    this._settle();
+  }
+
   /** Whether what `element` draws now may be other than its last frame's:
    *  a script animates it, or a CSS animation on the clock or a transition
    *  of its own runs, which a page may have sought (`seekAnimation`,
@@ -8446,6 +8985,9 @@ export class HtmlViewNode extends Node {
       surface = surface.parent as DrawnNode | null;
     }
     if (!surface) return;
+    // its ends make what they are in relevant to the user, skipped or not
+    // (`_relevantToUser`)
+    this._pageSelection = points && { sc: points.sc, ec: points.ec };
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       return;
@@ -9510,6 +10052,7 @@ export class HtmlViewNode extends Node {
   ): Record<string, string> | null {
     if (waits) this._prepare(this.abs.width || 1);
     else this._settle();
+    this._settleSoughtAround(element);
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
@@ -10007,7 +10550,10 @@ export class HtmlViewNode extends Node {
     pseudo: string | null = null,
   ): string | null {
     this._prepare(this.abs.width || 1);
-    const style = this._styleOf(element);
+    // at this moment, a page's seek of an animation of its own or of what
+    // it inherits from among them (`_settleSoughtAround`)
+    this._settleSoughtAround(element);
+    const style = this._styledNow(element);
     const key = pseudo ? highlightKey(pseudo) : null;
     // a pseudo-element no rule styles inherits every one of its element's
     const own =
@@ -11907,6 +12453,10 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // a border of a table whose borders collapse is the grid's, chosen
+        // once for the table from all that meets there (`collapseTable`):
+        // another colour or style is another choice, which a build makes
+        if (inCollapsingTable(box) && bordersDiffer(kept, style)) return false;
         // lengths a block's own flow, a flex box's or a grid's lays it out
         // at; a replaced box's, a table's and an inline box's are read as
         // their boxes are built
@@ -12054,6 +12604,18 @@ export class HtmlViewNode extends Node {
       const was = box.style;
       box.style = style;
       if (style.scrollSnapType !== was.scrollSnapType) snapTyped = true;
+      // a transform is where the box reaches for the scroll containers
+      // around it (`reachOf`), and no layout says so
+      if (
+        style.transform !== was.transform ||
+        style.translate !== was.translate ||
+        style.rotate !== was.rotate ||
+        style.scale !== was.scale ||
+        style.transformOrigin !== was.transformOrigin ||
+        style.motion !== was.motion
+      ) {
+        forgetExtentsAround(box);
+      }
       if (kept) this._restyledSprites(box, was, style);
       // a box turned into the plane or out of it is a still part to offer
       // or one no longer (`_tiltedBoxes`)
@@ -12280,6 +12842,164 @@ export class HtmlViewNode extends Node {
     }
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
+  }
+
+  /**
+   * Whether a `content-visibility: auto` element skips what it holds, as
+   * last decided (`_relevanceMoved`): the cascade's question
+   * (`Cascade.autoSkipped`). One never decided does not.
+   */
+  private _autoSkipped = (el: Element): boolean => {
+    this._autoElements.add(el);
+    return this._autoStates.get(el) === true;
+  };
+
+  /** The elements a style of `content-visibility: auto` was worked out
+   *  for, which are all the rendering update asks about
+   *  (`_relevanceMoved`). */
+  private _autoElements = new Set<Element>();
+
+  /** Each `content-visibility: auto` element's last decided state: true
+   *  while it skips what it holds, not being relevant to the user. */
+  private _autoStates = new Map<Element, boolean>();
+
+  /** The `contentvisibilityautostatechange` events the states owe, which
+   *  go out with the CSS events (`takeCssEvents`). */
+  private _autoEvents: { el: Element; skipped: boolean }[] = [];
+
+  /** Whether a decision waits for the paint that asked for it to end. */
+  private _autoAfterPaint = false;
+
+  /** What a page selected last, as DOM points, whose ends make what they
+   *  are in relevant to the user (`selectPoints`). */
+  private _pageSelection: { sc: AnyNode; ec: AnyNode } | null = null;
+
+  /**
+   * Decide which `content-visibility: auto` elements are relevant to the
+   * user (CSS Containment 2, 4.1.1): near the viewport — within half of
+   * it either way, as Blink has it — or holding the focus, the selection
+   * or an element of the top layer. One that is not skips what it holds,
+   * laid out under size containment as `hidden` is. `initial` decides
+   * only those never decided, which a layout does as it first lays them
+   * out; the rendering update decides all of them
+   * (`updateContentVisibility`). The elements whose state changed, to be
+   * styled again, or null for none; each owes its element a
+   * `contentvisibilityautostatechange`, a first decision too.
+   */
+  private _relevanceMoved(
+    tree: BoxTree,
+    initial: boolean,
+  ): Set<Element> | null {
+    if (!this._autoElements.size) return null;
+    let moved: Set<Element> | null = null;
+    const viewport = this._viewport();
+    const s = this._scale;
+    const scroll = this.viewportScroll();
+    // with no pane, what the window shows of the document
+    let top = this.parent;
+    while (top?.parent) top = top.parent;
+    const shown = viewport ?? top?.abs ?? this.abs;
+    const width = shown.width / s;
+    const height = shown.height / s;
+    for (const el of this._autoElements) {
+      const box = this._boxOf(tree, el);
+      if (!box || box.style.contentVisibility !== 'auto') {
+        // one no longer `auto`, or no longer in its document, is forgotten;
+        // one with no box for now keeps its state
+        if (!initial && (box || topOf(el) !== this.document)) {
+          this._autoElements.delete(el);
+          this._autoStates.delete(el);
+        }
+        continue;
+      }
+      const was = this._autoStates.get(el);
+      if (initial && was !== undefined) continue;
+      const skipped = !this._relevantToUser(el, scroll, width, height);
+      if (was === skipped) continue;
+      this._autoStates.set(el, skipped);
+      this._autoEvents.push({ el, skipped });
+      this._oweCssEvents();
+      if ((was ?? false) !== skipped) (moved ??= new Set()).add(el);
+    }
+    return moved;
+  }
+
+  /** Whether a `content-visibility: auto` element is relevant to the user
+   *  (`_relevanceMoved`). */
+  private _relevantToUser(
+    el: Element,
+    scroll: { x: number; y: number },
+    width: number,
+    height: number,
+  ): boolean {
+    const within = (node: AnyNode | null | undefined): boolean => {
+      for (let at = node as Element | null; at; at = flatParentOf(at)) {
+        if (at === el) return true;
+      }
+      return false;
+    };
+    if (within(this._focus.element)) return true;
+    const selected = this._pageSelection;
+    if (selected && (within(selected.sc) || within(selected.ec))) return true;
+    for (const top of topLayerOf(el)) if (within(top)) return true;
+    const rect = this._rectOf(el);
+    if (!rect) return false;
+    const top = scroll.y - height / 2;
+    const bottom = scroll.y + height * 1.5;
+    const left = scroll.x - width / 2;
+    const right = scroll.x + width * 1.5;
+    return (
+      rect.y <= bottom &&
+      rect.y + rect.height >= top &&
+      rect.x <= right &&
+      rect.x + rect.width >= left
+    );
+  }
+
+  /**
+   * The rendering update's decision of which `content-visibility: auto`
+   * elements are relevant to the user (`_relevanceMoved`), told as a change
+   * of each element whose state changed, which styles it again: at the
+   * page's intersection steps, and after a paint.
+   */
+  updateContentVisibility(): void {
+    if (!this._autoElements.size) return;
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing) return;
+    const moved = this._relevanceMoved(tree, false);
+    if (!moved) return;
+    this.touchDocument(
+      [...moved].map((target) => ({
+        type: 'attributes' as const,
+        target,
+        attributeName: '-rx-skipped',
+      })),
+    );
+  }
+
+  /**
+   * Make what skips an element relevant to the user at once, as focusing
+   * it or scrolling it into view does (CSS Containment 2, 4.1.1): each
+   * `content-visibility: auto` element around it that skips what it holds
+   * no longer does, and is styled again. Whether any did.
+   */
+  revealSkipped(element: Element): boolean {
+    if (!this._autoStates.size) return false;
+    const changes: HtmlChange[] = [];
+    for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
+      if (this._autoStates.get(at) !== true) continue;
+      this._autoStates.set(at, false);
+      this._autoEvents.push({ el: at, skipped: false });
+      changes.push({
+        type: 'attributes',
+        target: at,
+        attributeName: '-rx-skipped',
+      });
+    }
+    if (!changes.length) return false;
+    this._oweCssEvents();
+    this.touchDocument(changes);
+    return true;
   }
 
   private _containersMoved(tree: BoxTree): Set<Element> | null {
@@ -12664,13 +13384,13 @@ export class HtmlViewNode extends Node {
         between.push(at);
         continue;
       }
-      if (box.style.contentVisibility !== 'hidden') return null;
+      if (!box.style.skipsContents) return null;
       holder = at;
       break;
     }
     if (!holder) return null;
     for (const at of between) {
-      if (this._styleOf(at)?.contentVisibility === 'hidden') return at;
+      if (this._styleOf(at)?.skipsContents) return at;
     }
     return holder;
   }
@@ -13056,7 +13776,7 @@ export class HtmlViewNode extends Node {
       ...this._cssEventsLeft.splice(0),
     ];
     if (this._timeline.releaseEnds()) this._scheduleFrame();
-    return this._cssEventOrder(events).map((e) => ({
+    const out: CssEventInfo[] = this._cssEventOrder(events).map((e) => ({
       element: e.el as Element,
       pseudo: e.pseudo ? `::${e.pseudo}` : '',
       type: e.type,
@@ -13064,6 +13784,19 @@ export class HtmlViewNode extends Node {
       elapsedTime: e.elapsed / 1000,
       key: e.key,
     }));
+    // and what `content-visibility: auto` decided, each a
+    // `contentvisibilityautostatechange` with whether it skips now
+    for (const { el, skipped } of this._autoEvents.splice(0)) {
+      out.push({
+        element: el,
+        pseudo: '',
+        type: 'contentvisibilityautostatechange',
+        name: skipped ? 'skipped' : '',
+        elapsedTime: 0,
+        key: 0,
+      });
+    }
+    return out;
   }
 
   /** What a view transition's timeline still owed as the transition
@@ -13798,14 +14531,18 @@ export class HtmlViewNode extends Node {
         continue;
       }
       generated ||= pseudo;
+      // and, where what changes is not inherited, the children that take
+      // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
+      // the chain of them
       const stack: Element[] = [element];
       while (stack.length) {
         const at = stack.pop()!;
         if (reach.has(at)) continue;
         reach.add(at);
-        if (!inherits) continue;
-        for (const child of at.children)
-          if (isElement(child)) stack.push(child);
+        for (const child of at.children) {
+          if (!isElement(child)) continue;
+          if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
+        }
       }
     }
     return { reach, generated };
@@ -15057,6 +15794,9 @@ export class HtmlViewNode extends Node {
    * Explicit rather than observed: see `HtmlHandle.refresh`.
    */
   touchDocument(changes: readonly HtmlChange[] | null = null): void {
+    // what the scrollports show is what a layout after the change keeps
+    // there: selected before a restyle puts new styles on the boxes
+    this._takeAnchors(this._laidOutWidth);
     this._source.touch(!!changes, changes ?? undefined);
     const named = new Set<Element>();
     if (changes) {
@@ -15064,6 +15804,7 @@ export class HtmlViewNode extends Node {
       drawingsNaming(changes, this._source.facts().drawings, named);
       forgetDrawings(changes);
     }
+    if (changes) this._takenOut(changes);
     this._updateBase();
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -15081,7 +15822,50 @@ export class HtmlViewNode extends Node {
     // changed is reached by nothing, and still matches what it names
     if (scope.drawings.size) this._tree?.shapeCopies?.forget();
     this._restyleChanged(scope);
+    // what a box's `clip-path`, `mask` or `filter` names by a `url(#id)` is
+    // drawn for the box, not where it stands, and a change in it reaches
+    // no box: a `<clipPath>` in a drawing of no size is all the change is
+    // in. So what is drawn of every such reference goes (`_imagePainted`)
+    if (inReferencedResource(changes!)) this._imagePainted();
   }
+
+  /**
+   * The elements a change took out of the document, and all they hold: their
+   * transitions and animations are cancelled, and an element put back, in
+   * the same place or another, starts from no style, as one new to the
+   * document does (CSS Transitions 1, 3; CSS Animations 1, 3) — a transition
+   * of an element moved to another parent goes straight to its end. Noted
+   * by the style the tree has for it (`_movedOut`), so the mark is gone once
+   * the element has been styled again.
+   */
+  private _takenOut(changes: readonly HtmlChange[]): void {
+    const tree = this._tree;
+    if (!tree) return;
+    const timeline = this._timeline;
+    for (const change of changes) {
+      if (change.type !== 'childList') continue;
+      for (const node of change.removedNodes) {
+        if (!isElement(node)) continue;
+        const stack: Element[] = [node];
+        while (stack.length) {
+          const el = stack.pop()!;
+          const style = tree.styles.get(el)?.style;
+          if (!style) continue;
+          this._movedOut.set(el, style);
+          for (const pseudo of ['', 'before', 'after']) {
+            timeline.dropTransitions(el, pseudo);
+            timeline.drop(el, pseudo);
+          }
+          for (const child of el.children) {
+            if (isElement(child)) stack.push(child);
+          }
+        }
+      }
+    }
+  }
+
+  /** What `_takenOut` noted: an element's style as it was taken out. */
+  private _movedOut = new WeakMap<Element, ComputedStyle>();
 
   /** Whether a rule reads a control's state (`useForms`): one that none
    *  does has nothing to tell a keystroke to. */
@@ -16492,6 +17276,36 @@ export class HtmlViewNode extends Node {
     // bumped `_geometry`, or every frame of a scroll measured every target
     // again (12 to 30 ms a frame on rida.dev)
     return `${this._geometry - this._scrollBumps} ${this.abs.width}x${this.abs.height} ${this._viewportHeight()}`;
+  }
+
+  /**
+   * The resize step's last remembered sizes (CSS Sizing 4, 5.4;
+   * `layout/remembered.ts`): each element whose style says
+   * `contain-intrinsic-size: auto` and whose box is laid out with its
+   * content remembers that box's content size; one remembering whose box
+   * says no `auto` forgets, and so does one no longer in a document.
+   * One without a box keeps what it had, through a `display: none`. Asked
+   * at each frame of a page's rendering update, before its resize
+   * observers, and after each paint, for a document that runs no frames.
+   */
+  rememberSizes(settle = true): void {
+    if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
+    for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
+    if (!this._tree) return;
+    if (settle) this._settle();
+    else if (this._stale !== Stale.Nothing) return;
+    const tree = this._tree;
+    if (!tree) return;
+    for (const [el, box] of this._firstBoxesOf(tree)) {
+      const style = box.style;
+      if (
+        style.containIntrinsicAutoWidth ||
+        style.containIntrinsicAutoHeight ||
+        REMEMBERING.has(el)
+      ) {
+        rememberSize(box);
+      }
+    }
   }
 
   /** An element's effective zoom (CSS Viewport 1, 5.3), as its style was
@@ -19210,6 +20024,20 @@ export class HtmlViewNode extends Node {
           : undefined,
       );
     }
+    // and which `content-visibility: auto` elements are relevant to the
+    // user where this paint has things, decided once it is over
+    if (this._autoElements.size && !this._autoAfterPaint) {
+      this._autoAfterPaint = true;
+      void Promise.resolve().then(() => {
+        this._autoAfterPaint = false;
+        this.updateContentVisibility();
+      });
+    }
+    // and the sizes it showed are the last remembered ones, for a document
+    // that runs no frame to take them (`rememberSizes`): one whose scripts
+    // run takes them at its resize step, after its animation frame
+    // callbacks and never before (WPT's `auto-008`)
+    if (!this._props().onCssEventsOwed) this.rememberSizes(false);
     this._noteFrame();
     this._notePaneScroll();
     if (this._owed.size) this._followOwed();
@@ -20599,6 +21427,16 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
+      askImage: (url, box) => {
+        const element = box.el ?? GENERATED_FROM.get(box);
+        if (!element || this._resources.image(url)) return;
+        // never from inside the paint: the store may answer at once
+        // late: no build is under way to read it, so its arrival is told
+        const ask = () =>
+          this._resources.request({ url, kind: 'image', element }, true, true);
+        if (timers.queueMicrotask) timers.queueMicrotask(ask);
+        else void Promise.resolve().then(ask);
+      },
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(
@@ -20627,6 +21465,22 @@ export class HtmlViewNode extends Node {
       )),
     };
   }
+}
+
+/** The elements a box may name by a `url(#id)` that are drawn for it and
+ *  not where they stand (`touchDocument`). */
+const REFERENCED_RESOURCES = new Set(['clippath', 'mask', 'filter']);
+
+/** Whether a change told of is in, or at, a `<clipPath>`, a `<mask>` or a
+ *  `<filter>`. */
+function inReferencedResource(changes: readonly HtmlChange[]): boolean {
+  for (const change of changes) {
+    for (let at: AnyNode | null = change.target; at; at = at.parent) {
+      const name = (at as Element).name;
+      if (name && REFERENCED_RESOURCES.has(name.toLowerCase())) return true;
+    }
+  }
+  return false;
 }
 
 const EMPTY_SET: ReadonlySet<Element> = new Set();
@@ -21231,6 +22085,29 @@ function inCollapsingTable(box: Box): boolean {
   }
   return false;
 }
+/** Whether two styles draw other borders: their colours or styles, which
+ *  a restyle in place takes as ink. */
+function bordersDiffer(a: ComputedStyle, b: ComputedStyle): boolean {
+  return (
+    a.borderTopColor !== b.borderTopColor ||
+    a.borderRightColor !== b.borderRightColor ||
+    a.borderBottomColor !== b.borderBottomColor ||
+    a.borderLeftColor !== b.borderLeftColor ||
+    a.borderTopStyle !== b.borderTopStyle ||
+    a.borderRightStyle !== b.borderRightStyle ||
+    a.borderBottomStyle !== b.borderBottomStyle ||
+    a.borderLeftStyle !== b.borderLeftStyle ||
+    // a `currentColor` border follows the colour
+    (a.color !== b.color &&
+      [
+        b.borderTopColor,
+        b.borderRightColor,
+        b.borderBottomColor,
+        b.borderLeftColor,
+      ].includes('currentColor'))
+  );
+}
+
 const TABLE_PARTS = new Set([
   'table-cell',
   'table-row',

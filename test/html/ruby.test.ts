@@ -187,6 +187,26 @@ metric('a mark is where a ruby annotation of it would be', async () => {
 });
 
 metric(
+  'a tight line takes the room a ruby annotation of its marks would',
+  async () => {
+    // the mark's line is as tall as the face that sets ● where the text's own
+    // face has none, as an annotation of `line-height: normal` is (WPT's
+    // text-emphasis-position-*, Ahem text against ruby references)
+    const { node } = await render(
+      '<div id=a style="font: 20px/1 sans-serif"><ruby>試<rt>&#x25CF;</rt>験<rt>&#x25CF;</rt></ruby></div>' +
+        '<div id=b style="font: 20px/1 sans-serif; text-emphasis: circle">試験</div>',
+    );
+    const el = view(node);
+    const a = boxIn(el, 'a');
+    const b = boxIn(el, 'b');
+    assert.ok(
+      Math.abs(a.height - b.height) < 0.01,
+      `ruby ${a.height}, marks ${b.height}`,
+    );
+  },
+);
+
+metric(
   'marks under the text, and a tight line made taller for them',
   async () => {
     const { node } = await render(

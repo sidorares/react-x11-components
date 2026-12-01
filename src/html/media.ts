@@ -524,10 +524,7 @@ export function embeddedRectsOf(
  *  shows (CSS Containment 2, 4), so nothing is mounted over its box: its
  *  player, its frame's document, which goes on running unseen. */
 function skipsPicture(box: Box): boolean {
-  return (
-    box.style.contentVisibility === 'hidden' &&
-    containmentApplies(box, CONTAIN_SIZE)
-  );
+  return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 
 /** What a scroll can bring over each laid-out rect: the boxes fixed to the

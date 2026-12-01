@@ -34,14 +34,7 @@ import type {
 } from '../csp.js';
 import type { Element } from 'domhandler';
 import { namedAttributeTwice } from '../dom.js';
-import { nodeModule } from './platform.js';
-
-interface CryptoModule {
-  createHash(name: string): {
-    update(text: string, encoding: 'utf8'): { digest(enc: 'base64'): string };
-  };
-}
-const { createHash } = await nodeModule<CryptoModule>('crypto');
+import { digestOf } from './integrity.js';
 
 /** An element's nonce, as CSP reads it (HTML's `nonce` content attribute;
  *  CSP 3, 6.7.3.1, "Is element nonceable?"): none where an attribute's name
@@ -65,8 +58,7 @@ export function cspNonceOf(
 }
 
 /** A digest of text as UTF-8, base64, as a hash-source compares one. */
-const digest = (algorithm: string, text: string): string =>
-  createHash(algorithm).update(text, 'utf8').digest('base64');
+const digest = digestOf;
 
 /** What a sink mismatch's sample holds of the string (Trusted Types,
  *  "Should sink type mismatch violation be blocked by Content Security
@@ -509,6 +501,54 @@ export class PageCsp<T = unknown> {
       if (policy.disposition === 'enforce') allowed = false;
     }
     return allowed;
+  }
+
+  /**
+   * A script's hash sent where a policy asks for it (CSP 3, "potentially
+   * report hash"): each policy whose directive for scripts names
+   * `'report-sha256'`, `'report-sha384'` or `'report-sha512'`, and that
+   * reports to a `report-to` group, is sent a `csp-hash` report of the
+   * body under the strongest it names — or of none, `""`, for a response
+   * of another origin's with no CORS, which a page may not know the bytes
+   * of. Enforced and reported-only alike, and never to the page's
+   * observers: it says what loaded, not that anything was refused.
+   */
+  reportHash(url: string, text: string, opaque: boolean): void {
+    for (const policy of this.policies) {
+      const list = directiveFor(policy.directives, 'script-src-elem');
+      if (!list) continue;
+      let algorithm = '';
+      for (const source of list) {
+        const named = /^'report-(sha256|sha384|sha512)'$/i.exec(source);
+        if (named && named[1].toLowerCase() > algorithm) {
+          algorithm = named[1].toLowerCase();
+        }
+      }
+      if (!algorithm) continue;
+      const group = policy.directives.get('report-to')?.[0];
+      const endpoint = group ? (this._seams.endpoint?.(group) ?? null) : null;
+      if (!endpoint) continue;
+      const documentURL = reportedUrl(this._seams.url());
+      this._seams.send(
+        endpoint,
+        JSON.stringify([
+          {
+            type: 'csp-hash',
+            age: 0,
+            url: documentURL,
+            user_agent: '',
+            body: {
+              documentURL,
+              subresourceURL: reportedUrl(url),
+              hash: opaque ? '' : `${algorithm}-${digest(algorithm, text)}`,
+              destination: 'script',
+              type: 'subresource',
+            },
+          },
+        ]),
+        'application/reports+json',
+      );
+    }
   }
 
   /** A violation told and reported (CSP 3, 5.3). */
