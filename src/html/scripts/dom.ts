@@ -2192,6 +2192,15 @@ export function installDom(
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
+  /** An event dispatched at a window with DOM's legacy target override
+   *  flag (DOM 2.9): through the window alone, its target the window's
+   *  document, as HTML fires `load`, `pageshow`, `pagehide` and `unload`. */
+  const dispatchOverridden = (win: Any, doc: Any, event: Any): boolean => {
+    const [path, clear] = pathOf(win, event);
+    for (const step of path) step.target = doc;
+    event._target = doc;
+    return runPath(path, event, clear);
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
     for (let i = path.length - 1; i >= 0; i -= 1) {
@@ -48193,8 +48202,9 @@ export function installDom(
     doc._unloadCounter += 1;
     if (doc._pageShowing) {
       doc._pageShowing = false;
-      dispatch(
+      dispatchOverridden(
         target,
+        doc,
         asTrusted(
           new PageTransitionEvent('pagehide', {
             persisted: false,
@@ -48211,7 +48221,7 @@ export function installDom(
         );
       }
     }
-    dispatch(target, asTrusted(new Event('unload')));
+    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -48268,8 +48278,9 @@ export function installDom(
         if (d === doc) beforeItself?.();
         if (d._pageShowing) {
           d._pageShowing = false;
-          dispatch(
+          dispatchOverridden(
             at,
+            d,
             asTrusted(
               new PageTransitionEvent('pagehide', {
                 persisted: true,
@@ -48320,8 +48331,9 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
-        dispatch(
+        dispatchOverridden(
           at,
+          d,
           asTrusted(
             new PageTransitionEvent('pageshow', {
               persisted: true,
@@ -55856,7 +55868,7 @@ export function installDom(
       declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatch(windowTarget, ev);
+      dispatchOverridden(windowTarget, document, ev);
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
@@ -55875,8 +55887,9 @@ export function installDom(
   const pageShown = (): void => {
     if (!document._pageShowing && !document._unloaded) {
       document._pageShowing = true;
-      dispatch(
+      dispatchOverridden(
         windowTarget,
+        document,
         asTrusted(
           new PageTransitionEvent('pageshow', {
             persisted: false,

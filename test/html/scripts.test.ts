@@ -1050,6 +1050,20 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('a window hears load and pageshow with the document for their target', async () => {
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>' +
+      'var seen = [];' +
+      'function hear(e) { seen.push(e.type + ":" + (e.target === document) + ":" + (e.currentTarget === window)) }' +
+      'addEventListener("load", hear); addEventListener("pageshow", function (e) { hear(e);' +
+      '  document.getElementById("out").textContent = seen.join(",") });' +
+      '</script>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), 'load:true:true,pageshow:true:true');
+});
+
 test('getElementsByTagName finds an HTML element by its name in lower case and any other by its name as given', async () => {
   const doc = await hosted(
     '<!doctype html><font></font><svg><font/><altGlyph/></svg><p id="out"></p><script>' +
