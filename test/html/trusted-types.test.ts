@@ -161,3 +161,48 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'require-trusted-types-for: a script whose text something other than a sink changed runs only as the default policy makes it',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<div id="c"></div><script nonce="n">
+      var out = [], c = document.getElementById('c');
+      window.log = function (m) { out.push(m); };
+      var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+      var a = document.createElement('script');
+      a.text = p.createScript('log("trusted")');
+      c.appendChild(a);
+      var b = document.createElement('script');
+      b.appendChild(document.createTextNode('log("appended")'));
+      c.appendChild(b);
+      var d = document.createElement('script');
+      d.text = p.createScript('log("x")');
+      d.firstChild.data = 'log("changed")';
+      c.appendChild(d);
+      trustedTypes.createPolicy('default', { createScript: function (s, t, sink) {
+        return 'log(' + JSON.stringify(sink) + ')'; } });
+      var e = document.createElement('script');
+      e.appendChild(document.createTextNode('log("again")'));
+      c.appendChild(e);
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (v) { return v[8]; })));
+        console.log('out ' + out.join('|'));
+      }, 100);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'trusted',
+        'HTMLScriptElement text',
+        JSON.stringify([
+          'HTMLScriptElement text|log("appended")',
+          'HTMLScriptElement text|log("changed")',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);

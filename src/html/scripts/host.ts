@@ -13678,8 +13678,8 @@ export class DomHost {
    * require Trusted Types — text put in by a way that takes no Trusted Type,
    * a `Text` appended, a `nodeValue`, `innerHTML` — when it is what the
    * default policy makes of it, under the sink its element's interface
-   * names. Null where that is refused, and the script is not run, nor
-   * marked started, so going in again asks again.
+   * names. Null where that is refused, and the script is not run: it is
+   * marked started, as nothing else is to run it.
    */
   private _trustedScriptText(el: Element): string | null {
     const code = childTextOf(el);
@@ -13690,7 +13690,10 @@ export class DomHost {
       code,
       namespaceOf(el) === SVG_NS,
     ]);
-    return typeof answer === 'string' ? answer : null;
+    if (typeof answer === 'string') return answer;
+    // nor run by the document's later look at its scripts
+    this.inert.add(el);
+    return null;
   }
   /** Whether a policy of the document's, enforced or reported, says
    *  `require-trusted-types-for`. */

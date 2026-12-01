@@ -5963,6 +5963,16 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A script's `[[ScriptText]]` is what the parser closed it with or a
+  Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
+  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `_prepareScript` holds a script whose child text is something else to the
+  default policy (`_trustedScriptText`, through `__scriptText`), where a
+  policy requires Trusted Types. **Anything new that sets a script's text as
+  a sink of Trusted Types calls `scriptText` after it**, or the script it
+  trusted is refused, and nothing else does, or a `Text` appended to a
+  script runs unchecked. A refused script is marked started, since the
+  document's later look at its scripts would run it otherwise.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
