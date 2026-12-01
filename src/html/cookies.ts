@@ -541,6 +541,13 @@ export class CookieJar implements HtmlDocumentCookies {
     return `${scheme}://${this._registrable(target.host)}`;
   }
 
+  /** Forget the cookies of a URL's registrable domain and every domain
+   *  under it (Clear Site Data, 4.2.2 "clear cookies"). */
+  clearSite(url: string): void {
+    const target = targetOf(url);
+    if (target) this.clear(this._registrable(target.host));
+  }
+
   /** Whether two URLs are same-site (schemeful). */
   sameSite(a: string, b: string | null): boolean {
     if (b === null) return false;

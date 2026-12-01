@@ -55,6 +55,9 @@ export interface Declaration {
   custom?: true;
   /** The value has a `var()` to replace before it is read. */
   vars?: true;
+  /** It was written with an escape, read already: `1\31 ` is no number,
+   *  though it reads as `11`, which the unitless length quirk asks. */
+  escaped?: true;
   /** The computed fields the declaration sets, in place of reading its
    *  value: what an animation comes to between two frames, which no value
    *  written in CSS need be (`Cascade._animatedDeclarations`). */
@@ -1209,6 +1212,7 @@ export function parseDeclarations(text: string): Declaration[] {
             important,
           };
           if (custom) declaration.custom = true;
+          if (value.includes('\\')) declaration.escaped = true;
           if (hasVar(value)) {
             // a `var()` that is none is a declaration that is none — read
             // untrimmed, since a newline in a string the end left open
