@@ -36,6 +36,7 @@ import {
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
+import type { ShapeMaskImage } from './css/shape-masks.js';
 import type { ShapeMask } from './css/shape-masks.js';
 import type { RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
@@ -285,6 +286,49 @@ const FOREIGN_COPIES = new WeakMap<Element, Element>();
  * element alone, drawn from `solo`: a tree of the copy's ids, undrawn in a
  * `<defs>`, and the element in groups that hand on what it inherits.
  */
+/** Whether a basic shape, a path or an image is of no geometry, which
+ *  disables its rendering (SVG 2, 9.1–9.7, 10.4): a filter it names draws
+ *  nothing either (css/filter-effects/svg-empty-element-with-filter-001). */
+function rendersNothing(
+  name: string,
+  attribs: Record<string, string>,
+): boolean {
+  const zero = (key: string, absent = true): boolean => {
+    const v = attribs[key];
+    if (v === undefined) return absent;
+    const n = parseFloat(v);
+    return !(n > 0);
+  };
+  // geometry a `style` gives it is read elsewhere: no claim about it here
+  if (/\b(?:width|height|r|rx|ry|d|points)\s*:/.test(attribs.style ?? '')) {
+    return false;
+  }
+  switch (name) {
+    case 'rect':
+      return zero('width') || zero('height');
+    case 'image':
+      // an absent size is the image's own
+      return zero('width', false) || zero('height', false);
+    case 'circle':
+      return zero('r');
+    case 'ellipse':
+      return (
+        (zero('rx', false) && zero('ry', false)) ||
+        (attribs.rx !== undefined && zero('rx')) ||
+        (attribs.ry !== undefined && zero('ry'))
+      );
+    case 'path': {
+      const d = (attribs.d ?? '').trim();
+      return d === '' || d === 'none';
+    }
+    case 'polygon':
+    case 'polyline':
+      return !(attribs.points ?? '').trim();
+    default:
+      return false;
+  }
+}
+
 export interface DrawingFilter {
   /** The element, as the document has it. */
   element: Element;
@@ -359,6 +403,45 @@ export type FilterPainter = (
   /** What draws the element an `feImage` names, by its id, as `source`. */
   image: (id: string, on: unknown) => void,
 ) => void;
+
+/**
+ * What draws an image layer of a drawing's element's CSS mask
+ * (`ShapeMaskImage`), on the context the copy's `<mask>` is drawn on, its
+ * matrix the element's user space: the image's tiles, cut to where the
+ * layer may paint. The copy stands a `<foreignObject>` for the layer in the
+ * `<mask>`, which `SvgView` hands over as it reaches it (`MASK_IMAGES`).
+ */
+export type MaskImagePainter = (
+  layer: ShapeMaskImage,
+  ctx: ClipContext,
+) => void;
+
+/** The objects `copyTree` stood in for a mask's image layers, by the
+ *  object. */
+const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage>();
+
+/** Whether the rules give an element of a drawing a CSS mask with an image
+ *  layer in it, which only the document can draw (`MaskImagePainter`). */
+const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, boolean>();
+
+export function shapesMaskImage(shapes: ShapeStyles | null): boolean {
+  if (!shapes) return false;
+  let known = SHAPES_MASK_IMAGE.get(shapes);
+  if (known === undefined) {
+    const images = (of: ReadonlyMap<Element, ShapeStyle>) => {
+      for (const style of of.values()) {
+        const m = style.mask;
+        if (m?.startsWith(MASK_LAYERS) && m.includes('"image":')) return true;
+      }
+      return false;
+    };
+    known = images(shapes.of);
+    for (const of of shapes.used?.values() ?? []) known ||= images(of);
+    known &&= drawsForeignObjects();
+    SHAPES_MASK_IMAGE.set(shapes, known);
+  }
+  return known;
+}
 
 /** The objects `copyTree` stood in for filtered elements, by the object. */
 const FILTER_JOBS = new WeakMap<Element, DrawingFilter>();
@@ -982,6 +1065,9 @@ export class SvgDrawing {
     /** What draws its filtered elements (`FilterPainter`); none draws
      *  nothing of them. */
     filtered: FilterPainter | null = null,
+    /** What draws the image layers of its elements' CSS masks
+     *  (`MaskImagePainter`); none leaves them transparent. */
+    images: MaskImagePainter | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     // the mock backend has no path API, and SvgView draws paths
@@ -1075,7 +1161,8 @@ export class SvgDrawing {
       if (color) opts.color = color;
       if (surface) opts.surface = surface;
       if (font) opts.font = font;
-      if (foreign || this.filteredWith(shapes)) {
+      const maskImages = images && shapesMaskImage(shapes) ? images : null;
+      if (foreign || this.filteredWith(shapes) || maskImages) {
         // what is handed over is the tree's: a copy, where it was copied;
         // and an object that stands for a filtered element draws it
         const handed = (
@@ -1083,6 +1170,11 @@ export class SvgDrawing {
           on: ClipContext,
           object: ForeignBox,
         ): void => {
+          const image = MASK_IMAGES.get(node);
+          if (image) {
+            maskImages?.(image, on);
+            return;
+          }
           const job = FILTER_JOBS.get(node);
           if (job) {
             if (filtered && job.solo) {
@@ -2867,6 +2959,29 @@ function copyTree(
         );
         continue;
       }
+      if (layer.image && layer.area && layer.size && layer.position) {
+        // a fetched image: an object over where the layer may paint, which
+        // the document draws the tiles of (`MaskImagePainter`)
+        const [x, y, w, h] = layer.clip ?? layer.area;
+        if (!(w > 0 && h > 0)) continue;
+        reach(x, y, w, h);
+        const object = new Element(
+          'foreignObject',
+          { x: n(x), y: n(y), width: n(w), height: n(h) },
+          [],
+        );
+        MASK_IMAGES.set(object, {
+          image: layer.image,
+          area: layer.area,
+          size: layer.size,
+          position: layer.position,
+          repeat: layer.repeat ?? ['repeat', 'repeat'],
+          clip: layer.clip,
+          scale: layer.scale ?? 1,
+        });
+        content.push(object);
+        continue;
+      }
       if (!layer.tiles || !layer.line || !layer.stops) continue;
       const gradient = id();
       const [gx1, gy1, gx2, gy2] = layer.line;
@@ -3074,6 +3189,9 @@ function copyTree(
     // that does what comes after the filter (`DrawingFilter`)
     let list = el !== root ? filterListOf(attribs, size, viewport) : null;
     if (list && !(filtering ??= drawsForeignObjects())) list = null;
+    // a shape of no geometry is not rendered, and nor is its filter's
+    // result (SVG 2, 9.1: a rect's zero width disables rendering)
+    if (list && rendersNothing(localName(el.name), attribs)) list = null;
     const filters = new Map<string, Element>();
     for (const f of list ?? []) {
       if (f.fn !== 'url') continue;
