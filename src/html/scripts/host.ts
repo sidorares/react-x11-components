@@ -18,6 +18,12 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import {
+  FONT_LEGACY_NAMES,
+  collapseFonts,
+  fontLonghands,
+  isSystemFontValue,
+} from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
@@ -2091,7 +2097,7 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBorders(withAlignShorthands([...said], true))
+  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2101,7 +2107,23 @@ function serializeDeclarations(
 function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
+    d = legacyNamed(d);
     const value = tidyValue(d.value);
+    // `font` and `font-variant` are their longhands, as `cssText` and the
+    // attribute write them back (`collapseFonts`)
+    if (d.prop === 'font' || d.prop === 'font-variant') {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      const longhands =
+        specified === undefined
+          ? CSS_WIDE_VALUE.test(value)
+            ? fontLonghands(d.prop, value)
+            : null
+          : fontLonghands(d.prop, specified);
+      if (longhands) {
+        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
     // a border shorthand is its longhands, as `cssText` and the attribute
     // write them back (`collapseBorders`)
     const border = borderDeclared(d.prop, value);
@@ -2150,6 +2172,22 @@ function declarationsIn(block: string | null | undefined) {
       !ALIGN_LONGHAND.has(d.prop) ||
       !out.some((e, j) => j > i && e.prop === d.prop),
   );
+}
+
+const CSS_WIDE_VALUE =
+  /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
+
+/** A declaration under the name a block keeps it by, a legacy name's
+ *  (`font-stretch`) its standard one's. */
+function legacyNamed<D extends { prop: string }>(d: D): D {
+  const name = FONT_LEGACY_NAMES[d.prop];
+  return name ? { ...d, prop: name } : d;
+}
+
+/** A property's name as a block keeps it. */
+function blockName(name: string): string {
+  const lower = name.toLowerCase();
+  return FONT_LEGACY_NAMES[lower] ?? name;
 }
 
 /** The index of the last declaration that `pick` takes, -1 for none. */
@@ -2314,9 +2352,11 @@ function declarationValue(
   block: string | null | undefined,
   name: string,
 ): string {
+  name = blockName(name);
   const decls = declarationsIn(block);
   const found = standingDeclaration(decls, name);
-  if (found) return found.value;
+  // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
+  if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';
   const composed = composeShorthand(
     name,
@@ -2331,7 +2371,7 @@ function declarationPriority(
   block: string | null | undefined,
   name: string,
 ): string {
-  const found = standingDeclaration(declarationsIn(block), name);
+  const found = standingDeclaration(declarationsIn(block), blockName(name));
   return found?.important ? 'important' : '';
 }
 
@@ -2446,6 +2486,7 @@ function withDeclaration(
   value: string,
   priority: Primitive,
 ): string | null {
+  name = blockName(name);
   const raw = closeBrackets(value);
   const specified = raw && specifiedValue(name, raw);
   if (specified === null) return null;

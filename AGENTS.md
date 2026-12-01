@@ -7166,6 +7166,18 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
 
+**What `el.style` keeps of a font is `font-specified.ts`'s, and the cascade
+reads the shorthand on its own** (`fontSpecified`, `fontLonghands`,
+`collapseFonts`). A page reads each longhand in its canonical form, `font`
+and `font-variant` as their longhands composed back, '' where a longhand says
+what the shorthand cannot, and `font-stretch` as the `font-width` it is an
+alias of (`FONT_LEGACY_NAMES`, through `blockName` in the host). A system
+font sets every longhand to a marker that reads back as ''. The cascade's
+`readFontShorthand` is lenient and is no reader of this grammar, so
+**anything new `font` takes is read in both**, or a page reads back a value
+the text is not set in. A family is written unquoted where its words read
+back as it (`familyNameText`), which `getComputedStyle` reads too.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
