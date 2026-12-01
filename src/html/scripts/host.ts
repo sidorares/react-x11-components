@@ -3748,6 +3748,10 @@ export class DomHost {
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
   onLoadDelayed: ((on: boolean) => void) | null = null;
+  /** A script of the realm's own document a script reopened and wrote
+   *  into, run as a classic script of the realm's (`_frameRun`): set by the
+   *  runner, which holds the engine. */
+  runOwnScript?: (code: string, url: string, element: Element) => void;
   /** The source of a classic script a frame's document holds, asked for as
    *  this document's script would be (its runner's `_scriptFrom`): what a
    *  script-created parser waits at (`_frameDrive`). Null where it did not
@@ -14148,7 +14152,11 @@ export class DomHost {
    * (`fillDocument`).
    */
   private _frameWrite(doc: Document, markup: string): boolean {
-    if (doc === this.document || !this._documents.has(doc)) return false;
+    // the realm's own, reopened once its parse ended, where the runner runs
+    // its scripts as the realm's (`runOwnScript`); and a frame's of it
+    if (doc === this.document) {
+      if (!this.runOwnScript) return false;
+    } else if (!this._documents.has(doc)) return false;
     if (this._xml.has(doc) || !this.entries) return false;
     let parser = this._openParsers.get(doc);
     if (!parser) {
@@ -14212,7 +14220,9 @@ export class DomHost {
       DomUtils.appendChild(doc, kid);
     }
     if (!made.length) return;
-    this._scriptOpened.add(doc);
+    // a script a page's script puts in the realm's own document is the
+    // realm's to prepare, as any is (`_prepareScript`)
+    if (doc !== this.document) this._scriptOpened.add(doc);
     for (const node of made) {
       if (node instanceof Element && tagOf(node) === 'script') {
         this._frameParserMade.add(node);
@@ -14397,7 +14407,11 @@ export class DomHost {
     if (!text) return;
     parser.running.push(el);
     try {
-      this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+      // the realm's own document's, as a script of its own, globals and all
+      if (doc === this.document) this.runOwnScript?.(text, url, el);
+      else {
+        this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+      }
     } finally {
       parser.running.pop();
     }
@@ -14851,6 +14865,9 @@ export class DomHost {
   private _prepareScript(el: Element): void {
     const exec = this.entries?.exec;
     if (!exec || this.inert.has(el) || !isStyleOrScript(el)) return;
+    // one a reopened document's parser made is that parser's to run
+    // (`_frameDrive`)
+    if (this._frameParserMade.has(el)) return;
     if (!this._inDocument(el)) {
       this._prepareFrameScript(el);
       return;

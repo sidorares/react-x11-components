@@ -1120,6 +1120,23 @@ test('document.write once the parse is over opens the document and replaces it, 
   assert.equal(doc.byId('a'), null, 'the document was replaced');
 });
 
+test('a document a script reopens once its parse is over runs the scripts written into it, in order and as its own', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body><p id="a">a</p>' +
+      '<script>addEventListener("load", function () { setTimeout(function () {' +
+      '  document.open();' +
+      '  document.write(\'<p id="out"></p><script src="lib.js"><\\/script>\');' +
+      '  document.write(\'<script>var fromInline = 2; document.getElementById("out").textContent = [typeof fromLib === "number" ? fromLib : "none", fromInline].join(",");<\\/script>\');' +
+      '  document.close();' +
+      '}, 30) });</script></body></html>',
+    { scripts: { 'https://example.test/dir/lib.js': 'var fromLib = 1;' } },
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), '1,2');
+  assert.equal(doc.byId('a'), null, 'the document was replaced');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

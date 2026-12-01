@@ -361,6 +361,9 @@ export class ScriptRunner {
       this._scriptFrom(url, element, false).then((judged) =>
         judged ? judged.text : null,
       );
+    // and a script of this document a script reopened, as one of its own
+    this.host.runOwnScript = (code, url, element) =>
+      void this.engine.exec(code, url, this.host.idOf(element));
     this.host.onLoadDelayed = (on) => {
       if (on) this._delaying += 1;
       else this._delayed();
