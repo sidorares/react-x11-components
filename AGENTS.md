@@ -8115,7 +8115,19 @@ cascade computes the style again with each such value at the animation
 origin (`transitionedCustom`), and lays the other fields in transition over
 that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
 notes by a style is carried to that second style in
-`transferTransitioned`**, or it is noted of a style nothing keeps.
+`transferTransitioned`**, or it is noted of a style nothing keeps. A
+`font-size` in transition is computed again the same way, as a computed
+declaration there, since every `em`, `ex` and `lh` of the element, and a
+`rem` of the root's, measures the size drawn: `width: 1em` read the size the
+transition ran to. **Anything new a transition runs that other declarations
+measure in joins that second pass**, or what reads it reads its end.
+
+**What an animation changes reaches the children that take it as
+`inherit`**, whether the property is inherited or not
+(`INHERITS_EXPLICITLY`, noted as a declaration of `inherit` is applied,
+read by `_animationReach`): a frame restyles what holds an animated element
+only where the property inherits, so `height: inherit` under a parent whose
+height ran kept the height it started at, after the end too.
 
 **A starting style stands for the style an element had where the
 document drew none of it** (CSS Transitions 2, 3.1; `_startingStyle`,

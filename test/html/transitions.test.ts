@@ -1172,3 +1172,30 @@ test('a registered custom property runs as its syntax, and a property reading it
   assert.strictEqual(doc.style('a').width, 120);
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
+
+test('a font size in transition is the size an em of the element measures, and a height in transition reaches the children that inherit it', async (t) => {
+  // the transition origin is a cascade origin: `width: 2em` is two of the
+  // font size drawn, not the one it runs to (CSS Transitions 1, 3)
+  const doc = await holding(
+    t,
+    '<style>#a { font-size: 10px; width: 2em; height: 10px;' +
+      ' transition: font-size 160ms linear } #a:hover { font-size: 20px }' +
+      ' #o { height: 40px; transition: height 160ms linear }' +
+      ' #o:hover { height: 0 } #o div { height: inherit }</style>' +
+      '<div id="a">a</div><div id="o"><div><div id="i">x</div></div></div>',
+  );
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  assert.ok(near(doc.style('a').fontSize, 15), `${doc.style('a').fontSize}`);
+  assert.ok(near(doc.style('a').width as number, 30), 'two of the 15px drawn');
+  await doc.at(176);
+  assert.ok(near(doc.style('a').width as number, 40));
+  doc.hover('o');
+  await act();
+  await doc.at(260);
+  const half = doc.style('i').height as number;
+  assert.ok(half > 0 && half < 40, `follows its parent's: ${half}`);
+  await doc.at(400);
+  assert.strictEqual(doc.style('i').height, 0, 'and ends where it ends');
+});
