@@ -4199,6 +4199,22 @@ line keeps the height it had. A line's over side is the frame's top in both
 vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
 the start trims the under side.
 
+**A multicol container's `text-box-trim` is the columns', and is decided as
+they are filled** (`trimmedColumns`, CSS Inline 3, 5.1). `trimTextBox` leaves
+a multicol container alone, since the strip is laid out before it is cut:
+`fill` takes the trim off the line each column starts with (`trimStart`,
+which lifts the column's top) and off the one it ends with (`trimEnd`, which
+a line is measured less when the fit is asked), so a line that fits only
+trimmed stays. The first column's top is the container's first formatted
+line alone (`firstFormattedLine`). Two things are load-bearing. **The
+innermost box that trims a side decides it at a break**: the container
+trims, a box inside that clones its edges trims, and one that trims the
+side and does not clone keeps the line whole, as Blink and Gecko have it
+(WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
+trimmed already is trimmed no more** (`columnLineTrim` asks
+`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
+yet.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that

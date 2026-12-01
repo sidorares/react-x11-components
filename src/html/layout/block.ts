@@ -5022,7 +5022,16 @@ function layoutBoxAt(
   else if (columns) {
     finishHeight(
       box,
-      layoutColumns(box, columns, withFloats, columnLimit(box)),
+      layoutColumns(
+        box,
+        columns,
+        withFloats,
+        columnLimit(box),
+        box.contentY,
+        false,
+        undefined,
+        ctx.fonts,
+      ),
     );
   } else {
     if (box.style.columns) forgetColumns(box);
@@ -6006,6 +6015,32 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
     }
   }
   return height;
+}
+
+/**
+ * What `text-box-trim` takes off a line at a column's top, `end` false, or
+ * at its foot (`trimmedColumns` in the multicol layout): the half leading
+ * and the face's room past the edge `text-box-edge` names, as
+ * `trimTextBox` takes them off a box's first and last lines. Nothing where
+ * a box in the line's block trimmed that side of it already, the innermost
+ * trim winning (CSS Inline 3, 5.1).
+ */
+export function columnLineTrim(
+  fonts: FontsLike,
+  line: LineBox,
+  block: Box,
+  end: boolean,
+): number {
+  if ((end ? END_TRIMMED : START_TRIMMED).has(line)) return 0;
+  return end
+    ? line.height - line.baseline - edgeMetric(fonts, block.style, false)
+    : line.baseline - edgeMetric(fonts, block.style, true);
+}
+
+/** A block container's first formatted line, which its `text-box-trim`
+ *  trims (`edgeLine`), or null where it has none. */
+export function firstFormattedLine(box: Box): LineBox | null {
+  return edgeLine(box, false)?.line ?? null;
 }
 
 /** The floats' foot that a `<br>` clearing them was put below
