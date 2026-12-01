@@ -30208,6 +30208,9 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        // what moves a heading's level, and where that stops (`headingLevel`)
+        headingOffset: unsigned(0),
+        headingReset: FLAG,
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
@@ -40624,8 +40627,9 @@ export function installDom(
         : null;
     if (
       !view ||
-      (typeof SharedArrayBuffer === 'function' &&
-        view.buffer instanceof SharedArrayBuffer)
+      // a shared memory's, whose constructor may be no global here
+      Object.prototype.toString.call(view.buffer) ===
+        '[object SharedArrayBuffer]'
     ) {
       throw new TypeError('The chunk is not a BufferSource.');
     }
@@ -55340,6 +55344,14 @@ export function installDom(
       });
     }
   }
+
+  // A realm whose agent cluster is not cross-origin isolated at all has no
+  // `SharedArrayBuffer` constructor (HTML 7.1.2.1, "none"): one whose top-level
+  // document asked for isolation keeps it, in the "logical" mode that is all
+  // one process can give, where `crossOriginIsolated` is false and a
+  // `SharedArrayBuffer` is still no message's. What the facade reads of it is
+  // read before this, or behind a `typeof`.
+  if (call('isolationMode') !== 'logical') delete (G as Any).SharedArrayBuffer;
 
   // What a frame's window shares with this one (`frameWindowOf`): every
   // global defined as a value, as it is before any page code runs.
