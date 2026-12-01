@@ -1050,6 +1050,15 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('a doctype with no name is named the empty string', async () => {
+  const doc = await hosted(
+    '<!DOCTYPE><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = JSON.stringify(document.doctype.name);' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), '""');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
