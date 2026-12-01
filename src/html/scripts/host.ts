@@ -4544,6 +4544,12 @@ export class DomHost {
       };
       walk(this.document.children);
     }
+    // the links it made that ask for what no one else does, a prefetch, a
+    // module or a preload of the page's own (`_preloadLink`), as a link a
+    // script put in is: the first time, all of them before the scripts
+    this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
+    this._linksSwept = true;
+    if (this._disposed) return null;
     if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
@@ -4609,6 +4615,25 @@ export class DomHost {
   /** Whether the media the parser made before the scripts began have been
    *  told to the page (`parserInserted`). */
   private _mediaSwept = false;
+
+  /** Whether the links the parser made before the scripts began have been
+   *  asked for (`parserInserted`). */
+  private _linksSwept = false;
+  private readonly _linksAsked = new WeakSet<Element>();
+
+  /** Each `<link>` in what the parser made, asked for as one a script puts
+   *  in is (`_preloadLink`); a template's content is in no document. */
+  private _parsedLinks(nodes: readonly AnyNode[]): void {
+    for (const node of nodes) {
+      if (this._disposed) return;
+      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (node.name === 'link') {
+        if (this._linksAsked.has(node)) continue;
+        this._linksAsked.add(node);
+        this._preloadLink(node);
+      } else this._parsedLinks(node.children);
+    }
+  }
 
   /** The document's render-blocking element set (HTML 3.1.6), which the
    *  page's frames ask about (`renderBlocked`). */
@@ -14973,6 +14998,7 @@ export class DomHost {
           mode: 'no-cors',
           credentials: 'include',
           destination: '',
+          initiator: 'link',
         },
         new AbortController().signal,
       ).then(
@@ -15028,20 +15054,38 @@ export class DomHost {
       );
       return;
     }
-    this._seams
-      .fetch(
-        { url: this._resolve(href), method: 'GET', headers: [], body: null },
-        new AbortController().signal,
-      )
-      .then(
-        (response) => {
-          release(response);
-          tell(
-            response.status >= 200 && response.status < 300 ? 'load' : 'error',
-          );
-        },
-        () => tell('error'),
-      );
+    // a module, in CORS, timed as Resource Timing has it for one: `other`
+    let url: string;
+    try {
+      url = this._resolve(href);
+    } catch {
+      return;
+    }
+    const cors = el.attribs.crossorigin;
+    this._fetchFor(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'cors',
+        credentials:
+          cors !== undefined && cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        destination: 'script',
+        initiator: 'other',
+      },
+      new AbortController().signal,
+    ).then(
+      (response) => {
+        release(response);
+        tell(
+          response.status >= 200 && response.status < 300 ? 'load' : 'error',
+        );
+      },
+      () => tell('error'),
+    );
   }
 
   /**
