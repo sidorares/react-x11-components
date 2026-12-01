@@ -2120,15 +2120,23 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
-**Tab's order is not the document's where a popover is showing**
-(`popoverOrder`, HTML 6.6.3). A popover shown with an invoker is a focus
-navigation scope of its own, the popover first, and goes straight after its
-invoker and what that holds, wherever it is in the document, one inside
-another as they nest. The stops stay in the document's order, which the
-binary search for a place that is no stop stands on, and `stepFrom` reorders
-them as it is asked; so **anything new that walks the stops for Tab goes
-through `stepFrom`**, or a menu's items are reached where the menu is in the
-markup and not after its button.
+**Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
+6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
+popover shown with an invoker are focus navigation scopes. In each, what has a
+positive `tabindex` goes first, by its value, then the rest in the flat tree's
+order; an owner stands among its parent scope's items by its own `tabindex`, a
+host or a slot with none at 0, and what it holds follows straight after it. A
+popover goes straight after its invoker and what that holds, wherever it is in
+the document. What a host with a negative `tabindex` holds, and a host that
+delegates its focus, are in the order and passed over. The stops stay in the
+document's order, which the binary search for a place that is no stop stands
+on, and `stepFrom` reorders them as it is asked; so **anything new that walks
+the stops for Tab goes through `stepFrom`**, or a menu's items are reached where
+the menu is in the markup and not after its button, and a slot's `tabindex=1`
+is read as nothing. A positive `tabindex` orders only within the document:
+running off its end, the window's order, which reads it as 0, goes on. A
+document with no positive `tabindex` and no scope but its own takes the stops
+as they are, with no sort (`scoped`).
 
 **`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
 CSS Scoping 1): the focused element, and each shadow host whose shadow tree
@@ -4848,10 +4856,12 @@ things are load-bearing:
   and its neighbours — because a box per link is a node core walks on every
   hit test and paint. So Tab inside the document is the root's `onKeyDown`,
   in the markup's order, and only running off the end is left to core.
-- **Widgets and stops are mounted in the document's order**, since core's
-  own cycle, which takes Tab into the document and out of it, goes by tree
-  order. The merge is in `index.ts`; the first test in
-  `test/html/focus.test.ts` fails without it.
+- **Widgets and stops are mounted in Tab's order** (`tabOrder`), since
+  core's own cycle, which takes Tab into the document and out of it, goes by
+  tree order: so it comes in at the document's first, a positive `tabindex`
+  first, and leaves after its last. The merge is in `index.ts`; the first
+  test in `test/html/focus.test.ts` fails without it, and the tabindex test
+  in `test/html/forms.test.ts` without the order.
 - **Nothing it changes may repaint the document.** An unfocused stop is a
   point (a box of no size damages nothing as it mounts), `watchStops` is in
   `selfDamagedProps`, and the root's `tabIndex` is guessed from the source

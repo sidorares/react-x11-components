@@ -2740,8 +2740,9 @@ metric(
     // sequential navigation. None was read, so the native `<select
     // tabindex="-1" aria-hidden="true">` Radix keeps beside the picker it
     // draws — cut to nothing — was a stop the eye could not find, and Space
-    // on it opened an empty menu. A positive one is not handed over: it
-    // would put a page's control ahead of the application's own.
+    // on it opened an empty menu. A positive one orders the document's
+    // own controls, and is not handed over: it would put a page's control
+    // ahead of the application's own.
     const result = await renderX11(
       h(
         'box',
@@ -2791,11 +2792,12 @@ metric(
     }
     // From the field `autofocus` took, which is no stop, Tab goes on from
     // where it is, as a browser's does; past the last, the window's order
-    // brings it round to the first.
+    // brings it round to the first in Tab's order, the positive one, since
+    // the widgets are mounted in that order (HTML 6.6.3).
     assert.deepStrictEqual(
       stops,
-      ['late', 'last', 'first', 'late'],
-      'Tab passes the negative ones, and a positive one stays where it is',
+      ['last', 'late', 'first', 'last'],
+      'Tab passes the negative ones, and a positive one goes first',
     );
     // `aria-hidden` on the element or around it keeps the widget from an
     // assistive technology: on the box it is mounted in, which core leaves
