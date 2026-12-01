@@ -1128,6 +1128,96 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
   }
 });
 
+test('a box drawn through a matrix reaches where the matrix draws it', async () => {
+  // A turn, a scale or a skew is paint's, so the boxes stay where layout put
+  // them, and what the scroll container reached was the box unturned.
+  // Chromium's scrollWidth and scrollHeight, from WPT's
+  // css-overflow/scrollable-overflow-transform-006 to -008: by the border
+  // box, through every matrix around it, and what spills past the start
+  // edges reaches nothing
+  const cases: [string, string, number, number][] = [
+    [
+      'r',
+      '<div style="width:200px;height:200px;transform:rotate(45deg)"></div>',
+      241,
+      241,
+    ],
+    [
+      's',
+      '<div style="width:200px;height:200px;transform:scale(2)"></div>',
+      300,
+      300,
+    ],
+    [
+      'n',
+      '<div style="width:200px;height:200px;transform:scale(0.5)">' +
+        '<div style="width:200px;height:200px;transform:scale(3)"></div></div>',
+      250,
+      250,
+    ],
+    [
+      'k',
+      '<div style="width:200px;height:200px;transform:skew(15deg,15deg)"></div>',
+      227,
+      227,
+    ],
+    // a move alone is layout's, which moved the box already
+    [
+      't',
+      '<div style="width:50px;height:50px;transform:translate(200px,300px)"></div>',
+      250,
+      350,
+    ],
+    ['u', '<div style="width:50px;height:50px"></div>', 100, 100],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .c{width:100px;height:100px;overflow:scroll;' +
+      'border:5px solid;scrollbar-width:none}</style>' +
+      cases
+        .map(([id, inner]) => `<div class="c" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of cases) {
+    const state = node.scrollStateOf(el(node, id));
+    assert.deepEqual(
+      [Math.round(state!.width), Math.round(state!.height)],
+      [width, height],
+      `#${id}`,
+    );
+  }
+});
+
+test('a transform changed in place moves how far its scroll container reaches', async () => {
+  // A transform is taken in place, with no layout, and what was kept of how
+  // far the container reached was what it read next: 100 for 250
+  // (css-overflow/scrollable-overflow-transform-dynamic-001)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .c{width:100px;height:100px;overflow:auto}</style>' +
+      '<div class="c" id="c"><div id="e" style="width:50px;height:50px;' +
+      'transform:translateX(20px)"></div></div>',
+    300,
+  );
+  assert.equal(node.scrollStateOf(el(node, 'c'))!.width, 100);
+  for (const [transform, width] of [
+    ['translateX(200px)', 250],
+    ['scale(4)', 125],
+  ] as const) {
+    await act(async () => {
+      el(node, 'e').attribs.style =
+        `width:50px;height:50px;transform:${transform}`;
+      node.touchDocument([
+        { type: 'attributes', target: el(node, 'e'), attributeName: 'style' },
+      ]);
+    });
+    assert.equal(
+      Math.round(node.scrollStateOf(el(node, 'c'))!.width),
+      width,
+      transform,
+    );
+  }
+});
+
 test("an outside list marker that hangs past a scroll container's edge is scrollable overflow", async () => {
   // A marker hangs off its item's border box at its start, and where that
   // is past the container's end, it scrolls (CSS Overflow 3, 2.2): a
