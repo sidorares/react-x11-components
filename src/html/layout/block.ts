@@ -2972,6 +2972,41 @@ function statedOuterWidth(box: Box, containingWidth: number): number {
  * `<div>` between two paragraphs is the case: its margins and theirs are
  * one margin, where they were stacked.
  */
+/**
+ * The empty blocks at the end of `box`, and at the end of its last child
+ * that is not empty, and so on down, whose margins collapse through each
+ * bottom edge to a box that trims its end (CSS Box 4, 3.3): their margins
+ * adjoin that end too, so each is put where the content before it ends,
+ * as the trimming box puts its own (`trailing`). A border, padding, a
+ * height or a formatting context of its own stops the walk, as it stops
+ * the margin.
+ */
+function trimEndThrough(box: Box): void {
+  for (let at: Box | null = box; at;) {
+    if (
+      at.kind === 'text' ||
+      at.borderBottom ||
+      at.padBottom ||
+      specifiedHeight(at) !== null ||
+      establishesBFC(at)
+    ) {
+      return;
+    }
+    const flow: Box[] = at.children.filter((c) => !c.outOfFlow && !c.isFloat);
+    let i: number = flow.length - 1;
+    while (i >= 0 && flow[i].kind !== 'text' && collapsesThrough(flow[i])) {
+      i -= 1;
+    }
+    // no border or padding below: the content ends where the box does
+    const end = at.y + at.height;
+    for (let j = i + 1; j < flow.length; j += 1) {
+      if (flow[j].y !== end) translate(flow[j], 0, end - flow[j].y);
+    }
+    const next: Box | null = i >= 0 ? flow[i] : null;
+    at = next && !isInlineLevel(next) && next.kind !== 'inline' ? next : null;
+  }
+}
+
 function collapsesThrough(box: Box): boolean {
   if (box.kind !== 'block' || box.height !== 0) return false;
   if (box.lines?.length || establishesBFC(box)) return false;
@@ -3040,6 +3075,10 @@ function layoutChildren(
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
   let trailing: Box[] | null = null;
+  /** The last child in flow that its margins do not collapse through:
+   *  where its own bottom margin reaches a trimmed end, so do the margins
+   *  of the empty blocks at its end (`trimEndThrough`). */
+  let lastSolid: Box | null = null;
   /** How many floats were placed before this box's content began, while
    *  nothing has yet fixed where the content is: a margin that collapses
    *  up through its top edge would take the ones placed since down with
@@ -3437,6 +3476,7 @@ function layoutChildren(
     open = false;
     trimStart = false;
     trailing = null;
+    lastSolid = child;
     y = child.y + child.height;
     pendingMargin = bottomOf(child);
     openFloats = Infinity;
@@ -3461,6 +3501,7 @@ function layoutChildren(
         if (empty.y !== y) translate(empty, 0, y - empty.y);
       }
     }
+    if (lastSolid) trimEndThrough(lastSolid);
   }
   // The last child's bottom margin collapses through the parent's bottom
   // edge unless a border, padding, a specified height or a formatting
