@@ -11009,11 +11009,16 @@ export class HtmlViewNode extends Node {
       // makes its content an inline box of floats and a footer that
       // clears them, and Chrome measures it from the floats' top
       const top = Math.min(block.y, CLEARED_FROM.get(block) ?? block.y);
+      const height = block.y + block.height - top;
+      // a block of no height gives it none, as Blink and Gecko have it: a
+      // `<span>` around an empty `<div>` is as wide as its lines (WPT's
+      // css/CSS2/normal-flow/block-in-inline-client-rects-001)
+      if (height <= 0) continue;
       bands.push({
         x: around.contentX,
         y: top,
         width: around.contentWidth,
-        height: block.y + block.height - top,
+        height,
       });
     }
     if (box.kind === 'break' && bands.length) {
