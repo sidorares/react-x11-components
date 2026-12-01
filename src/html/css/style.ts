@@ -14,6 +14,7 @@
 //    correct at every width, which is the whole of the resize story.
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
+import { MIXED_PASSIVE } from './passive-mix.js';
 import {
   AUTO,
   alphaOf,
@@ -11876,6 +11877,9 @@ export function animatedFields(
   if (TRANSITION_LONGHANDS[prop] || prop === 'transition') return null;
   const color = COLOR_PROPS[prop];
   if (color) return [color];
+  // an offset property that runs runs in the passive record, an entry at a
+  // time (`passive-mix.ts`)
+  if (MIXED_PASSIVE.has(prop)) return ['passive'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -11933,6 +11937,8 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   ]) {
     for (const field of animatedFields(name) ?? []) fields.add(field);
   }
+  // and the passive record, whose offset properties run (`passive-mix.ts`)
+  fields.add('passive');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
   for (const field of SPACING_PARTS) {
     fields.delete(field as keyof ComputedStyle);
@@ -12304,6 +12310,12 @@ const RAY_SIZES = new Set([
 /** The last unit context a style's offset properties were read with, for
  *  one that inherits one of them, which is handed none. */
 let motionUnits: UnitContext | null = null;
+
+/** A style's motion path again, after an animation set its passive record
+ *  (`Cascade`'s computed declarations), in the units it was read with. */
+export function motionAgain(style: ComputedStyle, ctx: UnitContext): void {
+  motionOf(style, ctx);
+}
 
 /** A style's motion path (`style.motion`) from the offset properties in its
  *  passive record, which keeps them as written: null where `offset-path`
