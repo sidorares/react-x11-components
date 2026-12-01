@@ -8048,6 +8048,16 @@ that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
 notes by a style is carried to that second style in
 `transferTransitioned`**, or it is noted of a style nothing keeps.
 
+**An element taken out of the document has no transition and no
+animation left** (`_takenOut`, from the change records a refresh is told,
+CSS Transitions 1, 3; CSS Animations 1, 3): each of it and of all it holds
+is cancelled, and one put back, in the same place or under another parent,
+starts from no style, as one new to the document does, so a transition of a
+moved element goes straight to its end. The mark is the style the tree had
+for it (`_movedOut`), which is gone once it is styled again. And a
+`::before` or an `::after` that comes to generate no box, `content: none`,
+has its transitions cancelled, as one of an element not displayed does.
+
 **A starting style stands for the style an element had where the
 document drew none of it** (CSS Transitions 2, 3.1; `_startingStyle`,
 `UNRENDERED`). `Cascade.previous` answers `UNRENDERED` for the first

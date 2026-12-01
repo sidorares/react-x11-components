@@ -1172,3 +1172,43 @@ test('a registered custom property runs as its syntax, and a property reading it
   assert.strictEqual(doc.style('a').width, 120);
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
+
+test('an element taken out of the document and put back, and a ::before that comes to generate no box, have no transition left', async (t) => {
+  const doc = await holding(
+    t,
+    '<style>.t { margin-left: 100px; transition: margin-left 160ms linear }' +
+      ' .t.on { margin-left: 200px } #a::before { content: "x";' +
+      ' margin-left: 0; transition: margin-left 160ms linear }' +
+      ' #a.on::before { margin-left: 100px } #a.off::before { content: none }' +
+      '</style><div id="p"><div id="m" class="t">m</div></div><div id="q">' +
+      '</div><div id="a">a</div>',
+  );
+  const m = findById(doc.el.document, 'm')!;
+  m.attribs.class = 't on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: m, attributeName: 'class', oldValue: 't' },
+  ]);
+  await doc.at(80);
+  const midway = doc.style('m').marginLeft;
+  assert.ok(midway !== 200, `running: ${midway}`);
+  // moved to another parent: cancelled, and at its end at once
+  const p = findById(doc.el.document, 'p')!;
+  const q = findById(doc.el.document, 'q')!;
+  p.children.splice(p.children.indexOf(m), 1);
+  q.children.push(m);
+  m.parent = q;
+  doc.el.touchDocument([
+    { type: 'childList', target: p, addedNodes: [], removedNodes: [m] },
+    { type: 'childList', target: q, addedNodes: [m], removedNodes: [] },
+  ]);
+  await act();
+  assert.strictEqual(doc.style('m').marginLeft, 200);
+  const a = findById(doc.el.document, 'a')!;
+  a.attribs.class = 'on';
+  doc.el.touchDocument();
+  await doc.at(160);
+  a.attribs.class = 'on off';
+  doc.el.touchDocument();
+  await doc.at(240);
+  assert.strictEqual(doc.clock.pending, false, 'nothing left to run');
+});
