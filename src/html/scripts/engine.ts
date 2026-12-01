@@ -1963,6 +1963,19 @@ export class ScriptEngine {
     }
   }
 
+  /** The engines entered, outermost first, of every realm in the process:
+   *  one realm's code that calls into another's objects enters nothing of
+   *  that one's, so the last is the realm whose code is running. */
+  private static _entered: ScriptEngine[] = [];
+
+  /** The realm whose code is running now (HTML's incumbent realm, as near
+   *  as entries tell it): the engine entered last, or null outside every
+   *  entry. What a document of one realm asks of another's — a frame sent
+   *  somewhere through its `location` — is that realm's to have asked. */
+  static get incumbent(): ScriptEngine | null {
+    return ScriptEngine._entered[ScriptEngine._entered.length - 1] ?? null;
+  }
+
   /** Whether the page's code is running: an entry under way, inside which
    *  the host is in one of its ops, or in what the page called. */
   get running(): boolean {
@@ -2114,7 +2127,13 @@ export class ScriptEngine {
   /** An entry begins: the outermost one is a task (`entered`), whose clock
    *  starts. What it answers is what `_leave` puts back. */
   private _enter(): EntryMark {
-    const mark = { depth: this._depth, ops: this._ops, page: this._inPage };
+    const mark = {
+      depth: this._depth,
+      ops: this._ops,
+      page: this._inPage,
+      entered: ScriptEngine._entered.length,
+    };
+    ScriptEngine._entered.push(this);
     if (this._depth++ === 0) {
       this._options.entered?.();
       this._taskFrom = this._since = taskClock.now();
@@ -2133,6 +2152,7 @@ export class ScriptEngine {
     if (this._ops > mark.ops) this._interrupted = true;
     this._ops = mark.ops;
     this._depth = mark.depth;
+    ScriptEngine._entered.length = mark.entered;
     if (this._depth) this._stretch(mark.page);
     else {
       this._inPage = false;
@@ -2391,6 +2411,8 @@ interface EntryMark {
   depth: number;
   ops: number;
   page: boolean;
+  /** How many engines were entered (`ScriptEngine.incumbent`). */
+  entered: number;
 }
 
 /** A blob URL, which a module may be imported from (`_blobModule`). */
