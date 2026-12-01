@@ -5447,6 +5447,18 @@ function centralBaseline(style: ComputedStyle): boolean {
   );
 }
 
+/** How far a vertical box's dominant baseline is above the alphabetic one
+ *  its frame lays its lines out on: the central one's lift where its text
+ *  is not set sideways (`centralBaseline`), and none for a horizontal box,
+ *  whose dominant baseline is the alphabetic one. What a baseline across a
+ *  flex or grid container's columns is lined up by (CSS Box Alignment 3,
+ *  9.1, by the item's `dominant-baseline`). */
+export function dominantLift(fonts: FontsLike, style: ComputedStyle): number {
+  return style.writingMode !== 'horizontal-tb' && centralBaseline(style)
+    ? centralLift(fonts, style)
+    : 0;
+}
+
 /** Whether an inline box's font has another central baseline than its
  *  parent's, which a vertical line lines it up by (`centralBaseline`). */
 function offCentre(fonts: FontsLike, box: Box): boolean {

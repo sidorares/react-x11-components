@@ -10508,7 +10508,12 @@ line the strut's descent wider, which the root's width now shows. An
 inline box, and an atomic with a baseline of its own, in another font is
 raised by how far apart the two fonts' central baselines are
 (`centralLift`, `offCentre`), so a 30px span in a 60px line shares its
-middle. Six
+middle.
+**So anything that reads a vertical box's first baseline from its frame
+for alignment takes `dominantLift` off it**, as a grid's column baselines
+do (`alignColumnBaselines`): `firstBaselineIn` answers the alphabetic one,
+and items lined up by it came out a few pixels apart by their sizes.
+Six
 things are load-bearing.
 
 - **A box in a frame has its style turned** (`framedStyle`): its physical

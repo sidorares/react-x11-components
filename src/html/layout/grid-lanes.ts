@@ -737,6 +737,7 @@ export function layoutGridLanes(
       style,
       rtl,
       (item) => laneOf.get(item) ?? item.col,
+      ctx.engine,
     );
   }
   placed.forEach((p, k) => {
