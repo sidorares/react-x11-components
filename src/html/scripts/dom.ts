@@ -7189,7 +7189,7 @@ export function installDom(
   const markPaint = (name: string, paintTime: number): void => {
     noteEntry(resourceTiming.internals.paint(name, paintTime));
   };
-  const notePaints = (): void => {
+  const notePaints = (paintTime: number): void => {
     if (contentfulPaintMarked) return;
     let state: unknown;
     try {
@@ -7199,7 +7199,6 @@ export function installDom(
       return;
     }
     if (state !== 1 && state !== 2) return;
-    const paintTime = now();
     if (!firstPaintMarked) {
       firstPaintMarked = true;
       markPaint('first-paint', paintTime);
@@ -7213,6 +7212,54 @@ export function installDom(
         // no view
       }
     }
+  };
+  /**
+   * Largest Contentful Paint 1, 3.4, at each rendering opportunity: the
+   * host walks what the document paints (`HtmlViewNode.contentCandidates`)
+   * and answers the largest candidate this frame paints for the first time
+   * where it is larger than every one before, and a paint that brings one
+   * wakes a frame (`DomHost.renderingMoved`). Its entries are kept apart
+   * from the timeline's (`lcpEntries`): they are for an observer's
+   * `buffered` alone (Performance Timeline 2, `availableFromTimeline`).
+   */
+  const lcpEntries: Any[] = [];
+  const lcpUrl = (url: string): string => {
+    try {
+      return new URL(url, document.baseURI).href;
+    } catch {
+      return url;
+    }
+  };
+  const noteLargestPaint = (paintTime: number): void => {
+    let taken: unknown;
+    try {
+      taken = call('lcp');
+    } catch {
+      return;
+    }
+    if (typeof taken !== 'string') return;
+    const [id, size, url, loadTime] = JSON.parse(taken) as [
+      number,
+      number,
+      string,
+      number,
+    ];
+    const el = wrap(id);
+    const entry = resourceTiming.internals.largestPaint({
+      paintTime,
+      // found by the walk this update asked for, a moment after its time
+      loadTime: Math.min(loadTime, paintTime),
+      size,
+      id: el ? String(el.getAttribute?.('id') ?? '') : '',
+      // as the document resolves it
+      url: url ? lcpUrl(url) : '',
+      element: () =>
+        el && el.isConnected && documentFullyActive(el.ownerDocument)
+          ? el
+          : null,
+    });
+    lcpEntries.push(entry);
+    queueEntry(entry);
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
    *  "autofocus processed flag"), as the host last said: no frame asks
@@ -7245,7 +7292,11 @@ export function installDom(
       return;
     }
     // the first unblocked frame is the document's first paint
-    notePaints();
+    // one rendering update, one time: a first contentful paint and the
+    // largest painted with it are marked at the same
+    const paintTime = now();
+    notePaints(paintTime);
+    noteLargestPaint(paintTime);
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
     if (revealOwed) reveal();
@@ -36788,6 +36839,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'largest-contentful-paint',
       'mark',
       'measure',
       'paint',
@@ -36812,6 +36864,7 @@ export function installDom(
       if (options.buffered) {
         for (const entry of [
           ...entries,
+          ...lcpEntries,
           ...resourceTiming.internals.buffer(),
         ]) {
           if (this._types.has(entry.entryType)) this._queue.push(entry);
@@ -38722,6 +38775,7 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    'LargestContentfulPaint',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)

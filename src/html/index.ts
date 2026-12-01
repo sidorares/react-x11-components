@@ -1909,6 +1909,8 @@ export function makeHtmlHandle(
       nodeRef.current?.revealSkipped(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
+    contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
+    contentKey: () => nodeRef.current?.contentKey() ?? '',
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,

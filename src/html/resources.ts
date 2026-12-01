@@ -614,6 +614,10 @@ export class ResourceStore {
     if (!synchronous) this._arrived(url, entry);
   }
 
+  /** How many resources have been told of, which what reads the store's
+   *  images by a key goes by (`HtmlViewNode.contentKey`). */
+  arrivals = 0;
+
   /** An image's pixels are in. */
   private _arrived(url: string, entry: Entry, what: ResourceChange = 'image') {
     this._tell(
@@ -646,6 +650,7 @@ export class ResourceStore {
     layout: boolean,
     lazily?: string,
   ): void {
+    this.arrivals += 1;
     if (!entry.quiet) this._changed(what, layout, lazily);
   }
 
