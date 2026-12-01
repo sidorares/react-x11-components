@@ -556,7 +556,16 @@ export function layoutGrid(
     item.min = narrowest + extra;
     item.max = widest + extra;
   };
-  const colTracks = cols.map((track) => sizing(track, contentWidth));
+  // a percentage of a width a probe of the grid's narrowest lays it out at
+  // is of no width known, and is treated as `auto` (CSS Grid 1, 7.2.1):
+  // of the probe's nothing, `grid-template-columns: 25%` made a
+  // `min-content` grid as narrow as nothing
+  const colTracks = cols.map((track) =>
+    sizing(
+      track,
+      ctx.probing && contentWidth === MIN_CONTENT_PROBE ? NaN : contentWidth,
+    ),
+  );
   const sizeCols = (): { widths: number[]; lefts: number[] } => {
     const colItem = (item: Item): TrackItem => ({
       start: item.col,

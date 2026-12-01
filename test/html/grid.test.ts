@@ -2847,3 +2847,24 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
 });
+
+test('a percentage track of a grid sized by its content is of no width, and sized as auto', async () => {
+  // CSS Grid 1, 7.2.1: a grid's narrowest is found with no width known,
+  // and a percentage track of it is `auto` there. Of the probe's nothing,
+  // `grid-template-columns: 25%` made a `min-content` grid as narrow as
+  // nothing (WPT's css-grid/layout-algorithm/
+  // grid-percentage-of-indefinite-track-size-001 and -auto-track-size-001,
+  // grid-container-percentage-001)
+  const { node } = await render(
+    '<style>body{margin:0;font:10px/1 monospace}</style>' +
+      '<div id="g" style="display:grid;width:min-content;' +
+      'grid-template-columns:25%"><div id="i">XXX<br>XXX</div></div>' +
+      '<div id="m" style="display:grid;width:min-content;' +
+      'grid-template-columns:minmax(min-content,25%)"><div>XXX</div></div>',
+  );
+  const el = view(node);
+  const g = boxOf(el, 'g');
+  assert.ok(g.width > 0, `as wide as its content: ${g.width}`);
+  // its content's narrowest, as a `min-content` maximum makes it
+  assert.strictEqual(g.width, boxOf(el, 'm').width);
+});
