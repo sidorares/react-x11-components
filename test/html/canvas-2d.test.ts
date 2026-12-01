@@ -382,6 +382,68 @@ test('a canvas stores its own colour space, and its pixels are read, put and dra
   near(out[5] as number[], [204, 51, 204, 255], 'filled in linear light');
 });
 
+test("a context's url() filter runs the <filter> it names in the canvas's document, and one in a link drawing in currentColor taints the canvas", async () => {
+  // WPT's manual/filters/2d.filter.function-then-svg-reference and its
+  // svg-*-filter-visited-color-taints: a url() ran nothing, so the canvas
+  // drew red and was never tainted
+  const out = (await inPage(
+    `var fill = function (filter) {
+       var c = document.createElement('canvas'); c.width = c.height = 50;
+       var y = c.getContext('2d');
+       y.filter = filter; y.fillStyle = 'red'; y.fillRect(0, 0, 50, 50);
+       try { return Array.from(y.getImageData(25, 25, 1, 1).data); }
+       catch (e) { return e.name; }
+     };
+     return [fill('url(#green)'), fill('brightness(1.8) url(#green)'),
+       fill('url(#nothing)'), fill('url(#linked)'), fill('url(#plain)')];`,
+    `<svg width="0" height="0">
+       <filter id="green" color-interpolation-filters="sRGB">
+         <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 1  0 0 0 0 0  0 0 0 0 1"/>
+       </filter>
+       <filter id="plain"><feFlood flood-color="currentColor"/></filter>
+     </svg>
+     <a href=""><svg width="0" height="0">
+       <filter id="linked"><feFlood flood-color="currentColor"/></filter>
+     </svg></a>`,
+  )) as unknown[];
+  assert.deepEqual(out.slice(0, 4), [
+    [0, 255, 0, 255],
+    [0, 255, 0, 255],
+    // a url() that names no <filter> has the whole list ignored
+    [255, 0, 0, 255],
+    'SecurityError',
+  ]);
+  // out of a link, currentColor floods in the <filter>'s own colour, and
+  // the canvas is read as any other
+  const plain = out[4] as number[];
+  assert.equal(plain[3], 255);
+  assert.notDeepEqual(plain, [255, 0, 0, 255]);
+});
+
+test('a float16 canvas keeps what is put in it past its gamut, until something draws', async () => {
+  // WPT's color-type/2d.color.type.*.f16*: a float16 canvas was bytes, so
+  // Display P3's (5, 250, 128), which is out of sRGB, came back clipped,
+  // and sRGB's (5, 250, 128) came back from a P3 canvas a few levels off
+  const out = (await inPage(
+    `var put = function (space, from, into) {
+       var c = document.createElement('canvas'); c.width = c.height = 2;
+       var y = c.getContext('2d', { colorType: 'float16', colorSpace: space });
+       y.putImageData(new ImageData(new Uint8ClampedArray([5, 250, 128, 255]), 1, 1, { colorSpace: from }), 1, 1);
+       var read = function () {
+         return Array.from(y.getImageData(1, 1, 1, 1, { colorSpace: into }).data);
+       };
+       var first = read();
+       y.fillStyle = '#000'; y.fillRect(0, 0, 1, 1);
+       return [first, read()];
+     };
+     return [put('srgb', 'display-p3', 'display-p3'), put('display-p3', 'srgb', 'srgb')];`,
+  )) as number[][][];
+  assert.deepEqual(out[0][0], [5, 250, 128, 255]);
+  assert.deepEqual(out[1][0], [5, 250, 128, 255]);
+  // a draw anywhere leaves what the bitmap's bytes hold: clipped to sRGB
+  assert.ok(out[0][1][0] > 100, `${out[0][1]}`);
+});
+
 test("roundRect's radii are points or numbers, and a negative side winds it back", async () => {
   const out = await inPage(
     `x.fillStyle = '#f00'; x.fillRect(0, 0, 100, 50);

@@ -1,7 +1,7 @@
 // <Html> — tables.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { cleanup, expectPixel, pixelAt } from 'react-x11/test';
+import { act, cleanup, expectPixel, pixelAt } from 'react-x11/test';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -367,6 +367,32 @@ test('a collapsed border on a line between two pixels starts on one', async () =
       [0, 25],
       [75, 25],
     ],
+  );
+});
+
+test('a collapsed border takes the colour a cell is restyled to', async () => {
+  // The grid's borders are chosen once for the table, from all that meets
+  // on each line (`collapseTable`), and a colour is a restyle in place,
+  // which kept the old choice: the cell's border stayed green
+  // (CSS2/tables/border-collapse-dynamic-cell-002)
+  const { node } = await render(
+    '<table style="border-collapse:collapse"><tr>' +
+      '<td style="border:10px solid #00ff00">a</td>' +
+      '<td id="c" style="border:11px solid #00ff00">b</td></tr></table>',
+  );
+  const el = view(node);
+  const c = findById(el.document, 'c')!;
+  await act(async () => {
+    c.attribs.style = 'border:11px solid #00ff00;border-color:#ffff00';
+    el.touchDocument([
+      { type: 'attributes', target: c, attributeName: 'style' },
+    ]);
+  });
+  await act();
+  const fills = await fillsOf(el);
+  assert.ok(
+    fills.some((f) => f.style === parseColor('#ffff00')),
+    'the new colour drawn',
   );
 });
 
@@ -967,6 +993,36 @@ metric(
       `the column as wide as the row taken out: ${a.width}`,
     );
     assert.strictEqual(a.width, b.width);
+    const fills = await fillsOf(el);
+    assert.ok(
+      !fills.some((f) => f.style === parseColor('#ff0000')),
+      'its cell not drawn',
+    );
+  },
+);
+
+metric(
+  'a row group of visibility: collapse takes its rows out, whatever they say of themselves, and a height of its own goes with them',
+  async () => {
+    // CSS 2.1 17.5.5: a row in a group taken out is taken out, and its
+    // cells are not drawn (css-tables/visibility-collapse-row-group-001).
+    // And what a table's own height gave the rows taken out goes with them,
+    // as Blink and Gecko have it: 150px shared among three rows of 50 is
+    // 100px with one taken out (visibility-collapse-row-004)
+    const { node } = await render(
+      '<table id="t" style="border-spacing:0">' +
+        '<tbody style="visibility:collapse"><tr style="visibility:visible">' +
+        '<td style="padding:0;height:30px;background:#ff0000">a</td></tr>' +
+        '</tbody><tr><td id="c" style="padding:0;height:20px">c</td></tr>' +
+        '</table>' +
+        '<table id="u" style="border-spacing:0;height:150px">' +
+        '<tr><td style="padding:0">a</td></tr>' +
+        '<tr style="visibility:collapse"><td style="padding:0">b</td></tr>' +
+        '<tr><td style="padding:0">c</td></tr></table>',
+    );
+    const el = view(node);
+    assert.strictEqual(boxOf(el, 't').height, 20, 'the group taken out');
+    assert.strictEqual(boxOf(el, 'u').height, 100, 'a third of 150 gone');
     const fills = await fillsOf(el);
     assert.ok(
       !fills.some((f) => f.style === parseColor('#ff0000')),
