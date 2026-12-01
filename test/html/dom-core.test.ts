@@ -48,6 +48,29 @@ test('an element’s part names are a token list over its part attribute', async
   assert.deepEqual(out, [[0, true], 'a b', 'c d', ['c', 'd'], true]);
 });
 
+test(':link is an <a> or an <area> with an href, and :required a control required applies to', async () => {
+  // HTML 16.1; WPT selectors/pseudo-classes/link and required-optional-hidden
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend',
+       '<a id="a1" href="x"></a><area id="a2" href="x"><link id="a3" href="x">' +
+       '<a id="a4"></a><input id="i1" required><input id="i2" type="hidden" required>' +
+       '<input id="i3" type="checkbox" required>');
+     var links = Array.from(document.querySelectorAll(':link, :any-link'),
+       function (e) { return e.id; });
+     var i2 = document.getElementById('i2');
+     var req = [i2.matches(':required'), i2.matches(':optional')];
+     i2.type = 'text';
+     req.push(i2.matches(':required'),
+       document.getElementById('i1').matches(':required'),
+       document.getElementById('i3').matches(':required'));
+     return [links, req];`,
+  );
+  assert.deepEqual(out, [
+    ['a1', 'a2'],
+    [false, true, true, true, true],
+  ]);
+});
+
 test('a class list is an ordered set of the attribute’s tokens', async () => {
   const out = await inPage(
     `var el = document.createElement('p');
