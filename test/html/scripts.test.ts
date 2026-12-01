@@ -13312,6 +13312,23 @@ test('a media element loads its source where there is a network: its events, its
   assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
 });
 
+test('a media element whose source media-src refuses errors, after its violation', async () => {
+  const doc = await hosted(
+    '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p><script>' +
+      'var r = []; var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'addEventListener("securitypolicyviolation", function (e) { r.push("spv " + e.violatedDirective + " " + e.blockedURI); out(); });' +
+      'var v = document.createElement("video"); v.src = "data:video/mp4;base64,AAAA";' +
+      'v.onerror = function () { r.push("error " + v.error.code + " " + v.networkState); out(); };' +
+      'document.body.appendChild(v);' +
+      '</script>',
+    { network: true, answer: () => null },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('error'), 4000),
+    'spv media-src data|error 4 3',
+  );
+});
+
 test('a media element whose source is an HLS playlist hears its length and size from the playlists, as Safari tells them, where the playlist was a format error', async () => {
   const text = (url: string, type: string, body: string) => ({
     url,
