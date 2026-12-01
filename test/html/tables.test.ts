@@ -2249,6 +2249,41 @@ metric('a table of no cells is as wide as its caption can be', async () => {
   assert.ok(Math.abs(line.x - c.x) < 1, 'its text starts at its start');
 });
 
+test('the rows of a table with no columns span it and share its height', async () => {
+  // as in every engine (WPT's css-tables/table-rows-with-zero-columns): no
+  // spacing across, and down only where the table has a height of its own,
+  // so an empty table is as large as its borders (tbody-height-
+  // redistribution). The rows were not laid out, and stood at nothing.
+  const table = (id: string, attrs: string, rows: number) =>
+    `<table id="${id}" ${attrs}>` +
+    Array.from({ length: rows }, (_, i) => `<tr id="${id}${i}"></tr>`).join(
+      '',
+    ) +
+    '</table>';
+  const sized = 'style="box-sizing:border-box;width:60px;height:60px"';
+  const { node } = await render(
+    table('a', `cellspacing="0" ${sized}`, 2) +
+      table('b', `cellspacing="10" ${sized}`, 1) +
+      table('c', `cellspacing="10" border="5" ${sized}`, 2) +
+      table('e', 'style="border-spacing:10px;border:10px solid"', 1),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const { width, height } = boxOf(el, id);
+    return [width, height];
+  };
+  assert.deepStrictEqual(
+    [size('a0'), size('a1'), size('b0'), size('c0'), size('e')],
+    [
+      [60, 30],
+      [60, 30],
+      [60, 40],
+      [50, 10],
+      [20, 20],
+    ],
+  );
+});
+
 test('a column, or a column group, sets its columns in an auto table (CSS 2.1 17.5.2.2)', async () => {
   const { node } = await render(
     '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
