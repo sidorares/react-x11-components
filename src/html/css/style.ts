@@ -6915,6 +6915,14 @@ export function settleContentVisibility(
   style.containFromVisibility = bits & ~style.contain;
   style.contain |= bits;
   style.skipsContents = skips;
+  // and `auto` keeps the size it was last laid out at, as though its
+  // `contain-intrinsic-size` said `auto` both ways (CSS Containment 2, 4.1;
+  // csswg-drafts#8407): what it skips off screen keeps its size
+  if (style.contentVisibility === 'auto') {
+    style.containIntrinsicAutoWidth = true;
+    style.containIntrinsicAutoHeight = true;
+    INTRINSIC_AUTO.seen = true;
+  }
   if (skips) style.contain &= ~CONTAIN_INLINE_SIZE;
 }
 
