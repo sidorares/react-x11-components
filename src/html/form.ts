@@ -189,8 +189,12 @@ export function buttonType(el: Element): 'submit' | 'reset' | 'button' | null {
     if (type === 'reset' || type === 'button' || type === 'submit') return type;
     // the Auto state: a submit button, but for one that runs a command
     // (HTML 4.10.6), which submits nothing
+    // and a select's own button, which opens its picker (HTML 4.10.7)
     return attr(el, 'commandfor') !== undefined ||
-      attr(el, 'command') !== undefined
+      attr(el, 'command') !== undefined ||
+      (el.parent !== null &&
+        isElement(el.parent) &&
+        tagOf(el.parent) === 'select')
       ? 'button'
       : 'submit';
   }

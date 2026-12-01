@@ -361,6 +361,19 @@ test('an is value given before its definition is kept, written and upgraded by',
   ]);
 });
 
+test('a button in a select is a plain button, as one that runs a command is', async () => {
+  // customizable select; WPT forms/the-button-element/button-type
+  const out = await inPage(
+    `var select = document.createElement('select');
+     var a = document.createElement('button'), b = document.createElement('button');
+     var c = document.createElement('button');
+     select.append(a); b.setAttribute('command', '--x');
+     c.setAttribute('type', 'reset'); select.append(c);
+     return [a.type, b.type, document.createElement('button').type, c.type];`,
+  );
+  assert.deepEqual(out, ['button', 'button', 'submit', 'reset']);
+});
+
 test('a query asks its argument, and a pseudo-element matches nothing', async () => {
   const out = await inPage(
     `var box = document.getElementById('box');

@@ -13392,6 +13392,28 @@ test('a media element whose source is an HLS playlist hears its length and size 
   assert.ok(!doc.fetched.some((r) => r.url.endsWith('.ts')));
 });
 
+test("a secure page's media is upgraded at each hop a redirect makes, as at its first", async () => {
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<audio id="a" src="http://media.test/a.mp3"></audio>',
+    {
+      network: true,
+      answer: (request) => {
+        asked.push(request);
+        return null;
+      },
+    },
+  );
+  await settle(60);
+  const media = asked.find((r) => r.url.includes('media.test'));
+  assert.ok(media, doc.fetched.map((r) => r.url).join('\n'));
+  assert.equal(media.url, 'https://media.test/a.mp3');
+  assert.equal(
+    media.nextHop?.('http://elsewhere.test/b.mp3'),
+    'https://elsewhere.test/b.mp3',
+  );
+});
+
 test(':muted matches a muted media element, by its attribute or a script’s say, and :volume-locked none', async () => {
   const doc = await hosted(
     '<p id="out"></p><video id="v"></video><audio id="a" muted></audio><script>' +

@@ -2128,6 +2128,37 @@ test('a flex item of a height of its own ends where its height does, whatever a 
   assert.deepStrictEqual(at(view(node), 'b', 'm'), [50, 10, 25, 50]);
 });
 
+test('a flex box of a height of its own ends where its height does, and what is placed after it goes from there', async () => {
+  // multi-line-row-flex-fragmentation-030: an item that avoids a break goes
+  // on whole in the next column, 37.5px further down the strip; the flex
+  // box is 150px tall all the same, 50px of it in that column, and an
+  // absolute box after it with no offsets stands where it ends
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:2;column-fill:auto;gap:0;width:100px;' +
+      'height:100px;position:relative"><div id="f" style="display:flex;' +
+      'flex-wrap:wrap;height:150px;align-content:space-between">' +
+      '<div style="height:50px;width:50px"></div>' +
+      '<div style="height:10px;width:25px"></div>' +
+      '<div style="height:50px;width:25px;break-inside:avoid"></div>' +
+      '<div style="height:25px;width:50px"></div></div>' +
+      '<div id="e" style="position:absolute;height:13px;width:50px"></div>' +
+      '</div>',
+    200,
+  );
+  const el = view(node);
+  const pieces = COLUMN_PIECES.get(boxOf(el, 'f') as never)?.map((p) => [
+    p.x,
+    p.y,
+    p.height,
+  ]);
+  assert.deepStrictEqual(pieces, [
+    [0, 0, 100],
+    [50, 0, 50],
+  ]);
+  assert.deepStrictEqual(at(el, 'e', 'm'), [50, 50, 50, 13]);
+});
+
 test('an item margin that makes a flex box taller is dropped at a break', async () => {
   // single-line-row-flex-fragmentation-040
   const { node } = await render(

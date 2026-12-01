@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import { quirkyLength } from '../css/quirks.js';
+import type { ModuleType } from './script-origin.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -807,6 +808,33 @@ interface PageRequest extends FetchRequest {
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
 }
+
+/** The module types a `<link rel=modulepreload>`'s `as` names. */
+const MODULE_PRELOAD_TYPES: Record<string, ModuleType> = {
+  json: 'json',
+  style: 'css',
+  text: 'text',
+};
+
+/** The destinations a `<link rel=modulepreload>`'s `as` may name that are
+ *  no module's: a script-like one, a module type's, or none is one. */
+const NOT_MODULE_DESTINATIONS = new Set([
+  'audio',
+  'document',
+  'embed',
+  'fetch',
+  'font',
+  'frame',
+  'iframe',
+  'image',
+  'manifest',
+  'object',
+  'report',
+  'track',
+  'video',
+  'webidentity',
+  'xslt',
+]);
 
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
@@ -2998,6 +3026,9 @@ export interface Entries {
   readonly running?: boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
+  /** A module preload's module, fetched into the realm's module map
+   *  (`ScriptEngine.preloadModule`): whether it came. */
+  preloadModule?(url: string, type?: ModuleType): Promise<boolean>;
 }
 
 /**
@@ -4606,6 +4637,12 @@ export class DomHost {
       };
       walk(this.document.children);
     }
+    // the links it made that ask for what no one else does, a prefetch, a
+    // module or a preload of the page's own (`_preloadLink`), as a link a
+    // script put in is: the first time, all of them before the scripts
+    this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
+    this._linksSwept = true;
+    if (this._disposed) return null;
     if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
@@ -4671,6 +4708,25 @@ export class DomHost {
   /** Whether the media the parser made before the scripts began have been
    *  told to the page (`parserInserted`). */
   private _mediaSwept = false;
+
+  /** Whether the links the parser made before the scripts began have been
+   *  asked for (`parserInserted`). */
+  private _linksSwept = false;
+  private readonly _linksAsked = new WeakSet<Element>();
+
+  /** Each `<link>` in what the parser made, asked for as one a script puts
+   *  in is (`_preloadLink`); a template's content is in no document. */
+  private _parsedLinks(nodes: readonly AnyNode[]): void {
+    for (const node of nodes) {
+      if (this._disposed) return;
+      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (node.name === 'link') {
+        if (this._linksAsked.has(node)) continue;
+        this._linksAsked.add(node);
+        this._preloadLink(node);
+      } else this._parsedLinks(node.children);
+    }
+  }
 
   /** The document's render-blocking element set (HTML 3.1.6), which the
    *  page's frames ask about (`renderBlocked`). */
@@ -15071,18 +15127,16 @@ export class DomHost {
       } catch {
         return;
       }
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: 'no-cors',
-          credentials: 'include',
-          destination: '',
-        },
-        new AbortController().signal,
-      ).then(
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'no-cors',
+        credentials: 'include',
+        destination: '',
+        initiator: 'link',
+      }).then(
         (response) => {
           release(response);
           const { status } = response;
@@ -15135,20 +15189,76 @@ export class DomHost {
       );
       return;
     }
-    this._seams
-      .fetch(
-        { url: this._resolve(href), method: 'GET', headers: [], body: null },
-        new AbortController().signal,
-      )
-      .then(
-        (response) => {
-          release(response);
-          tell(
-            response.status >= 200 && response.status < 300 ? 'load' : 'error',
-          );
-        },
+    // a module of a destination no module is for is an error and no
+    // request (HTML 4.6.7.13); an `as` no destination is, `script`
+    const as = (el.attribs.as ?? '').trim().toLowerCase();
+    if (NOT_MODULE_DESTINATIONS.has(as)) {
+      void Promise.resolve().then(() => tell('error'));
+      return;
+    }
+    let url: string;
+    try {
+      url = this._resolve(href);
+    } catch {
+      return;
+    }
+    // into the realm's module map, where an `import()` of it finds it, and
+    // the two are one fetch
+    const preload = this.entries?.preloadModule;
+    if (preload) {
+      // of the module type its `as` names: `json`, `style` and `text` are
+      // a JSON, a CSS and a text module's, and any other a script's
+      const type = MODULE_PRELOAD_TYPES[as] ?? 'javascript';
+      preload.call(this.entries, url, type).then(
+        (came) => tell(came ? 'load' : 'error'),
         () => tell('error'),
       );
+      return;
+    }
+    // else a module, in CORS, timed as Resource Timing has it for one:
+    // `other`
+    const cors = el.attribs.crossorigin;
+    this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        cors !== undefined && cors.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: 'script',
+      initiator: 'other',
+    }).then(
+      (response) => {
+        release(response);
+        tell(
+          response.status >= 200 && response.status < 300 ? 'load' : 'error',
+        );
+      },
+      () => tell('error'),
+    );
+  }
+
+  /** A request the document makes for a link, timed as a page's `fetch`
+   *  is, so the page reads its resource timing entry (`_markTiming`). */
+  private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    const clock: ResourceClock = { start: performance.now(), hops: [] };
+    return this._fetchFor(request, new AbortController().signal, clock).then(
+      (response) => {
+        clock.end = performance.now();
+        clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
+        this._markTiming(clock, timingOf(request));
+        return response;
+      },
+      (error: unknown) => {
+        clock.failed = true;
+        clock.end = performance.now();
+        this._markTiming(clock, timingOf(request));
+        throw error;
+      },
+    );
   }
 
   /**
@@ -17506,9 +17616,18 @@ export class DomHost {
       // Content 2, 3.1): asked for over `https:`, as Chrome does, from a
       // secure page or a frame in one
       url = this.csp.upgrade(url);
-      if (this.prohibitsMixedContent() && insecureUrl(url)) {
-        url = upgradedUrl(url);
-      }
+      const mixed = this.prohibitsMixedContent();
+      if (mixed && insecureUrl(url)) url = upgradedUrl(url);
+      // and so is each hop a redirect makes (Mixed Content 2, 4.1: an
+      // upgradeable request is upgraded at every hop)
+      const first = url;
+      const nextHop = (to: string): string | null => {
+        let next = this.csp.upgrade(to);
+        if (mixed && insecureUrl(next)) next = upgradedUrl(next);
+        return this.csp.request({ url: first, destination }, el, [next])
+          ? next
+          : null;
+      };
       if (!this.csp.request({ url, destination }, el)) {
         // never from inside the op that asked, and not through `tell`: this
         // fetch is over, and its controller aborted, by the time the timer
@@ -17535,6 +17654,7 @@ export class DomHost {
             credentials: 'include',
             mode: 'no-cors',
             destination: tagOf(el) === 'audio' ? 'audio' : 'video',
+            nextHop,
           },
           controller.signal,
         );

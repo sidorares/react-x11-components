@@ -14860,7 +14860,7 @@ function layoutContentWidth(box: Box): number {
   );
 }
 
-function relativeOffset(box: Box): [number, number] {
+export function relativeOffset(box: Box): [number, number] {
   // an inset it inherited from a box an anchor placed is what that came to
   const style = PLACED_STYLE.get(box) ?? box.style;
   const parentWidth = box.parent ? layoutContentWidth(box.parent) : 0;
