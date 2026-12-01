@@ -3849,6 +3849,9 @@ export class DomHost {
   /** What the document's response says in `Server-Timing`, its metrics:
    *  what its navigation entry hands a page. */
   serverTiming: ReturnType<typeof serverTimingOf> = [];
+  /** Whether the document came from a prefetch, which its navigation
+   *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
+  prefetched = false;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -9031,6 +9034,12 @@ export class DomHost {
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
       }
+      case 'deliveryType':
+        // how the document's own response came (Navigation Timing 2,
+        // Speculation Rules): a frame's is none of this
+        return this._node(a) === this.document && this.prefetched
+          ? 'navigational-prefetch'
+          : '';
       case 'refreshHeader': {
         // the `Refresh` header of the response a document came in: the
         // page's own, or a frame's this realm loaded
