@@ -26985,8 +26985,6 @@ export function installDom(
     rule._parent = parent;
     return rule;
   };
-  const ruleList = (texts: string[], sheet: Any, parent: Any): Any =>
-    syncRules(null, texts, sheet, parent);
   /**
    * A rule list's items made `texts`' rules again, in `list` where there is
    * one, since a list of rules is `[SameObject]` (CSSOM 6.4.2): a rule whose
