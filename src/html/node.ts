@@ -10496,7 +10496,7 @@ export class HtmlViewNode extends Node {
     if (mode) {
       used.width = box.height;
       used.height = box.width;
-      used.margin = pageMargins(used.margin, mode);
+      used.margin = pageMargins(used.margin, mode, box.style);
       used.border = pageSides(used.border, mode);
       used.padding = pageSides(used.padding, mode);
       if (used.insets) {

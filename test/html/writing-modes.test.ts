@@ -582,6 +582,33 @@ test("an inline-block's and an inline-table's baseline in a vertical-lr line are
   );
 });
 
+test('an inline-block in a vertical-lr line keeps its left margin at its left, as in vertical-rl', async () => {
+  // A line is moved whole when a `vertical-lr` flow is put back across, so
+  // what is on it keeps the margins it has on the page: handed them in the
+  // order a block put back takes them (`REFLECTED_MARGINS`), an inline-block
+  // with a 12px left margin and a 6px right one stood 6px left of where it
+  // goes (WPT css-grid/alignment/self-baseline/*-ref.html)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<style>body{margin:0}div{writing-mode:${mode};font:20px/1 sans-serif;` +
+        'width:100px;height:100px}span{display:inline-block;width:10px;' +
+        'height:10px;margin:0 6px 0 12px}</style><div><span id="s"></span></div>',
+    );
+    const el = view(node);
+    const r = rectOf(el, 's');
+    const used = computed(el, 's');
+    assert.strictEqual(used.marginLeft, '12px', `${mode}: its left margin`);
+    assert.strictEqual(used.marginRight, '6px', `${mode}: its right margin`);
+    if (mode === 'vertical-lr') {
+      // the line's left is the block's: the margin box starts there
+      assert.strictEqual(r.x, 12, `${mode}: ${r.x}`);
+    } else {
+      assert.strictEqual(r.x, 100 - 6 - 10, `${mode}: ${r.x}`);
+    }
+    cleanup();
+  }
+});
+
 test('an absolute horizontal box in a vertical-lr root is a frame of its own, its lines across the page', async () => {
   // A box out of the flow in a `vertical-lr` flow's frame is placed after
   // the frame is put back across (`placedAfterReflection`), so it holds a
