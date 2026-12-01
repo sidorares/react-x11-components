@@ -18163,8 +18163,18 @@ export function installDom(
         call('focusDocument', frame._id);
       },
       blur() {},
-      open: (url?: Any, target?: Any, features?: Any) =>
-        current._unloadCounter > 0 ? null : G.open(url, target, features),
+      // `_self` is this window's own navigable, which the frame's location
+      // sends where it is asked (HTML 7.2.2.1, "window open steps"): the
+      // page's `open` would send the page. Anything else goes as the page's.
+      open: (url?: Any, target?: Any, features?: Any) => {
+        if (current._unloadCounter > 0) return null;
+        const name = target === undefined ? '' : str(target).trim();
+        if (name.toLowerCase() === '_self' && url !== undefined && str(url)) {
+          frameLocationOf(frame).assign(str(url));
+          return proxy;
+        }
+        return G.open(url, target, features);
+      },
       // its `scrollTo`, `scroll` and `scrollBy` scroll its own view (below)
       matchMedia: (query: Any) => mediaListIn(view, query),
       requestAnimationFrame: (fn: Any) => {
@@ -48060,15 +48070,31 @@ export function installDom(
     const target = (attr('formtarget', 'target') ?? '').trim();
     const method = (attr('formmethod', 'method') ?? '').trim().toLowerCase();
     const action = attr('formaction', 'action');
+    // a form in a frame's document of this realm's navigates that frame,
+    // its own navigable, where it targets itself (HTML 4.10.21.3, "the
+    // form's node navigable"), as a link in it does (`sessionOfElement`)
+    const owner = form.ownerDocument;
+    const inFrame =
+      owner && owner !== document && /^(|_self)$/i.test(target)
+        ? wrap(Number(call('frameElement', owner._id)))
+        : null;
     let url = action
       ? String(call('resolve', action))
-      : String(call('location'));
+      : inFrame
+        ? str(owner.URL)
+        : String(call('location'));
     // nowhere its document's policies refuse to send a form (`form-action`,
     // CSP 3, 6.3.1), which falls back to no other directive
     if (cspOf?.policed && call('csp', 'form', url, form._id) !== true) return;
     // a frame of this document's that the target names is navigated as
     // its own session has it, as the page's is
-    const framed = /^(|_self)$/i.test(target) ? null : namedFrame(target);
+    const ownSession = inFrame ? sessionOfElement(form) : null;
+    const framed =
+      inFrame && ownSession !== pageSession.session
+        ? { frame: inFrame, session: ownSession }
+        : /^(|_self)$/i.test(target)
+          ? null
+          : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
     // submitter's, and sends nothing (HTML 4.10.21.3, step 11). An image
     // button's is the point it was pressed at, which only the host has,
