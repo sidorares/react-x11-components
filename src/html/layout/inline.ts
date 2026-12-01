@@ -2920,7 +2920,26 @@ function fragmentLayout(
     maxLines,
   });
   LAYOUT_RUNS.set(laid, runs);
+  FRAGMENTS.add(laid);
   return laid;
+}
+
+/** The layouts the line at a time makes (`fragmentLayout`), whose
+ *  `truncated` says that their segment wrapped, and not that anything was
+ *  cut. */
+const FRAGMENTS = new WeakSet<TextLayoutLike>();
+
+/**
+ * Whether the engine cut a layout's text short — `text-overflow`, a clamp
+ * — and so its lines are narrower than what they hold. A fragment the
+ * line at a time made says `truncated` where its segment wrapped, which
+ * cuts nothing: read as a cut, its line was taken for a word as wide as
+ * all its text, and a `min-content` box around ideographs and letters,
+ * whose lines a fallback face sets a piece at a time, was as wide as its
+ * text.
+ */
+export function cutByEngine(layout: TextLayoutLike): boolean {
+  return !!layout.truncated && !FRAGMENTS.has(layout);
 }
 
 /**

@@ -217,6 +217,7 @@ import { drawingViewport, foreignRect } from '../svg.js';
 import {
   CUT_LINES,
   caretX,
+  cutByEngine,
   emptyLinePoint,
   faceExtentOf,
   edgeMetric,
@@ -8876,7 +8877,7 @@ function uncutLine(
   fonts: FontsLike,
   whole: boolean,
 ): number | null {
-  if (!CUT_LINES.has(line) && !line.texts.some((t) => t.layout.truncated)) {
+  if (!CUT_LINES.has(line) && !line.texts.some((t) => cutByEngine(t.layout))) {
     return line.width;
   }
   if (line.texts.length !== 1 || line.atomics.length) return null;
@@ -9111,7 +9112,7 @@ export function intrinsicWidth(
       seen.cut = lines.some(
         (line) =>
           CUT_LINES.has(line) ||
-          line.texts.some((text) => text.layout.truncated),
+          line.texts.some((text) => cutByEngine(text.layout)),
       );
     }
   }
