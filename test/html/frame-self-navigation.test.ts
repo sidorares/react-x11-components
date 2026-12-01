@@ -1,0 +1,89 @@
+// A frame's own navigable, sent elsewhere from inside it: its window's
+// `open(url, "_self")` (HTML 7.2.2.1, "window open steps") and a form in its
+// document that targets itself (HTML 4.10.21.3, "the form's node
+// navigable") navigate the frame, and not the page around it. The first
+// from the frame's initial about:blank replaces it, the next pushes. WPT's
+// navigating-across-documents/initial-empty-document is the check.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** A page with a frame of no `src`, sent twice by `go(n)` from inside it:
+ *  where the frame is as it loads, and `history.length` then. */
+async function sentTwice(go: string): Promise<string[]> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        `var go = ${go};` +
+        'var i = document.createElement("iframe");' +
+        'document.body.appendChild(i);' +
+        'i.addEventListener("load", function () {' +
+        '  console.log(i.contentWindow.location.href + " " + history.length);' +
+        '  i.addEventListener("load", function () {' +
+        '    console.log(i.contentWindow.location.href + " " + history.length);' +
+        '  }, { once: true });' +
+        '  setTimeout(function () { go(i, 2); }, 0);' +
+        '}, { once: true });' +
+        'go(i, 1);' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: '<p>b',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs;
+}
+
+test("a frame's window.open to _self navigates the frame", async () => {
+  assert.deepEqual(
+    await sentTwice(
+      'function (i, n) { var w = i.contentWindow.open("/b.html?" + n, "_self");' +
+        ' if (w !== i.contentWindow) throw new Error("not the frame"); }',
+    ),
+    ['https://example.test/b.html?1 1', 'https://example.test/b.html?2 2'],
+  );
+});
+
+test("a form in a frame's document navigates the frame", async () => {
+  assert.deepEqual(
+    await sentTwice(
+      'function (i, n) { var d = i.contentDocument;' +
+        ' var f = d.createElement("form"); f.action = "/b.html";' +
+        ' d.body.appendChild(f); var e = d.createElement("input");' +
+        ' e.type = "hidden"; e.name = String(n); f.append(e); f.submit(); }',
+    ),
+    ['https://example.test/b.html?1= 1', 'https://example.test/b.html?2= 2'],
+  );
+});
