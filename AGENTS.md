@@ -10157,6 +10157,14 @@ things are load-bearing.
   (`layoutSerial`). A float is put back across its formatting context
   (`floatsPutBack`), as the lines that went round it are: moved with its
   block alone, it stood at the frame's other end, over them.
+  A box columns broke is put back a piece at a time, each piece and the
+  whole box it is cut from (`wholeY`) in its own column, since each column
+  is put back across on its own: moved whole, a piece in a column it fills
+  less of kept the other end of it. So **anything that reads which end of
+  a piece is the box's start or end asks where the whole box is**, as
+  `paintColumnPieces` does for a shadow, and never which piece is first;
+  and **anything that paints a piece names its box as the frame's
+  `level`**, or an image in it is drawn through the frame's turn.
 - **A frame is laid out with what holds it, or moved whole with it.** All a
   frame holds is a blocker (`noteBlockers`), so no block in one is kept
   alone: its heights run across the page, and in `vertical-lr` its lines are
