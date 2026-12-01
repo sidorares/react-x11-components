@@ -33914,6 +33914,16 @@ export function installDom(
     }
     const pairs: [string, string][] = [];
     const method = init[Symbol.iterator];
+    // another `Headers` of this realm, whose iterator is the page's to
+    // replace and lowercases its names, gives its list as it was written,
+    // so a name keeps the case the page gave it on the wire
+    if (
+      HEADERS.has(init) &&
+      method === (Headers.prototype as Any)[Symbol.iterator]
+    ) {
+      for (const [name, value] of init._list) headers.append(name, value);
+      return;
+    }
     if (method !== undefined && method !== null) {
       if (typeof method !== 'function') {
         throw new TypeError(

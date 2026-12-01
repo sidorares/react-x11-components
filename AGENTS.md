@@ -5870,6 +5870,16 @@ closes a way out a DOM binding opens by accident:
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
   (`imageCount`).
+- **A request's header names go on the wire in the case the page gave
+  them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
+  facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server
+  that reads raw headers sees it, as WPT's echo scripts do. Everything in
+  the network reads a request's record by lower-case name, so the case
+  rides beside it under a symbol, which a spread copies and no walk of the
+  names sees, and a name the page did not give goes as HTTP writes it
+  (`User-Agent`). **Anything that copies a page's headers copies `_list`**,
+  never the iterator, which lowercases (`fillHeaders` does), and **anything
+  new that rebuilds a request's record keeps the symbol** by spreading it.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
