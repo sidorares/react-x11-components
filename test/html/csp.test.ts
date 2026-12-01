@@ -403,6 +403,37 @@ scripted(
 );
 
 scripted(
+  'a report-to endpoint written relative is sent to its URL against the document, as a Reporting API report',
+  async () => {
+    const page = await policed(
+      LISTEN,
+      `<script>console.log('ran plain')</script>
+     <script nonce="n">setTimeout(function () { console.log('seen ' + seen.length); }, 50)</script>`,
+      [
+        ['Reporting-Endpoints', 'csp-endpoint="/reports/here?id=1"'],
+        [
+          'Content-Security-Policy-Report-Only',
+          "script-src 'nonce-n'; report-to csp-endpoint",
+        ],
+      ],
+    );
+    assert.equal(await page.until('seen'), '1');
+    const report = page.sent.find(
+      (r) => r.url === 'https://example.test/reports/here?id=1',
+    );
+    assert.ok(report, `no report sent: ${page.sent.map((r) => r.url)}`);
+    assert.deepEqual(report.headers, [
+      ['content-type', 'application/reports+json'],
+    ]);
+    const [sent] = JSON.parse(String(report.body));
+    assert.equal(sent.type, 'csp-violation');
+    assert.equal(sent.body.documentURL, PAGE_URL);
+    assert.equal(sent.body.effectiveDirective, 'script-src-elem');
+    page.unmount();
+  },
+);
+
+scripted(
   'a string compiled where no policy allows unsafe-eval throws an EvalError, and a direct eval is direct with no policy',
   async () => {
     const free = await policed(

@@ -3566,7 +3566,7 @@ export class DomHost {
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
     tell: (v, target) => this._tellViolation(v, target),
     send: (url, body, type) => this._sendReport(url, body, type),
-    endpoint: (group) => this.reportEndpoints.get(group) ?? null,
+    endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
     // guarded, and else once what runs has returned: an entry entered
     // inside another would take the input the outer one has yet to read
@@ -12768,7 +12768,7 @@ export class DomHost {
         status: () => response.status,
         tell: () => {},
         send: (to, body, type) => this._sendReport(to, body, type),
-        endpoint: (group) => endpoints.get(group) ?? null,
+        endpoint: (group) => endpointUrl(endpoints.get(group), url),
       });
       own.addHeaders(response.headers);
       own.refusedAncestors(ancestors, url);
@@ -16820,4 +16820,19 @@ interface FrameParser {
   waiting: boolean;
   /** Whether `_frameDrive` is under way, which a write inside it leaves. */
   driving: boolean;
+}
+
+/** A reporting endpoint as a response's header named it, resolved against
+ *  that response's URL (Reporting 3.2): written relative, as WPT writes
+ *  every one, it was sent to a path and went nowhere. */
+function endpointUrl(
+  endpoint: string | undefined,
+  base: string,
+): string | null {
+  if (!endpoint) return null;
+  try {
+    return new URL(endpoint, base).href;
+  } catch {
+    return null;
+  }
 }

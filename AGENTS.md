@@ -4830,6 +4830,13 @@ profile, per-host pacing,
 stylesheets and fonts over an insecure connection are blocked and its images
 upgraded, as a browser has it), no cookies.
 
+**A reporting endpoint is a URL against its response** (Reporting 3.2,
+`endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
+relative, as WPT writes every one, is resolved against the URL of the
+response that named it, the document's or a frame's, before a report is
+sent to it. Sent as written, every `report-to` report went nowhere. **Anything
+new that reads an endpoint out of a header goes through `endpointUrl`.**
+
 **Mixed Content holds at every hop, and by who asks** (`mixedContent`, its
 `element`). `load` holds each redirect to it as it holds the first request
 (`nextHop`), and so does a frame's navigation (`_loadFrame`, through
