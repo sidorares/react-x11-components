@@ -2192,6 +2192,15 @@ export function installDom(
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
+  /** An event dispatched at a window with DOM's legacy target override
+   *  flag (DOM 2.9): through the window alone, its target the window's
+   *  document, as HTML fires `load`, `pageshow`, `pagehide` and `unload`. */
+  const dispatchOverridden = (win: Any, doc: Any, event: Any): boolean => {
+    const [path, clear] = pathOf(win, event);
+    for (const step of path) step.target = doc;
+    event._target = doc;
+    return runPath(path, event, clear);
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
     for (let i = path.length - 1; i >= 0; i -= 1) {
@@ -37372,8 +37381,16 @@ export function installDom(
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
+      // defined, as StructuredDeserialize's CreateDataProperty does, never
+      // set: a setter a page put on Object.prototype is not called, and the
+      // copy has the property as its own
       for (const key of Object.keys(value)) {
-        out[key] = structuredCopy(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: structuredCopy(value[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     return out;
@@ -38851,7 +38868,18 @@ export function installDom(
         source: new TextDecoder().decode(blob._bytes),
       };
     }
-    const resolved = new URL(href, location.href).href;
+    // a URL that does not parse is the constructor's to throw (HTML
+    // 10.2.6.3, step 6); one of another origin is a fetch that fails, told
+    // as the worker's `error` (10.2.4, "run a worker"), which the host does
+    let resolved: string;
+    try {
+      resolved = new URL(href, location.href).href;
+    } catch {
+      throw new DOMException(
+        `Failed to construct '${made}': The URL '${href}' is invalid.`,
+        'SyntaxError',
+      );
+    }
     // a `data:` script is any document's, and runs at an origin of none
     // (HTML 10.2.5.1, "fetch a classic worker script")
     // and whether it is the document's origin's is the host's to say
@@ -38860,6 +38888,20 @@ export function installDom(
     // `location.origin` is an `about:blank` frame's `null`, and an
     // `http:` URL a page that upgrades names is its own origin's
     return { resolved, source: null };
+  };
+  /** A worker whose script could not be fetched hears a plain `error` a
+   *  task later, and nothing is started for it. */
+  const failWorker = (target: Any): void => {
+    setTimer(
+      () => {
+        const ev = new Event('error');
+        ev.isTrusted = true;
+        dispatch(target, ev);
+      },
+      0,
+      [],
+      false,
+    );
   };
   /**
    * A transform's options posted to its worker (WebRTC Encoded Transform,
@@ -38891,6 +38933,11 @@ export function installDom(
     _id = 0;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Worker': 1 argument required, but only 0 present.",
+        );
+      }
       const { resolved, source } = workerScript(url, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
@@ -38983,14 +39030,24 @@ export function installDom(
     };
     return port;
   };
+  /** Each `SharedWorker`'s port, read through its readonly attribute. */
+  const SHARED_PORTS = new WeakMap<object, Any>();
   class SharedWorker extends EventTarget {
-    readonly port: Any;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.",
+        );
+      }
+      // `(DOMString or WorkerOptions)`: anything but an object, null and
+      // undefined is the name, as a string (Web IDL 3.2.24)
       const named =
-        typeof options === 'string' || options === undefined
-          ? { name: options ?? '' }
-          : (options ?? {});
+        options === undefined || options === null
+          ? { name: '' }
+          : typeof options === 'object' || typeof options === 'function'
+            ? options
+            : { name: str(options) };
       const name = str(named.name ?? '');
       // the dictionary's members, an enum each, read as Web IDL reads them
       const member = (
@@ -39040,17 +39097,8 @@ export function installDom(
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        this.port = new MessagePort();
-        setTimer(
-          () => {
-            const ev = new Event('error');
-            ev.isTrusted = true;
-            dispatch(this, ev);
-          },
-          0,
-          [],
-          false,
-        );
+        SHARED_PORTS.set(this, new MessagePort());
+        failWorker(this);
         return;
       }
       if (id === undefined) {
@@ -39074,12 +39122,17 @@ export function installDom(
       sharedWorkersOf.get(id)!.add(this);
       const c = ++connections;
       const thread = id;
-      this.port = wirePort(
+      const port = wirePort(
         (d) => call('workerPost', thread, JSON.stringify({ c, d })),
         threadAcross(thread),
       );
-      sharedPorts.set(c, this.port);
+      SHARED_PORTS.set(this, port);
+      sharedPorts.set(c, port);
       call('workerPost', thread, JSON.stringify({ c, connect: true }));
+    }
+    /** `[SameObject] readonly attribute MessagePort port`. */
+    get port(): Any {
+      return SHARED_PORTS.get(this);
     }
   }
   Object.defineProperty(SharedWorker.prototype, 'onerror', {
@@ -40047,7 +40100,12 @@ export function installDom(
     return copyKey(key);
   };
 
-  /** What a key path names in a value (IndexedDB 3, 2.5.1), or undefined. */
+  const ownKey = (at: Any, part: string): boolean =>
+    Object.prototype.hasOwnProperty.call(at, part);
+  /** What a key path names in a value (IndexedDB 3, 7.3 "evaluate a key
+   *  path on a value"), or undefined: a string's and an array's length, a
+   *  blob's size and type, a file's name and last modified, and otherwise
+   *  an object's own property alone, never one it inherits. */
   const atKeyPath = (value: Any, path: Any): Any => {
     if (Array.isArray(path)) {
       const keys = path.map((p) => atKeyPath(value, p));
@@ -40056,22 +40114,53 @@ export function installDom(
     if (path === '') return value;
     let at = value;
     for (const part of String(path).split('.')) {
-      if (at === null || at === undefined) return undefined;
       if (typeof at === 'string' && part === 'length') at = at.length;
-      else if (typeof at !== 'object' || !(part in at)) return undefined;
-      else at = at[part];
+      else if (Array.isArray(at) && part === 'length') at = at.length;
+      else if (at instanceof Blob && (part === 'size' || part === 'type')) {
+        at = at[part];
+      } else if (
+        at instanceof File &&
+        (part === 'name' || part === 'lastModified')
+      ) {
+        at = at[part];
+      } else if (at === null || typeof at !== 'object' || !ownKey(at, part)) {
+        return undefined;
+      } else at = at[part];
     }
     return at;
   };
-  /** A generated key put in a value at its key path. */
-  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+  /** Whether a generated key could be put in a value at its key path
+   *  (IndexedDB 3, 7.6): each object on the way is the value's own, and
+   *  what the last name goes on is an object. */
+  const canInjectKey = (value: Any, path: string): boolean => {
     const parts = path.split('.');
     let at = value;
     for (const part of parts.slice(0, -1)) {
-      if (at[part] === undefined) at[part] = {};
+      if (at === null || typeof at !== 'object') return false;
+      if (!ownKey(at, part)) return true;
       at = at[part];
     }
-    at[parts[parts.length - 1]] = key;
+    return at !== null && typeof at === 'object';
+  };
+  /** A generated key put in a value at its key path (IndexedDB 3, 7.7
+   *  "inject a key into a value"): defined, as a page's own data is,
+   *  past any setter or value its prototype chain has. */
+  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+    const define = (at: Any, part: string, v: Any): void => {
+      Object.defineProperty(at, part, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    const parts = path.split('.');
+    let at = value;
+    for (const part of parts.slice(0, -1)) {
+      if (!ownKey(at, part)) define(at, part, {});
+      at = at[part];
+    }
+    define(at, parts[parts.length - 1], key);
   };
   const validKeyPath = (path: Any): boolean =>
     Array.isArray(path)
@@ -41348,6 +41437,9 @@ export function installDom(
         if (theKey === undefined) {
           if (!data.autoIncrement) {
             throw dataError('The key path names nothing in the value.');
+          }
+          if (!canInjectKey(clone, data.keyPath)) {
+            throw dataError('No key can be put in the value at its key path.');
           }
         } else theKey = checkKey(theKey);
       } else if (key === undefined) {
@@ -48157,8 +48249,9 @@ export function installDom(
     doc._unloadCounter += 1;
     if (doc._pageShowing) {
       doc._pageShowing = false;
-      dispatch(
+      dispatchOverridden(
         target,
+        doc,
         asTrusted(
           new PageTransitionEvent('pagehide', {
             persisted: false,
@@ -48175,7 +48268,7 @@ export function installDom(
         );
       }
     }
-    dispatch(target, asTrusted(new Event('unload')));
+    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -48232,8 +48325,9 @@ export function installDom(
         if (d === doc) beforeItself?.();
         if (d._pageShowing) {
           d._pageShowing = false;
-          dispatch(
+          dispatchOverridden(
             at,
+            d,
             asTrusted(
               new PageTransitionEvent('pagehide', {
                 persisted: true,
@@ -48284,8 +48378,9 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
-        dispatch(
+        dispatchOverridden(
           at,
+          d,
           asTrusted(
             new PageTransitionEvent('pageshow', {
               persisted: true,
@@ -55820,7 +55915,7 @@ export function installDom(
       declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatch(windowTarget, ev);
+      dispatchOverridden(windowTarget, document, ev);
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
@@ -55839,8 +55934,9 @@ export function installDom(
   const pageShown = (): void => {
     if (!document._pageShowing && !document._unloaded) {
       document._pageShowing = true;
-      dispatch(
+      dispatchOverridden(
         windowTarget,
+        document,
         asTrusted(
           new PageTransitionEvent('pageshow', {
             persisted: false,

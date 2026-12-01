@@ -2120,15 +2120,23 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
-**Tab's order is not the document's where a popover is showing**
-(`popoverOrder`, HTML 6.6.3). A popover shown with an invoker is a focus
-navigation scope of its own, the popover first, and goes straight after its
-invoker and what that holds, wherever it is in the document, one inside
-another as they nest. The stops stay in the document's order, which the
-binary search for a place that is no stop stands on, and `stepFrom` reorders
-them as it is asked; so **anything new that walks the stops for Tab goes
-through `stepFrom`**, or a menu's items are reached where the menu is in the
-markup and not after its button.
+**Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
+6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
+popover shown with an invoker are focus navigation scopes. In each, what has a
+positive `tabindex` goes first, by its value, then the rest in the flat tree's
+order; an owner stands among its parent scope's items by its own `tabindex`, a
+host or a slot with none at 0, and what it holds follows straight after it. A
+popover goes straight after its invoker and what that holds, wherever it is in
+the document. What a host with a negative `tabindex` holds, and a host that
+delegates its focus, are in the order and passed over. The stops stay in the
+document's order, which the binary search for a place that is no stop stands
+on, and `stepFrom` reorders them as it is asked; so **anything new that walks
+the stops for Tab goes through `stepFrom`**, or a menu's items are reached where
+the menu is in the markup and not after its button, and a slot's `tabindex=1`
+is read as nothing. A positive `tabindex` orders only within the document:
+running off its end, the window's order, which reads it as 0, goes on. A
+document with no positive `tabindex` and no scope but its own takes the stops
+as they are, with no sort (`scoped`).
 
 **`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
 CSS Scoping 1): the focused element, and each shadow host whose shadow tree
@@ -4848,10 +4856,12 @@ things are load-bearing:
   and its neighbours — because a box per link is a node core walks on every
   hit test and paint. So Tab inside the document is the root's `onKeyDown`,
   in the markup's order, and only running off the end is left to core.
-- **Widgets and stops are mounted in the document's order**, since core's
-  own cycle, which takes Tab into the document and out of it, goes by tree
-  order. The merge is in `index.ts`; the first test in
-  `test/html/focus.test.ts` fails without it.
+- **Widgets and stops are mounted in Tab's order** (`tabOrder`), since
+  core's own cycle, which takes Tab into the document and out of it, goes by
+  tree order: so it comes in at the document's first, a positive `tabindex`
+  first, and leaves after its last. The merge is in `index.ts`; the first
+  test in `test/html/focus.test.ts` fails without it, and the tabindex test
+  in `test/html/forms.test.ts` without the order.
 - **Nothing it changes may repaint the document.** An unfocused stop is a
   point (a box of no size damages nothing as it mounts), `watchStops` is in
   `selfDamagedProps`, and the root's `tabIndex` is guessed from the source
@@ -8475,6 +8485,37 @@ end where the window says one is under way (`liveResizing`, which a
 is still dragging, and a long document laid out whole at each pause held
 the next frame 60 to 100 ms.
 
+**A layout a change asks for keeps each scroll anchor where it is in its
+scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
+the start of a layout the viewport and each scroll container scrolled away
+from its start select an anchor node from where the last layout placed the
+boxes (2.2): the first in tree order wholly in the scrollport less its
+`scroll-padding`, looked in where it is partly there, a scroll container's
+own content left to it, passing over `overflow-anchor: none`, fixed and
+sticky boxes, and an absolute box placed against something outside the
+scroller, and looking in a box that clips but in none a user scrolls. Only
+the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+anchor moved — a scroll container through `_scrollBox`, the viewport
+through the pane's `anchorScrollBy` inside core's pass and as a held scroll
+outside one, which is where a page's script reads it straight after its
+change. Five things are load-bearing. **The anchors are taken as a change
+is told** (`touchDocument`), before a restyle in place puts the new styles
+on the boxes and before a build, whose boxes have no place yet, and taken
+again at the layout where anything scrolled since (`_anchorsAt`): a text
+anchor is found again as its element's nth text box, anything else by its
+element. **A snap container, and a scroll container only a layout scrolled
+— to its `scroll-initial-target` — take no anchor**: the layout puts them
+where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
+undo it. **What moves the
+anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
+position, offsets, margins, padding, size or transform of a box from the
+anchor up to its scroller, or to how many of the elements beside one are out
+of the flow, keeps the scroll where it is. **A block's place is its border
+box, and its overflow only says whether it is seen** (`_anchorCorner`,
+`_anchorRect`). And **the width-drag path stays the viewport's while it
+runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
+answers a question about size takes no anchors.
+
 **A drag the document cannot keep up with is drawn cheaper while it
 moves, and as at rest when it does not.** Where the window says its edge is
 being dragged (`liveResizing`), the element times its own work between
@@ -8617,6 +8658,15 @@ from it at a size of its own, and one drawn a second time later in the
 drag — a hand going back over the widths it came through — was made into a
 raster that nothing copied. Zen Garden 214's photographs were 278 of them
 in a drag of the bench's, and a frame's paint went from 17 ms to 10.
+
+**A replaced element's picture is cut by its `overflow`, which the sheet
+makes `clip` at the content box** (`img, video, canvas, iframe, embed,
+object`, as Blink's and WebKit's sheets have it; CSS Overflow 4, 3.1). A
+page's `overflow: visible` lets `object-fit` and `object-position` draw past
+the box (`showsReplacedOverflow`), border radius and all, and the ink goes
+as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
+replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
+a page's `overflow: visible` is cut all the same.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
@@ -9829,7 +9879,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut.
+before cut. A block a spanner breaks that has a height of its own takes in each
+row only as much of it as what it holds there needs, and in its last row
+what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
+broken box's height: **anything that lays a box a spanner breaks out a row
+at a time keeps `consumed` up to date**, or each row's columns are as tall
+as all of it.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
@@ -9887,6 +9942,14 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+A table is broken so too, and a caption with nothing in it is cut as a
+block is (`sliceable`). Its background and borders are its grid's in each
+piece, inside the whole box's captions (`captionTop`), and its parts'
+backgrounds are painted in each of its cells' pieces, the part placed as
+its own piece in that column stands (`paintPartBackgrounds`): **anything
+that paints a table part in a cell paints it a cell's piece at a time**,
+or a row's background spans the columns between, and a broken table
+returned before its parts were painted at all.
 
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):
