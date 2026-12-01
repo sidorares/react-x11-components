@@ -47,6 +47,15 @@ export const CONTROL_PSEUDOS = {
   'read-write': ':-rx-read-write',
   '-rx-read-only': (el: Element) => isReadOnly(el),
   '-rx-read-write': (el: Element) => isReadWrite(el),
+  // a link is an `<a>` or an `<area>` with an `href`, and no `<link>`
+  // (HTML 16.1, `:link`, `:any-link`)
+  'any-link': ':is(a, area)[href]',
+  link: ':is(a, area)[href]:not(:visited)',
+  // a control is required only where `required` applies to its type: no
+  // hidden input, button, range or colour well (HTML 4.10.5.3.4)
+  required:
+    ':is(input:not([type=hidden i], [type=range i], [type=color i], [type=submit i], [type=image i], [type=reset i], [type=button i]), select, textarea)[required]',
+  optional: ':is(input, select, textarea):not(:required)',
   disabled: ':-rx-disabled',
   enabled: ':-rx-enabled',
   '-rx-disabled': (el: Element) => isActuallyDisabled(el),

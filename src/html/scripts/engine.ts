@@ -1199,6 +1199,22 @@ export class ScriptEngine {
     return module;
   }
 
+  /**
+   * A `<link rel=modulepreload>`'s module, fetched into the module map as an
+   * `import()` of it would be, so the two are one fetch (HTML 4.6.7.13):
+   * whether it came. One that came and did not parse came, and is the
+   * failure an `import()` of it finds.
+   */
+  preloadModule(
+    url: string,
+    type: ModuleType = 'javascript',
+  ): Promise<boolean> {
+    return this._fetch(url, type).then(
+      () => true,
+      (error: unknown) => !UNFETCHED.has(error as object),
+    );
+  }
+
   /** The text of a blob URL's module, where this realm made the blob: false
    *  where its type is not what the module is imported as, which fails to
    *  fetch as a response of that type would (`blobModuleAllowed`), and null

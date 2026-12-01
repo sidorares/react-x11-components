@@ -165,7 +165,11 @@ async function hosted(
       | Promise<string>
       | ((type?: ValueModule) => LoadedScript | null)
     >;
-    answer?: (request: FetchRequest) => FetchResponse | null;
+    /** What the network answers, and the signal that aborts the request. */
+    answer?: (
+      request: FetchRequest,
+      signal?: { readonly aborted: boolean },
+    ) => FetchResponse | null;
     sheets?: Record<string, string>;
     held?: HeldSheets;
     videos?: boolean;
@@ -188,11 +192,15 @@ async function hosted(
     animate?: boolean;
     /** The page's URL, `baseUrl`, where it is not `PAGE`. */
     url?: string;
+    /** The document's encoding, where it is not UTF-8. */
+    charset?: string;
     /** Font files answered by their names, a moment later. */
     fonts?: Record<string, Uint8Array>;
     /** How long the page's own code may run in a task, where a test runs
      *  one past it: the task is stopped outright at five times it. */
     timeout?: number;
+    /** Whether the document came from a prefetch. */
+    prefetched?: boolean;
   } = {},
 ): Promise<Hosted> {
   const scale = options.scale ?? 1;
@@ -237,9 +245,9 @@ async function hosted(
     go: () => {},
     log: (level, text) => void out.logs.push(`${level}: ${text}`),
     title: () => {},
-    fetch: async (request) => {
+    fetch: async (request, signal) => {
       out.fetched.push(request);
-      const response = options.answer?.(request);
+      const response = options.answer?.(request, signal);
       if (!response) throw new Error('no answer');
       return response;
     },
@@ -257,6 +265,7 @@ async function hosted(
     network: options.network,
     serviceWorkers: options.serviceWorkers,
     promptToUnload: options.prompt,
+    prefetched: options.prefetched,
   };
   function Page() {
     const app = useApp();
@@ -271,6 +280,7 @@ async function hosted(
       partial: false,
       ref: handle.ref,
       baseUrl: url,
+      ...(options.charset ? { charset: options.charset } : {}),
       animate: options.animate,
       onLink: (href: string) => void out.links.push(href),
       // where the page sends it: a frame its target names, or the tab
@@ -2399,7 +2409,7 @@ test("a global's onerror is handed the error's message, file, line, column and e
       'window.onerror = function (message, source, line, column, error) {' +
       '  r.push(typeof message, message, source === location.href, line > 0, column > 0, error.message, this === window);' +
       '  return true; };' +
-      'addEventListener("error", function (e) { r.push(e.defaultPrevented);' +
+      'addEventListener("error", function (e) { r.push(e.defaultPrevented, e.isTrusted);' +
       '  document.getElementById("out").textContent = r.join("|"); });' +
       'setTimeout(function () { throw new Error("boom"); });' +
       '</script>',
@@ -2407,7 +2417,8 @@ test("a global's onerror is handed the error's message, file, line, column and e
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    'string|Uncaught Error: boom|true|true|true|boom|true|true',
+    // and the user agent's event, trusted (HTML 8.1.4.6)
+    'string|Uncaught Error: boom|true|true|true|boom|true|true|true',
   );
 });
 
@@ -3360,16 +3371,65 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
-test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
+test("a secure page's module worker imports nothing insecure, and a redirect out of https is refused", async () => {
+  const asked: FetchRequest[] = [];
   const doc = await hosted(
-    '<p id="out"></p><meta name="referrer" content="no-referrer" id="m"><script>' +
-      'var n = 0; var go = function () { return fetch("r" + (n += 1)); };' +
-      'go().then(function () {' +
-      '  var m = document.createElement("meta"); m.name = "referrer"; m.content = "origin";' +
-      '  document.body.appendChild(m); return go();' +
+    '<p id="http"></p><p id="https"></p><script>' +
+      'var run = function (url, id) {' +
+      '  var src = "import \\"" + url + "\\"; postMessage(\\"ran\\");";' +
+      '  var w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" });' +
+      '  w.onmessage = function () { document.getElementById(id).textContent = "ran"; };' +
+      '  w.onerror = function () { document.getElementById(id).textContent = "error"; };' +
+      '};' +
+      'run("http://other.test/m.js", "http");' +
+      'run("https://other.test/m.js", "https");' +
+      '</script>',
+    {
+      answer: (request) => {
+        asked.push(request);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', '*'],
+          ],
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'https', (t) => t !== '', 15000),
+    'ran',
+    doc.logs.join('\n'),
+  );
+  assert.equal(
+    await settled(doc, 'http', (t) => t !== '', 15000),
+    'error',
+    doc.logs.join('\n'),
+  );
+  assert.ok(!asked.some((r) => r.url.startsWith('http:')), 'never asked for');
+  const secure = asked.find((r) => r.url === 'https://other.test/m.js');
+  assert.equal(secure?.nextHop?.('http://other.test/n.js'), null);
+});
+
+test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var big = new Uint8Array(65535);' +
+      'var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'fetch("slow", { method: "POST", keepalive: true, body: big }).then(function (res) {' +
+      '  r.push("headers");' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" })["catch"](function (e) { return e.name; })' +
+      '    .then(function (x) { r.push(x); out(); return res.text(); });' +
       '}).then(function () {' +
-      '  document.getElementById("m").content = "unsafe-url"; return go();' +
-      '}).then(function () { document.getElementById("out").textContent = "done"; });' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" }).then(function () { r.push("after"); out(); });' +
+      '});' +
       '</script>',
     {
       answer: (request) => ({
@@ -3379,13 +3439,58 @@ test('a <meta name="referrer"> says the policy wherever it is in the document, a
         redirected: false,
         headers: [],
         body: '',
+        ...(request.url.endsWith('/slow')
+          ? {
+              chunks: (async function* () {
+                await held;
+                yield new TextEncoder().encode('x');
+              })(),
+            }
+          : {}),
       }),
     },
   );
-  await settled(doc, 'out', (t) => t === 'done', 4000);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'headers|TypeError',
+    doc.logs.join('\n'),
+  );
+  release();
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('after'), 15000),
+    'headers|TypeError|after',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a keepalive request a page makes as it goes outlives it, and one that is not keepalive is let go', async () => {
+  const signals = new Map<string, { readonly aborted: boolean } | undefined>();
+  const doc = await hosted(
+    '<script>' +
+      'addEventListener("pagehide", function () {' +
+      '  fetch("plain", { method: "POST", body: "a" });' +
+      '  fetch("beacon", { method: "POST", body: "b", keepalive: true });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request, signal) => {
+        signals.set(new URL(request.url).pathname, signal);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+        };
+      },
+    },
+  );
+  await doc.result.unmount();
+  await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(
-    doc.fetched.map((r) => r.referrer ?? null),
-    [null, 'https://example.test/', PAGE],
+    [...signals].map(([path, signal]) => `${path} ${signal?.aborted}`),
+    ['/dir/plain true', '/dir/beacon false'],
   );
 });
 
@@ -3592,6 +3697,68 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
         ],
       ],
     ],
+  );
+});
+
+test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'fetch("q?\u00DF").then(function (r) { document.getElementById("out").textContent = r.url; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+      charset: 'windows-1252',
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text.endsWith('/q?%C3%9F'), text);
+  assert.ok(doc.fetched[0].url.endsWith('/q?%C3%9F'), doc.fetched[0].url);
+});
+
+test('a document that came from a prefetch says so in its navigation entry', async () => {
+  const entry = async (prefetched?: boolean) => {
+    const doc = await hosted(
+      '<p id="out"></p><script>' +
+        "document.getElementById('out').textContent = '[' + performance.getEntriesByType('navigation')[0].deliveryType + ']';" +
+        '</script>',
+      { prefetched },
+    );
+    await settle(20);
+    return doc.text('out');
+  };
+  assert.equal(await entry(true), '[navigational-prefetch]');
+  assert.equal(await entry(), '[]');
+});
+
+test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      "Promise.all(['xUNIcorn', 'post', 'Patch'].map(function (m) { return fetch('m', { method: m }); }))" +
+      ".then(function () { document.getElementById('out').textContent = 'done'; });" +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settle(60);
+  assert.equal(doc.text('out'), 'done');
+  assert.deepEqual(
+    doc.fetched.map((r) => r.method),
+    ['xUNIcorn', 'POST', 'Patch'],
   );
 });
 
@@ -11953,6 +12120,35 @@ test('a srcdoc frame’s view asks for what it draws under its parent’s referr
   assert.equal(found()?.client, PAGE);
 });
 
+test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><meta name="referrer" content="no-referrer" id="m"><script>' +
+      'var n = 0; var go = function () { return fetch("r" + (n += 1)); };' +
+      'go().then(function () {' +
+      '  var m = document.createElement("meta"); m.name = "referrer"; m.content = "origin";' +
+      '  document.body.appendChild(m); return go();' +
+      '}).then(function () {' +
+      '  document.getElementById("m").content = "unsafe-url"; return go();' +
+      '}).then(function () { document.getElementById("out").textContent = "done"; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settled(doc, 'out', (t) => t === 'done', 4000);
+  assert.deepEqual(
+    doc.fetched.map((r) => r.referrer ?? null),
+    [null, 'https://example.test/', PAGE],
+  );
+});
+
 test('a frame taken out aborts its navigation as it goes, rejects the traversals on their way, and its destination says nothing after', async () => {
   // HTML, "inform the navigation API about child navigable destruction"
   const { text } = await hostedFrames(
@@ -13208,6 +13404,28 @@ test('a media element whose source is an HLS playlist hears its length and size 
   assert.ok(!doc.fetched.some((r) => r.url.endsWith('.ts')));
 });
 
+test("a secure page's media is upgraded at each hop a redirect makes, as at its first", async () => {
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<audio id="a" src="http://media.test/a.mp3"></audio>',
+    {
+      network: true,
+      answer: (request) => {
+        asked.push(request);
+        return null;
+      },
+    },
+  );
+  await settle(60);
+  const media = asked.find((r) => r.url.includes('media.test'));
+  assert.ok(media, doc.fetched.map((r) => r.url).join('\n'));
+  assert.equal(media.url, 'https://media.test/a.mp3');
+  assert.equal(
+    media.nextHop?.('http://elsewhere.test/b.mp3'),
+    'https://elsewhere.test/b.mp3',
+  );
+});
+
 test(':muted matches a muted media element, by its attribute or a script’s say, and :volume-locked none', async () => {
   const doc = await hosted(
     '<p id="out"></p><video id="v"></video><audio id="a" muted></audio><script>' +
@@ -14000,6 +14218,41 @@ metric(
     assert.equal(
       await settled(doc, 'out', (t) => t.length > 0),
       '1 1 0 1 true true true pointerdown true true true true true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'an event timing entry’s target is the shadow host the event is retargeted to',
+  async () => {
+    // Event Timing 1, 4.3: the target retargeted against the document, so a
+    // press on a button in a shadow tree reads as its host, not null
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>';" +
+        'var done = false;' +
+        'function report() {' +
+        '  var fi = performance.getEntriesByType("first-input")[0];' +
+        '  if (done || !fi) return;' +
+        '  done = true;' +
+        "  document.getElementById('out').textContent = fi.name + ' ' + (fi.target === h);" +
+        '}' +
+        'new PerformanceObserver(report).observe({ type: "first-input" });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    await act(async () => {
+      const dx = rect.x + 5 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'pointerdown true',
       doc.logs.join('\n'),
     );
   },
@@ -24139,8 +24392,10 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a document in no-quirks mode, whose root is what scrolls
+      // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
-        '<style>body { margin: 0 } div { height: 100px }</style>' +
+        '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
         '<div style="height: 200px"></div>' +
         '<div style="scroll-initial-target: nearest"></div>' +
         '<div style="height: 400px"></div>',
@@ -25560,8 +25815,8 @@ test('an on<type> attribute\'s name binds nothing in its body: <body onload="onl
     await hosted(
       `<!doctype html><html id="root"><head><script>${ROOT_NOTE}` +
         'function onload() { note("page"); setTimeout(function () { note("done"); }); }' +
-        '</script></head><body onload="onload()" onclick="note(onclick === window.onclick)">' +
-        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === window.onclick)\\n}");' +
+        '</script></head><body onload="onload()" onclick="note(onclick === document.body.onclick)">' +
+        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === document.body.onclick)\\n}");' +
         'document.body.click();</script></body></html>',
     ),
     (t) => t.includes('done'),
