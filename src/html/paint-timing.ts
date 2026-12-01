@@ -15,6 +15,7 @@
  * draws is its own document's, and no box of this tree.
  */
 
+import type { Element } from 'domhandler';
 import type { Box, BoxTree } from './layout/boxes.js';
 import type { BackgroundImage } from './css/style.js';
 import { urlOf } from './css/style.js';
@@ -298,8 +299,7 @@ export function contentCandidatesOf(
             x: box.x + style.borderLeftWidth,
             y: box.y + style.borderTopWidth,
             width: box.width - style.borderLeftWidth - style.borderRightWidth,
-            height:
-              box.height - style.borderTopWidth - style.borderBottomWidth,
+            height: box.height - style.borderTopWidth - style.borderBottomWidth,
           },
           box,
         );

@@ -7203,7 +7203,9 @@ export class HtmlViewNode extends Node {
       loaded: (url) => this._resources.image(url, false) !== null,
       shows: () => false,
       elementOf: (box) =>
-        box.kind === 'text' ? null : (box.el ?? GENERATED_FROM.get(box) ?? null),
+        box.kind === 'text'
+          ? null
+          : (box.el ?? GENERATED_FROM.get(box) ?? null),
       imageOf: (box) => {
         const el = box.el;
         const generated = CONTENT_IMAGES.get(box);
@@ -7220,14 +7222,19 @@ export class HtmlViewNode extends Node {
           el && generated === undefined
             ? this._imageSize(el)
             : this._resources.imageSize(url, stored);
-        if (!size) return null;
+        // a drawing with no size of its own is as large as it is drawn
+        if (!size || size.width === null || size.height === null) {
+          return { url, width: Infinity, height: 1 };
+        }
         // CSS pixels, at the element's zoom, in the boxes' device pixels
         const z = s * box.style.effectiveZoom;
         return { url, width: size.width * z, height: size.height * z };
       },
       backgroundSize: (url) => {
         const size = this._resources.imageSize(url, false);
-        return size ? { width: size.width * s, height: size.height * s } : null;
+        return size && size.width !== null && size.height !== null
+          ? { width: size.width * s, height: size.height * s }
+          : null;
       },
     });
     const out: { el: Element; url: string; size: number }[] = [];
