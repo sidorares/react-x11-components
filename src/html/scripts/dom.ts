@@ -11373,14 +11373,28 @@ export function installDom(
     get name(): string {
       return this._name;
     }
+    /** Its namespace, where it is an element's (DOM 4.9): what the tree
+     *  keeps for its name, and null where none. */
+    _namespace(): string | null {
+      if (!this._el) return this._ns ?? null;
+      const ns = String(call('attrNamespace', this._el._id, this._name));
+      return ns || null;
+    }
+    declare _ns: string | null | undefined;
     get localName(): string {
-      return this._name;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(colon + 1)
+        : this._name;
     }
     get namespaceURI(): Any {
-      return null;
+      return this._namespace();
     }
     get prefix(): Any {
-      return null;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(0, colon)
+        : null;
     }
     get specified(): boolean {
       return true;
@@ -11431,6 +11445,7 @@ export function installDom(
     const el = attr._el;
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
+    attr._ns = attr._namespace();
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
@@ -20965,10 +20980,18 @@ export function installDom(
     /** What the document's fonts are for this context, its id with them: a
      *  canvas in a page, or the document for an `OffscreenCanvas`. Null in a
      *  worker, which has none. Asked once a task, since a face landing or a
-     *  canvas's `dir` can change them between any two. */
+     *  canvas's `dir` can change them between any two, and again where the
+     *  tree changed since, as a `lang` set in the task may have. */
     _textNow(): Any {
+      if (this._textAsked !== undefined && this._textAskedAt !== opEdits) {
+        this._textAsked = undefined;
+      }
       if (this._textAsked === undefined) {
-        const owner = this._canvas._id ?? document._id;
+        this._textAskedAt = opEdits;
+        // a transferred canvas's placeholder, whose language an `inherit`
+        // takes (HTML 4.12.5.1.8), else the document's
+        const owner =
+          this._canvas._id ?? this._canvas._placeholder?._id ?? document._id;
         const raw = call('canvasTextNow', owner);
         const now = typeof raw === 'string' ? raw.split(',') : null;
         this._textAsked = now && {
@@ -20984,6 +21007,7 @@ export function installDom(
       return this._textAsked;
     }
     _textAsked: Any;
+    _textAskedAt = -1;
     /** A string's setting as it crosses, which `textSetting` reads. */
     _textSetting(direction: string, language = ''): string {
       const state = this._state;
@@ -21477,6 +21501,10 @@ export function installDom(
           if (font) {
             this._state.font = font.text;
             this._state[FONT_SIZE] = font.size;
+            // a font is a shorthand of the capitals too, as Chrome sets
+            // them: the capitals it writes, which `canvas-text.ts` reads off
+            // it, stand for a `fontVariantCaps` put back to `normal`
+            this._state.fontVariantCaps = 'normal';
           }
           return;
         }
@@ -25459,7 +25487,7 @@ export function installDom(
     _children(): string[] {
       return (
         JSON.parse(String(call('cssRules', blockOf(this._text)))) as string[]
-      ).filter((text) => !droppedRule(text));
+      ).filter((_, i, texts) => keptRules(texts, true).includes(i));
     }
     /** CSSOM 6.4.2, "insert a CSS rule": a rule parsed from the text, at
      *  the index, into the block, which is written again (`setRules`). */
@@ -25716,15 +25744,33 @@ export function installDom(
   }
   /** An `@namespace` rule (CSSOM 6.4.5): its prefix, '' for the default
    *  namespace's, and its URL. */
+  /** A `@namespace`'s prefix and URL, or null where its prelude is no
+   *  `<namespace-prefix>? [ <string> | <url> ]` (CSS Namespaces 3, 2). */
+  const namespaceParts = (
+    text: string,
+  ): { prefix: string; url: string } | null => {
+    const m =
+      /^@namespace(?:\s+(-?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff-]*))?\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*;?\s*$/i.exec(
+        text,
+      );
+    if (!m) return null;
+    return {
+      prefix: m[1] ?? '',
+      url: m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '',
+    };
+  };
   class CSSNamespaceRule extends CSSRule {
     override _type = 10;
     _parts(): { prefix: string; url: string } {
-      const m =
-        /^@namespace\s+(?:([\w-]+)\s+)?(?:url\(\s*)?["']?([^"')]*)["']?\s*\)?/i.exec(
-          this._text,
-        );
-      return { prefix: m?.[1] ?? '', url: m?.[2] ?? '' };
+      return namespaceParts(this._text) ?? { prefix: '', url: '' };
     }
+    // a prefix, if any, and its URL as a quoted `url()` (CSSOM 6.4.4)
+    override get cssText(): string {
+      const { prefix, url } = this._parts();
+      const quoted = url.replace(/["\\]/g, '\\$&');
+      return `@namespace ${prefix ? `${prefix} ` : ''}url("${quoted}");`;
+    }
+    override set cssText(_v: Any) {}
     get namespaceURI(): string {
       return this._parts().url;
     }
@@ -26955,6 +27001,13 @@ export function installDom(
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
+    // `@charset` is no rule (CSS Syntax 3, 8.3)
+    /^@charset(?![\w-])/i.test(text) ||
+    // an `@import` imports a URL (CSS Cascade 5, 6.4)
+    (/^@import(?![\w-])/i.test(text) &&
+      !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
+    // a `@namespace` is a prefix, if any, and a URL (CSS Namespaces 3, 2)
+    (/^@namespace(?![\w-])/i.test(text) && namespaceParts(text) === null) ||
     // `@starting-style` takes no prelude
     (/^@starting-style(?![\w-])/i.test(text) &&
       (preludeOf(text).slice('@starting-style'.length).trim() !== '' ||
@@ -27054,8 +27107,8 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const text of texts) {
-      if (droppedRule(text)) continue;
+    for (const i of keptRules(texts, !!parent)) {
+      const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
       items.push(rule);
@@ -27073,10 +27126,84 @@ export function installDom(
     const held = rule._childList;
     if (held) for (const child of held[LIST].items) detachRule(child);
   };
+  /** What kind of rule a text is, as where it may stand goes by it. */
+  const ruleKind = (
+    text: string,
+  ): 'import' | 'namespace' | 'layer-statement' | 'other' =>
+    /^\s*@import(?![\w-])/i.test(text)
+      ? 'import'
+      : /^\s*@namespace(?![\w-])/i.test(text)
+        ? 'namespace'
+        : /^\s*@layer(?![\w-])[^{]*;?\s*$/i.test(text)
+          ? 'layer-statement'
+          : 'other';
+  /**
+   * The indexes of the texts that are rules where they stand (CSS Syntax 3
+   * and CSS Cascade 5, 6.4.1, CSS Namespaces 3, 2): an `@import` only
+   * before every rule but `@layer` statements and other imports, a
+   * `@namespace` only before every rule but those and imports, and
+   * neither inside another rule; besides what CSS drops anywhere
+   * (`droppedRule`).
+   */
+  const keptRules = (texts: string[], nested: boolean): number[] => {
+    const out: number[] = [];
+    // what may still come: imports, then namespaces, then the rest
+    let past: 'start' | 'namespace' | 'other' = 'start';
+    texts.forEach((text, i) => {
+      if (droppedRule(text)) return;
+      const kind = ruleKind(text);
+      if (kind === 'import') {
+        if (nested || past !== 'start') return;
+      } else if (kind === 'namespace') {
+        if (nested || past === 'other') return;
+        past = 'namespace';
+      } else if (kind === 'layer-statement') {
+        if (past === 'namespace') past = 'other';
+      } else past = 'other';
+      out.push(i);
+    });
+    return out;
+  };
+  /**
+   * CSSOM 6.4.2, "insert a CSS rule", what CSS's constraints refuse: an
+   * `@import` after anything but imports and `@layer` statements, a
+   * `@namespace` where anything but imports and namespaces is (which is an
+   * InvalidStateError) or where it would stand before an import, and any
+   * other rule before an import or a namespace.
+   */
+  const checkPlacement = (kinds: string[], at: number, text: string): void => {
+    const kind = ruleKind(text);
+    const before = kinds.slice(0, at);
+    const after = kinds.slice(at);
+    const refuse = (name: string): never => {
+      throw new DOMException(
+        `Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert the rule.`,
+        name,
+      );
+    };
+    if (kind === 'import') {
+      if (before.some((k) => k !== 'import' && k !== 'layer-statement')) {
+        refuse('HierarchyRequestError');
+      }
+    } else if (kind === 'namespace') {
+      if (kinds.some((k) => k !== 'import' && k !== 'namespace')) {
+        refuse('InvalidStateError');
+      }
+      if (after.includes('import')) refuse('HierarchyRequestError');
+    } else if (
+      after.some((k) => k === 'import' || k === 'namespace') &&
+      !(
+        kind === 'layer-statement' &&
+        before.every((k) => k === 'layer-statement')
+      )
+    ) {
+      refuse('HierarchyRequestError');
+    }
+  };
   /** The one rule a text is, for `insertRule`. */
   const oneRule = (text: string): string => {
     const rules = JSON.parse(String(call('cssRules', text, true))) as string[];
-    if (rules.length !== 1 || droppedRule(rules[0])) {
+    if (rules.length !== 1 || !keptRules(rules, false).length) {
       throw new DOMException(
         `Failed to parse the rule '${text}'.`,
         'SyntaxError',
@@ -27218,10 +27345,7 @@ export function installDom(
         this._version = Number(answer.slice(0, cut));
         const texts = JSON.parse(answer.slice(cut + 1)) as string[];
         this._list = syncRules(this._list, texts, this, null);
-        this._hostAt = [];
-        texts.forEach((text, i) => {
-          if (!droppedRule(text)) this._hostAt.push(i);
-        });
+        this._hostAt = keptRules(texts, false);
         this._hostCount = texts.length;
       }
       return this._list;
@@ -27232,6 +27356,14 @@ export function installDom(
     insertRule(rule: Any, index?: Any): number {
       const at = index === undefined ? 0 : Number(index) >>> 0;
       const text = str(rule);
+      // a constructed sheet imports nothing (CSSOM 6.1.2)
+      if (this._constructed && ruleKind(text) === 'import') {
+        throw new DOMException(
+          "Failed to execute 'insertRule' on 'CSSStyleSheet': Can't insert @import rules into a constructed stylesheet.",
+          'SyntaxError',
+        );
+      }
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
       if (this._rules) {
         const one = oneRule(text);
         if (at > this._rules.length) {
@@ -27240,6 +27372,7 @@ export function installDom(
             'IndexSizeError',
           );
         }
+        checkPlacement(kinds, at, one);
         this._rules = [
           ...this._rules.slice(0, at),
           one,
@@ -27250,7 +27383,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -27263,6 +27396,7 @@ export function installDom(
           'IndexSizeError',
         );
       }
+      checkPlacement(kinds, at, text);
       const hostAt = at < map.length ? map[at] : this._hostCount;
       const answer = String(call('sheetInsert', this._owner._id, text, hostAt));
       for (let i = 0; i < map.length; i += 1) if (map[i] >= hostAt) map[i] += 1;
@@ -27290,6 +27424,18 @@ export function installDom(
     }
     deleteRule(index: Any): void {
       const at = Number(index) >>> 0;
+      // CSSOM 6.4.3, "remove a CSS rule": a namespace goes only from a list
+      // of imports and namespaces
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
+      if (
+        kinds[at] === 'namespace' &&
+        kinds.some((k) => k !== 'import' && k !== 'namespace')
+      ) {
+        throw new DOMException(
+          "Failed to execute 'deleteRule' on 'CSSStyleSheet': Failed to delete rule.",
+          'InvalidStateError',
+        );
+      }
       if (this._rules) {
         if (at >= this._rules.length) {
           throw new DOMException(
@@ -40476,6 +40622,10 @@ export function installDom(
       (a, b) => cmpKey(a.key, b.key) || cmpKey(a.primaryKey, b.primaryKey),
     );
   };
+  /** The indexes a step of their transaction has yet to fill
+   *  (`createIndex`): a write asked before the index was made does not
+   *  check it. */
+  const IDB_POPULATING = new WeakSet<IdbIndex>();
   const storeEntries = (store: IdbStore): Any[] =>
     store.records.map((r) => ({
       key: r.key,
@@ -40715,6 +40865,9 @@ export function installDom(
     readonly mode: string;
     readonly durability = 'default';
     error: Any = null;
+    /** Its requests in order, and the steps of its own between them — a
+     *  new index filled — which have no request, and abort it where they
+     *  throw. */
     _queue: { request: Any; op: () => Any }[] = [];
     _finished = false;
     _scheduled = false;
@@ -40925,7 +41078,10 @@ export function installDom(
       request._result = result;
       request._error = null;
       this._activate();
-      fireAtRequest(this, [request], new Event('success'));
+      // its path is the transaction's and the database's as an error's
+      // is (IndexedDB 3, 4.2 "get the parent"): a listener capturing
+      // there hears it, though it does not bubble
+      fireAtRequest(this, [request, this, this._db], new Event('success'));
     }
     _schedule(): void {
       if (this._scheduled || this._finished) return;
@@ -40950,7 +41106,14 @@ export function installDom(
       while (asked > 0 && this._queue.length && !this._finished) {
         asked -= 1;
         const { request, op } = this._queue.shift()!;
-        this._answer(request, op);
+        if (request) this._answer(request, op);
+        else {
+          try {
+            op();
+          } catch (error) {
+            this._abort(error);
+          }
+        }
       }
       if (this._finished) return;
       if (this._queue.length) {
@@ -41070,6 +41233,7 @@ export function installDom(
       setTimer(
         () => {
           for (const { request } of pending) {
+            if (!request) continue;
             request._done = true;
             request._result = undefined;
             request._error = new DOMException(
@@ -41232,7 +41396,7 @@ export function installDom(
             );
           }
           for (const index of data.indexes.values()) {
-            if (!index.unique) continue;
+            if (!index.unique || IDB_POPULATING.has(index)) continue;
             for (const ik of indexKeys(index, clone)) {
               const taken = data.records.some(
                 (r) =>
@@ -41356,6 +41520,33 @@ export function installDom(
         multiEntry: !!options?.multiEntry,
       };
       data.indexes.set(indexName, index);
+      // filled as a step of the transaction after what was asked before
+      // it (IndexedDB 3, 4.5): records those writes store are in it, and
+      // where two of them share a key a unique index aborts the upgrade
+      // with a ConstraintError, after their successes
+      if (index.unique) {
+        IDB_POPULATING.add(index);
+        const tx = this._tx;
+        tx._queue.push({
+          request: null,
+          op: () => {
+            IDB_POPULATING.delete(index);
+            const store = tx._db._data.stores.get(this._name);
+            if (!store || store.indexes.get(index.name) !== index) return;
+            const entries = indexEntries(store, index);
+            for (let i = 1; i < entries.length; i += 1) {
+              if (cmpKey(entries[i - 1].key, entries[i].key) === 0) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          },
+        });
+        tx._settling = false;
+        tx._schedule();
+      }
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {

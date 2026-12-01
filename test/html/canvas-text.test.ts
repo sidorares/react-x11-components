@@ -776,3 +776,51 @@ nodeTest(
     assert.ok(!('language' in runs[1][0]), 'none where there is no language');
   },
 );
+
+test("a font puts the context's capitals back, as Chrome's shorthand does", async () => {
+  // WPT's 2d.text.fontVariantCaps.after.reset.font: since a canvas draws
+  // small capitals (#2176), a `font` set after them drew them on
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      'x.font = "32px serif"; x.fontVariantCaps = "small-caps";' +
+      'x.font = "31px serif"; log("caps", x.fontVariantCaps);' +
+      'x.fontVariantCaps = "all-small-caps"; x.font = "bogus";' +
+      'log("kept", x.fontVariantCaps);' +
+      '</script>',
+  );
+  assert.strictEqual(await p.until('caps|'), 'normal');
+  // a font that is none is ignored, with what it would have reset
+  assert.strictEqual(await p.until('kept|'), 'all-small-caps');
+});
+
+test("a context's inherited language follows the document within a task, and an OffscreenCanvas takes its document's or its placeholder's", async (t) => {
+  // WPT's canvas.2d.lang.dynamic and canvas.2d.offscreen.lang.inherit and
+  // .transferred.lang.inherit: the language was asked once a task (#2177),
+  // and an OffscreenCanvas had none
+  const seen: string[] = [];
+  const measure = CanvasText.prototype.measure;
+  t.after(() => {
+    CanvasText.prototype.measure = measure;
+  });
+  CanvasText.prototype.measure = function (font, text, setting) {
+    if (text === 'fi') seen.push(setting.language ?? '');
+    return measure.call(this, font, text, setting);
+  };
+  const p = await scriptedPage(
+    '<canvas id="c" lang="en"></canvas>' +
+      '<canvas id="p" lang="de"></canvas><script>' +
+      'document.documentElement.lang = "tr";' +
+      'var c = document.getElementById("c"), y = c.getContext("2d");' +
+      'y.measureText("fi"); c.setAttribute("lang", "tr"); y.measureText("fi");' +
+      'var o = new OffscreenCanvas(10, 10).getContext("2d");' +
+      'o.measureText("fi"); document.documentElement.lang = "en";' +
+      'o.measureText("fi");' +
+      'document.getElementById("p").transferControlToOffscreen()' +
+      '  .getContext("2d").measureText("fi");' +
+      'console.log("done|");' +
+      '</script>',
+  );
+  await p.until('done|');
+  assert.deepStrictEqual(seen, ['en', 'tr', 'tr', 'en', 'de']);
+});

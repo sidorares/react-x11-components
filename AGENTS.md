@@ -1080,15 +1080,17 @@ with no rid, is routed by its MID (`routeByMid`, wrapping its router's
 layer so. What a codec preference means is held through werift's
 transceiver manager (`keepPreferredCodecs`). And four are negotiation's.
 A remote offer's m-section is paired as JSEP 5.10 has it, only with a
-transceiver `addTrack` made and only where the m-section receives
-(`pairAsJsep`, wrapping `remoteMedia.findTransceiver`; werift#816). werift's
-`develop` has that behind `transceiverPairing: "standard"`, which knows a
-transceiver's origin from werift's own `addTrack` alone, and the adapter
-makes every transceiver with `addTransceiver`, so **a transceiver `addTrack`
-makes says so to the host** (`RTCTransceiverInit.addTrack`), and so does one
-a remote offer made that `addTrack` gave a track (`madeByAddTrack`). A
-rollback keeps that one whatever it sends by then (`heldForAddTrack`,
-answering its `heldByApplication`; werift#817). And a rejected m-section is
+transceiver `addTrack` made and only where the m-section receives, and a
+rollback keeps one a remote offer made that `addTrack` gave a track,
+whatever it sends by then. werift pairs so from 0.28.0
+(`transceiverPairing: "standard"`, werift#816) and keeps so from 0.29.0
+(`heldByApplication`, werift#817), knowing a transceiver's origin from what its own `addTrack`
+marks it with, and the adapter makes every transceiver with
+`addTransceiver`. So **a transceiver `addTrack` makes says so to the host**
+(`RTCTransceiverInit.addTrack`), and so does one a remote offer made that
+`addTrack` gave a track (`madeByAddTrack`), and the adapter sets werift's
+marks for each (`byTrack`: `createdBy` and `reusedForAddTrack`, neither in
+werift's declarations). And a rejected m-section is
 recycled for a new transceiver of any kind (`recycleAnyKind`, which tells
 `sdpManager.buildOfferSdp`, for the one call, that the m-section is of the
 transceiver's kind), where werift recycles one only for its own. A
@@ -1103,13 +1105,19 @@ restart's credentials, which werift makes of base64url, are written in
 ice-chars as werift stages them (`restartsWithIceChars`, wrapping its ICE
 transport's `stageLocalRestart`): libwebrtc refuses a `-` or a `_` in one, and
 so does the adapter's own check of a remote description. Ask werift for each
-of these before reaching in anywhere else. Two more went with 0.27.0, which is why the
-peer range starts there: a page that names no STUN server asks none
+of these before reaching in anywhere else. Two more went with 0.27.0: a page that names no STUN server asks none
 (`iceUseDefaultStunServer: false`, where werift asked Google's and held
 `setLocalDescription` for five seconds on a network that did not answer),
 and a close waits only for what werift has not handed to SCTP
 (`WeriftChannel.close`), since werift's far side now holds a reset until the
-retransmissions it overtook arrive (RFC 6525, 5.2.2), where it dropped them. Simulcast itself uses only what werift
+retransmissions it overtook arrive (RFC 6525, 5.2.2), where it dropped them. And
+two with 0.28.0 and 0.29.0, which is why the peer range starts at 0.29.1, the
+release whose DTLS cookie Firefox takes: a later offer lists every codec
+again (werift#818), which the adapter had widened by hand, and the pairing
+and the rollback above. **A wrapper of a werift method hands on every
+argument it is given**: `recycleAnyKind` and `dataFirst` passed
+`buildOfferSdp` two, and werift 0.28's third, the codecs an offer lists,
+went nowhere, which the widening had hidden. Simulcast itself uses only what werift
 has in the open: werift's sender sends one stream, so a sender's other
 layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 (`MediaSender._sendVideo`), and the rids an offer writes are its
@@ -2121,6 +2129,15 @@ binary search for a place that is no stop stands on, and `stepFrom` reorders
 them as it is asked; so **anything new that walks the stops for Tab goes
 through `stepFrom`**, or a menu's items are reached where the menu is in the
 markup and not after its button.
+
+**`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
+CSS Scoping 1): the focused element, and each shadow host whose shadow tree
+holds it, up through hosts alone, so a light child slotted into a host gives
+the host nothing. `:focus-visible` is the element's alone. The cascade's
+`:focus`, a page's `matches(':focus')` and the sharing key all ask
+`matchesFocus`, and a restyle reaches the hosts through the focus's flat
+chain (`within`), which holds them. **Anything new that answers `:focus`
+asks `matchesFocus`**, never `=== focused`.
 
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
@@ -9313,6 +9330,15 @@ rule's text goes through `cssRulesOf`**, or a rule with a broken string holds
 every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
+
+**A rule's place is part of whether it is one** (`keptRules`,
+`checkPlacement`). An `@import` stands only before every rule but other
+imports and `@layer` statements, a `@namespace` only before every rule but
+imports and namespaces, and neither inside another rule; one anywhere else
+is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
+6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
+to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
+page edits by lands on another rule.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list

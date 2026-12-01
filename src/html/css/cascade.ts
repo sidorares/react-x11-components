@@ -59,6 +59,7 @@ import {
   hasMediaFlag,
   isPaused,
   mutationGeneration,
+  matchesFocus,
   shadowRootAround,
   shadowRootOf,
   tagOf,
@@ -5683,7 +5684,7 @@ export class Cascade {
         root: (el: Element) => el === documentElement,
       }),
       target: (el: Element) => el === now.cascade._target,
-      focus: (el: Element) => now.cascade._focus.element === el,
+      focus: (el: Element) => matchesFocus(el, now.cascade._focus.element),
       'focus-visible': (el: Element) =>
         now.cascade._focus.visible && now.cascade._focus.element === el,
       'focus-within': (el: Element) => now.cascade._focus.within.has(el),
@@ -8636,8 +8637,13 @@ export class Cascade {
     }
     // `:focus-within` is not shared under (`UNSHAREABLE`), and the focus
     // is on one element
-    if (this._focus.element === el && this._index.focusSensitive) {
-      key += this._focus.visible ? '\u0001:focus-visible' : '\u0001:focus';
+    if (this._index.focusSensitive) {
+      if (this._focus.element === el) {
+        key += this._focus.visible ? '\u0001:focus-visible' : '\u0001:focus';
+      } else if (matchesFocus(el, this._focus.element)) {
+        // a host of the focused element's tree
+        key += '\u0001:focus';
+      }
     }
     // a direction its text gives it is in no attribute (`autoDirected`)
     if (autoDirected(el, tag, attr(el, 'dir')?.toLowerCase())) {

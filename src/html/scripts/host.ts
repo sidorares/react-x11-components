@@ -122,6 +122,7 @@ import {
   setAutofocusProcessed,
   setModal,
   setPopoverOpen,
+  matchesFocus,
   shadowRootAround,
   flatChildrenOf,
   flatParentOf,
@@ -136,6 +137,7 @@ import {
   scriptUrlOf,
   namespaceFor,
   namespaceOf,
+  attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   MADE_AS_HTML,
@@ -6639,6 +6641,9 @@ export class DomHost {
         }
         return null;
       }
+      // the namespace of an attribute, as its `Attr` answers it
+      case 'attrNamespace':
+        return attributeNamespaceOf(this._element(a), text(b)) ?? '';
       case 'attrSpace': {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);
@@ -7297,8 +7302,20 @@ export class DomHost {
       case 'byTag': {
         const root = this._node(a) as ParentNode;
         const xml = this._xml.has(this._ownerOf(root) as Document);
-        const tag = xml ? text(b) : text(b).toLowerCase();
-        return elementsIn(root, (el) => tag === '*' || el.name === tag)
+        // in an HTML document, an HTML element by the name in ASCII lower
+        // case and any other by the name as given (DOM 4.2.6.2), so
+        // `FONT` finds no SVG `<font>` and `altGlyph` finds SVG's
+        const raw = text(b);
+        const lower = xml
+          ? raw
+          : raw.replace(/[A-Z]+/g, (c) => c.toLowerCase());
+        const matches = (el: Element): boolean => {
+          if (raw === '*') return true;
+          if (raw === lower) return el.name === raw;
+          if (el.name === lower) return namespaceOf(el) === HTML_NAMESPACE;
+          return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
+        };
+        return elementsIn(root, matches)
           .map((el) => this.idOf(el))
           .join(',');
       }
@@ -9250,8 +9267,11 @@ export class DomHost {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const canvas = this._canvasOf(a);
-        // and its language, which a context's `lang` of `inherit` takes
-        const language = canvas ? languageOf(canvas).replace(/,/g, '') : '';
+        // and its language, which a context's `lang` of `inherit` takes: a
+        // canvas element's, and for an `OffscreenCanvas`, whose owner is
+        // its document, the document element's (HTML 4.12.5.1.8)
+        const element = canvas ?? this._documentElementOf(a);
+        const language = element ? languageOf(element).replace(/,/g, '') : '';
         return `${fonts.generation},${fonts.direction(canvas)},${language}`;
       }
       case 'canvasMeasure': {
@@ -11439,7 +11459,10 @@ export class DomHost {
   private _selectOptions(): { pseudos: Pseudos } {
     if (this._pseudos) return this._pseudos;
     const handle = () => this._seams.handle;
-    const focused = (el: Element): boolean => handle().activeElement === el;
+    const focused = (el: Element): boolean =>
+      matchesFocus(el, handle().activeElement as Element | null);
+    // `:focus-visible` is the focused element's alone, not its hosts'
+    const visible = (el: Element): boolean => handle().activeElement === el;
     const nothing = (_el: Element): boolean => false;
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
@@ -11459,7 +11482,7 @@ export class DomHost {
         return indicatedElement(doc, fragment) === el;
       },
       focus: focused,
-      'focus-visible': focused,
+      'focus-visible': visible,
       'focus-within': (el) => {
         let at: AnyNode | null = handle().activeElement as AnyNode | null;
         while (at) {
@@ -11634,6 +11657,14 @@ export class DomHost {
   private _canvasOf(id: Primitive): Element | null {
     const node = this._node(id) as Element;
     return node.attribs ? node : null;
+  }
+
+  /** The document element of the document `id` names, or null where it
+   *  names no document or the document has none. */
+  private _documentElementOf(id: Primitive): Element | null {
+    const node = this._node(id) as unknown as Element;
+    if (node.attribs || !Array.isArray(node.children)) return null;
+    return (node.children.find((child) => isTag(child)) as Element) ?? null;
   }
 
   /** Where what a `<foreignObject>` holds is drawn, through what the drawing

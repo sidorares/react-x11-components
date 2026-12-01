@@ -530,6 +530,46 @@ test('all in a declaration block sets every property it covers, and reads as its
   ]);
 });
 
+test('an @import and a @namespace are rules only where CSS lets them stand, and insertRule keeps them there', async () => {
+  // CSSOM 6.4.2 and 6.4.3: WPT's at-namespace, insertRule-import-no-index,
+  // delete-namespace-rule-when-child-rule-exists, nested-import-namespace-
+  // invalid and import-namespace-invalid-prelude
+  const out = await inPage(
+    '<style id="a">@import url("data:text/css,"); @namespace svg url(http://x);</style>' +
+      '<style id="b">@charset "x"; @import ; @namespace foo bar; @media all { @import "data:text/css,"; p {} } i {} @import "data:text/css,";</style>',
+    `var r = [];
+     function name(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+     var a = document.getElementById('a').sheet;
+     r.push(a.cssRules.length, a.cssRules[1].cssText);
+     r.push(name(function () { a.insertRule('p {}', 0); }));
+     r.push(name(function () { a.insertRule('@import "x.css";', 2); }));
+     r.push(name(function () { a.insertRule('@namespace url(y);', 0); }));
+     r.push(a.insertRule('p {}', 2), a.cssRules.length);
+     r.push(name(function () { a.insertRule('@namespace z url(z);', 2); }));
+     r.push(name(function () { a.deleteRule(1); }));
+     var b = document.getElementById('b').sheet;
+     r.push(b.cssRules.length, b.cssRules[0].cssRules.length);
+     r.push(name(function () { b.insertRule('@charset "y";', 0); }));
+     r.push(name(function () { new CSSStyleSheet().insertRule('@import "x.css";'); }));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    2,
+    '@namespace svg url("http://x");',
+    'HierarchyRequestError',
+    'HierarchyRequestError',
+    'HierarchyRequestError',
+    2,
+    3,
+    'InvalidStateError',
+    'InvalidStateError',
+    2,
+    1,
+    'SyntaxError',
+    'SyntaxError',
+  ]);
+});
+
 test("a rule list is the same object across edits, and a rule taken out is no sheet's", async () => {
   // CSSOM 6.4.2 (`[SameObject]`) and 6.4.3, "remove a CSS rule": WPT's
   // CSSGroupingRule-cssRules, CSSStyleSheet-replace-detach-old-rules and
