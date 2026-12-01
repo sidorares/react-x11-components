@@ -112,6 +112,7 @@ import {
   isMetadataHeader,
   metadataHeaders,
   plainSite,
+  trustworthy,
 } from './fetch-metadata.js';
 import type { FetchMetadata, FetchMode } from './fetch-metadata.js';
 import type { HtmlNavigationSource } from './popups.js';
@@ -1203,7 +1204,18 @@ export class HtmlNetwork {
         redirect: 'manual',
       });
       if (sending) {
-        sending.jar.store(at, setCookies(response.headers), sending.context);
+        // a secure response that clears its site's cookies keeps none it
+        // set either (Clear Site Data, 3.1 and 4.2.2)
+        if (
+          /"(?:cookies|\*)"/.test(
+            response.headers.get('clear-site-data') ?? '',
+          ) &&
+          trustworthy(at)
+        ) {
+          sending.jar.clearSite(at);
+        } else {
+          sending.jar.store(at, setCookies(response.headers), sending.context);
+        }
       }
       const field = response.headers.get('location');
       const location = field === null ? null : locationText(field);
