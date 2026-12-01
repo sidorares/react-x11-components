@@ -9360,7 +9360,15 @@ function sizeReplaced(
   // everything below is the content box's; a `border-box` length is not
   const hx = style.boxSizing === 'border-box' ? box.horizontalExtra : 0;
   const vx = style.boxSizing === 'border-box' ? box.verticalExtra : 0;
+  // A percentage of its block size compresses nothing (csswg-drafts#12133):
+  // across a vertical one, it is no size at all at the narrowest a probe
+  // measures, where it would take it to nothing
+  const uncompressed =
+    probesOpen > 0 &&
+    containingWidth === MIN_CONTENT_PROBE &&
+    style.writingMode !== 'horizontal-tb';
   const across = (len: Len): number | null => {
+    if (uncompressed && isPct(len)) return null;
     const v = resolveOrNull(len, containingWidth);
     return v === null ? null : Math.max(0, v - hx);
   };
