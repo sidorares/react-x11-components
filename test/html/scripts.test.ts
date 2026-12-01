@@ -3566,6 +3566,31 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
   );
 });
 
+test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      "Promise.all(['xUNIcorn', 'post', 'Patch'].map(function (m) { return fetch('m', { method: m }); }))" +
+      ".then(function () { document.getElementById('out').textContent = 'done'; });" +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settle(60);
+  assert.equal(doc.text('out'), 'done');
+  assert.deepEqual(
+    doc.fetched.map((r) => r.method),
+    ['xUNIcorn', 'POST', 'Patch'],
+  );
+});
+
 test('another origin answers a page where CORS lets it: simple requests, preflights, credentials and the modes', async () => {
   const answers: Record<string, (r: FetchRequest) => [string, string][]> = {
     // ekazinich.com's chat: JSON posted to the site's API, which allows it
