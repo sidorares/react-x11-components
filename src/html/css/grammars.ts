@@ -592,6 +592,63 @@ function aspectRatio(word: string): string | null {
   return auto ? `auto ${ratio}` : ratio;
 }
 
+const INTEGER = /^[+-]?\d+$/;
+
+/** A `<custom-ident>`, escapes and all. */
+const IDENT =
+  /^(?:-?(?:[a-z_]|[^\x00-\x7f]|\\[^\n])|--)(?:[\w-]|[^\x00-\x7f]|\\[^\n])*$/i;
+
+/** What no counter is named (CSS Lists 3, 4). */
+const NOT_A_COUNTER =
+  /^(?:none|default|inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
+
+function counterName(word: string): boolean {
+  return IDENT.test(word) && !NOT_A_COUNTER.test(word);
+}
+
+/**
+ * `counter-reset`, `counter-increment` and `counter-set` (CSS Lists 3,
+ * 4.2–4.4): `none`, or names each with an integer or a math function
+ * coming to a number, which serializes with the default it stands for
+ * where none is written, `1` for an increment and `0` for the other two.
+ * Only `counter-reset` takes `reversed()`, whose number is left out where
+ * none is written, since it counts down from the items.
+ */
+function counters(fallback: string, reversed: boolean) {
+  return (word: string): string | null => {
+    if (word.toLowerCase() === 'none') return 'none';
+    const words = splitValue(word);
+    const out: string[] = [];
+    for (let i = 0; i < words.length; i += 1) {
+      let name = words[i];
+      const rev = /^reversed\((.*)\)$/is.exec(name);
+      if (rev) {
+        const inner = rev[1].trim();
+        if (!reversed || !counterName(inner)) return null;
+        name = `reversed(${inner})`;
+      } else if (!counterName(name)) {
+        return null;
+      }
+      const next = words[i + 1];
+      if (next !== undefined && INTEGER.test(next)) {
+        out.push(`${name} ${numberText(next)}`);
+        i += 1;
+      } else if (
+        next !== undefined &&
+        MATH.test(next) &&
+        !/^reversed\(/i.test(next)
+      ) {
+        if (mathNumber(next) === null) return null;
+        out.push(`${name} ${next}`);
+        i += 1;
+      } else {
+        out.push(rev ? name : `${name} ${fallback}`);
+      }
+    }
+    return out.length ? out.join(' ') : null;
+  };
+}
+
 /** The properties read here, by name. */
 export const GRAMMARS: Readonly<
   Record<string, (word: string) => string | null | undefined>
@@ -645,4 +702,7 @@ export const GRAMMARS: Readonly<
   'column-width': columnWidth,
   columns,
   'column-span': columnSpan,
+  'counter-reset': counters('0', true),
+  'counter-increment': counters('1', false),
+  'counter-set': counters('0', false),
 };

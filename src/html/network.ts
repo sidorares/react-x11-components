@@ -114,6 +114,7 @@ import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
+import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
   fetchIsRuntimes,
   fetchModeOf,
@@ -377,6 +378,9 @@ const casedHeaders = (headers: Record<string, string>): [string, string][] => {
     value,
   ]);
 };
+
+/** The methods a request may be sent again with (RFC 9110, 9.2.1). */
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const CONDITIONAL = [
   'if-modified-since',
@@ -1013,8 +1017,33 @@ export class HtmlNetwork {
     // HTTP/2 has its names in lower case; HTTP/1.1 sends them as written
     const written = (headers: Record<string, string>) =>
       http2 ? plainHeaders(headers) : casedHeaders(headers);
+    // what the runtime's `fetch` will not send, or could not read, a
+    // browser does: such a request goes to `lenient-http.ts` instead, and a
+    // safe one whose response failed to parse goes there again
+    const lenient = fetchIsRuntimes() && /^https?:/i.test(url);
+    const leniently = () =>
+      lenientFetch(url, {
+        method: sent.method,
+        headers: casedHeaders(sent.headers),
+        ...(sent.body !== undefined && { body: sent.body }),
+        signal: sent.signal,
+        redirect: sent.redirect,
+      });
+    if (lenient && unsendable(Object.entries(sent.headers))) {
+      return leniently();
+    }
     if (!streamedBody || rest.body === undefined) {
-      return runtimeFetch(url, { ...rest, headers: written(rest.headers) });
+      try {
+        return await runtimeFetch(url, {
+          ...rest,
+          headers: written(rest.headers),
+        });
+      } catch (error) {
+        if (lenient && SAFE.has(sent.method) && parseFailed(error)) {
+          return leniently();
+        }
+        throw error;
+      }
     }
     // a page's stream goes as a stream, a body with no source to the
     // runtime as to the page: Node's fetch sends bytes again on a new
