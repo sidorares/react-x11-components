@@ -358,8 +358,9 @@ const HEADER_CASE = Symbol('headerCase');
  *  capitalized. */
 const sentName = (name: string, given: Map<string, string> | undefined) =>
   given?.get(name) ??
-  name.replace(/(^|-)([a-z])/g, (_, dash: string, c: string) =>
-    dash + c.toUpperCase(),
+  name.replace(
+    /(^|-)([a-z])/g,
+    (_, dash: string, c: string) => dash + c.toUpperCase(),
   );
 /** A request's record as the runtime's `fetch` is handed it, its names in
  *  the case they go in. */
@@ -2370,7 +2371,8 @@ export class HtmlNetwork {
         caseGiven.set(name.toLowerCase(), name);
       }
     }
-    (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] = caseGiven;
+    (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] =
+      caseGiven;
     headers['user-agent'] ??= this._userAgent;
     headers['accept-language'] ??= this._language;
     headers.accept ??= '*/*';
