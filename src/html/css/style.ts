@@ -10602,9 +10602,16 @@ export function parseGridTemplate(
           continue;
         }
         const times = repeatCount(n);
-        if (!Number.isInteger(times) || times < 1 || times > 1000) return false;
+        if (!Number.isInteger(times) || times < 1) return false;
         written.push({ repeat: times, parts: innerWritten });
-        for (let i = 0; i < times; i += 1) {
+        // an explicit grid past its limit is clamped (CSS Grid 2, 7.10):
+        // `repeat(1000, 1px)` written a hundred thousand times would be a
+        // hundred million tracks, which no layout lays out
+        for (
+          let i = 0;
+          i < times && into.length < MAX_EXPLICIT_TRACKS;
+          i += 1
+        ) {
           names[names.length - 1].push(...innerNames[0]);
           for (let t = 0; t < inner.length; t += 1) {
             into.push(inner[t]);
@@ -10674,6 +10681,11 @@ function counterIntegers(value: string, ctx: UnitContext): string | null {
   }
   return words.join(' ');
 }
+
+/** How many tracks an explicit grid takes along an axis, past which a
+ *  track list is cut (CSS Grid 2, 7.10, "Clamping Overly Large Grids"):
+ *  ten thousand lines, as Gecko's. */
+const MAX_EXPLICIT_TRACKS = 9999;
 
 /** A `repeat()`'s count: an integer, or a calculation that comes to one,
  *  rounded as an `<integer>` is (CSS Values 4, 10.9). NaN for anything
