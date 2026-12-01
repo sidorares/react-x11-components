@@ -90,10 +90,13 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   };
   const reader = (proto: object, names: string[]): void => {
     for (const name of names) {
+      const get = function (this: Any) {
+        return slotOf(this, name)[name];
+      };
+      // an IDL attribute's getter is named for it (WebIDL 3.7.6)
+      Object.defineProperty(get, 'name', { value: `get ${name}` });
       Object.defineProperty(proto, name, {
-        get(this: Any) {
-          return slotOf(this, name)[name];
-        },
+        get,
         enumerable: true,
         configurable: true,
       });
@@ -396,7 +399,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     }
     override toJSON(this: Any): Any {
       const json = super.toJSON();
-      for (const name of LCP_FIELDS) json[name] = this[name];
+      // the element is no part of its JSON
+      for (const name of LCP_FIELDS) {
+        if (name !== 'element') json[name] = this[name];
+      }
       return json;
     }
   }

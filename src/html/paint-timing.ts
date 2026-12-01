@@ -294,18 +294,28 @@ export function contentCandidatesOf(
       if (image) {
         // inside its border; an image's padding is rarely anything, and
         // a length of it is resolved only by layout
+        // — and a border's width counts only where its style draws one:
+        // the initial width is `medium` whatever the style
+        const side = (w: number, st: string): number =>
+          st === 'none' || st === 'hidden' ? 0 : w;
+        const l = side(style.borderLeftWidth, style.borderLeftStyle);
+        const r = side(style.borderRightWidth, style.borderRightStyle);
+        const t = side(style.borderTopWidth, style.borderTopStyle);
+        const b = side(style.borderBottomWidth, style.borderBottomStyle);
         const content = seams.drawn(
           {
-            x: box.x + style.borderLeftWidth,
-            y: box.y + style.borderTopWidth,
-            width: box.width - style.borderLeftWidth - style.borderRightWidth,
-            height: box.height - style.borderTopWidth - style.borderBottomWidth,
+            x: box.x + l,
+            y: box.y + t,
+            width: box.width - l - r,
+            height: box.height - t - b,
           },
           box,
         );
         const area = content.width * content.height;
         const visible = cut(content);
-        if (visible > 0) {
+        // an image that fills the viewport is a ground for what is over it,
+        // and no candidate, as Chromium has it
+        if (visible > 0 && visible < view.width * view.height) {
           out.push({
             el,
             url: image.url,

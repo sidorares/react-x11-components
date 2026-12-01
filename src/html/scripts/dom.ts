@@ -7223,6 +7223,13 @@ export function installDom(
    * `buffered` alone (Performance Timeline 2, `availableFromTimeline`).
    */
   const lcpEntries: Any[] = [];
+  const lcpUrl = (url: string): string => {
+    try {
+      return new URL(url, document.baseURI).href;
+    } catch {
+      return url;
+    }
+  };
   const noteLargestPaint = (paintTime: number): void => {
     let taken: unknown;
     try {
@@ -7244,7 +7251,8 @@ export function installDom(
       loadTime: Math.min(loadTime, paintTime),
       size,
       id: el ? String(el.getAttribute?.('id') ?? '') : '',
-      url,
+      // as the document resolves it
+      url: url ? lcpUrl(url) : '',
       element: () =>
         el && el.isConnected && documentFullyActive(el.ownerDocument)
           ? el
