@@ -419,6 +419,9 @@ export function useScripts(
     get redirects() {
       return latest.current.redirects;
     },
+    get prefetched() {
+      return latest.current.prefetched;
+    },
     get workers() {
       return latest.current.workers;
     },
