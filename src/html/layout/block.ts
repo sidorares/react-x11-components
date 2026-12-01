@@ -6535,7 +6535,6 @@ export function ownIntrinsic(box: Box): Intrinsic | null {
       ? inlineContained(box, turned)
       : turned;
   }
-  const style = box.style;
   // a drop-down's arrow and line are its own and not its content's: what it
   // measures with no options in it (`measureControl`)
   const kept = box.replaced === 'select' ? box.intrinsic : null;
