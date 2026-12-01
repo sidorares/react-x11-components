@@ -29591,6 +29591,9 @@ export function installDom(
       }
       const el = wrap(Number(call('create', 'element', name, this._id, ns)));
       pinRegistry(el, registry);
+      // an element of no definition yet keeps its `is` value (DOM 4.9), which
+      // a later definition upgrades it by and its markup writes
+      if (is !== null) call('ceIs', el._id, is);
       return el;
     }
     /** An element in a namespace, its name a qualified one (DOM 4.5,
@@ -29627,19 +29630,21 @@ export function installDom(
       const own = documentRegistryOf(this);
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
+      const is = isOption(options);
       if (
         ns === HTML_NS &&
         prefix === null &&
         constructsWith(registry) &&
         customElementsDefined
       ) {
-        const made = createCustom(local, isOption(options), registry, this);
+        const made = createCustom(local, is, registry, this);
         if (made) return made;
       }
       const el = wrap(
         Number(call('create', 'element', qualified, this._id, ns ?? '~')),
       );
       pinRegistry(el, registry);
+      if (is !== null) call('ceIs', el._id, is);
       return el;
     }
     createTextNode(data: Any): Any {
@@ -50002,6 +50007,7 @@ export function installDom(
     }
     const el = wrap(Number(call('create', 'element', local, doc._id, '')));
     pinRegistry(el, registry);
+    if (is !== null) call('ceIs', el._id, is);
     try {
       upgrade(el, def);
     } catch (error) {
