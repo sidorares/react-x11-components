@@ -75,7 +75,9 @@ import {
   SVG_NS,
   XML_NS,
   attributeNamespaceOf,
+  isQuirksDocument,
 } from '../dom.js';
+import { QUIRKY, quirkyLength } from './quirks.js';
 import type { StyleGate } from '../dom.js';
 import {
   BLOCK_AXIS,
@@ -3784,8 +3786,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // and its first legend, told as a change of it (`legendMovedIn`)
   disabled: ['a:disabled', 'a:type'],
   enabled: ['a:disabled', 'a:type'],
-  required: ['a:required'],
-  optional: ['a:required'],
+  // and the type, which says whether `required` applies at all
+  required: ['a:required', 'a:type'],
+  optional: ['a:required', 'a:type'],
   'read-only': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'read-write': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'placeholder-shown': ['a:placeholder', 'a:value', 'a:type', 'a:-rx-form'],
@@ -5478,6 +5481,8 @@ export class Cascade {
   private _root: ComputedStyle | null = null;
   /** The constructor's `documentElement`, which is the root in its turn. */
   private readonly _documentElement: Element | null;
+  /** The element `_inQuirks` last answered for, and its answer. */
+  private _quirksOf: [Element | null, boolean] = [null, false];
   /** The constructor's `xml`. */
   readonly xml: boolean;
   private _mapFamilies: ((list: string) => string) | undefined;
@@ -11284,6 +11289,19 @@ export class Cascade {
   /** One declaration, its `var()`s replaced first. One that names a
    *  custom property with no value, and has no fallback, is invalid at
    *  computed-value time, and the property is as though `unset`. */
+  /** Whether the element being styled is in a document in quirks mode,
+   *  whose declarations take a bare number for a length
+   *  (`quirkyLength`). */
+  private _inQuirks(): boolean {
+    const el = this._styling;
+    if (this._quirksOf[0] === el) return this._quirksOf[1];
+    let at: AnyNode | null = el;
+    while (at?.parent) at = at.parent;
+    const answer = !!at && isDocument(at) && isQuirksDocument(at);
+    this._quirksOf = [el, answer];
+    return answer;
+  }
+
   private _apply(
     style: ComputedStyle,
     parentStyle: ComputedStyle,
@@ -11320,7 +11338,14 @@ export class Cascade {
       INHERITS_EXPLICITLY.add(this._styling);
     }
     if (!d.vars) {
-      applyDeclaration(style, parentStyle, d.prop, d.value, ctx);
+      // a bare number where the unitless length quirk takes one, asked
+      // of the document only where it would change something
+      const quirky =
+        d.escaped || !QUIRKY.has(d.prop)
+          ? d.value
+          : quirkyLength(d.prop, d.value);
+      const value = quirky !== d.value && this._inQuirks() ? quirky : d.value;
+      applyDeclaration(style, parentStyle, d.prop, value, ctx);
       return;
     }
     let env = hasInherit(d.value)

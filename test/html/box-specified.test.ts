@@ -361,3 +361,59 @@ test('clip is auto or a rect of four lengths, commas between all or none', () =>
   );
   assert.notStrictEqual(specifiedValue('clip', 'rect(1px 2px 3px 4px)'), null);
 });
+
+test('overflow is one or two axis keywords, set as its longhands and read back as few as say them', () => {
+  // CSS Overflow 3, 3.1 (WPT's css-overflow/parsing/overflow-valid,
+  // -invalid and overflow-shorthand-001): each longhand one keyword
+  for (const [name, bad] of [
+    ['overflow', 'visible clip auto'],
+    ['overflow', 'junk'],
+    ['overflow-x', 'visible clip'],
+    ['overflow-y', 'clip hidden'],
+    ['overflow-block', 'hidden scroll'],
+    ['overflow-inline', 'scroll auto'],
+  ]) {
+    assert.strictEqual(specifiedValue(name, bad), null, `${name}: ${bad}`);
+  }
+  assert.strictEqual(specifiedValue('overflow', 'Clip CLIP'), 'clip');
+  assert.strictEqual(specifiedValue('overflow', 'auto hidden'), 'auto hidden');
+  assert.deepStrictEqual(longhandsOf('overflow', 'scroll'), {
+    'overflow-x': 'scroll',
+    'overflow-y': 'scroll',
+  });
+  assert.deepStrictEqual(longhandsOf('overflow', 'visible auto'), {
+    'overflow-x': 'visible',
+    'overflow-y': 'auto',
+  });
+  const read = (x: string | null, y: string | null) =>
+    composeShorthand('overflow', (name) =>
+      name === 'overflow-x' ? x : name === 'overflow-y' ? y : null,
+    );
+  assert.strictEqual(read('auto', 'auto'), 'auto');
+  assert.strictEqual(read('hidden', 'scroll'), 'hidden scroll');
+  assert.strictEqual(read('hidden', null), '');
+});
+
+test('overflow-clip-margin is kept as its box first and its length, each left out where it says nothing', () => {
+  // CSS Overflow 4, 3.2, as Chromium writes it (WPT's css-overflow/
+  // parsing/overflow-clip-margin): the padding box left out, a length of
+  // nothing beside another box, a math function simplified, and no
+  // percentage
+  const cases: [string, string | null][] = [
+    ['10px content-box', 'content-box 10px'],
+    ['0px content-box', 'content-box'],
+    ['padding-box', '0px'],
+    ['10px padding-box', '10px'],
+    ['border-box 0px', 'border-box'],
+    ['-10px border-box', 'border-box -10px'],
+    ['calc(100px - 150px)', 'calc(-50px)'],
+    ['padding-box calc(100px - 100px)', 'calc(0px)'],
+    ['calc(100% - 50px)', null],
+    ['margin-box', null],
+    ['50px 50px', null],
+  ];
+  assert.deepStrictEqual(
+    cases.map(([v]) => [v, specifiedValue('overflow-clip-margin', v)]),
+    cases,
+  );
+});

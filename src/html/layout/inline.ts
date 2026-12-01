@@ -1672,7 +1672,11 @@ function linesOf(
   // and where one layout makes a line shorter than the strut, its text all
   // smaller than the block's, the lines are made a piece at a time too,
   // where every line holds it (`shortOfStrut`)
-  const strut = fonts ? strutOf(fonts, style) : null;
+  // In a quirks-mode document the strut of a block that is no list item
+  // holds a line open only where the line has text (`QUIRK_STRUTS`)
+  const strut = fonts
+    ? quirkStrut(strutOf(fonts, style), style.display !== 'list-item')
+    : null;
   // and where one makes a line taller than its text's boxes are, a glyph
   // set in a font the box's own is not (`tallerThanBoxes`)
   const boxed: BoxRooms | null = fonts ? { fonts, styleOf: ownStyle } : null;
@@ -4398,6 +4402,31 @@ function unbreakableAfter(
  * it by `shift` of the room it did not use (0 flush left, 1 flush right, ½
  * centred), moved onto every text, atomic and edge on it at once.
  */
+/** Whether the tree being laid out is a quirks-mode document's, whose
+ *  lines of no text take no strut (`finishLine`). Set with `quirkHeights`
+ *  as a layout of a tree begins. */
+export const quirkLines = { any: false };
+
+/**
+ * The struts of a quirks-mode document's blocks, which hold a line open only
+ * where it has text (Quirks Mode Standard 3.3): an image alone on a line is
+ * its height. Not a list item's, which keeps its line height in every
+ * engine (whatwg/quirks#38), nor where an atomic on the line has a margin
+ * down it, which Chromium and Gecko hold the line open for. A copy of the
+ * strut, since `strutOf`'s are shared.
+ */
+const QUIRK_STRUTS = new WeakSet<InlineDecoration>();
+
+function quirkStrut(
+  strut: InlineDecoration,
+  quirks: boolean,
+): InlineDecoration {
+  if (!quirkLines.any || !quirks) return strut;
+  const copy = { ...strut };
+  QUIRK_STRUTS.add(copy);
+  return copy;
+}
+
 function finishLine(
   open: OpenLine,
   y: number,
@@ -4446,11 +4475,19 @@ function finishLine(
   // makes a line (CSS 2.1 10.8.1). Not one with nothing on it that takes
   // room, which has no height at all (9.4.2), nor one that holds a block
   // an inline box was split around, which is no line of text.
+  // In a quirks-mode document a line with no text and no inline box with
+  // an edge across it takes none: its root inline box has no line height
+  // (Quirks Mode Standard 3.3), so an image alone on a line is its height.
+  const quirky = strut !== null && QUIRK_STRUTS.has(strut);
   const held =
     strut &&
     (open.texts.length > 0 ||
-      open.atomics.some((placed) =>
-        placed.box.style.display.startsWith('inline'),
+      open.atomics.some(
+        (placed) =>
+          placed.box.style.display.startsWith('inline') &&
+          (!quirky ||
+            placed.box.marginTop !== 0 ||
+            placed.box.marginBottom !== 0),
       ) ||
       open.edges.some(
         (edge) => edge.width !== 0 || hasEdgeOn(edge.box, edge.side),
