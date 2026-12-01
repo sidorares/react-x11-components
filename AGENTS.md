@@ -6855,6 +6855,15 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A frame put back in the document is a new navigable** (`_frameIn`,
+  `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
+  showed is let go and its attributes are loaded again, a move by
+  `appendChild` as much as a removal and an insertion. `_frames` keeps a
+  frame taken out until then, so **anything new that asks a frame's document
+  of a frame that may be out of the document asks `holdsNavigable` in the
+  realm**, which is also what a window's `parent` and `top` go by. The
+  realm's window proxies are by frame and not by navigable, so a window held
+  across a move is the new document's: the engines hand out a new one.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled

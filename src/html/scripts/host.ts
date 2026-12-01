@@ -13323,9 +13323,33 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
-    if (!this._frames.has(frame) && this._loadsFrame(frame)) {
-      this._frameDocument(frame, true);
+    if (!this._loadsFrame(frame)) return;
+    // one put back in that had a document took it out with it: taking a frame
+    // out of the document destroys its navigable, and putting it in makes a
+    // new one, its initial `about:blank` and what its attributes name loaded
+    // again (HTML 4.8.5, the iframe's removing and insertion steps), as a
+    // move by `appendChild` does in every engine
+    if (this._frames.has(frame)) {
+      if (frame.name !== 'iframe' && frame.name !== 'frame') return;
+      this._discardNavigable(frame);
     }
+    this._frameDocument(frame, true);
+  }
+
+  /** A frame's navigable, gone with the frame from the document (HTML 4.8.5,
+   *  "destroy a child navigable"): its document unloads, anything still on
+   *  its way to it answers nothing, and it holds no document until it is
+   *  put back. */
+  private _discardNavigable(frame: Element): void {
+    this._unloadFrameDocument(frame);
+    this._framesShown.delete(frame);
+    this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+    this._framesLoading.delete(frame);
+    this._lazyFrames.delete(frame);
+    this._frameWritten.delete(frame);
+    this._frameSent.delete(frame);
+    this._frames.delete(frame);
+    this._frameAt.delete(frame);
   }
 
   /** The `<embed>`s with an address that are not rendered yet, each looked

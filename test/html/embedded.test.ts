@@ -2394,3 +2394,49 @@ test('a host is given an object of a document, and no object or embed that shows
     ['object doc', 'embed none'],
   );
 });
+
+scripted(
+  'an iframe moved in the document is a new navigable, its document loaded again, and one taken out leaves its windows no parent',
+  async () => {
+    const { until } = await framing(
+      `<iframe id="f" src="child.html"></iframe><div id="to"></div>${HEARS}<script>
+      addEventListener('load', () => {
+        const f = document.getElementById('f');
+        const old = f.contentWindow;
+        f.contentDocument.body.textContent = 'Modified';
+        f.onload = () => {
+          console.log('reloaded ' + f.contentDocument.body.textContent.trim());
+          document.getElementById('to').removeChild(f);
+          console.log('removed ' + f.contentWindow + ' ' + f.contentDocument);
+          console.log('old parent ' + old.parent + ' ' + old.top);
+        };
+        document.getElementById('to').appendChild(f);
+      });
+    </script>`,
+      { 'child.html': { type: 'text/html', body: '<body>Original</body>' } },
+    );
+    await until('reloaded Original');
+    await until('removed null null');
+    await until('old parent null null');
+  },
+);
+
+scripted(
+  "an iframe put into its own frame's document holds no navigable there",
+  async () => {
+    const { until } = await framing(
+      `<iframe id="f" src="child.html"></iframe>${HEARS}<script>
+      addEventListener('load', () => {
+        const f = document.getElementById('f');
+        const child = f.contentWindow;
+        console.log('parent ' + (child.parent === window));
+        child.document.body.appendChild(f);
+        console.log('after ' + child.parent + ' ' + f.contentWindow);
+      });
+    </script>`,
+      { 'child.html': { type: 'text/html', body: '<body>Child</body>' } },
+    );
+    await until('parent true');
+    await until('after null null');
+  },
+);
