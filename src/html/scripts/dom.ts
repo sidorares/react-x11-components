@@ -348,6 +348,7 @@ export function installDom(
   const KEEPS_LISTS = new Set([
     'info',
     'mediaType',
+    'originOfDocument',
     'quirks',
     'typedNumber',
     'longhands',
@@ -17985,6 +17986,9 @@ export function installDom(
       visualViewport: () => visualOf(view),
       crypto: () => crypto,
       isSecureContext: () => call('secureContext') === true,
+      // its document's origin, serialized (HTML 7.2.2): the host's to say,
+      // since a sandbox's is none whatever its address
+      origin: () => str(call('originOfDocument', current._id)),
       crossOriginIsolated: () => false,
       // its document's navigation entry, the page's for the rest
       performance: () => framePerformanceOf(frame, current),
