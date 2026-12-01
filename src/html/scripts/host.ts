@@ -18140,7 +18140,11 @@ export class DomHost {
       mode: 'cors',
       ...(request.destination ? { destination: request.destination } : {}),
       referrer,
+      // its body is nobody's: only its head is read, and one that never
+      // ends holds nothing up (WPT's cors-preflight-unterminated-body)
+      stream: true,
     };
+    release(response);
     const failed = (why: string) =>
       new CorsError(
         `Response to preflight request doesn't pass access control check: ${why}`,
