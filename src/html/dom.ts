@@ -791,6 +791,16 @@ const PRELOAD_KINDS: Record<string, PreloadKind> = {
   font: 'font',
 };
 
+/** A `rel` attribute's keywords, lower-cased: its value split on ASCII
+ *  white space, which a vertical tab is not (HTML 2.3.8, "split a string
+ *  on ASCII whitespace"). */
+export function relTokens(value: string | undefined): string[] {
+  return (value ?? '')
+    .toLowerCase()
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean);
+}
+
 /**
  * What a `<link>` preloads (`rel=preload`, HTML 4.6.7.12): null for no
  * preload, one that is a sheet's link too, one whose `media` holds nowhere,
@@ -803,7 +813,7 @@ const PRELOAD_KINDS: Record<string, PreloadKind> = {
  */
 export function preloadKind(el: Element): PreloadKind | null {
   if (tagOf(el) !== 'link' || !attr(el, 'href')) return null;
-  const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+  const rel = relTokens(attr(el, 'rel'));
   if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
   if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
   const as = (attr(el, 'as') ?? '').trim().toLowerCase();
@@ -2978,7 +2988,7 @@ export function linkApplies(
  *  `media` holds nowhere here, `print`, as Chrome asks for and tells it. */
 export function heldSheet(el: Element): boolean {
   if (tagOf(el) !== 'link' || isForeign(el) || !attr(el, 'href')) return false;
-  const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+  const rel = relTokens(attr(el, 'rel'));
   if (!rel.includes('stylesheet')) return false;
   const applies = linkApplies(el, rel);
   if (applies === 'no') return false;
@@ -3025,7 +3035,7 @@ function scanElements(
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
       const href = attr(el, 'href');
-      const rels = rel.split(/\s+/);
+      const rels = relTokens(rel);
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       if (applies && applies !== 'no') {

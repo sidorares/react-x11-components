@@ -28433,7 +28433,9 @@ export function installDom(
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
       return this.isConnected &&
-        /(?:^|\s)stylesheet(?:\s|$)/i.test(this.getAttribute('rel') ?? '')
+        /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+          this.getAttribute('rel') ?? '',
+        )
         ? sheetOf(this)
         : null;
     },

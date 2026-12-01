@@ -101,6 +101,7 @@ import {
   heldSheet,
   preloadCors,
   preloadKind,
+  relTokens,
   NON_RENDERED,
   ShadowRoot,
   shadowRootAround,
@@ -1536,6 +1537,11 @@ export class HtmlViewNode extends Node {
   /** The `href` each `<link>` was last told a `load` or an `error` for
    *  (`_tellSheets`). */
   private _sheetTold = new WeakMap<Element, string>();
+  /** The `<link>`s a sheet was told of at the last pass: one that has
+   *  stopped being a sheet since — its `rel` no longer `stylesheet`, its
+   *  `href` gone — is told again once it is one again (HTML 4.6.7, a
+   *  linked resource fetched afresh as it becomes one). */
+  private _sheetLinks = new Set<Element>();
   /** The same of a sheet's `<link rel=preload>`, apart: loadCSS makes the
    *  link a sheet's in its `onload`, and the sheet's `load` is told again. */
   private _preloadTold = new WeakMap<Element, string>();
@@ -3049,7 +3055,7 @@ export class HtmlViewNode extends Node {
       kind = 'image';
       destination = 'image';
     } else if (tag === 'link') {
-      const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+      const rels = relTokens(attr(el, 'rel'));
       const href = attr(el, 'href');
       // as the scan has it (`scanElements`): a sheet's link that is asked
       // for, or a preload where it is no sheet's link, asked for as what it
@@ -5398,6 +5404,18 @@ export class HtmlViewNode extends Node {
     };
     ask(facts.sheets);
     for (const { sheets } of facts.shadows) ask(sheets);
+    const links = new Set<Element>();
+    const noteLinks = (refs: readonly SheetRef[]) => {
+      for (const ref of refs) {
+        if (!ref.constructed && ref.kind !== 'inline') links.add(ref.element);
+      }
+    };
+    noteLinks(facts.sheets);
+    for (const { sheets } of facts.shadows) noteLinks(sheets);
+    for (const el of this._sheetLinks) {
+      if (!links.has(el)) this._sheetTold.delete(el);
+    }
+    this._sheetLinks = links;
     // and a `<link rel=preload>`'s once what it fetches came to something
     // (HTML 4.6.7.12): React commits a `precedence` sheet only once the
     // sheet's preload has told one or the other
@@ -24651,10 +24669,7 @@ function changesCascade(
 /** Whether a `<link>` is a sheet's, as `DocumentSource.facts` reads it. */
 function isSheetLink(el: Element): boolean {
   if (isForeign(el)) return false;
-  return (attr(el, 'rel') ?? '')
-    .toLowerCase()
-    .split(/\s+/)
-    .includes('stylesheet');
+  return relTokens(attr(el, 'rel')).includes('stylesheet');
 }
 
 /** The attributes nothing reads but the cascade, where a selector tests
