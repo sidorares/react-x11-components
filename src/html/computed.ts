@@ -1554,11 +1554,19 @@ function cssomAt(
     'text-decoration-thickness':
       style.textDecorationThickness === null
         ? 'auto'
-        : px(style.textDecorationThickness, scale),
+        : lengthPercentText(
+            style.textDecorationThickness,
+            style.textDecorationThicknessPct,
+            scale,
+          ),
     'text-underline-offset':
       style.textUnderlineOffset === null
         ? 'auto'
-        : px(style.textUnderlineOffset, scale),
+        : lengthPercentText(
+            style.textUnderlineOffset,
+            style.textUnderlineOffsetPct,
+            scale,
+          ),
     'text-shadow': style.textShadow
       ? style.textShadow
           .map(
@@ -2965,4 +2973,15 @@ function containText(bits: number): string {
   if (bits & CONTAIN_STYLE) words.push('style');
   if (bits & CONTAIN_PAINT) words.push('paint');
   return words.join(' ');
+}
+
+/** A length and a percentage added to it, as a computed value is written
+ *  (CSS Values 4, 10.12): the length alone, the percentage alone where the
+ *  length is nothing, else a `calc()` of the percentage first. */
+function lengthPercentText(length: number, pct: number, scale: number): string {
+  if (!pct) return px(length, scale);
+  const percent = `${Number(pct.toFixed(6))}%`;
+  if (!length) return percent;
+  const tail = px(Math.abs(length), scale);
+  return `calc(${percent} ${length < 0 ? '-' : '+'} ${tail})`;
 }
