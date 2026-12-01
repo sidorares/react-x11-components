@@ -43241,7 +43241,10 @@ export function installDom(
       const dbName = str(name);
       let wanted: number | undefined;
       if (version !== undefined) {
+        // `[EnforceRange] unsigned long long` (Web IDL 3.2.4.9): a finite
+        // number, its fraction dropped, in range; then no `0`
         wanted = Number(version);
+        if (Number.isFinite(wanted)) wanted = Math.trunc(wanted);
         if (!Number.isInteger(wanted) || wanted < 1 || wanted > 2 ** 53 - 1) {
           throw new TypeError('The version is not a whole number from 1.');
         }
