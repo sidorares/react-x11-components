@@ -308,6 +308,57 @@ test('a scroll container keeps where it is scrolled to through a layout at anoth
   assert.equal(boxOf(node, 'r0').y, 20 - 100);
 });
 
+test('a scroll container keeps its anchor node where it is in the scrollport when what is above it grows, as CSS Scroll Anchoring 1 has it', async () => {
+  const { el: node } = await renderScrolled(LIST, 300);
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 100 });
+  await act();
+  // r2 starts at 80 and r3 at 120: r3 is the first row wholly in the
+  // scrollport, from 100 to 200
+  el(node, 'r0').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140, 'the change read at once');
+  assert.equal(boxOf(node, 'r3').y, 20 + 120 - 100, 'r3 where it was');
+  // what is below it moves nothing
+  el(node, 'r9').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140);
+  // nor where `overflow-anchor: none` takes it out
+  list.attribs.style = 'overflow-anchor:none';
+  node.touchDocument(null);
+  el(node, 'r1').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140);
+  // and one scrolled to its start is not anchored
+  list.attribs.style = '';
+  node.touchDocument(null);
+  node.scrollElementTo(list, { y: 0 });
+  el(node, 'r0').attribs.style += ';height:120px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 0);
+});
+
+test('the viewport keeps its anchor node where it is when a change above it lays the document out, but where a property that moves the anchor changed', async () => {
+  const page =
+    '<style>body{margin:0}div{height:100px}</style>' +
+    '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+    '<div id="d"></div><div id="e" style="height:2000px"></div>';
+  const { el: node } = await renderScrolled(page, 300);
+  node.scrollViewport(0, 150);
+  await act();
+  el(node, 'a').attribs.style = 'height:200px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250, 'b kept where it was');
+  // a change to b's own position moves it, and is no anchoring's: b, from
+  // 200 to 300, is partly in the viewport from 250, and is the anchor
+  el(node, 'b').attribs.style = 'position:relative;top:10px';
+  el(node, 'a').attribs.style = 'height:300px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250);
+});
+
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place
   // an area lines up at, and a layout that moves the area the container
@@ -1124,6 +1175,96 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
       ],
       [width, height, 212, 130, 3],
       `#${key}`,
+    );
+  }
+});
+
+test('a box drawn through a matrix reaches where the matrix draws it', async () => {
+  // A turn, a scale or a skew is paint's, so the boxes stay where layout put
+  // them, and what the scroll container reached was the box unturned.
+  // Chromium's scrollWidth and scrollHeight, from WPT's
+  // css-overflow/scrollable-overflow-transform-006 to -008: by the border
+  // box, through every matrix around it, and what spills past the start
+  // edges reaches nothing
+  const cases: [string, string, number, number][] = [
+    [
+      'r',
+      '<div style="width:200px;height:200px;transform:rotate(45deg)"></div>',
+      241,
+      241,
+    ],
+    [
+      's',
+      '<div style="width:200px;height:200px;transform:scale(2)"></div>',
+      300,
+      300,
+    ],
+    [
+      'n',
+      '<div style="width:200px;height:200px;transform:scale(0.5)">' +
+        '<div style="width:200px;height:200px;transform:scale(3)"></div></div>',
+      250,
+      250,
+    ],
+    [
+      'k',
+      '<div style="width:200px;height:200px;transform:skew(15deg,15deg)"></div>',
+      227,
+      227,
+    ],
+    // a move alone is layout's, which moved the box already
+    [
+      't',
+      '<div style="width:50px;height:50px;transform:translate(200px,300px)"></div>',
+      250,
+      350,
+    ],
+    ['u', '<div style="width:50px;height:50px"></div>', 100, 100],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .c{width:100px;height:100px;overflow:scroll;' +
+      'border:5px solid;scrollbar-width:none}</style>' +
+      cases
+        .map(([id, inner]) => `<div class="c" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of cases) {
+    const state = node.scrollStateOf(el(node, id));
+    assert.deepEqual(
+      [Math.round(state!.width), Math.round(state!.height)],
+      [width, height],
+      `#${id}`,
+    );
+  }
+});
+
+test('a transform changed in place moves how far its scroll container reaches', async () => {
+  // A transform is taken in place, with no layout, and what was kept of how
+  // far the container reached was what it read next: 100 for 250
+  // (css-overflow/scrollable-overflow-transform-dynamic-001)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .c{width:100px;height:100px;overflow:auto}</style>' +
+      '<div class="c" id="c"><div id="e" style="width:50px;height:50px;' +
+      'transform:translateX(20px)"></div></div>',
+    300,
+  );
+  assert.equal(node.scrollStateOf(el(node, 'c'))!.width, 100);
+  for (const [transform, width] of [
+    ['translateX(200px)', 250],
+    ['scale(4)', 125],
+  ] as const) {
+    await act(async () => {
+      el(node, 'e').attribs.style =
+        `width:50px;height:50px;transform:${transform}`;
+      node.touchDocument([
+        { type: 'attributes', target: el(node, 'e'), attributeName: 'style' },
+      ]);
+    });
+    assert.equal(
+      Math.round(node.scrollStateOf(el(node, 'c'))!.width),
+      width,
+      transform,
     );
   }
 });
@@ -2007,3 +2148,34 @@ test("a grid's tracks are in what it scrolls, with its end padding past them, wh
   node.scrollElementTo(el(node, 'b'), { x: 30, y: 20 });
   assert.deepEqual(size('b'), [150, 150]);
 });
+
+metric(
+  'a local background scrolls with what the container holds, and is cut to its padding box',
+  async () => {
+    const doc =
+      '<style>body{margin:0}' +
+      '#s{height:100px;overflow:hidden;border:10px solid transparent;' +
+      'background:linear-gradient(#ff0000 0 60px,#0000ff 60px) local border-box}' +
+      '#t{height:100px;overflow:hidden;margin-top:10px;' +
+      'background:linear-gradient(#ff0000 0 60px,#0000ff 60px)}' +
+      '.in{height:300px}</style>' +
+      '<div id="s"><div class="in"></div></div>' +
+      '<div id="t"><div class="in"></div></div>';
+    const { el: node, result } = await renderScrolled(doc, 400);
+    await expectPixel(result.ctx, 50, 25, '#ff0000', {
+      message: 'the top of the local background at first',
+    });
+    node.scrollElementTo(el(node, 's'), { y: 50 });
+    node.scrollElementTo(el(node, 't'), { y: 50 });
+    await act();
+    await expectPixel(result.ctx, 50, 25, '#0000ff', {
+      message: 'the local background moved up with the content',
+    });
+    await expectPixel(result.ctx, 50, 5, '#ffffff', {
+      message: 'and nothing of it under the border',
+    });
+    await expectPixel(result.ctx, 50, 135, '#ff0000', {
+      message: 'a scroll background stays where the box is',
+    });
+  },
+);
