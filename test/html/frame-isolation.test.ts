@@ -280,6 +280,21 @@ test('allow-same-origin keeps the origin the address gives it, and hands the pag
   assert.equal(await until(s, 'page reads'), 'own');
 });
 
+test("a frame's about:blank a script wrote a script into is of the page's origin, in its realm of its own", async () => {
+  // WPT's upgrade-insecure-requests/gen/iframe-blank-inherit.meta: the
+  // written document takes a realm as its writing ends, and its origin is
+  // still the document's its frame is in (HTML 7.1.1), not the null its
+  // address says, so a worker of the page's origin starts there
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const f = document.getElementById('f');
+      f.contentDocument.write("<script>parent.console.log('frame origin', self.origin, location.href);<\\/script>");
+      f.contentDocument.close();
+    `)}`,
+  );
+  assert.equal(await until(s, 'frame origin'), 'https://app.test about:blank');
+});
+
 test('a sandbox with no allow-scripts runs nothing, and its noscript is what it shows', async () => {
   const s = await scene(
     `<iframe id=f sandbox="allow-same-origin" src="${FRAME}"></iframe>${script(`

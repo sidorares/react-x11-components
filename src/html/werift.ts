@@ -42,9 +42,7 @@ import {
   asWeriftReads,
   keepPreferredCodecs,
   notePreferences,
-  reofferCodecs,
 } from './werift-codecs.js';
-import type { WCodecLike } from './werift-codecs.js';
 import type {
   WCandidate,
   WChannel,
@@ -745,9 +743,27 @@ class WeriftTransceiver implements RTCTransceiverLike {
   /** `stop()` was asked for, whether or not werift was told yet. */
   stopAsked = false;
   /** Made by `addTrack`, or given a track by it after a remote offer made
-   *  it: what a remote offer's m-section may be paired with (`pairAsJsep`),
-   *  and what a rollback keeps (`heldForAddTrack`). */
-  byTrack = false;
+   *  it: what a remote offer's m-section may be paired with, and what a
+   *  rollback keeps. werift knows both from what its own `addTrack` marks a
+   *  transceiver with, and the adapter makes every transceiver with
+   *  `addTransceiver`, so the marks are set here as werift's `addTrack`
+   *  sets them: `createdBy` on one it made (werift#816), and
+   *  `reusedForAddTrack` on one a remote offer made (werift#817). Neither
+   *  field is in werift's declarations. */
+  get byTrack(): boolean {
+    return this._byTrack;
+  }
+  set byTrack(made: boolean) {
+    this._byTrack = made;
+    if (!made) return;
+    const t = this.t as unknown as {
+      createdBy?: string;
+      reusedForAddTrack?: boolean;
+    };
+    if (t.createdBy === 'remote') t.reusedForAddTrack = true;
+    else t.createdBy = 'addTrack';
+  }
+  private _byTrack = false;
 
   constructor(
     readonly t: WTransceiver,
@@ -1140,6 +1156,10 @@ function configOf(
     // a request nobody asked for, and on a network that does not answer it
     // held each setLocalDescription for five seconds
     iceUseDefaultStunServer: false,
+    // a remote offer's m-section pairs as JSEP 5.10 has it, only with a
+    // transceiver `addTrack` made and only where it receives (werift#816):
+    // werift knows which those are from `createdBy`, which `byTrack` sets
+    transceiverPairing: 'standard',
     bundlePolicy: request.bundlePolicy,
     // werift gathers no pool ahead of a description, and throws for one: a
     // pool is a hint (WebRTC 1.0, 4.2.5), so none is asked for
@@ -1357,62 +1377,6 @@ function routeByMid(pc: WPeer): void {
 }
 
 /**
- * Pairs a remote offer's m-section with a transceiver as JSEP 5.10 has it:
- * the one its mid names, or else one `addTrack` made that no m-section has
- * yet, and that only where the m-section receives (sendrecv or recvonly);
- * anything else gets a new transceiver. werift 0.27.0 pairs it with any
- * transceiver of its kind no m-section has, one `addTransceiver` made or an
- * m-section that only sends among them, so a polite peer's glare turned
- * its own sendonly transceiver sendrecv (werift#816). werift's `develop`
- * has it behind `transceiverPairing: "standard"`, which knows a
- * transceiver's origin from werift's own `addTrack`, and the adapter makes
- * every transceiver with `addTransceiver`; so this wraps werift's
- * `remoteMedia.findTransceiver`, which an offer's codecs are planned and its
- * m-sections applied through, and asks `madeByTrack` the origin. A werift
- * without it pairs as before.
- */
-function pairAsJsep(
-  pc: WPeer,
-  madeByTrack: (t: WTransceiver) => boolean,
-): void {
-  type Media = {
-    kind: string;
-    port: number;
-    direction?: string;
-    rtp: { muxId?: string };
-  };
-  type Pairable = WTransceiver & { mLineIndex?: number };
-  const app = (
-    pc as unknown as {
-      remoteMedia?: {
-        findTransceiver?: (
-          media: Media,
-          index: number,
-          associated: Set<WTransceiver>,
-        ) => WTransceiver | undefined;
-      };
-    }
-  ).remoteMedia;
-  if (!app || typeof app.findTransceiver !== 'function') return;
-  app.findTransceiver = (media, index, associated) => {
-    const candidates = (pc.getTransceivers() as Pairable[]).filter(
-      (t) => !associated.has(t) && t.kind === media.kind,
-    );
-    const mid = media.rtp.muxId;
-    const named =
-      mid !== undefined ? candidates.find((t) => t.mid === mid) : undefined;
-    if (named) return named;
-    if (media.port === 0) return undefined;
-    if (media.direction === 'sendonly' || media.direction === 'inactive')
-      return undefined;
-    const free = candidates.filter(
-      (t) => t.mid == null && !t.stopping && !t.stopped && madeByTrack(t),
-    );
-    return free.find((t) => t.mLineIndex === index) ?? free[0];
-  };
-}
-
-/**
  * Recycles a rejected m-section for a new transceiver of another kind, as
  * JSEP 5.2.2 lets an offer do, where none of its own kind takes it: an
  * audio m-section stopped and negotiated away carries a video transceiver
@@ -1430,7 +1394,11 @@ function recycleAnyKind(pc: WPeer): void {
   const manager = (
     pc as unknown as {
       sdpManager?: {
-        buildOfferSdp?: (transceivers: Offered[], sctp: unknown) => unknown;
+        buildOfferSdp?: (
+          transceivers: Offered[],
+          sctp: unknown,
+          ...rest: unknown[]
+        ) => unknown;
         currentLocalDescription?: { media: Media[] };
         currentRemoteDescription?: { media: Media[] };
       };
@@ -1438,7 +1406,7 @@ function recycleAnyKind(pc: WPeer): void {
   ).sdpManager;
   const build = manager?.buildOfferSdp;
   if (!manager || typeof build !== 'function') return;
-  manager.buildOfferSdp = (transceivers, sctp) => {
+  manager.buildOfferSdp = (transceivers, sctp, ...rest) => {
     const media = manager.currentLocalDescription?.media ?? [];
     const remote = manager.currentRemoteDescription?.media ?? [];
     // what werift recycles: an m-section no live transceiver has, rejected,
@@ -1470,7 +1438,7 @@ function recycleAnyKind(pc: WPeer): void {
       m.kind = t.kind;
     }
     try {
-      return build.call(manager, transceivers, sctp);
+      return build.call(manager, transceivers, sctp, ...rest);
     } finally {
       for (const [m, kind] of lent) m.kind = kind;
     }
@@ -1498,15 +1466,19 @@ function dataFirst(pc: WPeer): void {
   const manager = (
     pc as unknown as {
       sdpManager?: {
-        buildOfferSdp?: (transceivers: Positioned[], sctp: unknown) => unknown;
+        buildOfferSdp?: (
+          transceivers: Positioned[],
+          sctp: unknown,
+          ...rest: unknown[]
+        ) => unknown;
         currentLocalDescription?: { media: Media[] };
       };
     }
   ).sdpManager;
   const build = manager?.buildOfferSdp;
   if (!manager || typeof build !== 'function') return;
-  manager.buildOfferSdp = (transceivers, sctp) => {
-    const built = build.call(manager, transceivers, sctp) as Built;
+  manager.buildOfferSdp = (transceivers, sctp, ...rest) => {
+    const built = build.call(manager, transceivers, sctp, ...rest) as Built;
     const transport = sctp as Positioned | undefined;
     if (!transport?.mid || !built?.media) return built;
     const at = manager.currentLocalDescription?.media.length ?? 0;
@@ -1599,24 +1571,6 @@ function restartsWithIceChars(w: WeriftModule): void {
   };
 }
 
-/**
- * Keeps on a rollback a transceiver a remote offer made that `addTrack`
- * gave a track, as JSEP 4.1.8.2 has it, whatever its sender sends by then.
- * werift 0.27.0 keeps one only while its sender has a track, so a
- * `replaceTrack(null)` after the `addTrack` had the rollback take it away
- * (werift#817). werift decides with its transceiver's `heldByApplication`,
- * which this answers for the transceiver, asking its wrapper too; a werift
- * without the getter goes on as before.
- */
-function heldForAddTrack(t: WTransceiver, w: WeriftTransceiver): void {
-  if (!('heldByApplication' in t)) return;
-  const sender = t.sender as { track?: unknown };
-  Object.defineProperty(t, 'heldByApplication', {
-    configurable: true,
-    get: () => !!sender.track || w.byTrack,
-  });
-}
-
 function codecFor(
   w: WeriftModule,
   c: (typeof OFFERED_CODECS)['audio'][number],
@@ -1674,7 +1628,6 @@ class WeriftConnection implements RTCConnectionLike {
     this._pc = new _w.RTCPeerConnection(config);
     keepExtensionIds(this._pc);
     routeByMid(this._pc);
-    pairAsJsep(this._pc, (t) => this._wrapped.get(t)?.byTrack === true);
     recycleAnyKind(this._pc);
     this._dataFirst = request.alwaysNegotiateDataChannels === true;
     if (this._dataFirst) dataFirst(this._pc);
@@ -1741,7 +1694,6 @@ class WeriftConnection implements RTCConnectionLike {
         (x, side) => this._selected(x, side),
       );
       this._wrapped.set(t, w);
-      heldForAddTrack(t, w);
     }
     return w;
   }
@@ -1954,7 +1906,7 @@ class WeriftConnection implements RTCConnectionLike {
         const created = pc.createdOffer;
         if (type === 'offer' && created && text !== created.sdp) {
           if (this._takeExtensions(text, created.transceiverByMid)) {
-            await this._offer();
+            await this._pc.createOffer();
           }
           text = pc.createdOffer?.sdp ?? created.sdp;
         } else if (type === 'answer') {
@@ -2068,75 +2020,6 @@ class WeriftConnection implements RTCConnectionLike {
     return wrapped;
   }
 
-  /**
-   * werift's `createOffer`, with each transceiver a negotiation has
-   * narrowed offering again every codec it supports (`reofferCodecs`,
-   * werift#818): its codecs are widened for the offer alone, and put back
-   * after, so the sender's parameters stay what was negotiated until an
-   * answer says otherwise. The offer set carries the wider list, which is
-   * what werift answers it from (`pendingLocalOfferCodecs`). The full list
-   * is werift's own resolution, the one an initial offer has, which the
-   * adapter reaches its transceiver manager for.
-   */
-  private async _offer(options?: {
-    iceRestart?: boolean;
-  }): Promise<WDescription> {
-    const tm = (
-      this._pc as unknown as {
-        transceiverManager?: { assignTransceiverCodecs?(t: unknown): void };
-      }
-    ).transceiverManager;
-    const widened: [{ codecs: WCodec[] }, WCodec[]][] = [];
-    for (const t of this._pc.getTransceivers()) {
-      const r = t as unknown as {
-        codecs: WCodec[];
-        codecPreferencesNeedResolution?: boolean;
-      };
-      if (
-        typeof tm?.assignTransceiverCodecs !== 'function' ||
-        t.stopped ||
-        t.stopping ||
-        !t.currentDirection ||
-        r.codecPreferencesNeedResolution ||
-        r.codecs.length === 0
-      )
-        continue;
-      const negotiated = r.codecs;
-      try {
-        tm.assignTransceiverCodecs(t);
-      } catch {
-        r.codecs = negotiated;
-        continue;
-      }
-      r.codecs = reofferCodecs(negotiated, r.codecs, (c, pt, parameters) =>
-        this._copyCodec(c, pt, parameters),
-      ) as WCodec[];
-      widened.push([r, negotiated]);
-    }
-    try {
-      return await this._pc.createOffer(options);
-    } finally {
-      for (const [r, negotiated] of widened) r.codecs = negotiated;
-    }
-  }
-
-  /** A werift codec at another payload type, and with other parameters. */
-  private _copyCodec(
-    c: WCodecLike,
-    payloadType: number,
-    parameters?: string,
-  ): WCodecLike {
-    const fmtp = parameters ?? c.parameters;
-    return new this._w.RTCRtpCodecParameters({
-      mimeType: c.mimeType,
-      clockRate: c.clockRate,
-      payloadType,
-      ...(c.channels !== undefined ? { channels: c.channels } : {}),
-      ...(fmtp ? { parameters: fmtp } : {}),
-      ...(c.rtcpFeedback ? { rtcpFeedback: c.rtcpFeedback } : {}),
-    }) as WCodecLike;
-  }
-
   async createOffer(options: { iceRestart: boolean }): Promise<string> {
     for (const w of this._wrapped.values()) {
       w.flushStop();
@@ -2147,7 +2030,9 @@ class WeriftConnection implements RTCConnectionLike {
     if (this._dataFirst && !this._pc.sctpTransport)
       this._pc.createSctpTransport?.();
     try {
-      const offer = (await this._offer({ iceRestart: options.iceRestart })).sdp;
+      const offer = (
+        await this._pc.createOffer({ iceRestart: options.iceRestart })
+      ).sdp;
       this._offered = true;
       // an m-section of a kind werift does not read stays in every offer
       // after, rejected, as its own kind (RFC 9429, 5.2.2)
