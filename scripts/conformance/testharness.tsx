@@ -248,7 +248,11 @@ const DRIVER = `(function () {
     try {
       var w = el.ownerDocument.defaultView;
       while (w && w.frameElement) w = w.parent;
-      return w && w !== window.top ? String(w.location.href) : null;
+      // a popup is a window of its own though it is its own top, as one
+      // that drives the pointer for its opener (\`set_test_context\`) is
+      return w && (w !== window.top || w.opener)
+        ? String(w.location.href)
+        : null;
     } catch (e) {
       return null;
     }
