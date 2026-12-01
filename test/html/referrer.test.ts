@@ -426,6 +426,34 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
 });
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  "where a document's scripts run, what it asks for is under the policy its response said to the engine",
+  async () => {
+    const asked = new Map<string, string | undefined>();
+    const result = await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><html><body><img src="https://b.example/i.png">' +
+          '</body></html>',
+        partial: false,
+        baseUrl: 'https://a.example/',
+        onResource: (r: { url: string; referrerPolicy?: string }) => {
+          asked.set(r.url, r.referrerPolicy);
+          return null;
+        },
+        scripts: { headers: [['referrer-policy', 'no-referrer']] },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (!asked.has('https://b.example/i.png') && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.equal(asked.get('https://b.example/i.png'), 'no-referrer');
+    result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   "what a page asks for after its script moved its address is asked as the page's address is now, which its Referer says",
   async () => {
     const asked = new Map<string, string | undefined>();
