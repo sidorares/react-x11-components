@@ -40480,6 +40480,10 @@ export function installDom(
       (a, b) => cmpKey(a.key, b.key) || cmpKey(a.primaryKey, b.primaryKey),
     );
   };
+  /** The indexes a step of their transaction has yet to fill
+   *  (`createIndex`): a write asked before the index was made does not
+   *  check it. */
+  const IDB_POPULATING = new WeakSet<IdbIndex>();
   const storeEntries = (store: IdbStore): Any[] =>
     store.records.map((r) => ({
       key: r.key,
@@ -40719,6 +40723,9 @@ export function installDom(
     readonly mode: string;
     readonly durability = 'default';
     error: Any = null;
+    /** Its requests in order, and the steps of its own between them — a
+     *  new index filled — which have no request, and abort it where they
+     *  throw. */
     _queue: { request: Any; op: () => Any }[] = [];
     _finished = false;
     _scheduled = false;
@@ -40957,7 +40964,14 @@ export function installDom(
       while (asked > 0 && this._queue.length && !this._finished) {
         asked -= 1;
         const { request, op } = this._queue.shift()!;
-        this._answer(request, op);
+        if (request) this._answer(request, op);
+        else {
+          try {
+            op();
+          } catch (error) {
+            this._abort(error);
+          }
+        }
       }
       if (this._finished) return;
       if (this._queue.length) {
@@ -41077,6 +41091,7 @@ export function installDom(
       setTimer(
         () => {
           for (const { request } of pending) {
+            if (!request) continue;
             request._done = true;
             request._result = undefined;
             request._error = new DOMException(
@@ -41239,7 +41254,7 @@ export function installDom(
             );
           }
           for (const index of data.indexes.values()) {
-            if (!index.unique) continue;
+            if (!index.unique || IDB_POPULATING.has(index)) continue;
             for (const ik of indexKeys(index, clone)) {
               const taken = data.records.some(
                 (r) =>
@@ -41363,6 +41378,33 @@ export function installDom(
         multiEntry: !!options?.multiEntry,
       };
       data.indexes.set(indexName, index);
+      // filled as a step of the transaction after what was asked before
+      // it (IndexedDB 3, 4.5): records those writes store are in it, and
+      // where two of them share a key a unique index aborts the upgrade
+      // with a ConstraintError, after their successes
+      if (index.unique) {
+        IDB_POPULATING.add(index);
+        const tx = this._tx;
+        tx._queue.push({
+          request: null,
+          op: () => {
+            IDB_POPULATING.delete(index);
+            const store = tx._db._data.stores.get(this._name);
+            if (!store || store.indexes.get(index.name) !== index) return;
+            const entries = indexEntries(store, index);
+            for (let i = 1; i < entries.length; i += 1) {
+              if (cmpKey(entries[i - 1].key, entries[i].key) === 0) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          },
+        });
+        tx._settling = false;
+        tx._schedule();
+      }
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
