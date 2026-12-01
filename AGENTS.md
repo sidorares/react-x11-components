@@ -9065,6 +9065,17 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
+Rules are their texts, made into objects as a page reads them, and a list
+of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
+same list after an edit, its items made again from the texts with each rule
+whose text is still there kept as the same object, in order, and each that
+is not let go of, its `parentStyleSheet` and `parentRule` null, and its own
+rules' with it. **Anything new that changes a sheet's rules goes through
+`syncRules`**, never `_list = null`, or a page holding the list reads the
+old rules, and a rule it holds of the old ones still says it is the
+sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
 `counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
