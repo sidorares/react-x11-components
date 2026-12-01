@@ -3394,6 +3394,32 @@ test("a replaced box's keyword limits are its content's size, through its ratio 
   );
 });
 
+test("a quirks document's line of an image alone is the image's height, but a list item's and an atomic's with a margin keep the strut", async () => {
+  // Quirks Mode Standard 3.3 (css-sizing/intrinsic-percent-replaced-006 and
+  // -036); a list item keeps its line height (whatwg/quirks#38), and so does
+  // a line an atomic with a margin down it is on (WPT's
+  // quirks/line-height-limited-quirks-mode)
+  const source = (doctype: string) =>
+    `${doctype}<html><body style="margin:0;font:20px/1 monospace">` +
+    '<div id="a"><canvas width="50" height="10"></canvas></div>' +
+    '<li id="b" style="list-style:none"><canvas width="50" height="10"></canvas></li>' +
+    '<div id="c"><canvas width="50" height="10" style="margin-top:1px"></canvas></div>' +
+    '</body></html>';
+  for (const [doctype, a] of [
+    ['', 10],
+    ['<!DOCTYPE html>', 20],
+  ] as const) {
+    const { node } = await render(source(doctype), 400, { scripting: true });
+    const el = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'c'].map((id) => Math.round(boxOf(el, id).height)),
+      [a, 20, 20],
+      doctype || 'quirks',
+    );
+    cleanup();
+  }
+});
+
 test('a percentage of a size compresses a control along its line, and a canvas no keyword limit', async () => {
   // its narrowest is nothing (CSS Sizing 3, 5.2.2), and a range has no least
   // size across its line; every width and height is Chromium's
