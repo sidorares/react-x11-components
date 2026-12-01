@@ -35344,8 +35344,9 @@ export function installDom(
       }
       const id = ++fetchSeq;
       const request = requestIn(input);
-      const url =
-        typeof input === 'string' ? input : (input?.url ?? str(input));
+      // as the `Request` parsed it, in UTF-8 whatever the document's
+      // encoding (Fetch 5.4, the Request constructor, step 5.1)
+      const url = str(probe.url);
       const mode = str(init.mode ?? request?.mode ?? 'cors');
       const headers = guardedHeaders(
         init.headers ?? input?.headers ?? {},
