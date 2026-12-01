@@ -3474,3 +3474,33 @@ metric(
     assert.deepStrictEqual(await at(350, 50), [255, 255, 255], 'nothing');
   },
 );
+
+metric(
+  'a table whose grid goes on to the next column takes its border with it, and leaves its caption behind',
+  async () => {
+    // the border is the grid's, under the caption: where the first row goes
+    // on to the next column, so does the border, and the first column ends
+    // with the caption (WPT's css-break/table/table-border-005)
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:150px">' +
+        '<div style="display:table;border-top:30px solid #ff0000;width:100%">' +
+        '<div style="display:table-caption"><div style="height:100px"></div>' +
+        '</div><div style="contain:size;height:70px"></div></div></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(25, 115), [255, 255, 255], 'no border');
+    assert.deepStrictEqual(await at(75, 15), [255, 0, 0], 'border, on');
+  },
+);
