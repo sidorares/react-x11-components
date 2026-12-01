@@ -150,6 +150,8 @@ import {
   noteAnimated,
   noteSettled,
   settledOf,
+  transferTransitioned,
+  transitionedCustom,
   transitionsDisplay,
   transitionsHold,
 } from './timeline.js';
@@ -7058,6 +7060,10 @@ export class Cascade {
   /** The custom properties the document's `@property` rules register, the
    *  last rule for a name over any before it; null for none. */
   private _registered: Map<string, Registration> | null = null;
+  /** A custom property's registration, null for none: what a transition
+   *  of one runs it as (`AnimationTimeline.transition`). */
+  private _registration = (name: string): Registration | null =>
+    this._registered?.get(name) ?? null;
   /** What the root inherits: each registered property's initial value. */
   private _registeredBase: CustomProps | null = null;
   /** The registered properties that do not inherit, with their initial
@@ -9968,7 +9974,34 @@ export class Cascade {
           },
           animated,
           target,
+          this._registration,
         );
+        // a custom property in transition is read by what its style reads
+        // it with a `var()` (CSS Properties and Values 1, 2.6): the style
+        // is computed again with it at the animation origin, under the
+        // animations' own, and what else is in transition laid over it
+        const custom = transitionedCustom(style);
+        if (custom) {
+          const transitioned = style;
+          const declarations: Declaration[] = [];
+          for (const [prop, value] of custom) {
+            declarations.push({ prop, value, important: false, custom: true });
+          }
+          style = this._cascadeStyle(
+            el,
+            parentStyle,
+            inFlexContainer,
+            withAnimations(candidates, [declarations, ...(layers ?? [])]),
+            own,
+          );
+          const record = style as unknown as Record<string, unknown>;
+          const was = transitioned as unknown as Record<string, unknown>;
+          for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
+            if (!field.startsWith('--')) record[field] = was[field];
+          }
+          style.willChange |= transitioned.willChange;
+          transferTransitioned(transitioned, style);
+        }
         if (settledParent && !settledOf(style)) noteSettled(style, target);
         if (animated) noteAnimated(style, animated);
         // a `content-visibility` a transition runs brings its own
@@ -10063,7 +10096,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last);
+        value = addRegistered(syntax, value, last, true);
       }
     }
     return value;
