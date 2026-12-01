@@ -13434,6 +13434,37 @@ test(':muted matches a muted media element, by its attribute or a script’s say
   );
 });
 
+test("a <track>'s file is the track's request, held to media-src", async () => {
+  const doc = await hosted(
+    '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p>' +
+      '<video><track id="far" default kind="subtitles" src="https://other.test/a.vtt"><track id="near" kind="metadata" default src="b.vtt"></video>' +
+      '<script>' +
+      'var r = []; var out = function () { document.getElementById("out").textContent = r.sort().join("|"); };' +
+      'addEventListener("securitypolicyviolation", function (e) { r.push("spv " + e.effectiveDirective + " " + e.blockedURI); out(); });' +
+      'document.getElementById("far").onerror = function () { r.push("far error"); out(); };' +
+      'document.getElementById("near").onload = function () { r.push("near load"); out(); };' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/vtt']],
+        body: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhi\n',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.split('|').length === 3, 4000),
+    'far error|near load|spv media-src https://other.test/a.vtt',
+  );
+  assert.deepEqual(
+    doc.fetched.map((r) => [r.url.slice(-5), r.destination]),
+    [['b.vtt', 'track']],
+  );
+});
+
 test(':playing and :paused follow a media element’s paused, as play(), pause() and load() set it, and the cascade with them', async () => {
   const doc = await hosted(
     '<style>video:playing ~ #s { color: rgb(1, 2, 3) } video:paused ~ #s { color: rgb(4, 5, 6) }</style>' +
