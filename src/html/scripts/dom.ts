@@ -17477,7 +17477,21 @@ export function installDom(
       firingSubmission.add(this);
       let go: boolean;
       try {
-        if (!call('validate', this._id, id, true)) return;
+        // each control that is not valid is told so first, in tree order
+        // (HTML 4.10.21.3, "interactively validate the constraints"), and
+        // the host then shows the user what is wrong
+        const validating =
+          !this.hasAttribute('novalidate') &&
+          !submitter?.hasAttribute?.('formnovalidate');
+        let wrong = false;
+        if (validating) {
+          for (const el of Array.from(this.elements as Any[])) {
+            if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
+              wrong = true;
+            }
+          }
+        }
+        if (!call('validate', this._id, id, true) || wrong) return;
         const ev = new SubmitEvent('submit', {
           bubbles: true,
           cancelable: true,
