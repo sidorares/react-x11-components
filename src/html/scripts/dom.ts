@@ -38885,7 +38885,7 @@ export function installDom(
     url: Any,
     made: string,
   ): { resolved: string; source: string | null } => {
-    const href = str(url);
+    const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobUrls.get(href);
       if (!blob) {
@@ -39311,6 +39311,8 @@ export function installDom(
     define: (name: string, value: Any) => define(name, value),
     base: () =>
       workerLocation ? str(workerLocation.href) : str(document.baseURI),
+    trustedScriptURL: (value: Any, sink: string) =>
+      trustedString(value, 'TrustedScriptURL', sink),
     origin: () => str(workerLocation?.origin ?? location.origin),
     bytesOfBase64,
     base64OfBytes,
@@ -46823,6 +46825,13 @@ export function installDom(
     if (call('javascriptAllowed', owner._id, initiator?._id ?? 0) !== true) {
       return;
     }
+    // nor where Trusted Types refuse its script, which the default policy
+    // may rewrite (Trusted Types, its pre-navigation check)
+    if (!held && ttOf?.required) {
+      const allowed = ttOf.javascriptUrl(url);
+      if (allowed === null) return;
+      url = allowed;
+    }
     // nor where the policies of the document that asked refuse it, as
     // inline script whose text is the URL (CSP 3, 4.2.4, "Should navigation
     // request of type be blocked by Content Security Policy?")
@@ -53777,14 +53786,30 @@ export function installDom(
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer
   // initialization steps; WPT's `eval-scripts-setTimeout-setInterval-*`)
+  // and a string is first what Trusted Types makes of it (HTML 8.6, step 9:
+  // "Get Trusted Type compliant string" under the sink "Window setTimeout"
+  // or "WorkerGlobalScope setTimeout"), which throws where it is refused,
+  // and is then held to the policy as what the default policy made of it
   const stringRefused = (fn: Any): boolean =>
-    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(str(fn));
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, false),
-  );
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, true),
-  );
+    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(fn);
+  const timerHandler = (fn: Any, name: string): Any =>
+    typeof fn === 'function'
+      ? fn
+      : ttOf
+        ? ttOf.comply(
+            fn,
+            'TrustedScript',
+            `${inWorker ? 'WorkerGlobalScope' : 'Window'} ${name}`,
+          )
+        : str(fn);
+  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setTimeout');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+  });
+  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setInterval');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+  });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
@@ -55657,8 +55682,14 @@ export function installDom(
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
     define('importScripts', function importScripts(...urls: Any[]): void {
-      for (const u of urls) {
-        const href = new URL(str(u), workerLocation!.href).href;
+      // each URL is first what Trusted Types make of it, all of them before
+      // any is fetched (HTML 10.3.4, "import scripts into worker global
+      // scope", step 2)
+      const texts = urls.map((u: Any) =>
+        trustedString(u, 'TrustedScriptURL', 'WorkerGlobalScope importScripts'),
+      );
+      for (const text of texts) {
+        const href = new URL(text, workerLocation!.href).href;
         // run by the host as a script of its own; what it threw is left at
         // `__thrown`, and thrown on to the caller here
         const ran = call('importScript', href);

@@ -384,32 +384,90 @@ export function installCsp(deps: CspDeps) {
       configurable: true,
       enumerable: false,
     });
-    const FunctionGuard = function Function(this: Any, ...args: Any[]): Any {
-      const body = args.length ? String(args[args.length - 1]) : '';
-      const params = args.slice(0, -1).map(String).join(',');
-      ensureCompiles(`function anonymous(${params}\n) {\n${body}\n}`);
-      return Reflect.construct(
-        NativeFunction,
-        args,
-        new.target ?? NativeFunction,
-      );
-    } as Any;
-    Object.defineProperty(FunctionGuard, 'prototype', {
-      value: NativeFunction.prototype,
-      writable: false,
-    });
-    Object.defineProperty(NativeFunction.prototype, 'constructor', {
-      value: FunctionGuard,
-      writable: true,
-      configurable: true,
-      enumerable: false,
-    });
-    Object.defineProperty(G, 'Function', {
-      value: FunctionGuard,
-      writable: true,
-      configurable: true,
-      enumerable: false,
-    });
+    // `Function` and its three kin (Trusted Types, 4.8, HostGetCodeForEval
+    // and "EnsureCSPDoesNotBlockStringCompilation"): a TrustedScript argument
+    // is the code it holds, read from the value and never from its
+    // `toString`; where any argument is no TrustedScript and the document
+    // requires Trusted Types, the function's whole text goes to the default
+    // policy under the sink "Function", which may not change it
+    const guardConstructor = (
+      Native: Any,
+      name: string,
+      prefix: string,
+      own: boolean,
+    ): void => {
+      const Guard = {
+        [name]: function (this: Any, ...args: Any[]): Any {
+          let trusted = true;
+          const texts = args.map((a: Any) => {
+            const held = deps.trustedScript?.(a);
+            if (held !== undefined) return held;
+            trusted = false;
+            return String(a);
+          });
+          const body = texts.length ? texts[texts.length - 1] : '';
+          const params = texts.slice(0, -1).join(',');
+          const source = `${prefix} anonymous(${params}\n) {\n${body}\n}`;
+          if (!trusted && deps.trustedRequired?.()) {
+            let made: string;
+            try {
+              made = deps.trustedComply!(source, 'Function');
+            } catch {
+              throw new EvalError(
+                "Refused to evaluate a string as JavaScript because this document requires 'TrustedScript' assignment.",
+              );
+            }
+            if (made !== source) {
+              throw new EvalError(
+                'The default policy changed what the Function constructor was handed, which it may not.',
+              );
+            }
+          }
+          ensureCompiles(source);
+          return Reflect.construct(
+            Native,
+            texts,
+            new.target === undefined || new.target === Guard
+              ? Native
+              : new.target,
+          );
+        },
+      }[name] as Any;
+      Object.defineProperty(Guard, 'length', { value: 1, configurable: true });
+      Object.defineProperty(Guard, 'prototype', {
+        value: Native.prototype,
+        writable: false,
+      });
+      Object.defineProperty(Native.prototype, 'constructor', {
+        value: Guard,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      if (own) {
+        Object.defineProperty(G, name, {
+          value: Guard,
+          writable: true,
+          configurable: true,
+          enumerable: false,
+        });
+      }
+    };
+    guardConstructor(NativeFunction, 'Function', 'function', true);
+    const kin = [
+      ['AsyncFunction', 'async function', 'async function () {}'],
+      ['GeneratorFunction', 'function*', 'function* () {}'],
+      ['AsyncGeneratorFunction', 'async function*', 'async function* () {}'],
+    ];
+    for (const [name, prefix, text] of kin) {
+      let Native: Any = null;
+      try {
+        Native = Object.getPrototypeOf(nativeEval(`(${text})`)).constructor;
+      } catch {}
+      if (typeof Native === 'function') {
+        guardConstructor(Native, name, prefix, false);
+      }
+    }
   };
 
   // --- WebAssembly ------------------------------------------------------------
