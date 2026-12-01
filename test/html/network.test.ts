@@ -1324,3 +1324,124 @@ test("a page's header names go in the case it gave them, and the network's as HT
     assert.ok(names.includes(name), `${name} in ${names.join(', ')}`);
   }
 });
+
+test('a response the runtime cannot parse is read as a browser reads it, and a header it will not send is sent', async (t) => {
+  // llhttp, under Node's and Bun's `fetch`, refuses a line that ends in a
+  // bare LF, a control byte in a value and a `Content-Length` given twice,
+  // which every browser reads: WPT's header-value-combining and
+  // header-values were all `TypeError: fetch failed`
+  const { createServer: createNetServer } = await import('node:net');
+  const { gzipSync } = await import('node:zlib');
+  const seen: string[] = [];
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      seen.push(head);
+      const path = head.split(' ')[1];
+      if (path === '/bare-lf') {
+        socket.end('HTTP/1.0 280 HELLO\nfoo-test: 1\nfoo-test: 2\n\n');
+      } else if (path === '/twice') {
+        socket.end(
+          'HTTP/1.1 200 OK\nContent-Length: 2\ncontent-length:\t2\n\nhi',
+        );
+      } else if (path === '/differ') {
+        socket.end(
+          'HTTP/1.1 200 OK\nContent-Length: 2\nContent-Length: 3\n\nhi!',
+        );
+      } else if (path === '/chunked') {
+        const body = gzipSync('hello, chunks');
+        socket.end(
+          Buffer.concat([
+            Buffer.from(
+              'HTTP/1.1 200 OK\nTransfer-Encoding: chunked\nContent-Encoding: gzip\n' +
+                `X-Odd: a\x01b\n\n${body.length.toString(16)}\r\n`,
+              'latin1',
+            ),
+            body,
+            Buffer.from('\r\n0\r\n\r\n'),
+          ]),
+        );
+      } else {
+        const echo = /x-control: ([^\r]*)/i.exec(head)?.[1] ?? '';
+        socket.end(
+          `HTTP/1.1 200 OK\r\nContent-Length: ${echo.length}\r\n\r\n${echo}`,
+          'latin1',
+        );
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string, headers: [string, string][] = []) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers, body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  const text = (response: { bytes?: Uint8Array }) =>
+    Buffer.from(response.bytes ?? []).toString('latin1');
+  const header = (response: { headers: [string, string][] }, name: string) =>
+    response.headers.find(([n]) => n === name)?.[1];
+
+  const bare = await get('/bare-lf');
+  assert.equal(bare.status, 280);
+  assert.equal(bare.statusText, 'HELLO');
+  assert.equal(header(bare, 'foo-test'), '1, 2', 'its fields combined');
+
+  const twice = await get('/twice');
+  assert.equal(text(twice), 'hi', 'a length said twice alike is the length');
+  assert.equal(header(twice, 'content-length'), '2, 2');
+  await assert.rejects(get('/differ'), 'two lengths that differ fail');
+
+  const chunked = await get('/chunked');
+  assert.equal(text(chunked), 'hello, chunks', 'chunks, then gzip, decoded');
+  assert.equal(header(chunked, 'x-odd'), 'a\x01b');
+
+  const sent = await get('/echo', [['X-Control', 'x\x01\x7fy']]);
+  assert.equal(text(sent), 'x\x01\x7fy', 'a control byte is sent as it is');
+  assert.match(seen.at(-1)!, /^GET \/echo HTTP\/1\.1\r\n/);
+  assert.match(seen.at(-1)!, /\r\nConnection: close\r\n/);
+});
+
+test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
+  // whatwg/fetch#883, as every browser does it: WPT's
+  // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
+  // characters, and went to `%C3%A2%C2%98%C2%83`
+  const { locationText, redirectOf } =
+    await import('../../src/html/scripts/fetch-hops.js');
+  assert.equal(locationText('top.txt?\xe2\x98\x83'), 'top.txt?%E2%98%83');
+  assert.equal(locationText('top.txt?%\xe2\x98\x83'), 'top.txt?%%E2%98%83');
+  assert.equal(locationText('top.txt?\xff'), 'top.txt?%FF', 'no UTF-8 at all');
+  assert.equal(locationText('a?%e2%98%83'), 'a?%e2%98%83', 'as it is');
+  assert.equal(locationText('a?☃'), 'a?%E2%98%83', 'decoded already');
+  assert.equal(
+    redirectOf(302, [['location', '/x?\xe9']]),
+    '/x?%E9',
+    'and a hop the page follows reads it so',
+  );
+
+  const server = createServer((req, res) => {
+    if (req.url === '/from') {
+      res.writeHead(302, { location: '/to?\xe2\x98\x83' });
+      res.end();
+    } else {
+      res.end(req.url);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ cookies: new CookieJar() });
+  const response = await network.request(
+    { url: `${base}/from`, method: 'GET', headers: [], body: null },
+    `${base}/`,
+    new AbortController().signal,
+  );
+  assert.equal(response.url, `${base}/to?%E2%98%83`);
+});

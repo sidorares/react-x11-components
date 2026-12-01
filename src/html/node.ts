@@ -279,6 +279,7 @@ import {
   COLUMN_LINES,
   COLUMN_PIECES,
   COLUMN_ROWS,
+  BROKEN_BY,
   CUT_BLOCKS,
   GENERATED_FROM,
   COLUMN_BOXES,
@@ -11013,11 +11014,16 @@ export class HtmlViewNode extends Node {
       // makes its content an inline box of floats and a footer that
       // clears them, and Chrome measures it from the floats' top
       const top = Math.min(block.y, CLEARED_FROM.get(block) ?? block.y);
+      const height = block.y + block.height - top;
+      // a block of no height gives it none, as Blink and Gecko have it: a
+      // `<span>` around an empty `<div>` is as wide as its lines (WPT's
+      // css/CSS2/normal-flow/block-in-inline-client-rects-001)
+      if (height <= 0) continue;
       bands.push({
         x: around.contentX,
         y: top,
         width: around.contentWidth,
-        height: block.y + block.height - top,
+        height,
       });
     }
     if (box.kind === 'break' && bands.length) {
@@ -17577,21 +17583,33 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
+    const top = box.y + box.captionTop;
+    const border = {
+      x: box.x,
+      y: top,
+      width: box.width,
+      height: box.height - box.captionTop - box.captionBottom,
+    };
+    const padding = {
+      x: border.x + box.borderLeft,
+      y: border.y + box.borderTop,
+      width: Math.max(0, border.width - box.borderLeft - box.borderRight),
+      height: Math.max(0, border.height - box.borderTop - box.borderBottom),
+    };
+    // in the page's axes where a frame of a vertical writing mode turns
+    // the box's own, as `getBoundingClientRect` reads it: its borders on
+    // the page's top and left, and its width the page's
+    const framed = !!this._tree?.vertical;
+    const turned = framed && turnedOnPage(box);
+    const pageBorder = framed ? onPage(box, border) : border;
+    const pagePadding = framed ? onPage(box, padding) : padding;
     return {
-      scrollWidth: reach.width / s,
-      scrollHeight: reach.height / s,
-      width: Math.max(0, box.width - box.borderLeft - box.borderRight) / s,
-      height:
-        Math.max(
-          0,
-          box.height -
-            box.captionTop -
-            box.captionBottom -
-            box.borderTop -
-            box.borderBottom,
-        ) / s,
-      top: box.borderTop / s,
-      left: box.borderLeft / s,
+      scrollWidth: (turned ? reach.height : reach.width) / s,
+      scrollHeight: (turned ? reach.width : reach.height) / s,
+      width: pagePadding.width / s,
+      height: pagePadding.height / s,
+      top: (pagePadding.y - pageBorder.y) / s,
+      left: (pagePadding.x - pageBorder.x) / s,
     };
   }
 
@@ -24230,6 +24248,29 @@ function deepestAt(
         y >= child.y &&
         y < child.y + child.height;
     const own = inside && hasRect(child);
+    // a block an inline box broke around is in that box, which has a
+    // fragment around it across the box it is in and as tall as its border
+    // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
+    // box's, as Blink's block-in-inline and Gecko's anonymous block have them
+    const broken = clipped.length === 0 ? BROKEN_BY.get(child) : undefined;
+    const around = child.parent;
+    if (
+      broken?.el &&
+      around &&
+      y >= child.y &&
+      y < child.y + child.height &&
+      x >= around.x &&
+      x < around.x + around.width
+    ) {
+      take(
+        broken.el,
+        broken.style,
+        [...context, HIT_BLOCK],
+        false,
+        null,
+        broken,
+      );
+    }
     if (!own) {
       const left = bounds ? bounds.x : child.boundsX;
       const reach = bounds ? bounds.y : child.boundsY;

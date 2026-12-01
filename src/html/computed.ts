@@ -938,6 +938,17 @@ function shortest(parts: readonly string[]): string {
 }
 
 /** A start and an end as a shorthand of the two writes them. */
+/** A computed `contain-intrinsic-width` or `-height` (CSS Sizing 4, 5.3):
+ *  `none` or a length, after `auto` where it said so. */
+function intrinsicSizeText(
+  auto: boolean,
+  size: number | null,
+  scale: number,
+): string {
+  const value = size === null ? 'none' : px(size, scale);
+  return auto ? `auto ${value}` : value;
+}
+
 function pair(start: string, end: string): string {
   return start === end ? start : `${start} ${end}`;
 }
@@ -1437,6 +1448,16 @@ function cssomAt(
     widows: String(style.widows),
     'content-visibility': style.contentVisibility,
     'container-name': style.containerName || 'none',
+    'contain-intrinsic-width': intrinsicSizeText(
+      style.containIntrinsicAutoWidth,
+      style.containIntrinsicWidth,
+      scale,
+    ),
+    'contain-intrinsic-height': intrinsicSizeText(
+      style.containIntrinsicAutoHeight,
+      style.containIntrinsicHeight,
+      scale,
+    ),
     'container-type': containerTypeText(style),
     'interpolate-size': style.interpolateSize,
     'border-collapse': style.borderCollapse,
@@ -1533,11 +1554,19 @@ function cssomAt(
     'text-decoration-thickness':
       style.textDecorationThickness === null
         ? 'auto'
-        : px(style.textDecorationThickness, scale),
+        : lengthPercentText(
+            style.textDecorationThickness,
+            style.textDecorationThicknessPct,
+            scale,
+          ),
     'text-underline-offset':
       style.textUnderlineOffset === null
         ? 'auto'
-        : px(style.textUnderlineOffset, scale),
+        : lengthPercentText(
+            style.textUnderlineOffset,
+            style.textUnderlineOffsetPct,
+            scale,
+          ),
     'text-shadow': style.textShadow
       ? style.textShadow
           .map(
@@ -1914,6 +1943,8 @@ function logicalProperties(
   out['min-block-size'] = out[`min-${block}`];
   out['max-inline-size'] = out[`max-${inline}`];
   out['max-block-size'] = out[`max-${block}`];
+  out['contain-intrinsic-inline-size'] = out[`contain-intrinsic-${inline}`];
+  out['contain-intrinsic-block-size'] = out[`contain-intrinsic-${block}`];
 }
 
 // --- shorthands ------------------------------------------------------------
@@ -2699,6 +2730,8 @@ const SHORTHANDS: Record<string, Composer> = {
     return `${style.listStylePosition} ${image} ${all['list-style-type']}`;
   },
   gap: (all) => pair(all['row-gap'], all['column-gap']),
+  'contain-intrinsic-size': (all) =>
+    pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
   'grid-gap': (all) => pair(all['row-gap'], all['column-gap']),
   flex: (all) =>
     `${all['flex-grow']} ${all['flex-shrink']} ${all['flex-basis']}`,
@@ -2737,11 +2770,14 @@ const SHORTHANDS: Record<string, Composer> = {
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>
-    style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap'
-      ? 'preserve'
-      : style.whiteSpace === 'pre-line'
-        ? 'preserve-breaks'
-        : 'collapse',
+    style.breakSpaces &&
+    (style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap')
+      ? 'break-spaces'
+      : style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap'
+        ? 'preserve'
+        : style.whiteSpace === 'pre-line'
+          ? 'preserve-breaks'
+          : 'collapse',
   'page-break-inside': (_, style) => style.breakInside,
   'font-kerning': (_, style) =>
     style.fontKerning === 'kern=1'
@@ -2940,4 +2976,15 @@ function containText(bits: number): string {
   if (bits & CONTAIN_STYLE) words.push('style');
   if (bits & CONTAIN_PAINT) words.push('paint');
   return words.join(' ');
+}
+
+/** A length and a percentage added to it, as a computed value is written
+ *  (CSS Values 4, 10.12): the length alone, the percentage alone where the
+ *  length is nothing, else a `calc()` of the percentage first. */
+function lengthPercentText(length: number, pct: number, scale: number): string {
+  if (!pct) return px(length, scale);
+  const percent = `${Number(pct.toFixed(6))}%`;
+  if (!length) return percent;
+  const tail = px(Math.abs(length), scale);
+  return `calc(${percent} ${length < 0 ? '-' : '+'} ${tail})`;
 }

@@ -101,6 +101,16 @@ import {
   movesBreaks,
 } from './word-break.js';
 import { languageOf } from '../css/cascade.js';
+import {
+  spacesItself,
+  trimClass,
+  trimLanguage,
+  trimsAdjacent,
+  trimsAfter,
+  trimsBefore,
+  withFeature,
+} from './spacing-trim.js';
+import type { TrimClass, TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
@@ -918,6 +928,10 @@ export interface InlineOptions {
    *  at a time: the document index of each space a line is to end on,
    *  which is made a line separator (`prettyAgain`). */
   prettyAt?: readonly number[];
+  /** Where in the document's text an opening punctuation `text-spacing-trim`
+   *  would trim for what is before it starts a line, and is set whole
+   *  (`spacingTrimmed`). */
+  untrimmedAt?: readonly number[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1390,7 +1404,17 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     !!options.floatBoxes,
     statics,
   );
-  const items = autospaced(collected, statics);
+  // the opening punctuation trimmed for what is before it, by where each
+  // is in the document's text, which a line that starts at one sets whole
+  const trimmedAfter: number[] = [];
+  const items = spacingTrimmed(
+    autospaced(collected, statics),
+    statics,
+    block.style.writingMode === 'vertical-rl' ||
+      block.style.writingMode === 'vertical-lr',
+    options.untrimmedAt,
+    trimmedAfter,
+  );
   if (options.fonts) rubyOverhang(items, options.fonts);
   // the paragraphs of a block of `unicode-bidi: plaintext`, each in the
   // direction its own text gives it, where they are not all of one
@@ -1401,6 +1425,20 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   let result = paragraphs
     ? layoutParagraphs(block, options, paragraphs)
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
+  // `text-spacing-trim` trims no pair a line breaks between: an opening
+  // punctuation a line starts at is set whole, and the lines are made
+  // again with it so, as often as that moves a break onto another
+  if (trimmedAfter.length) {
+    const starting = trimmedAfter.filter((at) =>
+      result.lines.some((line) => line.textStart === at),
+    );
+    if (starting.length) {
+      return layoutLines(block, {
+        ...options,
+        untrimmedAt: [...(options.untrimmedAt ?? []), ...starting],
+      });
+    }
+  }
   // `text-wrap: balance` on lines made a piece at a time, which the
   // one-layout paths balance for themselves
   if (LINE_AT_A_TIME.has(result) && options.balanceInset === undefined) {
@@ -5831,6 +5869,58 @@ export function itemBaselineOf(item: Box, last = false): number {
   return found ?? item.y + item.height;
 }
 
+/** The text engine a line's baseline is read with as its dominant one,
+ *  while `dominantBaselineOf` asks: a vertical line's central baseline, and
+ *  not the alphabetic one its frame lays it out on. Null otherwise. */
+let dominantFonts: FontsLike | null = null;
+
+/** A line's baseline as what it is in a flex or grid item is lined up by:
+ *  its dominant one where `dominantBaselineOf` asks (`dominantFonts`), its
+ *  alphabetic one otherwise. The block's own style is the line's strut, so
+ *  the lift is of the font the line is set in, not the item's: an item
+ *  whose first line is in a smaller font than its own has its central
+ *  baseline that much nearer its alphabetic one. */
+function lineBaseline(block: Box, line: LineBox): number {
+  const at = line.y + line.baseline;
+  return dominantFonts ? at - dominantLift(dominantFonts, block.style) : at;
+}
+
+/** A flex item's baseline as a vertical flex box's line lines it up by (CSS
+ *  Box Alignment 3, 9.1): `itemBaselineOf`, each line's baseline its
+ *  dominant one, a vertical line's central baseline. Read off the frame,
+ *  where lines sit on the alphabetic baseline, items in two sizes of font
+ *  came out the difference of their central lifts apart. */
+export function dominantBaselineOf(
+  item: Box,
+  fonts: FontsLike,
+  last = false,
+): number {
+  return withDominant(fonts, () => itemBaselineOf(item, last));
+}
+
+/** `firstBaselineIn`, each line's baseline its dominant one where `fonts`
+ *  is given (`dominantBaselineOf`): what a vertical table's row and a
+ *  vertical grid's row line their cells and items up by, as a vertical flex
+ *  box lines its items up. */
+export function firstAlignedBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  return fonts
+    ? withDominant(fonts, () => firstBaselineIn(box))
+    : firstBaselineIn(box);
+}
+
+function withDominant<T>(fonts: FontsLike, read: () => T): T {
+  const was = dominantFonts;
+  dominantFonts = fonts;
+  try {
+    return read();
+  } finally {
+    dominantFonts = was;
+  }
+}
+
 /**
  * A box's last baseline as a flex or grid item aligns by it (CSS Box
  * Alignment 3, 9.1), in document coordinates: a flex box's or a grid's
@@ -5847,7 +5937,7 @@ function alignmentLast(box: Box): number | null {
   if (box.kind === 'table') return heldIn(box, tableBaseline(box, true));
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
-    return heldIn(box, line.y + line.baseline);
+    return heldIn(box, lineBaseline(box, line));
   }
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const found = alignmentLast(box.children[i]);
@@ -5906,7 +5996,7 @@ function lastBaselineIn(box: Box): number | null {
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
-    return heldIn(box, line.y + line.baseline);
+    return heldIn(box, lineBaseline(box, line));
   }
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const found = childBaseline(box.children[i], lastBaselineIn);
@@ -5936,7 +6026,7 @@ export function firstBaselineIn(box: Box): number | null {
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));
   if (box.lines?.length) {
-    return heldIn(box, box.lines[0].y + box.lines[0].baseline);
+    return heldIn(box, lineBaseline(box, box.lines[0]));
   }
   // a fieldset's is its content's, past its rendered legend, which is no
   // part of that (HTML's rendering section, the fieldset and legend
@@ -6861,8 +6951,16 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
     return items;
   }
   // where each text item gets room, after which of its code units
-  const spaced = new Map<number, number[]>();
-  let prev: { item: number; at: number; kind: 0 | 1 | 2 | 3 } | null = null;
+  // where each text item gets room: after which of its code units, and
+  // from where the cluster that ends there starts in it, or -1 where its
+  // base is in an item before
+  const spaced = new Map<number, [number, number][]>();
+  let prev: {
+    item: number;
+    at: number;
+    base: number;
+    kind: 0 | 1 | 2 | 3;
+  } | null = null;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind === 'atomic') {
@@ -6877,7 +6975,14 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       const kind = autospaceClass(ch);
       if (kind === -1) {
         // a mark goes with its base, and the room after both
-        if (prev) prev = { item: i, at: next - 1, kind: prev.kind };
+        if (prev) {
+          prev = {
+            item: i,
+            at: next - 1,
+            base: prev.item === i ? prev.base : -1,
+            kind: prev.kind,
+          };
+        }
       } else {
         if (prev && kind && prev.kind && (prev.kind === 1) !== (kind === 1)) {
           const other = prev.kind === 1 ? kind : prev.kind;
@@ -6890,10 +6995,10 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
           ) {
             let list = spaced.get(prev.item);
             if (!list) spaced.set(prev.item, (list = []));
-            list.push(prev.at);
+            list.push([prev.base, prev.at]);
           }
         }
-        prev = { item: i, at: next - 1, kind };
+        prev = { item: i, at: next - 1, base: at, kind };
       }
       at = next;
     }
@@ -6933,13 +7038,15 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       });
       from = to;
     };
-    for (const last of list) {
-      // the character the room is after, alone in its run: its code point,
-      // whose low surrogate `last` may be
+    for (const [base, last] of list) {
+      // the character the room is after, alone in its run: its cluster,
+      // its marks with it, since the engine puts no spacing after a mark
+      // alone; or its code point, whose low surrogate `last` may be, where
+      // the cluster's base is in an item before
       const end = last + 1;
       const pair = end >= 2 && (run.text.codePointAt(end - 2) ?? 0) > 0xffff;
       const width = pair ? 2 : 1;
-      push(end - width, 0);
+      push(base >= 0 ? base : end - width, 0);
       // letter spacing comes after each code unit's glyph, and a pair is one
       push(end, room);
     }
@@ -6951,6 +7058,135 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
   }
   return out;
 }
+
+/**
+ * Fullwidth punctuation that `text-spacing-trim` sets at half its width
+ * beside another (`spacing-trim.ts`): each split from its run into one of
+ * its own, its face asked for `halt` — or `vhal` where a vertical line
+ * sets it upright, which `uprightPieces` reads to make its cell half an
+ * em — inside a text and across the edges of the inline boxes the two are
+ * in; an atomic between them parts them. `marks` are indexes into
+ * `items`, moved along with the items they point at. Nothing is split
+ * where no text holds such a punctuation.
+ */
+function spacingTrimmed(
+  items: Item[],
+  marks: { index: number }[],
+  vertical: boolean,
+  /** Where an opening punctuation starts a line, set whole. */
+  untrimmed: readonly number[] | undefined,
+  /** Gets where each opening punctuation trimmed for what is before it
+   *  is, in the document's text. */
+  after: number[],
+): Item[] {
+  if (
+    !items.some((item) => item.kind === 'text' && TRIMMABLE.test(item.run.text))
+  ) {
+    return items;
+  }
+  // the code units of each text item to trim
+  const trimmed = new Map<number, number[]>();
+  const trim = (item: number, at: number): boolean => {
+    const target = items[item] as Extract<Item, { kind: 'text' }>;
+    const style = target.box.style;
+    if (
+      !trimsAdjacent(
+        passiveValue(style.passiveInherited, 'text-spacing-trim'),
+      ) ||
+      spacesItself(target.run.features)
+    ) {
+      return false;
+    }
+    let list = trimmed.get(item);
+    if (!list) trimmed.set(item, (list = []));
+    if (list[list.length - 1] !== at) list.push(at);
+    return true;
+  };
+  const langs = new Map<Box, TrimLanguage>();
+  let prev: { item: number; at: number; kind: TrimClass } | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind === 'atomic') {
+      prev = null;
+      continue;
+    }
+    if (item.kind !== 'text' || item.control) continue;
+    let lang = langs.get(item.box);
+    if (!lang) {
+      let el: Element | null = null;
+      for (let at: Box | null = item.box; at && !el; at = at.parent) {
+        el = at.el;
+      }
+      lang = trimLanguage(el ? languageOf(el) : '');
+      langs.set(item.box, lang);
+    }
+    const upright = vertical && item.box.style.textOrientation !== 'sideways';
+    const text = item.run.text;
+    for (let at = 0; at < text.length;) {
+      const cp = text.codePointAt(at)!;
+      const kind = trimClass(cp, lang, upright);
+      if (prev) {
+        if (trimsBefore(prev.kind, kind)) trim(prev.item, prev.at);
+        else if (
+          trimsAfter(prev.kind, kind) &&
+          !untrimmed?.includes(item.start + at) &&
+          trim(i, at)
+        ) {
+          after.push(item.start + at);
+        }
+      }
+      prev = { item: i, at, kind };
+      at += cp > 0xffff ? 2 : 1;
+    }
+  }
+  if (!trimmed.size) return items;
+  const out: Item[] = [];
+  const moved = new Array<number>(items.length + 1);
+  for (let i = 0; i < items.length; i += 1) {
+    moved[i] = out.length;
+    const item = items[i];
+    const list = trimmed.get(i);
+    if (!list || item.kind !== 'text') {
+      out.push(item);
+      continue;
+    }
+    const { run } = item;
+    const tag =
+      vertical && item.box.style.textOrientation !== 'sideways'
+        ? 'vhal'
+        : 'halt';
+    let from = 0;
+    const push = (to: number, half: boolean): void => {
+      if (to <= from) return;
+      out.push({
+        ...item,
+        run: {
+          ...run,
+          text: run.text.slice(from, to),
+          ...(half ? { features: withFeature(run.features, tag) } : null),
+        },
+        length: to - from,
+        start: item.start + from,
+      });
+      from = to;
+    };
+    for (const at of list) {
+      push(at, false);
+      push(at + 1, true);
+    }
+    push(run.text.length, false);
+  }
+  moved[items.length] = out.length;
+  for (const mark of marks) {
+    if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** A character `text-spacing-trim` may set at half its width
+ *  (`spacingTrimmed`). */
+const TRIMMABLE =
+  /[\u3001\u3002\u3008-\u3011\u3014-\u301b\u301d-\u301f\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff3b\uff3d\uff5b\uff5d\uff5f\uff60\u2018\u201c\u2019\u201d]/;
 
 /**
  * An inline box's margin, border and padding, resolved onto it — percentages
@@ -7612,6 +7848,70 @@ function advanceOf(fonts: FontsLike, font: Face, char: string): number {
 }
 
 const ADVANCES = new WeakMap<FontsLike, Map<string, number>>();
+/** One character's advance in a font with its `halt` alternate, kept per
+ *  font manager: its own advance where the face has none. */
+function haltedAdvanceOf(fonts: FontsLike, font: Face, char: string): number {
+  let kept = HALTED.get(fonts);
+  if (!kept) HALTED.set(fonts, (kept = new Map()));
+  const key = `${font.family}|${font.size}|${font.weight}|${font.style}|${font.stretch}|${char}`;
+  let advance = kept.get(key);
+  if (advance === undefined) {
+    const face: Face = {
+      family: font.family,
+      size: font.size,
+      weight: font.weight,
+      style: font.style,
+      stretch: font.stretch,
+    };
+    advance =
+      fonts.layout(
+        [
+          { ...face, text: 'x' },
+          { ...face, text: char, features: HALT },
+          { ...face, text: 'x' },
+        ],
+        face,
+        {},
+      ).width - fonts.layout([{ ...face, text: 'xx' }], face, {}).width;
+    kept.set(key, advance);
+  }
+  return advance;
+}
+
+const HALTED = new WeakMap<FontsLike, Map<string, number>>();
+const HALT = Object.freeze({ halt: 1 });
+
+/** Which way a punctuation set at half its cell down a line moves to the
+ *  half it keeps: an opening one, whose ink is at the cell's end, towards
+ *  the line's start, a closing one away from it, and a middle one not at
+ *  all. */
+function uprightSide(chars: string): -1 | 0 | 1 {
+  const kind = trimClass(chars.codePointAt(0)!, 'ja', true);
+  if (kind === 1 || kind === 4) return -1;
+  if (kind === 2 || kind === 5) return 1;
+  return 0;
+}
+
+/** Features without the alternate spacing a face sets punctuation at
+ *  (`halt`, `vhal`), one object for each set. */
+function withoutAlternates(
+  features: Readonly<Record<string, number>> | undefined,
+): Readonly<Record<string, number>> | undefined {
+  if (!features || !(features.halt || features.vhal)) return features;
+  let out = WITHOUT.get(features);
+  if (!out) {
+    const copy: Record<string, number> = { ...features };
+    delete copy.halt;
+    delete copy.vhal;
+    WITHOUT.set(features, (out = Object.freeze(copy)));
+  }
+  return out;
+}
+
+const WITHOUT = new WeakMap<
+  Readonly<Record<string, number>>,
+  Readonly<Record<string, number>>
+>();
 
 function heldText(box: Box): string {
   const spaces = box.style.whiteSpace === 'pre' && box.text.includes(' ');
@@ -7995,9 +8295,9 @@ function combinedItem(
   // the cell is an em along the line however wide the text is: spaced
   // apart, or together, by what is left, and again by what the engine's
   // spacing came to past an em, which it rounds. Its hair is taken off,
-  // not added as an upright character's is, since a line's part is
-  // rounded up to a 64th of a pixel (`PARAGRAPH_FIT`), and an em and a
-  // hair would come to a 64th more than the em an upright glyph takes
+  // as an upright character's is, since a line's part is rounded up to a
+  // 64th of a pixel (`PARAGRAPH_FIT`), and an em and a hair would come to
+  // a 64th more than the em an upright glyph takes
   const per = Math.max(1, units);
   const plain: TextRun = { ...item.run, text };
   const width = (spacing: number) =>
@@ -8112,8 +8412,28 @@ function uprightPieces(
     let run: TextRun = { ...item.run, text: chars };
     if (upright) {
       const advance = advanceOf(fonts, face, chars);
-      run = { ...run, letterSpacing: own + em - advance + HAIR };
-      setUpright(run, uprightGlyph(fonts, item.run, chars));
+      // a punctuation its face sets at half an em down a line (`vhal`,
+      // which `text-spacing-trim` asks for), by as much as the face's
+      // `halt` takes off across one, since the engine reads no vertical
+      // advance; its glyph moved over to the half it keeps
+      const trim = item.run.features?.vhal
+        ? advance - haltedAdvanceOf(fonts, face, chars)
+        : 0;
+      // the cell's length is this spacing's alone: a face's alternate
+      // advance is not asked for down it as well as across
+      const features = withoutAlternates(item.run.features);
+      // and a hair under an em, which the line's rounding of each run's
+      // part up to a 64th (`PARAGRAPH_FIT`) brings to the em: a hair over
+      // came to a 64th more, and a line as long as four ems held three
+      run = {
+        ...run,
+        features,
+        letterSpacing: own + em - advance - trim - HAIR,
+      };
+      const glyphRun =
+        features === item.run.features ? item.run : { ...item.run, features };
+      const shift = trim ? (trim / 2) * uprightSide(chars) : 0;
+      setUpright(run, uprightGlyph(fonts, glyphRun, chars), shift);
     }
     pieces.push({ ...item, run, start: item.start + from, length: to - from });
     from = to;

@@ -1636,9 +1636,15 @@ const REFERRER_POLICIES = new Set([
 const asciiLower = (s: string): string =>
   s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-/** Whether a node is an HTML `<img>`. */
+/** Whether a node is an HTML `<img>`, or an `<input>` in the Image Button
+ *  state, which fetches its `src` and fires `load` or `error` at itself as
+ *  an `<img>` does (HTML 4.10.5.1.20). */
 function isImage(node: AnyNode): node is Element {
-  return node instanceof Element && node.name === 'img' && !node.namespace;
+  if (!(node instanceof Element) || node.namespace) return false;
+  if (node.name === 'img') return true;
+  return (
+    node.name === 'input' && asciiLower(node.attribs.type ?? '') === 'image'
+  );
 }
 
 /** The elements a window is reached by the `name` of, as well as by their
@@ -3749,6 +3755,14 @@ export class DomHost {
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
   onLoadDelayed: ((on: boolean) => void) | null = null;
+  /** Whether the document is in a window a page opened (an auxiliary
+   *  browsing context), set by the runner: its focus is its own window's,
+   *  and what the application draws beside it holds none of it. */
+  auxiliary = false;
+  /** A script of the realm's own document a script reopened and wrote
+   *  into, run as a classic script of the realm's (`_frameRun`): set by the
+   *  runner, which holds the engine. */
+  runOwnScript?: (code: string, url: string, element: Element) => void;
   /** The source of a classic script a frame's document holds, asked for as
    *  this document's script would be (its runner's `_scriptFrom`): what a
    *  script-created parser waits at (`_frameDrive`). Null where it did not
@@ -8696,6 +8710,9 @@ export class DomHost {
       // HTML 6.6.5, the candidates flushed at a rendering step
       case 'autofocusFlush':
         return this._autofocusFlush();
+      case 'noteTarget':
+        this._noteTarget();
+        return null;
       // a document's autofocus delegate (HTML, "autofocus delegate"): the
       // first element in it with `autofocus` that is a focusable area, or 0
       case 'autofocusDelegate': {
@@ -11486,7 +11503,9 @@ export class DomHost {
       }
       if (
         isImage(target) &&
-        IMAGE_ATTRIBUTES.has(name!) &&
+        (IMAGE_ATTRIBUTES.has(name!) ||
+          // an `<input>` that comes to be an image button asks for its image
+          (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
@@ -14175,7 +14194,11 @@ export class DomHost {
    * (`fillDocument`).
    */
   private _frameWrite(doc: Document, markup: string): boolean {
-    if (doc === this.document || !this._documents.has(doc)) return false;
+    // the realm's own, reopened once its parse ended, where the runner runs
+    // its scripts as the realm's (`runOwnScript`); and a frame's of it
+    if (doc === this.document) {
+      if (!this.runOwnScript) return false;
+    } else if (!this._documents.has(doc)) return false;
     if (this._xml.has(doc) || !this.entries) return false;
     let parser = this._openParsers.get(doc);
     if (!parser) {
@@ -14239,7 +14262,9 @@ export class DomHost {
       DomUtils.appendChild(doc, kid);
     }
     if (!made.length) return;
-    this._scriptOpened.add(doc);
+    // a script a page's script puts in the realm's own document is the
+    // realm's to prepare, as any is (`_prepareScript`)
+    if (doc !== this.document) this._scriptOpened.add(doc);
     for (const node of made) {
       if (node instanceof Element && tagOf(node) === 'script') {
         this._frameParserMade.add(node);
@@ -14424,7 +14449,11 @@ export class DomHost {
     if (!text) return;
     parser.running.push(el);
     try {
-      this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+      // the realm's own document's, as a script of its own, globals and all
+      if (doc === this.document) this.runOwnScript?.(text, url, el);
+      else {
+        this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+      }
     } finally {
       parser.running.pop();
     }
@@ -14691,6 +14720,11 @@ export class DomHost {
   /** The document's autofocus processed flag (HTML 6.6.5): one element
    *  took the focus by it, or something had it first, and no other will. */
   private _autofocused = false;
+  /** Whether the document had a target element (`:target`) at the address
+   *  it was last asked at, which autofocus does not take the focus from. */
+  private _target = false;
+  private _targetFor: string | null = null;
+  private _targetTree = -1;
 
   /** The candidates, scanned for the first time they are asked. */
   private _autofocusList(): Element[] {
@@ -14748,6 +14782,28 @@ export class DomHost {
    * address names an element. The element to focus, 0 for none yet, and -1
    * once none ever will be.
    */
+  /**
+   * The document's target element, as its address made it: one taken out
+   * of the document since is its target still (HTML 7.4.6.4), so once one
+   * is found it holds for the address, and until then it is looked for
+   * again as the tree changes — at the end of the parse (`noteTarget`) and
+   * at each flush. An empty fragment costs nothing.
+   */
+  private _noteTarget(): void {
+    if (this._targetFor !== this.url) {
+      this._targetFor = this.url;
+      this._target = false;
+      this._targetTree = -1;
+    }
+    if (this._target || this._targetTree === treeGeneration()) return;
+    this._targetTree = treeGeneration();
+    let fragment = '';
+    try {
+      fragment = new URL(this.url).hash.slice(1);
+    } catch {}
+    this._target = indicatedElement(this.document, fragment) !== null;
+  }
+
   private _autofocusFlush(): number {
     if (this._autofocused || this.frameParent) return -1;
     const done = (): void => {
@@ -14759,17 +14815,17 @@ export class DomHost {
       done();
       return -1;
     }
+    this._noteTarget();
     const list = this._autofocusList();
     if (!list.length) return 0;
-    let fragment = '';
-    try {
-      fragment = new URL(this.url).hash.slice(1);
-    } catch {}
     if (
       this._handle.activeElement ||
       this._focusing ||
-      this._handle.focusOutside?.() ||
-      indicatedElement(this.document, fragment)
+      // the application's own focus, which a page never takes — but for a
+      // window a page opened, which is a window of its own, whatever else
+      // the application draws beside it has
+      (!this.auxiliary && this._handle.focusOutside?.()) ||
+      this._target
     ) {
       done();
       return -1;
@@ -14878,6 +14934,9 @@ export class DomHost {
   private _prepareScript(el: Element): void {
     const exec = this.entries?.exec;
     if (!exec || this.inert.has(el) || !isStyleOrScript(el)) return;
+    // one a reopened document's parser made is that parser's to run
+    // (`_frameDrive`)
+    if (this._frameParserMade.has(el)) return;
     if (!this._inDocument(el)) {
       this._prepareFrameScript(el);
       return;

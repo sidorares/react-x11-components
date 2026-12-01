@@ -36,7 +36,8 @@ import {
   wholeAgain,
 } from './block.js';
 import type { LayoutContext } from './block.js';
-import { firstBaselineIn } from './inline.js';
+import { firstAlignedBaselineIn } from './inline.js';
+import type { FontsLike } from './inline.js';
 import { tableGrid } from './grid.js';
 import { FRAMES, frameTurn, framed, reflects, turnsUp } from './writing.js';
 import type { Cell, TableGrid } from './grid.js';
@@ -104,7 +105,15 @@ export function layoutTable(
   // were (`rowCut`)
   const cut = rowCut(table, grid, ctx);
   const natural = layoutCells(grid.cells, columns, ctx, cut, table);
-  const height = placeRows(table, grid, columns, natural, cut, !ctx.probing);
+  const height = placeRows(
+    table,
+    grid,
+    columns,
+    natural,
+    cut,
+    !ctx.probing,
+    ctx.engine,
+  );
   if (cut < grid.rows.length) setRowsAside(table, grid, cut, height, ctx);
   return height;
 }
@@ -458,6 +467,8 @@ function placeRows(
   /** Whether what this makes of the rows is kept for the next layout to
    *  cut by: one that is no probe's. */
   keep: boolean,
+  /** The text engine, which a vertical table's cells are lined up with. */
+  engine: FontsLike | null = null,
 ): number {
   const { rows, cells } = grid;
   const { widths, columnX, gone, anyGone, spacing, rowSpacing } = columns;
@@ -483,7 +494,14 @@ function placeRows(
   // Chrome sizes it (Blink's `RowBaselineTabulator` gives it an ascent and
   // no descent): the lifted content hangs out of the cell. 17.5.3 asks only
   // that the rows encompass the cell, whose box is as tall as its content.
-  const { lift, own: ascent } = baselineLifts(cells, rows.length, natural, cut);
+  const { lift, own: ascent } = baselineLifts(
+    cells,
+    rows.length,
+    natural,
+    cut,
+    // a vertical table's cells by their lines' central baselines
+    table.style.writingMode === 'horizontal-tb' ? null : engine,
+  );
   const needs = (i: number): number =>
     cells[i].rowSpan > 1
       ? cells[i].box.height
@@ -677,7 +695,7 @@ function placeRows(
     // laid out above, in this pass over the cells, so this is the one move
     // its content and its static positions get (`moveContent`)
     let offset = lift[i];
-    const va = cell.box.style.verticalAlign;
+    const va = cellAlign(cell.box.style);
     const content = natural[i];
     const room = Math.max(height, inner);
     if (va === 'middle') offset = Math.max(0, (room - content) / 2);
@@ -1608,6 +1626,36 @@ function lengthAgainst(len: Len, base: number): number | null {
 }
 
 /**
+ * Where a cell's content goes in it: by its `align-content` where that is
+ * not `normal`, which takes over from `vertical-align` (CSS Box Alignment
+ * 3, 5.1: `start` is `top`, `center` `middle`, `end` `bottom` and
+ * `baseline` the row's baseline, a distribution falling back to its
+ * position, and safe or not alike, since a cell grows to what it holds),
+ * and by `vertical-align` otherwise.
+ */
+function cellAlign(style: ComputedStyle): string {
+  const text = style.alignContentText;
+  if (!text || text === 'normal') return style.verticalAlign as string;
+  const word = text.replace(/^(?:safe|unsafe) /, '');
+  switch (word) {
+    case 'center':
+    case 'space-around':
+    case 'space-evenly':
+      return 'middle';
+    case 'end':
+    case 'flex-end':
+      return 'bottom';
+    case 'baseline':
+    case 'first baseline':
+      return 'baseline';
+    case 'last baseline':
+      return style.verticalAlign as string;
+    default:
+      return 'top';
+  }
+}
+
+/**
  * How far each cell's content moves down to put its baseline on its first
  * row's: 0 for a cell aligned `top`, `middle` or `bottom`, which is placed
  * once the row's height is known. A cell's baseline is its first line box's,
@@ -1626,12 +1674,14 @@ function baselineLifts(
   natural: number[],
   /** The first row kept as it was, whose cells are not asked. */
   cut: number,
+  /** The text engine, where the table is vertical (`firstAlignedBaselineIn`). */
+  fonts: FontsLike | null = null,
 ): { lift: number[]; own: number[] } {
   const lift = new Array<number>(cells.length).fill(0);
   const own = new Array<number>(cells.length).fill(NaN);
   let any = false;
   for (const cell of cells) {
-    const va = cell.box.style.verticalAlign;
+    const va = cellAlign(cell.box.style);
     if (va !== 'top' && va !== 'middle' && va !== 'bottom') any = true;
   }
   if (!any) return { lift, own };
@@ -1639,9 +1689,9 @@ function baselineLifts(
   for (let i = 0; i < cells.length; i += 1) {
     if (cells[i].row >= cut) continue;
     const box = cells[i].box;
-    const va = box.style.verticalAlign;
+    const va = cellAlign(box.style);
     if (va === 'top' || va === 'middle' || va === 'bottom') continue;
-    const first = firstBaselineIn(box);
+    const first = firstAlignedBaselineIn(box, fonts);
     if (first === null && !holdsFlow(box)) continue;
     own[i] =
       first !== null

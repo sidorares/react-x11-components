@@ -150,7 +150,30 @@ export function redirectOf(
   status: number,
   headers: [string, string][],
 ): string | null {
-  return REDIRECTS.has(status) ? headerOf(headers, 'location') : null;
+  if (!REDIRECTS.has(status)) return null;
+  const location = headerOf(headers, 'location');
+  return location === null ? null : locationText(location);
+}
+
+/**
+ * A `Location` field's bytes as a URL is parsed from: each byte past ASCII
+ * percent-encoded as it is, as every browser does it (whatwg/fetch#883), so
+ * `\xe2\x98\x83` is `%E2%98%83` and a byte that is no UTF-8, `\xff`, is
+ * `%FF`. A field is a byte a character as the runtime hands it over; a
+ * character past U+00FF, which a host may have decoded already, is its
+ * UTF-8 percent-encoded.
+ */
+export function locationText(field: string): string {
+  if (!/[^\x00-\x7f]/.test(field)) return field;
+  let out = '';
+  for (const ch of field) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x80) out += ch;
+    else if (code <= 0xff) {
+      out += '%' + code.toString(16).toUpperCase().padStart(2, '0');
+    } else out += encodeURIComponent(ch);
+  }
+  return out;
 }
 
 /** A request as it stands at a hop. */

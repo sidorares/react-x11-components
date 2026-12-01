@@ -51,6 +51,20 @@ test('full-width and full-size-kana set the text as their forms, after its case'
   }
 });
 
+test('capitalize runs a word on across a connector, and leaves Georgian as it is', async () => {
+  // UAX #29 holds `foo_bar` one word, and Mkhedruli is its own title case
+  // (Unicode 11), where its upper case is Mtavruli
+  const { node } = await render(
+    '<p style="text-transform:capitalize">foo_bar foo‿bar</p>' +
+      '<p style="text-transform:capitalize">ა ბგ</p>' +
+      '<p style="text-transform:uppercase">ა</p>',
+  );
+  const text = view(node).textContent();
+  for (const want of ['Foo_bar Foo‿bar', 'ა ბგ', 'Ა']) {
+    assert.ok(text.includes(want), `${want} in ${JSON.stringify(text)}`);
+  }
+});
+
 test('a case transform is the language’s: Dutch ij, Turkish i, Greek tonos, and none in another script', async () => {
   const { node } = await render(
     '<p lang="nl" style="text-transform:capitalize">ijsland Ijmuiden</p>' +

@@ -2000,6 +2000,7 @@ function layoutDocumentPass(
   const marks = layerMarks.moved;
   // whether any box's layout asks whether it holds a frame
   framed.any = tree.vertical;
+  quirkHeights.any = tree.quirks === true;
   // and whether the layers gathered after it ask for a broken block's
   // inline box (`brokenZIndex`)
   brokenZIndex.any = tree.positionedInline;
@@ -2238,7 +2239,14 @@ function layoutDocumentPass(
   // scrolled to, which it was placed in as though it were scrolled to its
   // start; the ones the viewport keeps are the element's to place again
   // where the pane around it is scrolled to (`restickToViewport`)
-  const viewportSticky = tree.relative ? restickAll(root, moved) : null;
+  const viewportSticky = tree.relative
+    ? restickAll(root, moved, {
+        x: 0,
+        y: 0,
+        width: viewportWidth,
+        height: viewportHeight,
+      })
+    : null;
   if (ctx.atScroll) PLACED_AT_SCROLL.add(tree);
   else PLACED_AT_SCROLL.delete(tree);
   if (viewportSticky) VIEWPORT_STICKY.set(tree, viewportSticky);
@@ -2409,6 +2417,7 @@ export function layoutApart(
   }
   const marks = layerMarks.moved;
   framed.any = false;
+  quirkHeights.any = tree.quirks === true;
   brokenZIndex.any = tree.positionedInline;
   const ctx: LayoutContext = {
     fonts,
@@ -2972,6 +2981,41 @@ function statedOuterWidth(box: Box, containingWidth: number): number {
  * `<div>` between two paragraphs is the case: its margins and theirs are
  * one margin, where they were stacked.
  */
+/**
+ * The empty blocks at the end of `box`, and at the end of its last child
+ * that is not empty, and so on down, whose margins collapse through each
+ * bottom edge to a box that trims its end (CSS Box 4, 3.3): their margins
+ * adjoin that end too, so each is put where the content before it ends,
+ * as the trimming box puts its own (`trailing`). A border, padding, a
+ * height or a formatting context of its own stops the walk, as it stops
+ * the margin.
+ */
+function trimEndThrough(box: Box): void {
+  for (let at: Box | null = box; at;) {
+    if (
+      at.kind === 'text' ||
+      at.borderBottom ||
+      at.padBottom ||
+      specifiedHeight(at) !== null ||
+      establishesBFC(at)
+    ) {
+      return;
+    }
+    const flow: Box[] = at.children.filter((c) => !c.outOfFlow && !c.isFloat);
+    let i: number = flow.length - 1;
+    while (i >= 0 && flow[i].kind !== 'text' && collapsesThrough(flow[i])) {
+      i -= 1;
+    }
+    // no border or padding below: the content ends where the box does
+    const end = at.y + at.height;
+    for (let j = i + 1; j < flow.length; j += 1) {
+      if (flow[j].y !== end) translate(flow[j], 0, end - flow[j].y);
+    }
+    const next: Box | null = i >= 0 ? flow[i] : null;
+    at = next && !isInlineLevel(next) && next.kind !== 'inline' ? next : null;
+  }
+}
+
 function collapsesThrough(box: Box): boolean {
   if (box.kind !== 'block' || box.height !== 0) return false;
   if (box.lines?.length || establishesBFC(box)) return false;
@@ -3040,6 +3084,10 @@ function layoutChildren(
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
   let trailing: Box[] | null = null;
+  /** The last child in flow that its margins do not collapse through:
+   *  where its own bottom margin reaches a trimmed end, so do the margins
+   *  of the empty blocks at its end (`trimEndThrough`). */
+  let lastSolid: Box | null = null;
   /** How many floats were placed before this box's content began, while
    *  nothing has yet fixed where the content is: a margin that collapses
    *  up through its top edge would take the ones placed since down with
@@ -3437,6 +3485,7 @@ function layoutChildren(
     open = false;
     trimStart = false;
     trailing = null;
+    lastSolid = child;
     y = child.y + child.height;
     pendingMargin = bottomOf(child);
     openFloats = Infinity;
@@ -3461,6 +3510,7 @@ function layoutChildren(
         if (empty.y !== y) translate(empty, 0, y - empty.y);
       }
     }
+    if (lastSolid) trimEndThrough(lastSolid);
   }
   // The last child's bottom margin collapses through the parent's bottom
   // edge unless a border, padding, a specified height or a formatting
@@ -5080,7 +5130,14 @@ export function contentAlignment(
 ): { along: number; unsafe: boolean } | null {
   const text = box.style.alignContentText;
   if (text === 'normal' || !text) return null;
-  if (box.kind !== 'block' || box.style.grid) return null;
+  // a caption is a block container too; a cell is the table's to align
+  // (`cellAlign`)
+  if (
+    (box.kind !== 'block' && box.kind !== 'table-caption') ||
+    box.style.grid
+  ) {
+    return null;
+  }
   if (box.style.writingMode !== 'horizontal-tb') return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
   const unsafe = text.startsWith('unsafe ');
@@ -6297,6 +6354,39 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
  * browser; the document is as tall as what overflows it, so a message
  * longer than the window is not cut off (`layoutDocument`).
  */
+/** Whether the tree laid out is a quirks-mode document's (`BoxTree.quirks`). */
+export const quirkHeights = { any: false };
+
+/**
+ * The percentage height calculation quirk (Quirks Mode Standard 3.5): in a
+ * quirks-mode document a percentage height whose containing block's height
+ * is `auto` resolves against that block's own containing block, through
+ * every such block container that is not absolutely positioned nor a table
+ * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
+ * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ */
+function quirkBase(box: Box): number {
+  const style = box.style;
+  if (
+    box.kind !== 'block' ||
+    style.height !== AUTO ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'table-cell'
+  ) {
+    return NaN;
+  }
+  return QUIRK_BASE.get(box) ?? box.percentHeightBase;
+}
+
+/** What the quirk would hand a box whose `height` is a percentage, where
+ *  its containing block's height is `auto` (`quirkBase`): kept apart from
+ *  `percentHeightBase`, since only such a box takes it — its children
+ *  through it, and its `min-height` through it — and a box whose height is
+ *  no percentage has no containing block of the quirk's (WPT's
+ *  quirks/percentage-height-quirk-min-height-002). */
+const QUIRK_BASE = new WeakMap<Box, number>();
+
 export function percentBaseInside(box: Box): number {
   const flexed = FLEXED_HEIGHT.get(box);
   if (flexed !== undefined) return flexed;
@@ -6522,10 +6612,30 @@ export const STRETCHED_ACROSS = new WeakSet<Box>();
  * pass cost more than laying out a table.
  */
 function givePercentBase(box: Box, base: number): void {
+  if (quirkHeights.any) {
+    const quirk = Number.isNaN(base) ? quirkBase(box) : base;
+    if (!Number.isNaN(quirk) || box.gavePercentBase) {
+      box.gavePercentBase = !Number.isNaN(quirk);
+      handQuirkBase(box, base, quirk);
+      return;
+    }
+  }
   const given = !Number.isNaN(base);
   if (!given && !box.gavePercentBase) return;
   box.gavePercentBase = given;
   handPercentBase(box, base);
+}
+
+/** `handPercentBase` in a quirks-mode document: the quirk's base for each
+ *  child, and its percentage base too where its height is a percentage
+ *  and its containing block gave none (`quirkBase`). */
+function handQuirkBase(box: Box, base: number, quirk: number): void {
+  for (const child of box.children) {
+    QUIRK_BASE.set(child, quirk);
+    child.percentHeightBase =
+      Number.isNaN(base) && isPct(child.style.height) ? quirk : base;
+    if (child.kind === 'inline') handQuirkBase(child, base, quirk);
+  }
 }
 
 function handPercentBase(box: Box, base: number): void {
@@ -7542,6 +7652,18 @@ export function transferredHeight(
   return out;
 }
 
+/** What an absolutely positioned box's insets leave of its containing
+ *  block's width, or its static position where it has neither, which its
+ *  `stretch` limits fill (`positionedIn`). */
+const STRETCH_ROOM = new WeakMap<Box, number>();
+
+function positionedRoom(box: Box): number | undefined {
+  const position = box.style.position;
+  return position === 'absolute' || position === 'fixed'
+    ? STRETCH_ROOM.get(box)
+    : undefined;
+}
+
 /** A width within `min-width` and `max-width` — the minimum winning — the
  *  intrinsic ones among them where `ctx` is there to measure them. */
 export function clampWidth(
@@ -7611,7 +7733,12 @@ function keywordWidth(
   containingWidth: number,
   stretchRoom = containingWidth,
 ): number {
-  const of = keyword === 'stretch' ? stretchRoom : containingWidth;
+  // an absolutely positioned box's is what its insets leave of its
+  // containing block (`STRETCH_ROOM`)
+  const of =
+    keyword === 'stretch'
+      ? (positionedRoom(box) ?? stretchRoom)
+      : containingWidth;
   const room = Math.max(0, of - box.marginLeft - box.marginRight);
   const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
   if (!sized) return width;
@@ -11609,7 +11736,13 @@ function positionedIn(
           }),
         }
       : flowAt;
-  const rtl = (at?.from ?? containing).style.direction === 'rtl';
+  // one in the top layer is at the start corner of the initial containing
+  // block in its own writing mode (CSS Position 4, 3.1), its block start
+  // and its inline start, where a box in the flow is at its line's start
+  const corner = !at && box.topLayer ? topLayerCorner(box.style) : null;
+  const rtl = corner
+    ? corner.right
+    : (at?.from ?? containing).style.direction === 'rtl';
   // where the box is as a flex box's or a grid's one item, aligned in it —
   // or in its grid area
   const room = inArea
@@ -11649,6 +11782,13 @@ function positionedIn(
       Math.max(0, clampHeight(box, fill) - box.verticalExtra),
     );
   } else INSET_HEIGHT.delete(box);
+  // the room a `stretch` width or limit fills: what its insets leave of
+  // its containing block, an `auto` one none — or from its static
+  // position, where it has neither (CSS Position 3, 4.1)
+  STRETCH_ROOM.set(
+    box,
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
+  );
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -11712,7 +11852,8 @@ function positionedIn(
   // it has neither
   if (
     style.heightKeyword === 'stretch' ||
-    style.minHeightKeyword === 'stretch'
+    style.minHeightKeyword === 'stretch' ||
+    style.maxHeightKeyword === 'stretch'
   ) {
     STRETCH_TOP.set(
       box,
@@ -11920,7 +12061,9 @@ function positionedIn(
               ) + box.marginTop
             : at?.mirror !== undefined
               ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
-              : (at ? at.from.y + at.y : cbY) + box.marginTop;
+              : corner?.bottom
+                ? cbY + cbHeight - box.height - box.marginBottom
+                : (at ? at.from.y + at.y : cbY) + box.marginTop;
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {
@@ -13240,6 +13383,30 @@ export function selfFlips(
   // the page's axis it is, which a vertical container turns
   const pageDown = container.writingMode === 'horizontal-tb' ? down : !down;
   return ownStartSide(own, pageDown) !== ownStartSide(container, pageDown);
+}
+
+/** The physical start corner of a box in the top layer with no insets, in
+ *  its writing mode and direction: its block start across the page in a
+ *  vertical one (the right in `vertical-rl` and `sideways-rl`), its inline
+ *  start down it (the bottom where the inline axis runs up: right to left,
+ *  or `sideways-lr` left to right), and in a horizontal one its inline
+ *  start across and its top. */
+function topLayerCorner(style: ComputedStyle): {
+  right: boolean;
+  bottom: boolean;
+} {
+  const rtl = style.direction === 'rtl';
+  switch (style.writingMode) {
+    case 'vertical-rl':
+    case 'sideways-rl':
+      return { right: true, bottom: rtl };
+    case 'vertical-lr':
+      return { right: false, bottom: rtl };
+    case 'sideways-lr':
+      return { right: false, bottom: !rtl };
+    default:
+      return { right: rtl, bottom: false };
+  }
 }
 
 /** The nearest positioned ancestor, or null for the initial containing
@@ -15057,6 +15224,18 @@ function stuck(
   end: number | null,
   startWins: boolean,
 ): number {
+  // where both insets leave the sticky view rectangle shorter than the box,
+  // the end one gives way until it is as long as the box (CSS Position 3,
+  // 3.4): a box taller than what `top` and `bottom` leave still moves
+  if (
+    start !== null &&
+    end !== null &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    portSize - start - end < size
+  ) {
+    end = portSize - start - size;
+  }
   let byStart = 0;
   if (start !== null && Number.isFinite(start) && at < portAt + start) {
     const room = cbAt + cbSize - (at + size + marginEnd);
@@ -15098,9 +15277,16 @@ export function restickWithin(scroller: Box): boolean {
  *  which placed each sticky box as though its container were scrolled to
  *  its start. Answers the sticky boxes the viewport keeps, in tree order,
  *  an outer one ahead of one in it — but for one in a box fixed to the
- *  viewport, which no scroll of it moves. Given `moved`, only down the
+ *  viewport, which no scroll of it moves: that one is placed here against
+ *  the viewport as it is at rest, which is where it stays (`fixedPort`),
+ *  as Chromium places it (crbug.com/1019142). Given `moved`, only down the
  *  boxes in it (`Blockers.moved`), where every sticky box is. */
-function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
+function restickAll(
+  root: Box,
+  moved?: ReadonlySet<Box>,
+  /** The viewport, in the coordinates a box fixed to it is laid out in. */
+  fixedPort?: { x: number; y: number; width: number; height: number },
+): Box[] | null {
   let viewport: Box[] | null = null;
   const visit = (box: Box, port: Box | null, fixed: boolean): void => {
     for (const child of box.children) {
@@ -15108,6 +15294,7 @@ function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
       if (child.style.position === 'sticky' && stickyBox(child)) {
         if (port) restick(child, port);
         else if (!fixed) (viewport ??= []).push(child);
+        else if (fixedPort) restickToViewport([child], fixedPort);
       }
       visit(
         child,
@@ -15250,14 +15437,25 @@ function restick(box: Box, port: Box): boolean {
     cbw = Math.max(cbw, state.width - port.padLeft - port.padRight);
     cbh = Math.max(cbh, state.height - port.padTop - port.padBottom);
   }
+  // the scrollport less the container's padding (CSS Position 3, 3.4,
+  // "sticky view rectangle"): a header stuck to `top: 0` in a list with
+  // padding stands below the padding
   return placeSticky(
     box,
     cb,
     port,
-    port.x + port.borderLeft,
-    port.y + port.borderTop,
-    port.width - port.borderLeft - port.borderRight,
-    port.height - port.borderTop - port.borderBottom,
+    port.x + port.borderLeft + port.padLeft,
+    port.y + port.borderTop + port.padTop,
+    port.width -
+      port.borderLeft -
+      port.borderRight -
+      port.padLeft -
+      port.padRight,
+    port.height -
+      port.borderTop -
+      port.borderBottom -
+      port.padTop -
+      port.padBottom,
     cbx,
     cby,
     cbw,

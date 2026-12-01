@@ -947,6 +947,32 @@ metric(
 );
 
 metric(
+  'a vertical line as long as four ems holds four ideographs set upright',
+  async () => {
+    // each cell a hair over an em came to a 64th over it once the line's
+    // part of each run was rounded, so the fourth did not fit
+    const { node } = await render(
+      PAGE +
+        '<div id="v" style="writing-mode:vertical-rl;font-size:20px;' +
+        'inline-size:4em;line-height:1">国国国国国国国国国</div>',
+    );
+    const el = view(node);
+    const lines = linesOf(el, 'v') as unknown as {
+      textStart: number;
+      textEnd: number;
+      width: number;
+    }[];
+    assert.deepStrictEqual(
+      lines.map((line) => line.textEnd - line.textStart),
+      [4, 4, 1],
+    );
+    for (const line of lines.slice(0, 2)) {
+      assert.ok(line.width <= 80, `${line.width}`);
+    }
+  },
+);
+
+metric(
   'text-combine-upright sets its text in one upright cell of an em, laid out across the page, and breaks no line inside it',
   async () => {
     const { node } = await render(
@@ -2109,4 +2135,131 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
       [100, 0],
     ],
   );
+});
+
+test("a vertical flex box, grid and table line their items up by their lines' central baselines", async () => {
+  // A vertical line's dominant baseline is its central one, which its
+  // frame lays it out above the alphabetic one by its font's own lift; read
+  // off the frame, items in two sizes of font were lined up that far apart
+  // (WPT's css-flexbox/alignment/flex-align-baseline-*-002 and -003). An
+  // empty inline-block sits by its middle on the central baseline, so the
+  // squares' middles meet.
+  const item = (id: string, size: number) =>
+    `<div style="font-size:${size}px"><span id="${id}"></span></div>`;
+  for (const [layout, wrap] of [
+    ['display:flex;align-items:baseline', (s: string) => s],
+    [
+      'display:grid;grid-auto-flow:column;align-items:baseline',
+      (s: string) => s,
+    ],
+    [
+      'display:block',
+      (s: string) =>
+        `<table style="border-spacing:0"><tr style="vertical-align:baseline">${s
+          .replace(/<div/g, '<td')
+          .replace(/<\/div>/g, '</td>')}</tr></table>`,
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+        `#t{${layout};writing-mode:vertical-rl;line-height:0;` +
+        'font-family:sans-serif}td{padding:0}</style>' +
+        `<div id="t">${wrap(item('a', 10) + item('b', 30))}</div>`,
+    );
+    const el = view(node);
+    const a = rectOf(el, 'a');
+    const b = rectOf(el, 'b');
+    const middle = (r: Region) => r.x + r.width / 2;
+    assert.ok(
+      Math.abs(middle(a) - middle(b)) < 0.5,
+      `${layout}: ${middle(a)} and ${middle(b)}`,
+    );
+    cleanup();
+  }
+});
+test("a column flex box lines up the baselines of items whose lines run down it, a vertical-rl item's last with a vertical-lr one's first", async () => {
+  // Yoga sees no baseline across a column, and the items stood at its
+  // start (WPT's css-flexbox/alignment/flex-align-baseline-001 to -007).
+  // From the flex box's side a `vertical-rl` item's last line is on the
+  // same side as a `vertical-lr` one's first, so they share a group; the
+  // first group goes to the cross start, and squares on the lines meet by
+  // their middles, which are on the lines' central baselines.
+  const { node } = await render(
+    '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+      '#t{display:flex;flex-direction:column;align-items:baseline;' +
+      'width:200px;line-height:0;font-family:sans-serif}' +
+      '.lr{writing-mode:vertical-lr}.rl{writing-mode:vertical-rl}</style>' +
+      '<div id="t">' +
+      '<div class="lr" style="font-size:10px;margin-left:20px"><span id="a"></span></div>' +
+      '<div class="lr" style="font-size:30px"><span id="b"></span></div>' +
+      '<div class="rl" style="font-size:20px;align-self:last baseline">' +
+      '<span></span><br><span id="c"></span></div></div>',
+  );
+  const el = view(node);
+  const middle = (id: string) => {
+    const r = rectOf(el, id);
+    return r.x + r.width / 2;
+  };
+  const [a, b, c] = ['a', 'b', 'c'].map(middle);
+  assert.ok(Math.abs(a - b) < 0.5 && Math.abs(a - c) < 0.5, `${a} ${b} ${c}`);
+  // and the one with the furthest to go from its margin edge, `a`, is at
+  // the start: its square's middle 5px past its 20px margin
+  assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
+});
+
+test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {
+  // Its static position is under the line it would have broken, and the
+  // flow is put back across after it is laid out (`reflectFrame`); only an
+  // absolute box that was the block's own child was, so one in a `<span>`
+  // stood on the line before, over nothing (WPT's
+  // css-position/static-position/vlr-ltr-ltr)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<style>body{margin:0}#c{writing-mode:${mode};font:16px/1 monospace;` +
+        'height:300px}#a{position:absolute}</style><div id="c">' +
+        'XXX<span>XX<div id="a">XXXXX</div><br><span id="r">XXXXX</span>' +
+        '</span></div>',
+    );
+    const el = view(node);
+    // the middles, since an inline box's content area is wider than the
+    // line its text is on
+    const a = rectOf(el, 'a');
+    const r = rectOf(el, 'r');
+    assert.ok(
+      Math.abs(a.x + a.width / 2 - (r.x + r.width / 2)) < 1,
+      `${mode}: ${a.x}+${a.width} and ${r.x}+${r.width}`,
+    );
+    cleanup();
+  }
+});
+
+test('a vertical-rl flex box and grid line their items up by their last baselines, which had kept their fallback', async () => {
+  // `last baseline` in a vertical box fell back to the end, as though its
+  // baselines across the page were no line's (WPT's
+  // css-flexbox/alignment/flex-align-baseline-*-002 and
+  // css-grid/alignment/grid-align-baseline-*-002): the items' last lines
+  // meet by their central baselines, which a square's middle is on
+  for (const layout of [
+    'display:flex;align-items:last baseline',
+    'display:grid;grid-auto-flow:column;align-items:last baseline',
+  ]) {
+    const { node } = await render(
+      '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+        `#t{${layout};writing-mode:vertical-rl;line-height:0;` +
+        'font-family:sans-serif}</style><div id="t">' +
+        '<div style="font-size:10px"><span id="a"></span></div>' +
+        '<div style="font-size:30px"><span></span><br><span id="b"></span>' +
+        '</div></div>',
+    );
+    const el = view(node);
+    const middle = (id: string) => {
+      const r = rectOf(el, id);
+      return r.x + r.width / 2;
+    };
+    assert.ok(
+      Math.abs(middle('a') - middle('b')) < 0.5,
+      `${layout}: ${middle('a')} and ${middle('b')}`,
+    );
+    cleanup();
+  }
 });

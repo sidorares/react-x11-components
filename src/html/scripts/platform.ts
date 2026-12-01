@@ -71,9 +71,17 @@ export interface BufferClass {
 export interface ProcessLike {
   versions: Record<string, string | undefined>;
   env: Record<string, string | undefined>;
-  listeners(event: 'unhandledRejection'): ((...args: never[]) => unknown)[];
-  on(event: 'unhandledRejection', listener: (...args: never[]) => void): void;
-  off(event: 'unhandledRejection', listener: (...args: never[]) => void): void;
+  listeners(
+    event: 'unhandledRejection' | 'rejectionHandled',
+  ): ((...args: never[]) => unknown)[];
+  on(
+    event: 'unhandledRejection' | 'rejectionHandled',
+    listener: (...args: never[]) => void,
+  ): void;
+  off(
+    event: 'unhandledRejection' | 'rejectionHandled',
+    listener: (...args: never[]) => void,
+  ): void;
 }
 
 /** The runtime's `process`, where it has one. */

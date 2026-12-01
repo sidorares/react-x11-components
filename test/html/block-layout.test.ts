@@ -128,7 +128,13 @@ test("margin-trim trims what adjoins a block container's trimmed edges, and noth
       '<div style="margin-top:60px"></div></div><div id="t1" style="height:5px"></div></div>' +
       // a spanner at both edges of a multicol container
       '<div id="m" style="columns:2;margin-trim:block;border:1px solid">' +
-      '<div id="m1" style="column-span:all;margin:15px 0;height:10px"></div></div>',
+      '<div id="m1" style="column-span:all;margin:15px 0;height:10px"></div></div>' +
+      // an empty block at the end of a last child whose bottom margin
+      // collapses through to the trimmed end, two levels down
+      '<div id="n" style="margin-trim:block-end;border:1px solid">' +
+      '<div><div style="height:10px"></div>' +
+      '<div><div style="height:10px"></div>' +
+      '<div id="n1" style="margin:50px 0 100px"></div></div></div></div>',
   );
   const el = view(node);
   const s = boxOf(el, 's');
@@ -150,6 +156,13 @@ test("margin-trim trims what adjoins a block container's trimmed edges, and noth
   const m = boxOf(el, 'm');
   assert.strictEqual(boxOf(el, 'm1').y, m.y + 1, 'the spanner at the top');
   assert.strictEqual(m.height, 2 + 10, 'and nothing under it');
+  const n = boxOf(el, 'n');
+  assert.strictEqual(
+    boxOf(el, 'n1').y,
+    n.y + 1 + 20,
+    'the empty block nested at the end',
+  );
+  assert.strictEqual(n.height, 2 + 20, 'and no margin of its under it');
 });
 
 metric('a probe of an unbounded width puts no box at infinity', async () => {

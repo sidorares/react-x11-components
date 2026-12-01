@@ -1120,6 +1120,23 @@ test('document.write once the parse is over opens the document and replaces it, 
   assert.equal(doc.byId('a'), null, 'the document was replaced');
 });
 
+test('a document a script reopens once its parse is over runs the scripts written into it, in order and as its own', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body><p id="a">a</p>' +
+      '<script>addEventListener("load", function () { setTimeout(function () {' +
+      '  document.open();' +
+      '  document.write(\'<p id="out"></p><script src="lib.js"><\\/script>\');' +
+      '  document.write(\'<script>var fromInline = 2; document.getElementById("out").textContent = [typeof fromLib === "number" ? fromLib : "none", fromInline].join(",");<\\/script>\');' +
+      '  document.close();' +
+      '}, 30) });</script></body></html>',
+    { scripts: { 'https://example.test/dir/lib.js': 'var fromLib = 1;' } },
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), '1,2');
+  assert.equal(doc.byId('a'), null, 'the document was replaced');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -25470,4 +25487,120 @@ test('a press on what takes no focus takes the focus out of a frame, to the docu
     'input:blur:own,own:blur,top:focus,BODY,true,false',
     logs.join('\n'),
   );
+});
+
+test("a box in the top layer with no insets is at the initial containing block's start corner in its writing mode", async () => {
+  // CSS Position 4, 3.1: the static-position rectangle of a box in the top
+  // layer is the initial containing block, whose start corner is where a
+  // first block of the flow is. It had been the top-left or the top-right
+  // by its direction alone, whatever the writing mode (WPT's
+  // css-position/static-position/top-layer-box-uses-icb-*)
+  // A vertical page whose lines run up starts scrolled to its bottom
+  // (`viewportStartsBottom`), which this harness reads the in-flow box
+  // before: those are left to the WPT reftests, but for `sideways-lr`,
+  // whose start corner is the bottom left in `ltr`
+  for (const [mode, dirs] of [
+    ['horizontal-tb', ['ltr', 'rtl']],
+    ['vertical-rl', ['ltr']],
+    ['vertical-lr', ['ltr']],
+    ['sideways-rl', ['ltr']],
+    ['sideways-lr', ['ltr', 'rtl']],
+  ] as const) {
+    for (const dir of dirs) {
+      const log = await rootLog(
+        await hosted(
+          `<!doctype html><html id="root" style="writing-mode:${mode};direction:${dir}">` +
+            '<style>body{margin:0}div{width:100px;height:100px}' +
+            '#p{border:none;padding:0;inset:auto}</style><body>' +
+            `<div id="r"></div><div id="p" popover></div><script>${ROOT_NOTE}` +
+            'p.showPopover(); requestAnimationFrame(function () {' +
+            ' var a = p.getBoundingClientRect(), b = r.getBoundingClientRect();' +
+            ' note(a.left === b.left && a.top === b.top ? "same" :' +
+            ' a.left + "," + a.top + " not " + b.left + "," + b.top); });' +
+            '</script></body></html>',
+        ),
+        (t) => / /.test(t) || t.includes('same'),
+      );
+      assert.equal(log, 'same', `${mode} ${dir}`);
+    }
+  }
+});
+
+test('an on<type> attribute\'s name binds nothing in its body: <body onload="onload()"> calls the page\'s onload', async () => {
+  const log = await rootLog(
+    await hosted(
+      `<!doctype html><html id="root"><head><script>${ROOT_NOTE}` +
+        'function onload() { note("page"); setTimeout(function () { note("done"); }); }' +
+        '</script></head><body onload="onload()" onclick="note(onclick === window.onclick)">' +
+        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === window.onclick)\\n}");' +
+        'document.body.click();</script></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  assert.equal(log, 'true true page done');
+});
+
+test("an element's client box in a vertical writing mode is read in the page's axes", async () => {
+  // A box in a vertical flow's frame is laid out turned, and its width
+  // there is the page's height; `clientWidth` and its kin read it as it is
+  // laid out, so a block 50px across and 100px down read 100 by 50 (WPT's
+  // css-sizing/contain-intrinsic-size/auto-015 to -018). The frame's own
+  // root was already right.
+  const log = await rootLog(
+    await hosted(
+      '<!doctype html><html id="root"><style>#p{writing-mode:vertical-rl}' +
+        '#c{inline-size:100px;block-size:50px;border-style:solid;' +
+        'border-width:1px 2px 3px 4px}</style><body><div id="p"><div id="c">' +
+        `</div></div><script>${ROOT_NOTE}` +
+        'requestAnimationFrame(function () { note([c.clientWidth,' +
+        ' c.clientHeight, c.clientTop, c.clientLeft, p.clientWidth,' +
+        ' p.clientHeight].join(" ") + " done"); });' +
+        '</script></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  // its borders where the page has them: 1px on top, 4px on the left
+  assert.equal(log, '50 100 1 4 56 104 done');
+});
+
+test("a head's script lays the root out with no body's margins around it, before the parser has made the body", async () => {
+  // An `<html>` with no `<body>` yet stood in a synthetic body's box, 8px
+  // in from each side, so `margin-left: auto` on a 100px root read 284
+  // where it is 300 (WPT's css/CSS2/normal-flow/auto-margins-root-element)
+  const log = await rootLog(
+    await hosted(
+      '<!doctype html><html id="root"><style>html{width:100px;' +
+        `margin-left:auto}</style><script>${ROOT_NOTE}` +
+        'var h = document.documentElement;' +
+        'note(h.offsetLeft + " " + getComputedStyle(h).marginLeft + " done");' +
+        '</script><body></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  assert.equal(log, '300 300px done');
+});
+
+test("a quirks document's percentage height resolves through the auto blocks around it, and only a percentage height does", async () => {
+  // The percentage height calculation quirk (Quirks Mode Standard 3.5): in
+  // a document with no doctype, `height: 50%` in an `auto` block under a
+  // 200px box is 100px, and a `min-height` percentage is that box's only
+  // where the `height` is a percentage too (WPT's
+  // quirks/percentage-height-quirk-min-height-001 and -002,
+  // css-sizing/intrinsic-percent-replaced-002)
+  for (const [doctype, want] of [
+    ['', '100 0 done'],
+    ['<!doctype html>', '0 0 done'],
+  ] as const) {
+    const log = await rootLog(
+      await hosted(
+        `${doctype}<html id="root"><body style="margin:0">` +
+          '<div style="height:200px"><div><div id="p" style="height:50%"></div>' +
+          '<div id="m" style="height:0;min-height:50%"></div></div></div>' +
+          `<script>${ROOT_NOTE}note(p.offsetHeight + " " + m.offsetHeight + " done");` +
+          '</script></body></html>',
+      ),
+      (t) => t.includes('done'),
+    );
+    assert.equal(log, want, doctype || 'quirks');
+  }
 });

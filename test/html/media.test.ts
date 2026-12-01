@@ -708,6 +708,41 @@ test('a theme of light-dark() custom properties follows the palette, and color-s
   );
 });
 
+test("color: initial is CanvasText in the element's own scheme, not the page's", async () => {
+  // CSS Color Adjust 1, 2.1: the initial `color` is `CanvasText`, which
+  // each element's used scheme picks. The initial style holds the page's,
+  // so a dark element in a light page took the light text.
+  const source =
+    '<style>.dark{color-scheme:only dark}.light{color-scheme:light}' +
+    '.initial{color:initial}.canvas{color:CanvasText}</style>' +
+    '<p id="d" class="dark initial">d</p>' +
+    '<p id="dc" class="dark canvas">d</p>' +
+    '<p id="l" class="light initial">l</p>' +
+    '<p id="lc" class="light canvas">l</p>';
+  await renderX11(
+    h(
+      'window',
+      { width: 340, height: 200 } as Record<string, unknown>,
+      h(
+        ThemeProvider,
+        { colorScheme: 'light' },
+        h(
+          'box',
+          { style: { width: 300, flexDirection: 'column' } },
+          h(Html, { source, partial: false, 'data-testname': 'doc' }),
+        ),
+      ),
+    ),
+    FONTS ? { fonts: FONTS, wrap: false } : { backend: 'mock', wrap: false },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const color = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style.color;
+  assert.strictEqual(color('d'), color('dc'));
+  assert.strictEqual(color('l'), color('lc'));
+  assert.notStrictEqual(color('d'), color('l'));
+});
+
 test('a document of the scheme the palette is not is drawn on that scheme’s canvas, in its colours', async () => {
   // CSS Color Adjust 1, 2.2: the canvas, the initial `color` and the
   // system colours follow the root's used scheme, and a document embedded

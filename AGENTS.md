@@ -1151,6 +1151,33 @@ HTTP/1.1. Node 20 cannot run undici 8 (it asks for 22.19), so HTTP/2 is Node
 22.19's and later. A page's `wss:` sockets are its too, from a later floor
 of their own (`socketsVersion`, "A page's WebSocket" below).
 
+`src/html/compression-dictionary.ts` is Compression Dictionary Transport
+(RFC 9842), in `HtmlNetwork._send`, where every hop goes: a response with
+`Use-As-Dictionary` is kept as a dictionary once its body has been read, a
+later request its `URLPattern` matches says `Available-Dictionary` and
+`Dictionary-ID`, and a body coded `dcz` against it is decoded with it.
+**A response the HTTP cache answers registers again** (`registerKept`), as
+a browser reads a dictionary from its cache, or a `Clear-Site-Data` that
+lets the dictionaries go and keeps the cache leaves a page that asks for the
+same dictionary again with none. **A coding is offered only where it is
+read**: Node's zlib takes a dictionary for Zstandard and passes over the one
+it is handed for Brotli, so `dcb` is offered only where a probe finds Brotli
+reading one (`codings`), and a server's every `dcb` answer would otherwise
+be a network error. With no `URLPattern` (Node before 23.8) nothing is kept.
+
+`src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
+cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
+LF, a control byte in a header's value and a `Content-Length` given twice,
+and refuses to send such a value too, where a browser reads and sends all of
+them (Fetch has a value be any bytes but NUL, CR and LF). A request with such
+a value goes there at once, and a safe one whose response failed to parse
+(`parseFailed`) goes there again; an unsafe one is not sent twice, and fails
+as before. It is one request on a connection of its own, closed after it,
+over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
+(`fetchIsRuntimes`): **a fallback, never the way a request goes**, so nothing
+of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
+it. Its names go as `casedHeaders` writes them.
+
 ## Running someone else's program
 
 `src/embed/`, `src/terminal/` and `src/media-player/` are the first things
@@ -2610,6 +2637,24 @@ anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
 taken costs a fragment split and never an order.
+
+**`text-spacing-trim` asks the face for its own half-width punctuation,
+and a line start takes it back** (`spacingTrimmed`, `layout/spacing-trim.ts`,
+CSS Text 4, 9.3). Fullwidth punctuation beside another is split into a run
+of its own that asks for `halt`, or `vhal` where a vertical line sets it
+upright, as Chromium's `HanKerning` does, so a face with no alternate trims
+nothing. A dot's, a colon's and a quote's class is the one its language's
+fonts put its glyph in, which Chromium reads off the glyph's bounds. Three
+things are load-bearing. **An upright cell's length is its spacing alone**
+(`uprightPieces`): the engine is asked for no `halt` or `vhal` across the
+frame, and a `vhal` run's cell is shortened by what `halt` takes off across
+a line, its glyph moved to the half it keeps (`setUpright`'s shift).
+**Nothing is trimmed for a pair a line breaks between**: an opening
+punctuation trimmed for what is before it that a line starts at is set
+whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
+makes them again. And **anything new that splits a paragraph's text items
+before `uprightItems` keeps the features object a value** (`withFeature`),
+or two runs alike are two layouts.
 
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
@@ -4244,8 +4289,10 @@ and the bottom one wherever `wrap-reverse` stacks them, the leftmost item in
 a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
-vertical writing mode a `last baseline` keeps its fallback, the end: its
-baselines across the page are no line's yet.
+vertical box a `last baseline` lines its items' last lines up by their
+central baselines, as a first one does (`dominantBaselineOf`); a grid put
+back across after it is laid out (`vertical-lr`) still keeps its fallback,
+the end.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
@@ -4874,8 +4921,13 @@ each styled all of the page again. Six things are load-bearing:
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
-  `await` empties the document and is its markup at `close` (`fillOwn`), as
-  a frame's document's is. What holds it off is HTML's
+  `await` empties the document, and what it writes is read there and then
+  by a parser of its own (`_frameWrite`), as a frame's document's is, whose
+  scripts run as the realm's own (`runOwnScript`), a written external one
+  holding the parse until it is here; `fillOwn` takes the markup whole only
+  where that parser is not had. A `javascript:` URL whose script comes to a
+  string is such a document too (`replaceWith`), the window kept. What
+  holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
   a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an
@@ -5438,7 +5490,10 @@ closes a way out a DOM binding opens by accident:
   moves no `opEpoch`**: it is a read, and a page reads `complete` in loops
   between its reads of a computed style. What an image answers before the
   engine is here is kept (`Early.images`), since an `onload` in the markup
-  is still to hear it.
+  is still to hear it. An `<input type=image>` is such an image too
+  (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
+  `type` coming to `image` asks for it, so **anything that tells an image's
+  outcome asks `isImage`**, never `name === 'img'`.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and
@@ -5616,9 +5671,16 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle` answers too (`computedOverflowOf`): the style holds
   `visible` once the value went to the viewport (`propagateOverflow`), so
   **anything that answers a page a root's or a body's `overflow` reads
-  `computedOverflowOf`**, never the field. Nothing lays a quirks
-  document out otherwise yet: its tables, its body's height and its line
-  heights are a standards document's.
+  `computedOverflowOf`**, never the field. A quirks document's tree says
+  so (`BoxTree.quirks`), and its percentage heights take the percentage
+  height calculation quirk (Quirks Mode Standard 3.5, `quirkBase`): a box
+  whose `height` is a percentage, in an `auto` block container, resolves
+  it against the first containing block up with a height, kept beside
+  `percentHeightBase` (`QUIRK_BASE`) since only such a box takes it.
+  **Anything new that hands a box its percentage base in a quirks document
+  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
+  otherwise yet: its tables, its body's height and its line heights are a
+  standards document's.
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
@@ -10570,7 +10632,11 @@ middle.
 **So anything that reads a vertical box's first baseline from its frame
 for alignment takes `dominantLift` off it**, as a grid's column baselines
 do (`alignColumnBaselines`): `firstBaselineIn` answers the alphabetic one,
-and items lined up by it came out a few pixels apart by their sizes.
+and items lined up by it came out a few pixels apart by their sizes. The
+lift is the font of the line the baseline is read from, not the item's, so
+**a vertical flex box's line, grid's row and table's row read their items
+through `dominantBaselineOf` or `firstAlignedBaselineIn`**, which take each
+line's own lift wherever in the item the line is.
 Six
 things are load-bearing.
 
@@ -10610,7 +10676,10 @@ things are load-bearing.
   glyph it is drawn from under a symbol (`setUpright`), which a copy of the
   run (`{ ...run, nowrap }`) keeps and its identity would not, and its
   spacing a hair no horizontal run's has, so the layout cache never hands
-  one's layout to the other. The frame's own draw leaves the upright cells
+  one's layout to the other. The hair is taken off and never added: each
+  run's part of a line is rounded up to a 64th (`PARAGRAPH_FIT`), and a
+  hair over an em came to a 64th more, so a line four ems long held three
+  ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
 - **What `text-combine-upright` combines is one upright cell, drawn as
@@ -10620,10 +10689,8 @@ things are load-bearing.
   in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
   an em in, full-width forms read as the half-width ones, and smaller where
   none fits. So the line breaker, the hit test and every offset see the
-  text as it is. Its spacing comes to a hair _under_ an em, where an
-  upright character's is over: each run's part of a line is rounded up to
-  a 64th (`PARAGRAPH_FIT`), and a hair over would make the cell a 64th
-  more than the em it is. **Anything new that reads an upright cell's
+  text as it is. Its spacing comes to a hair _under_ an em, as an
+  upright character's does. **Anything new that reads an upright cell's
   glyph reads it as possibly wider than it is tall.**
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17

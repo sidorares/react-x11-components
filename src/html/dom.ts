@@ -398,9 +398,9 @@ export function typeNameOf(el: Element): string {
 }
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
-const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
+export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+export const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 
 /**
@@ -3995,6 +3995,9 @@ function createParser(
  *  surface: the stack of open tag names, top first, its frames of what those
  *  hold, the tag being read and its tokenizer. Held to htmlparser2 12 by
  *  `test/html/document.test.ts`. */
+/** What opens a CDATA section after its `<!`. */
+const CDATA_OPEN = '[CDATA[';
+
 interface ParserInternals {
   readonly stack: string[];
   readonly foreignContext: number[];
@@ -4635,6 +4638,36 @@ export const BREAKS_OUT = new Set([
  * before it.
  */
 class DocumentParser extends Parser {
+  constructor(...args: ConstructorParameters<typeof Parser>) {
+    super(...args);
+    // a doctype the input ends in is emitted, in quirks mode (HTML
+    // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
+    // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none
+    // of its exports, so what is left of the input says it is one
+    const tokenizer = (this as unknown as { tokenizer: unknown }).tokenizer as {
+      sectionStart: number;
+      handleTrailingMarkupDeclaration(endIndex: number): boolean;
+    };
+    const trailing = tokenizer.handleTrailingMarkupDeclaration;
+    tokenizer.handleTrailingMarkupDeclaration = (endIndex: number) => {
+      const self = this as unknown as ParserInternals;
+      const start = tokenizer.sectionStart;
+      if (
+        start < endIndex &&
+        /^doctype/i.test(self.getSlice(start, endIndex)) &&
+        trailing.call(tokenizer, endIndex)
+      ) {
+        this._quirksAtEnd = true;
+        this.ondeclaration(start, endIndex);
+        return true;
+      }
+      return trailing.call(tokenizer, endIndex);
+    };
+  }
+
+  /** Whether a doctype was cut short by the end of the input, which puts
+   *  the document in quirks mode. */
+  private _quirksAtEnd = false;
   private _mode = IN_BODY;
   /** The mode "in table text" goes back to. */
   private _original = IN_BODY;
@@ -4931,7 +4964,32 @@ class DocumentParser extends Parser {
   }
 
   override oncomment(start: number, endIndex: number, offset: number): void {
+    // a CDATA section the input ended in: the tokenizer hands it on as a
+    // comment, which HTML makes it only outside foreign content (13.2.5.42,
+    // "CDATA section state", EOF), and in SVG or MathML it is its text. Told
+    // from a comment that starts `[CDATA[` by what is before it, `<!` and
+    // not `<!--`
+    if (
+      offset === 0 &&
+      this.isInForeignContext() &&
+      this._cdataAtEnd(start, endIndex)
+    ) {
+      super.oncdata(start + CDATA_OPEN.length, endIndex, 0);
+      return;
+    }
     this._comment(() => super.oncomment(start, endIndex, offset));
+  }
+
+  private _cdataAtEnd(start: number, endIndex: number): boolean {
+    const self = this as unknown as ParserInternals;
+    try {
+      return (
+        endIndex - start >= CDATA_OPEN.length &&
+        self.getSlice(start - 1, start + CDATA_OPEN.length) === `!${CDATA_OPEN}`
+      );
+    } catch {
+      return false;
+    }
   }
 
   override oncdata(start: number, endIndex: number, offset: number): void {
@@ -4981,7 +5039,9 @@ class DocumentParser extends Parser {
       self.startIndex = endIndex + 1;
       return;
     }
-    this._setQuirks(quirksDoctype('!' + self.getSlice(start, endIndex)));
+    this._setQuirks(
+      this._quirksAtEnd || quirksDoctype('!' + self.getSlice(start, endIndex)),
+    );
     super.ondeclaration(start, endIndex);
     this._mode = BEFORE_HTML;
   }

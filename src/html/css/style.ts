@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
@@ -1878,8 +1879,14 @@ export interface ComputedStyle {
   textDecorationLine: string;
   textDecorationColor: string | null;
   textDecorationStyle: 'solid' | 'double' | 'dotted' | 'dashed' | 'wavy';
-  /** `text-decoration-thickness`, or null for `auto` and `from-font`. */
+  /** `text-decoration-thickness`, or null for `auto` and `from-font`:
+   *  its length, with `textDecorationThicknessPct` beside it. */
   textDecorationThickness: number | null;
+  /** The percentage of the font size `text-decoration-thickness` adds to
+   *  its length (`calc(50% + 2px)`), which the used thickness resolves
+   *  against this box's font size (`usedThickness`), and the computed
+   *  value keeps (CSS Text Decoration 4, 2.4). */
+  textDecorationThicknessPct: number;
   /** `text-decoration-inset` (CSS Text Decoration 4, 2.6): how far in from
    *  this box's start and end the decorations it sets begin and end, a
    *  length or a percentage of the box's inline size each, or `auto`, a
@@ -1897,6 +1904,10 @@ export interface ComputedStyle {
   /** `text-underline-offset`, from the alphabetic baseline down, or null
    *  for `auto`. Inherited. */
   textUnderlineOffset: number | null;
+  /** The percentage of the font size `text-underline-offset` adds to its
+   *  length, inherited as a percentage, so a child of another size
+   *  resolves it against its own (CSS Text Decoration 4, 2.5). */
+  textUnderlineOffsetPct: number;
   /** What this box's text is drawn with: its own `text-decoration` and the
    *  ones its ancestors propagate to it, each in the colour of the box that
    *  set it (`decorate`). No property: the cascade works them out. */
@@ -2105,6 +2116,7 @@ export const INHERITED = [
   'textBoxEdge',
   'wordSpaceTransform',
   'textUnderlineOffset',
+  'textUnderlineOffsetPct',
   'letterSpacing',
   'wordSpacing',
   'letterSpacingPct',
@@ -2614,10 +2626,12 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     textDecorationColor: null,
     textDecorationStyle: 'solid',
     textDecorationThickness: null,
+    textDecorationThicknessPct: 0,
     textDecorationInset: NO_DECORATION_INSET,
     textBoxTrim: 'none',
     textBoxEdge: 'auto',
     textUnderlineOffset: null,
+    textUnderlineOffsetPct: 0,
     underline: null,
     underlineStyle: 'solid',
     underlineThickness: null,
@@ -2828,6 +2842,7 @@ export function inherit(
   out.borderBottomColor = 'currentColor';
   out.borderLeftColor = 'currentColor';
   out.textUnderlineOffset = parent.textUnderlineOffset;
+  out.textUnderlineOffsetPct = parent.textUnderlineOffsetPct;
   // propagated, not inherited: `decorate` drops them where CSS stops them
   out.underline = parent.underline;
   out.underlineStyle = parent.underlineStyle;
@@ -3476,6 +3491,19 @@ export function applyDeclaration(
     const unset =
       lower === 'unset' ||
       (lower !== 'initial' && ctx.uaSets !== undefined && !ctx.uaSets(name));
+    // `color`'s initial value is `CanvasText`, which the element's own
+    // scheme picks (CSS Color Adjust 1, 2.1): the initial style holds the
+    // page's, so an element whose scheme is the other one takes the
+    // system colour instead
+    if (
+      name === 'color' &&
+      lower === 'initial' &&
+      ctx.initial &&
+      style.colorScheme !== ctx.initial.colorScheme
+    ) {
+      applyDeclaration(style, parent, name, 'CanvasText', ctx);
+      return;
+    }
     if (unset && isInherited(name)) inheritOne(style, parent, name);
     else if ((lower === 'initial' || unset) && ctx.initial) {
       inheritOne(style, ctx.initial, name);
@@ -5681,22 +5709,19 @@ export function applyDeclaration(
       return;
     }
     case 'white-space': {
-      const v = value.trim().toLowerCase();
-      if (
-        v === 'normal' ||
-        v === 'nowrap' ||
-        v === 'pre' ||
-        v === 'pre-wrap' ||
-        v === 'pre-line'
-      ) {
-        style.whiteSpace = v;
-        style.breakSpaces = false;
-      } else if (v === 'break-spaces') {
-        // `pre-wrap` whose spaces take room at a line's end rather than
-        // hanging past it (`breakSpaces`)
-        style.whiteSpace = 'pre-wrap';
-        style.breakSpaces = true;
-      }
+      // its three longhands' keywords (`white-space.ts`); `white-space-trim`
+      // lays nothing out, and `preserve-spaces` keeps the spaces as
+      // `preserve` does
+      const parts = parseWhiteSpace(value);
+      if (!parts) return;
+      const collapse =
+        parts.collapse === 'collapse' || parts.collapse === 'preserve-breaks'
+          ? parts.collapse
+          : 'preserve';
+      style.whiteSpace = whiteSpaceOf(collapse, parts.wrap);
+      // `pre-wrap` whose spaces take room at a line's end rather than
+      // hanging past it (`breakSpaces`)
+      style.breakSpaces = parts.collapse === 'break-spaces';
       return;
     }
     // a word is cut inside itself only where the style says it may be:
@@ -5827,7 +5852,7 @@ export function applyDeclaration(
       let none = false;
       let color: string | null = null;
       let decorationStyle: ComputedStyle['textDecorationStyle'] | null = null;
-      let thickness: number | null | undefined;
+      let thickness: { px: number; pct: number } | null | undefined;
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
         if (LINE_KEYWORDS.has(v)) {
@@ -5849,7 +5874,7 @@ export function applyDeclaration(
           if (decorationStyle !== null) return;
           decorationStyle = v as ComputedStyle['textDecorationStyle'];
         } else {
-          const t = decorationLength(part, ctx);
+          const t = decorationLength(part, ctx, 'from-font');
           if (t === undefined || thickness !== undefined) return;
           thickness = t;
         }
@@ -5860,13 +5885,17 @@ export function applyDeclaration(
         // a shorthand: what it does not name goes back to its initial value
         style.textDecorationColor = color;
         style.textDecorationStyle = decorationStyle ?? 'solid';
-        style.textDecorationThickness = thickness ?? null;
+        style.textDecorationThickness = thickness?.px ?? null;
+        style.textDecorationThicknessPct = thickness?.pct ?? 0;
       }
       return;
     }
     case 'text-decoration-thickness': {
       const thickness = decorationLength(value, ctx, 'from-font');
-      if (thickness !== undefined) style.textDecorationThickness = thickness;
+      if (thickness !== undefined) {
+        style.textDecorationThickness = thickness?.px ?? null;
+        style.textDecorationThicknessPct = thickness?.pct ?? 0;
+      }
       return;
     }
     case 'text-decoration-inset': {
@@ -5897,7 +5926,10 @@ export function applyDeclaration(
     }
     case 'text-underline-offset': {
       const offset = decorationLength(value, ctx);
-      if (offset !== undefined) style.textUnderlineOffset = offset;
+      if (offset !== undefined) {
+        style.textUnderlineOffset = offset?.px ?? null;
+        style.textUnderlineOffsetPct = offset?.pct ?? 0;
+      }
       return;
     }
     case 'text-decoration-style': {
@@ -13247,12 +13279,15 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   ],
   'text-decoration-line': ['textDecorationLine'],
   'text-decoration-style': ['textDecorationStyle'],
-  'text-decoration-thickness': ['textDecorationThickness'],
+  'text-decoration-thickness': [
+    'textDecorationThickness',
+    'textDecorationThicknessPct',
+  ],
   'text-decoration-inset': ['textDecorationInset'],
   'text-box-trim': ['textBoxTrim'],
   'text-box-edge': ['textBoxEdge'],
   'text-box': ['textBoxTrim', 'textBoxEdge'],
-  'text-underline-offset': ['textUnderlineOffset'],
+  'text-underline-offset': ['textUnderlineOffset', 'textUnderlineOffsetPct'],
   'table-layout': ['tableLayout'],
 };
 
@@ -13321,7 +13356,10 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     return v === unsaid.initial || unsaid.takes(v);
   }
   const fields = INHERIT_TARGETS[PREFIXED_ALIASES[prop] ?? prop];
-  if (!fields?.length) return undefined;
+  if (!fields?.length) {
+    const logical = LOGICAL[prop];
+    return logical ? logicalTakes(logical, value) : undefined;
+  }
   const v = value.trim();
   if (
     !v ||
@@ -13348,6 +13386,49 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     return undefined;
   }
   return fields.some((f) => style[f] !== UNTOUCHED);
+}
+
+/**
+ * Whether the cascade takes a logical property's value: what the physical
+ * property it stands for takes, in a horizontal left-to-right flow, since
+ * which side it is changes nothing of what it takes. An axis's shorthand
+ * takes one value for both sides, or, where it takes one each, two at most,
+ * each one its side's longhand takes. Not by the logical name's own fields,
+ * which it has none of: it is mapped as it is applied (`LOGICAL`), so the
+ * probe found nothing to change and every value was taken.
+ */
+function logicalTakes(logical: Logical, value: string): boolean | undefined {
+  const v = value.trim();
+  switch (logical.kind) {
+    case 'side':
+      return cascadeTakes(
+        logical.physical(physicalSide(logical.side, false)),
+        v,
+      );
+    case 'size':
+      return cascadeTakes(logical.physical, v);
+    case 'corner':
+      return cascadeTakes(logical.physical('top-left'), v);
+    case 'axis': {
+      const longhand = logical.physical('top');
+      if (logical.same) return cascadeTakes(longhand, v);
+      const parts = splitValue(v);
+      if (!parts.length || parts.length > 2) return false;
+      if (
+        parts.length === 2 &&
+        parts.some((p) => CSS_WIDE_KEYWORD.test(p.toLowerCase()))
+      ) {
+        return false;
+      }
+      let taken: boolean | undefined = true;
+      for (const part of parts) {
+        const one = cascadeTakes(longhand, part);
+        if (one === false) return false;
+        if (one === undefined) taken = undefined;
+      }
+      return taken;
+    }
+  }
 }
 
 /**
@@ -13529,16 +13610,19 @@ function decorationLength(
   value: string,
   ctx: UnitContext,
   alsoAuto?: string,
-): number | null | undefined {
+): { px: number; pct: number } | null | undefined {
   const v = value.trim().toLowerCase();
   if (v === 'auto' || v === alsoAuto) return null;
   const pct = /^(-?\d*\.?\d+)%$/.exec(v);
-  if (pct) return (Number(pct[1]) / 100) * ctx.em;
+  if (pct) return { px: 0, pct: Number(pct[1]) };
   const len = parseLength(v, ctx);
-  if (typeof len === 'number') return len;
+  if (typeof len === 'number') return { px: len, pct: 0 };
   // a percentage is of the font size, in a `calc()` as much as alone
-  // (`calc(50% + 4px)`, WPT's text-decoration-thickness-calc)
-  return len !== null && isPct(len) ? resolve(len, ctx.em) : undefined;
+  // (`calc(50% + 4px)`, WPT's text-decoration-thickness-calc), and kept
+  // to be resolved against the box's own size
+  if (len === null || !isPct(len)) return undefined;
+  if (len.of) return { px: resolve(len, ctx.em), pct: 0 };
+  return { px: len.px ?? 0, pct: len.pct };
 }
 
 /**
@@ -13575,7 +13659,11 @@ export function decorate(style: ComputedStyle): void {
     );
     style.underlineStyle = style.textDecorationStyle;
     style.underlineThickness = usedThickness(style);
-    style.underlineOffset = style.textUnderlineOffset;
+    style.underlineOffset =
+      style.textUnderlineOffset === null
+        ? null
+        : style.textUnderlineOffset +
+          (style.textUnderlineOffsetPct / 100) * style.fontSize;
   }
   if (lines.includes('line-through')) {
     style.lineThrough = inkColor(
@@ -13614,7 +13702,11 @@ export function settleDecorationInset(
  * no line is thinner than one.
  */
 function usedThickness(style: ComputedStyle): number {
-  const length = style.textDecorationThickness;
+  const own = style.textDecorationThickness;
+  const length =
+    own === null
+      ? null
+      : own + (style.textDecorationThicknessPct / 100) * style.fontSize;
   return Math.max(
     1,
     length === null ? style.fontSize / 10 : Math.round(length),

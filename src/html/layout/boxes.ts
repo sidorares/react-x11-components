@@ -39,6 +39,7 @@ import {
   isRootElement,
   isXmlDocument,
   isMathMLElement,
+  isQuirksDocument,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown } from '../form.js';
@@ -1413,6 +1414,10 @@ export interface BoxTree {
    *  none is, nothing in the layout or the paint asks a box whether it is
    *  one. */
   vertical: boolean;
+  /** Whether the document is in quirks mode, whose percentage heights
+   *  resolve through the blocks of `auto` height around them (Quirks Mode
+   *  Standard 3.5, `quirkHeights`). Absent for any other tree. */
+  quirks?: boolean;
   /** Whether any box has a `reading-flow`: where none has, Tab goes in the
    *  document's order and nothing asks the boxes (`inReadingOrder`). */
   readingFlow: boolean;
@@ -3778,6 +3783,8 @@ class Builder {
    *  horizontal one, which a frame is made in once the fix-up has run
    *  (`makeFrame`). */
   private _orthogonal: Box[] = [];
+  /** Whether the document built is in quirks mode (`BoxTree.quirks`). */
+  private _quirks = false;
   /** Those of `_orthogonal` that are horizontal in a vertical flow's frame,
    *  with that flow's writing mode. */
   private _turnBack = new Map<Box, ComputedStyle['writingMode']>();
@@ -3845,6 +3852,9 @@ class Builder {
     // what the HTML parser's documents have, written or implied: an XML
     // document's root element is whatever it says, with nothing around it
     const xml = isXmlDocument(root);
+    this._quirks = isQuirksDocument(
+      root as unknown as Parameters<typeof isQuirksDocument>[0],
+    );
     const body = xml || hasBody(root);
     const html = xml || hasHtml(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
@@ -4291,6 +4301,7 @@ class Builder {
       relative: this._relative || isRelative(rootStyle),
       tilted: this._tilted || outOfPlane(rootStyle),
       vertical: this._orthogonal.length > 0,
+      ...(this._quirks && { quirks: true }),
       readingFlow: this._readingFlow || rootStyle.readingFlow !== 'normal',
       positionedInline: this._positionedInline,
       anchors: this._anchors || rootStyle.anchorNames !== null,
@@ -6841,12 +6852,13 @@ const LETTER_UNIT = /[\p{L}\p{N}]/u;
 
 /**
  * What does not end a word (UAX #29): a combining mark, and the
- * punctuation that joins letters into one — `x.y`, `don't`, `a:b`. Any
+ * punctuation that joins letters into one — `x.y`, `don't`, `a:b`, and a
+ * connector, `foo_bar`, which is `Foo_bar`. Any
  * other character that is not a letter or a number is between words: a
  * space, a no-break space, a hyphen, a bracket.
  */
 const IN_WORD =
-  /[\p{M}'.:\u00b7\u0387\u05f4\u2018\u2019\u2024\u2027\ufe13\ufe52\ufe55\uff07\uff0e\uff1a]/u;
+  /[\p{M}\p{Pc}'.:\u00b7\u0387\u05f4\u2018\u2019\u2024\u2027\ufe13\ufe52\ufe55\uff07\uff0e\uff1a]/u;
 
 /**
  * `text-transform: capitalize` (CSS Text 3, 2.1): the first letter or
@@ -6914,6 +6926,11 @@ function titleCase(ch: string): string {
     return String.fromCharCode(cp + 9);
   }
   if (cp === 0x1fbc || cp === 0x1fcc || cp === 0x1ffc) return ch;
+  // Georgian's Mkhedruli is its own title case, where its upper case is
+  // Mtavruli (Unicode 11, SpecialCasing)
+  if ((cp >= 0x10d0 && cp <= 0x10fa) || (cp >= 0x10fd && cp <= 0x10ff)) {
+    return ch;
+  }
   const upper = ch.toUpperCase();
   if (upper.length <= ch.length) return upper;
   const first = String.fromCodePoint(upper.codePointAt(0)!);
@@ -6937,7 +6954,7 @@ export function letteredAfter(text: string, lettered: boolean): boolean {
       ) {
         return true;
       }
-      if (c === 0x27 || c === 0x2e || c === 0x3a) continue;
+      if (c === 0x27 || c === 0x2e || c === 0x3a || c === 0x5f) continue;
       return false;
     }
     // a low surrogate is read with the high one before it

@@ -657,20 +657,67 @@ export function installDom(
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
-  const errorInit = (error: Any, prefix = ''): Any => {
+  const errorInit = (error: Any, prefix = '', made = false): Any => {
     const { message } = describe(error);
     let stack = '';
     try {
       stack = typeof error?.stack === 'string' ? error.stack : '';
     } catch {}
-    const at = /\n\s+at (?:[^\n]*?\()?([^\s()]+?):(\d+):(\d+)\)?/.exec(stack);
+    const own = frameOf(stack);
+    // no frame of its own: the script running now, `reportError(1)`'s
+    const at = own ?? frameNow();
+    // a script made of a string, whose frames are `<anonymous>`, is at the
+    // document's address, and so is one that did not parse (`made`)
+    const madeOfString = made || at?.[1] === '<anonymous>';
     return {
       message: `${prefix}${message}`,
       error,
-      filename: at ? at[1] : '',
+      // and a value with no stack at all, `throw 1`, is where the document
+      // is, as browsers have it, where an error the engine made has none
+      filename: madeOfString || (!at && !stack) ? whereNow() : at ? at[1] : '',
       lineno: at ? Number(at[2]) : 0,
       colno: at ? Number(at[3]) : 0,
     };
+  };
+  /**
+   * A stack's first frame: its file, line and column, as `[, file, line,
+   * column]`. Read from the line's end, since a file may be a `data:` URL
+   * with parentheses in it: `at f (file:1:2)`, `at file:1:2`, and an
+   * `eval`'s `at eval (eval at …, <anonymous>:1:2)`, whose file is the last
+   * after a comma.
+   */
+  const frameOf = (stack: string): string[] | null => {
+    const line = /\n\s+at ([^\n]*)/.exec(stack)?.[1];
+    if (!line) return null;
+    const named = line.endsWith(')') && line.includes(' (');
+    const place = named ? line.slice(line.indexOf(' (') + 2, -1) : line;
+    const end = /:(\d+):(\d+)$/.exec(place);
+    if (!end) return null;
+    let file = place.slice(0, end.index);
+    const comma = file.lastIndexOf(', ');
+    if (named && comma >= 0) file = file.slice(comma + 2);
+    return [line, file, end[1], end[2]];
+  };
+  /**
+   * Where a script made of a string was, a timer's or an event handler
+   * attribute's: the document's address, as HTML has its base URL be
+   * (8.1.3.2, "create a classic script"), and as every browser reports it.
+   */
+  const whereNow = (): string => {
+    try {
+      return str(G.location?.href ?? '');
+    } catch {
+      return '';
+    }
+  };
+  /** The frame of the script running now, where one is: the facade's
+   *  frames are no page's (`stacks.ts`). */
+  const frameNow = (): string[] | null => {
+    try {
+      return frameOf(String(new Error().stack ?? ''));
+    } catch {
+      return null;
+    }
   };
   // HTML's "report an exception": the event first, and the console only
   // where no handler cancelled it. Google's pages install an `onerror` that
@@ -679,8 +726,8 @@ export function installDom(
   // into as a matter of course; told on the console regardless, Photos'
   // updates page printed one for each update. An exception thrown while
   // one is being reported is told on the console alone.
-  const report = (error: Any): void => {
-    const init = errorInit(error, 'Uncaught ');
+  const report = (error: Any, madeOfString = false): void => {
+    const init = errorInit(error, 'Uncaught ', madeOfString);
     if (!reporting) {
       reporting = true;
       let handled = false;
@@ -1873,9 +1920,17 @@ export function installDom(
         // and then the function its source text says it is (HTML 8.1.8.1,
         // "getting the current value of the event handler", step 3.10)
         void new NativeFunction(...params.split(', '), text);
+        // its source text is `function onload(event) {…}`, but its name
+        // binds nothing in its body, as a browser's has it: `onload()` in
+        // `<body onload="onload()">` is the page's own function, not the
+        // handler calling itself. A named function expression would bind
+        // the name around its body; a declaration a direct eval made in a
+        // sloppy wrapper binds it in the wrapper, where it can be deleted
         fn = new NativeFunction(
-          `return function ${name}(${params}) {\n${text}\n}`,
-        )();
+          'eval',
+          `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
+            `try { return ${name}; } finally { delete ${name}; }`,
+        )(NativeEval);
       } catch (error) {
         report(error);
         fn = () => {};
@@ -13117,6 +13172,69 @@ export function installDom(
     }
     set translate(v: Any) {
       this._setAttr('translate', v ? 'yes' : 'no');
+    }
+    // HTML 6.8.6, spelling and grammar checking: `true` or `''`, `false`,
+    // in ASCII's case, and else what the nearest ancestor says, else true
+    get spellcheck(): boolean {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'spellcheck');
+        if (value === null) continue;
+        const v = asciiLower(value);
+        if (v === '' || v === 'true') return true;
+        if (v === 'false') return false;
+      }
+      return true;
+    }
+    set spellcheck(v: Any) {
+      this._setAttr('spellcheck', v ? 'true' : 'false');
+    }
+    // HTML 6.8.7, autocapitalization: the element's own hint, else for a
+    // control its form owner's, as a keyword, '' for none
+    get autocapitalize(): string {
+      let hint = ownAutocapitalize(this);
+      if (hint === '' && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) hint = ownAutocapitalize(form);
+      }
+      return hint;
+    }
+    set autocapitalize(v: Any) {
+      this._setAttr('autocapitalize', str(v));
+    }
+    // HTML 6.8.8, autocorrection: on but where the attribute says `off`, or,
+    // missing on a control, its form owner's does; and off in a URL, an
+    // e-mail or a password field
+    get autocorrect(): boolean {
+      let on = ownAutocorrect(this);
+      if (on === null && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) on = ownAutocorrect(form);
+      }
+      if (on === false) return false;
+      if (this.localName === 'input') {
+        const type = asciiLower(attrValue(this, 'type') ?? '');
+        if (type === 'url' || type === 'email' || type === 'password') {
+          return false;
+        }
+      }
+      return true;
+    }
+    set autocorrect(v: Any) {
+      this._setAttr('autocorrect', v ? 'on' : 'off');
+    }
+    // HTML 6.8.9, writing suggestions: `false` in ASCII's case is off, any
+    // other value on, and none the nearest ancestor's, as `'true'` or
+    // `'false'`
+    get writingSuggestions(): string {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'writingsuggestions');
+        if (value === null) continue;
+        return asciiLower(value) === 'false' ? 'false' : 'true';
+      }
+      return 'true';
+    }
+    set writingSuggestions(v: Any) {
+      this._setAttr('writingsuggestions', str(v));
     }
     // HTML 6.1: `until-found` is a state of its own, and every falsy value
     // but `false` itself takes the attribute off as well
@@ -29988,9 +30106,15 @@ export function installDom(
         this._written += text;
         return;
       }
-      // opened since its parse ended: what is written is its markup at
+      // opened since its parse ended: read there and then by a parser of
+      // its own, which runs the scripts it closes as the realm's
+      // (`DomHost._frameWrite`), and else what is written is its markup at
       // `close`, as a frame's document's is
       if (this._written != null) {
+        if (this._parsing !== false) {
+          this._parsing = call('frameWrite', this._id, text) === true;
+          if (this._parsing) return;
+        }
         this._written += text;
         return;
       }
@@ -30033,7 +30157,16 @@ export function installDom(
         this._parsing = undefined;
         // at the address of the document whose script opened it (HTML
         // 8.4.2, "document open steps")
-        if (this._ownUrl === undefined) this._ownUrl = String(call('location'));
+        // where it is fully active, which a frame's document is while its
+        // frame is in a fully active document and shows it (HTML 8.4.2,
+        // step 12)
+        const frame = Number(call('frameElement', this._id));
+        if (this._ownUrl === undefined && frame && openedActive(this)) {
+          this._ownUrl = String(call('location'));
+          // and its window's `location` with it, which the host keeps by the
+          // frame (`frameLocation`)
+          call('setFrameLocation', frame, this._ownUrl);
+        }
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
@@ -30052,6 +30185,7 @@ export function installDom(
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
         this._written = '';
+        this._parsing = undefined;
         eraseListeners(this);
         this.replaceChildren();
       }
@@ -30066,7 +30200,10 @@ export function installDom(
       if (this._written == null) return;
       if (this === document) {
         const markup = this._written;
+        const parsing = this._parsing;
         this._written = null;
+        this._parsing = undefined;
+        if (parsing && call('frameClose', this._id) === true) return;
         call('fillOwn', markup);
         return;
       }
@@ -32607,6 +32744,55 @@ export function installDom(
       return madeBlank(made);
     },
   });
+  /** Whether a document this realm holds is fully active (HTML 7.3.1): its
+   *  own, or a frame's whose frame is connected, shows it, and is in a
+   *  document that is. */
+  const openedActive = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; depth < 64; depth++) {
+      if (at === document) return true;
+      const id = Number(call('frameElement', at._id));
+      const frame = id ? wrap(id) : null;
+      if (!frame?.isConnected || frame.contentDocument !== at) return false;
+      at = frame.ownerDocument;
+    }
+    return false;
+  };
+  /** The elements a form owner's autocapitalization and autocorrection
+   *  reach (HTML, "autocapitalize-and-autocorrect inheriting elements"). */
+  const INHERITS_HINTS = new Set([
+    'button',
+    'fieldset',
+    'input',
+    'output',
+    'select',
+    'textarea',
+  ]);
+  /** An element's own autocapitalization hint, as its IDL attribute names
+   *  it: '' for the default, a missing or empty attribute. */
+  const ownAutocapitalize = (el: Any): string => {
+    const value = attrValue(el, 'autocapitalize');
+    if (value === null) return '';
+    switch (asciiLower(value)) {
+      case '':
+        return '';
+      case 'none':
+      case 'off':
+        return 'none';
+      case 'characters':
+        return 'characters';
+      case 'words':
+        return 'words';
+      default:
+        return 'sentences';
+    }
+  };
+  /** An element's own autocorrection state: null for the default, which a
+   *  missing attribute is, false for `off`, and true for any other. */
+  const ownAutocorrect = (el: Any): boolean | null => {
+    const value = attrValue(el, 'autocorrect');
+    if (value === null) return null;
+    return asciiLower(value) !== 'off';
+  };
   const madeBlank = (doc: Any): Any => {
     doc._blank = true;
     return doc;
@@ -38162,7 +38348,7 @@ export function installDom(
     }
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
-    else if (tag === 'ArrayBuffer') out = value.slice(0);
+    else if (tag === 'ArrayBuffer') out = copiedBuffer(value);
     else if (ArrayBuffer.isView(value)) {
       const buffer = structuredCopy(value.buffer, seen);
       const View = value.constructor as Any;
@@ -38609,6 +38795,16 @@ export function installDom(
    * token its frames come back with (`canvasRoutes`), and an `ImageBitmap`
    * as its pixels, each given up here once nothing has thrown.
    */
+  /** An `ArrayBuffer` copied for a clone in this realm, a resizable one as
+   *  far as it may grow, which `slice` does not keep. */
+  const copiedBuffer = (value: Any): Any => {
+    if (!value.resizable) return value.slice(0);
+    const out = new (ArrayBuffer as Any)(value.byteLength, {
+      maxByteLength: value.maxByteLength,
+    });
+    new Uint8Array(out).set(new Uint8Array(value));
+    return out;
+  };
   const serializeClone = (
     value: Any,
     moved?: Set<Any>,
@@ -38789,7 +38985,14 @@ export function installDom(
         return { i: index, t: 'R', s: v.source, f: v.flags };
       }
       if (tag === 'ArrayBuffer') {
-        return { i: index, t: 'B', b: bytesOf(new Uint8Array(v)) };
+        // a resizable one stays one, as far as it may grow (HTML 2.7.3,
+        // StructuredSerializeInternal, step 13)
+        return {
+          i: index,
+          t: 'B',
+          b: bytesOf(new Uint8Array(v)),
+          ...((v as Any).resizable && { m: (v as Any).maxByteLength }),
+        };
       }
       if (ArrayBuffer.isView(v)) {
         return {
@@ -39081,9 +39284,17 @@ export function installDom(
         case 'R':
           out = new RegExp(v.s, v.f);
           break;
-        case 'B':
-          out = bytesOfBase64(v.b).buffer;
+        case 'B': {
+          const bytes = bytesOfBase64(v.b);
+          if (v.m === undefined) out = bytes.buffer;
+          else {
+            out = new (ArrayBuffer as Any)(bytes.length, {
+              maxByteLength: v.m,
+            });
+            new Uint8Array(out).set(bytes);
+          }
           break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);
@@ -40473,7 +40684,8 @@ export function installDom(
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
-      if (form === undefined || form === null) return;
+      // `null` is no `HTMLFormElement`: only an argument left out is none
+      if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
         throw new TypeError(
           "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
@@ -40589,23 +40801,42 @@ export function installDom(
         constructingEntryList.delete(form);
       }
     }
-    _value(value: Any, filename?: Any): Any {
+    /** An entry's value (XHR 5, "create an entry"): a string, or a file
+     *  — a blob made one, named `blob` or `filename`, a file renamed where
+     *  `filename` is given, keeping when it was last modified. Three
+     *  arguments are the overload that takes a blob, so a string or
+     *  anything else with a filename is a `TypeError`. */
+    _value(value: Any, filename: Any, overload: boolean): Any {
       if (value instanceof Blob) {
         return value instanceof File && filename === undefined
           ? value
           : new File([value], filename === undefined ? 'blob' : str(filename), {
               type: value.type,
+              ...(value instanceof File && {
+                lastModified: value.lastModified,
+              }),
             });
+      }
+      if (overload) {
+        throw new TypeError(
+          "Failed to execute on 'FormData': parameter 2 is not of type 'Blob'.",
+        );
       }
       return usv(value);
     }
     append(name: Any, value: Any, filename?: Any): void {
-      this._entries.push([usv(name), this._value(value, filename)]);
+      this._entries.push([
+        usv(name),
+        this._value(value, filename, arguments.length > 2),
+      ]);
     }
     set(name: Any, value: Any, filename?: Any): void {
       const key = usv(name);
       const at = this._entries.findIndex(([k]) => k === key);
-      const entry: [string, Any] = [key, this._value(value, filename)];
+      const entry: [string, Any] = [
+        key,
+        this._value(value, filename, arguments.length > 2),
+      ];
       if (at < 0) {
         this._entries.push(entry);
         return;
@@ -40628,16 +40859,22 @@ export function installDom(
     forEach(fn: Any, self?: Any): void {
       for (const [k, v] of this._entries) fn.call(self, v, k, this);
     }
+    // a pair iterator reads the list as it stands at each step, by index
+    // (Web IDL 3.7.10.1): what was taken out before it is skipped
+    *_walk(kind: number): Generator<Any> {
+      for (let i = 0; i < this._entries.length; i += 1) {
+        const [k, v] = this._entries[i];
+        yield kind === 0 ? [k, v] : kind === 1 ? k : v;
+      }
+    }
     entries(): Iterator<[string, Any]> {
-      return this._entries
-        .map((e) => [e[0], e[1]] as [string, Any])
-        [Symbol.iterator]();
+      return this._walk(0);
     }
     keys(): Iterator<string> {
-      return this._entries.map(([k]) => k)[Symbol.iterator]();
+      return this._walk(1);
     }
     values(): Iterator<Any> {
-      return this._entries.map(([, v]) => v)[Symbol.iterator]();
+      return this._walk(2);
     }
     [Symbol.iterator](): Iterator<[string, Any]> {
       return this.entries();
@@ -42214,6 +42451,19 @@ export function installDom(
       ? indexEntries(source._store._data, source._data)
       : storeEntries(source._data);
 
+  /** A store's or an index's `keyPath`, the same array each time it is
+   *  read while the path is the same (IndexedDB 3, 4.5 and 4.6: "the same
+   *  object"), a page's change to it not reaching the path. */
+  const KEY_PATHS_OUT = new WeakMap<object, [Any, Any]>();
+  const keyPathOut = (handle: Any): Any => {
+    const path = handle._data.keyPath;
+    if (!Array.isArray(path)) return path;
+    const kept = KEY_PATHS_OUT.get(handle);
+    if (kept && kept[0] === path) return kept[1];
+    const out = [...path];
+    KEY_PATHS_OUT.set(handle, [path, out]);
+    return out;
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -42274,8 +42524,7 @@ export function installDom(
     /** Its index handles, one a name (IndexedDB 3, 4.5, `index()`). */
     _indexHandles = new Map<string, Any>();
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get autoIncrement(): boolean {
       return this._data.autoIncrement;
@@ -42595,8 +42844,7 @@ export function installDom(
     }
     _original: string | undefined = undefined;
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get unique(): boolean {
       return this._data.unique;
@@ -42808,11 +43056,25 @@ export function installDom(
     get request(): Any {
       return this._request;
     }
+    // the same object each time, until the cursor moves (IndexedDB 3,
+    // 4.8: a key is converted once, as the cursor's position is set)
+    _keyOut: [Any, Any, Any] | null = null;
+    _keysOut(): [Any, Any, Any] {
+      if (this._keyOut?.[0] !== this._position) {
+        const at = this._position;
+        this._keyOut = [
+          at,
+          at ? copyKey(at.key) : undefined,
+          at ? copyKey(at.primaryKey) : undefined,
+        ];
+      }
+      return this._keyOut!;
+    }
     get key(): Any {
-      return this._position ? copyKey(this._position.key) : undefined;
+      return this._keysOut()[1];
     }
     get primaryKey(): Any {
-      return this._position ? copyKey(this._position.primaryKey) : undefined;
+      return this._keysOut()[2];
     }
     /** What a cursor's method asks first (IndexedDB 3, 4.8): the
      *  transaction is active, a `TransactionInactiveError`, then its source
@@ -47471,6 +47733,51 @@ export function installDom(
     others();
   };
 
+  /**
+   * HTML's ancestor revealing algorithm (6.1): what hides `target` until it
+   * is found, collected first, from it up the flat tree — a `<details>` it is
+   * in the content of, which opens, and an element of `hidden=until-found`,
+   * which hears `beforematch` and is shown — then revealed in that order,
+   * each step stopping where what a page's handler did left it no longer
+   * so. An element that is both is opened, then shown.
+   */
+  const revealAncestors = (target: Any): void => {
+    const reveal: [Any, 'details' | 'hidden'][] = [];
+    for (let at = target; ;) {
+      const parent = at.assignedSlot ?? at.parentNode;
+      const up = parent instanceof ShadowRoot ? parent.host : parent;
+      if (!up || up.nodeType !== 1) {
+        if (untilFound(at)) reveal.push([at, 'hidden']);
+        break;
+      }
+      if (untilFound(at)) reveal.push([at, 'hidden']);
+      // slotted into a details' second slot: in its content, not its summary
+      if (
+        up instanceof HTMLDetailsElement &&
+        !(
+          at instanceof HTMLElement &&
+          at.localName === 'summary' &&
+          up.querySelector(':scope > summary') === at
+        )
+      ) {
+        reveal.push([up, 'details']);
+      }
+      at = up;
+    }
+    for (const [el, kind] of reveal) {
+      if (!el.isConnected) return;
+      if (kind === 'details') {
+        if (!el.hasAttribute('open')) el.setAttribute('open', '');
+        continue;
+      }
+      if (!untilFound(el)) return;
+      dispatch(el, asTrusted(new Event('beforematch', { bubbles: true })));
+      el.removeAttribute('hidden');
+    }
+  };
+  const untilFound = (el: Any): boolean =>
+    el.nodeType === 1 &&
+    asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (doc: Any, url: string): boolean => {
@@ -47481,7 +47788,9 @@ export function installDom(
     const el =
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`));
-    if (el) el.scrollIntoView?.();
+    // what hides it until it is found is revealed first (7.4.6.4, step 3)
+    if (el) revealAncestors(el);
+    if (el?.isConnected) el.scrollIntoView?.();
     else if ((!name || name.toLowerCase() === 'top') && doc === document) {
       G.scrollTo?.(0, 0);
     }
@@ -48955,6 +49264,11 @@ export function installDom(
   /** Whether the document is completely loaded (HTML 8.4, "completely
    *  finish loading"): its `load` told. */
   let completelyLoaded = false;
+  /** The document's own `open`, `write` and `close`, as they were before a
+   *  page's code could replace them. */
+  const ownOpen = Document.prototype.open;
+  const ownWrite = Document.prototype.write;
+  const ownClose = Document.prototype.close;
   /** The host's session the document was shown in, where it keeps one
    *  (`HtmlSessionHistory`), as JSON: null where it keeps none. */
   const hostSession = ((): Any => {
@@ -48992,8 +49306,7 @@ export function installDom(
       away: (url, replace) => void call('navigate', url, replace),
       tellsFragments: true,
       // a `javascript:` URL's script, in the global scope as a classic
-      // script is; a string it comes to is no document here yet, since no
-      // host seam takes one in place of the page's
+      // script is
       evaluate: (source) => {
         try {
           // the realm's own: a policy holds the URL to `script-src-elem`,
@@ -49003,6 +49316,17 @@ export function installDom(
           report(error);
           return undefined;
         }
+      },
+      // and a string it comes to the document in this one's place, at its
+      // address: the markup `open`, `write` and `close` make of it, read by
+      // a parser of its own that runs its scripts (`DomHost._frameWrite`).
+      // No host seam takes a document of HTML in place of the page's, and
+      // this realm's window stays the window, where a browser makes a new
+      // one
+      replaceWith: (html) => {
+        ownOpen.call(document);
+        ownWrite.call(document, html);
+        ownClose.call(document);
       },
       // each of them another document, which unloads this one
       reload: (navState) => {
@@ -54873,7 +55197,14 @@ export function installDom(
     giveUp(options);
     return data;
   });
-  define('reportError', report);
+  define('reportError', function reportError(error: Any) {
+    if (arguments.length < 1) {
+      throw new TypeError(
+        `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
+      );
+    }
+    report(error);
+  });
   define('alert', (message?: Any) =>
     bridge(
       'log',
@@ -56292,8 +56623,17 @@ export function installDom(
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
-    // asked of the policies as it was set (`stringRefused`)
-    else NativeEval(str(timer.fn));
+    // asked of the policies as it was set (`stringRefused`); one that does
+    // not parse is reported at the document's address, as its script is
+    // (HTML 8.1.3.2, "create a classic script")
+    else {
+      try {
+        NativeEval(str(timer.fn));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        report(error, true);
+      }
+    }
     return true;
   });
 
@@ -57007,6 +57347,10 @@ export function installDom(
     document._ready = state;
     // the size the first resize steps compare with, where no frame took it
     if (state === 'interactive' && !told) watchViewport(ownViewport);
+    // the target element its address names, now that the parse has made
+    // it: what autofocus does not take the focus from, even once it is
+    // taken out (`DomHost._autofocusFlush`)
+    if (state === 'interactive' && !told) call('noteTarget');
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
     if (state === 'interactive' && !told && textTracksOf) {
@@ -58285,6 +58629,22 @@ export function installDom(
     ev.isTrusted = true;
     if (!dispatch(windowTarget, ev)) return true;
     bridge('log', 'error', `Uncaught (in promise) ${describe(reason).text}`);
+    return true;
+  });
+
+  // one of them has a handler now: `rejectionhandled`, which nothing
+  // cancels (HTML 8.1.6.3)
+  entry('__handled', () => {
+    const reason = G.__thrown;
+    const promise = G.__promise;
+    G.__thrown = undefined;
+    G.__promise = undefined;
+    const ev = new PromiseRejectionEvent('rejectionhandled', {
+      promise,
+      reason,
+    });
+    ev.isTrusted = true;
+    dispatch(windowTarget, ev);
     return true;
   });
 

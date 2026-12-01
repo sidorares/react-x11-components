@@ -3437,3 +3437,37 @@ test('a window a page opens takes the focus from it, and gives it back as it clo
     'true true input:blur,window:blur,window:focus,input:focus',
   );
 });
+
+test('a window that goes to a javascript: URL whose script comes to a string is the document it makes, and runs its scripts', async () => {
+  const jsUrl = `javascript:'<script>var made = "jsdoc";<\\/script><script>opener.postMessage(made, "*")<\\/script>'`;
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}one');
+      addEventListener('message', (e) => {
+        if (e.data === 'ready') w.postMessage('go', '*');
+        else console.log('heard', e.data);
+      });
+    `),
+    {
+      [`${APP}one`]: `<!doctype html><script>addEventListener("message", () => { location.assign(${JSON.stringify(jsUrl)}); }); opener.postMessage("ready", "*");</script>`,
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('heard'), 'jsdoc');
+});
+
+test('a window a page opened autofocuses what asks, whatever of the application holds the focus beside it', async () => {
+  const s = await scene(
+    pressed(`
+      addEventListener('message', (e) => console.log('focused', e.data));
+      window.open('${APP}one');
+    `),
+    {
+      [`${APP}one`]:
+        '<!doctype html><div contenteditable autofocus>edit</div>' +
+        '<script>setTimeout(() => opener.postMessage(document.activeElement.tagName, "*"), 200);</script>',
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('focused'), 'DIV');
+});
