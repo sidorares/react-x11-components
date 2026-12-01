@@ -744,6 +744,8 @@ export function installDom(
       let handled = false;
       try {
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
+        // the user agent's, as every event it reports an exception with is
+        ev.isTrusted = true;
         handled = !dispatch(windowTarget, ev);
       } catch {
       } finally {
@@ -30169,7 +30171,23 @@ export function installDom(
     writeln(...parts: Any[]): void {
       this.write(...parts, '\n');
     }
-    open(): Any {
+    open(...args: Any[]): Any {
+      // with three arguments, its window's `open` (HTML 8.4.2, the
+      // `open(url, name, features)` overload), where it has a window
+      if (args.length >= 3) {
+        // the window's own method, whatever a page named `open`
+        if (this === document && WINDOWS) {
+          return WINDOWS.open(args[0], args[1], args[2]);
+        }
+        const win = windowOfDocument(this);
+        if (!win) {
+          throw new DOMException(
+            "Failed to execute 'open' on 'Document': The document has no window associated.",
+            'InvalidAccessError',
+          );
+        }
+        return win.open(args[0], args[1], args[2]);
+      }
       notXml(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
@@ -30198,6 +30216,8 @@ export function installDom(
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
+        // loading again, which no listener is left to hear (step 15)
+        this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();
@@ -37460,17 +37480,42 @@ export function installDom(
       .map((entry, i) => [entry, i])
       .sort((a: Any, b: Any) => a[0].startTime - b[0].startTime || a[1] - b[1])
       .map((pair: Any) => pair[0]);
-  const entryList = (list: Any[]) => ({
-    getEntries: () => list.slice(),
-    getEntriesByType: (type: Any) =>
-      list.filter((e) => e.entryType === str(type)),
-    getEntriesByName: (name: Any, type?: Any) =>
-      list.filter(
+  /** Performance Timeline 2's `PerformanceObserverEntryList` (5.3): what
+   *  an observer's callback is handed, its entries by their start times. */
+  const ENTRY_LIST = Symbol('entry list');
+  class PerformanceObserverEntryList {
+    _list: Any[];
+    constructor(token?: Any, list: Any[] = []) {
+      if (token !== ENTRY_LIST) throw new TypeError('Illegal constructor');
+      this._list = list;
+      Object.defineProperty(this, '_list', { enumerable: false });
+    }
+    getEntries(): Any[] {
+      return this._list.slice();
+    }
+    getEntriesByType(type: Any): Any[] {
+      return this._list.filter((e) => e.entryType === str(type));
+    }
+    getEntriesByName(name: Any, type?: Any): Any[] {
+      return this._list.filter(
         (e) =>
           e.name === str(name) &&
           (type === undefined || e.entryType === str(type)),
-      ),
-  });
+      );
+    }
+  }
+  for (const name of ['getEntries', 'getEntriesByType', 'getEntriesByName']) {
+    Object.defineProperty(PerformanceObserverEntryList.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(
+    PerformanceObserverEntryList.prototype,
+    Symbol.toStringTag,
+    { value: 'PerformanceObserverEntryList', configurable: true },
+  );
+  const entryList = (unsorted: Any[]): Any =>
+    new PerformanceObserverEntryList(ENTRY_LIST, byStartTime(unsorted));
   /** Navigation Timing 2's type for how a document came to be shown: a
    *  reload, a step through the history, or anything else, a navigation. */
   const navigationTypeOf = (arrived: string | null): string =>
@@ -37624,6 +37669,9 @@ export function installDom(
     ];
     _fn: Any;
     _types = new Set<string>();
+    /** Whether it was first told `entryTypes`, `'multiple'`, or `type`,
+     *  `'single'`, which it keeps to (Performance Timeline 2, 5.2). */
+    _mode: 'multiple' | 'single' | null = null;
     /** The least duration of an `event` entry this observer hears (Event
      *  Timing 1, 3.3: 104 unless it said, and never under 16). */
     _threshold = 104;
@@ -37636,33 +37684,86 @@ export function installDom(
       }
       this._fn = fn;
     }
+    /** Performance Timeline 2's `observe()` (5.2): `entryTypes` names the
+     *  types it hears from then on, whatever it heard before, and `type`
+     *  adds one, with `buffered` the entries of it there are already. An
+     *  observer told one way is not told the other, and names no type it
+     *  does not know. */
     observe(options: Any = {}): void {
-      for (const type of options.entryTypes ?? [options.type]) {
-        if (type !== undefined) this._types.add(str(type));
+      const fail = (what: string): never => {
+        throw new TypeError(
+          `Failed to execute 'observe' on 'PerformanceObserver': ${what}`,
+        );
+      };
+      if (options === null || typeof options !== 'object') options = {};
+      const many = options.entryTypes;
+      const one = options.type;
+      if (many === undefined && one === undefined) {
+        fail("either an 'entryTypes' or 'type' member must be present.");
       }
-      if (options.type === 'event' && options.durationThreshold !== undefined) {
+      if (many !== undefined && one !== undefined) {
+        fail(
+          'An observe() call must not include both entryTypes and type arguments.',
+        );
+      }
+      const mode = many !== undefined ? 'multiple' : 'single';
+      if (this._mode !== null && this._mode !== mode) {
+        throw new DOMException(
+          "Failed to execute 'observe' on 'PerformanceObserver': This observer has already been registered with " +
+            (this._mode === 'multiple' ? 'entryTypes' : 'type') +
+            '.',
+          'InvalidModificationError',
+        );
+      }
+      const supported = PerformanceObserver.supportedEntryTypes;
+      if (mode === 'multiple') {
+        if (
+          many === null ||
+          typeof many !== 'object' ||
+          typeof many[Symbol.iterator] !== 'function'
+        ) {
+          fail('The provided value cannot be converted to a sequence.');
+        }
+        const types = [...many].map(str).filter((t) => supported.includes(t));
+        // none it knows: told nothing, and registered for nothing
+        if (!types.length) return;
+        this._mode = mode;
+        this._types = new Set(types);
+        observers.add(this);
+        return;
+      }
+      const type = str(one);
+      if (!supported.includes(type)) return;
+      this._mode = mode;
+      this._types.add(type);
+      if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
       observers.add(this);
       if (options.buffered) {
-        for (const entry of [
+        const kept = [
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
           ...resourceTiming.internals.buffer(),
-        ]) {
-          if (!this._types.has(entry.entryType)) continue;
+        ];
+        let any = false;
+        for (const entry of byStartTime(kept)) {
+          if (entry.entryType !== type) continue;
           if (entry.entryType === 'event' && entry.duration < this._threshold) {
             continue;
           }
           this._queue.push(entry);
+          any = true;
         }
-        if (this._queue.length) Promise.resolve().then(() => this._deliver());
+        if (any) Promise.resolve().then(() => this._deliver());
       }
     }
     disconnect(): void {
       observers.delete(this);
       this._queue = [];
+      // and forgets the types it heard, though not which way it was told
+      this._types = new Set();
     }
     takeRecords(): Any[] {
       const taken = this._queue;
@@ -54374,6 +54475,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    PerformanceObserverEntryList,
     MessageEvent,
     MessageChannel,
     MessagePort,
