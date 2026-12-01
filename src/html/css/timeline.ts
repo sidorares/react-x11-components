@@ -50,6 +50,9 @@ import {
   willChangeOf,
 } from './style.js';
 import type { ComputedStyle, TimelineRef } from './style.js';
+import { mixRegistered, mixesRegistered } from './registered-mix.js';
+import { CustomProps } from './vars.js';
+import type { Registration } from './vars.js';
 
 /** A key for each CSS animation's run, as a page's `CSSAnimation` is
  *  kept by it (`cssAnimations`). */
@@ -1149,6 +1152,12 @@ export class AnimationTimeline {
      *  runs to is its; what is drawn of a field none runs on is `after`'s,
      *  which inherits the parent's value as drawn. */
     target: ComputedStyle = after,
+    /** A custom property's registration, null for one not registered: a
+     *  transition runs on a custom property `transition-property` names
+     *  as its syntax interpolates (`registered-mix.ts`), and goes over at
+     *  once, or under `allow-discrete` half-way, where it does not (CSS
+     *  Properties and Values 1, 2.6). */
+    registered: (name: string) => Registration | null = () => null,
   ): ComputedStyle {
     const fields = transitionFields(after.transitions);
     let states = this._transitions.get(el);
@@ -1193,8 +1202,12 @@ export class AnimationTimeline {
     // one run to its end and left there: a change from a frame a little
     // short of its end, as the document drew it last, is none
     for (const [field, end] of completed) {
-      if (!same(end, a[field])) completed.delete(field);
+      if (!same(end, fieldOf(a, field))) completed.delete(field);
     }
+    const mix = (field: string, x: unknown, y: unknown): unknown =>
+      isCustom(field)
+        ? mixCustom(registered(field)?.syntax, x, y, 0.5)
+        : interpolateField(field, x, y, 0.5);
     for (const [field, index] of fields) {
       if (running.has(field) || completed.has(field)) continue;
       if (animated?.has(field)) continue;
@@ -1205,13 +1218,13 @@ export class AnimationTimeline {
       }
       if (!was) break;
       if (wasAnimated?.has(field)) continue;
-      const from = was[field];
-      const to = a[field];
+      const from = fieldOf(was, field);
+      const to = fieldOf(a, field);
       if (same(from, to)) continue;
       // a value that does not interpolate goes over at once, but where the
       // transition says `allow-discrete` (CSS Transitions 2, 3.1)
       if (
-        interpolateField(field, from, to, 0.5) === undefined &&
+        mix(field, from, to) === undefined &&
         item(list.behaviors, index) !== 'allow-discrete'
       ) {
         continue;
@@ -1228,6 +1241,7 @@ export class AnimationTimeline {
         to,
         back: from,
         shortening: 1,
+        ...(isCustom(field) ? customRun(registered(field)) : null),
       });
     }
     for (const [field, run] of running) {
@@ -1240,7 +1254,7 @@ export class AnimationTimeline {
       }
       // beneath an animation, to the end it had
       if (animated?.has(field)) continue;
-      const to = a[field];
+      const to = fieldOf(a, field);
       if (same(run.to, to)) continue;
       const current = transitValue(field, run, now);
       const delay = item(list.delays, index);
@@ -1250,7 +1264,7 @@ export class AnimationTimeline {
       this._cancelled(el, pseudo, run);
       if (
         same(current, to) ||
-        (interpolateField(field, current, to, 0.5) === undefined &&
+        (mix(field, current, to) === undefined &&
           item(list.behaviors, index) !== 'allow-discrete')
       ) {
         running.delete(field);
@@ -1280,6 +1294,8 @@ export class AnimationTimeline {
           to,
           back: run.to,
           shortening,
+          syntax: run.syntax,
+          inherits: run.inherits,
         });
       } else {
         running.set(field, {
@@ -1294,6 +1310,8 @@ export class AnimationTimeline {
           to,
           back: current,
           shortening: 1,
+          syntax: run.syntax,
+          inherits: run.inherits,
         });
       }
     }
@@ -1301,6 +1319,7 @@ export class AnimationTimeline {
     let next = Infinity;
     let inherits = false;
     let willChange = 0;
+    let custom: Map<string, string> | null = null;
     for (const [field, run] of running) {
       // waiting for its paint it has not begun, and owes its
       // `transitionrun` alone (`_seenPending`)
@@ -1321,13 +1340,13 @@ export class AnimationTimeline {
           ? sized
           : after,
       );
-      (out as unknown as Record<string, unknown>)[field] = transitValue(
-        field,
-        run,
-        now,
-      );
+      const value = transitValue(field, run, now);
+      if (isCustom(field)) (custom ??= new Map()).set(field, value as string);
+      else (out as unknown as Record<string, unknown>)[field] = value;
       next = Math.min(next, now < run.start ? run.start : now + FRAME_MS);
-      inherits ||= INHERITED_FIELDS.has(field);
+      inherits ||= isCustom(field)
+        ? run.inherits !== false
+        : INHERITED_FIELDS.has(field);
       willChange |= willChangeOf(field);
     }
     if (!running.size && !completed.size) {
@@ -1339,6 +1358,16 @@ export class AnimationTimeline {
     }
     // what is drawn of it is in transition, and what holds it inherits
     // from its after-change style for what a change runs to
+    // a custom property's value is its custom properties', over the
+    // after-change style's, which the cascade puts in at the animation
+    // origin so that what reads it with a `var()` reads it as it runs
+    // (`transitionedCustom`)
+    if (out && custom) {
+      const props = new CustomProps(out.custom);
+      for (const [name, value] of custom) props.own.set(name, value);
+      out.custom = props;
+      TRANSITIONED_CUSTOM.set(out, custom);
+    }
     if (out && inherits) SETTLED.set(out, target);
     if (!state) {
       state = { running, completed, next, inherits };
@@ -2026,9 +2055,82 @@ export interface Transit {
    *  (`AnimationTimeline.startsAtPaint`): until then it has just begun,
    *  wherever the clock is (`beginAt`). */
   pending?: boolean;
+  /** For one of a custom property, the syntax it was registered with,
+   *  which it runs as, and whether it inherits. */
+  syntax?: string;
+  inherits?: boolean;
 }
 
 let transitSeq = 0;
+
+/** Whether a field a transition runs on is a custom property's, which is
+ *  its name. */
+function isCustom(field: string): boolean {
+  return field.charCodeAt(0) === 45 && field.charCodeAt(1) === 45;
+}
+
+/** A style's value of a field a transition runs on: a custom property's
+ *  text, null where it has none, for one of a custom property. */
+function fieldOf(
+  style: Record<string, unknown> | null,
+  field: string,
+): unknown {
+  if (!style) return undefined;
+  return isCustom(field)
+    ? ((style.custom as CustomProps | null)?.get(field) ?? null)
+    : style[field];
+}
+
+/** What a custom property's transition keeps of its registration. */
+function customRun(
+  registration: Registration | null,
+): Pick<Transit, 'syntax' | 'inherits'> {
+  return {
+    syntax: registration?.syntax,
+    inherits: registration ? registration.inherits : true,
+  };
+}
+
+/** A custom property's value `q` of the way from `a` to `b`, as its
+ *  registered syntax interpolates, or undefined where it does not. */
+function mixCustom(
+  syntax: string | undefined,
+  a: unknown,
+  b: unknown,
+  q: number,
+): unknown {
+  if (!syntax || typeof a !== 'string' || typeof b !== 'string') {
+    return undefined;
+  }
+  if (!mixesRegistered(syntax)) return undefined;
+  if (q === 0 || a === b) return a;
+  if (q === 1) return b;
+  return mixRegistered(syntax, a, b, q) ?? undefined;
+}
+
+/** The custom properties a transition set in a style, by name. */
+const TRANSITIONED_CUSTOM = new WeakMap<ComputedStyle, Map<string, string>>();
+
+/** The custom properties `style`'s transitions set, by name, or null where
+ *  they set none: a style whose other properties read one with a `var()`
+ *  is computed again with them, which only the cascade can. */
+/** What is noted of a style in transition, noted of `to` as well: the
+ *  style the cascade computed again in its place (`transitionedCustom`). */
+export function transferTransitioned(
+  from: ComputedStyle,
+  to: ComputedStyle,
+): void {
+  const custom = TRANSITIONED_CUSTOM.get(from);
+  if (custom) TRANSITIONED_CUSTOM.set(to, custom);
+  const settled = SETTLED.get(from);
+  if (settled) SETTLED.set(to, settled);
+}
+
+export function transitionedCustom(
+  style: ComputedStyle,
+): ReadonlyMap<string, string> | null {
+  return TRANSITIONED_CUSTOM.get(style) ?? null;
+}
 
 /** Where a transition is (Web Animations 1, 4.5.10, an effect's phase):
  *  in its delay, under way, or at its end. */
@@ -2122,7 +2224,9 @@ function transitionFields(list: Transitions): ReadonlyMap<string, number> {
     const names =
       name === 'all'
         ? transitionableFields()
-        : (animatedFields(name) ?? []).filter((f) => !SPACING_PARTS.has(f));
+        : isCustom(name)
+          ? [name]
+          : (animatedFields(name) ?? []).filter((f) => !SPACING_PARTS.has(f));
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
@@ -2168,6 +2272,12 @@ function transitValue(field: string, run: Transit, t: number): unknown {
   const p = run.duration > 0 ? (t - run.start) / run.duration : 1;
   if (p >= 1) return run.to;
   const q = ease(run.easing, p);
+  if (isCustom(field)) {
+    return (
+      mixCustom(run.syntax, run.from, run.to, q) ??
+      discreteField(field, run.from, run.to, q)
+    );
+  }
   return (
     interpolateField(field, run.from, run.to, q) ??
     discreteField(field, run.from, run.to, q)
