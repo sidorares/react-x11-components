@@ -1542,6 +1542,32 @@ test('a sticky box taller than what its top and bottom leave gives way at its bo
   }
 });
 
+test('a sticky box across a right-to-left containing block gives way at its left inset, the end there', async () => {
+  // the inset at the end of the containing block's direction is reduced
+  // (CSS Position 3, 3.4), and across a right-to-left one that is the left
+  // (WPT's position-sticky-horizontal-rtl-overconstrained, its numbers)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{width:100px;overflow:auto;position:relative}' +
+      '.c{display:flex;position:relative;width:600px;direction:rtl}' +
+      '.p{width:200px;height:100px;flex:none}#t{position:sticky;left:0;' +
+      'right:0;width:200px;height:100px;flex:none;direction:ltr}</style>' +
+      '<div id="s"><div class="c"><div class="p"></div><div id="t"></div>' +
+      '<div class="p"></div></div></div>',
+    300,
+  );
+  for (const [x, want] of [
+    [0, 0],
+    [180, 80],
+    [220, 120],
+    [500, 400],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { x });
+    await act();
+    const left = node.elementRect(el(node, 't'))!.x + x;
+    assert.equal(Math.round(left), want, `scrolled to ${x}`);
+  }
+});
+
 test("a sticky box keeps inside its scroll container's padding", async () => {
   // The sticky view rectangle is the scrollport less the container's
   // padding (CSS Position 3, 3.4); taken as the scrollport, `top: 0` stuck

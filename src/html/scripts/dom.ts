@@ -10097,6 +10097,31 @@ export function installDom(
   /** A string a node is given: what a page passes, converted here. */
   const str = (v: Any): string => String(v);
 
+  /**
+   * HTML's "encoding-parse a URL": `input` against `base` as `new URL` has
+   * it, but for a query with something past ASCII in it, which is written in
+   * the document's encoding, which the host knows (`encodingParse`). Throws
+   * a `TypeError` where the pair makes no URL, as `new URL` does. What a page
+   * hands `URL` and `fetch` is UTF-8's whatever the document is in, so only
+   * what HTML says encoding-parses comes here. `doc` is the document whose
+   * encoding it is, where that is not the page's.
+   */
+  const encodingParse = (input: string, base?: string, doc?: Any): string => {
+    if (!/[^\x00-\x7f]|[\x0e\x0f\x1b]/.test(input)) {
+      return new URL(input, base).href;
+    }
+    const href = String(
+      call(
+        'encodingParse',
+        input,
+        base ?? '',
+        doc && doc !== document ? doc._id : 0,
+      ),
+    );
+    if (!href) throw new TypeError(`Invalid URL: ${input}`);
+    return href;
+  };
+
   /** A node a page's `new` makes (DOM 4.7, 4.11, 4.14): one of the page's
    *  document, as `new Range()` is, and of the class `new` was called on,
    *  so a page's subclass of `Text` makes one of its own. */
@@ -10193,7 +10218,7 @@ export function installDom(
         const href = doc.querySelector?.('base[href]')?.getAttribute('href');
         if (href != null) {
           try {
-            return new URL(href, doc._ownUrl).href;
+            return encodingParse(str(href), doc._ownUrl, doc);
           } catch {
             // no URL, and the fallback
           }
@@ -13147,6 +13172,69 @@ export function installDom(
     }
     set translate(v: Any) {
       this._setAttr('translate', v ? 'yes' : 'no');
+    }
+    // HTML 6.8.6, spelling and grammar checking: `true` or `''`, `false`,
+    // in ASCII's case, and else what the nearest ancestor says, else true
+    get spellcheck(): boolean {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'spellcheck');
+        if (value === null) continue;
+        const v = asciiLower(value);
+        if (v === '' || v === 'true') return true;
+        if (v === 'false') return false;
+      }
+      return true;
+    }
+    set spellcheck(v: Any) {
+      this._setAttr('spellcheck', v ? 'true' : 'false');
+    }
+    // HTML 6.8.7, autocapitalization: the element's own hint, else for a
+    // control its form owner's, as a keyword, '' for none
+    get autocapitalize(): string {
+      let hint = ownAutocapitalize(this);
+      if (hint === '' && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) hint = ownAutocapitalize(form);
+      }
+      return hint;
+    }
+    set autocapitalize(v: Any) {
+      this._setAttr('autocapitalize', str(v));
+    }
+    // HTML 6.8.8, autocorrection: on but where the attribute says `off`, or,
+    // missing on a control, its form owner's does; and off in a URL, an
+    // e-mail or a password field
+    get autocorrect(): boolean {
+      let on = ownAutocorrect(this);
+      if (on === null && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) on = ownAutocorrect(form);
+      }
+      if (on === false) return false;
+      if (this.localName === 'input') {
+        const type = asciiLower(attrValue(this, 'type') ?? '');
+        if (type === 'url' || type === 'email' || type === 'password') {
+          return false;
+        }
+      }
+      return true;
+    }
+    set autocorrect(v: Any) {
+      this._setAttr('autocorrect', v ? 'on' : 'off');
+    }
+    // HTML 6.8.9, writing suggestions: `false` in ASCII's case is off, any
+    // other value on, and none the nearest ancestor's, as `'true'` or
+    // `'false'`
+    get writingSuggestions(): string {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'writingsuggestions');
+        if (value === null) continue;
+        return asciiLower(value) === 'false' ? 'false' : 'true';
+      }
+      return 'true';
+    }
+    set writingSuggestions(v: Any) {
+      this._setAttr('writingsuggestions', str(v));
     }
     // HTML 6.1: `until-found` is a state of its own, and every falsy value
     // but `false` itself takes the attribute off as well
@@ -32669,6 +32757,42 @@ export function installDom(
     }
     return false;
   };
+  /** The elements a form owner's autocapitalization and autocorrection
+   *  reach (HTML, "autocapitalize-and-autocorrect inheriting elements"). */
+  const INHERITS_HINTS = new Set([
+    'button',
+    'fieldset',
+    'input',
+    'output',
+    'select',
+    'textarea',
+  ]);
+  /** An element's own autocapitalization hint, as its IDL attribute names
+   *  it: '' for the default, a missing or empty attribute. */
+  const ownAutocapitalize = (el: Any): string => {
+    const value = attrValue(el, 'autocapitalize');
+    if (value === null) return '';
+    switch (asciiLower(value)) {
+      case '':
+        return '';
+      case 'none':
+      case 'off':
+        return 'none';
+      case 'characters':
+        return 'characters';
+      case 'words':
+        return 'words';
+      default:
+        return 'sentences';
+    }
+  };
+  /** An element's own autocorrection state: null for the default, which a
+   *  missing attribute is, false for `off`, and true for any other. */
+  const ownAutocorrect = (el: Any): boolean | null => {
+    const value = attrValue(el, 'autocorrect');
+    if (value === null) return null;
+    return asciiLower(value) !== 'off';
+  };
   const madeBlank = (doc: Any): Any => {
     doc._blank = true;
     return doc;
@@ -33434,11 +33558,22 @@ export function installDom(
 
   // timers: the host keeps the clock, this keeps the callbacks
   let timerSeq = 0;
-  const timers = new Map<number, { fn: Any; args: Any[]; repeat: boolean }>();
+  /** The nesting level of the timer task running now, 0 outside one
+   *  (HTML 8.6). */
+  let timerLevel = 0;
+  const timers = new Map<
+    number,
+    { fn: Any; args: Any[]; repeat: boolean; level: number }
+  >();
   const setTimer = (fn: Any, ms: Any, args: Any[], repeat: boolean): number => {
     const id = ++timerSeq;
-    timers.set(id, { fn, args, repeat });
-    call('timer', id, Math.max(0, Number(ms) || 0), repeat);
+    // HTML 8.6, the timer initialization steps: a timer set from a timer's
+    // task is one level deeper, and past five levels waits 4ms at least
+    const level = timerLevel + 1;
+    let timeout = Math.max(0, Number(ms) || 0);
+    if (level > 5 && timeout < 4) timeout = 4;
+    timers.set(id, { fn, args, repeat, level });
+    call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
@@ -35144,7 +35279,7 @@ export function installDom(
   /** A data: URL's response (Fetch 4.2, its scheme fetch, over the data:
    *  URL processor): its bytes and its type, or null where its base64 is
    *  none. */
-  const dataResponse = (url: string): Any => {
+  const dataResponse = (url: string, head = false): Any => {
     const comma = url.indexOf(',');
     if (comma < 0) return null;
     let type = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
@@ -35178,7 +35313,8 @@ export function installDom(
           })
           .join('')
       : 'text/plain;charset=US-ASCII';
-    return new Response(body, {
+    // a HEAD's response has no body (Fetch 4.1, "main fetch", step 22)
+    return new Response(head ? null : body, {
       [RESPONSE_MADE]: true,
       status: 200,
       statusText: 'OK',
@@ -35259,13 +35395,18 @@ export function installDom(
         new DOMException('The operation was aborted.', 'AbortError');
       // a data: URL is answered here, whatever its Range (Fetch 4.2)
       if (/^data:/i.test(url)) {
-        const response = dataResponse(url);
+        const response = dataResponse(url, probe._method === 'HEAD');
         if (response) resolve(response);
         else reject(new TypeError('Failed to fetch'));
         return;
       }
-      // a blob URL is this realm's, read here
+      // a blob URL is this realm's, read here, and read by GET alone: any
+      // other method is a network error (Fetch 4.2, "scheme fetch")
       if (url.startsWith('blob:')) {
+        if (probe._method !== 'GET') {
+          reject(new TypeError('Failed to fetch'));
+          return;
+        }
         const blob = blobUrls.get(url.replace(/#.*$/, ''));
         const response = blob ? blobResponse(blob, url, headers) : null;
         if (response) resolve(response);
@@ -36430,9 +36571,13 @@ export function installDom(
       try {
         const href = String(call('resolve', url));
         // what a `fetch` answers here without a network
-        if (/^data:/i.test(href)) response = dataResponse(href);
-        else if (href.startsWith('blob:')) {
-          const blob = blobUrls.get(href.replace(/#.*$/, ''));
+        if (/^data:/i.test(href)) {
+          response = dataResponse(href, this._method === 'HEAD');
+        } else if (href.startsWith('blob:')) {
+          const blob =
+            this._method === 'GET'
+              ? blobUrls.get(href.replace(/#.*$/, ''))
+              : null;
           response = blob ? blobResponse(blob, href, headers) : null;
         } else {
           const answer = JSON.parse(
@@ -39828,7 +39973,7 @@ export function installDom(
     // as the worker's `error` (10.2.4, "run a worker"), which the host does
     let resolved: string;
     try {
-      resolved = new URL(href, location.href).href;
+      resolved = encodingParse(href, location.href);
     } catch {
       throw new DOMException(
         `Failed to construct '${made}': The URL '${href}' is invalid.`,
@@ -40560,7 +40705,8 @@ export function installDom(
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
-      if (form === undefined || form === null) return;
+      // `null` is no `HTMLFormElement`: only an argument left out is none
+      if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
         throw new TypeError(
           "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
@@ -40676,23 +40822,42 @@ export function installDom(
         constructingEntryList.delete(form);
       }
     }
-    _value(value: Any, filename?: Any): Any {
+    /** An entry's value (XHR 5, "create an entry"): a string, or a file
+     *  — a blob made one, named `blob` or `filename`, a file renamed where
+     *  `filename` is given, keeping when it was last modified. Three
+     *  arguments are the overload that takes a blob, so a string or
+     *  anything else with a filename is a `TypeError`. */
+    _value(value: Any, filename: Any, overload: boolean): Any {
       if (value instanceof Blob) {
         return value instanceof File && filename === undefined
           ? value
           : new File([value], filename === undefined ? 'blob' : str(filename), {
               type: value.type,
+              ...(value instanceof File && {
+                lastModified: value.lastModified,
+              }),
             });
+      }
+      if (overload) {
+        throw new TypeError(
+          "Failed to execute on 'FormData': parameter 2 is not of type 'Blob'.",
+        );
       }
       return usv(value);
     }
     append(name: Any, value: Any, filename?: Any): void {
-      this._entries.push([usv(name), this._value(value, filename)]);
+      this._entries.push([
+        usv(name),
+        this._value(value, filename, arguments.length > 2),
+      ]);
     }
     set(name: Any, value: Any, filename?: Any): void {
       const key = usv(name);
       const at = this._entries.findIndex(([k]) => k === key);
-      const entry: [string, Any] = [key, this._value(value, filename)];
+      const entry: [string, Any] = [
+        key,
+        this._value(value, filename, arguments.length > 2),
+      ];
       if (at < 0) {
         this._entries.push(entry);
         return;
@@ -40715,16 +40880,22 @@ export function installDom(
     forEach(fn: Any, self?: Any): void {
       for (const [k, v] of this._entries) fn.call(self, v, k, this);
     }
+    // a pair iterator reads the list as it stands at each step, by index
+    // (Web IDL 3.7.10.1): what was taken out before it is skipped
+    *_walk(kind: number): Generator<Any> {
+      for (let i = 0; i < this._entries.length; i += 1) {
+        const [k, v] = this._entries[i];
+        yield kind === 0 ? [k, v] : kind === 1 ? k : v;
+      }
+    }
     entries(): Iterator<[string, Any]> {
-      return this._entries
-        .map((e) => [e[0], e[1]] as [string, Any])
-        [Symbol.iterator]();
+      return this._walk(0);
     }
     keys(): Iterator<string> {
-      return this._entries.map(([k]) => k)[Symbol.iterator]();
+      return this._walk(1);
     }
     values(): Iterator<Any> {
-      return this._entries.map(([, v]) => v)[Symbol.iterator]();
+      return this._walk(2);
     }
     [Symbol.iterator](): Iterator<[string, Any]> {
       return this.entries();
@@ -41131,20 +41302,33 @@ export function installDom(
             .every((part) => /^[A-Za-z_$\u0080-￿][\w$\u0080-￿]*$/.test(part)));
 
   class IDBKeyRange {
-    readonly lower: Any;
-    readonly upper: Any;
-    readonly lowerOpen: boolean;
-    readonly upperOpen: boolean;
+    // attributes, on the prototype (IndexedDB 3, 4.7)
+    readonly _lower: Any;
+    readonly _upper: Any;
+    readonly _lowerOpen: boolean;
+    readonly _upperOpen: boolean;
     constructor(
       lower: Any,
       upper: Any,
       lowerOpen: boolean,
       upperOpen: boolean,
     ) {
-      this.lower = lower;
-      this.upper = upper;
-      this.lowerOpen = lowerOpen;
-      this.upperOpen = upperOpen;
+      this._lower = lower;
+      this._upper = upper;
+      this._lowerOpen = lowerOpen;
+      this._upperOpen = upperOpen;
+    }
+    get lower(): Any {
+      return this._lower;
+    }
+    get upper(): Any {
+      return this._upper;
+    }
+    get lowerOpen(): boolean {
+      return this._lowerOpen;
+    }
+    get upperOpen(): boolean {
+      return this._upperOpen;
     }
     static only(key: Any): Any {
       const k = checkKey(key);
@@ -41229,17 +41413,24 @@ export function installDom(
     listMade(DOMStringList, [...names].sort(), null, false, null);
 
   class IDBVersionChangeEvent extends Event {
-    readonly oldVersion: number;
-    readonly newVersion: number | null;
+    readonly _oldVersion: number;
+    readonly _newVersion: number | null;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.oldVersion = Number(init.oldVersion ?? 0);
-      this.newVersion =
+      this._oldVersion = Number(init.oldVersion ?? 0);
+      this._newVersion =
         init.newVersion === undefined || init.newVersion === null
           ? null
           : Number(init.newVersion);
     }
+    get oldVersion(): number {
+      return this._oldVersion;
+    }
+    get newVersion(): number | null {
+      return this._newVersion;
+    }
   }
+  idlAttributes(IDBVersionChangeEvent);
 
   /** An event fired at a request and on, as IndexedDB fires one: at its
    *  transaction and its database after it, where it bubbles. Whether
@@ -41995,7 +42186,15 @@ export function installDom(
       return store;
     }
     abort(): void {
-      if (this._finished || this._committing) {
+      // a transaction that has no request left and is no longer active is
+      // committing, as it auto-commits (IndexedDB 3, 5.4): `_settling` is
+      // that round's, and `_active` goes at the end of the task that
+      // answered the last request
+      if (
+        this._finished ||
+        this._committing ||
+        (this._settling && !this._active && !this._queue.length)
+      ) {
         throw new DOMException(
           'The transaction has finished.',
           'InvalidStateError',
@@ -42301,6 +42500,19 @@ export function installDom(
       ? indexEntries(source._store._data, source._data)
       : storeEntries(source._data);
 
+  /** A store's or an index's `keyPath`, the same array each time it is
+   *  read while the path is the same (IndexedDB 3, 4.5 and 4.6: "the same
+   *  object"), a page's change to it not reaching the path. */
+  const KEY_PATHS_OUT = new WeakMap<object, [Any, Any]>();
+  const keyPathOut = (handle: Any): Any => {
+    const path = handle._data.keyPath;
+    if (!Array.isArray(path)) return path;
+    const kept = KEY_PATHS_OUT.get(handle);
+    if (kept && kept[0] === path) return kept[1];
+    const out = [...path];
+    KEY_PATHS_OUT.set(handle, [path, out]);
+    return out;
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -42361,8 +42573,7 @@ export function installDom(
     /** Its index handles, one a name (IndexedDB 3, 4.5, `index()`). */
     _indexHandles = new Map<string, Any>();
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get autoIncrement(): boolean {
       return this._data.autoIncrement;
@@ -42682,8 +42893,7 @@ export function installDom(
     }
     _original: string | undefined = undefined;
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get unique(): boolean {
       return this._data.unique;
@@ -42895,11 +43105,25 @@ export function installDom(
     get request(): Any {
       return this._request;
     }
+    // the same object each time, until the cursor moves (IndexedDB 3,
+    // 4.8: a key is converted once, as the cursor's position is set)
+    _keyOut: [Any, Any, Any] | null = null;
+    _keysOut(): [Any, Any, Any] {
+      if (this._keyOut?.[0] !== this._position) {
+        const at = this._position;
+        this._keyOut = [
+          at,
+          at ? copyKey(at.key) : undefined,
+          at ? copyKey(at.primaryKey) : undefined,
+        ];
+      }
+      return this._keyOut!;
+    }
     get key(): Any {
-      return this._position ? copyKey(this._position.key) : undefined;
+      return this._keysOut()[1];
     }
     get primaryKey(): Any {
-      return this._position ? copyKey(this._position.primaryKey) : undefined;
+      return this._keysOut()[2];
     }
     /** What a cursor's method asks first (IndexedDB 3, 4.8): the
      *  transaction is active, a `TransactionInactiveError`, then its source
@@ -45648,7 +45872,7 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(str(url), str(document.baseURI));
+        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -46968,7 +47192,7 @@ export function installDom(
       const s = this._session;
       let to: string;
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${str(url)}'.`,
@@ -48062,7 +48286,7 @@ export function installDom(
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
-        ? new URL((anchor as Any).href.baseVal, str(document.baseURI)).href
+        ? encodingParse((anchor as Any).href.baseVal, str(document.baseURI))
         : anchor.href;
     // a download fires `navigate` with `downloadRequest` first (HTML,
     // "download the hyperlink"); only then, where the page did not keep
@@ -48152,7 +48376,7 @@ export function installDom(
     for (const token of ping.split(/[\t\n\f\r ]+/)) {
       if (!token) continue;
       try {
-        urls.push(new URL(token, str(doc.baseURI)).href);
+        urls.push(encodingParse(token, str(doc.baseURI), doc));
       } catch {
         // a token that is no URL is skipped
       }
@@ -48645,7 +48869,7 @@ export function installDom(
     // and not one parsed against the base (whatwg/html#9343)
     if (url !== undefined && url !== null && str(url) !== '') {
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute '${method}' on 'History': A history state object with URL '${str(url)}' cannot be created.`,
@@ -48716,7 +48940,7 @@ export function installDom(
       const s = this._s;
       let href: string;
       try {
-        href = new URL(str(url), s.ctx.base()).href;
+        href = encodingParse(str(url), s.ctx.base());
       } catch {
         return earlyError(
           new DOMException(
@@ -53449,7 +53673,7 @@ export function installDom(
   // `href` is the animated string an `href` is in a drawing
   const svgLinkAddress = (a: Any): string | null => {
     try {
-      return new URL(a.href.baseVal, str(document.baseURI)).href;
+      return encodingParse(a.href.baseVal, str(document.baseURI));
     } catch {
       return null;
     }
@@ -54144,22 +54368,22 @@ export function installDom(
         const d = Object.getOwnPropertyDescriptor(proto, key)!;
         if (d.get || d.set) {
           const { get, set } = d;
+          // an attribute's getter is named `get name`, and its setter
+          // `set name` (Web IDL 3.7.6)
+          const named = <T extends Function>(fn: T, prefix: string): T =>
+            Object.defineProperty(fn, 'name', { value: `${prefix} ${key}` });
           Object.defineProperty(proto, key, {
             get: get
-              ? {
-                  [key](this: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    return reflectApply(get, this, []);
-                  },
-                }[key]
+              ? named(function (this: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  return reflectApply(get, this, []);
+                }, 'get')
               : undefined,
             set: set
-              ? {
-                  [key](this: Any, v: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    reflectApply(set, this, [v]);
-                  },
-                }[key]
+              ? named(function (this: Any, v: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  reflectApply(set, this, [v]);
+                }, 'set')
               : undefined,
             enumerable: true,
             configurable: true,
@@ -56445,6 +56669,19 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    // the task's nesting level, which a timer it sets is one deeper than;
+    // an interval's goes one deeper at each repeat
+    const outer = timerLevel;
+    timerLevel = timer.level;
+    if (timer.repeat) timer.level += 1;
+    try {
+      runTimer(timer);
+    } finally {
+      timerLevel = outer;
+    }
+    return true;
+  });
+  const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
@@ -56459,8 +56696,7 @@ export function installDom(
         report(error, true);
       }
     }
-    return true;
-  });
+  };
 
   /** A dedicated worker's: runs its waiting animation frame now, where one
    *  waits (`requestAnimationFrame` below). */
@@ -57172,6 +57408,10 @@ export function installDom(
     document._ready = state;
     // the size the first resize steps compare with, where no frame took it
     if (state === 'interactive' && !told) watchViewport(ownViewport);
+    // the target element its address names, now that the parse has made
+    // it: what autofocus does not take the focus from, even once it is
+    // taken out (`DomHost._autofocusFlush`)
+    if (state === 'interactive' && !told) call('noteTarget');
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
     if (state === 'interactive' && !told && textTracksOf) {
@@ -57757,6 +57997,7 @@ export function installDom(
     setWindowName(name) {
       windowName = name;
     },
+    encodingParse,
     setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that

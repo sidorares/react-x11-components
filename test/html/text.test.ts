@@ -162,6 +162,27 @@ metric('a justified line fills its room however it was made', async () => {
 });
 
 metric(
+  'text-justify: inter-character spaces a line out between its characters, a word with no space in it too',
+  async () => {
+    // CSS Text 3, 7.4: it was read and laid out as inter-word, so a line
+    // with no space in it was not justified at all
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:200px;text-align:justify;' +
+        'text-align-last:justify}</style>' +
+        '<p id="c" style="text-justify:inter-character">XX</p>' +
+        '<p id="w" style="text-justify:inter-word">XX</p>',
+    );
+    const el = view(node);
+    const [[from, to]] = linesOf(el, 'c').map((line) =>
+      extentOf(line.texts[0]),
+    );
+    assert.ok(from < 0.5 && to > 199.5, `justified: ${from}..${to}`);
+    const [[, word]] = linesOf(el, 'w').map((line) => extentOf(line.texts[0]));
+    assert.ok(word < 100, `no space to share out: ..${word}`);
+  },
+);
+
+metric(
   'text-align-last sets the last line, and each a forced break ends, apart',
   async () => {
     // CSS Text 3, 7.2; it was not read, and every line was set as
