@@ -1050,6 +1050,33 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('getElementsByTagName finds an HTML element by its name in lower case and any other by its name as given', async () => {
+  const doc = await hosted(
+    '<!doctype html><font></font><svg><font/><altGlyph/></svg><p id="out"></p><script>' +
+      'function n(t) { return document.getElementsByTagName(t).length }' +
+      'document.getElementById("out").textContent = [n("FONT"), n("font"), n("altGlyph"), n("altglyph")].join(",");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), '1,2,1,0');
+});
+
+test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
+  const doc = await hosted(
+    '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
+      '<p id="out" xlink:href="x"></p><script>' +
+      'function d(a) { return [a.namespaceURI, a.prefix, a.localName, a.name].join("|") }' +
+      'var svg = document.querySelector("svg"), use = document.querySelector("use");' +
+      'document.getElementById("out").textContent = [d(svg.attributes[0]), d(svg.attributes[1]), d(use.attributes[0]),' +
+      '  d(document.getElementById("out").attributes[1])].join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'http://www.w3.org/2000/xmlns/|xmlns|xlink|xmlns:xlink ||xml:base|xml:base ' +
+      'http://www.w3.org/1999/xlink|xlink|href|xlink:href ||xlink:href|xlink:href',
+  );
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

@@ -11346,14 +11346,28 @@ export function installDom(
     get name(): string {
       return this._name;
     }
+    /** Its namespace, where it is an element's (DOM 4.9): what the tree
+     *  keeps for its name, and null where none. */
+    _namespace(): string | null {
+      if (!this._el) return this._ns ?? null;
+      const ns = String(call('attrNamespace', this._el._id, this._name));
+      return ns || null;
+    }
+    declare _ns: string | null | undefined;
     get localName(): string {
-      return this._name;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(colon + 1)
+        : this._name;
     }
     get namespaceURI(): Any {
-      return null;
+      return this._namespace();
     }
     get prefix(): Any {
-      return null;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(0, colon)
+        : null;
     }
     get specified(): boolean {
       return true;
@@ -11404,6 +11418,7 @@ export function installDom(
     const el = attr._el;
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
+    attr._ns = attr._namespace();
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
