@@ -4,6 +4,7 @@
 // the rules are the host's (`fetch-hops.ts`, `script-origin.ts`) and a page
 // can change anything the facade does.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -263,6 +264,48 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
     judgeScript('x', 'data:text/javascript,x', 'https://app.test', null, false)
       ?.muted,
     false,
+  );
+});
+
+test("a page's fetch with integrity fails where the body is not what it says, and where it cannot be read", async () => {
+  // Fetch 4.1, step 22 with SRI 3.3.5: the host passed `integrity` on and
+  // checked nothing, so WPT's integrity tests resolved every wrong hash
+  const body = 'top';
+  const sha = (algorithm: string) =>
+    `${algorithm}-${createHash(algorithm).update(body).digest('base64')}`;
+  const { logs } = await scene(
+    `
+    (async () => {
+      for (const [name, url, integrity, mode] of [
+        ['right', '${APP}top', '${sha('sha384')}'],
+        ['wrong', '${APP}top', 'sha256-dKUcPOn/AlUjWIwcHeHNqYXPlvyGiq+2dWOdFcE+24I='],
+        ['unknown', '${APP}top', 'md5-abc'],
+        ['opaque', '${OTHER}top', '${sha('sha384')}', 'no-cors'],
+      ]) {
+        await fetch(url, { integrity, mode }).then(
+          async (r) => console.log(name, 'answered', await r.text()),
+          (e) => console.log(name, e.name),
+        );
+      }
+      console.log('done');
+    })();
+    `,
+    {
+      pages: {
+        [`${APP}top`]: { body },
+        [`${OTHER}top`]: { body },
+      },
+    },
+  );
+  await seen(logs, 'done');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (right|wrong|unknown|opaque)/.test(l)),
+    [
+      'log: right answered top',
+      'log: wrong TypeError',
+      'log: unknown answered top',
+      'log: opaque TypeError',
+    ],
   );
 });
 
