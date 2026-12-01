@@ -277,6 +277,12 @@ export interface HtmlScripts {
    */
   redirects?: DocumentHop[];
   /**
+   * Whether the document came from a prefetch its referrer's speculation
+   * rules made (`HtmlDocument.prefetched`), which its navigation entry says
+   * as `deliveryType: "navigational-prefetch"`. Default: no.
+   */
+  prefetched?: boolean;
+  /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
    * name it a JSON or a text module (`with { type: 'json' }`). Default: asked
@@ -798,6 +804,7 @@ export function useScriptedHtml(
     prefetch: config.prefetch,
     headers: config.headers ?? props.headers,
     redirects: config.redirects,
+    prefetched: config.prefetched,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

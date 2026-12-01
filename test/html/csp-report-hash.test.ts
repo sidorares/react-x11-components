@@ -33,6 +33,12 @@ test('integrity holds where the strongest hash it names matches, of a response t
   assert.equal(integrityMatches('', BODY, false), true);
   // another origin's response with no CORS cannot be checked
   assert.equal(integrityMatches(s256, BODY, false), false);
+  // bytes are hashed as they are, and padding left off still matches
+  assert.equal(
+    integrityMatches(s512, new TextEncoder().encode(BODY), true),
+    true,
+  );
+  assert.equal(integrityMatches(s512.replace(/=+$/, ''), BODY, true), true);
 });
 
 /** A page whose scripts come from `onResource`, its reports and logs. */
