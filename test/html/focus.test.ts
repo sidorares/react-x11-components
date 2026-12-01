@@ -19,6 +19,8 @@ import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import {
   elementsIn,
+  flatChildrenOf,
+  matchesFocus,
   parseFragment,
   setPopoverOpen,
 } from '../../src/html/dom.js';
@@ -198,6 +200,119 @@ test("Tab reaches a showing popover's contents straight after what showed it, an
   for (const p of ['loose', 'p0', 'p1', 'p2']) {
     setPopoverOpen(byId.get(p)!, false);
   }
+});
+
+test(':focus matches the hosts of the shadow trees that hold the focused element, and no host a slotted element is in', () => {
+  const [root] = parseFragment(
+    '<div><div id="outer"><span id="slotted">s</span>' +
+      '<template shadowrootmode="open"><slot></slot>' +
+      '<div id="inner"><template shadowrootmode="closed">' +
+      '<input id="deep"></template></div></template></div></div>',
+    true,
+  ) as DocElement[];
+  const byId = new Map<string, DocElement>();
+  const visit = (el: DocElement): void => {
+    if (el.attribs.id) byId.set(el.attribs.id, el);
+    for (const child of flatChildrenOf(el)) {
+      if (child.type === 'tag') visit(child as DocElement);
+    }
+  };
+  visit(root);
+  const at = (id: string) => byId.get(id)!;
+  // the element, its host and the host around that
+  assert.ok(matchesFocus(at('deep'), at('deep')));
+  assert.ok(matchesFocus(at('inner'), at('deep')));
+  assert.ok(matchesFocus(at('outer'), at('deep')));
+  assert.ok(!matchesFocus(root, at('deep')));
+  // a light child slotted into a host is the host's to hold, not its tree's
+  assert.ok(matchesFocus(at('slotted'), at('slotted')));
+  assert.ok(!matchesFocus(at('outer'), at('slotted')));
+  assert.ok(!matchesFocus(at('outer'), null));
+});
+
+/** As `stopsIn`, over the flat tree: into each shadow tree, and through
+ *  each slot to what it takes. */
+function flatStopsIn(html: string) {
+  const [root] = parseFragment(`<div>${html}</div>`, true) as DocElement[];
+  const byId = new Map<string, DocElement>();
+  const stops: FocusStop[] = [];
+  const visit = (el: DocElement): void => {
+    if (el.attribs.id) byId.set(el.attribs.id, el);
+    // a slot is `display: contents`, with no box to take the focus
+    if (el.name !== 'slot' && focusableElement(el)) {
+      stops.push({ element: el, tabbable: isTabbable(el), widget: false });
+    }
+    for (const child of flatChildrenOf(el)) {
+      if (child.type === 'tag') visit(child as DocElement);
+    }
+  };
+  visit(root);
+  const id = (stop: FocusStop | null) => stop?.element.attribs.id ?? null;
+  /** Every stop Tab reaches from the start, one way. */
+  const tour = (backwards = false): (string | null)[] => {
+    const out: (string | null)[] = [];
+    let at: DocElement | null = null;
+    for (;;) {
+      const next = stepFrom(stops, at, backwards);
+      if (!next || out.length > stops.length) break;
+      out.push(id(next));
+      at = next.element;
+    }
+    return out;
+  };
+  return { byId, stops, id, tour };
+}
+
+test('Tab orders by a positive tabindex first, within each scope of a host and a slot (HTML 6.6.3)', () => {
+  // WPT focus-navigation-slot-with-tabindex, flattened
+  const { tour } = flatStopsIn(
+    '<input id="i0" tabindex="0">' +
+      '<div id="xfoo">' +
+      '<input id="i2" slot="s1" tabindex="2"><input id="i1" slot="s1" tabindex="1">' +
+      '<input id="i3" slot="s2" tabindex="3">' +
+      '<template shadowrootmode="open">' +
+      '<div id="xbar" tabindex="5">' +
+      '<input id="l2" slot="s3" tabindex="2"><input id="l1" slot="s3" tabindex="1">' +
+      '<template shadowrootmode="open">' +
+      '<slot id="s3" name="s3" tabindex="1"></slot><input id="k1" tabindex="2">' +
+      '</template></div>' +
+      '<input id="j1" tabindex="1">' +
+      '<slot id="s2" name="s2" tabindex="3"></slot>' +
+      '<slot id="s1" name="s1" tabindex="2"></slot>' +
+      '<input id="j2" tabindex="4">' +
+      '</template></div>',
+  );
+  const forward = [
+    'i0',
+    'j1',
+    'i1',
+    'i2',
+    'i3',
+    'j2',
+    'xbar',
+    'l1',
+    'l2',
+    'k1',
+  ];
+  assert.deepStrictEqual(tour(), forward);
+  assert.deepStrictEqual(tour(true), [...forward].reverse());
+});
+
+test('Tab passes over a host that delegates its focus, and over all a host with a negative tabindex holds', () => {
+  const { tour, byId, stops, id } = flatStopsIn(
+    '<div id="before" tabindex="0"></div>' +
+      '<div id="host" tabindex="0">' +
+      '<template shadowrootmode="open" shadowrootdelegatesfocus>' +
+      '<div id="inner" tabindex="0"></div></template></div>' +
+      '<div id="neg" tabindex="-1">' +
+      '<template shadowrootmode="open">' +
+      '<div id="hidden" tabindex="0"></div></template></div>' +
+      '<div id="after" tabindex="0"></div>',
+  );
+  assert.deepStrictEqual(tour(), ['before', 'inner', 'after']);
+  assert.deepStrictEqual(tour(true), ['after', 'inner', 'before']);
+  // from inside a passed scope, on to what follows it
+  assert.strictEqual(id(stepFrom(stops, byId.get('hidden')!, false)), 'after');
 });
 
 test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {

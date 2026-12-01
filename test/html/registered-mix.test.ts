@@ -43,3 +43,60 @@ test('a registered property adds as its type', () => {
   );
   assert.equal(addRegistered('<number>+', '1 2', '3 4'), '4 6');
 });
+
+test('a registered transform runs function by function where the two are alike, and as their matrices where they are not', () => {
+  assert.equal(
+    mixRegistered(
+      '<transform-list>',
+      'translateX(100px) scale(2)',
+      'translateX(200px) scale(4)',
+      0.5,
+    ),
+    'translateX(150px) scale(3)',
+  );
+  assert.equal(
+    mixRegistered(
+      '<transform-function>',
+      'rotate(0deg)',
+      'rotate(1turn)',
+      0.25,
+    ),
+    'rotate(90deg)',
+  );
+  assert.equal(
+    mixRegistered('<transform-function>', 'translateZ(100px)', 'scale(4)', 0.5),
+    'matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1)',
+  );
+  assert.equal(
+    mixRegistered(
+      '<transform-function>#',
+      'translateX(100px), scale(2)',
+      'translateX(200px), scale(4)',
+      0.5,
+    ),
+    'translateX(150px), scale(3)',
+  );
+  // a list adds as the two one after the other, and accumulates as a sum,
+  // a scale's factors less one
+  assert.equal(
+    addRegistered('<transform-list>', 'translateX(100px)', 'scale(2)'),
+    'translateX(100px) scale(2)',
+  );
+  assert.equal(
+    addRegistered(
+      '<transform-list>',
+      'translateX(50px) scale(3)',
+      'translateX(100px) scale(4)',
+      true,
+    ),
+    'translateX(150px) scale(6)',
+  );
+  assert.equal(
+    addRegistered(
+      '<transform-function>',
+      'translateX(100px)',
+      'translateX(250px)',
+    ),
+    'translateX(350px)',
+  );
+});

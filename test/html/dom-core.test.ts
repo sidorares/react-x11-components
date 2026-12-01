@@ -385,7 +385,7 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
      addEventListener('pageshow', function (e) {
        var out;
        try {
-         out = [JSON.stringify(e), e.persisted, e.target === window];
+         out = [JSON.stringify(e), e.persisted, e.target === document, e.currentTarget === window];
        } catch (err) {
          out = 'threw ' + err.name;
        }
@@ -395,5 +395,54 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
   );
   const out = JSON.parse(await page.until('shown'));
   page.result.unmount();
-  assert.deepEqual(out, ['{"isTrusted":true}', false, true]);
+  // its target the document, by DOM's legacy target override, and heard
+  // at the window
+  assert.deepEqual(out, ['{"isTrusted":true}', false, true, true]);
+});
+
+test('moveBefore keeps what a remove and an insert would undo, and tells a custom element it moved', async () => {
+  const out = await inPage(
+    `var box = document.getElementById('box');
+     var to = box.appendChild(document.createElement('section'));
+     var pop = box.appendChild(document.createElement('div'));
+     pop.setAttribute('popover', 'manual');
+     pop.showPopover();
+     var dialog = box.appendChild(document.createElement('dialog'));
+     dialog.showModal();
+     to.moveBefore(pop, null);
+     to.moveBefore(dialog, null);
+     var kept = [pop.matches(':popover-open'), dialog.matches(':modal')];
+     var div = box.appendChild(document.createElement('div'));
+     div.setAttribute('nonce', 'abc');
+     to.moveBefore(div, null);
+     var nonce = div.getAttribute('nonce');
+     window.ran = false;
+     var script = box.appendChild(document.createElement('script'));
+     var code = box.appendChild(document.createTextNode('window.ran = true'));
+     script.moveBefore(code, null);
+     var r = [];
+     customElements.define('x-moved', class extends HTMLElement {
+       connectedCallback() { r.push('in'); }
+       disconnectedCallback() { r.push('out'); }
+       connectedMoveCallback() { r.push('moved ' + this.isConnected); }
+     });
+     customElements.define('x-plain', class extends HTMLElement {
+       connectedCallback() { r.push('plain in'); }
+       disconnectedCallback() { r.push('plain out'); }
+     });
+     var moved = box.appendChild(document.createElement('x-moved'));
+     var plain = box.appendChild(document.createElement('x-plain'));
+     r.length = 0;
+     to.moveBefore(moved, null);
+     to.moveBefore(plain, null);
+     to.insertBefore(pop, null);
+     return [kept, nonce, window.ran, r, pop.matches(':popover-open')];`,
+  );
+  assert.deepEqual(out, [
+    [true, true],
+    'abc',
+    false,
+    ['moved true', 'plain out', 'plain in'],
+    false,
+  ]);
 });

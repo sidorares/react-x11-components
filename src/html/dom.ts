@@ -602,6 +602,46 @@ export function attributeName(
     : { local, namespace };
 }
 
+/** The attributes HTML's parser puts in a namespace on an element of
+ *  SVG's or MathML's (13.2.6.1, "adjust foreign attributes"). */
+const FOREIGN_ATTRIBUTES = new Map([
+  ['xlink:actuate', XLINK_NS],
+  ['xlink:arcrole', XLINK_NS],
+  ['xlink:href', XLINK_NS],
+  ['xlink:role', XLINK_NS],
+  ['xlink:show', XLINK_NS],
+  ['xlink:title', XLINK_NS],
+  ['xlink:type', XLINK_NS],
+  ['xml:lang', XML_NS],
+  ['xml:space', XML_NS],
+  ['xmlns', XMLNS_NS],
+  ['xmlns:xlink', XMLNS_NS],
+]);
+
+/**
+ * The namespace of the attribute an element keeps under `key`, as its `Attr`
+ * answers it (DOM 4.9): what `setAttributeNS` said, the parser's for the
+ * names it adjusts on an element it made in SVG or MathML, and for one a
+ * script made, what the prefix reaches. Null for none.
+ */
+export function attributeNamespaceOf(el: Element, key: string): string | null {
+  const said = ATTRIBUTE_SPACES.get(el)?.get(key);
+  if (said !== undefined) return said || null;
+  if (el.namespace === undefined) {
+    const adjusted = FOREIGN_ATTRIBUTES.get(key);
+    return adjusted && namespaceOf(el) !== HTML_NAMESPACE ? adjusted : null;
+  }
+  const colon = key.indexOf(':');
+  if (colon < 0) return key === 'xmlns' ? XMLNS_NS : null;
+  const prefix = key.slice(0, colon);
+  return (
+    namespaceFor(el, prefix) ??
+    (prefix === 'xml' || prefix === 'xmlns'
+      ? ADJUSTED_PREFIXES.get(prefix)!
+      : null)
+  );
+}
+
 /**
  * The namespace of an `<svg>` or a `<math>` the parser made, which starts its
  * language only outside the other's: `<math><svg>` is a MathML element and all
@@ -1721,6 +1761,24 @@ export function assignedSlot(node: ChildNode): Element | null {
   if (!isElement(parent)) return null;
   const shadow = SHADOW_ROOTS.get(parent);
   return shadow ? shadow.slotOf(node) : null;
+}
+
+/**
+ * Whether `el` matches `:focus` with `focused` holding the focus: it is that
+ * element, or a shadow host whose shadow tree holds it, however deep — a
+ * shadow-including ancestor by way of hosts alone (HTML 6.6.5, "has the
+ * focus", and CSS Scoping 1's `:focus` on a host). A slotted element holds
+ * the focus for no host it is slotted into.
+ */
+export function matchesFocus(el: Element, focused: Element | null): boolean {
+  if (!focused) return false;
+  if (el === focused) return true;
+  if (!SHADOW_ROOTS.has(el)) return false;
+  for (let root = shadowRootAround(focused); root;) {
+    if (root.host === el) return true;
+    root = shadowRootAround(root.host);
+  }
+  return false;
 }
 
 /** The shadow root whose tree `node` is in, or null for the document's. */
