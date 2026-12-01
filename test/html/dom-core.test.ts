@@ -293,6 +293,25 @@ test('a query asks its argument, and a pseudo-element matches nothing', async ()
   ]);
 });
 
+test('a form a submit button sends tells each control that is not valid, and is not sent', async () => {
+  // HTML 4.10.21.3, "interactively validate the constraints"; WPT
+  // forms/form-submission-0/historical
+  const out = await inPage(
+    `var form = document.createElement('form'), heard = [], sent = 0;
+     form.innerHTML = '<input required name="a"><input required name="b" value="x">' +
+       '<input type="submit">';
+     document.body.append(form);
+     form.addEventListener('invalid', function (e) { heard.push('form ' + e.target.name); });
+     form.querySelector('[name=a]').oninvalid = function (e) { heard.push(e.target.name); };
+     form.onsubmit = function (e) { sent++; e.preventDefault(); };
+     form.querySelector('[type=submit]').click();
+     form.noValidate = true;
+     form.querySelector('[type=submit]').click();
+     return [heard, sent];`,
+  );
+  assert.deepEqual(out, [['a'], 1]);
+});
+
 test('a custom element’s internals have ARIA, and its form value is submitted', async () => {
   const out = await inPage(
     `var C = class extends HTMLElement {
