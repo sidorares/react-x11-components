@@ -7,11 +7,13 @@
 import dns from 'node:dns';
 
 const lookup = dns.lookup;
-const ours = /(^|\.)(not-)?web-platform\.test$/i;
+// a name written with its root's dot, `web-platform.test.`, is the same
+// name, as a resolver reads it
+const ours = /(^|\.)(not-)?web-platform\.test\.?$/i;
 /** wptserve's not-domains (`tools/serve/serve.py`, `_not_subdomains`): the
  *  hosts WPT names to be no host at all, which its `hosts` file leaves out,
  *  so a request to one fails as a request to a name nobody has does. */
-const nowhere = /(^|\.)nonexistent\.(not-)?web-platform\.test$/i;
+const nowhere = /(^|\.)nonexistent\.(not-)?web-platform\.test\.?$/i;
 (dns as { lookup: unknown }).lookup = function (
   host: string,
   options: unknown,

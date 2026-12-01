@@ -92,6 +92,11 @@ export function interpolateField(
     );
     if (list !== undefined) return list;
   }
+  // a repeatable list is repeated to the length both divide at its ends
+  // too, where an animation between two of other lengths is at either
+  if (key === 'backgroundPositions' || key === 'backgroundSizes') {
+    return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
   if (q === 0 || same(a, b)) return a;
   if (q === 1) return b;
   if (DISCRETE_RECORDS.has(key)) return undefined;
@@ -853,6 +858,32 @@ function maskPositions(
 }
 
 /**
+ * Two of a background's repeatable lists run between, or added, item by
+ * item, each repeated to the least length both divide (CSS Backgrounds 3,
+ * 2.2; Web Animations 1, "repeatable list"); undefined where an item does
+ * not run, a size of `cover` beside a length.
+ */
+function repeatedLists(
+  a: unknown,
+  b: unknown,
+  run: (x: unknown, y: unknown) => unknown,
+): unknown {
+  if (!Array.isArray(a) || !Array.isArray(b) || !a.length || !b.length) {
+    return undefined;
+  }
+  const gcd = (m: number, n: number): number => (n ? gcd(n, m % n) : m);
+  const n = (a.length * b.length) / gcd(a.length, b.length);
+  if (n > 64) return undefined;
+  const out: unknown[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const v = run(a[i % a.length], b[i % b.length]);
+    if (v === undefined) return undefined;
+    out.push(v);
+  }
+  return out;
+}
+
+/**
  * A border image `q` of the way between two, a longhand at a time (CSS
  * Backgrounds 3, 6): each of `border-image-slice`, `-width` and `-outset`
  * runs where its sides are of one type each — a number beside a number, a
@@ -1524,6 +1555,9 @@ export function addField(
       );
     case 'mask':
       return maskPositions(under, value, sum);
+    case 'backgroundPositions':
+    case 'backgroundSizes':
+      return repeatedLists(under, value, sum);
     case 'boxShadow':
     case 'filter':
     case 'backdropFilter': {
