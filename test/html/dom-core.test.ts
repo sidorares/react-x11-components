@@ -385,7 +385,7 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
      addEventListener('pageshow', function (e) {
        var out;
        try {
-         out = [JSON.stringify(e), e.persisted, e.target === window];
+         out = [JSON.stringify(e), e.persisted, e.target === document, e.currentTarget === window];
        } catch (err) {
          out = 'threw ' + err.name;
        }
@@ -395,7 +395,9 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
   );
   const out = JSON.parse(await page.until('shown'));
   page.result.unmount();
-  assert.deepEqual(out, ['{"isTrusted":true}', false, true]);
+  // its target the document, by DOM's legacy target override, and heard
+  // at the window
+  assert.deepEqual(out, ['{"isTrusted":true}', false, true, true]);
 });
 
 test('moveBefore keeps what a remove and an insert would undo, and tells a custom element it moved', async () => {
