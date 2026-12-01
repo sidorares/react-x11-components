@@ -311,6 +311,23 @@ test("a page's fetch with integrity fails where the body is not what it says, an
   );
 });
 
+test('a request made from another has a body stream of its own, and the old one keeps its own, used', async () => {
+  // Fetch 6.3: the new request's body is a proxy of the old one's. WPT's
+  // request-disturbed found the very stream the old one had handed out
+  const { logs } = await scene(
+    `
+    (async () => {
+      const old = new Request('${APP}x', { method: 'POST', body: 'abc' });
+      const body = old.body;
+      const made = new Request(old);
+      console.log('done', made.body !== body, old.body === body, old.bodyUsed, await made.text());
+    })();
+    `,
+    {},
+  );
+  assert.equal(await seen(logs, 'done'), 'true true true abc');
+});
+
 test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
   // Fetch 3.7: no header, a value it does not know and `cross-origin` keep
   // nothing; `same-origin` keeps it from every other origin; `same-site`

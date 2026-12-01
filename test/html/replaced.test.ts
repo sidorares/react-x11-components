@@ -3394,6 +3394,28 @@ test("a replaced box's keyword limits are its content's size, through its ratio 
   );
 });
 
+test("a percentage of a vertical canvas's block size does not compress it at its narrowest", async () => {
+  // css-sizing/intrinsic-percent-replaced-029 and -030 (csswg-drafts#12133):
+  // its width is its block size, so a percentage of it leaves the canvas
+  // its natural width in a `min-content` box, where it took it to nothing
+  const { node } = await render(
+    '<style>body{margin:0}canvas{writing-mode:vertical-rl}</style>' +
+      '<div id="a" style="inline-size:min-content"><canvas id="ca" ' +
+      'width="100" height="100" style="block-size:100%"></canvas></div>' +
+      '<div id="b" style="inline-size:min-content"><canvas id="cb" ' +
+      'width="200" height="200" style="max-block-size:50%"></canvas></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const { width, height } = boxOf(el, id);
+    return [width, height];
+  };
+  assert.deepStrictEqual(
+    [size('a')[0], size('ca'), size('b')[0], size('cb')],
+    [100, [100, 100], 200, [100, 100]],
+  );
+});
+
 test('a box sized by its content measures it with its own percentage padding taken off its height', async () => {
   // css-sizing/intrinsic-percent-replaced-012 and -013: the canvas is as
   // tall as the box's height less its padding, `100%` of the 25px around
