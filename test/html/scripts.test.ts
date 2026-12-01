@@ -3360,6 +3360,53 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var big = new Uint8Array(65535);' +
+      'var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'fetch("slow", { method: "POST", keepalive: true, body: big }).then(function (res) {' +
+      '  r.push("headers");' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" })["catch"](function (e) { return e.name; })' +
+      '    .then(function (x) { r.push(x); out(); return res.text(); });' +
+      '}).then(function () {' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" }).then(function () { r.push("after"); out(); });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        ...(request.url.endsWith('/slow')
+          ? {
+              chunks: (async function* () {
+                await held;
+                yield new TextEncoder().encode('x');
+              })(),
+            }
+          : {}),
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'headers|TypeError',
+    doc.logs.join('\n'),
+  );
+  release();
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('after'), 15000),
+    'headers|TypeError|after',
+    doc.logs.join('\n'),
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
@@ -3563,6 +3610,31 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
         ],
       ],
     ],
+  );
+});
+
+test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      "Promise.all(['xUNIcorn', 'post', 'Patch'].map(function (m) { return fetch('m', { method: m }); }))" +
+      ".then(function () { document.getElementById('out').textContent = 'done'; });" +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settle(60);
+  assert.equal(doc.text('out'), 'done');
+  assert.deepEqual(
+    doc.fetched.map((r) => r.method),
+    ['xUNIcorn', 'POST', 'Patch'],
   );
 });
 
@@ -25578,4 +25650,29 @@ test("a head's script lays the root out with no body's margins around it, before
     (t) => t.includes('done'),
   );
   assert.equal(log, '300 300px done');
+});
+
+test("a quirks document's percentage height resolves through the auto blocks around it, and only a percentage height does", async () => {
+  // The percentage height calculation quirk (Quirks Mode Standard 3.5): in
+  // a document with no doctype, `height: 50%` in an `auto` block under a
+  // 200px box is 100px, and a `min-height` percentage is that box's only
+  // where the `height` is a percentage too (WPT's
+  // quirks/percentage-height-quirk-min-height-001 and -002,
+  // css-sizing/intrinsic-percent-replaced-002)
+  for (const [doctype, want] of [
+    ['', '100 0 done'],
+    ['<!doctype html>', '0 0 done'],
+  ] as const) {
+    const log = await rootLog(
+      await hosted(
+        `${doctype}<html id="root"><body style="margin:0">` +
+          '<div style="height:200px"><div><div id="p" style="height:50%"></div>' +
+          '<div id="m" style="height:0;min-height:50%"></div></div></div>' +
+          `<script>${ROOT_NOTE}note(p.offsetHeight + " " + m.offsetHeight + " done");` +
+          '</script></body></html>',
+      ),
+      (t) => t.includes('done'),
+    );
+    assert.equal(log, want, doctype || 'quirks');
+  }
 });

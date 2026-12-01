@@ -2000,6 +2000,7 @@ function layoutDocumentPass(
   const marks = layerMarks.moved;
   // whether any box's layout asks whether it holds a frame
   framed.any = tree.vertical;
+  quirkHeights.any = tree.quirks === true;
   // and whether the layers gathered after it ask for a broken block's
   // inline box (`brokenZIndex`)
   brokenZIndex.any = tree.positionedInline;
@@ -2116,6 +2117,10 @@ function layoutDocumentPass(
     if (!child.el || !isRootElement(child.el)) continue;
     child.percentHeightBase = viewportHeight;
     if (readsPercentHeight(child.style)) readsViewportHeight = true;
+    // and a quirks-mode root element that fills it (`quirkFill`)
+    if (quirkHeights.any && quirkFill(child) !== null) {
+      readsViewportHeight = true;
+    }
   }
   const flow = layoutChildren(root, ctx, floats, root.contentY, contentWidth);
   const aside = ctx.setAside;
@@ -2416,6 +2421,7 @@ export function layoutApart(
   }
   const marks = layerMarks.moved;
   framed.any = false;
+  quirkHeights.any = tree.quirks === true;
   brokenZIndex.any = tree.positionedInline;
   const ctx: LayoutContext = {
     fonts,
@@ -4594,6 +4600,9 @@ export function measureIntrinsicWidth(
   ctx: LayoutContext,
   available: number,
   content = false,
+  /** What its own padding and borders are a percentage of, where that is
+   *  not nothing (`edgesOfContent`). */
+  edges?: number,
 ): number {
   // not through `ctx.layoutSubtree`, which is this and one frame more on
   // the stack for every level of a document that measures what it holds
@@ -4608,7 +4617,7 @@ export function measureIntrinsicWidth(
   probesOpen += 1;
   try {
     try {
-      layoutSubtree(box, ctx, available, undefined, true);
+      layoutSubtree(box, ctx, available, edges, true);
     } finally {
       ctx.until = until;
       ctx.reach = reach;
@@ -6352,6 +6361,81 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
  * browser; the document is as tall as what overflows it, so a message
  * longer than the window is not cut off (`layoutDocument`).
  */
+/** Whether the tree laid out is a quirks-mode document's (`BoxTree.quirks`). */
+export const quirkHeights = { any: false };
+
+/**
+ * The percentage height calculation quirk (Quirks Mode Standard 3.5): in a
+ * quirks-mode document a percentage height whose containing block's height
+ * is `auto` resolves against that block's own containing block, through
+ * every such block container that is not absolutely positioned nor a table
+ * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
+ * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ */
+function quirkBase(box: Box): number {
+  const style = box.style;
+  if (
+    box.kind !== 'block' ||
+    style.height !== AUTO ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'table-cell'
+  ) {
+    return NaN;
+  }
+  return QUIRK_BASE.get(box) ?? box.percentHeightBase;
+}
+
+/**
+ * The border-box height a quirks-mode document's root element and its body
+ * are at least (Quirks Mode Standard 3.6 and 3.7): the root element the
+ * viewport's height less its margins, and the body the root element's
+ * content height less its own margins — where each is in the flow, `auto`
+ * tall and horizontal, and the body the root element's child. Definite, so
+ * a percentage or a `stretch` in the body is of it: `height: 100%` there is
+ * the viewport's height less the body's margins, as in every engine. Null
+ * for any other box.
+ */
+function quirkFill(box: Box): number | null {
+  const style = box.style;
+  const el = box.el;
+  if (
+    el === null ||
+    box.kind !== 'block' ||
+    box.isFloat ||
+    isInlineLevel(box) ||
+    style.height !== AUTO ||
+    style.heightKeyword !== null ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.writingMode !== 'horizontal-tb'
+  ) {
+    return null;
+  }
+  const parent = box.parent;
+  if (parent === null) return null;
+  if (isRootElement(el)) {
+    if (parent.parent !== null) return null;
+    const viewport = box.percentHeightBase;
+    if (!Number.isFinite(viewport)) return null;
+    return Math.max(0, viewport - box.marginTop - box.marginBottom);
+  }
+  if (tagOf(el) !== 'body' || !parent.el || !isRootElement(parent.el)) {
+    return null;
+  }
+  const inside = percentBaseInside(parent);
+  if (!Number.isFinite(inside)) return null;
+  return Math.max(0, inside - box.marginTop - box.marginBottom);
+}
+
+/** What the quirk would hand a box whose `height` is a percentage, where
+ *  its containing block's height is `auto` (`quirkBase`): kept apart from
+ *  `percentHeightBase`, since only such a box takes it — its children
+ *  through it, and its `min-height` through it — and a box whose height is
+ *  no percentage has no containing block of the quirk's (WPT's
+ *  quirks/percentage-height-quirk-min-height-002). */
+const QUIRK_BASE = new WeakMap<Box, number>();
+
 export function percentBaseInside(box: Box): number {
   const flexed = FLEXED_HEIGHT.get(box);
   if (flexed !== undefined) return flexed;
@@ -6360,6 +6444,10 @@ export function percentBaseInside(box: Box): number {
   if (!box.el && !box.pseudo) return box.percentHeightBase;
   const resolved = specifiedHeight(box);
   if (resolved === null) {
+    // the height a quirks-mode document's root element or body fills is
+    // definite, as a browser takes it (`quirkFill`)
+    const fill = quirkHeights.any ? quirkFill(box) : null;
+    if (fill !== null) return Math.max(0, fill - box.verticalExtra);
     // a height `aspect-ratio` gives from a width is as definite as the width
     const ratio = ratioHeight(box);
     if (ratio === null) return NaN;
@@ -6577,10 +6665,30 @@ export const STRETCHED_ACROSS = new WeakSet<Box>();
  * pass cost more than laying out a table.
  */
 function givePercentBase(box: Box, base: number): void {
+  if (quirkHeights.any) {
+    const quirk = Number.isNaN(base) ? quirkBase(box) : base;
+    if (!Number.isNaN(quirk) || box.gavePercentBase) {
+      box.gavePercentBase = !Number.isNaN(quirk);
+      handQuirkBase(box, base, quirk);
+      return;
+    }
+  }
   const given = !Number.isNaN(base);
   if (!given && !box.gavePercentBase) return;
   box.gavePercentBase = given;
   handPercentBase(box, base);
+}
+
+/** `handPercentBase` in a quirks-mode document: the quirk's base for each
+ *  child, and its percentage base too where its height is a percentage
+ *  and its containing block gave none (`quirkBase`). */
+function handQuirkBase(box: Box, base: number, quirk: number): void {
+  for (const child of box.children) {
+    QUIRK_BASE.set(child, quirk);
+    child.percentHeightBase =
+      Number.isNaN(base) && isPct(child.style.height) ? quirk : base;
+    if (child.kind === 'inline') handQuirkBase(child, base, quirk);
+  }
 }
 
 function handPercentBase(box: Box, base: number): void {
@@ -7215,6 +7323,12 @@ export function finishHeight(box: Box, contentHeight: number): void {
   // Tables 3, "computing the table height"): `max-height: 0` ended a
   // table's box at its padding, over its rows
   box.height = box.kind === 'table' ? Math.max(clamped, content) : clamped;
+  // the root element fills the viewport and the body the root element in a
+  // quirks-mode document (`quirkFill`)
+  if (specified === null && quirkHeights.any) {
+    const fill = quirkFill(box);
+    if (fill !== null) box.height = Math.max(box.height, fill);
+  }
   // in a row of columns a spanner ends, its part of that height
   const row = specified !== null && columned.any ? ROW_HEIGHT.get(box) : null;
   if (row) {
@@ -7729,22 +7843,40 @@ export function contentSizedWidth(
   }
   // and one it is given is its content's alone (`widestOf`)
   const given = handsHeightOn(box) && heightGiven(box) !== null;
+  // A height of its own less a percentage of its padding is the room its
+  // content's percentage heights are of, so that padding is of what it is
+  // of while the content is measured, and what it adds across is taken
+  // off after: measured against nothing, `height: 100%; padding-top:
+  // 100%` around a canvas `height: 100%` gave the canvas the whole height,
+  // and the box its ratio's width of it. Not kept on the box, since it is
+  // of `percentBase`.
+  const edges = edgesOfContent(box, percentBase);
+  const measure = (at: number): number => {
+    const measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    if (edges === undefined) return measured;
+    const across = box.horizontalExtra;
+    resolveEdges(box, 0);
+    return measured - across + box.horizontalExtra;
+  };
   // the content's sizes, whatever width the box has of its own: a
   // `min-width: max-content` beside a `width` is its content's widest,
   // and a probe of the box at no width answered the probe's width
   const widest = given
     ? widestOf(box, ctx)
-    : box.intrinsicMaxContent >= 0
-      ? box.intrinsicMaxContent
-      : (box.intrinsicMaxContent = measureIntrinsicWidth(
-          box,
-          ctx,
-          Infinity,
-          true,
-        ));
+    : edges !== undefined
+      ? measure(Infinity)
+      : box.intrinsicMaxContent >= 0
+        ? box.intrinsicMaxContent
+        : (box.intrinsicMaxContent = measureIntrinsicWidth(
+            box,
+            ctx,
+            Infinity,
+            true,
+          ));
   let narrowest = box.intrinsicMinContent;
   if (size !== 'max-content') {
     if (given) narrowest = narrowestOf(box, ctx);
+    else if (edges !== undefined) narrowest = measure(MIN_CONTENT_PROBE);
     else if (narrowest < 0) {
       narrowest = box.intrinsicMinContent = measureIntrinsicWidth(
         box,
@@ -7771,6 +7903,18 @@ export function contentSizedWidth(
     max,
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
+}
+
+/** What a box's padding and borders are a percentage of while its content
+ *  is measured, where its content's percentage heights read them: a height
+ *  of its own, and a percentage of padding or border down it. Undefined
+ *  for every other box, whose edges are of nothing as it is measured. */
+function edgesOfContent(box: Box, percentBase: number): number | undefined {
+  const style = box.style;
+  if (!Number.isFinite(percentBase) || style.height === AUTO) return undefined;
+  return isPct(style.paddingTop) || isPct(style.paddingBottom)
+    ? percentBase
+    : undefined;
 }
 
 /** The room `fit-content` fits a box's content in: what its margins leave,
@@ -15172,6 +15316,8 @@ function stuck(
   // where both insets leave the sticky view rectangle shorter than the box,
   // the end one gives way until it is as long as the box (CSS Position 3,
   // 3.4): a box taller than what `top` and `bottom` leave still moves
+  // — the end in its containing block's direction, which across a
+  // right-to-left one is the left (`startWins` false there)
   if (
     start !== null &&
     end !== null &&
@@ -15179,7 +15325,8 @@ function stuck(
     Number.isFinite(end) &&
     portSize - start - end < size
   ) {
-    end = portSize - start - size;
+    if (startWins) end = portSize - start - size;
+    else start = portSize - end - size;
   }
   let byStart = 0;
   if (start !== null && Number.isFinite(start) && at < portAt + start) {

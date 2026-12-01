@@ -674,3 +674,28 @@ test('a <br> in a vertical flow is turned onto the page once, at its line in eit
     cleanup();
   }
 });
+
+metric(
+  'an inline element broken around an empty block takes no line for it',
+  async () => {
+    // A block of no height gives the inline box no fragment, as Blink and
+    // Gecko have it: a `<span>` around an empty `<div>` between two
+    // inline-blocks is as wide as the wider of them, and one around a
+    // block with a height is across its container (WPT's
+    // css/CSS2/normal-flow/block-in-inline-client-rects-001)
+    const { node } = await render(
+      '<style>body{margin:0}div.c{width:500px}.ib{display:inline-block;' +
+        'width:100px;height:1px}.w{width:200px}</style>' +
+        '<div class="c"><span id="e"><div class="ib"></div><div></div>' +
+        '<div class="ib w"></div></span></div>' +
+        '<div class="c"><span id="h"><div class="ib"></div>' +
+        '<div style="height:10px"></div><div class="ib w"></div></span></div>',
+      600,
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    assert.strictEqual(rect('e').width, 200);
+    assert.strictEqual(rect('h').width, 500);
+  },
+);

@@ -39,6 +39,7 @@ import {
   isRootElement,
   isXmlDocument,
   isMathMLElement,
+  isQuirksDocument,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown } from '../form.js';
@@ -1413,6 +1414,10 @@ export interface BoxTree {
    *  none is, nothing in the layout or the paint asks a box whether it is
    *  one. */
   vertical: boolean;
+  /** Whether the document is in quirks mode, whose percentage heights
+   *  resolve through the blocks of `auto` height around them (Quirks Mode
+   *  Standard 3.5, `quirkHeights`). Absent for any other tree. */
+  quirks?: boolean;
   /** Whether any box has a `reading-flow`: where none has, Tab goes in the
    *  document's order and nothing asks the boxes (`inReadingOrder`). */
   readingFlow: boolean;
@@ -3778,6 +3783,8 @@ class Builder {
    *  horizontal one, which a frame is made in once the fix-up has run
    *  (`makeFrame`). */
   private _orthogonal: Box[] = [];
+  /** Whether the document built is in quirks mode (`BoxTree.quirks`). */
+  private _quirks = false;
   /** Those of `_orthogonal` that are horizontal in a vertical flow's frame,
    *  with that flow's writing mode. */
   private _turnBack = new Map<Box, ComputedStyle['writingMode']>();
@@ -3845,6 +3852,9 @@ class Builder {
     // what the HTML parser's documents have, written or implied: an XML
     // document's root element is whatever it says, with nothing around it
     const xml = isXmlDocument(root);
+    this._quirks = isQuirksDocument(
+      root as unknown as Parameters<typeof isQuirksDocument>[0],
+    );
     const body = xml || hasBody(root);
     const html = xml || hasHtml(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
@@ -4291,6 +4301,7 @@ class Builder {
       relative: this._relative || isRelative(rootStyle),
       tilted: this._tilted || outOfPlane(rootStyle),
       vertical: this._orthogonal.length > 0,
+      ...(this._quirks && { quirks: true }),
       readingFlow: this._readingFlow || rootStyle.readingFlow !== 'normal',
       positionedInline: this._positionedInline,
       anchors: this._anchors || rootStyle.anchorNames !== null,
