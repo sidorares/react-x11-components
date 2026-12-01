@@ -2206,3 +2206,34 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   // the start: its square's middle 5px past its 20px margin
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
+
+test('a vertical-rl flex box and grid line their items up by their last baselines, which had kept their fallback', async () => {
+  // `last baseline` in a vertical box fell back to the end, as though its
+  // baselines across the page were no line's (WPT's
+  // css-flexbox/alignment/flex-align-baseline-*-002 and
+  // css-grid/alignment/grid-align-baseline-*-002): the items' last lines
+  // meet by their central baselines, which a square's middle is on
+  for (const layout of [
+    'display:flex;align-items:last baseline',
+    'display:grid;grid-auto-flow:column;align-items:last baseline',
+  ]) {
+    const { node } = await render(
+      '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+        `#t{${layout};writing-mode:vertical-rl;line-height:0;` +
+        'font-family:sans-serif}</style><div id="t">' +
+        '<div style="font-size:10px"><span id="a"></span></div>' +
+        '<div style="font-size:30px"><span></span><br><span id="b"></span>' +
+        '</div></div>',
+    );
+    const el = view(node);
+    const middle = (id: string) => {
+      const r = rectOf(el, id);
+      return r.x + r.width / 2;
+    };
+    assert.ok(
+      Math.abs(middle('a') - middle('b')) < 0.5,
+      `${layout}: ${middle('a')} and ${middle('b')}`,
+    );
+    cleanup();
+  }
+});

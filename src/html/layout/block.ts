@@ -2238,7 +2238,14 @@ function layoutDocumentPass(
   // scrolled to, which it was placed in as though it were scrolled to its
   // start; the ones the viewport keeps are the element's to place again
   // where the pane around it is scrolled to (`restickToViewport`)
-  const viewportSticky = tree.relative ? restickAll(root, moved) : null;
+  const viewportSticky = tree.relative
+    ? restickAll(root, moved, {
+        x: 0,
+        y: 0,
+        width: viewportWidth,
+        height: viewportHeight,
+      })
+    : null;
   if (ctx.atScroll) PLACED_AT_SCROLL.add(tree);
   else PLACED_AT_SCROLL.delete(tree);
   if (viewportSticky) VIEWPORT_STICKY.set(tree, viewportSticky);
@@ -7542,6 +7549,18 @@ export function transferredHeight(
   return out;
 }
 
+/** What an absolutely positioned box's insets leave of its containing
+ *  block's width, or its static position where it has neither, which its
+ *  `stretch` limits fill (`positionedIn`). */
+const STRETCH_ROOM = new WeakMap<Box, number>();
+
+function positionedRoom(box: Box): number | undefined {
+  const position = box.style.position;
+  return position === 'absolute' || position === 'fixed'
+    ? STRETCH_ROOM.get(box)
+    : undefined;
+}
+
 /** A width within `min-width` and `max-width` — the minimum winning — the
  *  intrinsic ones among them where `ctx` is there to measure them. */
 export function clampWidth(
@@ -7611,7 +7630,12 @@ function keywordWidth(
   containingWidth: number,
   stretchRoom = containingWidth,
 ): number {
-  const of = keyword === 'stretch' ? stretchRoom : containingWidth;
+  // an absolutely positioned box's is what its insets leave of its
+  // containing block (`STRETCH_ROOM`)
+  const of =
+    keyword === 'stretch'
+      ? (positionedRoom(box) ?? stretchRoom)
+      : containingWidth;
   const room = Math.max(0, of - box.marginLeft - box.marginRight);
   const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
   if (!sized) return width;
@@ -11649,6 +11673,13 @@ function positionedIn(
       Math.max(0, clampHeight(box, fill) - box.verticalExtra),
     );
   } else INSET_HEIGHT.delete(box);
+  // the room a `stretch` width or limit fills: what its insets leave of
+  // its containing block, an `auto` one none — or from its static
+  // position, where it has neither (CSS Position 3, 4.1)
+  STRETCH_ROOM.set(
+    box,
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
+  );
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -11712,7 +11743,8 @@ function positionedIn(
   // it has neither
   if (
     style.heightKeyword === 'stretch' ||
-    style.minHeightKeyword === 'stretch'
+    style.minHeightKeyword === 'stretch' ||
+    style.maxHeightKeyword === 'stretch'
   ) {
     STRETCH_TOP.set(
       box,
@@ -15098,9 +15130,16 @@ export function restickWithin(scroller: Box): boolean {
  *  which placed each sticky box as though its container were scrolled to
  *  its start. Answers the sticky boxes the viewport keeps, in tree order,
  *  an outer one ahead of one in it — but for one in a box fixed to the
- *  viewport, which no scroll of it moves. Given `moved`, only down the
+ *  viewport, which no scroll of it moves: that one is placed here against
+ *  the viewport as it is at rest, which is where it stays (`fixedPort`),
+ *  as Chromium places it (crbug.com/1019142). Given `moved`, only down the
  *  boxes in it (`Blockers.moved`), where every sticky box is. */
-function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
+function restickAll(
+  root: Box,
+  moved?: ReadonlySet<Box>,
+  /** The viewport, in the coordinates a box fixed to it is laid out in. */
+  fixedPort?: { x: number; y: number; width: number; height: number },
+): Box[] | null {
   let viewport: Box[] | null = null;
   const visit = (box: Box, port: Box | null, fixed: boolean): void => {
     for (const child of box.children) {
@@ -15108,6 +15147,7 @@ function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
       if (child.style.position === 'sticky' && stickyBox(child)) {
         if (port) restick(child, port);
         else if (!fixed) (viewport ??= []).push(child);
+        else if (fixedPort) restickToViewport([child], fixedPort);
       }
       visit(
         child,
