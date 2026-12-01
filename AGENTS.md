@@ -6451,56 +6451,71 @@ list.
   goes into the head (`_noteCsp`, from `_childList`) and kept after it
   goes: **anything new that opens a connection from a page asks
   `connectAllowed` first**, which is where `fetch` would join it.
-- **A page's WebSocket is the standard's state over a seam that opens
-  nothing by default** (`websocket.ts` in the page, `sockets.ts` on the
-  host, `HtmlScripts.webSocket`, `NO_WEBSOCKET`, `src/html/socket.ts`). The
-  ops are `ws…` and the entries `__ws…`, which no other op starts with; a
-  socket is a number and a binary message base64. **What the page reads is
-  kept in the realm** — `readyState`, `bufferedAmount`, `protocol` — and the
-  host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
-  `__wsClosed`): nothing is asked across the bridge. A seam answers how many
-  bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
-  task after a send and while some wait. **A seam's `failed` is the page's
-  `error` and `close` of 1006**, every failure alike, and anything new the
-  host refuses — a bad port, mixed content, `connect-src` — goes through
-  `_fail`, before the seam is asked. **A seam that answers while it is
-  asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
-  hears `open` inside the constructor that has not returned. A worker's
-  sockets cross its thread as a `SocketProxy` and a `SocketRelay`
-  (`socket-relay.ts`, `{ kind: 'ws' }`), and a worker's open socket keeps
-  its page out of the back-forward cache through `PageWorkers.connected`,
-  as the page's own does through `DomHost.connected`.
-  `HtmlNetwork.webSockets(page)` is the runtime's `WebSocket`, whose
-  constructor takes `{ protocols, headers }` on Node 22 and later and on
-  Bun, so the handshake carries the opener's `Origin`, the network's
-  `User-Agent` and the jar's cookies; the `Set-Cookie` it is answered with
-  is read only where undici publishes it (`undici:websocket:open`, Node 24
-  and later), and stored before the page hears `open`. **Anything new the
-  adapter tells waits behind `open`** (`held`), since the cookie is stored
-  a microtask after the runtime's `open` event. **And an `error` is the
-  socket's end**, told as `failed` there, whatever `close` comes after it:
-  Node 22's undici fires none after a refused handshake, and a socket that
-  waited for one hung in CONNECTING. **A `wss:` socket goes over the
-  `undici` peer's `WebSocket` where it is 8.11.2 or later**
-  (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
-  alone, so a socket to a server that speaks only HTTP/2 never opened, which
-  was every one of WPT's `?wpt_flags=h2` variants. The package's is an
-  extended CONNECT where the server says it takes one (RFC 8441) and asks
-  again over HTTP/1.1 alone where it does not, as a browser does, and only
-  from 8.11.2 does a refused one fail rather than hang (nodejs/undici#5751,
-  #5873). It stands in for the runtime's own alone (`webSocketIsRuntimes`),
-  as the `fetch` does, so a test's `WebSocket` on the global is asked; and
-  where the runtime has none, Node 20, nothing stands in. `http2: false`
-  keeps sockets to the runtime's. **Each socket has an HTTP/2 connection of
-  its own**, an `Agent` that goes as it closes, as one over HTTP/1.1 has,
-  and never the page's: a connection's flow-control window is every
-  stream's on it, and undici compresses nothing it sends, so a socket that
-  streams holds back the requests beside it, and a server that never gives
-  the window back stops all of them at 64 KB. WPT's h2 server never
-  acknowledges what a stream received, which browsers stay under by
-  compressing; on one connection for the process, every socket after
-  `Send-65K-data`'s stalled. Anything new that puts a socket on a shared
-  connection meets that first.
+- **A prefetch is the network's, and belongs to the document that asked**
+  (`speculation-rules.ts`, `DomHost._speculate`, `HtmlNetwork.prefetch`). The
+  host reads a page's rule sets and decides what to prefetch; the bytes go
+  through `scripts.prefetch`, whose default asks for nothing, so "Nothing is
+  fetched, by construction" holds and `supports('speculationrules')` is true all
+  the same. What comes back is a number, which the document hands its network
+  with every navigation it starts (`HtmlNavigationSource.prefetched`), and
+  `HtmlNetwork.document` answers from it before anything else. Two things are
+  load-bearing. **A prefetch answers only a navigation that names its number**,
+  never one by its URL alone: another document's navigation to the same URL is
+  no use of it (WPT's `different-initiators`). And **anything new that makes a
+  navigation for a page passes `navigationSource()`**, or the page's prefetches
+  never reach its network.
+
+**A page's WebSocket is the standard's state over a seam that opens
+nothing by default** (`websocket.ts` in the page, `sockets.ts` on the
+host, `HtmlScripts.webSocket`, `NO_WEBSOCKET`, `src/html/socket.ts`). The
+ops are `ws…` and the entries `__ws…`, which no other op starts with; a
+socket is a number and a binary message base64. **What the page reads is
+kept in the realm** — `readyState`, `bufferedAmount`, `protocol` — and the
+host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
+`__wsClosed`): nothing is asked across the bridge. A seam answers how many
+bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
+task after a send and while some wait. **A seam's `failed` is the page's
+`error` and `close` of 1006**, every failure alike, and anything new the
+host refuses — a bad port, mixed content, `connect-src` — goes through
+`_fail`, before the seam is asked. **A seam that answers while it is
+asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
+hears `open` inside the constructor that has not returned. A worker's
+sockets cross its thread as a `SocketProxy` and a `SocketRelay`
+(`socket-relay.ts`, `{ kind: 'ws' }`), and a worker's open socket keeps
+its page out of the back-forward cache through `PageWorkers.connected`,
+as the page's own does through `DomHost.connected`.
+`HtmlNetwork.webSockets(page)` is the runtime's `WebSocket`, whose
+constructor takes `{ protocols, headers }` on Node 22 and later and on
+Bun, so the handshake carries the opener's `Origin`, the network's
+`User-Agent` and the jar's cookies; the `Set-Cookie` it is answered with
+is read only where undici publishes it (`undici:websocket:open`, Node 24
+and later), and stored before the page hears `open`. **Anything new the
+adapter tells waits behind `open`** (`held`), since the cookie is stored
+a microtask after the runtime's `open` event. **And an `error` is the
+socket's end**, told as `failed` there, whatever `close` comes after it:
+Node 22's undici fires none after a refused handshake, and a socket that
+waited for one hung in CONNECTING. **A `wss:` socket goes over the
+`undici` peer's `WebSocket` where it is 8.11.2 or later**
+(`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
+alone, so a socket to a server that speaks only HTTP/2 never opened, which
+was every one of WPT's `?wpt_flags=h2` variants. The package's is an
+extended CONNECT where the server says it takes one (RFC 8441) and asks
+again over HTTP/1.1 alone where it does not, as a browser does, and only
+from 8.11.2 does a refused one fail rather than hang (nodejs/undici#5751,
+#5873). It stands in for the runtime's own alone (`webSocketIsRuntimes`),
+as the `fetch` does, so a test's `WebSocket` on the global is asked; and
+where the runtime has none, Node 20, nothing stands in. `http2: false`
+keeps sockets to the runtime's. **Each socket has an HTTP/2 connection of
+its own**, an `Agent` that goes as it closes, as one over HTTP/1.1 has,
+and never the page's: a connection's flow-control window is every
+stream's on it, and undici compresses nothing it sends, so a socket that
+streams holds back the requests beside it, and a server that never gives
+the window back stops all of them at 64 KB. WPT's h2 server never
+acknowledges what a stream received, which browsers stay under by
+compressing; on one connection for the process, every socket after
+`Send-65K-data`'s stalled. Anything new that puts a socket on a shared
+connection meets that first.
+
 - **A page's WebRTC is the realm's semantics over the seam's protocol**
   (`webrtc.ts`, `datachannel.ts` and `mediastream.ts` in the page;
   `peers.ts` and `media-sources.ts` on the host; `HtmlScripts.webRTC` and

@@ -14053,8 +14053,8 @@ export function installDom(
 
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
-     *  `classic`, `module` and `importmap`, Chrome's `speculationrules`
-     *  left out, since nothing here reads one. */
+     *  `classic`, `module`, `importmap` and `speculationrules`, whose
+     *  prefetch rules the host runs (nav-speculation). */
     static supports(type: Any = undefined): boolean {
       if (arguments.length < 1) {
         throw new TypeError(
@@ -14062,7 +14062,12 @@ export function installDom(
         );
       }
       const t = str(type);
-      return t === 'classic' || t === 'module' || t === 'importmap';
+      return (
+        t === 'classic' ||
+        t === 'module' ||
+        t === 'importmap' ||
+        t === 'speculationrules'
+      );
     }
     /** Its child text content: the data of its text children, and none of
      *  what an element in it holds (HTML 4.12.1). */

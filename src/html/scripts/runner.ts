@@ -404,6 +404,8 @@ export class ScriptRunner {
         ? _link.parent.host.documentReferrerPolicy()
         : referrerPolicyOfHeaders(headers);
     if (_link?.frame) this.host.frameParent = _link.parent.host;
+    // the rule sets a top-level document's response names
+    if (!_link) this.host.speculationRulesHeader(headers);
     // its Content Security Policies: its response's, or, for a document of
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
@@ -1026,7 +1028,13 @@ export class ScriptRunner {
     const module = type === 'module';
     // nor one of a type it runs none of (step 8): given a type it runs
     // later, and moved, it runs then
-    if (type !== 'importmap' && !module && !isClassicScriptType(type)) {
+    const rules = type === 'speculationrules';
+    if (
+      type !== 'importmap' &&
+      !rules &&
+      !module &&
+      !isClassicScriptType(type)
+    ) {
       this.host.unstarted(request.element);
       return;
     }
@@ -1039,8 +1047,9 @@ export class ScriptRunner {
     const prepared = this.host.nodeDocument(request.element);
     if (prepared !== this.host.document) return;
     // the specifiers the page's modules import by name, from here on: as
-    // the parser meets it, and inline only, as HTML has it
-    if (type === 'importmap') {
+    // the parser meets it, and inline only, as HTML has it — and the same of
+    // a speculation rule set, whose rules the host runs (`addSpeculationRules`)
+    if (type === 'importmap' || rules) {
       // an external one is no import map and is its element's `error`, a
       // task later (HTML 4.12.1.1, step 26.2)
       if (scriptUrlOf(request.element) !== null) {
@@ -1063,6 +1072,16 @@ export class ScriptRunner {
           { sourceFile: this.host.url },
         )
       ) {
+        return;
+      }
+      if (rules) {
+        const error = this.host.addSpeculationRules(
+          request.element,
+          request.text,
+        );
+        if (error !== null) {
+          this._options.log('warn', `speculation rules: ${error}`);
+        }
         return;
       }
       this.engine.importMap(request.text, this.host.documentBaseUrl());
