@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
   movesBreaks,
@@ -133,6 +134,13 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** `font-optical-sizing: none`, which ntk takes as the run's own and
+   *  sets no `opsz` from the size for; absent for `auto`. */
+  opticalSizing?: 'none';
+  /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
+   *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
+   *  any other run, and for an `oblique` that says none, which is 14deg. */
+  angle?: number;
   /** The value on each axis `font-variation-settings` names (CSS Fonts 4,
    *  7.7), which the engine sets the face at, over what the weight and the
    *  width set a face of the document's at (`axes.ts`); absent for
@@ -288,6 +296,20 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .metrics(size) as FaceMetrics;
     height = faceLineHeight(small);
     baseline = ascentOnLine(small.ascent, small.descent, height);
+    // and the face that sets the mark, where it is another: an annotation's
+    // line of `line-height: normal` is as tall as the glyphs on it, and a
+    // face with no ● falls back to one that has it (WPT's
+    // text-emphasis-position-*, whose references are rubies in Ahem)
+    const mark = emphasisMark(run);
+    const first = mark ? markLayout(fonts, run, mark, size).lines[0] : null;
+    // (only where it is taller: the same face's line shares its leading
+    // otherwise than the strut does, and moves nothing)
+    if (first && first.height > height + 0.01) {
+      const above = Math.max(baseline, first.baseline);
+      const below = Math.max(height - baseline, first.height - first.baseline);
+      height = above + below;
+      baseline = above;
+    }
   } catch {
     // a face nothing answers for keeps the guesses
   }
@@ -3517,13 +3539,22 @@ function breaksOwnWay(items: readonly Item[]): boolean {
   return false;
 }
 
-/** Whether a box's text is Chinese or Japanese by its content language. */
+/** Whether a box's text is in the Chinese or Japanese writing system, by
+ *  its content language (`CJK_WRITING`). */
 function writtenInCjk(box: Box): boolean {
   for (let at: Box | null = box; at; at = at.parent) {
-    if (at.el) return /^(ja|zh)(-|$)/i.test(languageOf(at.el));
+    if (at.el) return CJK_WRITING.test(languageOf(at.el));
   }
   return false;
 }
+
+/**
+ * A language tag of the Chinese or Japanese writing system (CSS Text 3, 1.3):
+ * its script subtag where it has one, `en-Hrkt` being Japanese and `ja-Hang`
+ * not, and else its language (WPT's writing-system-line-break-*).
+ */
+const CJK_WRITING =
+  /^(?:(?:ja|zh)(?:-(?![a-z]{4}(?:-|$))|$)|[a-z]{2,3}-(?:jpan|hrkt|hira|kana|hani|hans|hant|bopo)(?:-|$))/i;
 
 /** The joined text of a paragraph's text items. */
 function textOfItems(items: readonly Item[]): string {
@@ -3548,7 +3579,10 @@ function breakRulesOf(
       anywhere: style.lineBreakAnywhere,
       wraps: !item.control && wraps(style),
       lineBreak: style.lineBreak,
-      cjk: CJK_HYPHENS.test(item.run.text) && writtenInCjk(item.box),
+      cjk:
+        (CJK_HYPHENS.test(item.run.text) ||
+          (style.lineBreak === 'loose' && LOOSE_CJK.test(item.run.text))) &&
+        writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
     });
@@ -6784,7 +6818,7 @@ function standsUpright(style: ComputedStyle): boolean {
   return (
     (style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr') &&
-    (style.textOrientation === 'upright' || style.textCombineUpright)
+    (style.textOrientation === 'upright' || style.textCombineUpright !== 'none')
   );
 }
 
@@ -7906,11 +7940,15 @@ function uprightItems(
     if (
       mode === 'horizontal-tb' ||
       mode === 'sideways-rl' ||
-      mode === 'sideways-lr' ||
-      style.textOrientation === 'sideways'
+      mode === 'sideways-lr'
     ) {
       continue;
     }
+    if (style.textCombineUpright !== 'none' && item.run.text) {
+      items[i] = combinedItem(item, fonts, fontOf(style));
+      continue;
+    }
+    if (style.textOrientation === 'sideways') continue;
     const pieces = uprightPieces(
       item,
       style.textOrientation === 'upright',
@@ -7922,6 +7960,107 @@ function uprightItems(
     i += pieces.length - 1;
   }
 }
+
+/**
+ * A run `text-combine-upright` combines (CSS Writing Modes 4, 9.1): one
+ * upright cell of an em, as an upright character is, its text laid out
+ * across the page in it, a composition no line breaks inside. Text wider
+ * than an em is compressed first by the face's own narrower forms, half,
+ * third and quarter widths (`hwid`, `twid`, `qwid`), the first that fits,
+ * as Chrome and Firefox compress it (9.1.1); what no form fits is set
+ * smaller, since ntk draws no glyph scaled across. `letter-spacing` does
+ * not apply inside it.
+ */
+function combinedItem(
+  item: Extract<Item, { kind: 'text' }>,
+  fonts: FontsLike,
+  face: Face,
+): Extract<Item, { kind: 'text' }> {
+  const text = item.run.text;
+  const em = item.run.size ?? 16;
+  let units = 0;
+  for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
+  // the cell is an em along the line however wide the text is: spaced
+  // apart, or together, by what is left, and again by what the engine's
+  // spacing came to past an em, which it rounds. Its hair is taken off,
+  // not added as an upright character's is, since a line's part is
+  // rounded up to a 64th of a pixel (`PARAGRAPH_FIT`), and an em and a
+  // hair would come to a 64th more than the em an upright glyph takes
+  const per = Math.max(1, units);
+  const plain: TextRun = { ...item.run, text };
+  const width = (spacing: number) =>
+    fonts.layout([{ ...plain, letterSpacing: spacing }], face, {}).width;
+  let spacing = (em - width(0)) / per;
+  spacing += (em - width(spacing)) / per;
+  const run: TextRun = {
+    ...plain,
+    letterSpacing: spacing - HAIR,
+    nowrap: item.box,
+  };
+  setUpright(run, combinedGlyph(fonts, item.run, text));
+  return { ...item, run };
+}
+
+/** A combined text laid out across the page as it is drawn, in the
+ *  first of the face's width forms it fits an em in. Kept per face and
+ *  text, as an upright character's glyph is. */
+function combinedGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  text: string,
+): TextLayoutLike {
+  let kept = COMBINED.get(fonts);
+  if (!kept) COMBINED.set(fonts, (kept = new Map()));
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${text}`;
+  const cached = kept.get(key);
+  if (cached) return cached;
+  const em = run.size ?? 16;
+  const face = {
+    family: run.family,
+    size: run.size,
+    weight: run.weight,
+    style: run.style,
+    color: run.color,
+  };
+  const set = (
+    features: Record<string, number>,
+    size = run.size,
+    chars = text,
+  ) =>
+    fonts.layout(
+      [
+        {
+          ...face,
+          size,
+          text: chars,
+          features: { ...run.features, ...features },
+        },
+      ],
+      { ...face, size },
+      {},
+    );
+  const fits = (layout: TextLayoutLike) => layout.width <= em + 0.5;
+  const compress = (chars: string): TextLayoutLike | null => {
+    for (const form of [null, 'hwid', 'twid', 'qwid']) {
+      const tried = set(form ? { [form]: 1 } : {}, run.size, chars);
+      if (fits(tried)) return tried;
+    }
+    return null;
+  };
+  // and full-width forms as the half-width ones they stand for, whose
+  // narrower forms a face has (9.1.1's "full-width" glyphs)
+  const half = text.replace(/[\uff01-\uff5e]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) - 0xfee0),
+  );
+  const glyph =
+    compress(text) ??
+    (half !== text ? compress(half) : null) ??
+    set({}, (em * em) / set({}).width);
+  kept.set(key, glyph);
+  return glyph;
+}
+
+const COMBINED = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
 
 /** Whether a code point goes with the character before it: a combining
  *  mark, a variation selector, a joiner or what it joins, a skin tone. */
@@ -8190,6 +8329,9 @@ export function runFor(
   if (style.fontStyle !== 'normal') {
     const slant = slantOf(style);
     if (slant !== 'italic') run.slant = slant as 'oblique' | 'italic-only';
+    if (slant === 'oblique' && style.fontStyleAngle !== null) {
+      run.angle = style.fontStyleAngle;
+    }
   }
   // set only where there are marks, which few runs have
   if (style.passiveInherited['text-emphasis-style']) {
@@ -8207,6 +8349,10 @@ export function runFor(
   // them (`axes.ts` puts them over what a face of the document's is set at)
   if (style.fontVariationSettings) {
     run.variations = style.fontVariationSettings;
+  }
+  // and where the size is to set no optical size (CSS Fonts 4, 4.6)
+  if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
+    run.opticalSizing = 'none';
   }
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
