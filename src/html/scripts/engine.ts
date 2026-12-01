@@ -167,6 +167,10 @@ export interface EngineOptions {
   /** The outermost entry is done: the moment to hand the tree's changes
    *  to `<Html>`, once a task. */
   settled(): void;
+  /** A `<script type=module>`'s graph is evaluating, as it starts (`true`)
+   *  and once its synchronous part is over (`false`): HTML's
+   *  ignore-destructive-writes counter, which the host keeps. */
+  evaluating?(on: boolean): void;
   /** Which global the context has: its own object (`DONT_CONTEXTIFY`),
    *  one over an object with no prototype, or the first where the runtime
    *  keeps a script's `var`s in it (`createPageContext`) — the default.
@@ -1559,12 +1563,14 @@ export class ScriptEngine {
     this.call('__task', null);
     const mark = this._enter();
     let done: Promise<void>;
+    this._options.evaluating?.(true);
     try {
       done = module.evaluate({ timeout: this._ceiling });
     } catch (error) {
       this._fault(error);
       return false;
     } finally {
+      this._options.evaluating?.(false);
       this._leave(mark);
       if (!this._depth && !this._disposed) this._options.settled();
     }

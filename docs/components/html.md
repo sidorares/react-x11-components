@@ -1119,6 +1119,29 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   held to `script-src` as any inline script is, one with a `src` is its
   element's `error`, and one that is not a JSON object is reported as a
   `SyntaxError` or a `TypeError`. A map's `integrity` is not read;
+- **speculation rules** (`<script type="speculationrules">`, and the
+  `Speculation-Rules` header of a top-level document) prefetch through
+  `scripts.prefetch`, which `HtmlNetwork.prefetch` answers.
+  `HTMLScriptElement.supports('speculationrules')` is true whether or not a
+  host hands one in; with none, nothing is fetched.
+  A list rule's URLs and the links a document rule matches (`href_matches`,
+  `selector_matches`, `and`, `or`, `not`, through shadow trees) are each
+  asked for once, where the rule's eagerness is `immediate` or `eager`.
+  `moderate` and `conservative`, which wait for a hover or a press, ask for
+  nothing yet, and `prerender` rules are read and prerender nothing.
+  Only an `https:` URL with no credentials in it is prefetched, a
+  cross-site one only under a referrer policy that sends no more than an
+  origin there, and none that `requires` an anonymous client IP across
+  sites.
+  The prefetch goes with `Sec-Purpose: prefetch` and
+  `Sec-Speculation-Tags`, is kept whole for five minutes, and answers one
+  navigation the document that asked starts: to its URL, or to one its
+  response's `No-Vary-Search` makes the same, a navigation while it is on
+  its way waiting for it where the rule's `expects_no_vary_search` says
+  it will be.
+  A response other than 2xx answers nothing.
+  An external rule set is its element's `error`, and an inline one is held
+  to `script-src`;
 - a page's own requests — `fetch`, an asynchronous `XMLHttpRequest`, a frame's
   document, a worker's script — go through `scripts.fetch`, a request of any
   method and the response whatever its status, after the engine has held the
@@ -8421,6 +8444,16 @@ by the box's writing mode, and a contained box in a vertical one is as wide as
 its intrinsic width says, where its width is its block size.
 Inline-size containment holds such a box down the page, where its lines run:
 it is as tall as `contain-intrinsic-inline-size` says, or as its edges alone.
+`auto` before a length or `none` is the box's last remembered size that way,
+where it has one, while `content-visibility` skips the box's contents (CSS
+Sizing 4, 5.4): the content box its element last came to with its contents laid
+out, taken at the rendering update's resize step, as an inline and a block size,
+each only where `auto` is said that way.
+Under `contain: size` alone the length stands, and the size is still taken.
+It is kept through a `display: none` and a change of display type, and is
+forgotten at the next step once the element leaves its document or keeps a box
+with no `auto`, and at once where a layout reads it for a box with none, as
+Chromium has it.
 A table caption takes every containment, a cell all but size containment, and
 the rest of a table's inner parts none.
 Layout and paint containment make the box a formatting context, a stacking

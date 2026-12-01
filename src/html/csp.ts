@@ -143,8 +143,9 @@ const unbracketed = (host: string): string =>
 
 /** A host-source's host part matched (6.7.2.10, "host-part match"). */
 function hostMatches(pattern: string, host: string): boolean {
-  const p = pattern.toLowerCase();
-  const h = unbracketed(host);
+  // a name written with its root's dot is the same name, on either side
+  const p = pattern.toLowerCase().replace(/(?<=[^.])\.$/, '');
+  const h = unbracketed(host).replace(/(?<=[^.])\.$/, '');
   if (p.startsWith('*')) return h.endsWith(p.slice(1));
   return unbracketed(p) === h;
 }
@@ -181,7 +182,7 @@ function pathMatches(path: string | undefined, url: Parsed): boolean {
 }
 
 const HOST_SOURCE =
-  /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::(\*|\d+))?(\/[^?#]*)?$/i;
+  /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?|\[[0-9a-f:.]+\])(?::(\*|\d+))?(\/[^?#]*)?$/i;
 
 /** A host-source matched against a URL (6.7.2.8). */
 function hostSourceMatches(
