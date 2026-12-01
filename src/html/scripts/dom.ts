@@ -35199,6 +35199,7 @@ export function installDom(
       this._url = str(url);
       this._headers = new Headers();
       this._response = null;
+      this._made = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
@@ -35271,6 +35272,7 @@ export function installDom(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
           this._response = response;
+          this._made = null;
           this._status = response.status;
           this._statusText = response.statusText;
           this._responseURL = response.url;
@@ -35370,6 +35372,7 @@ export function installDom(
         this._status = 0;
         this._statusText = '';
         this._response = null;
+        this._made = null;
         if (error?.name === 'TimeoutError') throw error;
         throw new DOMException(
           `Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${url}'.`,
@@ -35377,6 +35380,7 @@ export function installDom(
         );
       }
       this._response = response;
+      this._made = null;
       this._status = response.status;
       this._statusText = response.statusText;
       this._responseURL = response.url;
@@ -35461,23 +35465,25 @@ export function installDom(
       const type = this.responseType;
       if (type === '' || type === 'text') return this.responseText;
       if (this.readyState !== 4) return null;
-      if (type === 'json') {
-        try {
-          return JSON.parse(this._text);
-        } catch {
-          return null;
+      return this._responseObject(() => {
+        if (type === 'json') {
+          try {
+            return JSON.parse(this._text);
+          } catch {
+            return null;
+          }
         }
-      }
-      if (type === 'arraybuffer') return this._raw.slice().buffer;
-      if (type === 'blob') {
-        // its type is the final MIME type as it serializes, which keeps the
-        // case of what its parameters say, where `Blob`'s constructor
-        // lowercases what it is given (XHR 3.6.9, "get a blob response")
-        const blob = new Blob([this._raw]);
-        blob._type = serializeMime(this._finalMime());
-        return blob;
-      }
-      return null;
+        if (type === 'arraybuffer') return this._raw.slice().buffer;
+        if (type === 'blob') {
+          // its type is the final MIME type as it serializes, which keeps
+          // the case of what its parameters say, where `Blob`'s constructor
+          // lowercases what it is given (XHR 3.6.9, "get a blob response")
+          const blob = new Blob([this._raw]);
+          blob._type = serializeMime(this._finalMime());
+          return blob;
+        }
+        return this._documentResponse();
+      });
     }
     /** The body's bytes, which `arraybuffer` and `blob` are made of. */
     _raw: Uint8Array = new Uint8Array(0);
@@ -35499,14 +35505,52 @@ export function installDom(
         call('decodeResponse', base64OfBytes(bytes), charset),
       ).slice(1);
     }
-    get responseXML(): null {
-      return null;
+    get responseXML(): Any {
+      const type = this.responseType;
+      if (type !== '' && type !== 'document') {
+        throw new DOMException(
+          "Failed to read the 'responseXML' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'document'.",
+          'InvalidStateError',
+        );
+      }
+      if (this.readyState !== 4) return null;
+      return this._responseObject(() => this._documentResponse());
+    }
+    /** XHR 3.6.9's "response object": what `response` and `responseXML` make
+     *  of a body is made once, and the same object is answered after, a
+     *  failure as much as a success. */
+    _made: { value: Any } | null = null;
+    _responseObject(make: () => Any): Any {
+      if (!this._made) this._made = { value: make() };
+      return this._made.value;
+    }
+    /** XHR 3.6.9, "document response": HTML only where a document was asked
+     *  for, XML for an XML MIME type, and nothing for any other or for markup
+     *  that is not well-formed. */
+    _documentResponse(): Any {
+      if (!this._response) return null;
+      const mime = this._finalMime();
+      const essence = `${mime.type}/${mime.subtype}`;
+      const html = essence === 'text/html';
+      const xml =
+        essence === 'text/xml' ||
+        essence === 'application/xml' ||
+        mime.subtype.endsWith('+xml');
+      if (!html && !xml) return null;
+      if (html && this.responseType === '') return null;
+      if (html) return wrap(Number(call('parseDocument', this._text)));
+      const id = call('parseXml', this._text, essence, 'strict');
+      if (id === null || id === undefined || id === '') return null;
+      const made = wrap(Number(id));
+      Object.setPrototypeOf(made, XMLDocument.prototype);
+      return made;
     }
     /** The request failed, timed out or was aborted: done, and said so. */
     _fail(type: 'error' | 'timeout' | 'abort'): void {
       this._status = 0;
       this._statusText = '';
       this._response = null;
+      this._made = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._state(4);

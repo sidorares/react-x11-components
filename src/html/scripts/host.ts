@@ -6922,6 +6922,9 @@ export class DomHost {
       // XML, parsed and serialized, and XPath over the tree
       case 'parseXml': {
         const xml = xmlTree(text(a));
+        // an `XMLHttpRequest`'s document is none at all where the markup is
+        // not well-formed (XHR 3.6.9, "document response")
+        if (!xml.wellFormed && text(c) === 'strict') return null;
         const kids = xml.wellFormed ? xml.kids : [parserError()];
         const doc = new Document(kids);
         for (const kid of kids) kid.parent = doc;
