@@ -197,11 +197,15 @@ export function contentLength(
 }
 
 /** Whether the runtime's `fetch` failed parsing the response, which a
- *  browser may well have read. */
+ *  browser may well have read. Node 22's undici reads a `Content-Length`
+ *  given twice as the two joined, and fails the body as no match for that
+ *  length rather than the head as unparsed: asked again, a body really cut
+ *  short fails here as well (`lenientFetch`). */
 export function parseFailed(error: unknown): boolean {
   const cause = (error as { cause?: { name?: string; code?: unknown } })?.cause;
   return (
     cause?.name === 'HTTPParserError' ||
+    cause?.code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' ||
     (typeof cause?.code === 'string' && cause.code.startsWith('HPE_'))
   );
 }
