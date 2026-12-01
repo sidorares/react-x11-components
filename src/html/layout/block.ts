@@ -248,7 +248,12 @@ import {
   readsPercentBase,
   replacedMinimum,
 } from './flex.js';
-import { finishCaptions, givenHeight, layoutTable } from './table.js';
+import {
+  COLLAPSED_HEIGHT,
+  finishCaptions,
+  givenHeight,
+  layoutTable,
+} from './table.js';
 import { MATH_ROLES, MATH_WIDTHS, mathml } from './math-boxes.js';
 import { layoutMathAt } from './math.js';
 import { collapseEdges } from './collapse.js';
@@ -7034,6 +7039,9 @@ export function finishHeight(box: Box, contentHeight: number): void {
         ? specified
         : specified + box.verticalExtra;
     box.height = Math.max(clampHeight(box, outer, content), content);
+    // less what its rows taken out were given of it
+    const gone = COLLAPSED_HEIGHT.get(box);
+    if (gone) box.height = Math.max(content, box.height - gone);
     return;
   }
   if (specified === null && box.style.aspectRatio) {
@@ -10651,12 +10659,13 @@ function rectCorners(r: CbRect): [number, number][] {
 function transformProjection(b: Box, at: CbRect) {
   const style = b.style;
   const origin = style.transformOrigin;
-  const ox = at.x + resolve(origin[0], at.width, 0);
-  const oy = at.y + resolve(origin[1], at.height, 0);
+  const f = transformFrame(b, at.width, at.height);
+  const ox = at.x + f.x + resolve(origin[0], f.w, 0);
+  const oy = at.y + f.y + resolve(origin[1], f.h, 0);
   const oz = style.transformOriginZ;
   const m =
-    matrix4Of(style, at.width, at.height, offsetMatrixOf(b)) ??
-    lift(matrixOf(style, at.width, at.height, offsetMatrixOf(b)));
+    matrix4Of(style, f.w, f.h, offsetMatrixOf(b)) ??
+    lift(matrixOf(style, f.w, f.h, offsetMatrixOf(b)));
   let placed = multiply4(
     translate4(ox, oy, oz),
     multiply4(m, translate4(-ox, -oy, -oz)),
@@ -13840,12 +13849,41 @@ export { transformed };
 
 /** How far a box's transform moves it — `translate`, and the translation
  *  its `transform` comes to with its turns and scales: a percentage is of
- *  its own border box (CSS Transforms 1, 7). The rest of the transform is
- *  paint's (`placedMatrix`). */
+ *  its reference box (`transformFrame`; CSS Transforms 1, 7). The rest of
+ *  the transform is paint's (`placedMatrix`). */
 export function translationOf(box: Box, style = box.style): [number, number] {
   if (!transformed(style)) return [0, 0];
-  const m = matrixOf(style, box.width, box.height, offsetMatrixOf(box));
+  const f = transformFrame(box);
+  const m = matrixOf(style, f.w, f.h, offsetMatrixOf(box));
   return [m[4], m[5]];
+}
+
+/**
+ * The reference box of a box's transform, from its border box's corner (CSS
+ * Transforms 1, 4, `transform-box`): its content box for `content-box`, and
+ * for `fill-box`, which is `content-box` for a box with a CSS layout box;
+ * its border box for the rest, `stroke-box` and `view-box` being
+ * `border-box` there. What a transform's percentages, `transform-origin`
+ * among them, are of. `w` and `h` are the border box's, a fragment's where
+ * columns cut the box.
+ */
+export function transformFrame(
+  box: Box,
+  w = box.width,
+  h = box.height,
+): { x: number; y: number; w: number; h: number } {
+  const which = box.style.passive['transform-box'];
+  if (which !== 'content-box' && which !== 'fill-box') {
+    return { x: 0, y: 0, w, h };
+  }
+  const x = box.borderLeft + box.padLeft;
+  const y = box.borderTop + box.padTop;
+  return {
+    x,
+    y,
+    w: Math.max(0, w - x - box.borderRight - box.padRight),
+    h: Math.max(0, h - y - box.borderBottom - box.padBottom),
+  };
 }
 
 /**
@@ -13975,8 +14013,9 @@ export function placedMatrix(box: Box): Placed | null {
   const linear = solid ? null : linearOf(style, offsetMatrixOf(box));
   if (!solid && !linear) return null;
   const origin = style.transformOrigin;
-  const ox = box.x + resolve(origin[0], box.width, 0);
-  const oy = box.y + resolve(origin[1], box.height, 0);
+  const f = transformFrame(box);
+  const ox = box.x + f.x + resolve(origin[0], f.w, 0);
+  const oy = box.y + f.y + resolve(origin[1], f.h, 0);
   return linear ? about(linear, ox, oy) : projectedMatrix(box, ox, oy);
 }
 
@@ -13997,10 +14036,11 @@ export function fragmentMatrix(
   const linear = linearOf(style, offsetMatrixOf(box));
   if (!linear) return null;
   const origin = style.transformOrigin;
+  const f = transformFrame(box, piece.width, piece.height);
   return about(
     linear,
-    piece.x + resolve(origin[0], piece.width, 0),
-    piece.y + resolve(origin[1], piece.height, 0),
+    piece.x + f.x + resolve(origin[0], f.w, 0),
+    piece.y + f.y + resolve(origin[1], f.h, 0),
   );
 }
 
@@ -14026,7 +14066,8 @@ const NOWHERE: Placed = [0, 0, 0, 0, 0, 0];
  */
 function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
   const style = box.style;
-  const m = matrix4Of(style, box.width, box.height, offsetMatrixOf(box))!;
+  const f = transformFrame(box);
+  const m = matrix4Of(style, f.w, f.h, offsetMatrixOf(box))!;
   if (Math.abs(determinant4(m)) < 1e-20) return NOWHERE;
   const [tx, ty] = translation4(m);
   const oz = style.transformOriginZ;

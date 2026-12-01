@@ -60,6 +60,8 @@ import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
+import { serverTimingOf } from '../resource-timing.js';
+import { integrityMatches } from './integrity.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
 import type { ServiceClient } from './sw-registry.js';
@@ -345,6 +347,7 @@ export class ScriptRunner {
     if (modified) this.host.lastModified = Date.parse(modified[1]);
     const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
     if (refresh) this.host.refresh = refresh[1];
+    this.host.serverTiming = serverTimingOf(headers);
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
@@ -404,6 +407,8 @@ export class ScriptRunner {
         ? _link.parent.host.documentReferrerPolicy()
         : referrerPolicyOfHeaders(headers);
     if (_link?.frame) this.host.frameParent = _link.parent.host;
+    // the rule sets a top-level document's response names
+    if (!_link) this.host.speculationRulesHeader(headers);
     // its Content Security Policies: its response's, or, for a document of
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
@@ -1026,7 +1031,13 @@ export class ScriptRunner {
     const module = type === 'module';
     // nor one of a type it runs none of (step 8): given a type it runs
     // later, and moved, it runs then
-    if (type !== 'importmap' && !module && !isClassicScriptType(type)) {
+    const rules = type === 'speculationrules';
+    if (
+      type !== 'importmap' &&
+      !rules &&
+      !module &&
+      !isClassicScriptType(type)
+    ) {
       this.host.unstarted(request.element);
       return;
     }
@@ -1039,8 +1050,9 @@ export class ScriptRunner {
     const prepared = this.host.nodeDocument(request.element);
     if (prepared !== this.host.document) return;
     // the specifiers the page's modules import by name, from here on: as
-    // the parser meets it, and inline only, as HTML has it
-    if (type === 'importmap') {
+    // the parser meets it, and inline only, as HTML has it — and the same of
+    // a speculation rule set, whose rules the host runs (`addSpeculationRules`)
+    if (type === 'importmap' || rules) {
       // an external one is no import map and is its element's `error`, a
       // task later (HTML 4.12.1.1, step 26.2)
       if (scriptUrlOf(request.element) !== null) {
@@ -1063,6 +1075,16 @@ export class ScriptRunner {
           { sourceFile: this.host.url },
         )
       ) {
+        return;
+      }
+      if (rules) {
+        const error = this.host.addSpeculationRules(
+          request.element,
+          request.text,
+        );
+        if (error !== null) {
+          this._options.log('warn', `speculation rules: ${error}`);
+        }
         return;
       }
       this.engine.importMap(request.text, this.host.documentBaseUrl());
@@ -1913,6 +1935,17 @@ export class ScriptRunner {
     }
     const judged = judgeScript(loaded, sent, origin, mode, module, type);
     if (!judged) return null;
+    // a body that is not what its element's `integrity` says is a network
+    // error (SRI 3.3.5), as is one that cannot be checked, another origin's
+    // with no CORS; a script's that is is reported by hash where a policy
+    // asks (CSP 3, "potentially report hash")
+    const integrity = element?.attribs.integrity ?? '';
+    if (integrity && !integrityMatches(integrity, judged.text, !judged.muted)) {
+      return null;
+    }
+    if (csp.destination === 'script' && this.host.csp.policies.length) {
+      this.host.csp.reportHash(sent, judged.text, judged.muted);
+    }
     // a module's response may set what its own imports are fetched under
     // (HTML's "create a JavaScript module script")
     const headers =

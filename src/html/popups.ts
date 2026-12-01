@@ -39,6 +39,10 @@ export interface HtmlNavigationSource {
   /** Serialized: `null` for an opaque origin. */
   readonly origin: string;
   readonly user: boolean;
+  /** What the document has prefetched (`HtmlScripts.prefetch`), the
+   *  numbers its host answered: a navigation it starts may be answered by
+   *  one of them (`HtmlNetwork.document`). */
+  readonly prefetched?: readonly number[];
 }
 
 export interface HtmlPopup {

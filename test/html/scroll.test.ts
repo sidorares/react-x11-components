@@ -2097,3 +2097,34 @@ test("a grid's tracks are in what it scrolls, with its end padding past them, wh
   node.scrollElementTo(el(node, 'b'), { x: 30, y: 20 });
   assert.deepEqual(size('b'), [150, 150]);
 });
+
+metric(
+  'a local background scrolls with what the container holds, and is cut to its padding box',
+  async () => {
+    const doc =
+      '<style>body{margin:0}' +
+      '#s{height:100px;overflow:hidden;border:10px solid transparent;' +
+      'background:linear-gradient(#ff0000 0 60px,#0000ff 60px) local border-box}' +
+      '#t{height:100px;overflow:hidden;margin-top:10px;' +
+      'background:linear-gradient(#ff0000 0 60px,#0000ff 60px)}' +
+      '.in{height:300px}</style>' +
+      '<div id="s"><div class="in"></div></div>' +
+      '<div id="t"><div class="in"></div></div>';
+    const { el: node, result } = await renderScrolled(doc, 400);
+    await expectPixel(result.ctx, 50, 25, '#ff0000', {
+      message: 'the top of the local background at first',
+    });
+    node.scrollElementTo(el(node, 's'), { y: 50 });
+    node.scrollElementTo(el(node, 't'), { y: 50 });
+    await act();
+    await expectPixel(result.ctx, 50, 25, '#0000ff', {
+      message: 'the local background moved up with the content',
+    });
+    await expectPixel(result.ctx, 50, 5, '#ffffff', {
+      message: 'and nothing of it under the border',
+    });
+    await expectPixel(result.ctx, 50, 135, '#ff0000', {
+      message: 'a scroll background stays where the box is',
+    });
+  },
+);

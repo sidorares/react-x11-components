@@ -14053,8 +14053,8 @@ export function installDom(
 
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
-     *  `classic`, `module` and `importmap`, Chrome's `speculationrules`
-     *  left out, since nothing here reads one. */
+     *  `classic`, `module`, `importmap` and `speculationrules`, whose
+     *  prefetch rules the host runs (nav-speculation). */
     static supports(type: Any = undefined): boolean {
       if (arguments.length < 1) {
         throw new TypeError(
@@ -14062,7 +14062,12 @@ export function installDom(
         );
       }
       const t = str(type);
-      return t === 'classic' || t === 'module' || t === 'importmap';
+      return (
+        t === 'classic' ||
+        t === 'module' ||
+        t === 'importmap' ||
+        t === 'speculationrules'
+      );
     }
     /** Its child text content: the data of its text children, and none of
      *  what an element in it holds (HTML 4.12.1). */
@@ -20951,10 +20956,18 @@ export function installDom(
     /** What the document's fonts are for this context, its id with them: a
      *  canvas in a page, or the document for an `OffscreenCanvas`. Null in a
      *  worker, which has none. Asked once a task, since a face landing or a
-     *  canvas's `dir` can change them between any two. */
+     *  canvas's `dir` can change them between any two, and again where the
+     *  tree changed since, as a `lang` set in the task may have. */
     _textNow(): Any {
+      if (this._textAsked !== undefined && this._textAskedAt !== opEdits) {
+        this._textAsked = undefined;
+      }
       if (this._textAsked === undefined) {
-        const owner = this._canvas._id ?? document._id;
+        this._textAskedAt = opEdits;
+        // a transferred canvas's placeholder, whose language an `inherit`
+        // takes (HTML 4.12.5.1.8), else the document's
+        const owner =
+          this._canvas._id ?? this._canvas._placeholder?._id ?? document._id;
         const raw = call('canvasTextNow', owner);
         const now = typeof raw === 'string' ? raw.split(',') : null;
         this._textAsked = now && {
@@ -20970,6 +20983,7 @@ export function installDom(
       return this._textAsked;
     }
     _textAsked: Any;
+    _textAskedAt = -1;
     /** A string's setting as it crosses, which `textSetting` reads. */
     _textSetting(direction: string, language = ''): string {
       const state = this._state;
@@ -21463,6 +21477,10 @@ export function installDom(
           if (font) {
             this._state.font = font.text;
             this._state[FONT_SIZE] = font.size;
+            // a font is a shorthand of the capitals too, as Chrome sets
+            // them: the capitals it writes, which `canvas-text.ts` reads off
+            // it, stand for a `fontVariantCaps` put back to `normal`
+            this._state.fontVariantCaps = 'normal';
           }
           return;
         }
@@ -25425,12 +25443,21 @@ export function installDom(
     }
   }
   class CSSGroupingRule extends CSSRule {
+    /** Its `cssRules`, kept (`[SameObject]`), and the text they are of. */
+    _childList: Any = null;
+    _childText: string | null = null;
     get cssRules(): Any {
-      return ruleList(
+      if (this._childList && this._childText === this._text) {
+        return this._childList;
+      }
+      this._childList = syncRules(
+        this._childList,
         JSON.parse(String(call('cssRules', blockOf(this._text)))),
         this.parentStyleSheet,
         this,
       );
+      this._childText = this._text;
+      return this._childList;
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
@@ -25829,21 +25856,43 @@ export function installDom(
     if (p.media) out += ` ${p.media}`;
     return `${out};`;
   };
+  /** A `data:` URL's text, which needs no fetch, or null for any other. */
+  const dataUrlText = (url: string): string | null => {
+    const m = /^data:([^,]*),([\s\S]*)$/i.exec(url);
+    if (!m) return null;
+    try {
+      return /;\s*base64\s*$/i.test(m[1])
+        ? atob(decodeURIComponent(m[2]))
+        : decodeURIComponent(m[2]);
+    } catch {
+      return null;
+    }
+  };
   class CSSImportRule extends CSSRule {
     override _type = 3;
-    /** Cached once asked: the sheet it imports, or null where the host
-     *  has none (not yet fetched, or failed). */
-    _sheet: Any = undefined;
+    /** Kept once made: the sheet it imports. None while the host has no
+     *  text for it (not yet fetched, or failed), which is asked again. */
+    _sheet: Any = null;
     get styleSheet(): Any {
-      if (this._sheet !== undefined) return this._sheet;
+      if (this._sheet) return this._sheet;
       const href = this.href;
-      if (!href) return (this._sheet = null);
-      const text = call('importedCss', href);
-      if (text == null || text === false || text === '') {
-        return (this._sheet = null);
+      if (!href) return null;
+      // its URL against the sheet that imports it, as it was fetched
+      let url = href;
+      try {
+        const parent = this.parentStyleSheet;
+        url = new URL(href, parent?.href ?? document.baseURI).href;
+      } catch {
+        // no URL: the host's answer, or none
       }
+      let text = call('importedCss', url);
+      if (typeof text !== 'string') text = dataUrlText(url);
+      // an empty sheet is a sheet
+      if (typeof text !== 'string') return null;
       const sheet = new CSSStyleSheet();
       sheet._ownerRule = this;
+      // the rule's media is the sheet's (CSSOM 6.4.5)
+      sheet._mediaList = this.media;
       sheet._rules = JSON.parse(
         String(call('cssRules', str(text))),
       ) as string[];
@@ -25933,13 +25982,23 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    _childList: Any = null;
+    _childText: string | null = null;
     get cssRules(): Any {
-      const rules = this._frames().map((text, i) => {
-        const rule = ruleOf(text, this.parentStyleSheet, this);
+      if (this._childList && this._childText === this._text) {
+        return this._childList;
+      }
+      this._childList = syncRules(
+        this._childList,
+        this._frames(),
+        this.parentStyleSheet,
+        this,
+      );
+      this._childText = this._text;
+      this._childList[LIST].items.forEach((rule: Any, i: number) => {
         rule._index = i;
-        return rule;
       });
-      return listMade(CSSRuleList, rules, null, false, null);
+      return this._childList;
     }
     get length(): number {
       return this._frames().length;
@@ -26265,8 +26324,14 @@ export function installDom(
     if (at < 0) return;
     sheet.deleteRule(at);
     sheet.insertRule(text, at);
+    // the same rule, in the same sheet: `deleteRule` let it go
+    rule._parentSheet = sheet;
     const list = sheet.cssRules;
-    if (list && list[at] !== rule) list[LIST].items[at] = rule;
+    if (list && list[at] !== rule) {
+      const made = list[LIST].items[at];
+      if (made) made._parentSheet = null;
+      list[LIST].items[at] = rule;
+    }
   };
   /** What an `@page` rule declares (CSSOM 6.4.6, CSS Paged Media 3): its
    *  margins, `size` and `page-orientation`, and nothing else. */
@@ -26968,12 +27033,49 @@ export function installDom(
     rule._parent = parent;
     return rule;
   };
-  const ruleList = (texts: string[], sheet: Any, parent: Any): Any => {
-    const rules: Any[] = [];
-    for (const text of texts) {
-      if (!droppedRule(text)) rules.push(ruleOf(text, sheet, parent));
+  /**
+   * A rule list's items made `texts`' rules again, in `list` where there is
+   * one, since a list of rules is `[SameObject]` (CSSOM 6.4.2): a rule whose
+   * text is still there is the same object, in order, unless `fresh` says
+   * every rule is new (`replaceSync`), and one no longer there is let go
+   * (`detachRule`).
+   */
+  const syncRules = (
+    list: Any,
+    texts: string[],
+    sheet: Any,
+    parent: Any,
+    fresh = false,
+  ): Any => {
+    const old: Any[] = list ? list[LIST].items : [];
+    const pool = new Map<string, Any[]>();
+    if (!fresh) {
+      for (const rule of old) {
+        const kept = pool.get(rule._text);
+        if (kept) kept.push(rule);
+        else pool.set(rule._text, [rule]);
+      }
     }
-    return listMade(CSSRuleList, rules, null, false, null);
+    const items: Any[] = [];
+    const used = new Set<Any>();
+    for (const text of texts) {
+      if (droppedRule(text)) continue;
+      const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
+      used.add(rule);
+      items.push(rule);
+    }
+    for (const rule of old) if (!used.has(rule)) detachRule(rule);
+    if (!list) return listMade(CSSRuleList, items, null, false, null);
+    list[LIST].items = items;
+    return list;
+  };
+  /** A rule taken out of its sheet or its parent: neither is its any more
+   *  (CSSOM 6.4.3, "remove a CSS rule"), nor are they of what it holds. */
+  const detachRule = (rule: Any): void => {
+    rule._parentSheet = null;
+    rule._parent = null;
+    const held = rule._childList;
+    if (held) for (const child of held[LIST].items) detachRule(child);
   };
   /** The one rule a text is, for `insertRule`. */
   const oneRule = (text: string): string => {
@@ -27011,6 +27113,8 @@ export function installDom(
     _hostAt: number[] = [];
     _hostCount = 0;
     _list: Any = null;
+    /** The `_rules` its `_list` was made of: an edit makes a new array. */
+    _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
     /** The number the host has it by, from the first time a shadow root
@@ -27049,8 +27153,10 @@ export function installDom(
       else if (this._owner)
         call('sheetDisabled', this._owner._id, this._disabled);
     }
+    // an element taken out of its document takes its sheet with it (HTML
+    // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
-      return this._owner;
+      return this._owner?.isConnected ? this._owner : null;
     }
     get href(): Any {
       if (this._ownerRule) {
@@ -27104,7 +27210,10 @@ export function installDom(
         }
       }
       if (this._rules) {
-        this._list ??= ruleList(this._rules, this, null);
+        if (!this._list || this._listOf !== this._rules) {
+          this._list = syncRules(this._list, this._rules, this, null);
+          this._listOf = this._rules;
+        }
         return this._list;
       }
       const answer = String(call('sheetRules', owner._id, this._version));
@@ -27112,7 +27221,7 @@ export function installDom(
         const cut = answer.indexOf('\u0000');
         this._version = Number(answer.slice(0, cut));
         const texts = JSON.parse(answer.slice(cut + 1)) as string[];
-        this._list = ruleList(texts, this, null);
+        this._list = syncRules(this._list, texts, this, null);
         this._hostAt = [];
         texts.forEach((text, i) => {
           if (!droppedRule(text)) this._hostAt.push(i);
@@ -27135,8 +27244,11 @@ export function installDom(
             'IndexSizeError',
           );
         }
-        this._rules.splice(at, 0, one);
-        this._list = null;
+        this._rules = [
+          ...this._rules.slice(0, at),
+          one,
+          ...this._rules.slice(at),
+        ];
         if (this._constructed) readopt(this);
         return at;
       }
@@ -27189,8 +27301,15 @@ export function installDom(
             'IndexSizeError',
           );
         }
-        this._rules.splice(at, 1);
-        this._list = null;
+        // the rule it lists at the index, where it lists every rule
+        const items = this._listOf === this._rules && this._list?.[LIST].items;
+        const gone = items && items.length === this._rules.length && items[at];
+        this._rules = this._rules.filter((_, i) => i !== at);
+        if (gone) {
+          this._list[LIST].items.splice(at, 1);
+          this._listOf = this._rules;
+          detachRule(gone);
+        }
         if (this._constructed) readopt(this);
         return;
       }
@@ -27202,7 +27321,9 @@ export function installDom(
         );
       }
       const hostAt = map[at];
+      const gone = this._list?.[LIST].items[at];
       const answer = String(call('sheetDelete', this._owner._id, hostAt));
+      if (gone) detachRule(gone);
       map.splice(at, 1);
       for (let i = 0; i < map.length; i += 1) if (map[i] > hostAt) map[i] -= 1;
       this._hostCount -= 1;
@@ -27233,7 +27354,11 @@ export function installDom(
       this._rules = (
         JSON.parse(String(call('cssRules', str(text)))) as string[]
       ).filter((rule) => !/^@import\b/i.test(rule));
-      this._list = null;
+      // every rule new, in the list it had (`[SameObject]`)
+      if (this._list) {
+        this._list = syncRules(this._list, this._rules, this, null, true);
+        this._listOf = this._rules;
+      }
       readopt(this);
     }
     replace(text: Any): Promise<Any> {
@@ -36402,7 +36527,10 @@ export function installDom(
         encodedBodySize: 0,
         decodedBodySize: 0,
         responseStatus: 200,
-        serverTiming: [],
+        // what its response said in `Server-Timing` (Server Timing, 4)
+        serverTiming: resourceTiming.internals.serverTimings(
+          JSON.parse(String(call('serverTiming', doc._id) ?? '[]')),
+        ),
         unloadEventStart: 0,
         unloadEventEnd: 0,
         domInteractive: 0,
@@ -40417,6 +40545,89 @@ export function installDom(
     return live;
   };
 
+  /** The connection queue of each database name (IndexedDB 3, 2.1.1): an
+   *  open or a delete runs once every one asked before it has finished,
+   *  its upgrade and its `success` or `error` included. A step is handed
+   *  the call that starts the next. */
+  const IDB_QUEUES = new Map<string, (() => void)[]>();
+  const idbEnqueue = (name: string, run: (next: () => void) => void): void => {
+    let queue = IDB_QUEUES.get(name);
+    if (!queue) IDB_QUEUES.set(name, (queue = []));
+    const q = queue;
+    const next = (): void => {
+      q.shift();
+      if (q.length) q[0]();
+      else IDB_QUEUES.delete(name);
+    };
+    q.push(() => setTimer(() => run(next), 0, [], false));
+    if (q.length === 1) q[0]();
+  };
+  /** What waits for a database's other connections to close: the open or
+   *  the delete at the head of its queue, one at a time. */
+  const IDB_AWAITING = new WeakMap<object, () => void>();
+  /** A connection whose `close()` was called and none of whose
+   *  transactions is still under way (IndexedDB 3, "close a database
+   *  connection"). */
+  const idbFullyClosed = (db: Any): boolean =>
+    db._closed && !idbLive(db._data).some((tx: Any) => tx._db === db);
+  /** `then` once every connection in `others` is closed; told again as a
+   *  connection closes and as a transaction finishes. */
+  const idbWhenClosed = (data: IdbData, others: Any[], then: () => void) => {
+    const check = (): void => {
+      if (!others.every(idbFullyClosed)) return;
+      IDB_AWAITING.delete(data);
+      then();
+    };
+    IDB_AWAITING.set(data, check);
+    check();
+  };
+  const idbClosing = (data: IdbData): void => IDB_AWAITING.get(data)?.();
+  /** Tells the other open connections a version is changing, then — in
+   *  the task after, once their listeners' microtasks have run — the
+   *  request that it is `blocked`, where one of them is still open
+   *  (IndexedDB 3, 5.1 and 5.3), and goes on once all of them have
+   *  closed. */
+  const idbVersionChange = (
+    data: IdbData,
+    request: Any,
+    except: Any,
+    oldVersion: number,
+    newVersion: number | null,
+    then: () => void,
+  ): void => {
+    const others = [...data.connections].filter(
+      (c: Any) => c !== except && !c._closed,
+    );
+    if (!others.length) {
+      idbWhenClosed(data, others, then);
+      return;
+    }
+    // the check is queued before the events are fired: a connection a
+    // listener closes in a microtask blocks nothing, and one it closes in
+    // a task of its own still does
+    setTimer(
+      () => {
+        if (others.some((c: Any) => !c._closed)) {
+          fireAt(
+            [request],
+            new IDBVersionChangeEvent('blocked', { oldVersion, newVersion }),
+          );
+        }
+        idbWhenClosed(data, others, then);
+      },
+      0,
+      [],
+      false,
+    );
+    for (const other of others) {
+      if (other._closed) continue;
+      fireAt(
+        [other],
+        new IDBVersionChangeEvent('versionchange', { oldVersion, newVersion }),
+      );
+    }
+  };
+
   class IDBDatabase extends EventTarget {
     _data: IdbData;
     _closed = false;
@@ -40434,24 +40645,38 @@ export function installDom(
     get objectStoreNames(): Any {
       return stringList(this._data.stores.keys());
     }
-    createObjectStore(name: Any, options: Any = {}): Any {
+    /** The upgrade a change to the schema is made in (IndexedDB 3, 4.4):
+     *  none, an `InvalidStateError`, and one no longer active — aborted,
+     *  or past the task it was active in — a `TransactionInactiveError`,
+     *  checked in that order and before anything the call was handed. */
+    _schema(what: string): Any {
       const tx = this._upgrade;
-      if (!tx || tx._finished) {
+      if (!tx) {
         throw new DOMException(
-          'A store is made only while the database is upgraded.',
+          `A store is ${what} only while the database is upgraded.`,
           'InvalidStateError',
         );
       }
+      if (tx._finished || !tx._active) {
+        throw new DOMException(
+          'The upgrade transaction is not active.',
+          'TransactionInactiveError',
+        );
+      }
+      return tx;
+    }
+    createObjectStore(name: Any, options: Any = {}): Any {
+      const tx = this._schema('made');
       const storeName = str(name);
+      const keyPath = options?.keyPath ?? null;
+      if (keyPath !== null && !validKeyPath(keyPath)) {
+        throw new DOMException('The key path is not valid.', 'SyntaxError');
+      }
       if (this._data.stores.has(storeName)) {
         throw new DOMException(
           `An object store named '${storeName}' already exists.`,
           'ConstraintError',
         );
-      }
-      const keyPath = options?.keyPath ?? null;
-      if (keyPath !== null && !validKeyPath(keyPath)) {
-        throw new DOMException('The key path is not valid.', 'SyntaxError');
       }
       const autoIncrement = !!options?.autoIncrement;
       if (autoIncrement && (keyPath === '' || Array.isArray(keyPath))) {
@@ -40471,12 +40696,7 @@ export function installDom(
       return tx.objectStore(storeName);
     }
     deleteObjectStore(name: Any): void {
-      if (!this._upgrade || this._upgrade._finished) {
-        throw new DOMException(
-          'A store is deleted only while the database is upgraded.',
-          'InvalidStateError',
-        );
-      }
+      this._schema('deleted');
       if (!this._data.stores.delete(str(name))) {
         throw new DOMException(
           `No object store named '${str(name)}'.`,
@@ -40524,6 +40744,7 @@ export function installDom(
     close(): void {
       this._closed = true;
       this._data.connections.delete(this);
+      idbClosing(this._data);
     }
   }
   handlers(IDBDatabase, ['abort', 'close', 'error', 'versionchange']);
@@ -40744,7 +40965,10 @@ export function installDom(
       request._result = result;
       request._error = null;
       this._activate();
-      fireAtRequest(this, [request], new Event('success'));
+      // its path is the transaction's and the database's as an error's
+      // is (IndexedDB 3, 4.2 "get the parent"): a listener capturing
+      // there hears it, though it does not bubble
+      fireAtRequest(this, [request, this, this._db], new Event('success'));
     }
     _schedule(): void {
       if (this._scheduled || this._finished) return;
@@ -40797,6 +41021,7 @@ export function installDom(
       const live = idbLive(data);
       live.splice(live.indexOf(this), 1);
       for (const waiter of this._waiters.splice(0)) waiter._schedule();
+      idbClosing(data);
     }
     /** What it changed, written to the host where it keeps databases:
      *  each record written or gone, and the stores as they are now. */
@@ -41019,50 +41244,59 @@ export function installDom(
         }
       } else theKey = checkKey(key);
       return this._tx._request(this, () => {
-        let k = theKey;
-        if (k === undefined) {
-          if (data.current > 2 ** 53) {
-            throw new DOMException(
-              'The key generator is spent.',
-              'ConstraintError',
-            );
-          }
-          k = data.current;
-          data.current += 1;
-          if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
-        } else if (
-          data.autoIncrement &&
-          typeof k === 'number' &&
-          k >= data.current
-        ) {
-          data.current = Math.floor(k) + 1;
-        }
-        const at = findKey(data, k);
-        if (at.found && add) {
-          throw new DOMException(
-            'A record with that key is in the store already.',
-            'ConstraintError',
-          );
-        }
-        for (const index of data.indexes.values()) {
-          if (!index.unique) continue;
-          for (const ik of indexKeys(index, clone)) {
-            const taken = data.records.some(
-              (r) =>
-                cmpKey(r.key, k) !== 0 &&
-                indexKeys(index, r.value).some((x) => cmpKey(x, ik) === 0),
-            );
-            if (taken) {
+        // a store that fails leaves the key generator where it was, as
+        // every browser has it: a put a unique index refuses takes no
+        // number from the add after it
+        const current = data.current;
+        try {
+          let k = theKey;
+          if (k === undefined) {
+            if (data.current > 2 ** 53) {
               throw new DOMException(
-                `Index '${index.name}' takes each key once.`,
+                'The key generator is spent.',
                 'ConstraintError',
               );
             }
+            k = data.current;
+            data.current += 1;
+            if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
+          } else if (
+            data.autoIncrement &&
+            typeof k === 'number' &&
+            k >= data.current
+          ) {
+            data.current = Math.floor(k) + 1;
           }
+          const at = findKey(data, k);
+          if (at.found && add) {
+            throw new DOMException(
+              'A record with that key is in the store already.',
+              'ConstraintError',
+            );
+          }
+          for (const index of data.indexes.values()) {
+            if (!index.unique) continue;
+            for (const ik of indexKeys(index, clone)) {
+              const taken = data.records.some(
+                (r) =>
+                  cmpKey(r.key, k) !== 0 &&
+                  indexKeys(index, r.value).some((x) => cmpKey(x, ik) === 0),
+              );
+              if (taken) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          }
+          if (at.found) data.records[at.i] = { key: k, value: clone };
+          else data.records.splice(at.i, 0, { key: k, value: clone });
+          return copyKey(k);
+        } catch (error) {
+          data.current = current;
+          throw error;
         }
-        if (at.found) data.records[at.i] = { key: k, value: clone };
-        else data.records.splice(at.i, 0, { key: k, value: clone });
-        return copyKey(k);
       });
     }
     get(query: Any): Any {
@@ -41122,14 +41356,26 @@ export function installDom(
     openKeyCursor(query?: Any, direction?: Any): Any {
       return openCursor(this, query, direction, false);
     }
-    createIndex(name: Any, keyPath: Any, options: Any = {}): Any {
+    /** What a change to its indexes checks first (IndexedDB 3, 4.5): an
+     *  upgrade, the store still there, then the transaction active. */
+    _schema(what: string): IdbStore {
       if (this._tx.mode !== 'versionchange') {
         throw new DOMException(
-          'An index is made only while the database is upgraded.',
+          `An index is ${what} only while the database is upgraded.`,
           'InvalidStateError',
         );
       }
       const data = this._data;
+      if (this._tx._finished || !this._tx._active) {
+        throw new DOMException(
+          'The upgrade transaction is not active.',
+          'TransactionInactiveError',
+        );
+      }
+      return data;
+    }
+    createIndex(name: Any, keyPath: Any, options: Any = {}): Any {
+      const data = this._schema('made');
       const indexName = str(name);
       if (data.indexes.has(indexName)) {
         throw new DOMException(
@@ -41156,13 +41402,7 @@ export function installDom(
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
-      if (this._tx.mode !== 'versionchange') {
-        throw new DOMException(
-          'An index is deleted only while the database is upgraded.',
-          'InvalidStateError',
-        );
-      }
-      if (!this._data.indexes.delete(str(name))) {
+      if (!this._schema('deleted').indexes.delete(str(name))) {
         throw new DOMException(
           `No index named '${str(name)}'.`,
           'NotFoundError',
@@ -41171,7 +41411,15 @@ export function installDom(
     }
     index(name: Any): Any {
       const indexName = str(name);
-      if (!this._data.indexes.has(indexName)) {
+      const data = this._data;
+      // a finished transaction hands out no index (IndexedDB 3, 4.5)
+      if (this._tx._finished) {
+        throw new DOMException(
+          'The transaction has finished.',
+          'InvalidStateError',
+        );
+      }
+      if (!data.indexes.has(indexName)) {
         throw new DOMException(
           `No index named '${indexName}'.`,
           'NotFoundError',
@@ -41660,56 +41908,50 @@ export function installDom(
         }
       }
       const request = new IDBOpenDBRequest();
-      setTimer(
-        () => {
-          let data = idbCurrent(dbName);
-          const old = data ? data.version : 0;
-          const target = wanted ?? (data ? data.version : 1);
-          if (target < old) {
-            request._done = true;
-            request._error = new DOMException(
-              `The requested version (${target}) is less than the existing version (${old}).`,
-              'VersionError',
-            );
-            fireAt(
-              [request],
-              new Event('error', { bubbles: true, cancelable: true }),
-            );
-            return;
-          }
-          if (!data) {
-            data = {
-              name: dbName,
-              version: 0,
-              stores: new Map(),
-              connections: new Set(),
-              stamp: 0,
-              active: 0,
-            };
-            idbDatabases.set(dbName, data);
-          }
-          const db = new IDBDatabase(data);
-          data.connections.add(db);
-          if (target === old) {
-            request._done = true;
-            request._result = db;
-            fireAt([request], new Event('success'));
-            return;
-          }
-          // the other connections are told, and this one is upgraded
-          for (const other of data.connections) {
-            if (other !== db && !other._closed) {
-              fireAt(
-                [other],
-                new IDBVersionChangeEvent('versionchange', {
-                  oldVersion: old,
-                  newVersion: target,
-                }),
-              );
-            }
-          }
+      idbEnqueue(dbName, (next) => {
+        let data = idbCurrent(dbName);
+        const old = data ? data.version : 0;
+        const target = wanted ?? (data ? data.version : 1);
+        if (target < old) {
+          request._done = true;
+          request._error = new DOMException(
+            `The requested version (${target}) is less than the existing version (${old}).`,
+            'VersionError',
+          );
+          fireAt(
+            [request],
+            new Event('error', { bubbles: true, cancelable: true }),
+          );
+          next();
+          return;
+        }
+        if (!data) {
+          data = {
+            name: dbName,
+            version: 0,
+            stores: new Map(),
+            connections: new Set(),
+            stamp: 0,
+            active: 0,
+          };
+          idbDatabases.set(dbName, data);
+        }
+        const db = new IDBDatabase(data);
+        data.connections.add(db);
+        if (target === old) {
+          request._done = true;
+          request._result = db;
+          fireAt([request], new Event('success'));
+          next();
+          return;
+        }
+        // the other connections are told, the request is blocked while
+        // one of them stays open, and this one is upgraded once all are
+        // closed
+        const known = data;
+        idbVersionChange(known, request, db, old, target, () => {
           const tx = new IDBTransaction(db, [], 'versionchange');
-          data.version = target;
+          known.version = target;
           db._upgrade = tx;
           request._transaction = tx;
           request._done = true;
@@ -41717,21 +41959,27 @@ export function installDom(
           tx._onDone = (ok: boolean) => {
             db._upgrade = null;
             request._transaction = null;
-            if (ok) {
+            // a connection closed while it was upgraded is no answer
+            // (IndexedDB 3, 4.1 "open a database connection", step 10.6)
+            if (ok && !db._closed) {
               fireAt([request], new Event('success'));
+              next();
               return;
             }
             db.close();
-            if (!old) idbDatabases.delete(dbName);
+            if (!ok && !old) idbDatabases.delete(dbName);
             request._result = undefined;
             request._error = new DOMException(
-              'The upgrade was aborted.',
+              ok
+                ? 'The connection was closed while it was upgraded.'
+                : 'The upgrade was aborted.',
               'AbortError',
             );
             fireAt(
               [request],
               new Event('error', { bubbles: true, cancelable: true }),
             );
+            next();
           };
           tx._activate();
           fireAtRequest(
@@ -41742,31 +41990,17 @@ export function installDom(
               newVersion: target,
             }),
           );
-        },
-        0,
-        [],
-        false,
-      );
+        });
+      });
       return request;
     }
     deleteDatabase(name: Any): Any {
       const dbName = str(name);
       const request = new IDBOpenDBRequest();
-      setTimer(
-        () => {
-          const data = idbDatabases.get(dbName);
-          const old = data ? data.version : 0;
-          for (const other of data?.connections ?? []) {
-            if (!other._closed) {
-              fireAt(
-                [other],
-                new IDBVersionChangeEvent('versionchange', {
-                  oldVersion: old,
-                  newVersion: null,
-                }),
-              );
-            }
-          }
+      idbEnqueue(dbName, (next) => {
+        const data = idbDatabases.get(dbName);
+        const old = data ? data.version : 0;
+        const remove = (): void => {
           idbDatabases.delete(dbName);
           if (idbPersists()) {
             try {
@@ -41784,11 +42018,11 @@ export function installDom(
               newVersion: null,
             }),
           );
-        },
-        0,
-        [],
-        false,
-      );
+          next();
+        };
+        if (data) idbVersionChange(data, request, null, old, null, remove);
+        else remove();
+      });
       return request;
     }
     databases(): Promise<Any[]> {
