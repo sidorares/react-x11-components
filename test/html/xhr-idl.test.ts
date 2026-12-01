@@ -74,3 +74,20 @@ test('a FormData and a ProgressEvent are shaped as Web IDL has them', async () =
     'event:3:9:true:false:TypeError',
   ]);
 });
+
+test('a FormData refuses null, takes a filename only with a blob, keeps a file’s date, and iterates its list as it stands', async () => {
+  const logs = await logged(
+    THROWS +
+      "console.log('null:' + throws(function () { new FormData(null) }) + ':' + throws(function () { new FormData(undefined) }));" +
+      "var f = new FormData(); console.log('name:' + throws(function () { f.append('a', 's', 'n') }) + ':' + throws(function () { f.set('a', 's', undefined) }));" +
+      "f.set('a', new File([], 'x', { lastModified: 123 }), 'y'); console.log('date:' + f.get('a').name + ':' + f.get('a').lastModified);" +
+      "var g = new FormData(); g.append('foo', '0'); g.append('baz', '1'); g.append('BAR', '2');" +
+      "var seen = []; for (var [k] of g) { seen.push(k); g.delete('baz'); } console.log('walk:' + seen.join(','));",
+  );
+  assert.deepEqual(logs, [
+    'null:TypeError:none',
+    'name:TypeError:TypeError',
+    'date:y:123',
+    'walk:foo,BAR',
+  ]);
+});

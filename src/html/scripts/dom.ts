@@ -40560,7 +40560,8 @@ export function installDom(
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
-      if (form === undefined || form === null) return;
+      // `null` is no `HTMLFormElement`: only an argument left out is none
+      if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
         throw new TypeError(
           "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
@@ -40676,23 +40677,42 @@ export function installDom(
         constructingEntryList.delete(form);
       }
     }
-    _value(value: Any, filename?: Any): Any {
+    /** An entry's value (XHR 5, "create an entry"): a string, or a file
+     *  — a blob made one, named `blob` or `filename`, a file renamed where
+     *  `filename` is given, keeping when it was last modified. Three
+     *  arguments are the overload that takes a blob, so a string or
+     *  anything else with a filename is a `TypeError`. */
+    _value(value: Any, filename: Any, overload: boolean): Any {
       if (value instanceof Blob) {
         return value instanceof File && filename === undefined
           ? value
           : new File([value], filename === undefined ? 'blob' : str(filename), {
               type: value.type,
+              ...(value instanceof File && {
+                lastModified: value.lastModified,
+              }),
             });
+      }
+      if (overload) {
+        throw new TypeError(
+          "Failed to execute on 'FormData': parameter 2 is not of type 'Blob'.",
+        );
       }
       return usv(value);
     }
     append(name: Any, value: Any, filename?: Any): void {
-      this._entries.push([usv(name), this._value(value, filename)]);
+      this._entries.push([
+        usv(name),
+        this._value(value, filename, arguments.length > 2),
+      ]);
     }
     set(name: Any, value: Any, filename?: Any): void {
       const key = usv(name);
       const at = this._entries.findIndex(([k]) => k === key);
-      const entry: [string, Any] = [key, this._value(value, filename)];
+      const entry: [string, Any] = [
+        key,
+        this._value(value, filename, arguments.length > 2),
+      ];
       if (at < 0) {
         this._entries.push(entry);
         return;
@@ -40715,16 +40735,22 @@ export function installDom(
     forEach(fn: Any, self?: Any): void {
       for (const [k, v] of this._entries) fn.call(self, v, k, this);
     }
+    // a pair iterator reads the list as it stands at each step, by index
+    // (Web IDL 3.7.10.1): what was taken out before it is skipped
+    *_walk(kind: number): Generator<Any> {
+      for (let i = 0; i < this._entries.length; i += 1) {
+        const [k, v] = this._entries[i];
+        yield kind === 0 ? [k, v] : kind === 1 ? k : v;
+      }
+    }
     entries(): Iterator<[string, Any]> {
-      return this._entries
-        .map((e) => [e[0], e[1]] as [string, Any])
-        [Symbol.iterator]();
+      return this._walk(0);
     }
     keys(): Iterator<string> {
-      return this._entries.map(([k]) => k)[Symbol.iterator]();
+      return this._walk(1);
     }
     values(): Iterator<Any> {
-      return this._entries.map(([, v]) => v)[Symbol.iterator]();
+      return this._walk(2);
     }
     [Symbol.iterator](): Iterator<[string, Any]> {
       return this.entries();
