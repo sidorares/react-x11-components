@@ -667,6 +667,7 @@ import type { ClipContext, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
+import { encodingOf } from './encoding.js';
 import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
@@ -3253,10 +3254,14 @@ export class HtmlViewNode extends Node {
     const hash = url ? url.indexOf('#') : -1;
     const given = url && hash >= 0 ? url.slice(0, hash) : url;
     const href = this._source.facts().base;
-    let base = href ? resolveUrl(href, given) : given;
+    // a query is in the document's encoding, `<base href>`'s as much as any
+    const charset = this._props().charset;
+    const encoding = (charset && encodingOf(charset)) || null;
+    const moved = this._urls.setEncoding(encoding);
+    let base = href ? resolveUrl(href, given, encoding) : given;
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
-    if (this._urls.setBase(base)) this._invalidate(Stale.Style);
+    if (this._urls.setBase(base) || moved) this._invalidate(Stale.Style);
     // the fragment the document's own script went to, over the prop's, for
     // as long as the document is the one it went there in
     const shown = this._shownFragment;
@@ -11009,11 +11014,16 @@ export class HtmlViewNode extends Node {
       // makes its content an inline box of floats and a footer that
       // clears them, and Chrome measures it from the floats' top
       const top = Math.min(block.y, CLEARED_FROM.get(block) ?? block.y);
+      const height = block.y + block.height - top;
+      // a block of no height gives it none, as Blink and Gecko have it: a
+      // `<span>` around an empty `<div>` is as wide as its lines (WPT's
+      // css/CSS2/normal-flow/block-in-inline-client-rects-001)
+      if (height <= 0) continue;
       bands.push({
         x: around.contentX,
         y: top,
         width: around.contentWidth,
-        height: block.y + block.height - top,
+        height,
       });
     }
     if (box.kind === 'break' && bands.length) {

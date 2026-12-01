@@ -368,6 +368,8 @@ export class ScriptRunner {
       if (on) this._delaying += 1;
       else this._delayed();
     };
+    // a window a page opened, whose focus is its own (`_autofocusFlush`)
+    this.host.auxiliary = !!slot?.auxiliary;
     // before its realm is made, which asks what context it is as it starts
     if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
       this.host.creator = popup.creator;

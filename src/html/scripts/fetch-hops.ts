@@ -28,6 +28,35 @@ export function originOf(url: string): string {
   }
 }
 
+/**
+ * Whether a `no-cors` response's `Cross-Origin-Resource-Policy` keeps it
+ * from `origin` (Fetch 3.7, "cross-origin resource policy internal check"):
+ * `same-origin` from any other origin, and `same-site` from another site,
+ * or from an insecure origin over https. Any other value, or none, keeps it
+ * from nothing; a response of the request's own origin is never kept.
+ * `site` is a host's registrable domain (`registrableSite`), passed in so
+ * this stays pure.
+ */
+export function corpBlocked(
+  origin: string,
+  url: string,
+  headers: [string, string][],
+  site: (host: string) => string,
+): boolean {
+  const field = headerOf(headers, 'cross-origin-resource-policy');
+  if (field === null) return false;
+  const policy = field.replace(/^[ \t]+|[ \t]+$/g, '');
+  if (policy !== 'same-origin' && policy !== 'same-site') return false;
+  const target = originOf(url);
+  if (origin !== 'null' && origin === target) return false;
+  if (policy === 'same-origin') return true;
+  if (origin === 'null' || target === 'null') return true;
+  const hostOf = (o: string) =>
+    o.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/:\d+$/, '');
+  if (site(hostOf(origin)) !== site(hostOf(target))) return true;
+  return !origin.startsWith('https:') && target.startsWith('https:');
+}
+
 /** A request CORS refused, which the page sees as a failed fetch and the
  *  console tells why. */
 export class CorsError extends Error {}
@@ -150,7 +179,30 @@ export function redirectOf(
   status: number,
   headers: [string, string][],
 ): string | null {
-  return REDIRECTS.has(status) ? headerOf(headers, 'location') : null;
+  if (!REDIRECTS.has(status)) return null;
+  const location = headerOf(headers, 'location');
+  return location === null ? null : locationText(location);
+}
+
+/**
+ * A `Location` field's bytes as a URL is parsed from: each byte past ASCII
+ * percent-encoded as it is, as every browser does it (whatwg/fetch#883), so
+ * `\xe2\x98\x83` is `%E2%98%83` and a byte that is no UTF-8, `\xff`, is
+ * `%FF`. A field is a byte a character as the runtime hands it over; a
+ * character past U+00FF, which a host may have decoded already, is its
+ * UTF-8 percent-encoded.
+ */
+export function locationText(field: string): string {
+  if (!/[^\x00-\x7f]/.test(field)) return field;
+  let out = '';
+  for (const ch of field) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x80) out += ch;
+    else if (code <= 0xff) {
+      out += '%' + code.toString(16).toUpperCase().padStart(2, '0');
+    } else out += encodeURIComponent(ch);
+  }
+  return out;
 }
 
 /** A request as it stands at a hop. */

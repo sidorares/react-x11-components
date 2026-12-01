@@ -1407,3 +1407,80 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
   assert.match(seen.at(-1)!, /^GET \/echo HTTP\/1\.1\r\n/);
   assert.match(seen.at(-1)!, /\r\nConnection: close\r\n/);
 });
+
+test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
+  // whatwg/fetch#883, as every browser does it: WPT's
+  // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
+  // characters, and went to `%C3%A2%C2%98%C2%83`
+  const { locationText, redirectOf } =
+    await import('../../src/html/scripts/fetch-hops.js');
+  assert.equal(locationText('top.txt?\xe2\x98\x83'), 'top.txt?%E2%98%83');
+  assert.equal(locationText('top.txt?%\xe2\x98\x83'), 'top.txt?%%E2%98%83');
+  assert.equal(locationText('top.txt?\xff'), 'top.txt?%FF', 'no UTF-8 at all');
+  assert.equal(locationText('a?%e2%98%83'), 'a?%e2%98%83', 'as it is');
+  assert.equal(locationText('a?☃'), 'a?%E2%98%83', 'decoded already');
+  assert.equal(
+    redirectOf(302, [['location', '/x?\xe9']]),
+    '/x?%E9',
+    'and a hop the page follows reads it so',
+  );
+
+  const server = createServer((req, res) => {
+    if (req.url === '/from') {
+      res.writeHead(302, { location: '/to?\xe2\x98\x83' });
+      res.end();
+    } else {
+      res.end(req.url);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ cookies: new CookieJar() });
+  const response = await network.request(
+    { url: `${base}/from`, method: 'GET', headers: [], body: null },
+    `${base}/`,
+    new AbortController().signal,
+  );
+  assert.equal(response.url, `${base}/to?%E2%98%83`);
+});
+
+test('a navigation a document starts is referred by it, under its policy, at each hop', async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.referer ?? '-'}`);
+    if (req.url === '/hop') {
+      res.writeHead(302, { location: '/end' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<p>end</p>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const from = `${origin}/from?q=1`;
+  await network.html(`${origin}/hop`, {
+    source: {
+      origin,
+      user: true,
+      referrer: from,
+      referrerPolicy: 'unsafe-url',
+    },
+  });
+  await network.html(`${origin}/end`, {
+    source: { origin, user: true, referrer: from, referrerPolicy: 'origin' },
+  });
+  await network.html(`${origin}/end`, {
+    source: { origin, user: true },
+  });
+  assert.deepEqual(seen, [
+    `/hop ${from}`,
+    `/end ${from}`,
+    `/end ${origin}/`,
+    '/end -',
+  ]);
+});

@@ -2940,3 +2940,29 @@ test('a table flex item is no smaller than its rows or its columns, and an absol
     'its auto margins centring it',
   );
 });
+
+test("a cell's align-content takes over from its vertical-align, and a caption's aligns it as a block's does", async () => {
+  // CSS Box Alignment 3, 5.1: a cell's `align-content` other than
+  // `normal` places its content as `vertical-align` would; it was read by
+  // no one, and `start` in a cell left the content in the middle (WPT's
+  // css-align/blocks/align-content-table-cell and
+  // align-content-block-display-coverage)
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:0}td{padding:0;height:50px;' +
+      'vertical-align:middle}div{height:20px}' +
+      'caption{height:40px;align-content:end}</style>' +
+      '<table><caption><div id="cap"></div></caption><tr>' +
+      '<td style="align-content:start"><div id="s"></div></td>' +
+      '<td style="align-content:unsafe end"><div id="e"></div></td>' +
+      '<td style="align-content:safe center"><div id="c"></div></td>' +
+      '<td><div id="m"></div></td></tr></table>',
+  );
+  const el = view(node);
+  const top = (id: string) => el.elementRect(findById(el.document, id)!)!.y;
+  // the caption 40 tall, its content at its end; the row under it
+  assert.strictEqual(top('cap'), 20);
+  assert.strictEqual(top('s'), 40);
+  assert.strictEqual(top('e'), 70);
+  assert.strictEqual(top('c'), 55);
+  assert.strictEqual(top('m'), 55);
+});
