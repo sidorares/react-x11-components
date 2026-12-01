@@ -43310,6 +43310,22 @@ export function installDom(
     return request;
   };
 
+  /** Whether this realm's document has an opaque origin, and so no
+   *  storage key: IndexedDB 3, 4.1 throws a `SecurityError` for it, since
+   *  every sandbox's databases would otherwise be the one `null`'s. A realm
+   *  whose host keeps no storage answers nothing, and is let be. */
+  const idbOpaque = (): boolean => {
+    try {
+      return call('storage', 'local', 'allowed') === false;
+    } catch {
+      return false;
+    }
+  };
+  const idbRefused = (): Any =>
+    new DOMException(
+      'Access to the IndexedDB API is denied in this context.',
+      'SecurityError',
+    );
   class IDBFactory {
     open(name: Any, version?: Any): Any {
       const dbName = str(name);
@@ -43320,6 +43336,7 @@ export function installDom(
           throw new TypeError('The version is not a whole number from 1.');
         }
       }
+      if (idbOpaque()) throw idbRefused();
       const request = new IDBOpenDBRequest();
       idbEnqueue(dbName, (next) => {
         let data = idbCurrent(dbName);
@@ -43409,6 +43426,7 @@ export function installDom(
     }
     deleteDatabase(name: Any): Any {
       const dbName = str(name);
+      if (idbOpaque()) throw idbRefused();
       const request = new IDBOpenDBRequest();
       idbEnqueue(dbName, (next) => {
         const data = idbDatabases.get(dbName);
@@ -43439,6 +43457,7 @@ export function installDom(
       return request;
     }
     databases(): Promise<Any[]> {
+      if (idbOpaque()) return Promise.reject(idbRefused());
       const all = new Map<string, number>();
       if (idbPersists()) {
         try {
