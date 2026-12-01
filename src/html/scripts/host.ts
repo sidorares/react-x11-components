@@ -170,6 +170,8 @@ import {
   childTextOf,
   scriptTextOf,
   setScriptText,
+  isQuirksDocument,
+  keepQuirks,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -10281,6 +10283,12 @@ export class DomHost {
         );
       case 'mediaType':
         return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+      case 'quirks': {
+        // a document made to show an image, a media file or text is in
+        // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
+        const doc = this._node(a) as Document;
+        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+      }
       case 'characterSet':
         return this._encodingOf(
           a ? (this._node(a) as Document) : this.document,
@@ -13263,7 +13271,7 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(srcdoc, true, !!this._seams.drawsFrames),
+          this._documentOf(srcdoc, true, !!this._seams.drawsFrames, true),
           'about:srcdoc',
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14210,12 +14218,17 @@ export class DomHost {
 
   /** Markup read as a document is, by the parser `<Html>` reads one with,
    *  and made a document's tree; its scripts never run where it goes. */
+  /** The document the last `_htmlTree` read its markup into, whose mode
+   *  `_documentOf` keeps. */
+  private _treeRead: Document | null = null;
+
   private _htmlTree(
     markup: string,
     live = false,
     declarative = true,
   ): ChildNode[] {
     const source = new HtmlSource();
+    this._treeRead = source.document;
     // a document scripts run in reads a `<noscript>`'s content as text, and
     // `DOMParser`'s, the one that attaches no shadow root, runs none
     source.setScripting(declarative);
@@ -15029,12 +15042,16 @@ export class DomHost {
     markup: string,
     document = false,
     live = false,
+    srcdoc = false,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
     const tree = this._htmlTree(markup, document && live, document);
     const doc = new Document([]);
     for (const kid of tree) DomUtils.appendChild(doc, kid);
+    // its mode is its parser's, but for an `iframe srcdoc` document, which
+    // is never in quirks mode (HTML 13.2.6.4.1)
+    if (!srcdoc && this._treeRead) keepQuirks(this._treeRead, doc);
     this._documents.add(doc);
     return doc;
   }

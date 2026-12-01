@@ -5573,6 +5573,22 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+- **A document's mode is its parser's** (`isQuirksDocument`, HTML
+  13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
+  which `compatMode` says and which makes the body, not the root, the
+  viewport's scrolling element where it scrolls nothing of its own
+  (`scrollingElement`, `_viewport`, CSSOM View 7). The parser's own document
+  is the page's, so **a document the host makes from what a parser read
+  takes the mode with `keepQuirks`**, as `_documentOf` does, but for an
+  `iframe srcdoc` document, which is never in quirks mode, and a document
+  made to show an image, a media file or text. Whether a body is
+  potentially scrollable reads its root's `overflow` as it computed, which
+  `getComputedStyle` answers too (`computedOverflowOf`): the style holds
+  `visible` once the value went to the viewport (`propagateOverflow`), so
+  **anything that answers a page a root's or a body's `overflow` reads
+  `computedOverflowOf`**, never the field. Nothing lays a quirks
+  document out otherwise yet: its tables, its body's height and its line
+  heights are a standards document's.
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
