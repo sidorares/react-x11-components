@@ -64,3 +64,24 @@ scripted(
     page.unmount();
   },
 );
+
+test('sanitizeNodes: an SVG attribute the parser keeps in lower case matches the configuration in its own case', () => {
+  const SVG = 'http://www.w3.org/2000/svg';
+  const nodes = parseFragment(
+    '<svg viewBox="0 0 1 1" foo="x"><set attributeName="href"></set></svg>',
+  );
+  const kept = sanitizeNodes(nodes, {
+    elements: [
+      { name: 'svg', namespace: SVG, removeAttributes: [] },
+      { name: 'set', namespace: SVG, removeAttributes: [] },
+    ],
+    attributes: [
+      { name: 'viewBox', namespace: null },
+      { name: 'attributeName', namespace: null },
+    ],
+    dataAttributes: false,
+    comments: false,
+    javascriptURLs: false,
+  });
+  assert.equal(getOuterHTML(kept), '<svg viewBox="0 0 1 1"><set/></svg>');
+});

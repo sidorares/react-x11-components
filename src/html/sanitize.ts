@@ -83,6 +83,20 @@ export function allowsAttribute(
   elementName: string,
   elementNamespace: string,
 ): boolean {
+  // HTML's parser keeps an SVG or MathML attribute's name in lower case
+  // where a browser's adjusts it (`viewBox`, `attributeName`), so a
+  // configuration's name is matched in any case on such an element
+  const fold = elementNamespace !== HTML_NS && local === local.toLowerCase();
+  const has = (
+    list: readonly SanitizerName[] | undefined,
+    name: string,
+    ns: string | null,
+  ): boolean =>
+    !!list?.some(
+      (a) =>
+        a.namespace === ns &&
+        (fold ? a.name.toLowerCase() === name : a.name === name),
+    );
   const own = config.elements?.find((e) =>
     same(e, elementName, elementNamespace),
   );
@@ -131,7 +145,7 @@ export function allowsAttribute(
   if (
     elementNamespace === SVG_NS &&
     ANIMATING.has(elementName) &&
-    local === 'attributeName' &&
+    local.toLowerCase() === 'attributename' &&
     namespace === null &&
     (value === 'href' || value === 'xlink:href')
   ) {
