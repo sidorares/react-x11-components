@@ -9251,8 +9251,11 @@ export class DomHost {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const canvas = this._canvasOf(a);
-        // and its language, which a context's `lang` of `inherit` takes
-        const language = canvas ? languageOf(canvas).replace(/,/g, '') : '';
+        // and its language, which a context's `lang` of `inherit` takes: a
+        // canvas element's, and for an `OffscreenCanvas`, whose owner is
+        // its document, the document element's (HTML 4.12.5.1.8)
+        const element = canvas ?? this._documentElementOf(a);
+        const language = element ? languageOf(element).replace(/,/g, '') : '';
         return `${fonts.generation},${fonts.direction(canvas)},${language}`;
       }
       case 'canvasMeasure': {
@@ -11638,6 +11641,14 @@ export class DomHost {
   private _canvasOf(id: Primitive): Element | null {
     const node = this._node(id) as Element;
     return node.attribs ? node : null;
+  }
+
+  /** The document element of the document `id` names, or null where it
+   *  names no document or the document has none. */
+  private _documentElementOf(id: Primitive): Element | null {
+    const node = this._node(id) as unknown as Element;
+    if (node.attribs || !Array.isArray(node.children)) return null;
+    return (node.children.find((child) => isTag(child)) as Element) ?? null;
   }
 
   /** Where what a `<foreignObject>` holds is drawn, through what the drawing
