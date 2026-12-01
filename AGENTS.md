@@ -4732,6 +4732,21 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A user's event is timed where it is dispatched, and ended by the next
+rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
+Event Timing 1). `dispatch` hands a trusted event of a kind it times
+(`TIMED_EVENTS`) to `timedDispatch`, which counts it
+(`performance.eventCounts`), notes when its listeners started and ended,
+works out its interaction and asks for a frame; the frame's start is its
+end. Three things are load-bearing. **Every user's event goes through
+`dispatch`**: one dispatched another way is neither counted nor timed, and
+anything new that dispatches a user's event of one of those kinds calls it.
+**A pointerdown is held until its pointerup**, which says its interaction
+(`releasePointer`), so its entry, and the first input it may be, is told
+then, with the duration its own update gave it. And **`event` entries are
+no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
+where `first-input` is.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the
