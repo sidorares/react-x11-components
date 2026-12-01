@@ -12,6 +12,8 @@
 // Light on purpose: `<Html>` imports it whether or not a document's scripts
 // run, and what it holds is types and pure functions.
 
+import type { ReferrerPolicy } from './referrer.js';
+
 /** What `window.open`'s third argument asks of a window's place and size. */
 export interface HtmlPopupFeatures {
   /** HTML's "check if a popup window is requested": a small window with no
@@ -43,6 +45,11 @@ export interface HtmlNavigationSource {
    *  numbers its host answered: a navigation it starts may be answered by
    *  one of them (`HtmlNetwork.document`). */
   readonly prefetched?: readonly number[];
+  /** The address its `Referer` is worked out from, the document's own, and
+   *  the policy it is worked out under (Referrer Policy 3, 8.3): absent,
+   *  none is sent. */
+  readonly referrer?: string | null;
+  readonly referrerPolicy?: ReferrerPolicy;
 }
 
 export interface HtmlPopup {
