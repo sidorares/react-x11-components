@@ -827,3 +827,19 @@ test("an oblique sets a face's slnt axis at its angle held to the rule, an itali
     'one object a point',
   );
 });
+
+test('font-optical-sizing: none is handed to the text engine with the run, which then sets no opsz from the size', async () => {
+  // css-fonts/variations/variable-opsz: since #2237 handed a page's axes to
+  // the engine, the reference's `'opsz' 12` reached it and the test's
+  // `font-optical-sizing: none` did not
+  const { node } = await render(
+    '<div style="font-optical-sizing: none"><p id="a">a</p>' +
+      '<p id="b" style="font-optical-sizing: auto">b</p></div><p id="c">c</p>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  assert.strictEqual(runFor('x', style('a')).opticalSizing, 'none');
+  assert.strictEqual(runFor('x', style('b')).opticalSizing, undefined);
+  assert.strictEqual(runFor('x', style('c')).opticalSizing, undefined);
+});

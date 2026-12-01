@@ -133,6 +133,9 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** `font-optical-sizing: none`, which ntk takes as the run's own and
+   *  sets no `opsz` from the size for; absent for `auto`. */
+  opticalSizing?: 'none';
   /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
    *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
    *  any other run, and for an `oblique` that says none, which is 14deg. */
@@ -8214,6 +8217,10 @@ export function runFor(
   // them (`axes.ts` puts them over what a face of the document's is set at)
   if (style.fontVariationSettings) {
     run.variations = style.fontVariationSettings;
+  }
+  // and where the size is to set no optical size (CSS Fonts 4, 4.6)
+  if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
+    run.opticalSizing = 'none';
   }
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
