@@ -4,6 +4,7 @@
 // the rules are the host's (`fetch-hops.ts`, `script-origin.ts`) and a page
 // can change anything the facade does.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -46,6 +47,9 @@ interface Page {
   status?: number;
   body?: string;
   headers?: [string, string][];
+  /** A body that never ends, a chunk at a time, which says when it is let
+   *  go. */
+  endless?: () => void;
 }
 
 /** A script's source, as a host that says where it came from hands it over. */
@@ -95,6 +99,9 @@ async function scene(
       redirected: false,
       headers: page.headers ?? [],
       body: page.body ?? '',
+      ...(page.endless && request.stream
+        ? { chunks: endless(page.endless) }
+        : {}),
     };
   };
   const fetch = async (request: FetchRequest): Promise<FetchResponse> => {
@@ -134,6 +141,19 @@ async function scene(
       : { backend: 'mock' as const },
   );
   return { logs, asked };
+}
+
+/** Chunks that never end, telling `done` as they are let go. */
+function endless(done: () => void): AsyncIterable<Uint8Array> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => new Promise<IteratorResult<Uint8Array>>(() => {}),
+      return: async () => {
+        done();
+        return { done: true, value: undefined };
+      },
+    }),
+  };
 }
 
 const JS: [string, string][] = [['content-type', 'text/javascript']];
@@ -266,6 +286,65 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
       ?.muted,
     false,
   );
+});
+
+test("a page's fetch with integrity fails where the body is not what it says, and where it cannot be read", async () => {
+  // Fetch 4.1, step 22 with SRI 3.3.5: the host passed `integrity` on and
+  // checked nothing, so WPT's integrity tests resolved every wrong hash
+  const body = 'top';
+  const sha = (algorithm: string) =>
+    `${algorithm}-${createHash(algorithm).update(body).digest('base64')}`;
+  const { logs } = await scene(
+    `
+    (async () => {
+      for (const [name, url, integrity, mode] of [
+        ['right', '${APP}top', '${sha('sha384')}'],
+        ['wrong', '${APP}top', 'sha256-dKUcPOn/AlUjWIwcHeHNqYXPlvyGiq+2dWOdFcE+24I='],
+        ['unknown', '${APP}top', 'md5-abc'],
+        ['opaque', '${OTHER}top', '${sha('sha384')}', 'no-cors'],
+      ]) {
+        await fetch(url, { integrity, mode }).then(
+          async (r) => console.log(name, 'answered', await r.text()),
+          (e) => console.log(name, e.name),
+        );
+      }
+      console.log('done');
+    })();
+    `,
+    {
+      pages: {
+        [`${APP}top`]: { body },
+        [`${OTHER}top`]: { body },
+      },
+    },
+  );
+  await seen(logs, 'done');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (right|wrong|unknown|opaque)/.test(l)),
+    [
+      'log: right answered top',
+      'log: wrong TypeError',
+      'log: unknown answered top',
+      'log: opaque TypeError',
+    ],
+  );
+});
+
+test('a request made from another has a body stream of its own, and the old one keeps its own, used', async () => {
+  // Fetch 6.3: the new request's body is a proxy of the old one's. WPT's
+  // request-disturbed found the very stream the old one had handed out
+  const { logs } = await scene(
+    `
+    (async () => {
+      const old = new Request('${APP}x', { method: 'POST', body: 'abc' });
+      const body = old.body;
+      const made = new Request(old);
+      console.log('done', made.body !== body, old.body === body, old.bodyUsed, await made.text());
+    })();
+    `,
+    {},
+  );
+  assert.equal(await seen(logs, 'done'), 'true true true abc');
 });
 
 test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
@@ -553,6 +632,35 @@ test('a request a preflight let through asks wherever a redirect sends it, and g
     asked.map((r) => `${r.method} ${r.url}`),
     [`OPTIONS ${OTHER}go`, `DELETE ${OTHER}go`, `OPTIONS ${THIRD}victim`],
   );
+});
+
+test("a preflight's body is let go unread, so one that never ends holds nothing up", async () => {
+  let released = false;
+  const allow: [string, string][] = [
+    ['access-control-allow-origin', 'https://app.test'],
+    ['access-control-allow-headers', 'x-token'],
+  ];
+  const { logs, asked } = await scene(
+    `
+    fetch('${OTHER}go', { headers: { 'x-token': '1' } }).then(
+      (r) => r.text().then((t) => console.log('answered', t)),
+      (e) => console.log('failed', e.message),
+    );
+    `,
+    {
+      pages: {
+        [`OPTIONS ${OTHER}go`]: {
+          headers: allow,
+          endless: () => (released = true),
+        },
+        [`${OTHER}go`]: { headers: allow, body: 'actual' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'answered'), 'actual');
+  assert.equal(asked[0].method, 'OPTIONS');
+  assert.ok(asked[0].stream, 'asked for as it arrives');
+  assert.ok(released, 'and let go');
 });
 
 test('a preflight whose allowed methods or headers are no list of tokens lets nothing through', async () => {

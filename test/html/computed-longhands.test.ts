@@ -239,6 +239,32 @@ test('aspect-ratio is kept by el.style as both its numbers, auto first', async (
   ]);
 });
 
+test('overflow-clip-margin computes to its box first and its length, each left out where it says nothing', async () => {
+  // CSS Overflow 4, 3.2, as Chromium writes it: the padding box is left
+  // out, and a length of nothing beside another box. `getComputedStyle`
+  // answered '' (WPT's css-overflow/parsing/overflow-clip-margin-computed)
+  const page = await scriptedPage(
+    `<div id="a" style="overflow-clip-margin: 10px content-box"></div>
+    <div id="b" style="overflow-clip-margin: padding-box"></div>
+    <div id="c" style="overflow-clip-margin: border-box 0px"></div>
+    <div id="d" style="overflow-clip-margin: calc(0.5em + 100px);font-size:16px"></div>
+    <div id="e"></div><script>
+      console.log('out ' + JSON.stringify(['a', 'b', 'c', 'd', 'e'].map(function (id) {
+        return getComputedStyle(document.getElementById(id)).overflowClipMargin;
+      })));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'content-box 10px',
+    '0px',
+    'border-box',
+    '108px',
+    '0px',
+  ]);
+});
+
 test('contain-intrinsic-size computes, logical halves and shorthand too, and el.style keeps one half where two are the same', async () => {
   // `getComputedStyle` answered '' for all of them (WPT's
   // css-sizing/contain-intrinsic-size/parsing/contain-intrinsic-size-computed
