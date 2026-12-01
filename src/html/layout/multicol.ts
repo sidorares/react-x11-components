@@ -850,15 +850,12 @@ function laneSets(
       const v = rules[side];
       if (v !== undefined && v !== 'auto') return;
     }
-    // and so does one that avoids a break inside it, or holds a forced or
-    // avoided break, which is the row's to take (CSS Fragmentation 3, 3.1:
-    // a forced break at an item's start goes out to the row; WPT's
-    // css-break/table/break-before-table-cell-child, grid/
-    // grid-item-fragmentation-028)
-    if (box.style.breakInside !== 'auto') return;
-    const units = into.units.slice(from, to);
-    if (units.some((u) => u.forced !== undefined || u.avoid)) return;
-    items.push({ box, units });
+    // and so does one whose content starts with a forced break, which is
+    // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
+    // item's start goes out to the row; WPT's css-break/table/
+    // break-before-table-cell-child). One later in it is its lane's own
+    if (startsWithForcedBreak(box)) return;
+    items.push({ box, units: into.units.slice(from, to) });
   }
   if (lines) {
     const byLine = new Map<number, { box: Box; units: Unit[] }[]>();
@@ -926,6 +923,24 @@ function laneSets(
     bottom = Math.max(bottom, item.box.y + item.box.height);
   }
   close();
+}
+
+/** Whether a box's content starts with a forced break: a `break-before`
+ *  that forces one on its first box in the flow, or on that box's first,
+ *  and so on down. */
+function startsWithForcedBreak(box: Box): boolean {
+  let at: Box | undefined = box;
+  for (let depth = 0; at && depth < 64; depth += 1) {
+    // a line comes first
+    if (at.lines?.length) return false;
+    const first: Box | undefined = at.children.find(
+      (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
+    );
+    if (!first) return false;
+    if (forces(first.style.passive['break-before'])) return true;
+    at = first;
+  }
+  return false;
 }
 
 /**

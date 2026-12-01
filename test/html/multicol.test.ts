@@ -2749,7 +2749,7 @@ test('a forced break before the first child of a box with layout containment is 
   assert.deepStrictEqual([c.x, c.y], [0, 200]);
 });
 
-test('a forced break at the start of a cell’s content goes out to its row, and an item that avoids a break inside it breaks its row as one', async () => {
+test('a forced break at the start of a cell’s content goes out to its row', async () => {
   // Chromium's: the table goes on to the second column, whatever its
   // break-before says (WPT's css-break/table/break-before-table-cell-child)
   const { node } = await render(
