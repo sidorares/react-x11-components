@@ -4646,6 +4646,8 @@ export class DomHost {
   }
   /** Whether the frames the markup has have been asked to load. */
   private _framesLoaded = false;
+  /** The `<object>`s and `<embed>`s with no URL held to `object-src`. */
+  private readonly _pluginsAsked = new WeakSet<Element>();
 
   private readonly _natives = new Map<number, NativeCanvas>();
   private readonly _byElement = new WeakMap<Element, NativeCanvas>();
@@ -14641,6 +14643,19 @@ export class DomHost {
      *  it. */
     inserted = false,
   ): void {
+    // one with no URL is held to `object-src` a priori, once (CSP 3, 4.2.5)
+    if (
+      !isForeign(frame) &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !(
+        frame.name === 'object' ? frame.attribs.data : frame.attribs.src
+      )?.trim() &&
+      !this._pluginsAsked.has(frame)
+    ) {
+      this._pluginsAsked.add(frame);
+      this.cspScan(frame);
+      this.csp.plugin(frame);
+    }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
