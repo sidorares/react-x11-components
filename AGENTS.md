@@ -2099,6 +2099,13 @@ dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`).
 
+**The cascade has a focus before the page hears of it** (`Forms.focused`):
+the document's `:focus` and `:focus-visible` are set before `focusin` and
+`focus` are told, so a listener that reads its element's computed style
+finds the ring, as WPT's focus-visible tests read it. Told first, the
+listener read the style of before the focus. **Anything new that tells a
+page of a focus sets the document's first.**
+
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
 key typed in that gap reached no page: `dialog-closedby-corner-cases.html`
@@ -6165,6 +6172,17 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -7083,6 +7101,15 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A frame put back in the document is a new navigable** (`_frameIn`,
+  `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
+  showed is let go and its attributes are loaded again, a move by
+  `appendChild` as much as a removal and an insertion. `_frames` keeps a
+  frame taken out until then, so **anything new that asks a frame's document
+  of a frame that may be out of the document asks `holdsNavigable` in the
+  realm**, which is also what a window's `parent` and `top` go by. The
+  realm's window proxies are by frame and not by navigable, so a window held
+  across a move is the new document's: the engines hand out a new one.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
@@ -7148,6 +7175,18 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 `Foo\, Bar` is one name and `Foo\ ` ends in a space. And **`unescapeValue` keeps
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
+
+**What `el.style` keeps of a font is `font-specified.ts`'s, and the cascade
+reads the shorthand on its own** (`fontSpecified`, `fontLonghands`,
+`collapseFonts`). A page reads each longhand in its canonical form, `font`
+and `font-variant` as their longhands composed back, '' where a longhand says
+what the shorthand cannot, and `font-stretch` as the `font-width` it is an
+alias of (`FONT_LEGACY_NAMES`, through `blockName` in the host). A system
+font sets every longhand to a marker that reads back as ''. The cascade's
+`readFontShorthand` is lenient and is no reader of this grammar, so
+**anything new `font` takes is read in both**, or a page reads back a value
+the text is not set in. A family is written unquoted where its words read
+back as it (`familyNameText`), which `getComputedStyle` reads too.
 
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
@@ -7895,6 +7934,10 @@ here, and its size is the store's, not the cascade's, so the copy stands a
 the image's own size and asks for an image not in yet (`askImage`, a late
 request, or its arrival is told to nobody). Such a drawing keeps no raster
 (`shapesMaskImage`): the image lands after the paint that asked for it.
+An image that comes to nothing is told as an arrival is (`_fail`'s `told`,
+for what a paint asked for), and the copy leaves its layer out
+(`MaskImagePainter.failed`), a mask of that one layer being none: every
+engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
 box was the viewport, so every tile was placed in the wrong area. And

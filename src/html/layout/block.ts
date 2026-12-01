@@ -13011,7 +13011,11 @@ function staticAlignment(
     if (downText.startsWith('safe ')) out.safeDown = mirrored ? 1 : 0;
     return out;
   }
-  return flexStaticAlignment(own, style);
+  // a vertical flex box is its frame, laid out in the frame's axes, where
+  // the fractions are the page's (`flexStaticAlignment`)
+  const turn =
+    framed.any && FRAME_ROOTS.has(container) ? frameTurn(container) : null;
+  return flexStaticAlignment(own, style, turn);
 }
 
 /** A writing mode's axis on the page: whether it runs down, and whether
@@ -13050,6 +13054,10 @@ function pageAxis(
 function flexStaticAlignment(
   own: ComputedStyle,
   style: ComputedStyle,
+  /** The turn of the frame the flex box is, whose axes the caller reads
+   *  the fractions in: across the frame is down the page, and down it
+   *  across the page, from its right where it turns clockwise. */
+  turn: WritingMode | null = null,
 ): StaticAlignment {
   const row = style.flexDirection.startsWith('row');
   const main = pageAxis(style, row);
@@ -13145,12 +13153,29 @@ function flexStaticAlignment(
   const rtl = style.direction === 'rtl';
   const fromStart = (v: number | undefined) =>
     v === undefined || !rtl ? v : 1 - v;
+  // the page's fractions, from its left and its top
+  let pageX = main.down ? crossFrom : mainFrom;
+  let pageY = main.down ? mainFrom : crossFrom;
+  let safePageX = main.down ? crossSafe : mainSafe;
+  let safePageY = main.down ? mainSafe : crossSafe;
+  if (turn) {
+    // into a frame's: across it is down the page, upwards where it turns
+    // up, and down it is across the page, from its right where it turns
+    // clockwise
+    const up = turnsUp(turn);
+    const flip = (v: number | undefined) => (v === undefined ? v : 1 - v);
+    [pageX, pageY] = [up ? 1 - pageY : pageY, up ? pageX : 1 - pageX];
+    [safePageX, safePageY] = [
+      up ? flip(safePageY) : safePageY,
+      up ? safePageX : flip(safePageX),
+    ];
+  }
   const out: StaticAlignment = {
-    across: fromStart(main.down ? crossFrom : mainFrom)!,
-    down: main.down ? mainFrom : crossFrom,
+    across: fromStart(pageX)!,
+    down: pageY,
   };
-  const safeX = fromStart(main.down ? crossSafe : mainSafe);
-  const safeY = main.down ? mainSafe : crossSafe;
+  const safeX = fromStart(safePageX);
+  const safeY = safePageY;
   if (safeX !== undefined) out.safeAcross = safeX;
   if (safeY !== undefined) out.safeDown = safeY;
   return out;
@@ -14889,13 +14914,18 @@ function movedByTransforms(box: Box, stop: Box | null): [number, number] {
  * it, past the inline boxes between and an anonymous block the fix-up put
  * it in, which no page wrote, as Chrome and WebKit have it. In one, a span
  * beside a block had a line's height to move in. A frame is an anonymous
- * block too, and is where it is laid out: past it is another's axes.
+ * block too, and is where it is laid out: past it is another's axes. A
+ * table's cell, and its row, keep inside the table, past the rows and the
+ * groups between, as all three engines have them: a cell in a row kept to
+ * the row had no room to move in.
  */
 function stickyContainer(box: Box): Box | null {
   let cb = box.parent;
   while (
     cb &&
     (cb.kind === 'inline' ||
+      cb.kind === 'table-row' ||
+      cb.kind === 'table-row-group' ||
       (cb.parent &&
         !cb.el &&
         !cb.pseudo &&

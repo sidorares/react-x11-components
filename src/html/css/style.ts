@@ -10063,9 +10063,24 @@ export function settleAlternates(
   style.fontAlternateFeatures = out.join(',');
 }
 
+/** A weight a `font` shorthand says as a number: one from 1 to 1000, or a
+ *  calculation coming to a number, held to that range (CSS Fonts 4, 2.2).
+ *  Null for anything else, a keyword among them. */
+function shorthandWeight(word: string, ctx: UnitContext): number | null {
+  if (isMathFunction(word)) {
+    const n = mathNumberIn(word, ctx);
+    return n === null ? null : Math.max(1, Math.min(1000, n));
+  }
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(word)) return null;
+  const n = Number(word);
+  return n >= 1 && n <= 1000 ? n : null;
+}
+
 /** A `font` shorthand's parts, as written (CSS Fonts 4, 2.8). */
 interface FontShorthand {
   style: ComputedStyle['fontStyle'];
+  /** The slant of an `oblique` with an angle, null for one without. */
+  angle: number | null;
   weight: string | null;
   smallCaps: boolean;
   stretch: number;
@@ -10092,18 +10107,30 @@ function readFontShorthand(
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
+  let angle: number | null = null;
   let weight: string | null = null;
   let smallCaps = false;
   let stretch = 100;
   let i = 0;
   for (; i < parts.length; i += 1) {
     const v = parts[i].toLowerCase();
-    if (v === 'italic' || v === 'oblique') fontStyle = v;
-    else if (
+    if (v === 'italic' || v === 'oblique') {
+      fontStyle = v;
+      // `oblique` takes an angle after it (CSS Fonts 4, 2.4)
+      const slant =
+        v === 'oblique' && parts[i + 1]
+          ? obliqueAngle(`oblique ${parts[i + 1]}`, ctx)
+          : null;
+      if (slant !== null) {
+        angle = slant;
+        fontStyle = slant === 0 ? 'normal' : 'oblique';
+        i += 1;
+      }
+    } else if (
       v === 'bold' ||
       v === 'bolder' ||
       v === 'lighter' ||
-      /^\d{3}$/.test(v)
+      shorthandWeight(v, ctx) !== null
     ) {
       weight = v;
     } else if (v === 'small-caps') smallCaps = true;
@@ -10136,6 +10163,7 @@ function readFontShorthand(
   if (!names) return null;
   return {
     style: fontStyle,
+    angle,
     weight,
     smallCaps,
     stretch,
@@ -10158,9 +10186,10 @@ function applyFontShorthand(
   // than keeping the parent's (CSS 2.1 15.8): `p { font: 12pt serif }`
   // inside a document set at `20px/1em` has lines of normal height, not 20px.
   style.fontStyle = font.style;
-  style.fontStyleAngle = font.style === 'oblique' ? null : 0;
+  style.fontStyleAngle = font.angle ?? (font.style === 'oblique' ? null : 0);
   style.fontWeight = font.weight
-    ? parseWeight(font.weight, parent.fontWeight)
+    ? (shorthandWeight(font.weight, ctx) ??
+      parseWeight(font.weight, parent.fontWeight))
     : 400;
   style.fontStretch = font.stretch;
   // the variants too, save the small capitals it may name, and the features
@@ -10222,7 +10251,10 @@ export function fontQuery(value: string): FontQuery | null {
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
       .map((n) => n.name)
       .filter(Boolean),
-    weight: font.weight ? parseWeight(font.weight, 400) : 400,
+    weight: font.weight
+      ? (shorthandWeight(font.weight, QUERY_UNITS) ??
+        parseWeight(font.weight, 400))
+      : 400,
     italic: font.style !== 'normal',
     stretch: font.stretch,
   };
