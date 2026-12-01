@@ -45,6 +45,9 @@ export interface ServiceWorkerDeps {
   fullyActive(): boolean;
   /** Where a URL is resolved from: the document's, or a worker's script's. */
   base(): string;
+  /** A script's URL as Trusted Types let a sink take it (`trustedString`),
+   *  throwing a `TypeError` where they refuse it. */
+  trustedScriptURL?(value: unknown, sink: string): string;
   origin(): string;
   bytesOfBase64(text: string): Uint8Array;
   base64OfBytes(bytes: Uint8Array): string;
@@ -406,6 +409,15 @@ export function installServiceWorkers(
     /** Service Workers 1, "Start Register": the two URLs held to what a
      *  script and a scope may be, before any job is made of them. */
     register(url: Any, options: Any = {}): Any {
+      // the URL is first what Trusted Types make of it, refused as the
+      // argument's conversion is, by a rejection
+      try {
+        url = D.trustedScriptURL
+          ? D.trustedScriptURL(url, 'ServiceWorkerContainer register')
+          : url;
+      } catch (e) {
+        return rejected(e);
+      }
       const base = D.base();
       let script: Any;
       let scope: Any;

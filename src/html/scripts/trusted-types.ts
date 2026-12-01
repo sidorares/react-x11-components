@@ -387,6 +387,42 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     }
     return text;
   };
+  /**
+   * A navigation to a `javascript:` URL, as the document's policies let it
+   * run (Trusted Types, "Process a navigation to a javascript: URL", its
+   * pre-navigation check): where nothing requires Trusted Types the URL as
+   * it is; else the script after its scheme handed to the default policy
+   * under the sink "Location href", and the URL of what it answers where
+   * that parses. Where there is no answer — no policy, one that throws or
+   * answers null, an answer that is no URL — a violation is told, and an
+   * enforced policy keeps the script from running: null. A policy that
+   * only reports lets the URL run as it was.
+   */
+  const javascriptUrl = (url: string): string | null => {
+    if (!required) return url;
+    const source = url.replace(/^javascript:/i, '');
+    const p = defaultPolicy ? POLICIES.get(defaultPolicy) : null;
+    const fn = p?.createScript;
+    if (fn) {
+      let answer: Any = null;
+      try {
+        answer = fn.call(undefined, source, 'TrustedScript', 'Location href');
+      } catch {}
+      if (answer !== null && answer !== undefined) {
+        const next = `javascript:${String(answer)}`;
+        let parses = true;
+        try {
+          new (globalThis as Any).URL(next);
+        } catch {
+          parses = false;
+        }
+        if (parses) return next;
+      }
+    }
+    return deps.host('csp', 'ttSink', 'Location href', source) === true
+      ? url
+      : null;
+  };
   /** The type an attribute of an element is a sink for, and the sink's
    *  name, or null (`attributeType`). */
   const sinkOfAttribute = (
@@ -410,6 +446,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
   const factory = new TrustedTypePolicyFactory(TOKEN);
   return {
     comply,
+    javascriptUrl,
     sinkOfAttribute,
     isHTML: (value: Any): boolean => DATA.get(value)?.kind === 'html',
     /** A TrustedScript's string, or undefined for anything else. */
