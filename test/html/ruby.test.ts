@@ -298,3 +298,24 @@ metric(
     assert.ok(Math.abs(spaced[0] - plain[0]) < 0.5, `${spaced} ${plain}`);
   },
 );
+
+metric(
+  'ruby-align: space-between spreads a base or an annotation out to its column, its one line too',
+  async () => {
+    // a line the column is wider than is justified, as text-align-last:
+    // justify sets one (CSS Ruby 1, 4.1; WPT's ruby-align-001 and -002)
+    const { node } = await render(
+      '<p id=p style="font: 20px/3 monospace">' +
+        '<ruby style="ruby-align:space-between"><rb>a b c</rb>' +
+        '<rt><span style="display:inline-block;width:200px"></span></rt></ruby></p>',
+    );
+    const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+    const lines =
+      (column.base.children[0] as LaidBox).lines ?? column.base.lines!;
+    const line = lines[0] as LineBox;
+    assert.ok(
+      Math.abs(line.x + line.width - (column.base.x + column.base.width)) < 1,
+      `the line runs from ${line.x} to ${line.x + line.width}, the base to ${column.base.x + column.base.width}`,
+    );
+  },
+);
