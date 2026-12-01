@@ -20603,8 +20603,9 @@ export class HtmlViewNode extends Node {
         const element = box.el ?? GENERATED_FROM.get(box);
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
+        // late: no build is under way to read it, so its arrival is told
         const ask = () =>
-          this._resources.request({ url, kind: 'image', element }, true);
+          this._resources.request({ url, kind: 'image', element }, true, true);
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
       },
