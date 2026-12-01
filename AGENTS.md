@@ -5113,7 +5113,11 @@ closes a way out a DOM binding opens by accident:
   made it** (`DomHost.creator`), set before its realm is made, since a realm asks
   what context it is as it installs: anything new that goes by a document's origin
   or its security asks the host, never its address, which says `null` and not
-  secure, and a service worker's client answers `origin` for the same reason. And
+  secure, and a service worker's client answers `origin` for the same reason. So
+  is a frame's `about:blank` that takes a realm of its own, of the document its
+  frame is in: **anything new that makes a runner for an `about:blank` sets its
+  `creator`**, or the document's origin is `null` and it may start no worker of
+  its own origin. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
   stays where it can be reached. A host answers `popups.open`, and shows a window
