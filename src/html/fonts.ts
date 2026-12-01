@@ -625,12 +625,24 @@ export class WebFonts implements FontFamilies {
       for (const group of this._groups.values()) {
         for (const face of group.faces) {
           if (face.state !== 'ready') continue;
-          if (metricsOf(face.rule) || face.rule.features) this._active = true;
+          if (
+            metricsOf(face.rule) ||
+            face.rule.features ||
+            face.rule.variations
+          ) {
+            this._active = true;
+          }
           // a `local()` face of a range is marked in its lists, as one of
           // other metrics is, and the mark is `setting`'s to take out
           if (face.local !== null && group.ranges) this._active = true;
           if (face.local !== null) continue;
-          if (ranged(face) || face.wdth || face.name !== group.name) {
+          if (
+            ranged(face) ||
+            face.wdth ||
+            face.slnt ||
+            face.ital ||
+            face.name !== group.name
+          ) {
             this._active = true;
           }
         }
