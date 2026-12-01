@@ -362,6 +362,10 @@ const sentName = (name: string, given: Map<string, string> | undefined) =>
     /(^|-)([a-z])/g,
     (_, dash: string, c: string) => dash + c.toUpperCase(),
   );
+/** A request's record with no symbol on it, as a transport takes one. */
+const plainHeaders = (
+  headers: Record<string, string>,
+): Record<string, string> => Object.fromEntries(Object.entries(headers));
 /** A request's record as the runtime's `fetch` is handed it, its names in
  *  the case they go in. */
 const casedHeaders = (headers: Record<string, string>): [string, string][] => {
@@ -946,7 +950,14 @@ export class HtmlNetwork {
     url: string,
     init: Parameters<HtmlTransport>[1],
   ): Promise<ResponseLike> {
-    if (this._transport) return this._transport(url, init);
+    // the case rides on the record under a symbol, which nothing past here
+    // may see: Web IDL's record conversion, `new Request`'s, throws on one
+    if (this._transport) {
+      return this._transport(url, {
+        ...init,
+        headers: plainHeaders(init.headers),
+      });
+    }
     if (this._connectTimeout !== null) {
       const ms = this._connectTimeout;
       this._connectTimeout = null;
@@ -1001,7 +1012,7 @@ export class HtmlNetwork {
       : cached;
     // HTTP/2 has its names in lower case; HTTP/1.1 sends them as written
     const written = (headers: Record<string, string>) =>
-      http2 ? headers : casedHeaders(headers);
+      http2 ? plainHeaders(headers) : casedHeaders(headers);
     if (!streamedBody || rest.body === undefined) {
       return runtimeFetch(url, { ...rest, headers: written(rest.headers) });
     }
