@@ -22267,7 +22267,7 @@ function selectedBands(
     } else {
       const rows = selectionRows(line, text, natural);
       y = Math.round(rows.y + options.originY);
-      height = Math.ceil(rows.height);
+      height = Math.round(rows.y + options.originY + rows.height) - y;
     }
     // less the text no selection takes: generated content, mostly
     const pieces = range.skip?.length
@@ -22330,15 +22330,15 @@ function selectedIn(
       piece.from,
       piece.to,
     )) {
-      // a highlight's edges each snapped, as its height is
+      // a highlight's edges each snapped, as its height is, and as an
+      // inline box's background's are: a width rounded up from a rounded
+      // left ran a column past the background the same text has in a span
       const left = band.x + text.drawX + options.originX;
       const x = Math.round(left);
       out.push({
         x,
         y,
-        width: options.selection?.contentArea
-          ? Math.round(left + band.width) - x
-          : Math.ceil(band.width),
+        width: Math.round(left + band.width) - x,
         height,
         style: piece.style,
         fade: piece.fade,

@@ -9516,6 +9516,11 @@ specificity than it is written with, since it counts none: a
 asks for a custom highlight's rules goes through `_matchHighlight`**, or a
 highlight no rule names is drawn as text with no look, where the universal
 rule gives it one. `::highlight(\*)` is the highlight named `*`.
+A highlight's band, the selection's as much as a custom one's, has each of
+its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
+inline box's background has: a width rounded up from a rounded left ran a
+column past the same text's background in a span, and every reftest that
+draws a highlight's reference as one failed by that column.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
