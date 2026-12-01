@@ -3960,8 +3960,20 @@ metric(
       el.touchDocument([{ type: 'characterData', target: text as never }]);
       await act();
       assert.strictEqual(serial(), was, `kept for a change in #${id}`);
+      // the viewport follows the block a change above it moved, as its
+      // anchor (CSS Scroll Anchoring 1), and the button is held 10px down
+      // it there
       const moved = el.elementRect(byId('code'))!.y - code.y;
-      assert.strictEqual(held(), code.y + 110, `held after #${id} (${moved})`);
+      assert.strictEqual(
+        el.viewportScroll().y,
+        code.y + 100 + moved,
+        `the viewport kept the code where it was after #${id} (${moved})`,
+      );
+      assert.strictEqual(
+        held(),
+        code.y + 110 + moved,
+        `held after #${id} (${moved})`,
+      );
       const kept = treeLines(internals._tree);
       internals._invalidate(2);
       await act();
