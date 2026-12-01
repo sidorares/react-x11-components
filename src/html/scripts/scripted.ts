@@ -24,7 +24,7 @@
 // scripts on, and the engine is loaded only once one does (`./hook.ts`).
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { HtmlSyncNetwork } from '../network.js';
+import type { HtmlPrefetchRequest, HtmlSyncNetwork } from '../network.js';
 import type { ReactNode } from 'react';
 import type { DrawnNode, MouseEvent as X11MouseEvent } from 'react-x11';
 
@@ -306,6 +306,17 @@ export interface HtmlScripts {
     name?: string,
     source?: HtmlNavigationSource,
   ) => void;
+  /**
+   * A document a page's `<script type="speculationrules">` asks to have
+   * prefetched (Speculation Rules), handed to the host's network, which asks
+   * for it with `Sec-Purpose: prefetch` and keeps it: the number it answers
+   * goes with every navigation the document starts after
+   * (`HtmlNavigationSource.prefetched`), so that one to the URL is answered
+   * from it. `HtmlNetwork.prefetch` is one. Default: none — a page still
+   * finds `HTMLScriptElement.supports('speculationrules')` true, and its
+   * rules prefetch nothing, as nothing here fetches by itself.
+   */
+  prefetch?: (request: HtmlPrefetchRequest) => number | null | void;
   /**
    * What a page's windows reach: `window.open`, `opener`, and a link or a form
    * whose `target` is a name (`HtmlPopups`). Default: none, and `window.open`
@@ -784,6 +795,7 @@ export function useScriptedHtml(
         node()?.oweScrollDown?.(y * zoom);
       }),
     navigate: config.navigate ?? nothing,
+    prefetch: config.prefetch,
     headers: config.headers ?? props.headers,
     redirects: config.redirects,
     popups: config.popups,

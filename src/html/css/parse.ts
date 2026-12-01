@@ -126,6 +126,28 @@ export interface StyleRule {
    *  the sheet's order with the rest, and matched only for an element's
    *  starting style (`Cascade._startingStyle`). */
   starting?: true;
+  /** The `@scope` rules it is in (CSS Cascade 6, 2.5), outermost first.
+   *  Its selector is absolute in them: `:scope` is the innermost scope's
+   *  root, and a selector that names none has `:where(:scope)` before it,
+   *  which adds nothing to its specificity. Absent for a rule in none. */
+  scope?: readonly ScopeLevel[];
+}
+
+/**
+ * One `@scope` rule a style rule is in. `start` and `end` are selector
+ * lists, absolute as the rule's own is: a `:scope` in `start` is the root
+ * of the scope around this one (none for the outermost, where it is the
+ * document's root), and in `end` this scope's root. `end` names the
+ * scoping limits, which with what they hold are out of the scope.
+ */
+export interface ScopeLevel {
+  /** Null for an implicit scope, whose root is the parent of the element
+   *  that holds `sheet`. */
+  start: string | null;
+  end: string | null;
+  /** The sheet an implicit scope is in, set as it is parsed: its owner is
+   *  set as the document places it (`Stylesheet.source`). */
+  sheet?: Stylesheet;
 }
 
 /** Where a sheet came from, as a developer's tools name it
@@ -351,6 +373,10 @@ export interface FontFaceRule {
    *  face is set with, under what the text's own style asks for (CSS Fonts
    *  4, 7.2's precedence); absent for `normal`. */
   features?: Readonly<Record<string, number>>;
+  /** `font-variation-settings` (CSS Fonts 4, 4.9): the point on the
+   *  face's axes text in it is set at, under what the text's own style
+   *  asks for (7.2); absent for `normal`. */
+  variations?: Readonly<Record<string, number>>;
 }
 
 export type FontFaceSource =
@@ -522,6 +548,94 @@ export function parseStylesheet(
   };
   // how many `@starting-style` blocks the rule being read is under
   let starting = 0;
+  // the `@scope` rules the rule being read is in, outermost first
+  let scopes: ScopeLevel[] | null = null;
+
+  /** An `@scope` rule's levels, with the ones around it: null where its
+   *  prelude is none. `parents` are the selectors of a style rule it is
+   *  nested in, which its start is relative to. */
+  const scopeLevels = (
+    prelude: string,
+    parents: string[] | null,
+  ): ScopeLevel[] | null => {
+    const read = scopePrelude(prelude);
+    if (!read) return null;
+    let start: string | null;
+    if (read.start === null) {
+      // nested in a style rule, its root is what the rule matches
+      start = parents ? parents.join(', ') : null;
+    } else if (parents) {
+      const inner = nestedSelectors(read.start, parents);
+      if (!inner) return null;
+      start = inner.join(', ');
+    } else if (scopes) {
+      start = scopedList(read.start);
+    } else {
+      const own = splitTopLevel(read.start, ',').map(trimSelector);
+      if (own.some((part) => !part || /^[>+~]/.test(part))) return null;
+      start = rawSelectors(read.start)?.join(', ') ?? null;
+    }
+    if (start === null && read.start !== null) return null;
+    const end = read.end === null ? null : scopedList(read.end);
+    if (end === null && read.end !== null) return null;
+    const level: ScopeLevel = { start, end };
+    if (start === null) level.sheet = sheet;
+    return [...(scopes ?? []), level];
+  };
+  /** An `@scope` rule's body read in its levels: its declarations are its
+   *  root's, `:where(:scope)`'s, and its rules are relative to the root. */
+  const scopeBody = (
+    levels: ScopeLevel[],
+    body: string,
+    media: MediaCondition[][] | null,
+    layer: readonly number[] | null,
+    path: string,
+    containers: ContainerQuery[][] | null,
+    origin: number,
+  ): void => {
+    const was = scopes;
+    scopes = levels;
+    const { declarations, nested } = splitNested(body);
+    const root = [':where(:scope)'];
+    emit(root, parseDeclarations(declarations), media, layer, containers, [
+      origin,
+    ]);
+    for (const item of nested) {
+      if (item.kind === 'declarations') {
+        emit(root, parseDeclarations(item.text), media, layer, containers, [
+          origin + item.at,
+        ]);
+      } else if (item.kind === 'rule') {
+        const list = scopedList(item.prelude);
+        const selectors = list === null ? null : rawSelectors(list);
+        if (!selectors?.every((s) => qualifiedSelector(s, names) !== null)) {
+          continue;
+        }
+        styleRule(
+          selectors,
+          item.body,
+          media,
+          layer,
+          path,
+          0,
+          containers,
+          [origin + item.at],
+          origin + item.blockAt,
+        );
+      } else {
+        const end = readAtRule(body, item.at).end;
+        walk(
+          body.slice(item.at, end),
+          media,
+          layer,
+          path,
+          containers,
+          origin + item.at,
+        );
+      }
+    }
+    scopes = was;
+  };
 
   const walk = (
     source: string,
@@ -638,6 +752,19 @@ export function parseStylesheet(
             );
             walk(at.block, media, ranks, full, containers, origin + at.blockAt);
           }
+        } else if (name === 'scope' && at.block !== null) {
+          const levels = scopeLevels(at.prelude, null);
+          if (levels) {
+            scopeBody(
+              levels,
+              at.block,
+              media,
+              layer,
+              path,
+              containers,
+              origin + at.blockAt,
+            );
+          }
         } else if (name === 'font-face' && at.block !== null) {
           const face = parseFontFace(at.block, base, media);
           if (face) sheet.fontFaces.push(face);
@@ -693,10 +820,16 @@ export function parseStylesheet(
       // not one, and the rule goes with it.
       const blockAt = scanTo(source, i, '{');
       if (blockAt >= n) break;
-      const prelude = trimSelector(source.slice(i, blockAt));
+      let prelude = trimSelector(source.slice(i, blockAt));
       const block = readBlock(source, blockAt);
       const written: number[] = [];
+      // in an `@scope`, under an `@media` or a layer in it, still relative
+      // to the scope's root
+      if (scopes) prelude = scopedList(prelude) ?? '';
       const selectors = rawSelectors(prelude, written);
+      // (a scoped selector's text is no longer the sheet's: its rule is
+      // where its prelude starts)
+      if (scopes) written.fill(0);
       for (let k = 0; k < written.length; k += 1) written[k] += origin + i;
       i = block.end;
       // a prefix no `@namespace` above declares makes the selector none,
@@ -842,6 +975,19 @@ export function parseStylesheet(
         starting += 1;
         deeper(selectors, item.block, media, layer, path, containers);
         starting -= 1;
+      } else if (name === 'scope') {
+        const levels = scopeLevels(item.prelude, selectors);
+        if (levels) {
+          scopeBody(
+            levels,
+            item.block,
+            media,
+            layer,
+            path,
+            containers,
+            bodyAt + item.blockAt,
+          );
+        }
       }
     }
   };
@@ -883,6 +1029,7 @@ export function parseStylesheet(
       };
       if (containers) rule.containers = containers;
       if (starting) rule.starting = true;
+      if (scopes) rule.scope = scopes;
       sheet.rules.push(rule);
     }
   };
@@ -3111,6 +3258,54 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
   return out;
 }
 
+/**
+ * An `@scope` rule's prelude: `(<scope-start>)? [to (<scope-end>)]?`,
+ * the lists as written, or null where it is none.
+ */
+function scopePrelude(
+  prelude: string,
+): { start: string | null; end: string | null } | null {
+  let rest = prelude.trim();
+  let start: string | null = null;
+  if (rest.startsWith('(')) {
+    const close = componentEnd(rest, 0);
+    if (rest[close - 1] !== ')') return null;
+    start = rest.slice(1, close - 1).trim();
+    if (!start) return null;
+    rest = rest.slice(close).trim();
+  }
+  if (!rest) return { start, end: null };
+  const to = /^to\s*\(/i.exec(rest);
+  if (!to) return null;
+  const open = to[0].length - 1;
+  const close = componentEnd(rest, open);
+  if (rest[close - 1] !== ')' || rest.slice(close).trim()) return null;
+  const end = rest.slice(open + 1, close - 1).trim();
+  if (!end) return null;
+  return { start, end };
+}
+
+/** A list of selectors in an `@scope` made absolute: one that starts with a
+ *  combinator, or names neither `:scope` nor `&`, has `:where(:scope)`
+ *  before it, and a `&` is `:where(:scope)` (CSS Cascade 6, 2.5.2). Null
+ *  where one of them is none. */
+function scopedList(list: string): string | null {
+  const out: string[] = [];
+  for (const part of splitTopLevel(list, ',')) {
+    const written = trimSelector(part);
+    if (!written) return null;
+    let selector: string;
+    if (/^[>+~]/.test(written)) selector = `:where(:scope) ${written}`;
+    else if (hasNesting(written)) {
+      selector = replaceNesting(written, ':where(:scope)');
+    } else if (/:scope(?![\w-])/i.test(written)) selector = written;
+    else selector = `:where(:scope) ${written}`;
+    if (!isSelector(selector)) return null;
+    out.push(selector);
+  }
+  return out.join(', ');
+}
+
 /** Whether a `:has()` holds another, which no selector may (Selectors 4,
  *  4.5): a `&` for a parent with one, in a nested `:has()`, makes the rule
  *  none. */
@@ -3564,6 +3759,7 @@ function parseFontFace(
   let stretch: [number, number] | null = null;
   let unicodeRange: [number, number][] | null = null;
   let features: Readonly<Record<string, number>> | null = null;
+  let variations: Readonly<Record<string, number>> | null = null;
   const metrics: Pick<
     FontFaceRule,
     'sizeAdjust' | 'ascentOverride' | 'descentOverride' | 'lineGapOverride'
@@ -3610,6 +3806,9 @@ function parseFontFace(
     } else if (d.prop === 'font-feature-settings') {
       const read = faceFeatures(d.value);
       if (read !== undefined) features = read;
+    } else if (d.prop === 'font-variation-settings') {
+      const read = faceVariations(d.value);
+      if (read !== undefined) variations = read;
     }
   }
   if (!family || src === null) return null;
@@ -3637,6 +3836,7 @@ function parseFontFace(
     }),
     ...(Object.keys(written).length && { written }),
     ...(features && { features }),
+    ...(variations && { variations }),
   };
 }
 
@@ -3656,6 +3856,27 @@ function faceFeatures(
     if (!m) return undefined;
     const said = (m[3] ?? 'on').toLowerCase();
     out[m[2]] = said === 'on' ? 1 : said === 'off' ? 0 : Number(said);
+  }
+  return Object.freeze(out);
+}
+
+/** A `font-variation-settings` descriptor: the value on each axis it
+ *  names, the last of a tag standing; null for `normal`, undefined for what
+ *  is none. */
+function faceVariations(
+  value: string,
+): Readonly<Record<string, number>> | null | undefined {
+  const v = value.trim();
+  if (v.toLowerCase() === 'normal') return null;
+  const out: Record<string, number> = {};
+  for (const part of splitTopLevel(v, ',')) {
+    const m =
+      /^(["'])([\x20-\x7e]{4})\1\s+(-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?)$/i.exec(
+        part.trim(),
+      );
+    if (!m) return undefined;
+    delete out[m[2]];
+    out[m[2]] = Number(m[3]);
   }
   return Object.freeze(out);
 }

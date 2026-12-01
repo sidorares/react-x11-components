@@ -790,6 +790,45 @@ test('a frame a worker answers with a redirect its own fetch saw goes where that
   assert.ok(!site.asked.includes('/sub/landed'));
 });
 
+test("a navigation's request is a manual redirect's, so a worker that passes it through its own fetch answers with the opaque redirect the navigation follows", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/framed': `<!doctype html><p id="out"></p><script>
+        var f = document.createElement('iframe');
+        f.src = '/sub/away';
+        f.onload = function () {
+          document.getElementById('out').textContent =
+            f.contentWindow.location.pathname + ' ' + f.contentDocument.title;
+        };
+        document.body.appendChild(f);
+        </script>`,
+      '/sub/away': ['redirect', 'landed'],
+      '/sub/landed': '<!doctype html><title>landed</title>',
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        var u = new URL(e.request.url);
+        if (u.pathname !== '/sub/away') return;
+        var said = e.request.redirect;
+        e.respondWith(fetch(e.request).then(function (r) {
+          return r.type === 'opaqueredirect' && said === 'manual'
+            ? r
+            : new Response('<title>' + said + ' ' + r.type + '</title>',
+                { headers: { 'content-type': 'text/html' } });
+        }));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/framed'), network, keeper);
+  assert.equal(await page.text('out'), '/sub/landed landed');
+  // and a tab's document the same
+  const doc = await network.html(site.url('/sub/away'));
+  assert.equal(doc.url, site.url('/sub/landed'));
+});
+
 test("another origin's image goes through a worker, into its cache and out again, with no script reading a byte of it", async (t) => {
   const pixel = Uint8Array.from(
     Buffer.from(
