@@ -690,3 +690,55 @@ test("a form sends the entry list a page's script made, its formdata listeners' 
     'q=a',
   );
 });
+
+scripted(
+  'what HTML encoding-parses has its query in the document’s encoding, and `URL` keeps UTF-8',
+  async () => {
+    const p = await page(
+      LOG +
+        'history.pushState(null, "", "?h=\\u00e5"); log("push", location.search);' +
+        'history.replaceState(null, "", "?r=\\u0444"); log("replace", location.search);' +
+        'var es = new EventSource("x?\\u00e5"); log("es", es.url); es.close();' +
+        'var b = document.createElement("base"); b.href = "/z?\\u00e5"; document.head.appendChild(b);' +
+        'log("base", document.baseURI, new URL("?\\u00e5", document.baseURI).search);',
+      { charset: 'windows-1252' },
+    );
+    assert.equal(await p.until('push|'), '?h=%E5');
+    // what windows-1252 cannot hold is a character reference
+    assert.equal(await p.until('replace|'), '?r=%26%231092%3B');
+    assert.equal(await p.until('es|'), 'https://example.test/x?%E5');
+    assert.equal(await p.until('base|'), 'https://example.test/z?%E5|?%C3%A5');
+  },
+);
+
+scripted(
+  'a frame’s document a script wrote keeps its encoding for a `<base>`’s query',
+  async () => {
+    const p = await page(
+      LOG +
+        // once: a document written and closed tells its frame `load` again
+        'var f = document.querySelector("iframe"); f.onload = function () { f.onload = null; var d = f.contentDocument; log("before", d.characterSet);' +
+        'd.write("<!doctype html><base href=\\"/z?\\u00e5\\"><a href></a>"); d.close();' +
+        'log("after", d.characterSet, d.baseURI, d.links[0].href); };',
+      {
+        charset: 'utf-8',
+        body: '<iframe src=/blank></iframe>',
+        fetch: async (request) => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html; charset=windows-1252']],
+          body: '',
+          bytes: new Uint8Array(0),
+          type: 'basic',
+        }),
+      },
+    );
+    assert.equal(await p.until('before|'), 'windows-1252');
+    assert.equal(
+      await p.until('after|'),
+      'windows-1252|https://example.test/z?%E5|https://example.test/z?%E5',
+    );
+  },
+);

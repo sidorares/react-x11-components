@@ -1445,3 +1445,42 @@ test("a redirect's Location is read as bytes, each past ASCII percent-encoded as
   );
   assert.equal(response.url, `${base}/to?%E2%98%83`);
 });
+
+test('a navigation a document starts is referred by it, under its policy, at each hop', async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.referer ?? '-'}`);
+    if (req.url === '/hop') {
+      res.writeHead(302, { location: '/end' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<p>end</p>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const from = `${origin}/from?q=1`;
+  await network.html(`${origin}/hop`, {
+    source: {
+      origin,
+      user: true,
+      referrer: from,
+      referrerPolicy: 'unsafe-url',
+    },
+  });
+  await network.html(`${origin}/end`, {
+    source: { origin, user: true, referrer: from, referrerPolicy: 'origin' },
+  });
+  await network.html(`${origin}/end`, {
+    source: { origin, user: true },
+  });
+  assert.deepEqual(seen, [
+    `/hop ${from}`,
+    `/end ${from}`,
+    `/end ${origin}/`,
+    '/end -',
+  ]);
+});
