@@ -2013,7 +2013,9 @@ metric(
       '<style>body{margin:0}p{font:20px monospace;width:7ch;margin:0}</style>' +
         `<p id="auto">${word}</p>` +
         `<p id="named" style="hyphenate-character:'='">${word}</p>` +
-        `<p id="none" style="hyphenate-character:''">${word}</p>`,
+        `<p id="none" style="hyphenate-character:''">${word}</p>` +
+        // its escapes read, as any CSS string's
+        `<p id="escaped" style="hyphenate-character:'\\2022'">${word}</p>`,
       400,
     );
     type Glyphed = { codePoints: number[] };
@@ -2033,6 +2035,7 @@ metric(
       });
     assert.deepStrictEqual(hyphens('auto'), ['‐', '‐', null]);
     assert.deepStrictEqual(hyphens('named'), ['=', '=', null]);
+    assert.deepStrictEqual(hyphens('escaped'), ['\u2022', '\u2022', null]);
     const none = hyphens('none');
     assert.strictEqual(none.length, 3, 'it still wraps there');
     for (const hyphen of none) assert.ok(!hyphen, 'and shows nothing');
