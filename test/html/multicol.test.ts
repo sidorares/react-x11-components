@@ -2807,6 +2807,22 @@ test('a forced break before the first child of a box with layout containment is 
   assert.deepStrictEqual([c.x, c.y], [0, 200]);
 });
 
+test('a forced break at the start of a cell’s content goes out to its row', async () => {
+  // Chromium's: the table goes on to the second column, whatever its
+  // break-before says (WPT's css-break/table/break-before-table-cell-child)
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="columns:2;column-fill:auto;gap:0;width:100px;height:200px">' +
+      '<div style="height:100px"></div>' +
+      '<div id="t" style="height:100px;width:100%;display:table;break-before:avoid">' +
+      '<div style="display:table-cell"></div><div style="display:table-cell">' +
+      '<div style="break-before:column"></div></div></div></div></body></html>',
+    300,
+  );
+  const t = boxOf(view(node), 't');
+  assert.deepStrictEqual([t.x, t.y], [50, 0]);
+});
+
 test('a table in columns breaks between its rows and inside its cells', async () => {
   // a table taller than a column is broken as a grid is, its rows' cells
   // side by side down the strip and cut where the column ends (CSS
