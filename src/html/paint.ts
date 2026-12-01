@@ -2726,11 +2726,27 @@ function blendOf(ctx: PaintContext, box: Box): string | null {
   return takes ? op : null;
 }
 
-/** Whether a box isolates a child that blends with what is under it. */
+/**
+ * Whether a box isolates a box that blends with what is under it: every
+ * stacking context is an isolated group (CSS Compositing 1, 3.2), so what
+ * blends in it meets what it has drawn and never what is behind it. A box
+ * that blends is a stacking context itself, so it is one of its context's
+ * layers (`layered`), and the lists are all that is asked. The root box's
+ * group is the root element group, which holds the canvas, and is no group
+ * made here.
+ */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
-  if (box.style.isolation !== 'isolate') return false;
-  for (const child of box.children) {
-    if (blendOf(ctx, child) !== null) return true;
+  if (!box.parent) return false;
+  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+}
+
+/** Whether a stacking context's list holds a box that blends. */
+function blendsIn(ctx: PaintContext, layers: Box[] | undefined): boolean {
+  if (!layers) return false;
+  for (const layer of layers) {
+    if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
+      return true;
+    }
   }
   return false;
 }
@@ -2741,14 +2757,7 @@ function isolatesBlending(ctx: PaintContext, box: Box): boolean {
  * where nothing nearer stacks it (`layered`).
  */
 function blendsAtRoot(ctx: PaintContext, root: Box): boolean {
-  for (const layers of [STACKED.get(root), NEGATIVE.get(root)]) {
-    for (const layer of layers ?? []) {
-      if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return blendsIn(ctx, STACKED.get(root)) || blendsIn(ctx, NEGATIVE.get(root));
 }
 
 /** A box painted with what it holds, each thing faded on its own where it
@@ -3110,9 +3119,19 @@ function paintThroughInside(
     return;
   }
   const blend = TRANSITION_IMAGES.has(box) ? null : blendOf(ctx, box);
+  const isolates = isolatesBlending(ctx, box);
   if (
-    (opacity < 1 || blend !== null) &&
-    paintGroupThrough(ctx, box, options, inside, through, opacity, blend)
+    (opacity < 1 || blend !== null || isolates) &&
+    paintGroupThrough(
+      ctx,
+      box,
+      options,
+      inside,
+      through,
+      opacity,
+      blend,
+      isolates,
+    )
   ) {
     return;
   }
@@ -4534,13 +4553,12 @@ function paintGroupThrough(
   through: Matrix,
   opacity: number,
   blend: string | null = null,
+  isolates = false,
 ): boolean {
-  // one that blends is a group wherever a surface is drawn, and made at
-  // every paint, as `paintGroup` has it
-  if (
-    !options.surface ||
-    !(blend !== null ? ctx.drawImage : groupsOnSurfaces(ctx))
-  ) {
+  // one that blends, or that what blends in it meets, is a group wherever
+  // a surface is drawn, and made at every paint, as `paintGroup` has it
+  const blends = blend !== null || isolates;
+  if (!options.surface || !(blends ? ctx.drawImage : groupsOnSurfaces(ctx))) {
     return false;
   }
   // A box that does not draw over itself is faded a thing at a time, and
@@ -4548,17 +4566,14 @@ function paintGroupThrough(
   // level or two of 255 apart: drawn from a group kept for it, not one made
   // at every paint. Not one with text in it, which CoreGraphics sets
   // otherwise on a surface with nothing under it.
-  const over = blend !== null || drawsOverItself(ctx, box, options);
+  const over = blends || drawsOverItself(ctx, box, options);
   if (!over && box.subtreeTextEnd > box.subtreeTextStart) return false;
   // a box that turns has its own ink bounds where it is drawn
   let x0 = Math.floor(box.boundsX + options.originX);
   let y0 = Math.floor(box.boundsY + options.originY);
   let x1 = Math.ceil(box.boundsX + box.boundsWidth + options.originX);
   let y1 = Math.ceil(box.boundsY + box.boundsHeight + options.originY);
-  if (
-    blend === null &&
-    groupKept(ctx, box, options, inside, through, opacity)
-  ) {
+  if (!blends && groupKept(ctx, box, options, inside, through, opacity)) {
     return true;
   }
   if (!over) return false;
