@@ -5654,6 +5654,56 @@ test('zoom scales every length under it, rescales what is inherited from the par
   assert.strictEqual(supportsCondition('(zoom: -2)'), false);
 });
 
+test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
+  // CSS Viewport 1, 5: the initial `medium` is a length like any, and
+  // getComputedStyle answers it unzoomed
+  const { node } = await render(
+    '<body style="margin:0"><div id="a" style="zoom:2;border-style:solid;outline-style:solid;width:10px"></div>' +
+      '<div style="zoom:3"><div id="b" style="border-left:solid;border-top:initial solid;width:10px"></div></div>' +
+      '<div id="c" style="zoom:2;border:thin solid;width:10px"></div></body>',
+  );
+  const el = view(node);
+  const box = (id: string) =>
+    boxOf(el, id) as unknown as {
+      style: {
+        borderLeftWidth: number;
+        borderTopWidth: number;
+        outlineWidth: number;
+      };
+    };
+  assert.strictEqual(box('a').style.borderLeftWidth, 6);
+  assert.strictEqual(box('a').style.outlineWidth, 6);
+  assert.strictEqual(box('b').style.borderLeftWidth, 9, 'its ancestors’ zoom');
+  assert.strictEqual(box('b').style.borderTopWidth, 9, 'an initial');
+  assert.strictEqual(box('c').style.borderLeftWidth, 2, 'a keyword, as before');
+  const css = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(css('a')['border-left-width'], '3px');
+  assert.strictEqual(css('a')['outline-width'], '3px');
+  assert.strictEqual(css('b')['border-top-width'], '3px');
+});
+
+test('what only an inherit takes from a parent is zoomed as an inherited length is: corners, scroll margins, a shape, a column rule, a border image’s outset', async () => {
+  const { node } = await render(
+    '<body style="margin:0"><div style="border-radius:10px;scroll-margin:3px;column-rule-width:4px;' +
+      'border-image-outset:5px;text-decoration-thickness:2px;shape-outside:circle(20px at 10px 10px)">' +
+      '<div id="z" style="zoom:2;border-radius:inherit;scroll-margin:inherit;column-rule-width:inherit;' +
+      'border-image-outset:inherit;text-decoration-thickness:inherit;shape-outside:inherit"></div></div></body>',
+  );
+  const style = (
+    boxOf(view(node), 'z') as unknown as {
+      style: ComputedStyle;
+    }
+  ).style;
+  assert.deepStrictEqual(style.borderRadius, [20, 20, 20, 20]);
+  assert.strictEqual(style.scrollMarginTop, 6);
+  assert.strictEqual(style.columnRule.width, 8);
+  assert.deepStrictEqual(style.borderImage.outset, [10, 10, 10, 10]);
+  assert.strictEqual(style.textDecorationThickness, 4);
+  const circle = (style.shapeOutside as { basic: { r: number; at: number[] } })
+    .basic;
+  assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
+});
+
 test('an lh in line-height is the parent’s line height, and a container query reads its container unzoomed', async () => {
   // CSS Values 4, 6.1.1, as an `em` in `font-size` is the parent's size:
   // read as the element's, `2lh` doubled itself in each pass that set it.

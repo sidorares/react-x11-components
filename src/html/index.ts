@@ -1313,11 +1313,9 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     return (resource: ResourceRequest) => {
-      // under the policy of the sheet that named it, where one did; else
-      // its element's referrer policy, or its document's — which a
+      // under its element's referrer policy, or its document's — which a
       // speculative parse says itself, its element standing in no document
       const policy =
-        (resource.referrer !== undefined && resource.referrerPolicy) ||
         referrerPolicyOf(
           REFERRING.has(tagOf(resource.element))
             ? attr(resource.element, 'referrerpolicy')
@@ -1897,7 +1895,6 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
-    rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,

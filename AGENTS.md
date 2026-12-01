@@ -2248,26 +2248,6 @@ box over one, and keeps the others' last answers while they have not moved
 cards under a fixed header paid a millisecond more at every frame of a
 scroll.
 
-**A last remembered size is the element's, and only the resize step takes
-it** (`layout/remembered.ts`, CSS Sizing 4, 5.4). `contain-intrinsic-size:
-auto` keeps a flag beside each length (`containIntrinsicAutoWidth`), and a
-layout reads the length through `intrinsicContained`, which answers the size
-the element remembers that way, logical by its writing mode against the
-frames' turns, and only while `content-visibility` skips the box's contents:
-under `contain: size` alone the length stands (WPT's `auto-012`). The size is
-taken at the page's resize step (the `rememberSizes` op, before the observers),
-or after a paint in a document whose scripts do not run, from a box laid out
-with its contents, under `contain: size` too (`auto-011`), but never while
-they are skipped, which would remember the placeholder. A document whose
-scripts run takes nothing at a paint: one before its first animation frame
-callbacks is too early (`auto-008`). Three things are load-bearing. **Anything new that reads
-`containIntrinsicWidth` or `-Height` for a layout reads it through
-`intrinsicContained`**, or a box skipped off screen collapses to its
-placeholder. **A box whose style has no `auto` forgets as it is read**: Blink
-drops it as the style comes to the box, which WPT's `auto-006` holds. And
-**what is kept is a `WeakMap` beside a `Set` the step prunes** of elements
-that left their document, which is all that keeps it from growing.
-
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
 which paint asks too), so it takes no press, no focus, no widget and no
@@ -4017,7 +3997,14 @@ user unit, a frame's mount, a container query's lengths — and anything that
 answers a page in CSS pixels from a style divides by both, as
 `cssomStyle` does. And **a length a child inherits is rescaled by its own
 zoom**: one added to `INHERITED` that holds a length joins `zoomedBy`, or a
-zoomed child inherits it at its parent's size.
+zoomed child inherits it at its parent's size. That holds for what only an `inherit` takes as
+much — a corner, a scroll margin, a shape, a rule's width, which `zoomedBy`
+scales too — and for an initial value that is a length: a `medium` width a
+zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
+(`initialAtZoom`), where the initial style is at the display's scale alone.
+**Anything new that keeps a length in a field that does not inherit joins
+`zoomedBy`, and one whose initial value is a length joins
+`ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
 
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A
@@ -4849,17 +4836,6 @@ blockable, since its destination is no image's. **Anything new that sends a
 secure document's request holds each hop to Mixed Content, and says which
 element asked.**
 
-**What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
-"fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or
-an import a `<link>`'s or an `@import`'s sheet names is asked for with the
-sheet's URL as its `referrer`, under the policy the sheet's own response
-said in `Referrer-Policy` (`sheetReferrerPolicy`), else the default policy,
-never its document's. A `<style>`'s, and a `style` attribute's, are the
-document's. So **a host that answers a stylesheet hands back its `headers`**,
-or every sheet is of the default policy, and **anything new that asks for
-what a sheet names goes through the node's `ask`**, which is the one place
-that looks the URL up.
-
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
 real child window on X11, so the pointer decides who gets a key: X hands it
@@ -5671,12 +5647,6 @@ closes a way out a DOM binding opens by accident:
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
   where there is a filter.
-  **A `float16` canvas keeps what `putImageData` put past its gamut**
-  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
-  floats beside it are what `getImageData` reads back there, unclamped and
-  at half-float precision, until anything else draws. `markCanvas` drops
-  them, so **anything new that writes a canvas's bytes goes through
-  `markCanvas`**, or a page reads back what it put before the draw.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
