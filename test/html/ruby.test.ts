@@ -175,6 +175,22 @@ function marksOf(box: LaidBox) {
   );
 }
 
+metric(
+  'a ruby takes no text-indent, so its annotation is set from its start',
+  async () => {
+    // as Blink's and WebKit's sheets set it (WPT's rt-text-indent-001)
+    const { node } = await render(
+      '<div style="font: 20px/1 monospace;width:100px;text-indent:50px">' +
+        '<ruby><rb>X</rb><rt id=t><span style="display:inline-block">Y</span></rt></ruby>Z</div>',
+    );
+    const el = view(node);
+    assert.equal(
+      el.computedStyle(findById(el.document, 't')!)!['text-indent'],
+      '0px',
+    );
+  },
+);
+
 metric('a mark is over each character but spaces and punctuation', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif; text-emphasis: dot">ab, c</p>',
