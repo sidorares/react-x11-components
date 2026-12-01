@@ -83,3 +83,23 @@ import { scriptedPage } from './harness.js';
     assert.equal(await page.until('out'), 'complete|AbortError|1|1');
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'closing the last connection lets a blocked open go on in a task of its own, not inside close()',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'var r = [];' +
+        'var first = indexedDB.open("close-later", 1);' +
+        'first.onsuccess = function () {' +
+        '  var db = first.result;' +
+        '  var up = indexedDB.open("close-later", 2);' +
+        '  up.onblocked = function () { db.close(); r.push("closed"); };' +
+        '  up.onupgradeneeded = function () { r.push("upgradeneeded"); };' +
+        '  up.onsuccess = function () { console.log("out " + r.join("|")); };' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(await page.until('out'), 'closed|upgradeneeded');
+  },
+);
