@@ -47501,6 +47501,51 @@ export function installDom(
     others();
   };
 
+  /**
+   * HTML's ancestor revealing algorithm (6.1): what hides `target` until it
+   * is found, collected first, from it up the flat tree — a `<details>` it is
+   * in the content of, which opens, and an element of `hidden=until-found`,
+   * which hears `beforematch` and is shown — then revealed in that order,
+   * each step stopping where what a page's handler did left it no longer
+   * so. An element that is both is opened, then shown.
+   */
+  const revealAncestors = (target: Any): void => {
+    const reveal: [Any, 'details' | 'hidden'][] = [];
+    for (let at = target; ;) {
+      const parent = at.assignedSlot ?? at.parentNode;
+      const up = parent instanceof ShadowRoot ? parent.host : parent;
+      if (!up || up.nodeType !== 1) {
+        if (untilFound(at)) reveal.push([at, 'hidden']);
+        break;
+      }
+      if (untilFound(at)) reveal.push([at, 'hidden']);
+      // slotted into a details' second slot: in its content, not its summary
+      if (
+        up instanceof HTMLDetailsElement &&
+        !(
+          at instanceof HTMLElement &&
+          at.localName === 'summary' &&
+          up.querySelector(':scope > summary') === at
+        )
+      ) {
+        reveal.push([up, 'details']);
+      }
+      at = up;
+    }
+    for (const [el, kind] of reveal) {
+      if (!el.isConnected) return;
+      if (kind === 'details') {
+        if (!el.hasAttribute('open')) el.setAttribute('open', '');
+        continue;
+      }
+      if (!untilFound(el)) return;
+      dispatch(el, asTrusted(new Event('beforematch', { bubbles: true })));
+      el.removeAttribute('hidden');
+    }
+  };
+  const untilFound = (el: Any): boolean =>
+    el.nodeType === 1 &&
+    asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (doc: Any, url: string): boolean => {
@@ -47511,7 +47556,9 @@ export function installDom(
     const el =
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`));
-    if (el) el.scrollIntoView?.();
+    // what hides it until it is found is revealed first (7.4.6.4, step 3)
+    if (el) revealAncestors(el);
+    if (el?.isConnected) el.scrollIntoView?.();
     else if ((!name || name.toLowerCase() === 'top') && doc === document) {
       G.scrollTo?.(0, 0);
     }
