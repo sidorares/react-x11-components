@@ -10114,7 +10114,11 @@ export class Cascade {
       // — and none for a pseudo-element of an element not displayed
       if (
         (style.display === 'none' && !transitionsDisplay(style.transitions)) ||
-        (!own && parentStyle.display === 'none')
+        (!own && parentStyle.display === 'none') ||
+        // and none for a `::before` or an `::after` that generates no box:
+        // what it ran on is no longer rendered (CSS Transitions 2, 3.1)
+        ((pseudo === 'before' || pseudo === 'after') &&
+          (style.content === 'normal' || style.content === 'none'))
       ) {
         timeline.dropTransitions(el, pseudo);
       } else {

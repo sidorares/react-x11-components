@@ -1520,6 +1520,8 @@ export class HtmlViewNode extends Node {
     // one new to the tree had no style before whatever the sheets did
     const kept = tree.styles.get(el)?.style;
     if (!kept) return UNRENDERED;
+    // taken out of the document since it was styled (`_takenOut`)
+    if (this._movedOut.get(el) === kept) return UNRENDERED;
     if (this._styledWith !== this._cascade) return null;
     if (pseudo === '') return kept;
     // a `::backdrop`'s, which it has where its element is in the top layer
@@ -15336,6 +15338,7 @@ export class HtmlViewNode extends Node {
       drawingsNaming(changes, this._source.facts().drawings, named);
       forgetDrawings(changes);
     }
+    if (changes) this._takenOut(changes);
     this._updateBase();
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -15359,6 +15362,44 @@ export class HtmlViewNode extends Node {
     // in. So what is drawn of every such reference goes (`_imagePainted`)
     if (inReferencedResource(changes!)) this._imagePainted();
   }
+
+  /**
+   * The elements a change took out of the document, and all they hold: their
+   * transitions and animations are cancelled, and an element put back, in
+   * the same place or another, starts from no style, as one new to the
+   * document does (CSS Transitions 1, 3; CSS Animations 1, 3) — a transition
+   * of an element moved to another parent goes straight to its end. Noted
+   * by the style the tree has for it (`_movedOut`), so the mark is gone once
+   * the element has been styled again.
+   */
+  private _takenOut(changes: readonly HtmlChange[]): void {
+    const tree = this._tree;
+    if (!tree) return;
+    const timeline = this._timeline;
+    for (const change of changes) {
+      if (change.type !== 'childList') continue;
+      for (const node of change.removedNodes) {
+        if (!isElement(node)) continue;
+        const stack: Element[] = [node];
+        while (stack.length) {
+          const el = stack.pop()!;
+          const style = tree.styles.get(el)?.style;
+          if (!style) continue;
+          this._movedOut.set(el, style);
+          for (const pseudo of ['', 'before', 'after']) {
+            timeline.dropTransitions(el, pseudo);
+            timeline.drop(el, pseudo);
+          }
+          for (const child of el.children) {
+            if (isElement(child)) stack.push(child);
+          }
+        }
+      }
+    }
+  }
+
+  /** What `_takenOut` noted: an element's style as it was taken out. */
+  private _movedOut = new WeakMap<Element, ComputedStyle>();
 
   /** Whether a rule reads a control's state (`useForms`): one that none
    *  does has nothing to tell a keystroke to. */
