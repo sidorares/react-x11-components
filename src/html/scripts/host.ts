@@ -5648,11 +5648,16 @@ export class DomHost {
     if (kept) return kept;
     const data = (node as ProcessingInstruction).data ?? '';
     const m =
-      /^!doctype\s+([^\s>]+)(?:\s+public\s*(?:"([^"]*)"|'([^']*)'))?(?:\s*(?:system\s*)?(?:"([^"]*)"|'([^']*)'))?/i.exec(
+      /^!doctype\s*([^\s>]*)(?:\s+public\s*(?:"([^"]*)"|'([^']*)'))?(?:\s*(?:system\s*)?(?:"([^"]*)"|'([^']*)'))?/i.exec(
         data,
       );
     const out: [string, string, string] = m
-      ? [m[1].toLowerCase(), m[2] ?? m[3] ?? '', m[4] ?? m[5] ?? '']
+      ? // no name is the empty string (HTML 13.2.5.53, its DOM's)
+        [
+          m[1].replace(/[A-Z]+/g, (c) => c.toLowerCase()),
+          m[2] ?? m[3] ?? '',
+          m[4] ?? m[5] ?? '',
+        ]
       : ['html', '', ''];
     this._doctypes.set(node, out);
     return out;

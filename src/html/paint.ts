@@ -7732,6 +7732,9 @@ function paintColumnPieces(
       padBottom: box.padBottom,
       padLeft: box.padLeft,
       style: box.style,
+      // drawn level with the page where a vertical writing mode turns the
+      // box, as the whole box is (`levelOf`)
+      level: box,
     };
     const left = Math.round(piece.x + options.originX);
     const top = Math.round(piece.y + options.originY);
@@ -7753,15 +7756,18 @@ function paintColumnPieces(
         );
       }
       reach = Math.ceil(reach);
-      const first = piece === pieces[0];
-      const last = piece === pieces[pieces.length - 1];
+      // by where the whole box's own edges are, which a `vertical-lr`
+      // frame put back across has at the other end of each piece
+      const above = piece.y <= piece.wholeY + 0.5;
+      const below =
+        piece.y + piece.height >= piece.wholeY + piece.wholeHeight - 0.5;
       ctx.save();
       ctx.beginPath();
       ctx.rect(
         left - reach,
-        first ? top - reach : top,
+        above ? top - reach : top,
         right - left + 2 * reach,
-        bottom - top + (first ? reach : 0) + (last ? reach : 0),
+        bottom - top + (above ? reach : 0) + (below ? reach : 0),
       );
       ctx.clip();
       paintShadows(ctx, frame, options, false);
@@ -7823,6 +7829,7 @@ function pieceFrame(box: Box, piece: ColumnPiece): Frame {
     padBottom: box.padBottom,
     padLeft: box.padLeft,
     style: box.style,
+    level: box,
   };
 }
 

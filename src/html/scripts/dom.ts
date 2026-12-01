@@ -25439,12 +25439,21 @@ export function installDom(
     }
   }
   class CSSGroupingRule extends CSSRule {
+    /** Its `cssRules`, kept (`[SameObject]`), and the text they are of. */
+    _childList: Any = null;
+    _childText: string | null = null;
     get cssRules(): Any {
-      return ruleList(
+      if (this._childList && this._childText === this._text) {
+        return this._childList;
+      }
+      this._childList = syncRules(
+        this._childList,
         JSON.parse(String(call('cssRules', blockOf(this._text)))),
         this.parentStyleSheet,
         this,
       );
+      this._childText = this._text;
+      return this._childList;
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
@@ -25843,21 +25852,43 @@ export function installDom(
     if (p.media) out += ` ${p.media}`;
     return `${out};`;
   };
+  /** A `data:` URL's text, which needs no fetch, or null for any other. */
+  const dataUrlText = (url: string): string | null => {
+    const m = /^data:([^,]*),([\s\S]*)$/i.exec(url);
+    if (!m) return null;
+    try {
+      return /;\s*base64\s*$/i.test(m[1])
+        ? atob(decodeURIComponent(m[2]))
+        : decodeURIComponent(m[2]);
+    } catch {
+      return null;
+    }
+  };
   class CSSImportRule extends CSSRule {
     override _type = 3;
-    /** Cached once asked: the sheet it imports, or null where the host
-     *  has none (not yet fetched, or failed). */
-    _sheet: Any = undefined;
+    /** Kept once made: the sheet it imports. None while the host has no
+     *  text for it (not yet fetched, or failed), which is asked again. */
+    _sheet: Any = null;
     get styleSheet(): Any {
-      if (this._sheet !== undefined) return this._sheet;
+      if (this._sheet) return this._sheet;
       const href = this.href;
-      if (!href) return (this._sheet = null);
-      const text = call('importedCss', href);
-      if (text == null || text === false || text === '') {
-        return (this._sheet = null);
+      if (!href) return null;
+      // its URL against the sheet that imports it, as it was fetched
+      let url = href;
+      try {
+        const parent = this.parentStyleSheet;
+        url = new URL(href, parent?.href ?? document.baseURI).href;
+      } catch {
+        // no URL: the host's answer, or none
       }
+      let text = call('importedCss', url);
+      if (typeof text !== 'string') text = dataUrlText(url);
+      // an empty sheet is a sheet
+      if (typeof text !== 'string') return null;
       const sheet = new CSSStyleSheet();
       sheet._ownerRule = this;
+      // the rule's media is the sheet's (CSSOM 6.4.5)
+      sheet._mediaList = this.media;
       sheet._rules = JSON.parse(
         String(call('cssRules', str(text))),
       ) as string[];
@@ -25947,13 +25978,23 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    _childList: Any = null;
+    _childText: string | null = null;
     get cssRules(): Any {
-      const rules = this._frames().map((text, i) => {
-        const rule = ruleOf(text, this.parentStyleSheet, this);
+      if (this._childList && this._childText === this._text) {
+        return this._childList;
+      }
+      this._childList = syncRules(
+        this._childList,
+        this._frames(),
+        this.parentStyleSheet,
+        this,
+      );
+      this._childText = this._text;
+      this._childList[LIST].items.forEach((rule: Any, i: number) => {
         rule._index = i;
-        return rule;
       });
-      return listMade(CSSRuleList, rules, null, false, null);
+      return this._childList;
     }
     get length(): number {
       return this._frames().length;
@@ -26279,8 +26320,14 @@ export function installDom(
     if (at < 0) return;
     sheet.deleteRule(at);
     sheet.insertRule(text, at);
+    // the same rule, in the same sheet: `deleteRule` let it go
+    rule._parentSheet = sheet;
     const list = sheet.cssRules;
-    if (list && list[at] !== rule) list[LIST].items[at] = rule;
+    if (list && list[at] !== rule) {
+      const made = list[LIST].items[at];
+      if (made) made._parentSheet = null;
+      list[LIST].items[at] = rule;
+    }
   };
   /** What an `@page` rule declares (CSSOM 6.4.6, CSS Paged Media 3): its
    *  margins, `size` and `page-orientation`, and nothing else. */
@@ -26982,12 +27029,49 @@ export function installDom(
     rule._parent = parent;
     return rule;
   };
-  const ruleList = (texts: string[], sheet: Any, parent: Any): Any => {
-    const rules: Any[] = [];
-    for (const text of texts) {
-      if (!droppedRule(text)) rules.push(ruleOf(text, sheet, parent));
+  /**
+   * A rule list's items made `texts`' rules again, in `list` where there is
+   * one, since a list of rules is `[SameObject]` (CSSOM 6.4.2): a rule whose
+   * text is still there is the same object, in order, unless `fresh` says
+   * every rule is new (`replaceSync`), and one no longer there is let go
+   * (`detachRule`).
+   */
+  const syncRules = (
+    list: Any,
+    texts: string[],
+    sheet: Any,
+    parent: Any,
+    fresh = false,
+  ): Any => {
+    const old: Any[] = list ? list[LIST].items : [];
+    const pool = new Map<string, Any[]>();
+    if (!fresh) {
+      for (const rule of old) {
+        const kept = pool.get(rule._text);
+        if (kept) kept.push(rule);
+        else pool.set(rule._text, [rule]);
+      }
     }
-    return listMade(CSSRuleList, rules, null, false, null);
+    const items: Any[] = [];
+    const used = new Set<Any>();
+    for (const text of texts) {
+      if (droppedRule(text)) continue;
+      const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
+      used.add(rule);
+      items.push(rule);
+    }
+    for (const rule of old) if (!used.has(rule)) detachRule(rule);
+    if (!list) return listMade(CSSRuleList, items, null, false, null);
+    list[LIST].items = items;
+    return list;
+  };
+  /** A rule taken out of its sheet or its parent: neither is its any more
+   *  (CSSOM 6.4.3, "remove a CSS rule"), nor are they of what it holds. */
+  const detachRule = (rule: Any): void => {
+    rule._parentSheet = null;
+    rule._parent = null;
+    const held = rule._childList;
+    if (held) for (const child of held[LIST].items) detachRule(child);
   };
   /** The one rule a text is, for `insertRule`. */
   const oneRule = (text: string): string => {
@@ -27025,6 +27109,8 @@ export function installDom(
     _hostAt: number[] = [];
     _hostCount = 0;
     _list: Any = null;
+    /** The `_rules` its `_list` was made of: an edit makes a new array. */
+    _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
     /** The number the host has it by, from the first time a shadow root
@@ -27063,8 +27149,10 @@ export function installDom(
       else if (this._owner)
         call('sheetDisabled', this._owner._id, this._disabled);
     }
+    // an element taken out of its document takes its sheet with it (HTML
+    // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
-      return this._owner;
+      return this._owner?.isConnected ? this._owner : null;
     }
     get href(): Any {
       if (this._ownerRule) {
@@ -27118,7 +27206,10 @@ export function installDom(
         }
       }
       if (this._rules) {
-        this._list ??= ruleList(this._rules, this, null);
+        if (!this._list || this._listOf !== this._rules) {
+          this._list = syncRules(this._list, this._rules, this, null);
+          this._listOf = this._rules;
+        }
         return this._list;
       }
       const answer = String(call('sheetRules', owner._id, this._version));
@@ -27126,7 +27217,7 @@ export function installDom(
         const cut = answer.indexOf('\u0000');
         this._version = Number(answer.slice(0, cut));
         const texts = JSON.parse(answer.slice(cut + 1)) as string[];
-        this._list = ruleList(texts, this, null);
+        this._list = syncRules(this._list, texts, this, null);
         this._hostAt = [];
         texts.forEach((text, i) => {
           if (!droppedRule(text)) this._hostAt.push(i);
@@ -27149,8 +27240,11 @@ export function installDom(
             'IndexSizeError',
           );
         }
-        this._rules.splice(at, 0, one);
-        this._list = null;
+        this._rules = [
+          ...this._rules.slice(0, at),
+          one,
+          ...this._rules.slice(at),
+        ];
         if (this._constructed) readopt(this);
         return at;
       }
@@ -27203,8 +27297,15 @@ export function installDom(
             'IndexSizeError',
           );
         }
-        this._rules.splice(at, 1);
-        this._list = null;
+        // the rule it lists at the index, where it lists every rule
+        const items = this._listOf === this._rules && this._list?.[LIST].items;
+        const gone = items && items.length === this._rules.length && items[at];
+        this._rules = this._rules.filter((_, i) => i !== at);
+        if (gone) {
+          this._list[LIST].items.splice(at, 1);
+          this._listOf = this._rules;
+          detachRule(gone);
+        }
         if (this._constructed) readopt(this);
         return;
       }
@@ -27216,7 +27317,9 @@ export function installDom(
         );
       }
       const hostAt = map[at];
+      const gone = this._list?.[LIST].items[at];
       const answer = String(call('sheetDelete', this._owner._id, hostAt));
+      if (gone) detachRule(gone);
       map.splice(at, 1);
       for (let i = 0; i < map.length; i += 1) if (map[i] > hostAt) map[i] -= 1;
       this._hostCount -= 1;
@@ -27247,7 +27350,11 @@ export function installDom(
       this._rules = (
         JSON.parse(String(call('cssRules', str(text)))) as string[]
       ).filter((rule) => !/^@import\b/i.test(rule));
-      this._list = null;
+      // every rule new, in the list it had (`[SameObject]`)
+      if (this._list) {
+        this._list = syncRules(this._list, this._rules, this, null, true);
+        this._listOf = this._rules;
+      }
       readopt(this);
     }
     replace(text: Any): Promise<Any> {

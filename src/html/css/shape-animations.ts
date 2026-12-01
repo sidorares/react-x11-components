@@ -337,6 +337,10 @@ export class ShapeAnimations {
     which: string | null,
     own: Record<string, string> | null,
   ): ShapeBox {
+    // an element with no CSS layout box has its content box in its fill
+    // box and its border box in its stroke box (CSS Transforms 1, 4)
+    if (which === 'content-box') which = 'fill-box';
+    else if (which === 'border-box') which = 'stroke-box';
     if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
       const box = this.strokeBox?.(el) ?? null;
       if (box) return box;
