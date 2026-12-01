@@ -489,3 +489,15 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
   ]);
 });
+
+test('innerText and outerText take null for the empty string', async () => {
+  // `[LegacyNullToEmptyString]`; WPT the-innertext-and-outertext-properties
+  const out = await inPage(
+    `var p = document.createElement('p'); p.textContent = 'x';
+     p.innerText = null;
+     var box = document.createElement('div'), q = document.createElement('q');
+     box.append('a', q, 'b'); q.outerText = null;
+     return [p.textContent, p.childNodes.length, box.textContent];`,
+  );
+  assert.deepEqual(out, ['', 0, 'ab']);
+});

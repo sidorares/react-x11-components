@@ -13278,8 +13278,9 @@ export function installDom(
       return String(call('text', this._id, 'rendered'));
     }
     set innerText(v: Any) {
-      // HTML's rendered text fragment: a line break of any kind a `<br>`
-      const fragment = renderedTextFragment(this, str(v));
+      // HTML's rendered text fragment: a line break of any kind a `<br>`;
+      // null is '' (`[LegacyNullToEmptyString]`)
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       // emptied as `Node`'s `textContent` empties it, which a script's own
       // setter, a sink of Trusted Types, would not be
       call('setText', this._id, '');
@@ -13298,7 +13299,7 @@ export function installDom(
       }
       const next = this.nextSibling;
       const previous = this.previousSibling;
-      const fragment = renderedTextFragment(this, str(v));
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       if (!fragment.firstChild) {
         fragment.appendChild(
           (this.ownerDocument ?? document).createTextNode(''),
