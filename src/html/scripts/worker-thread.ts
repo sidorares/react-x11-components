@@ -567,7 +567,11 @@ const host = new DomHost(new Document([]), seams, init.url);
 host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 // and its policies, which one fetched has from its response's headers
 // instead (`importScript`)
-if (/^(blob|data):/i.test(init.url)) host.csp.addHeaders(init.csp ?? []);
+// a service worker's, which its registry keeps from its main script's
+// response, as it starts it from what it kept
+if (/^(blob|data):/i.test(init.url) || init.service) {
+  host.csp.addHeaders(init.csp ?? []);
+}
 // and its owner's insecure requests policy, whatever its own says
 host.csp.upgradeInherited = !!init.upgrades;
 // and Mixed Content where its owner is held to it, whatever its address
