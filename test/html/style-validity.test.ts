@@ -538,3 +538,41 @@ test('list-style sets its three longhands, and reads back from them', async () =
   page.result.unmount();
   assert.deepEqual(got, ['inside', 'none', 'none', 'inside square']);
 });
+
+test('a document in quirks mode takes a bare number for a length where the unitless length quirk does, in its sheets and in el.style', async () => {
+  // Quirks Mode 3.3: `height: 100` is 100px with no doctype; an escaped
+  // number (`1\31 ` reads as 11) is no number, `border` takes no quirk, and
+  // `line-height` keeps its number
+  const run = async (doctype: string) => {
+    const page = await scriptedPage(
+      '<style>#s{width:40}#x{width:1\\31 }#b{border:solid 7;width:10px}</style>' +
+        '<div id="s"></div><div id="x"></div><div id="b"></div><div id="e"></div><script>' +
+        "var e = document.getElementById('e');" +
+        "e.style.height = 100; e.style.margin = '1 2'; e.style.lineHeight = 3;" +
+        'function w(id) { return document.getElementById(id).offsetWidth; }' +
+        "console.log('out ' + [document.compatMode, e.style.height, e.style.margin, e.style.lineHeight, e.offsetHeight, w('s'), w('x') === 11, w('b')].join('|'));" +
+        '</script>',
+      5000,
+      {},
+      1,
+      doctype,
+    );
+    const out = await page.until('out');
+    page.result.unmount();
+    return out.split('|');
+  };
+  const quirks = await run('');
+  assert.deepEqual(quirks.slice(0, 7), [
+    'BackCompat',
+    '100px',
+    '1px 2px',
+    '3',
+    '100',
+    '40',
+    'false',
+  ]);
+  assert.notEqual(quirks[7], '24', 'border takes no quirk');
+  const standards = await run('<!doctype html>');
+  assert.deepEqual(standards.slice(0, 5), ['CSS1Compat', '', '', '3', '0']);
+  assert.notEqual(standards[5], '40');
+});

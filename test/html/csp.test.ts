@@ -25,6 +25,7 @@ import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { cspNonceOf } from '../../src/html/scripts/csp-host.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -155,6 +156,21 @@ test('a request is held to its destination’s directive, or the first of its fa
   assert.deepEqual(directiveFor(policy, 'script-src-elem'), ['b.test']);
   assert.deepEqual(directiveFor(policy, 'img-src'), ["'none'"]);
   assert.equal(directiveFor(parseCsp('img-src *'), 'font-src'), undefined);
+});
+
+test("an element whose attribute names or holds a script, a style or a link is no nonce's", () => {
+  const nonceOf = (attribs: Record<string, string>) =>
+    cspNonceOf({ attribs: { nonce: 'n', ...attribs } });
+  assert.equal(nonceOf({ title: 'fine' }), 'n');
+  for (const attribs of <Record<string, string>[]>[
+    { title: '<script' },
+    { title: 'aa<sTylEbb' },
+    { title: 'cc<lInKdd' },
+    { '<link': '' },
+    { '<LinK': '' },
+  ]) {
+    assert.equal(nonceOf(attribs), '', JSON.stringify(attribs));
+  }
 });
 
 test('a script is let through by its nonce, its integrity, or under strict-dynamic by not being the parser’s', () => {
@@ -339,6 +355,38 @@ const LISTEN = `<script nonce="n">
       e.isTrusted, e.bubbles, e.composed, e.sample, e.originalPolicy]);
   });
 </script>`;
+
+scripted(
+  "an object and an embed with no URL are refused a priori where object-src is 'none', and allowed where it names a source",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="object-src 'none'; script-src 'nonce-n'">${LISTEN}`,
+      `<object type="application/x-test"></object><embed type="text/html">
+     <object type="application/x-test" data="x"></object>
+     <script nonce="n">setTimeout(function () {
+       console.log('seen ' + JSON.stringify(seen.map(function (v) { return [v[0], v[1], v[4]]; })));
+     }, 50)</script>`,
+    );
+    const seen = JSON.parse(await page.until('seen')) as string[][];
+    assert.deepEqual(
+      seen.filter((v) => v[0] === ''),
+      [
+        ['', 'object-src', 'OBJECT'],
+        ['', 'object-src', 'EMBED'],
+      ],
+    );
+    page.unmount();
+    const open = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="object-src 'self'; script-src 'nonce-n'">${LISTEN}`,
+      `<object type="application/x-test"></object>
+     <script nonce="n">setTimeout(function () {
+       console.log('seen ' + JSON.stringify(seen));
+     }, 50)</script>`,
+    );
+    assert.deepEqual(JSON.parse(await open.until('seen')), []);
+    open.unmount();
+  },
+);
 
 scripted(
   'an inline script without the nonce does not run, and its violation is told at it',
@@ -597,6 +645,31 @@ scripted(
     assert.notEqual(c, 'rgb(0, 0, 255)');
     assert.equal(d, 'rgb(1, 2, 3)');
     assert.deepEqual(seen.sort(), ['style-src-attr P', 'style-src-elem STYLE']);
+    page.unmount();
+  },
+);
+
+scripted(
+  'a style attribute is held to style-src as its element comes in, where nothing draws it, and as it is set',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-n' 'report-sample'; script-src 'nonce-n'">${LISTEN}`,
+      `<script nonce="n">
+       var p = document.createElement('p');
+       p.setAttribute('style', 'color: red');
+       document.head.append(p);
+       var q = document.createElement('p');
+       document.body.append(q);
+       q.setAttribute('style', 'color: blue');
+       setTimeout(function () {
+         console.log('seen ' + JSON.stringify(seen.map(function (v) { return [v[0], v[1], v[4], v[8]]; })));
+       }, 50);
+     </script>`,
+    );
+    assert.deepEqual(JSON.parse(await page.until('seen')), [
+      ['inline', 'style-src-attr', 'P', 'color: red'],
+      ['inline', 'style-src-attr', 'P', 'color: blue'],
+    ]);
     page.unmount();
   },
 );

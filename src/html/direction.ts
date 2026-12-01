@@ -125,6 +125,13 @@ function heldDirection(el: Element): Direction | null {
     ) {
       continue;
     }
+    // a slot in a shadow tree has its host's direction, whatever it is
+    // given (HTML 3.2.6.4, "contained text auto directionality"), but for
+    // one asked for its own `auto`, which reads what it was given
+    if (node !== el && tagOf(node) === 'slot') {
+      const host = hostOf(node);
+      if (host) return directionOf(host);
+    }
     const kids =
       tagOf(node) === 'slot' ? flatChildrenOf(node) : childrenOf(node);
     for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
@@ -132,15 +139,41 @@ function heldDirection(el: Element): Direction | null {
   return null;
 }
 
+/** The input types whose value says an `auto` direction (HTML 3.2.6.4,
+ *  "auto-directionality form-associated elements"). */
+const AUTO_INPUTS = new Set([
+  'hidden',
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'submit',
+  'reset',
+  'button',
+]);
+
+/** The host of the shadow tree a node is in, or null in a document. */
+function hostOf(node: AnyNode): Element | null {
+  let at: AnyNode | null = node;
+  while (at?.parent) at = at.parent;
+  return at instanceof ShadowRoot ? at.host : null;
+}
+
 /** What an element with `auto` takes: a field's text, or what it holds. With
  *  no strong letter, left to right, as Blink has it: a parent's right to
  *  left is not asked. */
 function autoDirection(el: Element): Direction {
   const tag = tagOf(el);
+  // the auto-directionality form-associated elements take it from their
+  // value (HTML 3.2.6.4); any other input holds nothing, and is ltr
   const found =
-    tag === 'input' || tag === 'textarea'
+    tag === 'textarea' || (tag === 'input' && AUTO_INPUTS.has(inputType(el)))
       ? firstStrong(controlValue(el, typedText))
-      : heldDirection(el);
+      : tag === 'input'
+        ? null
+        : heldDirection(el);
   return found ?? 'ltr';
 }
 

@@ -24,7 +24,7 @@ import {
   scrolls,
   scrollsAlong,
 } from '../css/style.js';
-import { contained, placedMatrix } from './block.js';
+import { contained, placedMatrix, relativeOffset } from './block.js';
 import {
   CLAMPED,
   COLLAPSED_CELLS,
@@ -888,6 +888,29 @@ function reachOf(
         // and its border box, where a negative one ends that inside it
         if (child.marginRight < 0 || child.marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
+        }
+        // and where a relative offset moved it, its margin box where the
+        // flow has it as well, which is what the padding is past (CSS
+        // Overflow 3, 2.2: the alignment rectangle is laid out with no
+        // relative offsets; css-overflow/scrollable-overflow-padding). Only
+        // in a scroll container's own walk (`holder`): what a clip lets
+        // past a box inside it is where that is drawn, and a scrollable
+        // containing block is measured before any offset is applied
+        if (
+          holder !== null &&
+          child.style.position === 'relative' &&
+          child.kind !== 'inline'
+        ) {
+          const [ox, oy] = relativeOffset(child);
+          if (ox || oy) {
+            take(
+              child.x + dx - ox - Math.max(0, child.marginLeft),
+              child.y + dy - oy - Math.max(0, child.marginTop),
+              x2 - ox + child.marginRight,
+              y2 - oy + child.marginBottom,
+              false,
+            );
+          }
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
     }
