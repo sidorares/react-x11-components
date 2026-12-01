@@ -17904,6 +17904,29 @@ async function differing(doc: Hosted, a: string, b: string): Promise<number> {
   return differ;
 }
 
+metric(
+  "a selection's band ends where the same text's background in a span ends, each edge snapped",
+  async () => {
+    // WPT highlight-z-index-001, selection-over-highlight-001: a width
+    // rounded up from a rounded left, and a height from a rounded top, ran
+    // a column and a row past the span's background
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 17px/1 sans-serif; color: #000000 }' +
+        ' p { margin: 0 0 0 3.3px } #t::selection { background-color: #00ff00; color: #000000 }' +
+        ' #ref span { background: #00ff00 }</style>' +
+        '<p id="t">test test</p>' +
+        '<p id="ref"><span>test test</span></p>' +
+        '<p id="out"></p><script>' +
+        'getSelection().selectAllChildren(document.getElementById("t"));' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'lit as the span');
+  },
+);
+
 test('a fragment directive is no part of the URL a page reads, and document.fragmentDirective says it is taken', async () => {
   const read =
     '<p id="sec">sec</p><p id="out"></p><script>' +

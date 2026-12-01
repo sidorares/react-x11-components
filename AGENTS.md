@@ -9439,6 +9439,11 @@ colour, the originating element's where no highlight up the chain sets one
 its own. **Anything new a highlight hands paint in a colour goes through
 the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
 drawn blank.
+A highlight's band, the selection's as much as a custom one's, has each of
+its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
+inline box's background has: a width rounded up from a rounded left ran a
+column past the same text's background in a span, and every reftest that
+draws a highlight's reference as one failed by that column.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
