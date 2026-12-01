@@ -26,6 +26,7 @@
 // put back in the other order down the frame afterwards (`reflectFrame`),
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
+import { COLUMN_PIECES, columned } from './boxes.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
 import { AUTO } from '../css/values.js';
@@ -812,7 +813,18 @@ export function reflectFrame(
           // a turn-back root's own frame is placed in it, turned, and its
           // box is not where it draws: the root is moved, and it with it
           if (FRAME_ROOTS.has(child)) continue;
+          // a box columns broke is in a column a piece at a time, each put
+          // back across on its own: moved whole, a piece of it in a column
+          // it fills less of kept the other end of that column, and the
+          // whole box its background is placed in ran the way it was laid
+          // out (WPT's css-break/background-image-002)
+          const pieces = columned.any ? COLUMN_PIECES.get(child) : undefined;
+          const was = pieces?.map((p) => [p.y, p.wholeY]);
           move(child, 0, top + bottom - 2 * child.y - child.height);
+          pieces?.forEach((p, i) => {
+            p.y = top + bottom - was![i][0] - p.height;
+            p.wholeY = top + bottom - was![i][1] - p.wholeHeight;
+          });
         }
       }
       // an out-of-flow box is laid out after, from where it would have

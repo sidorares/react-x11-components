@@ -152,6 +152,7 @@ import {
   isScroller,
   ownScroll,
   scrollBarsOf,
+  scrollStateOf,
   thumbRect,
   wheelScrolls,
 } from './layout/scroll.js';
@@ -240,6 +241,7 @@ import {
   concreteSize,
   inlineDrawing,
   quotedFamilies,
+  shapesMaskImage,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -247,8 +249,10 @@ import type {
   FilterPainter,
   ForeignPainter,
   IntrinsicSize,
+  MaskImagePainter,
   SurfaceMaker,
 } from './svg.js';
+import { maskImageTiles } from './css/shape-masks.js';
 import type { CollapsedBorder } from './layout/collapse.js';
 import {
   applyMatrices,
@@ -546,6 +550,11 @@ export interface PaintOptions {
     url: string,
     box: Box | null,
   ): ({ image: unknown } & IntrinsicSize) | null;
+  /** Ask for an image only a paint knows is wanted — a mask layer of a
+   *  drawing's element, whose styles are worked out as it is first drawn —
+   *  for `box`, which its arrival paints again. Never from inside the paint:
+   *  the ask is made a microtask later. */
+  askImage?(url: string, box: Box): void;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -2435,6 +2444,12 @@ function paintLayer(
   layer: ComputedStyle,
   image?: (layer: ComputedStyle) => void,
 ): void {
+  if (
+    layer.backgroundAttachment === 'local' &&
+    paintLocalLayer(ctx, box, options, layer, image)
+  ) {
+    return;
+  }
   // painted over the border box, inside what the border paints
   const area = layer.backgroundClip === 'border-area';
   if (area && !pushBorderArea(ctx, box, options)) return;
@@ -2442,6 +2457,94 @@ function paintLayer(
   if (image && layer.backgroundImage) image(layer);
   if (area) ctx.restore();
 }
+
+/**
+ * A `local` layer of a scroll container's background (CSS Backgrounds 3,
+ * 3.4): placed and painted in its scrollable overflow area where the scroll
+ * has it, as though that were the box's border box and padding box both,
+ * with the box's padding inside it for `content-box`, and cut to the box's
+ * padding box and its inner corners, since the overflow area does not reach
+ * the border (a `border-box` clip is a `padding-box` one). False where the
+ * box is no scroll container, which paints the layer as `scroll`.
+ */
+function paintLocalLayer(
+  ctx: PaintContext,
+  box: Frame,
+  options: PaintOptions,
+  layer: ComputedStyle,
+  image?: (layer: ComputedStyle) => void,
+): boolean {
+  if (!('el' in box) || !isScroller(box as Box)) return false;
+  if (!ctx.save || !ctx.restore || !ctx.clip || !ctx.beginPath) return false;
+  const scroller = box as Box;
+  const port = clipArea(box, options, paddingClipped(layer), true);
+  if (!port) return true;
+  const state = scrollStateOf(scroller);
+  const left = scroller.x + scroller.borderLeft;
+  const top = frameY(scroller) + scroller.borderTop;
+  const local: Frame = {
+    x: left - state.x,
+    y: top - state.y,
+    width: state.width,
+    height: state.height,
+    captionTop: 0,
+    captionBottom: 0,
+    borderTop: 0,
+    borderRight: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    padTop: scroller.padTop,
+    padRight: scroller.padRight,
+    padBottom: scroller.padBottom,
+    padLeft: scroller.padLeft,
+    style: layer,
+  };
+  const flat = squareCornered(layer);
+  ctx.save();
+  ctx.beginPath();
+  if (port.corners)
+    roundedRect(ctx, port.x, port.y, port.w, port.h, port.corners);
+  else ctx.rect!(port.x, port.y, port.w, port.h);
+  ctx.clip();
+  paintBackground(ctx, local, options, flat);
+  if (image && flat.backgroundImage) frameImages(ctx, local, options)(flat);
+  ctx.restore();
+  return true;
+}
+
+/** A layer whose `background-clip` is the padding box: where a `local`
+ *  layer is cut. */
+function paddingClipped(layer: ComputedStyle): ComputedStyle {
+  let style = PADDING_CLIPPED.get(layer);
+  if (!style) {
+    style = Object.create(layer) as ComputedStyle;
+    style.backgroundClip = 'padding-box';
+    PADDING_CLIPPED.set(layer, style);
+  }
+  return style;
+}
+
+const PADDING_CLIPPED = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** A layer with square corners and no border shape: a `local` layer's
+ *  areas, whose corners the cut to the padding box rounds. */
+function squareCornered(layer: ComputedStyle): ComputedStyle {
+  let style = SQUARE_CORNERED.get(layer);
+  if (!style) {
+    style = Object.create(layer) as ComputedStyle;
+    style.borderRadius = [0, 0, 0, 0];
+    style.borderRadiusY = null;
+    style.borderShape = null;
+    style.backgroundClip =
+      layer.backgroundClip === 'border-area'
+        ? 'border-box'
+        : layer.backgroundClip;
+    SQUARE_CORNERED.set(layer, style);
+  }
+  return style;
+}
+
+const SQUARE_CORNERED = new WeakMap<ComputedStyle, ComputedStyle>();
 
 /** A box's padding box in window coordinates. */
 function paddingBox(box: Box, options: PaintOptions): Rect {
@@ -7724,6 +7827,9 @@ function paintColumnPieces(
       padBottom: box.padBottom,
       padLeft: box.padLeft,
       style: box.style,
+      // drawn level with the page where a vertical writing mode turns the
+      // box, as the whole box is (`levelOf`)
+      level: box,
     };
     const left = Math.round(piece.x + options.originX);
     const top = Math.round(piece.y + options.originY);
@@ -7745,15 +7851,18 @@ function paintColumnPieces(
         );
       }
       reach = Math.ceil(reach);
-      const first = piece === pieces[0];
-      const last = piece === pieces[pieces.length - 1];
+      // by where the whole box's own edges are, which a `vertical-lr`
+      // frame put back across has at the other end of each piece
+      const above = piece.y <= piece.wholeY + 0.5;
+      const below =
+        piece.y + piece.height >= piece.wholeY + piece.wholeHeight - 0.5;
       ctx.save();
       ctx.beginPath();
       ctx.rect(
         left - reach,
-        first ? top - reach : top,
+        above ? top - reach : top,
         right - left + 2 * reach,
-        bottom - top + (first ? reach : 0) + (last ? reach : 0),
+        bottom - top + (above ? reach : 0) + (below ? reach : 0),
       );
       ctx.clip();
       paintShadows(ctx, frame, options, false);
@@ -7815,6 +7924,7 @@ function pieceFrame(box: Box, piece: ColumnPiece): Frame {
     padBottom: box.padBottom,
     padLeft: box.padLeft,
     style: box.style,
+    level: box,
   };
 }
 
@@ -17976,6 +18086,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       cut,
       style.colorScheme,
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
+      shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -17986,7 +18097,10 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
     options.drawingKept &&
     ctx.drawImage &&
     cut === CUT_BOTH &&
-    !drawing.filteredWith(shapes)
+    !drawing.filteredWith(shapes) &&
+    // an image a mask layer is drawn from arrives after the paint that
+    // asked for it, and a raster kept would show it as it was not
+    !shapesMaskImage(shapes)
       ? drawing.keptAs(
           w,
           h,
@@ -18019,6 +18133,50 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
 }
 
 const NO_CUT: DrawingCut = { x: false, y: false };
+
+/**
+ * What draws the image layers of a drawing's elements' CSS masks
+ * (`MaskImagePainter`): each tile of the image, in the element's user
+ * space, cut to where the layer may paint. An image not in yet is asked for
+ * (`askImage`), and its layer is transparent until it lands, which paints
+ * the drawing's box again.
+ */
+function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
+  return (layer, on) => {
+    const ctx = on as unknown as PaintContext;
+    const loaded = options.backgroundImageFor?.(layer.image, box);
+    if (!loaded) {
+      options.askImage?.(layer.image, box);
+      return;
+    }
+    const tiles = maskImageTiles(layer, loaded);
+    if (!tiles) return;
+    ctx.save();
+    if (layer.clip && ctx.beginPath && ctx.rect && ctx.clip) {
+      const [cx, cy, cw, ch] = layer.clip;
+      ctx.beginPath();
+      ctx.rect(cx, cy, cw, ch);
+      ctx.clip();
+    }
+    for (const [x, y, w, h] of tiles) {
+      if (loaded.image instanceof SvgDrawing) {
+        loaded.image.drawImage(
+          ctx,
+          x,
+          y,
+          w,
+          h,
+          1,
+          box.style.colorScheme,
+          surfaceMaker(options),
+        );
+      } else if (ctx.drawImage) {
+        drawImageSized(ctx, loaded.image, x, y, w, h);
+      }
+    }
+    ctx.restore();
+  };
+}
 
 /**
  * What draws an inline drawing's filtered elements (`DrawingFilter`): the

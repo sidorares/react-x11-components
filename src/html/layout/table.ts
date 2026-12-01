@@ -109,6 +109,22 @@ export function layoutTable(
   return height;
 }
 
+/** Whether a row is taken out of its table (CSS 2.1 17.5.5): by its own
+ *  `visibility: collapse`, or its row group's, whatever the row says of
+ *  itself (css-tables/visibility-collapse-row-group-001). */
+function rowCollapsed(row: Box): boolean {
+  if (row.style.visibility === 'collapse') return true;
+  const group = row.parent;
+  return (
+    group?.kind === 'table-row-group' && group.style.visibility === 'collapse'
+  );
+}
+
+/** How much of a table's height went with the rows it took out
+ *  (`placeRows`), which a height of its own does not give back
+ *  (`finishHeight`). */
+export const COLLAPSED_HEIGHT = new WeakMap<Box, number>();
+
 /** Move an orthogonal cell's frame across the cell, towards the end of its
  *  block axis, by `share` of the room it leaves: which way that is in the
  *  axes the table is laid out in is the frame's turn's — the left of a
@@ -534,7 +550,7 @@ function placeRows(
   // spacing above, below and between them in (`TABLE_CONTENT`)
   let rowsOwn = rowSpacing;
   for (let r = 0; r < rows.length; r += 1) {
-    if (rows[r].style.visibility !== 'collapse') {
+    if (!rowCollapsed(rows[r])) {
       rowsOwn += rowHeight[r] + rowSpacing;
     }
   }
@@ -577,19 +593,31 @@ function placeRows(
   // And a row it takes out has sized the columns with the rest, and is as
   // tall as nothing, with no spacing after it; its cells inherit the value,
   // and are not drawn.
+  // What the rows it takes out were given of a height the table has of its
+  // own goes with them (CSS Tables 3, 3.9.6): the table is that much
+  // shorter (`COLLAPSED_HEIGHT`), as Blink and Gecko have it
   const rowGone: boolean[] = new Array<boolean>(rows.length);
+  let goneHeight = 0;
   for (let r = 0; r < rows.length; r += 1) {
     rowTop[r] = y;
-    rowGone[r] = rows[r].style.visibility === 'collapse';
-    if (rowGone[r]) rowHeight[r] = 0;
-    else y += rowHeight[r] + rowSpacing;
+    rowGone[r] = rowCollapsed(rows[r]);
+    if (rowGone[r]) {
+      goneHeight += rowHeight[r] + rowSpacing;
+      rowHeight[r] = 0;
+    } else y += rowHeight[r] + rowSpacing;
   }
+  if (goneHeight) COLLAPSED_HEIGHT.set(table, goneHeight);
+  else COLLAPSED_HEIGHT.delete(table);
 
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i];
     // a cell of a row kept as it was is where it was, set aside with it
     if (cell.row >= cut) continue;
     const last = Math.min(rows.length - 1, cell.row + cell.rowSpan - 1);
+    // a cell that starts in a row taken out is not drawn, though its own
+    // row says it is visible: its row group took the row out
+    if (rowGone[cell.row]) COLLAPSED_CELLS.add(cell.box);
+    else COLLAPSED_CELLS.delete(cell.box);
     let height = 0;
     let clip = false;
     for (let r = cell.row; r <= last; r += 1) {

@@ -316,6 +316,14 @@ const DRIVER = `(function () {
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   internal.minimize_window = function () { return Promise.resolve({}); };
+  // no BiDi session: what a browser with no event subscriptions answers, in
+  // the words the speculation rules tests read it by, which then wait out a
+  // fixed time instead
+  if (internal.bidi && internal.bidi.speculation) {
+    internal.bidi.speculation.prefetch_status_updated.subscribe = function () {
+      return Promise.reject('error: Action bidi.session.subscribe not implemented');
+    };
+  }
   internal.set_window_rect = function () { return Promise.resolve(); };
 })();`;
 
@@ -854,6 +862,8 @@ function Tab(props: {
         load(url, undefined, post, source);
       },
       popups: props.popups,
+      // what its speculation rules ask for, kept for its next navigation
+      prefetch: (request) => network.prefetch(request),
       ...(popup && { popup }),
       ...(props.name && { windowName: props.name }),
       // a tab a script opened with no opener is its own to close, and the

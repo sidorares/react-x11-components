@@ -2854,11 +2854,120 @@ const BOX_WIDTHS = [
   'outlineOffset',
 ] as const satisfies readonly (keyof ComputedStyle)[];
 
+const SCROLL_PADDINGS = [
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+] as const satisfies readonly (keyof ComputedStyle)[];
+const SCROLL_MARGINS = [
+  'scrollMarginTop',
+  'scrollMarginRight',
+  'scrollMarginBottom',
+  'scrollMarginLeft',
+] as const satisfies readonly (keyof ComputedStyle)[];
+
+/** A shape scaled by `r` (`zoomedBy`): its lengths, its points and its
+ *  radii, a path's polygons; a `shape()` and a `url()` as they are. */
+function zoomClip(c: ClipPath, r: number): ClipPath {
+  const all = <T extends Len | string>(list: readonly T[]): T[] =>
+    list.map((v) => zoomLen(v as Len, r) as T);
+  const four = <T extends Len>(list: readonly T[] | null) =>
+    list && (all(list) as unknown as readonly [T, T, T, T]);
+  let basic = c.basic ?? null;
+  if (basic) {
+    switch (basic.kind) {
+      case 'circle':
+        basic = {
+          ...basic,
+          r: zoomLen(basic.r as Len, r) as typeof basic.r,
+          at: all(basic.at) as [Len, Len],
+        };
+        break;
+      case 'ellipse':
+        basic = {
+          ...basic,
+          rx: zoomLen(basic.rx as Len, r) as typeof basic.rx,
+          ry: zoomLen(basic.ry as Len, r) as typeof basic.ry,
+          at: all(basic.at) as [Len, Len],
+        };
+        break;
+      case 'polygon':
+        basic = { ...basic, points: all(basic.points) };
+        break;
+      case 'path':
+        basic = {
+          ...basic,
+          polys: basic.polys.map((poly) => poly.map((v) => v * r)),
+        };
+        break;
+      case 'shape':
+        break;
+      default:
+        basic = {
+          ...basic,
+          lengths: four(basic.lengths)!,
+          radii: four(basic.radii),
+          radiiY: four(basic.radiiY),
+        };
+    }
+  }
+  return {
+    ...c,
+    lengths: four(c.lengths)!,
+    points: c.points && all(c.points),
+    radii: four(c.radii),
+    radiiY: four(c.radiiY),
+    ...(c.basic !== undefined ? { basic } : null),
+  };
+}
+
 /** A length scaled by `r`, its percentage left as it is. */
 function zoomLen<T extends Len | 'none'>(v: T, r: number): T {
   if (typeof v === 'number') return (v * r) as T;
   if (typeof v !== 'object' || v.px === undefined) return v;
   return { ...v, px: v.px * r } as T;
+}
+
+/** The initial values that are lengths other than nothing: `medium`
+ *  widths, which a style's lengths hold at its effective zoom. */
+const ZOOMED_INITIALS = [...BOX_WIDTHS.filter((k) => k !== 'outlineOffset')];
+
+const INITIALS_AT = new WeakMap<ComputedStyle, Map<number, ComputedStyle>>();
+
+/** `initial` at an effective zoom of `zoom` (CSS Viewport 1, 5): its
+ *  lengths scaled by it, the rest as they are. Kept by the zoom. */
+export function initialAtZoom(
+  initial: ComputedStyle,
+  zoom: number,
+): ComputedStyle {
+  let byZoom = INITIALS_AT.get(initial);
+  if (!byZoom) INITIALS_AT.set(initial, (byZoom = new Map()));
+  let out = byZoom.get(zoom);
+  if (!out) {
+    out = copyStyle(initial);
+    for (const key of ZOOMED_INITIALS) out[key] = initial[key] * zoom;
+    out.columnRule = {
+      ...initial.columnRule,
+      width: initial.columnRule.width * zoom,
+    };
+    out.rowRule = { ...initial.rowRule, width: initial.rowRule.width * zoom };
+    if (byZoom.size >= 64) byZoom.clear();
+    byZoom.set(zoom, out);
+  }
+  return out;
+}
+
+/** A style just made from `inherit` at an effective zoom other than 1 takes
+ *  the zoomed initial lengths `initialAtZoom` made, which `inherit` took
+ *  unzoomed from the initial style: every one of them is not inherited. */
+export function takeZoomedInitials(
+  style: ComputedStyle,
+  initial: ComputedStyle,
+): void {
+  for (const key of ZOOMED_INITIALS) style[key] = initial[key];
+  style.columnRule = initial.columnRule;
+  style.rowRule = initial.rowRule;
 }
 
 /**
@@ -2906,6 +3015,47 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   const fields = out as unknown as Record<string, unknown>;
   for (const key of BOX_LENGTHS) fields[key] = zoomLen(style[key], r);
   for (const key of BOX_WIDTHS) fields[key] = style[key] * r;
+  // and what only an `inherit` takes: the corners, the scroll margins and
+  // paddings, a shape's margin
+  out.borderRadius = style.borderRadius.map((v) => zoomLen(v, r)) as [
+    Len,
+    Len,
+    Len,
+    Len,
+  ];
+  if (style.borderRadiusY) {
+    out.borderRadiusY = style.borderRadiusY.map((v) => zoomLen(v, r)) as [
+      Len,
+      Len,
+      Len,
+      Len,
+    ];
+  }
+  for (const key of SCROLL_PADDINGS) fields[key] = zoomLen(style[key], r);
+  for (const key of SCROLL_MARGINS) fields[key] = style[key] * r;
+  out.shapeMargin = zoomLen(style.shapeMargin, r);
+  if (style.textDecorationThickness !== null) {
+    out.textDecorationThickness = style.textDecorationThickness * r;
+  }
+  if (!style.columnRule.widths) {
+    out.columnRule = { ...style.columnRule, width: style.columnRule.width * r };
+  }
+  if (!style.rowRule.widths) {
+    out.rowRule = { ...style.rowRule, width: style.rowRule.width * r };
+  }
+  const image = style.borderImage;
+  out.borderImage = {
+    ...image,
+    width: image.width.map((v) =>
+      zoomLen(v as Len, r),
+    ) as unknown as typeof image.width,
+    outset: image.outset.map((v) =>
+      zoomLen(v as Len, r),
+    ) as unknown as typeof image.outset,
+  };
+  if (style.shapeOutside && typeof style.shapeOutside === 'object') {
+    out.shapeOutside = zoomClip(style.shapeOutside, r);
+  }
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }

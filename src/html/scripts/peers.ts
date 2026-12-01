@@ -975,7 +975,12 @@ export class PagePeers {
     const tell = (kind: string, value?: unknown) => {
       const moved = this._moved.get(id);
       if (!moved) {
-        this._event(peer, '__rtcChannel', [id, kind, value ?? null]);
+        // an id is part of applying the answer that decides it (WebRTC 1.0,
+        // 4.4.1.6), so it is not held for that answer's promise: the page
+        // reads it as the promise settles
+        if (kind === 'id' && !peer.closed)
+          this._tell('__rtcChannel', [id, kind, value ?? null]);
+        else this._event(peer, '__rtcChannel', [id, kind, value ?? null]);
         return;
       }
       // a channel handed to a worker: told there, once it has made its own

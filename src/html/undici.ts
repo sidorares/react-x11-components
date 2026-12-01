@@ -163,6 +163,82 @@ function loadUndici(): Promise<Loaded | null> {
   return loadingModule;
 }
 
+/** A dispatcher, the slice an undici's `fetch` calls on the one it is
+ *  handed: the request's options and a handler, passed on as they came. */
+export interface FetchDispatcher {
+  dispatch(options: { headers?: unknown }, handler: unknown): unknown;
+}
+
+/**
+ * A dispatcher in front of `inner` that sends the request with the
+ * `Sec-Fetch-Mode` it was given, or none: an undici's `fetch` writes its own
+ * over it, the request's mode, which is `cors` for whatever a `fetch` is not
+ * told otherwise, and sends it to insecure URLs as well (nodejs/undici#1305).
+ * It cannot be told `navigate`, and told `no-cors` it drops the headers that
+ * mode does not safelist, so the field is put back as the request leaves.
+ * `inner` is asked as the request is sent, since the runtime makes its own
+ * dispatcher only as its `fetch` is first called.
+ */
+export function keepingFetchMode(
+  inner: () => FetchDispatcher | undefined,
+  mode: string | undefined,
+): FetchDispatcher {
+  return {
+    dispatch(options, handler) {
+      const headers = options.headers;
+      if (Array.isArray(headers)) {
+        // the flat form, a name then its value
+        for (let i = headers.length - 2; i >= 0; i -= 2) {
+          if (String(headers[i]).toLowerCase() === 'sec-fetch-mode') {
+            headers.splice(i, 2);
+          }
+        }
+        if (mode) headers.push('sec-fetch-mode', mode);
+      } else if (headers && typeof headers === 'object') {
+        const record = headers as Record<string, unknown>;
+        for (const name of Object.keys(record)) {
+          if (name.toLowerCase() === 'sec-fetch-mode') delete record[name];
+        }
+        if (mode) record['sec-fetch-mode'] = mode;
+      }
+      const to = inner();
+      if (!to) throw new TypeError('This runtime has no dispatcher.');
+      return to.dispatch(options, handler);
+    },
+  };
+}
+
+/** The `Sec-Fetch-Mode` a request's headers carry, whatever its case. */
+export function fetchModeOf(
+  headers: Record<string, string>,
+): string | undefined {
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === 'sec-fetch-mode') return headers[name];
+  }
+  return undefined;
+}
+
+/**
+ * The runtime's own dispatcher, the one its `fetch` uses where it is handed
+ * none: by the symbol of its undici's dispatcher API (2 from undici 8, Node
+ * 26; 1 before), where the runtime is Node. Undefined elsewhere — Bun's
+ * `fetch` writes no `Sec-Fetch-Mode` of its own, and takes no dispatcher.
+ */
+export function runtimeDispatcher():
+  (() => FetchDispatcher | undefined) | null {
+  const version = (
+    globalThis as { process?: { versions?: { undici?: unknown } } }
+  ).process?.versions?.undici;
+  if (typeof version !== 'string') return null;
+  const major = Number(version.split('.')[0]);
+  if (!(major >= 1)) return null;
+  const key = Symbol.for(
+    major >= 8 ? 'undici.globalDispatcher.2' : 'undici.globalDispatcher.1',
+  );
+  return () =>
+    (globalThis as unknown as Record<symbol, FetchDispatcher | undefined>)[key];
+}
+
 let loading: Promise<Http2Fetch | null> | null = null;
 
 /**
@@ -177,7 +253,20 @@ export function loadHttp2Fetch(): Promise<Http2Fetch | null> {
       const { module, dispatcher } = loaded;
       if (typeof module.fetch !== 'function') return null;
       const fetch = module.fetch;
-      return (url: string, init: object) => fetch(url, { ...init, dispatcher });
+      // its own `Sec-Fetch-Mode` is put back as the request leaves, as the
+      // runtime's is (`keepingFetchMode`)
+      const own = dispatcher as unknown as FetchDispatcher;
+      return (url: string, init: object) =>
+        fetch(url, {
+          ...init,
+          dispatcher: keepingFetchMode(
+            () => own,
+            fetchModeOf(
+              ((init as { headers?: Record<string, string> }).headers ??
+                {}) as Record<string, string>,
+            ),
+          ),
+        });
     });
   }
   return loading;
