@@ -3366,3 +3366,29 @@ test(':heading matches the six headings, :heading() their level, which headingof
     'a refresh told of the offset, a :has() of it among them',
   );
 });
+
+test('an element’s language is its lang on an HTML, SVG or MathML element, and its xml:lang only in the XML namespace', async () => {
+  const { languageOf } = await import('../../src/html/css/cascade.js');
+  const { HtmlSource } = await import('../../src/html/dom.js');
+  const { DomUtils } = await import('htmlparser2');
+  const { Element: Made } = await import('domhandler');
+  const source = new HtmlSource();
+  source.setDocument(true);
+  source.setSource(
+    '<html xml:lang="ko"><body lang="nl"><p id=a xml:lang="en">a</p>' +
+      '<svg><g id=b xml:lang="en"></g></svg><p id=c>c</p></body></html>',
+    true,
+  );
+  const find = (id: string): Element =>
+    DomUtils.getElementById(id, source.document.children) as unknown as Element;
+  // what the HTML parser reads as `xml:lang` on an HTML element is a name
+  assert.strictEqual(languageOf(find('a')), 'nl');
+  // and on an SVG element, an attribute in the XML namespace
+  assert.strictEqual(languageOf(find('b')), 'en');
+  assert.strictEqual(languageOf(find('c')), 'nl');
+  // a `lang` on an element in no language of these says nothing
+  const other = new Made('test', { lang: 'en-NZ' });
+  other.namespace = 'div';
+  DomUtils.appendChild(find('c') as never, other);
+  assert.strictEqual(languageOf(other as unknown as Element), 'nl');
+});

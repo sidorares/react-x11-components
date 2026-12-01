@@ -71,6 +71,10 @@ import {
   namespaceOf,
   typeNameOf,
   HTML_NAMESPACE,
+  MATHML_NS,
+  SVG_NS,
+  XML_NS,
+  attributeNamespaceOf,
 } from '../dom.js';
 import type { StyleGate } from '../dom.js';
 import {
@@ -13026,7 +13030,7 @@ export function matchesLang(el: Element, code: string | null): boolean {
 export function languageOf(el: Element): string {
   let root = el;
   for (let node: Element | null = el; node;) {
-    const value = node.attribs['xml:lang'] ?? node.attribs.lang;
+    const value = ownLanguage(node);
     if (value != null) return value;
     root = node;
     const parent: Element['parent'] = node.parent;
@@ -13040,6 +13044,26 @@ export function languageOf(el: Element): string {
   }
   const top = root.parent ?? root;
   return pragmaLanguage(top) || (RESPONSE_LANGUAGE.get(top) ?? '');
+}
+
+/**
+ * What an element itself says of its language (HTML 3.2.6.2): `lang` in
+ * the XML namespace, which the HTML parser makes no attribute of, and else
+ * a `lang` in no namespace on an HTML, SVG or MathML element. An `xml:lang`
+ * the HTML parser read on an HTML element is a name and nothing more.
+ */
+function ownLanguage(node: Element): string | undefined {
+  const xml = node.attribs['xml:lang'];
+  if (xml !== undefined && attributeNamespaceOf(node, 'xml:lang') === XML_NS) {
+    return xml;
+  }
+  const lang = node.attribs.lang;
+  if (lang === undefined) return undefined;
+  if (node.namespace === undefined) return lang;
+  const ns = namespaceOf(node);
+  return ns === HTML_NAMESPACE || ns === SVG_NS || ns === MATHML_NS
+    ? lang
+    : undefined;
 }
 
 /** Each document's language as the response it came in says it, by its
