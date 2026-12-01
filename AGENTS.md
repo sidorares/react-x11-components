@@ -9730,6 +9730,13 @@ were laid out whole at every step of a drag. And
 box was moved by is cleared for every box the layout visits
 (`APPLIED`), or the next scroll moves it by the difference from an offset
 it no longer has.
+And **a box drawn through a matrix reaches its scroll container where the
+matrix draws it** (`reachOf`): by its border box and all it holds, mapped
+through `placedMatrix`, since a turn, a scale or a skew moves no box. What
+is kept of how far a container reaches (`extentOf`) is forgotten only by a
+layout, so **anything new that changes a transform without one calls
+`forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
+where the box was drawn before.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
