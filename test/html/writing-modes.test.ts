@@ -915,47 +915,6 @@ metric(
   },
 );
 
-metric(
-  'text-combine-upright sets its text in one upright cell of an em, laid out across the page, and breaks no line inside it',
-  async () => {
-    const { node } = await render(
-      PAGE +
-        '<style>span{display:inline-block;writing-mode:vertical-rl;' +
-        'font-size:20px}b{text-combine-upright:all;font-weight:normal}</style>' +
-        '<span id="one"><b>12345</b></span>' +
-        '<span id="two">あ<b>12</b>あ</span>' +
-        '<span id="three" style="height:30px">あ<b>1 2</b></span>',
-    );
-    const el = view(node);
-    // CSS Writing Modes 4, 9.1: whatever its text, the composition is as
-    // tall as an upright character, an em
-    assert.ok(Math.abs(rectOf(el, 'one').height - 20) < 0.2, 'an em');
-    assert.ok(Math.abs(rectOf(el, 'two').height - 60) < 0.2, 'three ems');
-    // the space in it is no place to break, so it goes to the next line
-    // whole, and the block is two lines wide
-    assert.ok(
-      rectOf(el, 'three').width > 1.5 * rectOf(el, 'one').width,
-      'two lines',
-    );
-    // the cell's glyph is the text laid out across, not a column of them
-    const cells = [] as { glyph: { width: number; height: number } }[];
-    const walk = (box: {
-      lines?: { texts: { layout: never; layoutLine: number }[] }[];
-      children: unknown[];
-    }) => {
-      for (const line of box.lines ?? []) {
-        for (const text of line.texts) {
-          cells.push(...(uprightCells(text.layout)?.[text.layoutLine] ?? []));
-        }
-      }
-      for (const child of box.children) walk(child as typeof box);
-    };
-    walk((el as unknown as { _tree: { root: never } })._tree.root);
-    const wide = cells.find((c) => c.glyph.width > c.glyph.height);
-    assert.ok(wide, 'a composition wider than it is tall');
-  },
-);
-
 /** The ink a document of one vertical element draws, about the box. */
 async function inkOf(
   source: string,

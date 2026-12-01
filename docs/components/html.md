@@ -8421,16 +8421,6 @@ by the box's writing mode, and a contained box in a vertical one is as wide as
 its intrinsic width says, where its width is its block size.
 Inline-size containment holds such a box down the page, where its lines run:
 it is as tall as `contain-intrinsic-inline-size` says, or as its edges alone.
-`auto` before a length or `none` is the box's last remembered size that way,
-where it has one, while `content-visibility` skips the box's contents (CSS
-Sizing 4, 5.4): the content box its element last came to with its contents laid
-out, taken at the rendering update's resize step, as an inline and a block size,
-each only where `auto` is said that way.
-Under `contain: size` alone the length stands, and the size is still taken.
-It is kept through a `display: none` and a change of display type, and is
-forgotten at the next step once the element leaves its document or keeps a box
-with no `auto`, and at once where a layout reads it for a box with none, as
-Chromium has it.
 A table caption takes every containment, a cell all but size containment, and
 the rest of a table's inner parts none.
 Layout and paint containment make the box a formatting context, a stacking

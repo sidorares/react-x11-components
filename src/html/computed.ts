@@ -1553,7 +1553,6 @@ function cssomAt(
     direction: style.direction,
     'writing-mode': style.writingMode,
     'text-orientation': style.textOrientation,
-    'text-combine-upright': style.textCombineUpright,
     'list-style-type': listStyleTypeText(style.listStyleType),
     'min-width': minSizeText(
       style.minWidth,

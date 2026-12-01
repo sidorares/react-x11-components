@@ -1,7 +1,5 @@
 // <Html> — overflow, clipping and containment.
 import { afterEach, test } from 'node:test';
-import { preloadHtmlScripts } from '../../src/html/index.js';
-import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import assert from 'node:assert';
 import { act, cleanup, expectPixel, pixelAt, waitFor } from 'react-x11/test';
 import { parseColor } from '../../src/html/css/values.js';
@@ -20,17 +18,11 @@ import {
   pixelsIn,
   render,
   renderWithBytes,
-  scriptedPage,
   view,
 } from './harness.js';
 import type { PaintOp, ReplacedBox } from './harness.js';
 
 afterEach(cleanup);
-await preloadHtmlScripts();
-
-/** A test of a page whose scripts run, which Node runs only under
- *  `--experimental-vm-modules`. */
-const scriptTest = SCRIPTS_CONTAINED ? test : test.skip;
 
 test('a table caption takes every containment', async () => {
   // a block container, whatever is said of a table's inner parts (CSS
@@ -1214,78 +1206,3 @@ test('a stop in a rounded box an overlay clips is cut to the overlay', async () 
     `ends at the overlay's edge, not at ${rect.y + rect.height}`,
   );
 });
-
-test('content-visibility: auto skips what it holds far from the viewport, and lays out what it holds near it', async () => {
-  // CSS Containment 2, 4.1: an element not relevant to the user skips its
-  // contents under size containment, as `hidden` does, decided from where
-  // its first layout puts it; one near the viewport is laid out whole
-  const { node } = await render(
-    '<style>body{margin:0}.cv{content-visibility:auto;' +
-      'contain-intrinsic-size:50px 100px}i{display:block;height:10px}' +
-      '.spacer{height:3000px}</style>' +
-      '<div id="near" class="cv"><i id="a"></i></div>' +
-      '<div class="spacer"></div>' +
-      '<div id="far" class="cv"><i id="b"></i></div>',
-  );
-  const el = view(node);
-  assert.strictEqual(boxOf(el, 'near').height, 10);
-  assert.strictEqual(boxOf(el, 'far').height, 100);
-  assert.strictEqual(boxOf(el, 'far').y, 3010);
-  // what it skips has no box, and a page's read of it is laid out apart
-  assert.strictEqual(
-    el.computedStyle(findById(el.document, 'far')!)!.contain,
-    'none',
-  );
-});
-
-scriptTest(
-  'contain-intrinsic-size: auto stands for the last remembered size under size containment',
-  async () => {
-    // CSS Sizing 4, 5.4, as WPT's contain-intrinsic-size/auto-006 holds
-    // Chromium to: taken at a rendering's resize step from a box laid out
-    // with its content, kept by the element through a display: none and as
-    // a logical pair, and forgotten where the style says no `auto`
-    const page = await scriptedPage(
-      `<style>#t{width:max-content;height:max-content}
-      .a{contain-intrinsic-size:auto 1px auto 2px}.s{content-visibility:hidden}
-      .big{width:100px;height:50px}.v{writing-mode:vertical-lr}
-      .none{display:none}</style>
-    <div id="p"><div id="t"><div id="c"></div></div></div>
-    <script>
-      const p = document.getElementById('p');
-      const t = document.getElementById('t');
-      const c = document.getElementById('c');
-      const out = [];
-      const size = () => out.push(t.clientWidth + 'x' + t.clientHeight);
-      const frame = () => new Promise((r) =>
-        requestAnimationFrame(() => requestAnimationFrame(r)));
-      (async () => {
-        t.className = 'a s'; c.className = 'big';
-        size(); // 1x2: nothing remembered
-        t.classList.remove('s');
-        size(); // 100x50
-        await frame();
-        t.classList.add('s'); c.className = '';
-        size(); // 100x50: remembered
-        t.classList.add('v');
-        size(); // 50x100: logical
-        t.classList.remove('v');
-        p.className = 'none';
-        await frame();
-        p.className = '';
-        size(); // 100x50: kept through display: none
-        t.classList.remove('a');
-        size(); // 0x0
-        t.classList.add('a');
-        size(); // 1x2: forgotten as the style was read
-        console.log('out ' + out.join(' '));
-      })();
-    </script>`,
-    );
-    assert.strictEqual(
-      await page.until('out'),
-      '1x2 100x50 100x50 50x100 100x50 0x0 1x2',
-    );
-    page.result.unmount();
-  },
-);

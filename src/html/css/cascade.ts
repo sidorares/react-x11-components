@@ -150,8 +150,6 @@ import {
   noteAnimated,
   noteSettled,
   settledOf,
-  transferTransitioned,
-  transitionedCustom,
   transitionsDisplay,
   transitionsHold,
 } from './timeline.js';
@@ -561,18 +559,6 @@ const UA_SCOPE = -1;
  *  the document did not draw before: new, or under an element that was
  *  `display: none`. Its starting style stands for the style it had. */
 export const UNRENDERED = Symbol('unrendered');
-
-/**
- * The elements a declaration of theirs takes as `inherit`, whatever the
- * property: what an animation of their parent changes reaches them where
- * the property is not inherited too, `height: inherit` under a parent whose
- * height runs (`HtmlViewNode._animationReach`). Noted as a style is
- * computed, and never taken back: a mark too many restyles an element at
- * its parent's frames, which comes to what it was.
- */
-export const INHERITS_EXPLICITLY = new WeakSet<object>();
-
-const INHERIT_VALUE = /^\s*inherit\s*$/i;
 
 /** The name a rule for an element is filed under: a type selector's,
  *  lower-cased, which in an XML document leaves the matcher to tell `DIV` from
@@ -5320,10 +5306,6 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
-  /** Whether a `content-visibility: auto` element is not relevant to the
-   *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
-   *  style is its own alone (`_running`). */
-  autoSkipped: ((el: Element) => boolean) | null = null;
   /** The frame this document is shown in, whose `marginwidth` and
    *  `marginheight` are its body's (`presentationHints`). */
   frameElement: Element | null = null;
@@ -7072,10 +7054,6 @@ export class Cascade {
   /** The custom properties the document's `@property` rules register, the
    *  last rule for a name over any before it; null for none. */
   private _registered: Map<string, Registration> | null = null;
-  /** A custom property's registration, null for none: what a transition
-   *  of one runs it as (`AnimationTimeline.transition`). */
-  private _registration = (name: string): Registration | null =>
-    this._registered?.get(name) ?? null;
   /** What the root inherits: each registered property's initial value. */
   private _registeredBase: CustomProps | null = null;
   /** The registered properties that do not inherit, with their initial
@@ -8550,9 +8528,6 @@ export class Cascade {
   private _running(style: ComputedStyle, el: Element): boolean {
     // and one a script animates, at rest as much as on a clock
     if (this.scripts?.has(el)) return true;
-    // and one whose `content-visibility: auto` skips what it holds while it
-    // is not relevant to the user, which is the element's to be
-    if (style.contentVisibility === 'auto') return true;
     const timeline = this.timeline;
     if (timeline === null) return false;
     return style.animations !== NO_ANIMATIONS || timeline.transiting(el);
@@ -9986,60 +9961,13 @@ export class Cascade {
           },
           animated,
           target,
-          this._registration,
         );
-        // a custom property in transition is read by what its style reads
-        // it with a `var()` (CSS Properties and Values 1, 2.6): the style
-        // is computed again with it at the animation origin, under the
-        // animations' own, and what else is in transition laid over it. So
-        // is a font size in transition, which every `em`, `ex` and `lh` of
-        // the element's measures (CSS Transitions 1, 3: the transition
-        // origin is a cascade origin), and a `rem` of the root's
-        const custom = transitionedCustom(style);
-        const sized =
-          style !== settled &&
-          style.fontSize !== settled.fontSize &&
-          !animated?.has('fontSize');
-        if (custom || sized) {
-          const transitioned = style;
-          const declarations: Declaration[] = [];
-          for (const [prop, value] of custom ?? []) {
-            declarations.push({ prop, value, important: false, custom: true });
-          }
-          if (sized) {
-            declarations.push({
-              prop: 'font-size',
-              value: '',
-              important: false,
-              computed: { fontSize: transitioned.fontSize },
-            });
-          }
-          style = this._cascadeStyle(
-            el,
-            parentStyle,
-            inFlexContainer,
-            withAnimations(candidates, [declarations, ...(layers ?? [])]),
-            own,
-          );
-          const record = style as unknown as Record<string, unknown>;
-          const was = transitioned as unknown as Record<string, unknown>;
-          for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
-            if (!field.startsWith('--')) record[field] = was[field];
-          }
-          style.willChange |= transitioned.willChange;
-          transferTransitioned(transitioned, style);
-        }
         if (settledParent && !settledOf(style)) noteSettled(style, target);
         if (animated) noteAnimated(style, animated);
         // a `content-visibility` a transition runs brings its own
         // containment, which the cascade settled for the value after
         if (style.contentVisibility !== settled.contentVisibility) {
-          settleContentVisibility(
-            style,
-            !pseudo &&
-              style.contentVisibility === 'auto' &&
-              !!this.autoSkipped?.(el),
-          );
+          settleContentVisibility(style);
         }
         // and the transition origin is over the position fallback origin
         // too: what a transition sets now, each position option has
@@ -10123,7 +10051,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last, true);
+        value = addRegistered(syntax, value, last);
       }
     }
     return value;
@@ -10720,10 +10648,7 @@ export class Cascade {
     settleOverflow(style);
     settleOutline(style, this.look, this.scale * zoom);
     settleContainer(style);
-    settleContentVisibility(
-      style,
-      own && style.contentVisibility === 'auto' && !!this.autoSkipped?.(el),
-    );
+    settleContentVisibility(style);
     settleDecorationInset(style, this.scale * zoom);
     // after the containment, which keeps a body's `overflow` its own
     if (own && (el.name.length === 4 || isXmlDocument(el.parent))) {
@@ -10992,9 +10917,6 @@ export class Cascade {
         );
       }
       return;
-    }
-    if (this._styling && INHERIT_VALUE.test(d.value)) {
-      INHERITS_EXPLICITLY.add(this._styling);
     }
     if (!d.vars) {
       applyDeclaration(style, parentStyle, d.prop, d.value, ctx);

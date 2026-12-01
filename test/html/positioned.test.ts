@@ -1306,40 +1306,6 @@ metric(
 );
 
 metric(
-  'a change in a <clipPath> or a <mask> a box names repaints the box',
-  async () => {
-    // a `url(#id)` is drawn for the box that names it, and a change in a
-    // <clipPath> in a drawing of no size reached nothing but the drawing:
-    // the box kept what was clipped of it before (WPT reference-mutated,
-    // clip-path-svg-invalidate, mask-image-url-local-mask-mutated)
-    const { result, node } = await render(
-      '<style>body{margin:0}div{width:100px;height:50px}</style>' +
-        '<div id="c" style="background:#008000;clip-path:url(#clip)"></div>' +
-        '<div id="m" style="background:#000080;mask-image:url(#mask)"></div>' +
-        '<svg width="0" height="0">' +
-        '<clipPath id="clip"><rect id="r" width="50" height="50"/></clipPath>' +
-        '<mask id="mask"><rect id="s" width="50" height="50" fill="white"/>' +
-        '</mask></svg>',
-    );
-    await act();
-    const el = view(node);
-    const at = async (x: number, y: number) =>
-      [...(await pixelAt(result.ctx, x, y))].slice(0, 3);
-    assert.deepEqual(await at(75, 25), [255, 255, 255], 'clipped, before');
-    assert.deepEqual(await at(75, 75), [255, 255, 255], 'masked, before');
-    const changed = ['r', 's'].map((id) => {
-      const target = findById(el.document, id)!;
-      target.attribs.width = '100';
-      return { type: 'attributes' as const, target, attributeName: 'width' };
-    });
-    await act(() => el.touchDocument(changed));
-    await act();
-    assert.deepEqual(await at(75, 25), [0, 128, 0], 'the clip, grown');
-    assert.deepEqual(await at(75, 75), [0, 0, 128], 'the mask, grown');
-  },
-);
-
-metric(
   'a url() to a <clipPath> lays its shapes down through its transform and theirs',
   async () => {
     // CSS Masking 1, 8.2: the element's own `transform`, and each shape's,

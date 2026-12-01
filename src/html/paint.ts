@@ -49,7 +49,7 @@ import {
   NO_DECORATION_INSET,
 } from './css/decoration-inset.js';
 import type { TextRun } from '../richtext/index.js';
-import { gaugeFlow, gaugeOf } from './controls.js';
+import { gaugeOf } from './controls.js';
 import { controlValue } from './form.js';
 import {
   AUTO,
@@ -1665,7 +1665,7 @@ export function paintDocument(
   if (
     (scheme !== groundScheme(tree, options.embedderScheme) ||
       options.groundCanvas) &&
-    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
+    !coloursCanvas(canvas) &&
     !options.noCanvas
   ) {
     // A document is drawn on the window's own ground, the palette's, as an
@@ -1700,6 +1700,9 @@ export function paintDocument(
     runsOverPixels(colourOf(top.style.filter));
   if (filtered) FILTERED_CANVAS.set(top, { canvas, tree });
   else FILTERED_CANVAS.delete(top);
+  if (canvas && !options.noCanvas && !filtered) {
+    paintCanvas(ctx, canvas, tree, { ...options, backdrop });
+  }
   const painted: PaintOptions = {
     ...options,
     canvasSource: canvas?.source,
@@ -1713,38 +1716,16 @@ export function paintDocument(
     backdrop,
     hold: held?.hold ?? null,
   };
-  const paintRoot = (on: PaintContext, at: PaintOptions): void => {
-    if (canvas && !options.noCanvas && !filtered) {
-      paintCanvas(on, canvas, tree, { ...at, backdrop }, rootOpacity(tree));
-    }
-    // the scroll containers' bars where each is in the paint order, but in
-    // a backdrop, which is the page under a box
-    const outer = bars;
-    bars = options.backdrop ? null : arrangeBars(tree, at);
-    try {
-      paintBox(on, tree.root, at);
-      // and any whose place the paint did not reach
-      if (!options.backdrop) paintScrollBars(on, tree, at);
-    } finally {
-      bars = outer;
-    }
-  };
-  // The root element group (CSS Compositing 1, 9.1.1): what blends at the
-  // root blends with the canvas's background and what the document drew,
-  // and never with the ground the document is drawn on, so where anything
-  // does, the canvas and the root are painted on a surface and the surface
-  // over the ground. A page that sets no background on its root or body
-  // blends with nothing there, as in a browser. Under a canvas of an opaque
-  // colour, which covers the ground, the group would draw what drawing on
-  // the window draws, and none is made.
-  const area =
-    !held &&
-    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
-    blendsAtRoot(ctx, tree.root)
-      ? canvasArea(tree, options)
-      : null;
-  if (!area || !onAreaSurface(ctx, area, painted, 1, paintRoot)) {
-    paintRoot(ctx, painted);
+  // the scroll containers' bars where each is in the paint order, but in a
+  // backdrop, which is the page under a box
+  const outer = bars;
+  bars = options.backdrop ? null : arrangeBars(tree, options);
+  try {
+    paintBox(ctx, tree.root, painted);
+    // and any whose place the paint did not reach
+    if (!options.backdrop) paintScrollBars(ctx, tree, options);
+  } finally {
+    bars = outer;
   }
   // and the top layer over all of that, a box at a time, each a stacking
   // context of its own that nothing around it clips, fades or moves (CSS
@@ -1901,12 +1882,6 @@ function canvasBackground(tree: BoxTree): CanvasBackground | null {
     : null;
 }
 
-/** The opacity of the root element, whose group the canvas is in. */
-function rootOpacity(tree: BoxTree): number {
-  if (tree.impliedHtml) return tree.impliedHtml.opacity;
-  return topBox(tree.root).style.opacity;
-}
-
 /** Whether a canvas background paints the whole canvas in an opaque
  *  colour (`paintCanvas`), which nothing under it shows through. */
 function coloursCanvas(canvas: CanvasBackground | null): boolean {
@@ -1928,7 +1903,7 @@ export function opaqueCanvas(
 ): boolean {
   return (
     rootScheme(tree) !== groundScheme(tree, embedder) ||
-    (coloursCanvas(canvasBackground(tree)) && rootOpacity(tree) === 1)
+    coloursCanvas(canvasBackground(tree))
   );
 }
 
@@ -2056,95 +2031,17 @@ function topBox(root: Box): Box {
 
 function paintCanvas(
   ctx: PaintContext,
-  canvas: CanvasBackground,
+  { style: source, anchor }: CanvasBackground,
   tree: BoxTree,
   options: PaintOptions,
-  opacity = 1,
 ): void {
-  const { style: source, anchor } = canvas;
   const area = canvasArea(tree, options);
   if (!area) return;
-  if (opacity < 1) {
-    paintFadedCanvas(ctx, canvas, tree, options, area, opacity);
-    return;
-  }
   const layers = layersOf(source) ?? [source];
   const visible = source.visibility === 'visible';
   if (keptCanvas(ctx, area, options)) return;
   if (smoothCanvas(ctx, layers, anchor, area, visible, options)) return;
   paintCanvasLayers(ctx, layers, anchor, area, visible, options);
-}
-
-/**
- * The canvas of a root element under full opacity: the canvas is in the
- * root element group, which is faded as one (CSS Compositing 1, 9.1.1),
- * so its background is drawn on a surface and the surface at the root's
- * opacity, as Chrome, Firefox and Safari draw it — painted whole under the
- * faded group, the page's background image showed at full strength. Where
- * no surface is had, its layers are faded each as they are drawn.
- */
-function paintFadedCanvas(
-  ctx: PaintContext,
-  canvas: CanvasBackground,
-  tree: BoxTree,
-  options: PaintOptions,
-  area: { x: number; y: number; w: number; h: number },
-  opacity: number,
-): void {
-  if (!(opacity > 0)) return;
-  if (
-    onAreaSurface(ctx, area, options, opacity, (surface, on) =>
-      paintCanvas(surface, canvas, tree, on),
-    )
-  ) {
-    return;
-  }
-  ctx.save();
-  if (typeof ctx.globalAlpha === 'number') ctx.globalAlpha *= opacity;
-  paintCanvas(ctx, canvas, tree, options);
-  ctx.restore();
-}
-
-/**
- * `draw` on a surface over the part of `area` the damage reaches, with the
- * options moved onto it, and the surface drawn at `opacity`. False, having
- * drawn nothing, where no surface is had.
- */
-function onAreaSurface(
-  ctx: PaintContext,
-  area: { x: number; y: number; w: number; h: number },
-  options: PaintOptions,
-  opacity: number,
-  draw: (surface: PaintContext, on: PaintOptions) => void,
-): boolean {
-  if (!ctx.drawImage || !options.surface) return false;
-  let x0 = Math.floor(area.x);
-  let y0 = Math.floor(area.y);
-  let x1 = Math.ceil(area.x + area.w);
-  let y1 = Math.ceil(area.y + area.h);
-  const damage = options.damage;
-  if (damage) {
-    x0 = Math.max(x0, Math.floor(damage.x));
-    y0 = Math.max(y0, Math.floor(damage.y));
-    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
-    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
-  }
-  const w = x1 - x0;
-  const h = y1 - y0;
-  if (!(w > 0 && h > 0)) return true;
-  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) return false;
-  const surface = options.surface(w, h);
-  if (!surface) return false;
-  try {
-    draw(
-      surface.getContext('2d') as PaintContext,
-      onSurface(options, x0, y0, w, h),
-    );
-    drawThrough(ctx, surface, null, x0, y0, opacity);
-  } finally {
-    surface.destroy?.();
-  }
-  return true;
 }
 
 /** The canvas's background layers, bottom first, over `area`. */
@@ -2726,38 +2623,13 @@ function blendOf(ctx: PaintContext, box: Box): string | null {
   return takes ? op : null;
 }
 
-/**
- * Whether a box isolates a box that blends with what is under it: every
- * stacking context is an isolated group (CSS Compositing 1, 3.2), so what
- * blends in it meets what it has drawn and never what is behind it. A box
- * that blends is a stacking context itself, so it is one of its context's
- * layers (`layered`), and the lists are all that is asked. The root box's
- * group is the root element group, which holds the canvas, and is no group
- * made here.
- */
+/** Whether a box isolates a child that blends with what is under it. */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
-  if (!box.parent) return false;
-  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
-}
-
-/** Whether a stacking context's list holds a box that blends. */
-function blendsIn(ctx: PaintContext, layers: Box[] | undefined): boolean {
-  if (!layers) return false;
-  for (const layer of layers) {
-    if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
-      return true;
-    }
+  if (box.style.isolation !== 'isolate') return false;
+  for (const child of box.children) {
+    if (blendOf(ctx, child) !== null) return true;
   }
   return false;
-}
-
-/**
- * Whether something blends at the root, in the root element group: a box
- * that blends is a stacking context, so it is one of the root's layers
- * where nothing nearer stacks it (`layered`).
- */
-function blendsAtRoot(ctx: PaintContext, root: Box): boolean {
-  return blendsIn(ctx, STACKED.get(root)) || blendsIn(ctx, NEGATIVE.get(root));
 }
 
 /** A box painted with what it holds, each thing faded on its own where it
@@ -3119,19 +2991,9 @@ function paintThroughInside(
     return;
   }
   const blend = TRANSITION_IMAGES.has(box) ? null : blendOf(ctx, box);
-  const isolates = isolatesBlending(ctx, box);
   if (
-    (opacity < 1 || blend !== null || isolates) &&
-    paintGroupThrough(
-      ctx,
-      box,
-      options,
-      inside,
-      through,
-      opacity,
-      blend,
-      isolates,
-    )
+    (opacity < 1 || blend !== null) &&
+    paintGroupThrough(ctx, box, options, inside, through, opacity, blend)
   ) {
     return;
   }
@@ -4553,12 +4415,13 @@ function paintGroupThrough(
   through: Matrix,
   opacity: number,
   blend: string | null = null,
-  isolates = false,
 ): boolean {
-  // one that blends, or that what blends in it meets, is a group wherever
-  // a surface is drawn, and made at every paint, as `paintGroup` has it
-  const blends = blend !== null || isolates;
-  if (!options.surface || !(blends ? ctx.drawImage : groupsOnSurfaces(ctx))) {
+  // one that blends is a group wherever a surface is drawn, and made at
+  // every paint, as `paintGroup` has it
+  if (
+    !options.surface ||
+    !(blend !== null ? ctx.drawImage : groupsOnSurfaces(ctx))
+  ) {
     return false;
   }
   // A box that does not draw over itself is faded a thing at a time, and
@@ -4566,14 +4429,17 @@ function paintGroupThrough(
   // level or two of 255 apart: drawn from a group kept for it, not one made
   // at every paint. Not one with text in it, which CoreGraphics sets
   // otherwise on a surface with nothing under it.
-  const over = blends || drawsOverItself(ctx, box, options);
+  const over = blend !== null || drawsOverItself(ctx, box, options);
   if (!over && box.subtreeTextEnd > box.subtreeTextStart) return false;
   // a box that turns has its own ink bounds where it is drawn
   let x0 = Math.floor(box.boundsX + options.originX);
   let y0 = Math.floor(box.boundsY + options.originY);
   let x1 = Math.ceil(box.boundsX + box.boundsWidth + options.originX);
   let y1 = Math.ceil(box.boundsY + box.boundsHeight + options.originY);
-  if (!blends && groupKept(ctx, box, options, inside, through, opacity)) {
+  if (
+    blend === null &&
+    groupKept(ctx, box, options, inside, through, opacity)
+  ) {
     return true;
   }
   if (!over) return false;
@@ -6624,7 +6490,10 @@ function paintContent(
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
   // image, a drawing, a canvas and a video undrawn
-  if (box.style.skipsContents && contained(box, CONTAIN_SIZE)) {
+  if (
+    box.style.contentVisibility === 'hidden' &&
+    contained(box, CONTAIN_SIZE)
+  ) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
     return;
   }
@@ -17534,37 +17403,20 @@ function paintGauge(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const h = box.contentHeight;
   if (w <= 0 || h <= 0) return;
   const meter = gauge.region !== undefined;
-  // along its inline axis, from its start: down the box where its own
-  // writing mode is vertical and no frame's turn takes it there already
-  // (`gaugeFlow`), and from the far end in `rtl` and up `sideways-lr`
-  const style = box.style;
-  const flow =
-    framed.any && quarterTurnsOf(box) % 2
-      ? style.direction === 'rtl'
-        ? 'row-reverse'
-        : 'row'
-      : gaugeFlow(style.writingMode, style.direction);
-  const down = flow === 'column' || flow === 'column-reverse';
-  const length = down ? h : w;
-  const fill = (from: number, span: number, stops: readonly string[]) => {
-    if (span <= 0) return;
+  const fill = (x: number, width: number, stops: readonly string[]) => {
+    if (width <= 0) return;
     if (stops.length > 1 && ctx.createLinearGradient) {
-      // the gradient runs across the bar, top to bottom on a level one
-      const g = down
-        ? ctx.createLinearGradient(left, 0, left + w, 0)
-        : ctx.createLinearGradient(0, top, 0, top + h);
+      const g = ctx.createLinearGradient(0, top, 0, top + h);
       METER_STOPS.forEach((at, i) => g.addColorStop(at, stops[i]));
       ctx.fillStyle = g as unknown as string;
     } else ctx.fillStyle = stops[0];
-    if (down) ctx.fillRect(left, from, w, span);
-    else ctx.fillRect(from, top, span, h);
+    ctx.fillRect(x, top, width, h);
   };
-  fill(down ? top : left, length, meter ? METER_BAR : ['#808080']);
+  fill(left, w, meter ? METER_BAR : ['#808080']);
   if (gauge.share === null) return;
-  const value = length * gauge.share;
-  const start = down ? top : left;
-  const from = flow.endsWith('reverse') ? start + length - value : start;
-  fill(from, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
+  const value = w * gauge.share;
+  const x = box.style.direction === 'rtl' ? left + w - value : left;
+  fill(x, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
 }
 
 /**

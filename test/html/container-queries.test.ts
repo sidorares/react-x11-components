@@ -24,12 +24,9 @@ import {
   render,
   render2x,
   renderScrolled,
-  scriptedPage,
   treeOf,
   view,
 } from './harness.js';
-import { preloadHtmlScripts } from '../../src/html/index.js';
-import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 
 afterEach(cleanup);
@@ -1275,73 +1272,3 @@ test('a scroll asks a query that is a size’s too for the size a restyle in pla
   assert.strictEqual(colorOf(el, 'p'), '#123456');
   result.unmount();
 });
-
-test(
-  'a page that seeks its container’s animation reads what is under it as the container’s new size and custom properties answer',
-  {
-    skip: !SCRIPTS_CONTAINED,
-  },
-  async () => {
-    await preloadHtmlScripts();
-    const page = await scriptedPage(
-      `<style>
-      @keyframes size { from { width: 200px; --x: 0 } to { width: 100px; --x: 1 } }
-      @property --x { syntax: "<number>"; inherits: true; initial-value: 0 }
-      #c { container-type: inline-size; animation: size 1s linear paused forwards }
-      #t { color: rgb(0, 128, 0) }
-      @container (width: 200px) { #t { color: rgb(0, 0, 255) } }
-      @container style(--x: 1) { #u { color: rgb(255, 0, 0) } }
-    </style>
-    <div id="c"><div id="t">t</div><div id="u">u</div></div>
-    <script>
-      var c = document.getElementById('c');
-      var t = document.getElementById('t');
-      var u = document.getElementById('u');
-      var before = getComputedStyle(t).color;
-      var a = c.getAnimations()[0];
-      a.currentTime = 500;
-      var half = getComputedStyle(t).color;
-      a.currentTime = 1000;
-      console.log('out ' + JSON.stringify([before, half, getComputedStyle(u).color]));
-    </script>`,
-    );
-    const out = JSON.parse(await page.until('out'));
-    page.result.unmount();
-    assert.deepStrictEqual(out, [
-      'rgb(0, 0, 255)',
-      'rgb(0, 128, 0)',
-      'rgb(255, 0, 0)',
-    ]);
-  },
-);
-
-test(
-  'a page that seeks an animation of a custom property reads its value at that time, and a style query under it answers so',
-  {
-    skip: !SCRIPTS_CONTAINED,
-  },
-  async () => {
-    await preloadHtmlScripts();
-    const page = await scriptedPage(
-      `<style>
-      @property --x { syntax: "<integer>"; inherits: true; initial-value: 0 }
-      @keyframes x { from, to { --x: 1 } }
-      #c { animation: x 1s linear 1s paused }
-      #t { color: rgb(255, 0, 0) }
-      @container style(--x: 1) { #t { color: rgb(0, 128, 0) } }
-    </style>
-    <div id="c"><div id="t">t</div></div>
-    <script>
-      var c = document.getElementById('c');
-      var t = document.getElementById('t');
-      var before = getComputedStyle(t).color;
-      c.getAnimations()[0].currentTime = 1500;
-      console.log('out ' + JSON.stringify([before,
-        getComputedStyle(c).getPropertyValue('--x'), getComputedStyle(t).color]));
-    </script>`,
-    );
-    const out = JSON.parse(await page.until('out'));
-    page.result.unmount();
-    assert.deepStrictEqual(out, ['rgb(255, 0, 0)', '1', 'rgb(0, 128, 0)']);
-  },
-);

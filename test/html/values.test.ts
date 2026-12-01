@@ -1071,26 +1071,6 @@ test("getComputedStyle reads a mix or a contrast of currentColor with the elemen
   assert.strictEqual(bg('mix'), 'color(srgb 0.5 0 0.5)');
 });
 
-test('text-combine-upright computes to its keyword and inherits', async () => {
-  // CSS Writing Modes 4, 9.1: `none` initially, inherited, and `digits`
-  // is `digits 2`. A computed style that had no such property read ''.
-  const { node } = await render(
-    '<style>#all { text-combine-upright: all }' +
-      '#digits { text-combine-upright: digits }' +
-      '#bad { text-combine-upright: digits 5 }</style>' +
-      '<div id="none">a</div><div id="all"><span id="kid">b</span></div>' +
-      '<div id="digits">1</div><div id="bad">2</div>',
-  );
-  const el = view(node);
-  const tcu = (id: string) =>
-    el.computedStyle(findById(el.document, id)!)?.['text-combine-upright'];
-  assert.strictEqual(tcu('none'), 'none');
-  assert.strictEqual(tcu('all'), 'all');
-  assert.strictEqual(tcu('kid'), 'all', 'inherited');
-  assert.strictEqual(tcu('digits'), 'digits 2');
-  assert.strictEqual(tcu('bad'), 'none', 'an invalid value is dropped');
-});
-
 test('letter-spacing and word-spacing keep a percentage in their computed value', async () => {
   // CSS Text 4, 7.2 and 7.3: a percentage of the font's size is what a
   // child inherits, so it is what getComputedStyle reads, with a length

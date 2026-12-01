@@ -453,11 +453,7 @@ export function controlRectsOf(
     // no look of its own to give way, its edges are the page's in every
     // engine
     if (box.replaced === 'range') rect.range = rangeLook(box, scale, partOf);
-    if (box.replaced === 'gauge') {
-      const flow = gaugeFlow(box.style.writingMode, box.style.direction);
-      rect.gauge =
-        flow === 'row' ? gaugeOf(box.el) : { ...gaugeOf(box.el), flow };
-    }
+    if (box.replaced === 'gauge') rect.gauge = gaugeOf(box.el);
     if (
       rect.range ||
       box.replaced === 'file' ||
@@ -896,29 +892,6 @@ export function styledField(kind: ReplacedKind, style: ComputedStyle): boolean {
 export interface Gauge {
   share: number | null;
   region?: 'optimum' | 'suboptimum' | 'even-less-good';
-  /**
-   * The way its bar fills on the page, from its inline start: across from
-   * the left (`row`) or the right (`row-reverse`), down (`column`) or up
-   * (`column-reverse`). A gauge in a vertical writing mode of its own runs
-   * down the page, as all three engines draw it, from the top but in
-   * `sideways-lr`, whose lines run up, and the other way where its
-   * `direction` is `rtl`. Missing is `row`.
-   */
-  flow?: GaugeFlow;
-}
-
-export type GaugeFlow = 'row' | 'row-reverse' | 'column' | 'column-reverse';
-
-/** The way a gauge of this writing mode and direction fills on the page
- *  (`Gauge.flow`). */
-export function gaugeFlow(
-  writingMode: ComputedStyle['writingMode'],
-  direction: 'ltr' | 'rtl',
-): GaugeFlow {
-  const reversed = direction === 'rtl';
-  if (!verticalMode(writingMode)) return reversed ? 'row-reverse' : 'row';
-  const upward = writingMode === 'sideways-lr';
-  return reversed !== upward ? 'column-reverse' : 'column';
 }
 
 export function gaugeOf(el: Element): Gauge {
