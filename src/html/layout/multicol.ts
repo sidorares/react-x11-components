@@ -2043,12 +2043,21 @@ export function layoutColumns(
   // css-break/flexbox/multi-line-row-flex-fragmentation-011 and -030, and
   // single-line-column-flex-fragmentation-011)
   for (const [item, span] of gathered.spans) {
-    if (!heightOwn(item) || (laned && LANE_BOXES.has(item))) continue;
+    // an item of any flex box, whose room a break took as its own, or a
+    // flex box of rows (`heightOwn`)
+    const ofFlex =
+      item.parent?.kind === 'flex' &&
+      !item.style.columns &&
+      (item.style.height !== AUTO || !!item.style.heightSize);
+    if (!(ofFlex || heightOwn(item)) || (laned && LANE_BOXES.has(item))) {
+      continue;
+    }
     const bottom = item.y + item.height;
     if (span[1].bottom < bottom - EPS) continue;
     const next = groups.find((g) => g.top >= bottom - EPS);
     let rooms: Room[];
     if (next) rooms = next.rooms ??= [];
+    else if (!heightOwn(item)) continue;
     else {
       rooms = TRAILING_ROOMS.get(groups) ?? [];
       TRAILING_ROOMS.set(groups, rooms);
