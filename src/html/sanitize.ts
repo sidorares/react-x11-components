@@ -52,6 +52,13 @@ const NAVIGATING: [string, string, string, string | null][] = [
   ['a', SVG_NS, 'href', null],
   ['a', SVG_NS, 'href', XLINK_NS],
 ];
+/** The attribute names HTML's parser adjusts on SVG and MathML elements,
+ *  by the lower-case name the tree keeps. */
+const ADJUSTED = new Map(
+  'attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector zoomAndPan definitionURL'
+    .split(' ')
+    .map((name) => [name.toLowerCase(), name]),
+);
 /** The built-in animating URL attributes list. */
 const ANIMATING = new Set(['animate', 'animateTransform', 'set']);
 
@@ -84,9 +91,13 @@ export function allowsAttribute(
   elementNamespace: string,
 ): boolean {
   // HTML's parser keeps an SVG or MathML attribute's name in lower case
-  // where a browser's adjusts it (`viewBox`, `attributeName`), so a
-  // configuration's name is matched in any case on such an element
-  const fold = elementNamespace !== HTML_NS && local === local.toLowerCase();
+  // where a browser's adjusts it (`viewBox`, `attributeName`), so the name a
+  // configuration is matched against is the adjusted one (HTML 13.2.6.1,
+  // "adjust SVG attributes" and "adjust MathML attributes")
+  const adjusted =
+    namespace === null && elementNamespace !== HTML_NS
+      ? (ADJUSTED.get(local) ?? local)
+      : local;
   const has = (
     list: readonly SanitizerName[] | undefined,
     name: string,
@@ -94,8 +105,7 @@ export function allowsAttribute(
   ): boolean =>
     !!list?.some(
       (a) =>
-        a.namespace === ns &&
-        (fold ? a.name.toLowerCase() === name : a.name === name),
+        a.namespace === ns && a.name === (name === local ? adjusted : name),
     );
   const own = config.elements?.find((e) =>
     same(e, elementName, elementNamespace),
@@ -145,7 +155,7 @@ export function allowsAttribute(
   if (
     elementNamespace === SVG_NS &&
     ANIMATING.has(elementName) &&
-    local.toLowerCase() === 'attributename' &&
+    adjusted === 'attributeName' &&
     namespace === null &&
     (value === 'href' || value === 'xlink:href')
   ) {
