@@ -7213,18 +7213,25 @@ on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can.
 
-**A WOFF2 the engine turns down is offered again as the font inside it.**
-The web serves a font as WOFF2 and as little else, and CoreText reads no
-such container: core's `loadFont` throws for one on macOS, so a page's
-fonts were never set there. `src/html/woff2.ts` rebuilds the sfnt — the
-tables out of their Brotli stream, through node's `zlib` reached the way
-`src/embed/host.ts` reaches `child_process`, and `glyf`, `loca` and `hmtx`
-put back from the form the format stores them in — and `_register` offers
-it only after the file as served was refused. Nothing asks which engine it
-is, which is why the same path hands an ntk whose fontkit cuts no instance
-out of a WOFF2 the TrueType it can cut, and Geist is set on X11 too. The
-decoder is held to the TrueType each of KaTeX's WOFF2s ships beside, glyph
-by glyph, and to a fixture with the two transforms theirs do not use.
+**A WOFF2 is offered as the font inside it, and refused where it breaks
+the format's rules.** The web serves a font as WOFF2 and as little else,
+and CoreText reads no such container: core's `loadFont` throws for one on
+macOS, so a page's fonts were never set there. `src/html/woff2.ts` rebuilds
+the sfnt — the tables out of their Brotli stream, through node's `zlib`
+reached the way `src/embed/host.ts` reaches `child_process`, and `glyf`,
+`loca` and `hmtx` put back from the form the format stores them in — and
+`_register` offers that, and the file as served only where no sfnt can be
+rebuilt (a collection, a runtime with no Brotli). Nothing asks which engine
+it is, which is why the same path hands an ntk whose fontkit cuts no
+instance out of a WOFF2 the TrueType it can cut, and Geist is set on X11
+too. The decoder is held to the TrueType each of KaTeX's WOFF2s ships
+beside, glyph by glyph, and to a fixture with the two transforms theirs do
+not use. It is rebuilt first, and not only after a refusal, because the
+rebuild is what checks the file (`readWoff2`): a browser refuses a WOFF2
+that breaks the format's conformance requirements, fontkit reads it, and
+WPT's `css/WOFF2/` has 22 such files. **Anything new the decoder finds wrong
+with a file throws**, and anything it only cannot rebuild returns null, or
+a page's font is refused for a reason no browser has.
 
 How it was found is the part to keep. The report was a regression: "set in
 Geist before #465, in Arial after". It had never been Geist. The list
@@ -8497,6 +8504,37 @@ end where the window says one is under way (`liveResizing`, which a
 is still dragging, and a long document laid out whole at each pause held
 the next frame 60 to 100 ms.
 
+**A layout a change asks for keeps each scroll anchor where it is in its
+scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
+the start of a layout the viewport and each scroll container scrolled away
+from its start select an anchor node from where the last layout placed the
+boxes (2.2): the first in tree order wholly in the scrollport less its
+`scroll-padding`, looked in where it is partly there, a scroll container's
+own content left to it, passing over `overflow-anchor: none`, fixed and
+sticky boxes, and an absolute box placed against something outside the
+scroller, and looking in a box that clips but in none a user scrolls. Only
+the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+anchor moved — a scroll container through `_scrollBox`, the viewport
+through the pane's `anchorScrollBy` inside core's pass and as a held scroll
+outside one, which is where a page's script reads it straight after its
+change. Five things are load-bearing. **The anchors are taken as a change
+is told** (`touchDocument`), before a restyle in place puts the new styles
+on the boxes and before a build, whose boxes have no place yet, and taken
+again at the layout where anything scrolled since (`_anchorsAt`): a text
+anchor is found again as its element's nth text box, anything else by its
+element. **A snap container, and a scroll container only a layout scrolled
+— to its `scroll-initial-target` — take no anchor**: the layout puts them
+where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
+undo it. **What moves the
+anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
+position, offsets, margins, padding, size or transform of a box from the
+anchor up to its scroller, or to how many of the elements beside one are out
+of the flow, keeps the scroll where it is. **A block's place is its border
+box, and its overflow only says whether it is seen** (`_anchorCorner`,
+`_anchorRect`). And **the width-drag path stays the viewport's while it
+runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
+answers a question about size takes no anchors.
+
 **A drag the document cannot keep up with is drawn cheaper while it
 moves, and as at rest when it does not.** Where the window says its edge is
 being dragged (`liveResizing`), the element times its own work between
@@ -9410,6 +9448,14 @@ that counted would count no more (`counterStyleDescriptorsWork`). **Anything
 new a descriptor takes goes in both**, or a page reads back what nothing
 draws by, or the other way round.
 
+**A constructed sheet's `url()`s resolve against its own base URL**
+(`CSSStyleSheet`'s `baseURL`, `_base`, `hostSheetText`): a CSS module's is its
+response's URL after any redirect (`LoadedModule.url`), and the rules a page
+reads back are as written, with only the text the cascade is handed resolved
+(the `cssAbsolute` op). So **anything new that hands the host a constructed
+sheet's rules goes through `hostSheetText`**, or its images are looked for
+beside the page.
+
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
 `setAdopted`), but where the document's reaches `<Html>` as the `stylesheet`
@@ -9860,7 +9906,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut.
+before cut. A block a spanner breaks that has a height of its own takes in each
+row only as much of it as what it holds there needs, and in its last row
+what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
+broken box's height: **anything that lays a box a spanner breaks out a row
+at a time keeps `consumed` up to date**, or each row's columns are as tall
+as all of it.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**

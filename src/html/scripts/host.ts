@@ -226,6 +226,7 @@ import {
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
 import {
+  absoluteUrls,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -8145,6 +8146,9 @@ export class DomHost {
       }
       // a sheet's text as rules, for a sheet of the page's own and what a
       // grouping rule holds
+      // a sheet's text with its `url()`s resolved against a base of its own
+      case 'cssAbsolute':
+        return absoluteUrls(text(a), text(b));
       case 'cssRules': {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };

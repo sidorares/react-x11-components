@@ -1230,6 +1230,69 @@ export function restoreAfter(ctx: Context2D, mark: number): void {
  *  a stylesheet; sixteen of them is a loop that changes its URL each time. */
 const MAX_IMPORT_DEPTH = 16;
 
+/** Whether a user can scroll a box: `overflow: auto` or `scroll` on either
+ *  axis, where `hidden` and `clip` only clip. */
+function userScrolls(box: Box): boolean {
+  if (!isScroller(box)) return false;
+  const { overflowX: x, overflowY: y } = box.style;
+  return x === 'auto' || x === 'scroll' || y === 'auto' || y === 'scroll';
+}
+
+/** How deep anchor selection looks for a scroll anchor (`_anchorIn`):
+ *  deeper than any document nests what it is reading in. */
+const MAX_ANCHOR_DEPTH = 64;
+
+/**
+ * What a scroll anchor's adjustment is suppressed by a change to (CSS Scroll
+ * Anchoring 1, 2.4): the properties that move a box, of the anchor and of
+ * each box up to its scroller, a key a box. A change to the size of what is
+ * above the anchor is what anchoring is for, and moves no key here.
+ */
+function suppressionKeys(anchor: Box, scroller: Box): string[] {
+  const keys: string[] = [];
+  for (let at: Box | null = anchor; at && at !== scroller; at = at.parent) {
+    if (!at.el) continue;
+    // and which of the elements beside it are in the flow, which a change
+    // of `position` out of it or into it moves the anchor by (2.4): a
+    // header made fixed as the page scrolls past it. Counted, so that what
+    // a page puts in beside it, which is what anchoring is for, moves none
+    let out = 0;
+    for (const sibling of at.parent?.children ?? []) {
+      if (sibling.el && sibling.outOfFlow) out += 1;
+    }
+    keys.push(String(out));
+    const st = at.style;
+    keys.push(
+      JSON.stringify([
+        st.position,
+        st.top,
+        st.right,
+        st.bottom,
+        st.left,
+        st.marginTop,
+        st.marginRight,
+        st.marginBottom,
+        st.marginLeft,
+        st.paddingTop,
+        st.paddingRight,
+        st.paddingBottom,
+        st.paddingLeft,
+        st.width,
+        st.height,
+        st.minWidth,
+        st.minHeight,
+        st.maxWidth,
+        st.maxHeight,
+        st.transform,
+        st.translate,
+        st.rotate,
+        st.scale,
+      ]),
+    );
+  }
+  return keys;
+}
+
 /** A scheme at the start: an absolute URL, a base that means something. */
 const ABSOLUTE_URL = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
@@ -1245,6 +1308,29 @@ interface Anchor {
   box: Box;
   el: Element | null;
   y: number;
+}
+
+/**
+ * A scroll container's anchor node, or the viewport's, as the last layout
+ * placed it (CSS Scroll Anchoring 1, 2): what a layout a change asks for
+ * keeps where it is in the scrollport (`_takeAnchors`, `_keepAnchors`).
+ */
+interface ScrollAnchor {
+  /** The scroll container's element; null for the viewport. */
+  scroller: Element | null;
+  /** The anchor's box as selected, and what finds it again in a tree a
+   *  build made since: its element, and for a text box which of its
+   *  element's text boxes it is. */
+  box: Box;
+  el: Element | null;
+  text: number;
+  /** Its bounding rect's corner against the scrollport's, in device
+   *  pixels. */
+  x: number;
+  y: number;
+  /** What a change to which on the path from the anchor up to the
+   *  scroller suppresses the adjustment (2.4): each box's own. */
+  keys: string[];
 }
 
 interface WarmingFonts {
@@ -5522,6 +5608,9 @@ export class HtmlViewNode extends Node {
     if (this._laidOutWidth !== target || this._partial || this._owedAsk) {
       this._anchorFrame();
     }
+    // and what is in the scrollports of the viewport and of each scroll
+    // container scrolled away from its start, which a change above it moves
+    this._takeAnchors(target);
 
     // the styles a build may keep (`_restyleOnly`), unless something
     // found below changes them all
@@ -6181,6 +6270,7 @@ export class HtmlViewNode extends Node {
       parsed = false;
     }
     this._stale = Stale.Nothing;
+    this._keepAnchors();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -6447,6 +6537,375 @@ export class HtmlViewNode extends Node {
     (
       this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
     ).anchorScrollBy(0, shift);
+  }
+
+  /** The anchor nodes a layout under way keeps where they are in their
+   *  scrollports (`_takeAnchors`), or null. */
+  private _scrollAnchors: ScrollAnchor[] | null = null;
+
+  /**
+   * Select the anchor node of the viewport and of each scroll container
+   * scrolled away from its start, from where the last layout placed them,
+   * for the layout about to run to keep where they are (CSS Scroll
+   * Anchoring 1, 2.2): what a page's change above what it shows moves,
+   * which a browser moves the scroll by as far, so what is read stays on
+   * screen. Not for a layout that only answers a question about the
+   * document's size, which is drawn at no width it lays out at, nor where
+   * the last one was, or stopped short; and the viewport not where a
+   * layout at another width keeps what is at its top already
+   * (`_frameAnchor`).
+   */
+  private _takeAnchors(target: number): void {
+    // taken as a change was told, and scrolled since by a user, which
+    // chooses others
+    if (this._anchorsTaken && this._anchorsAt === this._scrolledTo()) return;
+    this._anchorsTaken = false;
+    this._scrollAnchors = null;
+    const tree = this._tree;
+    if (!tree || this._laidOutWidth < 0 || this._questioned) return;
+    if (this._partial || target * 2 < this.abs.width) return;
+    if (tree.vertical) return;
+    let anchors: ScrollAnchor[] | null = null;
+    if (!this._frameAnchor && this._pane()) {
+      const anchor = this._selectAnchor(tree, null);
+      if (anchor) (anchors ??= []).push(anchor);
+    }
+    for (const el of this._scrollOffsets.keys()) {
+      // one only a layout scrolled — to its `scroll-initial-target` — is
+      // where that layout put it, and the next lines it up again
+      if (!this._scrolledBy.has(el)) continue;
+      const anchor = this._selectAnchor(tree, el);
+      if (anchor) (anchors ??= []).push(anchor);
+    }
+    this._scrollAnchors = anchors;
+    this._anchorsTaken = true;
+    this._anchorsAt = this._scrolledTo();
+  }
+
+  /** Where the viewport and the scroll containers were scrolled to when
+   *  the anchors were selected (`_scrolledTo`). */
+  private _anchorsAt = '';
+
+  /** Where the viewport and each scroll container are scrolled to, as one
+   *  string. */
+  private _scrolledTo(): string {
+    const pane = this._pane();
+    let at = pane ? String(this._heldDown() ?? pane.scrollY) : '';
+    for (const offset of this._scrollOffsets.values()) {
+      at += `|${offset.x},${offset.y}`;
+    }
+    return at;
+  }
+
+  /** Whether the anchors of the layout to come are selected
+   *  (`_takeAnchors`): as a change is told, before a restyle in place puts
+   *  the new styles on the boxes, which suppression compares the old ones
+   *  with, or at the layout's start. */
+  private _anchorsTaken = false;
+
+  /**
+   * The anchor node of a scroll container, or of the viewport for null
+   * (2.2): its descendants in tree order, the first one wholly in the
+   * scrollport less its `scroll-padding`, or looked in where it is partly
+   * there and the anchor where nothing in it is, passing over what is
+   * excluded (2.2.1). Null where it is scrolled to its start (2.4, 'the
+   * scroll offset is zero') or nothing in it is seen.
+   */
+  private _selectAnchor(
+    tree: BoxTree,
+    scroller: Element | null,
+  ): ScrollAnchor | null {
+    const box = scroller ? this._scrollerOf(scroller) : null;
+    if (scroller && !box) return null;
+    if (box && this._excludedAnchor(box, null)) return null;
+    // a snap container snaps again to what it was snapped to after a
+    // layout (`_resnap`), which is its own way of keeping what it shows
+    if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
+    const port = this._anchorPort(box);
+    // anchored along the block axis alone, and not at the start of it
+    if (!port || port.offsetY === 0) return null;
+    const root = box ?? tree.root;
+    if (!box && this._excludedAnchor(root, null)) return null;
+    const anchor = this._anchorIn(tree, root, box, port, 0);
+    if (!anchor) return null;
+    const rect = this._anchorCorner(tree, anchor);
+    if (!rect) return null;
+    let text = -1;
+    const el = anchor.el;
+    if (anchor.kind === 'text' && el) {
+      text = this._textBoxesOf(tree, el).indexOf(anchor);
+      if (text < 0) return null;
+    }
+    return {
+      scroller,
+      box: anchor,
+      el,
+      text,
+      x: rect.x - port.left,
+      y: rect.y - port.top,
+      keys: suppressionKeys(anchor, box ?? tree.root),
+    };
+  }
+
+  /** The scrollport of a scroll container, or of the viewport for null, in
+   *  document coordinates and device pixels, less its `scroll-padding`
+   *  (2.2's optimal viewing region), and how far it is scrolled. */
+  private _anchorPort(scroller: Box | null): {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    offsetX: number;
+    offsetY: number;
+  } | null {
+    const down = this._scrollportOf(scroller, true);
+    const across = this._scrollportOf(scroller, false);
+    let top = down.start;
+    let offsetY = down.offset;
+    if (!scroller) {
+      // where a page's scroll down is held for the pane's next pass, as the
+      // page reads it (`pageScrollY`)
+      const pane = this._pane();
+      if (!pane) return null;
+      const held = this._heldDown();
+      if (held !== null) {
+        top += held - pane.scrollY;
+        offsetY = held;
+      }
+    }
+    const [pt, pb] = this._scrollPadding(scroller, true, down.size);
+    const [pl, pr] = this._scrollPadding(scroller, false, across.size);
+    return {
+      left: across.start + pl,
+      top: top + pt,
+      right: across.start + across.size - pr,
+      bottom: top + down.size - pb,
+      offsetX: across.offset,
+      offsetY,
+    };
+  }
+
+  private _anchorIn(
+    tree: BoxTree,
+    box: Box,
+    scroller: Box | null,
+    port: { left: number; top: number; right: number; bottom: number },
+    depth: number,
+  ): Box | null {
+    if (depth > MAX_ANCHOR_DEPTH) return null;
+    for (const child of box.children) {
+      if (child.kind === 'break' || this._excludedAnchor(child, scroller)) {
+        continue;
+      }
+      const rect = this._anchorRect(tree, child);
+      if (!rect) continue;
+      if (
+        rect.y + rect.height <= port.top ||
+        rect.y >= port.bottom ||
+        rect.x + rect.width <= port.left ||
+        rect.x >= port.right
+      ) {
+        continue;
+      }
+      // an anonymous box is no node, and is looked in whatever it shows
+      const node = child.el !== null || child.kind === 'text';
+      const whole =
+        rect.y >= port.top &&
+        rect.y + rect.height <= port.bottom &&
+        rect.x >= port.left &&
+        rect.x + rect.width <= port.right;
+      if (whole && node) return child;
+      // what a scroll container a user scrolls holds is its own to anchor;
+      // one that only clips is looked in
+      if (!userScrolls(child)) {
+        const inside = this._anchorIn(tree, child, scroller, port, depth + 1);
+        if (inside) return inside;
+      }
+      if (node) return child;
+    }
+    return null;
+  }
+
+  /**
+   * Whether a box and all it holds are no anchor node of `scroller`'s
+   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, and an
+   * absolute box placed against something outside the scroller, none of
+   * which a change in the scroller's flow moves.
+   */
+  private _excludedAnchor(box: Box, scroller: Box | null): boolean {
+    if (box.kind === 'text') return false;
+    if (box.el && box.style.passive?.['overflow-anchor'] === 'none') {
+      return true;
+    }
+    if (box.topLayer) return true;
+    const position = box.style.position;
+    if (position === 'fixed' || position === 'sticky') return !!box.parent;
+    if (position === 'absolute' && box.outOfFlow && scroller) {
+      return !holds(scroller, containingBlockOf(box));
+    }
+    return false;
+  }
+
+  /** An anchor candidate's bounding rect (2.2): a block's border box and
+   *  what overflows it where it does not clip that, an inline box's or a
+   *  text's fragments. */
+  private _anchorRect(tree: BoxTree, box: Box): Rect | null {
+    if (box.kind === 'inline' || box.kind === 'text') {
+      return this._fragmentsOf(tree, box)?.all ?? null;
+    }
+    const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+    if (clipsOverflow(box) || !(box.boundsWidth > 0 && box.boundsHeight > 0)) {
+      return rect;
+    }
+    const x = Math.min(rect.x, box.boundsX);
+    const y = Math.min(rect.y, box.boundsY);
+    return {
+      x,
+      y,
+      width: Math.max(rect.x + rect.width, box.boundsX + box.boundsWidth) - x,
+      height:
+        Math.max(rect.y + rect.height, box.boundsY + box.boundsHeight) - y,
+    };
+  }
+
+  /** Where an anchor is, to keep: a block's border box, whatever its own
+   *  overflow does — a relative box in it moved further up is no move of
+   *  the anchor's — and an inline box's or a text's fragments. */
+  private _anchorCorner(
+    tree: BoxTree,
+    box: Box,
+  ): { x: number; y: number } | null {
+    if (box.kind === 'inline' || box.kind === 'text') {
+      return this._fragmentsOf(tree, box)?.all ?? null;
+    }
+    return { x: box.x, y: box.y };
+  }
+
+  /** An element's own text boxes in tree order: what finds a text anchor
+   *  again in a tree a build made since. */
+  private _textBoxesOf(tree: BoxTree, el: Element): Box[] {
+    const out: Box[] = [];
+    const first = this._firstBoxesOf(tree).get(el);
+    if (!first) return out;
+    const stack: Box[] = [first];
+    while (stack.length) {
+      const box = stack.pop()!;
+      if (box.kind === 'text') {
+        if (box.el === el) out.push(box);
+        continue;
+      }
+      if (box !== first && box.el && box.el !== el) continue;
+      for (let i = box.children.length - 1; i >= 0; i -= 1) {
+        stack.push(box.children[i]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Keep each anchor node the layout just run moved where it was in its
+   * scrollport (2.3): its scroll container, or the viewport, scrolled by as
+   * far as the anchor moved, within how far it can be — but where a
+   * property that moves it changed on the path from it up to the scroller
+   * (2.4), or it has no box now.
+   */
+  private _keepAnchors(): void {
+    // a layout that answered a question about the document's size moved
+    // nothing on screen, and the anchors wait for the one drawn
+    if (this._questioned) return;
+    const anchors = this._scrollAnchors;
+    this._scrollAnchors = null;
+    this._anchorsTaken = false;
+    const tree = this._tree;
+    if (!anchors || !tree) return;
+    for (const anchor of anchors) {
+      // the viewport's anchor is a width's own where one is under way
+      if (!anchor.scroller && this._frameAnchor) continue;
+      const scroller = anchor.scroller
+        ? this._scrollerOf(anchor.scroller)
+        : null;
+      if (anchor.scroller && !scroller) continue;
+      const box = this._anchorAgain(tree, anchor);
+      if (!box) continue;
+      // `overflow-anchor: none` put on the anchor, on what it is in or on
+      // the scroller since it was selected takes it out (2.2.1)
+      let out = false;
+      for (let at: Box | null = box; at; at = at.parent) {
+        if (
+          at.kind !== 'text' &&
+          at.el &&
+          at.style.passive?.['overflow-anchor'] === 'none'
+        ) {
+          out = true;
+          break;
+        }
+        if (at === scroller) break;
+      }
+      if (out) continue;
+      const keys = suppressionKeys(box, scroller ?? tree.root);
+      if (
+        keys.length !== anchor.keys.length ||
+        keys.some((key, i) => key !== anchor.keys[i])
+      ) {
+        continue;
+      }
+      const rect = this._anchorCorner(tree, box);
+      const port = this._anchorPort(scroller);
+      if (!rect || !port) continue;
+      const dy = rect.y - port.top - anchor.y;
+      if (Math.abs(dy) < 0.01) continue;
+      if (scroller) {
+        const state = scrollStateOf(scroller);
+        const s = this._scale;
+        // no user's or script's scroll (`_scrolledBy`)
+        const was = this._layoutScrolling;
+        this._layoutScrolling = true;
+        try {
+          this._scrollBox(scroller, state.x / s, (state.y + dy) / s);
+        } finally {
+          this._layoutScrolling = was;
+        }
+      } else {
+        this._anchorViewportBy(dy);
+      }
+    }
+  }
+
+  /** An anchor's box in the tree as it is now. */
+  private _anchorAgain(tree: BoxTree, anchor: ScrollAnchor): Box | null {
+    let root: Box = anchor.box;
+    while (root.parent) root = root.parent;
+    if (root === tree.root) return anchor.box;
+    if (!anchor.el) return null;
+    if (anchor.text >= 0) {
+      return this._textBoxesOf(tree, anchor.el)[anchor.text] ?? null;
+    }
+    return this._firstBoxesOf(tree).get(anchor.el) ?? null;
+  }
+
+  /** Scroll the viewport by `dx`, `dy` device pixels for an anchor that
+   *  moved: in core's pass the pane's own anchoring takes it
+   *  (`anchorScrollBy`), and outside one it is a scroll the pane is handed
+   *  as a page's is, held for its next pass where it cannot take it yet. */
+  private _anchorViewportBy(dy: number): void {
+    const pane = this._pane();
+    if (!pane) return;
+    const root = this.root as { _inFlush?: boolean } | null;
+    if (root?._inFlush && this._anchors()) {
+      (
+        this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
+      ).anchorScrollBy(0, dy);
+      return;
+    }
+    const scale = pane.scale || 1;
+    const x = this.heldScrollX() ?? pane.scrollX;
+    const most = Math.max(0, this._documentHeight - pane.abs.height);
+    const y = Math.min(
+      Math.max(0, (this._heldDown() ?? pane.scrollY) + dy),
+      most,
+    );
+    pane.scrollTo({ x: x / scale, y: y / scale });
+    this.oweScrollDown(y / scale);
   }
 
   /** How far down the document what can be seen of it reaches: the bottom
@@ -15335,6 +15794,9 @@ export class HtmlViewNode extends Node {
    * Explicit rather than observed: see `HtmlHandle.refresh`.
    */
   touchDocument(changes: readonly HtmlChange[] | null = null): void {
+    // what the scrollports show is what a layout after the change keeps
+    // there: selected before a restyle puts new styles on the boxes
+    this._takeAnchors(this._laidOutWidth);
     this._source.touch(!!changes, changes ?? undefined);
     const named = new Set<Element>();
     if (changes) {
