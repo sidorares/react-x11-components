@@ -3203,7 +3203,10 @@ export class DomHost {
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
    *  freeze takes off the clock (`pauseTimers`). */
-  private _due = new Map<number, { at: number; fire: () => void }>();
+  private _due = new Map<
+    number,
+    { at: number; fire: () => void; seq: number }
+  >();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
@@ -5582,11 +5585,43 @@ export class DomHost {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq });
       return;
     }
-    this._timers.set(id, timerClock.arm(fire, ms));
-    this._due.set(id, { at: timerClock.now() + ms, fire });
+    this._timers.set(
+      id,
+      timerClock.arm(() => this._runDue(id), ms),
+    );
+    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
+  }
+
+  /** The order timers were armed in, which breaks a tie in when they are
+   *  due. */
+  private _dueSeq = 0;
+
+  /**
+   * A timer's time came: it and every other timer due by then run, in the
+   * order they are due, then armed (HTML 8.6, "run steps after a timeout":
+   * one with a shorter wait set later runs first). The runtime makes a 0ms
+   * timer a 1ms one, and runs timers that came due in one turn in the
+   * order they were armed, so `setTimeout(f, 1)` then `setTimeout(g, 0)`
+   * ran `f` first.
+   */
+  private _runDue(id: number): void {
+    const own = this._due.get(id);
+    if (!own) return;
+    const ready = [...this._due]
+      .filter(([, due]) => due.at <= own.at)
+      .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
+    for (const [other, due] of ready) {
+      // what an earlier one cleared, or re-armed, is not this one any more
+      if (this._due.get(other) !== due) continue;
+      if (other !== id) {
+        const handle = this._timers.get(other);
+        if (handle !== undefined) timerClock.disarm(handle);
+      }
+      due.fire();
+    }
   }
 
   /**
@@ -10860,12 +10895,17 @@ export class DomHost {
       case 'timer': {
         const id = Number(a);
         const repeat = !!c;
-        const ms = Math.max(repeat ? 4 : 0, Number(b) || 0);
+        // what the page's realm clamped already, by the timer's nesting
+        // level (HTML 8.6), and an interval's repeats past five levels
+        const ms = Math.max(0, Number(b) || 0);
+        let repeats = 0;
         const fire = () => {
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
-          if (repeat) this._arm(id, fire, ms);
-          else {
+          if (repeat) {
+            repeats += 1;
+            this._arm(id, fire, repeats >= 5 ? Math.max(4, ms) : ms);
+          } else {
             this._timers.delete(id);
             this._due.delete(id);
           }

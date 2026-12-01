@@ -33558,11 +33558,22 @@ export function installDom(
 
   // timers: the host keeps the clock, this keeps the callbacks
   let timerSeq = 0;
-  const timers = new Map<number, { fn: Any; args: Any[]; repeat: boolean }>();
+  /** The nesting level of the timer task running now, 0 outside one
+   *  (HTML 8.6). */
+  let timerLevel = 0;
+  const timers = new Map<
+    number,
+    { fn: Any; args: Any[]; repeat: boolean; level: number }
+  >();
   const setTimer = (fn: Any, ms: Any, args: Any[], repeat: boolean): number => {
     const id = ++timerSeq;
-    timers.set(id, { fn, args, repeat });
-    call('timer', id, Math.max(0, Number(ms) || 0), repeat);
+    // HTML 8.6, the timer initialization steps: a timer set from a timer's
+    // task is one level deeper, and past five levels waits 4ms at least
+    const level = timerLevel + 1;
+    let timeout = Math.max(0, Number(ms) || 0);
+    if (level > 5 && timeout < 4) timeout = 4;
+    timers.set(id, { fn, args, repeat, level });
+    call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
@@ -56638,6 +56649,19 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    // the task's nesting level, which a timer it sets is one deeper than;
+    // an interval's goes one deeper at each repeat
+    const outer = timerLevel;
+    timerLevel = timer.level;
+    if (timer.repeat) timer.level += 1;
+    try {
+      runTimer(timer);
+    } finally {
+      timerLevel = outer;
+    }
+    return true;
+  });
+  const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
@@ -56652,8 +56676,7 @@ export function installDom(
         report(error, true);
       }
     }
-    return true;
-  });
+  };
 
   /** A dedicated worker's: runs its waiting animation frame now, where one
    *  waits (`requestAnimationFrame` below). */
