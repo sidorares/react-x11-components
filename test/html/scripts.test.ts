@@ -4522,7 +4522,12 @@ test('an XMLHttpRequest aborted while its body arrives fires abort, one whose bo
     },
   );
   const text = await settled(doc, 'out', (t) => t !== '');
-  assert.equal(text, 'a2|a4|a:abort|a:loadend|a:0:0|b2|b4|b:error|b:loadend');
+  // the chunk that came first is told as LOADING, before the abort and the
+  // loss (XHR 3.6.6, "process response body chunk")
+  assert.equal(
+    text,
+    'a2|a3|a4|a:abort|a:loadend|a:0:0|b2|b3|b4|b:error|b:loadend',
+  );
   assert.deepEqual(
     doc.logs.filter((l) => l.includes('Uncaught')),
     [],

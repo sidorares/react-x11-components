@@ -5953,6 +5953,17 @@ closes a way out a DOM binding opens by accident:
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
   (`imageCount`).
+- **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
+  and a page's listener may end it between any two events** (`send`,
+  `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
+  `send()` it belongs to is still the one under way (`_attempt`), since an
+  `abort()` or an `open()` in a handler starts another; one that goes on
+  after it tells a second `DONE`. The body goes to the network in one
+  write, so the upload's `progress`, `load` and `loadend` are told as the
+  answer comes, with the totals the body had, and only where the upload was
+  listened to as `send()` began. **Anything new an asynchronous request
+  tells checks `_attempt` after it**, and anything new that ends one goes
+  through `_fail`, which is the request error steps.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
