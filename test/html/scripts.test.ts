@@ -10263,6 +10263,42 @@ test("an option is a select's however deep it stands, in a wrapper as much as in
   assert.equal(doc.text('out'), '1 1 0 2 1 2', doc.logs.join('\n'));
 });
 
+test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
+  // HTML 4.10.17: as the parser closes the option, as a script sets the
+  // value, as an option comes in, and a removal's update once the task is
+  // on; nothing of an option's own later changes, nor a script it holds
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
+       <option value="1"><b>one</b></option>
+       <option value="2" id="two">two<script>window.ran = (window.ran || 0) + 1</script></option>
+     </select>
+     <script>
+       const s = document.getElementById('s');
+       const c = document.getElementById('c');
+       const r = [c.innerHTML, c instanceof HTMLSelectedContentElement];
+       s.value = '2';
+       r.push(c.textContent, window.ran, c.querySelector('script') === null);
+       document.getElementById('two').firstChild.data = 'changed';
+       r.push(c.textContent);
+       const three = new Option('three', '3', true, true);
+       s.appendChild(three);
+       r.push(c.textContent);
+       three.remove();
+       Promise.resolve().then(() => {
+         r.push(c.textContent);
+         document.getElementById('out').textContent = r.join('|');
+       });
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '<b>one</b>|true|two|1|true|two|three|changed',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
   // HTMLOrSVGElement: `focus` was HTMLElement's, so a page's generic
   // `el.focus()` threw on every element of a drawing, and `tabIndex` said

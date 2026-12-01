@@ -84,7 +84,7 @@ import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
-import type { AdoptedSheet } from '../dom.js';
+import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import {
   HtmlSource,
   ShadowRoot,
@@ -242,6 +242,14 @@ import { matchesSyntax, validSyntax } from '../css/syntax.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
+import {
+  anySelectedContent,
+  holdsSelectedContent,
+  selectedContentMade,
+  selectionMoved,
+  selectsTouched,
+  updateSelectedContents,
+} from '../selectedcontent.js';
 import { RenderBlocking } from './render-blocking.js';
 import { agentClusterOf, originSite } from './agent-cluster.js';
 import type { AgentCluster } from './agent-cluster.js';
@@ -265,6 +273,7 @@ import {
   constraintErrors,
   copySelectedness,
   optionElements,
+  selectOf,
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
@@ -831,6 +840,9 @@ export interface HandleInternals {
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
+  /** What the parser replaced selectedcontent elements' children with,
+   *  asked before `parserMade`. */
+  parserReplaced?(): readonly ParsedReplace[];
   /** The document styled and laid out as it stands now, and what that
    *  moves — a snap container re-snapped — done, for a page that reads
    *  where the viewport is scrolled (`HtmlViewNode.layoutNow`). */
@@ -3291,6 +3303,7 @@ export class DomHost {
   /** A task of the page's ended: the documents of the frames it took out
    *  of the document unload (`_framesLeft`), and what it changed is drawn. */
   settled(): void {
+    if (this._selectedPending.size) this._selectedFlush();
     if (this._framesGone) this._framesLeft();
     this.flush();
   }
@@ -3853,6 +3866,7 @@ export class DomHost {
   parserInserted(): { body: boolean; media: string } | null {
     // what the parser put before the body holds the document's rendering
     this._renderBlocking.parsed();
+    const replaced = this._seams.handle.parserReplaced?.() ?? [];
     const made = this._seams.handle.parserMade?.();
     this._noteAutofocus(made ?? [], false);
     if (made?.length && this._policed(this.document)) this._judgeMade(made);
@@ -3880,12 +3894,27 @@ export class DomHost {
       };
       walk(this.document.children);
     }
-    if (!made?.length) {
+    if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
-    const fresh = this._custom || this._scoped ? new Set<AnyNode>(made) : null;
+    const list = made ?? [];
+    const fresh = this._custom || this._scoped ? new Set<AnyNode>(list) : null;
     let body = false;
-    for (const node of made) {
+    let next = 0;
+    // what the parser put in a selectedcontent in place of what it held,
+    // told where it did it among what it made
+    const replacedUpTo = (at: number): void => {
+      while (next < replaced.length && replaced[next].at <= at) {
+        const { target, removed, added } = replaced[next++];
+        this._record(target, added, removed, null, null);
+        if (fresh && this._custom && this._inDocument(target)) {
+          for (const node of added) this._customLog('c', node);
+        }
+      }
+    };
+    for (let i = 0; i < list.length; i += 1) {
+      replacedUpTo(i);
+      const node = list[i];
       const parent = node.parent;
       if (!parent) continue;
       if (node instanceof Element && MEDIA_TAGS.has(tagOf(node))) {
@@ -3923,6 +3952,7 @@ export class DomHost {
         }
       }
     }
+    replacedUpTo(Infinity);
     return { body, media: [...media].join(',') };
   }
 
@@ -5217,16 +5247,27 @@ export class DomHost {
   private _selectedAttribute(el: Element, value: string | null): void {
     const kept = selectedDefault(el);
     const oldValue = kept !== undefined ? kept : (el.attribs.selected ?? null);
-    for (const change of setSelectedAttribute(el, value)) {
+    const changes = setSelectedAttribute(el, value);
+    for (const change of changes) {
       if (change.target !== el) this._tell(change.target, change);
     }
     this._changed(el, 'attributes', 'selected', oldValue);
+    if (changes.length) this._selectedChanged(el);
   }
 
   /** What selectedness changes made: each told, as a change of the
    *  attribute `:checked` reads. */
   private _toldSelectedness(changes: readonly HtmlChange[]): void {
     for (const change of changes) this._tell(change.target, change);
+  }
+
+  /** What a select's selectedness came to, shown in its selectedcontent
+   *  elements: the `value` and `selectedIndex` setters, an option's
+   *  `selected`, a reset (HTML 4.10.7). */
+  private _selectedChanged(el: Element): void {
+    if (!anySelectedContent()) return;
+    const select = el.name === 'select' ? el : selectOf(el);
+    if (select) this._selectedUpdate(select);
   }
 
   /** A dirty box's `checked` attribute set or taken away: its default
@@ -5673,6 +5714,9 @@ export class DomHost {
     d: Primitive,
   ): Primitive {
     const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
+    // the selectedcontent updates a removal queued are done by the time the
+    // page asks anything again (`_selectedPending`)
+    if (this._selectedPending.size) this._selectedFlush();
     // a WebTransport session's or stream's (`transports.ts`)
     if (op.charCodeAt(0) === 119 && op.charCodeAt(1) === 116) {
       return this._transports().op(op, a, b, c);
@@ -5877,6 +5921,7 @@ export class DomHost {
           if (typeof d === 'string' && d) el.namespace = d === '~' ? '' : d;
           else MADE_AS_HTML.add(el);
           if (el.name === 'script') this._forceAsync.set(el, true);
+          if (el.name === 'selectedcontent') selectedContentMade();
           node = el;
         } else if (a === 'text') node = new Text(text(b));
         else if (a === 'cdata') {
@@ -9115,20 +9160,28 @@ export class DomHost {
         ) {
           this._checkedDefaults.set(el, el.attribs.checked ?? null);
         }
-        return this._handle.setControlValue(
+        const set = this._handle.setControlValue(
           el,
           typeof b === 'boolean' ? b : text(b),
         );
+        if (el.name === 'select') this._selectedChanged(el);
+        return set;
       }
       // an option's selectedness as a script sets it (HTML 4.10.10, the
       // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
       // index (its `selectedIndex` setter), and what is selected: an
       // option's own, or the ids of a select's options that are
-      case 'optionSelect':
-        this._toldSelectedness(
-          setSelectedness(this._element(a), b === true, c === true),
+      case 'optionSelect': {
+        const changes = setSelectedness(
+          this._element(a),
+          b === true,
+          c === true,
         );
+        this._toldSelectedness(changes);
+        // the same selectedness set again shows nothing new
+        if (changes.length) this._selectedChanged(this._element(a));
         return null;
+      }
       case 'selectIndex': {
         const options = optionElements(this._element(a));
         const index = Number(b);
@@ -9139,6 +9192,7 @@ export class DomHost {
         const chosen = options[index];
         if (chosen) changes.push(...setSelectedness(chosen, true, true));
         this._toldSelectedness(changes);
+        this._selectedChanged(this._element(a));
         return null;
       }
       case 'selectedness': {
@@ -9374,6 +9428,14 @@ export class DomHost {
       case 'reset': {
         const form = this._element(a);
         this._handle.resetForm(form);
+        if (anySelectedContent()) {
+          for (const select of DomUtils.findAll(
+            (e) => e.name === 'select',
+            form.children,
+          )) {
+            this._selectedChanged(select);
+          }
+        }
         // and a reset puts a dirty box back to its default, clean again
         for (const el of DomUtils.findAll(
           (e) => this._checkedDefaults.has(e),
@@ -10470,6 +10532,21 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
+      // `size` or `multiple`, an option's or a group's `disabled`. Where
+      // that moved which option is selected, its selectedcontent elements
+      // show the one that is
+      if (
+        anySelectedContent() &&
+        target instanceof Element &&
+        (((name === 'size' || name === 'multiple') &&
+          target.name === 'select') ||
+          (name === 'disabled' &&
+            (target.name === 'option' || target.name === 'optgroup')))
+      ) {
+        const select = target.name === 'select' ? target : selectOf(target);
+        if (select && selectionMoved(select)) this._selectedUpdate(select);
+      }
       if (
         isImage(target) &&
         IMAGE_ATTRIBUTES.has(name!) &&
@@ -10606,6 +10683,75 @@ export class DomHost {
     if (old === null) return;
     delete el.attribs.open;
     this._changed(el, 'attributes', 'open', old);
+  }
+
+  /** The selects a removal queued an update of the selectedcontent
+   *  elements of (HTML 4.10.17, "queue an update of a select's descendant
+   *  selectedcontent elements"): done before the page's next op, or at the
+   *  end of its task, which stands in for the microtask. */
+  private readonly _selectedPending = new Set<Element>();
+  /** Set while selectedcontent elements are updated, whose own changes
+   *  update nothing. */
+  private _selectedUpdating = false;
+
+  private _selectedFlush(): void {
+    const selects = [...this._selectedPending];
+    this._selectedPending.clear();
+    for (const select of selects) this._selectedUpdate(select);
+  }
+
+  /** A select's selectedcontent elements made to hold copies of what its
+   *  selected option holds, as one record each (HTML 4.10.17, "update a
+   *  select's descendant selectedcontent elements"). */
+  private _selectedUpdate(select: Element): void {
+    this._selectedPending.delete(select);
+    if (!anySelectedContent() || this._selectedUpdating) return;
+    this._selectedUpdating = true;
+    try {
+      updateSelectedContents(
+        select,
+        (option) => option.children.map((kid) => this._clone(kid, true)),
+        (target, nodes) => {
+          if (!nodes.length && !target.children.length) return;
+          this._replaceAll(target, nodes);
+        },
+      );
+    } finally {
+      this._selectedUpdating = false;
+    }
+  }
+
+  /** What a tree change does to selectedcontent elements: what was put in
+   *  updates them now (the insertion and post-connection steps), what was
+   *  taken out queues an update (the removing steps). */
+  private _selectedTouched(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    if (this._selectedUpdating) return;
+    for (const node of removed) {
+      for (const select of selectsTouched(node, parent)) {
+        this._selectedPending.add(select);
+      }
+    }
+    // what was put in at once updates each select once: where it brought a
+    // selectedcontent, or changed which option is selected, and only in a
+    // select in a document (the insertion steps' "if not connected")
+    const selects = new Set<Element>();
+    const contents = new Set<Element>();
+    for (const node of added) {
+      for (const select of selectsTouched(node, parent)) selects.add(select);
+      if (node instanceof Element && holdsSelectedContent(node)) {
+        for (const select of selectsTouched(node, parent)) contents.add(select);
+      }
+    }
+    for (const select of selects) {
+      if (!this._inDocument(select)) continue;
+      if (contents.has(select) || selectionMoved(select)) {
+        this._selectedUpdate(select);
+      }
+    }
   }
 
   /** Nodes put into `parent` before `before`, or at its end, each taken
@@ -10783,6 +10929,7 @@ export class DomHost {
       this._renderBlocking.removed();
     }
     if (added.length) this._hideNonces(added);
+    if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)

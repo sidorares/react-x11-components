@@ -31,6 +31,13 @@ import { asciiLower, sheetConditions } from './css/parse.js';
 import type { MediaCondition } from './css/parse.js';
 import { isXmlType, readProlog } from './xml-prolog.js';
 import { corsKeyed } from './url.js';
+import { selectOf, selectedOptions } from './form.js';
+import {
+  anySelectedContent,
+  selectedContentMade,
+  selectedContentSelect,
+  updateSelectedContents,
+} from './selectedcontent.js';
 import type { CorsMode } from './url.js';
 
 export { isXmlType };
@@ -1878,6 +1885,9 @@ export class HtmlSource {
   /** What the parser made since `takeMade` was last asked, from the first
    *  script it waited at on: null before it. */
   private _made: ChildNode[] | null = null;
+  /** What the parser replaced selectedcontent elements' children with
+   *  alongside `_made` (`takeReplaced`). */
+  private _replaced: ParsedReplace[] = [];
   /** What the chunks written since `takeAppended` was last asked did to the
    *  tree (`ParseRecord`), or null where that cannot be said: a source that
    *  was not an extension of the one before, a tree handed over, a parse
@@ -1922,6 +1932,7 @@ export class HtmlSource {
     this._pending = null;
     this._made = null;
     this._handler.inserted = null;
+    this._handler.replaced = null;
     if (this._xml) (this._handler as unknown as XmlHandler).stops = null;
     let read = false;
     if (this._xml && !this.complete) {
@@ -2227,6 +2238,7 @@ export class HtmlSource {
     if (!this._made) {
       this._made = [];
       this._handler.inserted = this._made;
+      this._handler.replaced = this._replaced = [];
     }
     return true;
   }
@@ -2373,11 +2385,22 @@ export class HtmlSource {
    *  in the order it put them there, from the first script it waited at
    *  on: what the page's mutation observers and custom elements hear of,
    *  since its scripts have run. */
+  /** What the parser replaced selectedcontent elements' children with
+   *  since `takeReplaced` was last asked, each placed among what
+   *  `takeMade` hands over: ask it before `takeMade`. */
+  takeReplaced(): readonly ParsedReplace[] {
+    const replaced = this._replaced;
+    this._replaced = [];
+    if (this._handler.replaced) this._handler.replaced = this._replaced;
+    return replaced;
+  }
+
   takeMade(): readonly ChildNode[] {
     const made = this._made;
     if (!made?.length) return NO_NODES;
     this._made = [];
     this._handler.inserted = this._made;
+    this._handler.replaced = this._replaced = [];
     return made;
   }
 
@@ -2389,6 +2412,7 @@ export class HtmlSource {
     if (this._made) return;
     this._made = [];
     this._handler.inserted = this._made;
+    this._handler.replaced = this._replaced = [];
   }
 
   /** The tree grew: anything kept by the revision is stale. */
@@ -2453,6 +2477,7 @@ export class HtmlSource {
     this._insertion = 0;
     this._made = null;
     this._handler.inserted = null;
+    this._handler.replaced = null;
   }
 
   /** The DOM changed under us — an app mutated it, or a stylesheet arrived
@@ -2990,6 +3015,9 @@ class TreeHandler extends DomHandler {
    *  put there: what a step of a parse that waits for scripts made,
    *  which the page's mutation observers and custom elements hear of. */
   inserted: ChildNode[] | null = null;
+  /** What the parser replaced a selectedcontent's children with, and where
+   *  in `inserted` it did, for the page's observers (`takeReplaced`). */
+  replaced: ParsedReplace[] | null = null;
 
   /** What the parser does to the tree while it is set (`HtmlSource.
    *  takeAppended`). */
@@ -3144,6 +3172,45 @@ class Handler extends TreeHandler {
     }
     this._afterPre =
       name === 'pre' || name === 'listing' || name === 'textarea';
+    // a selectedcontent's insertion steps, and an option's (HTML 4.10.17,
+    // 4.10.10): the select's selectedcontent elements hold what its
+    // selected option does now
+    if (name === 'selectedcontent') {
+      selectedContentMade();
+      const select = selectedContentSelect(opened);
+      if (select) this._updateSelectedContents(select);
+    } else if (name === 'option' && anySelectedContent()) {
+      const select = selectOf(opened);
+      if (select) this._updateSelectedContents(select);
+    }
+  }
+
+  /** A select's selectedcontent elements made to hold copies of what its
+   *  selected option holds (`updateSelectedContents`). */
+  private _updateSelectedContents(select: Element): void {
+    updateSelectedContents(
+      select,
+      (option) =>
+        option.children.map((kid) => kid.cloneNode(true) as ChildNode),
+      (target, nodes) => {
+        const removed = target.children.slice();
+        if (!removed.length && !nodes.length) return;
+        for (const kid of removed) {
+          kid.parent = null;
+          kid.prev = null;
+          kid.next = null;
+        }
+        target.children = [];
+        for (const node of nodes) putNode(target, node, null);
+        if (this.recording) this.recording.unknown = true;
+        this.replaced?.push({
+          at: this.inserted?.length ?? 0,
+          target,
+          removed,
+          added: nodes,
+        });
+      },
+    );
   }
 
   /** An element made for what the adoption agency or a reconstruction of
@@ -3247,6 +3314,24 @@ class Handler extends TreeHandler {
     const [gone] = this.tagStack.splice(this.tagStack.length - 1 - fromTop, 1);
     if (gone instanceof Element && gone.name === 'p') this.paragraphs -= 1;
     this.openFormatting.delete(gone as Element);
+    this._optionParsed(gone);
+  }
+
+  /** An option off the stack of open elements, its children parsed (HTML
+   *  4.10.10): where it is selected, its select's selectedcontent elements
+   *  hold copies of them. */
+  private _optionParsed(node: ParentNode | undefined): void {
+    if (
+      !(node instanceof Element) ||
+      node.name !== 'option' ||
+      !anySelectedContent()
+    ) {
+      return;
+    }
+    const select = selectOf(node);
+    if (select && selectedOptions(select)[0] === node) {
+      this._updateSelectedContents(select);
+    }
   }
 
   override onclosetag(name?: string): void {
@@ -3260,6 +3345,7 @@ class Handler extends TreeHandler {
     if (closing instanceof Element && closing.name === 'script') {
       this.closedScript = closing;
     }
+    this._optionParsed(closing);
   }
 
   override oncomment(data: string): void {
@@ -3620,6 +3706,15 @@ function holdsBlockingScript(node: AnyNode, scripting: boolean): boolean {
  * were there before, and the attributes a second `<html>` or `<body>` set
  * on the first; and whether it did anything none of those say.
  */
+/** A selectedcontent's children replaced by the parser, after the first
+ *  `at` nodes it inserted (`Handler.replaced`). */
+export interface ParsedReplace {
+  at: number;
+  target: Element;
+  removed: ChildNode[];
+  added: ChildNode[];
+}
+
 interface ParseRecord {
   added: ChildNode[];
   addedSet: Set<ChildNode>;

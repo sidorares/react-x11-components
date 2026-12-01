@@ -2161,6 +2161,22 @@ tell; written to `attribs.selected` directly, a page's `getAttribute` reads
 the choice and a reset leaves it. The realm asks the host what is selected
 (`selectedness`), never `hasAttribute('selected')`.
 
+**A `<selectedcontent>` is a copy the host and the parser make by one rule**
+(`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
+inserts an option or a selectedcontent and as an option leaves the stack of
+open elements (`_optionParsed`, the adoption agency's `removeOpen` as much as
+an end tag), and says what it replaced (`takeReplaced`, which a host asks
+before `takeMade`), so a page's observers hear it among the nodes it made.
+The host updates them as a script sets a select's `value` or `selectedIndex`,
+an option's `selected`, a reset, and what resets selectedness (`size`,
+`multiple`, `disabled`); a tree change updates them only where it brought a
+selectedcontent or moved which option is selected (`selectionMoved`), and a
+removal waits for the page's next op (`_selectedPending`), which stands in
+for HTML's microtask. **Anything new that changes which option is selected
+updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
+of a customizable select shows the option before. None of it runs before a
+`<selectedcontent>` is made in the process (`anySelectedContent`).
+
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
 `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`,
