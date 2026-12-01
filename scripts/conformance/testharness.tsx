@@ -241,10 +241,22 @@ const DRIVER = `(function () {
     } catch (e) {}
     return at;
   }
+  // the address of the top-level window an element is in, where that is
+  // not this one: WebDriver acts in the window an element is in, and the
+  // host brings that window to the front first
+  function windowOf(el) {
+    try {
+      var w = el.ownerDocument.defaultView;
+      while (w && w.frameElement) w = w.parent;
+      return w && w !== window.top ? String(w.location.href) : null;
+    } catch (e) {
+      return null;
+    }
+  }
   internal.in_automation = true;
   internal.click = function (el) {
     var c = centre(el);
-    return post('actions', { actions: [{ type: 'pointer', actions: [
+    return post('actions', { window: windowOf(el), actions: [{ type: 'pointer', actions: [
       { type: 'pointerMove', x: c.x, y: c.y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   };
   internal.send_keys = function (el, keys) {
@@ -261,16 +273,18 @@ const DRIVER = `(function () {
     return post('actions', { actions: [{ type: 'key', actions: seq }] });
   };
   internal.action_sequence = function (sources) {
+    var at = null;
     var out = sources.map(function (src) {
       return Object.assign({}, src, { actions: (src.actions || []).map(function (a) {
         var b = Object.assign({}, a);
         if (a.origin && typeof a.origin === 'object' && a.origin.getBoundingClientRect) {
           var c = centre(a.origin); b.x = c.x + (a.x || 0); b.y = c.y + (a.y || 0); b.origin = 'viewport';
+          if (at === null) at = windowOf(a.origin);
         }
         return b;
       }) });
     });
-    return post('actions', { actions: out });
+    return post('actions', { window: at, actions: out });
   };
   internal.set_permission = function (params) {
     return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
@@ -410,6 +424,12 @@ interface Current {
 let current: Current | null = null;
 let handle: HtmlHandle | null = null;
 let harness: RenderX11Result | null = null;
+/** Brings the test's window a page opened that shows `url` to the front of
+ *  the test's window, or puts every one back beside it where `url` is null:
+ *  WebDriver acts in the window the element it is handed is in, and each
+ *  window a page opens is drawn beside the test's, outside its window, where
+ *  no pointer reaches. */
+let fronting: ((url: string | null) => void) | null = null;
 /** The document's node, whose parent is the surface it is drawn on. */
 let view: { parent?: { focus?(): void } | null } | null = null;
 
@@ -441,6 +461,24 @@ function Run(props: {
     Record<number, { width: number; height: number }>
   >({});
   const count = useRef(0);
+  /** The window in front of the test's, by its tab id. */
+  const [front, setFront] = useState<number | null>(null);
+  /** Each opened window's session, for the address it shows. */
+  const sessions = useRef(new Map<number, HtmlSessionHistory>());
+  if (props.page === current) {
+    fronting = (url) => {
+      const bare = (u: string) => u.split('#')[0];
+      let id: number | null = null;
+      if (url !== null) {
+        for (const [tab, session] of sessions.current) {
+          const at = session.current?.url;
+          if (at && bare(at) === bare(url)) id = tab;
+        }
+        if (id === null) return;
+      }
+      setFront(id);
+    };
+  }
   const add = (url: string, popup?: HtmlPopup, name?: string) => {
     count.current += 1;
     const id = count.current;
@@ -471,6 +509,8 @@ function Run(props: {
     },
   };
   const closed = (id: number) => {
+    sessions.current.delete(id);
+    setFront((f) => (f === id ? null : f));
     setOpened((all) => all.filter((tab) => tab.id !== id));
     setSizes((all) => {
       const next = { ...all };
@@ -484,8 +524,13 @@ function Run(props: {
     popup?: HtmlPopup,
     close?: () => void,
     name?: string,
+    id?: number,
   ) =>
     h(Tab, {
+      onSession:
+        id === undefined
+          ? undefined
+          : (session: HtmlSessionHistory) => sessions.current.set(id, session),
       first,
       network: props.network,
       page: props.page,
@@ -526,7 +571,7 @@ function Run(props: {
           key: id,
           style: {
             position: 'absolute',
-            left: WIDTH * id,
+            left: front === id ? 0 : WIDTH * id,
             top: 0,
             width: sizes[id]?.width ?? popup?.features.width ?? WIDTH,
             height: sizes[id]?.height ?? popup?.features.height ?? HEIGHT,
@@ -539,7 +584,7 @@ function Run(props: {
         h(
           'box',
           { style: { flexDirection: 'column', flexGrow: 1 } },
-          tab(false, url, popup, () => closed(id), name),
+          tab(false, url, popup, () => closed(id), name, id),
         ),
       ),
     ),
@@ -635,13 +680,19 @@ function Tab(props: {
   close?: () => void;
   /** What a tab was opened under. */
   name?: string;
+  /** Hears the window's session, as it is made. */
+  onSession?: (session: HtmlSessionHistory) => void;
 }): React.ReactElement | null {
   const handleOf = useHtmlHandle();
   const { network, page, main, popup } = props;
   if (main) handle = handleOf;
-  const [session] = useState(
-    () => new HtmlSessionHistory(undefined, { backForwardCache: BFCACHE }),
-  );
+  const [session] = useState(() => {
+    const made = new HtmlSessionHistory(undefined, {
+      backForwardCache: BFCACHE,
+    });
+    props.onSession?.(made);
+    return made;
+  });
   // the address of the entry shown, which a fragment the page went to
   // itself moves with no new document: what `baseUrl` hands `<Html>` for
   // `:target`, as the example browser's tab hands it the entry's address
@@ -1117,13 +1168,17 @@ async function driver(what: string, body: string | null): Promise<string> {
   const server = harness?.server;
   if (!server) throw new Error('no server');
   if (what !== 'actions') throw new Error(`unsupported: ${what}`);
-  const { actions } = JSON.parse(body ?? '{}') as {
+  const { actions, window: at } = JSON.parse(body ?? '{}') as {
     actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>;
+    window?: string | null;
   };
   // one sequence at a time, as WebDriver takes them: a test that goes on as
   // its `keydown` is heard asks for the next while the last has a `keyUp`
   // to go, and interleaved they hold each other's modifiers
-  const turn = sequences.then(() => perform(server, actions));
+  const turn = sequences.then(() => {
+    fronting?.(at ?? null);
+    return perform(server, actions);
+  });
   sequences = turn.catch(() => {});
   return turn;
 }
