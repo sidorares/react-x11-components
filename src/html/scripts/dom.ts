@@ -10042,6 +10042,31 @@ export function installDom(
   /** A string a node is given: what a page passes, converted here. */
   const str = (v: Any): string => String(v);
 
+  /**
+   * HTML's "encoding-parse a URL": `input` against `base` as `new URL` has
+   * it, but for a query with something past ASCII in it, which is written in
+   * the document's encoding, which the host knows (`encodingParse`). Throws
+   * a `TypeError` where the pair makes no URL, as `new URL` does. What a page
+   * hands `URL` and `fetch` is UTF-8's whatever the document is in, so only
+   * what HTML says encoding-parses comes here. `doc` is the document whose
+   * encoding it is, where that is not the page's.
+   */
+  const encodingParse = (input: string, base?: string, doc?: Any): string => {
+    if (!/[^\x00-\x7f]|[\x0e\x0f\x1b]/.test(input)) {
+      return new URL(input, base).href;
+    }
+    const href = String(
+      call(
+        'encodingParse',
+        input,
+        base ?? '',
+        doc && doc !== document ? doc._id : 0,
+      ),
+    );
+    if (!href) throw new TypeError(`Invalid URL: ${input}`);
+    return href;
+  };
+
   /** A node a page's `new` makes (DOM 4.7, 4.11, 4.14): one of the page's
    *  document, as `new Range()` is, and of the class `new` was called on,
    *  so a page's subclass of `Text` makes one of its own. */
@@ -10138,7 +10163,7 @@ export function installDom(
         const href = doc.querySelector?.('base[href]')?.getAttribute('href');
         if (href != null) {
           try {
-            return new URL(href, doc._ownUrl).href;
+            return encodingParse(str(href), doc._ownUrl, doc);
           } catch {
             // no URL, and the fallback
           }
@@ -39716,7 +39741,7 @@ export function installDom(
     // as the worker's `error` (10.2.4, "run a worker"), which the host does
     let resolved: string;
     try {
-      resolved = new URL(href, location.href).href;
+      resolved = encodingParse(href, location.href);
     } catch {
       throw new DOMException(
         `Failed to construct '${made}': The URL '${href}' is invalid.`,
@@ -45536,7 +45561,7 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(str(url), str(document.baseURI));
+        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -46856,7 +46881,7 @@ export function installDom(
       const s = this._session;
       let to: string;
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${str(url)}'.`,
@@ -47903,7 +47928,7 @@ export function installDom(
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
-        ? new URL((anchor as Any).href.baseVal, str(document.baseURI)).href
+        ? encodingParse((anchor as Any).href.baseVal, str(document.baseURI))
         : anchor.href;
     // a download fires `navigate` with `downloadRequest` first (HTML,
     // "download the hyperlink"); only then, where the page did not keep
@@ -47993,7 +48018,7 @@ export function installDom(
     for (const token of ping.split(/[\t\n\f\r ]+/)) {
       if (!token) continue;
       try {
-        urls.push(new URL(token, str(doc.baseURI)).href);
+        urls.push(encodingParse(token, str(doc.baseURI), doc));
       } catch {
         // a token that is no URL is skipped
       }
@@ -48486,7 +48511,7 @@ export function installDom(
     // and not one parsed against the base (whatwg/html#9343)
     if (url !== undefined && url !== null && str(url) !== '') {
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute '${method}' on 'History': A history state object with URL '${str(url)}' cannot be created.`,
@@ -48557,7 +48582,7 @@ export function installDom(
       const s = this._s;
       let href: string;
       try {
-        href = new URL(str(url), s.ctx.base()).href;
+        href = encodingParse(str(url), s.ctx.base());
       } catch {
         return earlyError(
           new DOMException(
@@ -53275,7 +53300,7 @@ export function installDom(
   // `href` is the animated string an `href` is in a drawing
   const svgLinkAddress = (a: Any): string | null => {
     try {
-      return new URL(a.href.baseVal, str(document.baseURI)).href;
+      return encodingParse(a.href.baseVal, str(document.baseURI));
     } catch {
       return null;
     }
@@ -57567,6 +57592,7 @@ export function installDom(
     setWindowName(name) {
       windowName = name;
     },
+    encodingParse,
     setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that

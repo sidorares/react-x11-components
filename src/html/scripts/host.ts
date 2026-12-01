@@ -46,6 +46,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
+import { inEncoding } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
@@ -4393,7 +4394,12 @@ export class DomHost {
       return fallback;
     }
     try {
-      return new URL(base.attribs.href.trim(), fallback).href;
+      const href = base.attribs.href.trim();
+      // its query in the document's encoding (HTML's "encoding-parse a URL")
+      return (
+        inEncoding(href, fallback, this._encodingOf(doc)) ??
+        new URL(href, fallback).href
+      );
     } catch {
       return fallback;
     }
@@ -10419,6 +10425,27 @@ export class DomHost {
         if (this._ruleSets.size) this._speculateSoon();
         return null;
       }
+      case 'encodingParse':
+        // HTML's "encoding-parse a URL" of a page's `input` against a base it
+        // names, in the encoding of the document `c` is, the page's where it
+        // is 0, `''` where it makes no URL: the facade asks only for a URL
+        // with something past ASCII in it, in a document whose encoding may
+        // write a query otherwise than UTF-8 does
+        try {
+          return (
+            inEncoding(
+              text(a),
+              text(b),
+              this._encodingOf(
+                typeof c === 'number' && c
+                  ? (this._node(c) as Document)
+                  : this.document,
+              ),
+            ) ?? new URL(text(a), text(b)).href
+          );
+        } catch {
+          return '';
+        }
       case 'resolve':
         return this._resolve(
           text(a),
