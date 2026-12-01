@@ -9331,6 +9331,15 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A rule's place is part of whether it is one** (`keptRules`,
+`checkPlacement`). An `@import` stands only before every rule but other
+imports and `@layer` statements, a `@namespace` only before every rule but
+imports and namespaces, and neither inside another rule; one anywhere else
+is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
+6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
+to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
+page edits by lands on another rule.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the

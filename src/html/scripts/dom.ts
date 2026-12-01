@@ -25463,7 +25463,7 @@ export function installDom(
     _children(): string[] {
       return (
         JSON.parse(String(call('cssRules', blockOf(this._text)))) as string[]
-      ).filter((text) => !droppedRule(text));
+      ).filter((_, i, texts) => keptRules(texts, true).includes(i));
     }
     /** CSSOM 6.4.2, "insert a CSS rule": a rule parsed from the text, at
      *  the index, into the block, which is written again (`setRules`). */
@@ -25720,15 +25720,33 @@ export function installDom(
   }
   /** An `@namespace` rule (CSSOM 6.4.5): its prefix, '' for the default
    *  namespace's, and its URL. */
+  /** A `@namespace`'s prefix and URL, or null where its prelude is no
+   *  `<namespace-prefix>? [ <string> | <url> ]` (CSS Namespaces 3, 2). */
+  const namespaceParts = (
+    text: string,
+  ): { prefix: string; url: string } | null => {
+    const m =
+      /^@namespace(?:\s+(-?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff-]*))?\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*;?\s*$/i.exec(
+        text,
+      );
+    if (!m) return null;
+    return {
+      prefix: m[1] ?? '',
+      url: m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '',
+    };
+  };
   class CSSNamespaceRule extends CSSRule {
     override _type = 10;
     _parts(): { prefix: string; url: string } {
-      const m =
-        /^@namespace\s+(?:([\w-]+)\s+)?(?:url\(\s*)?["']?([^"')]*)["']?\s*\)?/i.exec(
-          this._text,
-        );
-      return { prefix: m?.[1] ?? '', url: m?.[2] ?? '' };
+      return namespaceParts(this._text) ?? { prefix: '', url: '' };
     }
+    // a prefix, if any, and its URL as a quoted `url()` (CSSOM 6.4.4)
+    override get cssText(): string {
+      const { prefix, url } = this._parts();
+      const quoted = url.replace(/["\\]/g, '\\$&');
+      return `@namespace ${prefix ? `${prefix} ` : ''}url("${quoted}");`;
+    }
+    override set cssText(_v: Any) {}
     get namespaceURI(): string {
       return this._parts().url;
     }
@@ -26959,6 +26977,13 @@ export function installDom(
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
+    // `@charset` is no rule (CSS Syntax 3, 8.3)
+    /^@charset(?![\w-])/i.test(text) ||
+    // an `@import` imports a URL (CSS Cascade 5, 6.4)
+    (/^@import(?![\w-])/i.test(text) &&
+      !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
+    // a `@namespace` is a prefix, if any, and a URL (CSS Namespaces 3, 2)
+    (/^@namespace(?![\w-])/i.test(text) && namespaceParts(text) === null) ||
     // `@starting-style` takes no prelude
     (/^@starting-style(?![\w-])/i.test(text) &&
       (preludeOf(text).slice('@starting-style'.length).trim() !== '' ||
@@ -27058,8 +27083,8 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const text of texts) {
-      if (droppedRule(text)) continue;
+    for (const i of keptRules(texts, !!parent)) {
+      const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
       items.push(rule);
@@ -27077,10 +27102,84 @@ export function installDom(
     const held = rule._childList;
     if (held) for (const child of held[LIST].items) detachRule(child);
   };
+  /** What kind of rule a text is, as where it may stand goes by it. */
+  const ruleKind = (
+    text: string,
+  ): 'import' | 'namespace' | 'layer-statement' | 'other' =>
+    /^\s*@import(?![\w-])/i.test(text)
+      ? 'import'
+      : /^\s*@namespace(?![\w-])/i.test(text)
+        ? 'namespace'
+        : /^\s*@layer(?![\w-])[^{]*;?\s*$/i.test(text)
+          ? 'layer-statement'
+          : 'other';
+  /**
+   * The indexes of the texts that are rules where they stand (CSS Syntax 3
+   * and CSS Cascade 5, 6.4.1, CSS Namespaces 3, 2): an `@import` only
+   * before every rule but `@layer` statements and other imports, a
+   * `@namespace` only before every rule but those and imports, and
+   * neither inside another rule; besides what CSS drops anywhere
+   * (`droppedRule`).
+   */
+  const keptRules = (texts: string[], nested: boolean): number[] => {
+    const out: number[] = [];
+    // what may still come: imports, then namespaces, then the rest
+    let past: 'start' | 'namespace' | 'other' = 'start';
+    texts.forEach((text, i) => {
+      if (droppedRule(text)) return;
+      const kind = ruleKind(text);
+      if (kind === 'import') {
+        if (nested || past !== 'start') return;
+      } else if (kind === 'namespace') {
+        if (nested || past === 'other') return;
+        past = 'namespace';
+      } else if (kind === 'layer-statement') {
+        if (past === 'namespace') past = 'other';
+      } else past = 'other';
+      out.push(i);
+    });
+    return out;
+  };
+  /**
+   * CSSOM 6.4.2, "insert a CSS rule", what CSS's constraints refuse: an
+   * `@import` after anything but imports and `@layer` statements, a
+   * `@namespace` where anything but imports and namespaces is (which is an
+   * InvalidStateError) or where it would stand before an import, and any
+   * other rule before an import or a namespace.
+   */
+  const checkPlacement = (kinds: string[], at: number, text: string): void => {
+    const kind = ruleKind(text);
+    const before = kinds.slice(0, at);
+    const after = kinds.slice(at);
+    const refuse = (name: string): never => {
+      throw new DOMException(
+        `Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert the rule.`,
+        name,
+      );
+    };
+    if (kind === 'import') {
+      if (before.some((k) => k !== 'import' && k !== 'layer-statement')) {
+        refuse('HierarchyRequestError');
+      }
+    } else if (kind === 'namespace') {
+      if (kinds.some((k) => k !== 'import' && k !== 'namespace')) {
+        refuse('InvalidStateError');
+      }
+      if (after.includes('import')) refuse('HierarchyRequestError');
+    } else if (
+      after.some((k) => k === 'import' || k === 'namespace') &&
+      !(
+        kind === 'layer-statement' &&
+        before.every((k) => k === 'layer-statement')
+      )
+    ) {
+      refuse('HierarchyRequestError');
+    }
+  };
   /** The one rule a text is, for `insertRule`. */
   const oneRule = (text: string): string => {
     const rules = JSON.parse(String(call('cssRules', text, true))) as string[];
-    if (rules.length !== 1 || droppedRule(rules[0])) {
+    if (rules.length !== 1 || !keptRules(rules, false).length) {
       throw new DOMException(
         `Failed to parse the rule '${text}'.`,
         'SyntaxError',
@@ -27222,10 +27321,7 @@ export function installDom(
         this._version = Number(answer.slice(0, cut));
         const texts = JSON.parse(answer.slice(cut + 1)) as string[];
         this._list = syncRules(this._list, texts, this, null);
-        this._hostAt = [];
-        texts.forEach((text, i) => {
-          if (!droppedRule(text)) this._hostAt.push(i);
-        });
+        this._hostAt = keptRules(texts, false);
         this._hostCount = texts.length;
       }
       return this._list;
@@ -27236,6 +27332,14 @@ export function installDom(
     insertRule(rule: Any, index?: Any): number {
       const at = index === undefined ? 0 : Number(index) >>> 0;
       const text = str(rule);
+      // a constructed sheet imports nothing (CSSOM 6.1.2)
+      if (this._constructed && ruleKind(text) === 'import') {
+        throw new DOMException(
+          "Failed to execute 'insertRule' on 'CSSStyleSheet': Can't insert @import rules into a constructed stylesheet.",
+          'SyntaxError',
+        );
+      }
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
       if (this._rules) {
         const one = oneRule(text);
         if (at > this._rules.length) {
@@ -27244,6 +27348,7 @@ export function installDom(
             'IndexSizeError',
           );
         }
+        checkPlacement(kinds, at, one);
         this._rules = [
           ...this._rules.slice(0, at),
           one,
@@ -27254,7 +27359,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -27267,6 +27372,7 @@ export function installDom(
           'IndexSizeError',
         );
       }
+      checkPlacement(kinds, at, text);
       const hostAt = at < map.length ? map[at] : this._hostCount;
       const answer = String(call('sheetInsert', this._owner._id, text, hostAt));
       for (let i = 0; i < map.length; i += 1) if (map[i] >= hostAt) map[i] += 1;
@@ -27294,6 +27400,18 @@ export function installDom(
     }
     deleteRule(index: Any): void {
       const at = Number(index) >>> 0;
+      // CSSOM 6.4.3, "remove a CSS rule": a namespace goes only from a list
+      // of imports and namespaces
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
+      if (
+        kinds[at] === 'namespace' &&
+        kinds.some((k) => k !== 'import' && k !== 'namespace')
+      ) {
+        throw new DOMException(
+          "Failed to execute 'deleteRule' on 'CSSStyleSheet': Failed to delete rule.",
+          'InvalidStateError',
+        );
+      }
       if (this._rules) {
         if (at >= this._rules.length) {
           throw new DOMException(
