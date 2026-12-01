@@ -1553,6 +1553,22 @@ function applyItem(
       node.setMaxHeight(mostHeight);
     }
   }
+  // and `stretch`'s, a border box: what the item's margins leave of that
+  // height (CSS Sizing 4, 6.1), and nothing where it is not definite
+  if (Number.isFinite(definite)) {
+    const stretched = Math.max(
+      box.verticalExtra,
+      definite - box.marginTop - box.marginBottom,
+    );
+    if (style.minHeightKeyword === 'stretch') {
+      leastHeight = stretched;
+      node.setMinHeight(leastHeight);
+    }
+    if (style.maxHeightKeyword === 'stretch') {
+      mostHeight = stretched;
+      node.setMaxHeight(mostHeight);
+    }
+  }
 
   // a `border-box` maximum under the item's padding and borders is them,
   // its content box none wide (CSS Sizing 3, 3.3), where Yoga lays the

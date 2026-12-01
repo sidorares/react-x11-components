@@ -1780,6 +1780,14 @@ reached still there. Chrome hands the `var()` in an `all` to each longhand, so
 `all: var(--x)` with `--x: 4px` sets every margin to 4px there; Firefox and
 WebKit have it `unset`, as the value is no `all`'s, and so does this.
 
+**A `revert-rule` rolls back to the candidates before its own in cascade
+order, its rule left out** (`_revertedRule`, `customBefore`, CSS Cascade 6,
+7.4), through the style `revert-layer` rolls back to is made with
+(`_rolledBack`). Cascade order and not the sheet's: an `!important` one
+finds a normal declaration written after it. **Anything that lists the
+CSS-wide keywords lists `revert-rule` beside `revert-layer`**, or a
+property that tests for a keyword before it parses takes it for a value.
+
 **A name with a `case` and no table goes back nowhere.** A keyword and a
 `var()` reach a logical name through `LOGICAL` and any other through
 `INHERIT_TARGETS`, and a `case` only parses a value. `place-content` stayed
@@ -2221,6 +2229,22 @@ defaults, deselects the rest of a drop-down and returns the change records to
 tell; written to `attribs.selected` directly, a page's `getAttribute` reads
 the choice and a reset leaves it. The realm asks the host what is selected
 (`selectedness`), never `hasAttribute('selected')`.
+
+**A `<selectedcontent>` is a copy the host and the parser make by one rule**
+(`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
+inserts an option or a selectedcontent and as an option leaves the stack of
+open elements (`_optionParsed`, the adoption agency's `removeOpen` as much as
+an end tag), and says what it replaced (`takeReplaced`, which a host asks
+before `takeMade`), so a page's observers hear it among the nodes it made.
+The host updates them as a script sets a select's `value` or `selectedIndex`,
+an option's `selected`, a reset, and what resets selectedness (`size`,
+`multiple`, `disabled`); a tree change updates them only where it brought a
+selectedcontent or moved which option is selected (`selectionMoved`), and a
+removal waits for the page's next op (`_selectedPending`), which stands in
+for HTML's microtask. **Anything new that changes which option is selected
+updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
+of a customizable select shows the option before. None of it runs before a
+`<selectedcontent>` is made in the process (`anySelectedContent`).
 
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
@@ -4255,6 +4279,18 @@ percentage and an `em` is pixels there. A `<position>` is one value, two,
 or four, and its parts are split at the top level (`topLevel`), since a
 `calc()` holds spaces.
 
+**The offset properties that run, run in the passive record, an entry at a
+time** (`passive-mix.ts`). `offset-distance`, `offset-rotate`,
+`offset-anchor` and `offset-position` are animated through the field
+`passive` (`animatedFields`), which `interpolateField` mixes entry by entry
+in the computed form the record keeps, and which goes over as a whole where
+an entry that differs does not run. `addField` adds only the entry of the
+property being composited, which the cascade hands it (`prop`): the record
+holds every entry the element has, and adding all of them adds what the
+animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
+its computed form in `passive-mix.ts`**, and anything that sets the record
+from an animation re-reads the motion path (`motionAgain`).
+
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
 and the field holds that, whatever it was written in. Where its computed
@@ -4668,6 +4704,27 @@ for the page around it, and a frame with a realm of its own marks its own.
 And **the walk stops at the first contentful box**, and is asked no more
 once one is marked: what it costs is a document's until it has painted
 something, which is a frame or two for nearly every page.
+
+**A largest contentful paint is the host's walk, and the realm only
+reports it** (`contentCandidatesOf` in `paint-timing.ts`,
+`HtmlViewNode.contentCandidates`, `DomHost._lcpTake`). The walk finds each
+element's images that are in, its background images and the text it
+aggregates — the lines of the nearest box up that is an element's, their
+fragments unioned — each with its area in the viewport in CSS pixels, an
+image's scaled down where it is drawn larger than it is. The host keeps
+what was considered: each element's content once, whatever it later
+becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
+the largest that frame painted first, where it beats every one before, so
+there is one entry a frame at most. A paint that brings a larger candidate
+wakes a frame (`renderingMoved`), and nothing else does: no paint is made
+for an entry. Three things are load-bearing. **The walk runs only where
+`contentKey` moved** — the layout, a restyle in place, a scroll, an image
+told of (`ResourceStore.arrivals`) — so a still page costs a string
+compare a frame, and anything new that changes what is drawn without
+moving one of those has to move it. **The user's first press, key or wheel
+ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
+not. And **its entries are no timeline's** (`lcpEntries`): an observer's
+`buffered` reads them, and `getEntries()` does not.
 
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
@@ -6184,6 +6241,16 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+- **A script's `[[ScriptText]]` is what the parser closed it with or a
+  Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
+  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `_prepareScript` holds a script whose child text is something else to the
+  default policy (`_trustedScriptText`, through `__scriptText`), where a
+  policy requires Trusted Types. **Anything new that sets a script's text as
+  a sink of Trusted Types calls `scriptText` after it**, or the script it
+  trusted is refused, and nothing else does, or a `Text` appended to a
+  script runs unchecked. A refused script is marked started, since the
+  document's later look at its scripts would run it otherwise.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between

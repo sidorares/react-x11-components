@@ -417,6 +417,23 @@ test('a cleared block the margin above would take past its float goes under it, 
   assert.deepStrictEqual([p.y, c.y, p.height], [50, 100, 50]);
 });
 
+test('a child that clears a float its cleared parent is under already stays in the parent', async () => {
+  // WPT's CSS2/floats-clear/clear-on-parent-and-child: the parent clears
+  // the right float, 100px down, past the left one, 50px down; its child,
+  // clearing the left, is where it would be without, at the parent's top.
+  // It went up to the left float's foot, out of its parent.
+  const { node } = await render(
+    '<style>body{margin:0}</style><div style="width:200px">' +
+      '<div style="float:left;width:10px;height:50px"></div>' +
+      '<div style="float:right;width:10px;height:100px"></div>' +
+      '<div id="p" style="clear:right"><div id="c" style="clear:left;' +
+      'height:20px"></div></div></div>',
+  );
+  const el = view(node);
+  const [p, c] = ['p', 'c'].map((id) => boxOf(el, id));
+  assert.deepStrictEqual([p.y, c.y, p.height], [100, 100, 20]);
+});
+
 test("a cleared block's place without clearance counts the margins in it", async () => {
   // a margin deep inside it collapses up through its top and takes it
   // past the floats, so it has no clearance: it was cleared from its own

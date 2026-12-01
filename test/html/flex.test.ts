@@ -2609,6 +2609,34 @@ test("a flex basis of the content is the content's, whatever sizes an item has o
   );
 });
 
+test('stretch is what is left of a definite height, in a stretched item and as a limit', async () => {
+  // CSS Sizing 4, 6.1; WPT's css-sizing/stretch/flex-item-height-*,
+  // replaced-stretch-height-001 and flex-stretch-min-max-cross-001. A
+  // stretched item was given its height only where something in it took
+  // a percentage of it, and a replaced box's and an item's `stretch`
+  // limits were none.
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;height:200px"><div>' +
+      '<div id="a" style="height:stretch"></div></div></div>' +
+      '<div style="display:flex;height:200px"><div>' +
+      '<canvas id="b" style="height:stretch;width:100px"></canvas></div></div>' +
+      '<div style="display:flex;height:200px"><div><div id="c" ' +
+      'style="float:left;height:stretch;aspect-ratio:2/1"></div></div></div>' +
+      '<div style="width:100px;height:200px"><canvas id="d" width="50" ' +
+      'height="50" style="min-height:stretch"></canvas></div>' +
+      '<div style="display:flex;width:100px;height:200px"><div id="e" ' +
+      'style="height:300px;max-height:stretch;min-height:250px"></div></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.strictEqual(size('a')[1], 200, "the stretched item's height");
+  assert.deepStrictEqual(size('b'), [100, 200], 'a replaced box alike');
+  assert.deepStrictEqual(size('c'), [400, 200], 'a ratio makes a width of it');
+  assert.deepStrictEqual(size('d'), [200, 200], 'a minimum, through a ratio');
+  assert.strictEqual(size('e')[1], 250, 'a maximum, under a minimum');
+});
+
 test('what is in a stretched or flexed item takes its percentages of its height', async () => {
   // CSS Flexbox 9.8: an item stretched across its line, or flexed in a
   // column of a height of its own, has a definite height, and `h-full` in

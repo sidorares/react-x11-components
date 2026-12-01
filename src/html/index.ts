@@ -1909,6 +1909,8 @@ export function makeHtmlHandle(
       nodeRef.current?.revealSkipped(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
+    contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
+    contentKey: () => nodeRef.current?.contentKey() ?? '',
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -2076,6 +2078,7 @@ export function makeHtmlHandle(
     ) => nodeRef.current?.parserWrite(script, markup, run) ?? false,
     parserResume: (script: Element) => nodeRef.current?.parserResume(script),
     parserMade: () => nodeRef.current?.parserMade() ?? [],
+    parserReplaced: () => nodeRef.current?.parserReplaced() ?? [],
     controlValue: (element: Element) =>
       nodeRef.current?.interactive?.controlValue(element) ?? null,
     setControlValue: (element: Element, value: string | boolean) =>

@@ -193,6 +193,11 @@ export interface UnitContext {
    *  the user agent's, whose `revert-layer` is `unset`, as it is in one
    *  layer. */
   revertedLayer?: () => ComputedStyle | null;
+  /** The element's style from the candidates before the declaration's own
+   *  in cascade order, its rule left out, which a `revert-rule` rolls a
+   *  property back to (CSS Cascade 6, 7.4): as though the rule were not
+   *  there. */
+  revertedRule?: () => ComputedStyle | null;
   /** The palette's focus ring, which `-webkit-focus-ring-color` is. */
   focusRing?: string;
   /** The scheme the palette is, the reader's preference, which a

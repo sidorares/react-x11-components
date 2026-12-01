@@ -45,7 +45,7 @@ export const BOX_SPECIFIED = new Set([
   ...Object.keys(KIND_OF),
 ]);
 
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 const LENGTH_UNIT =
   /^(?:px|cm|mm|q|in|pt|pc|em|rem|ex|rex|ch|rch|ic|ric|cap|rcap|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|%)$/;
 

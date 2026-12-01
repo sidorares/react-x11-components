@@ -14,6 +14,7 @@
 //    correct at every width, which is the whole of the resize story.
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
+import { MIXED_PASSIVE } from './passive-mix.js';
 import {
   AUTO,
   alphaOf,
@@ -3367,7 +3368,11 @@ export function applyDeclaration(
   if (name === 'text-emphasis') {
     const bare = value.replace(/\s*!\s*important$/i, '');
     const keyword = bare.toLowerCase();
-    if (/^(?:inherit|initial|unset|revert|revert-layer)$/.test(keyword)) {
+    if (
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(
+        keyword,
+      )
+    ) {
       applyDeclaration(style, parent, 'text-emphasis-style', bare, ctx);
       applyDeclaration(style, parent, 'text-emphasis-color', bare, ctx);
       return;
@@ -3393,9 +3398,10 @@ export function applyDeclaration(
   if (name === 'font-synthesis') {
     const bare = value.replace(/\s*!\s*important$/i, '').trim();
     const keyword = bare.toLowerCase();
-    const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/.test(
-      keyword,
-    );
+    const wide =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(
+        keyword,
+      );
     const words = keyword === 'none' || wide ? [] : splitValue(keyword);
     const kinds = new Set(words);
     if (
@@ -3454,11 +3460,21 @@ export function applyDeclaration(
       return;
     }
   }
+  // and its `revert-rule` as the rules before its own in cascade order
+  // have it
+  if (lower === 'revert-rule' && ctx.revertedRule) {
+    const back = ctx.revertedRule();
+    if (back) {
+      inheritOne(style, back, name);
+      return;
+    }
+  }
   if (
     lower === 'initial' ||
     lower === 'unset' ||
     lower === 'revert' ||
-    lower === 'revert-layer'
+    lower === 'revert-layer' ||
+    lower === 'revert-rule'
   ) {
     // `unset` is `inherit` for an inherited property and `initial` otherwise.
     // `initial` is the value the property starts at, which an inherited one
@@ -7035,6 +7051,7 @@ const NOT_PROPERTIES = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
 ]);
 
 /** A `will-change` value as its bits: `auto` is none of them, and a list
@@ -10241,7 +10258,11 @@ const QUERY_UNITS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
  * keyword, which the page is answered with a `SyntaxError`.
  */
 export function fontQuery(value: string): FontQuery | null {
-  if (/^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)) {
+  if (
+    /^\s*(inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i.test(
+      value,
+    )
+  ) {
     return null;
   }
   const font = readFontShorthand(value, 16, QUERY_UNITS);
@@ -11828,6 +11849,7 @@ const CSS_WIDE = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
 ]);
 
 function camel(name: string): string {
@@ -11934,6 +11956,9 @@ export function animatedFields(
   if (TRANSITION_LONGHANDS[prop] || prop === 'transition') return null;
   const color = COLOR_PROPS[prop];
   if (color) return [color];
+  // an offset property that runs runs in the passive record, an entry at a
+  // time (`passive-mix.ts`)
+  if (MIXED_PASSIVE.has(prop)) return ['passive'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -11991,6 +12016,8 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   ]) {
     for (const field of animatedFields(name) ?? []) fields.add(field);
   }
+  // and the passive record, whose offset properties run (`passive-mix.ts`)
+  fields.add('passive');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
   for (const field of SPACING_PARTS) {
     fields.delete(field as keyof ComputedStyle);
@@ -12054,6 +12081,10 @@ function applyAll(
     from = back;
   } else if (keyword === 'revert-layer' && ctx.revertedLayer) {
     const back = ctx.revertedLayer();
+    if (!back) return;
+    from = back;
+  } else if (keyword === 'revert-rule' && ctx.revertedRule) {
+    const back = ctx.revertedRule();
     if (!back) return;
     from = back;
   } else return;
@@ -12362,6 +12393,12 @@ const RAY_SIZES = new Set([
 /** The last unit context a style's offset properties were read with, for
  *  one that inherits one of them, which is handed none. */
 let motionUnits: UnitContext | null = null;
+
+/** A style's motion path again, after an animation set its passive record
+ *  (`Cascade`'s computed declarations), in the units it was read with. */
+export function motionAgain(style: ComputedStyle, ctx: UnitContext): void {
+  motionOf(style, ctx);
+}
 
 /** A style's motion path (`style.motion`) from the offset properties in its
  *  passive record, which keeps them as written: null where `offset-path`
