@@ -848,6 +848,60 @@ export function colorFormText(value: string): string | null {
 
 const FORM_CACHE = new Map<string, string | null>();
 
+/** Whether a colour is no legacy sRGB colour, which an interpolation
+ *  with it runs in Oklab (CSS Color 4, 12.4): one whose computed value
+ *  keeps a form of its own (`colorFormText`) — an `oklch()`, a `color()`,
+ *  a mix, a relative colour. A hex colour and a name end in no `)`. */
+export function isModernColor(value: string): boolean {
+  return (
+    value.charCodeAt(value.length - 1) === 41 && colorFormText(value) !== null
+  );
+}
+
+/** Whether a colour an interpolation is handed is one `colorEnd` put in
+ *  Oklab, which no colour field holds of itself: an animation's sum is a
+ *  `color(srgb …)`, and runs in sRGB with the rest. */
+export function inOklab(value: string): boolean {
+  return value.startsWith('oklab(');
+}
+
+/**
+ * Two colours `t` of the way between in Oklab, premultiplied by their
+ * alphas (CSS Color 4, 12.3), as the `oklab()` an interpolation where
+ * either is no legacy sRGB colour comes to (12.4): what
+ * `getComputedStyle` reads of a transition between a `color-mix()` and an
+ * `rgb()`. Null where either cannot be read.
+ */
+export function mixInOklab(x: string, y: string, t: number): string | null {
+  const p = oklabOf(x);
+  const q = oklabOf(y);
+  if (!p || !q) return null;
+  const alpha = Math.min(1, Math.max(0, p.a + (q.a - p.a) * t));
+  const c = [0, 1, 2].map((i) =>
+    alpha > 0
+      ? (p.c[i] * p.a + (q.c[i] * q.a - p.c[i] * p.a) * t) / alpha
+      : p.c[i] + (q.c[i] - p.c[i]) * t,
+  ) as Triple;
+  return serializeForm({ space: 'oklab', c, a: alpha, none: 0 });
+}
+
+/** A colour in Oklab, from the components it was written with where it
+ *  was written in Oklab or OkLCh, so nothing is lost to sRGB's gamut. */
+function oklabOf(value: string): { c: Triple; a: number } | null {
+  const read = readRgba(value);
+  if (!read) return null;
+  const form = read.form;
+  if (form?.space === 'oklab') return { c: form.c, a: read.a };
+  if (form?.space === 'oklch') {
+    const h = Number.isNaN(form.c[2]) ? 0 : form.c[2];
+    return {
+      c: [form.c[0], ...polar(Math.max(0, form.c[1]), h)] as Triple,
+      a: read.a,
+    };
+  }
+  return { c: linearSrgbToOklab(linearize(read.rgb)), a: read.a };
+}
+
 /**
  * An absolute colour function as a declaration keeps it (CSSOM 6.7.2):
  * its name in lower case, each math function in it simplified to the one

@@ -20,7 +20,7 @@
 // `color.ts`, and written back in the form every context reads the same.
 
 import type { ComputedStyle } from './style.js';
-import { functionalColor } from './color.js';
+import { functionalColor, isModernColor, mixInOklab } from './color.js';
 import { LARGEST, parseMath, parseMathNumber } from './calc.js';
 
 /** A length that layout may still have to resolve. */
@@ -586,6 +586,59 @@ export function liveSource(
   return source !== null && value !== null && parseColor(source) === value
     ? source
     : null;
+}
+
+/** The field each colour field `getComputedStyle` answers for keeps its
+ *  source in (`ComputedStyle.colorSource`). */
+export const COLOR_SOURCES: Partial<
+  Record<keyof ComputedStyle, keyof ComputedStyle>
+> = {
+  color: 'colorSource',
+  backgroundColor: 'backgroundColorSource',
+  borderTopColor: 'borderTopColorSource',
+  borderRightColor: 'borderRightColorSource',
+  borderBottomColor: 'borderBottomColorSource',
+  borderLeftColor: 'borderLeftColorSource',
+  outlineColor: 'outlineColorSource',
+};
+
+/**
+ * A colour field as an animation or a transition runs it: as an
+ * `oklab()` where it is no legacy sRGB colour (CSS Color 4, 12.4) — its
+ * source while that is the field's (`liveSource`), or a mix or a relative
+ * colour waiting for `currentColor` worked out with the style's colour —
+ * so that an interpolation with it runs in Oklab; the field otherwise.
+ * `colorFieldsOf` puts what comes of it back in the two fields.
+ */
+export function colorEnd(
+  style: Record<string, unknown>,
+  key: string,
+): unknown {
+  const value = style[key];
+  const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
+  if (!sourceKey || typeof value !== 'string') return value;
+  let text = liveSource(value, style[sourceKey] as string | null);
+  if (text === null && key !== 'color' && typeof style.color === 'string') {
+    text = currentColorIn(value, style.color);
+  }
+  return text !== null && isModernColor(text)
+    ? (mixInOklab(text, text, 0) ?? value)
+    : value;
+}
+
+/** What a colour an animation or a transition came to (`colorEnd`) sets
+ *  of a style: the field, as `parseColor` reads it, and its source beside
+ *  it. Nothing for a field with no source. */
+export function colorFieldsOf(
+  key: string,
+  value: unknown,
+): Record<string, unknown> | null {
+  const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
+  if (!sourceKey || typeof value !== 'string') return null;
+  if (waitsForColor(value)) return { [key]: value, [sourceKey]: null };
+  const parsed = parseColor(value);
+  if (parsed === null) return null;
+  return { [key]: parsed, [sourceKey]: keptColorText(value, parsed) };
 }
 
 const CURRENT = /currentcolor/gi;

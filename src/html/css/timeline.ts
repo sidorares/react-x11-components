@@ -51,6 +51,7 @@ import {
 } from './style.js';
 import type { ComputedStyle, TimelineRef } from './style.js';
 import { mixRegistered, mixesRegistered } from './registered-mix.js';
+import { colorEnd, colorFieldsOf } from './values.js';
 import { CustomProps } from './vars.js';
 import type { Registration } from './vars.js';
 
@@ -1325,7 +1326,8 @@ export class AnimationTimeline {
       // `transitionrun` alone (`_seenPending`)
       if (!run.pending) this._seenAt(el, pseudo, run, now);
       else this._seenPending(el, pseudo, run);
-      if (now >= run.start + run.duration) {
+      const over = now >= run.start + run.duration;
+      if (over && !run.holds) {
         running.delete(field);
         completed.set(field, run.to);
         continue;
@@ -1342,8 +1344,15 @@ export class AnimationTimeline {
       );
       const value = transitValue(field, run, now);
       if (isCustom(field)) (custom ??= new Map()).set(field, value as string);
-      else (out as unknown as Record<string, unknown>)[field] = value;
-      next = Math.min(next, now < run.start ? run.start : now + FRAME_MS);
+      else {
+        const record = out as unknown as Record<string, unknown>;
+        const colour = colorFieldsOf(field, value);
+        if (colour) Object.assign(record, colour);
+        else record[field] = value;
+      }
+      if (!over) {
+        next = Math.min(next, now < run.start ? run.start : now + FRAME_MS);
+      }
       inherits ||= isCustom(field)
         ? run.inherits !== false
         : INHERITED_FIELDS.has(field);
@@ -1401,7 +1410,7 @@ export class AnimationTimeline {
     for (const [el, states] of this._transitions) {
       for (const [pseudo, state] of states) {
         for (const run of state.running.values()) {
-          if (now >= run.start + run.duration) continue;
+          if (now >= run.start + run.duration && !run.holds) continue;
           out.push({ el, pseudo, run, key: transitKey(run) });
         }
       }
@@ -1929,7 +1938,11 @@ export class AnimationTimeline {
    * `currentTime` ago, and is restyled at the next frame. The element it
    * is on, or null where no transition under way has the key.
    */
-  seekTransition(key: number, currentTime: number): object | null {
+  seekTransition(
+    key: number,
+    currentTime: number,
+    holds = false,
+  ): object | null {
     for (const [el, states] of this._transitions) {
       for (const state of states.values()) {
         for (const [field, run] of state.running) {
@@ -1946,6 +1959,7 @@ export class AnimationTimeline {
             created,
             start: created + (run.start - run.created),
             pending: false,
+            holds,
           };
           TRANSIT_KEYS.set(moved, key);
           const phase = this._phases.get(run);
@@ -2060,6 +2074,10 @@ export interface Transit {
    *  which it runs as, and whether it inherits. */
   syntax?: string;
   inherits?: boolean;
+  /** Whether it holds its end once it is over, where a page set its
+   *  effect's fill forwards (`seekTransition`): in effect still, and
+   *  listed, until a change of the style replaces it. */
+  holds?: boolean;
 }
 
 let transitSeq = 0;
@@ -2079,7 +2097,7 @@ function fieldOf(
   if (!style) return undefined;
   return isCustom(field)
     ? ((style.custom as CustomProps | null)?.get(field) ?? null)
-    : style[field];
+    : colorEnd(style, field);
 }
 
 /** What a custom property's transition keeps of its registration. */
@@ -2271,7 +2289,13 @@ const FIELDS_BY_KEY = new Map<string, Map<string, number>>();
 function transitValue(field: string, run: Transit, t: number): unknown {
   if (t < run.start) return run.from;
   const p = run.duration > 0 ? (t - run.start) / run.duration : 1;
-  if (p >= 1) return run.to;
+  // one that holds its end is its interpolation there, which for a colour
+  // with no legacy end is an `oklab()` (CSS Color 4, 12.4)
+  if (p >= 1) {
+    return run.holds && !isCustom(field)
+      ? (interpolateField(field, run.from, run.to, 1) ?? run.to)
+      : run.to;
+  }
   const q = ease(run.easing, p);
   if (isCustom(field)) {
     return (

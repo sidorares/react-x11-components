@@ -8546,6 +8546,25 @@ layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
 
+**A colour runs in Oklab where either end is no legacy sRGB colour, and
+comes to an `oklab()`** (CSS Color 4, 12.4; `mixInOklab`, `inOklab`). A
+colour field holds sRGB and keeps the colour as written beside it
+(`COLOR_SOURCES`), so an animation and a transition read each end through
+`colorEnd`, which hands one that is no legacy colour over as an `oklab()` —
+the source while it is the field's, a mix waiting for `currentColor` worked
+out with the style's colour — and what comes of it goes back in both fields
+through `colorFieldsOf`, the `oklab()` as the source. An interpolation runs
+in Oklab only where an end is an `oklab()`, which no field holds of itself:
+an additive animation's sum is a `color(srgb …)`, and taken for a modern
+colour it ran every composition in Oklab. Two legacy colours run in sRGB as
+before. **Anything new that runs
+a colour field reads its ends through `colorEnd` and writes it through
+`colorFieldsOf`**, or a `color-mix()` runs as the `rgb()` it draws as and
+reads back as one. A transition a page sought with its effect filling
+forwards holds its end (`Transit.holds`) until a change of the style
+replaces it, where it had gone with its duration and read the after-change
+style's.
+
 **A custom property a transition runs on is a field named for it**
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or

@@ -9223,7 +9223,16 @@ export function installDom(
     override _changed(): void {
       this._reschedule();
       const time = this.currentTime;
-      if (typeof time === 'number') call('seekTransition', this._key, time);
+      if (typeof time === 'number') {
+        // an effect that fills forwards holds the transition's end
+        const fill = this.effect?.getTiming?.().fill;
+        call(
+          'seekTransition',
+          this._key,
+          time,
+          fill === 'forwards' || fill === 'both',
+        );
+      }
       else if (this.playState === 'idle') {
         call('cancelCss', 'transition', this._key);
       }

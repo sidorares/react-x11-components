@@ -18,7 +18,13 @@
 // of that reads goes over at the half-way point, as CSS has a discrete
 // value go.
 
-import { blend, rgbaOf, rgbaUnclipped } from './color.js';
+import {
+  blend,
+  inOklab,
+  mixInOklab,
+  rgbaOf,
+  rgbaUnclipped,
+} from './color.js';
 import { accumulateFilters, interpolateFilters } from './filter.js';
 import { isAutoInset } from './decoration-inset.js';
 import type { AutoInset } from './decoration-inset.js';
@@ -97,6 +103,16 @@ export function interpolateField(
   // too, where an animation between two of other lengths is at either
   if (key === 'backgroundPositions' || key === 'backgroundSizes') {
     return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
+  // a colour that is no legacy sRGB colour, which `colorEnd` hands over
+  // as an `oklab()`, runs in Oklab, and is one at either end as well (CSS
+  // Color 4, 12.4)
+  if (
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    (inOklab(a) || inOklab(b))
+  ) {
+    return mixInOklab(a, b, q) ?? undefined;
   }
   if (q === 0 || same(a, b)) return a;
   if (q === 1) return b;
@@ -807,6 +823,9 @@ function mix(a: unknown, b: unknown, q: number): unknown {
     return out;
   }
   if (typeof a === 'string' && typeof b === 'string') {
+    if (inOklab(a) || inOklab(b)) {
+      return mixInOklab(a, b, q) ?? undefined;
+    }
     return blend(a, b, q) ?? undefined;
   }
   if (Array.isArray(a) && Array.isArray(b)) {
