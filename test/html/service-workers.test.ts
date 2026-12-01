@@ -35,7 +35,10 @@ afterEach(() => cleanup());
 
 /** A site, as a test writes it: each path's type and body, or a function of
  *  the request for one that answers by what it was asked. */
-type Page = string | [type: string, body: string | Uint8Array];
+type Page =
+  | string
+  | [type: string, body: string | Uint8Array]
+  | [type: string, body: string | Uint8Array, headers: Record<string, string>];
 
 interface Site {
   url(path: string): string;
@@ -84,7 +87,7 @@ async function serve(
         response.end('no such page');
         return;
       }
-      const [type, body] =
+      const [type, body, more = {}] =
         typeof page === 'string'
           ? [TYPES[path.split('.').pop() ?? 'html'] ?? 'text/html', page]
           : page;
@@ -94,7 +97,7 @@ async function serve(
         response.end();
         return;
       }
-      response.writeHead(200, { 'content-type': type });
+      response.writeHead(200, { 'content-type': type, ...more });
       response.end(body);
     },
   );
@@ -276,6 +279,35 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'the worker: cors  a client');
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
+});
+
+test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+fetch('/made').then(function (r) { return r.text(); }).then(function (text) {
+  document.getElementById('out').textContent = text;
+}, function (e) { document.getElementById('out').textContent = 'failed ' + e; });
+</script>`,
+      '/sw.js': [
+        'text/javascript',
+        `self.addEventListener('fetch', function (e) {
+          if (new URL(e.request.url).pathname !== '/made') return;
+          var said;
+          try { said = 'ran ' + eval('1 + 1'); } catch (err) { said = err.name; }
+          e.respondWith(new Response(said));
+        });`,
+        { 'content-security-policy': "script-src 'self'" },
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'EvalError');
 });
 
 test('a worker routes what it added routes for to the network and to its cache, and hears the rest', async (t) => {

@@ -605,7 +605,8 @@ export interface WorkerInit {
   referrer?: string | null;
   /** Its owner's Content Security Policies, as the headers that would say
    *  them, which a worker whose script is a blob's or a `data:` URL's has
-   *  (CSP 3, 4.2.1). */
+   *  (CSP 3, 4.2.1); a service worker's, its main script's response's,
+   *  which its registry kept. */
   csp?: [string, string][];
   /** Whether its owner upgrades its insecure requests, which a worker's own
    *  are then too, whatever its policies say (Upgrade Insecure Requests,

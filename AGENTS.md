@@ -6410,6 +6410,12 @@ closes a way out a DOM binding opens by accident:
   page or a 404's JSON, since its `navigator` has to answer for it and a claim
   reaches it, and `fetch` from its window has to be its own. `DomShared.realms`
   was HTML with scripts alone, and a frame's `controller` read the page's.
+- **A worker's policies are its main script's response's, kept with the
+  script** (`Version.csp`, `WorkerInit.csp`): a service worker is started
+  from what the registry kept, not from a response, so a policy that is not
+  kept beside the script is none, and `'wasm-unsafe-eval'` and `script-src`
+  held nothing in a service worker. Anything new a worker's realm takes from
+  its own script's response is kept the same way.
 - **`_held` is a field a page can write**, so the host never believes what came
   with it: a body held by number goes on under `OPAQUE_HEAD` whatever head the
   realm sent (`_serviceSaid`, `_cacheOp`), and a forged number can draw an image

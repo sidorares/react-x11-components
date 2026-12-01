@@ -46,6 +46,9 @@ export interface HtmlServiceWorkerVersion {
   /** The policy its requests' referrers are made under, as its main
    *  script's response said it (`Referrer-Policy`). Absent, none. */
   referrerPolicy?: string;
+  /** Its main script's response's Content Security Policy headers, which
+   *  its realm is held to. Absent, none. */
+  csp?: [string, string][];
   /** The routes it added as it installed (`addRoutes`), as its realm sent
    *  them. Absent, none. */
   routes?: unknown[];

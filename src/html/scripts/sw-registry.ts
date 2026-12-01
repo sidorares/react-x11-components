@@ -143,6 +143,9 @@ interface Version {
   /** What its main script's response said of its referrers
    *  (`Referrer-Policy`), which its thread's requests are made under. */
   referrerPolicy: string;
+  /** What its main script's response said in `Content-Security-Policy`
+   *  and its report-only kin, as the headers: its realm's policies. */
+  csp: [string, string][];
   /** Null until its script has run once. */
   handlesFetch: boolean | null;
   skipWaiting: boolean;
@@ -542,6 +545,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     );
     version.handlesFetch = record.handlesFetch;
     version.referrerPolicy = record.referrerPolicy ?? '';
+    version.csp = record.csp ?? [];
     version.routes = (record.routes as RouterRule[] | undefined) ?? [];
     for (const script of record.scripts) {
       version.scripts.set(script.url, script);
@@ -563,6 +567,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       registration,
       scripts: new Map(),
       referrerPolicy: '',
+      csp: [],
       handlesFetch: null,
       skipWaiting: false,
       thread: null,
@@ -596,6 +601,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         handlesFetch: v.handlesFetch ?? true,
         scripts: [...v.scripts.values()],
         ...(v.referrerPolicy ? { referrerPolicy: v.referrerPolicy } : {}),
+        ...(v.csp.length ? { csp: v.csp } : {}),
         ...(v.routes.length ? { routes: v.routes } : {}),
       };
     this._keeper.store.save({
@@ -796,6 +802,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         secure: true,
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
         referrerPolicy: version.referrerPolicy,
+        csp: version.csp,
         service: {
           scope: registration.scope,
           worker: this._workerView(version),
@@ -951,7 +958,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         false,
         type,
       );
-      const { referrerPolicy: _policy, ...kept } = script;
+      const { referrerPolicy: _policy, csp: _csp, ...kept } = script;
       version.scripts.set(url, kept);
       return textOf(script.body);
     } catch {
@@ -1087,7 +1094,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       );
     }
     const type = job.kind === 'update' && newest ? newest.type : job.type;
-    let main: HtmlServiceWorkerScript & { referrerPolicy?: string };
+    let main: HtmlServiceWorkerScript & {
+      referrerPolicy?: string;
+      csp?: [string, string][];
+    };
     try {
       main = await this._fetchScript(job.script, registration, true);
     } catch (error) {
@@ -1108,8 +1118,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const version = this._makeVersion(job.script, type, registration);
     // its policy container is its main script's response's (Service
     // Workers 1, "Run Service Worker"), and its script what is kept
-    const { referrerPolicy, ...script } = main;
+    const { referrerPolicy, csp, ...script } = main;
     version.referrerPolicy = referrerPolicy ?? '';
+    version.csp = csp ?? [];
     version.scripts.set(job.script, script);
     const ran = await this._start(version);
     if (!ran) {
@@ -1154,7 +1165,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     registration: Registration,
     main: boolean,
     module?: ValueModule,
-  ): Promise<HtmlServiceWorkerScript & { referrerPolicy: string }> {
+  ): Promise<
+    HtmlServiceWorkerScript & {
+      referrerPolicy: string;
+      csp: [string, string][];
+    }
+  > {
     let response: FetchResponse;
     try {
       response = await this._network(
@@ -1226,6 +1242,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       type,
       body: responseBytes(response),
       referrerPolicy: referrerPolicyOfHeaders(response.headers),
+      // its Content Security Policies, which its realm is held to as one
+      // fetched from its response is
+      csp: cspHeadersOf(response.headers),
     };
   }
 
@@ -2312,4 +2331,21 @@ function routerPattern(made: string): RouterPattern | null {
   if (ROUTER_PATTERNS.size >= 1024) ROUTER_PATTERNS.clear();
   ROUTER_PATTERNS.set(made, pattern);
   return pattern;
+}
+
+/** A response's Content Security Policy headers, enforced and reported. */
+function cspHeadersOf(
+  headers: Iterable<readonly [string, string]>,
+): [string, string][] {
+  const out: [string, string][] = [];
+  for (const [name, value] of headers) {
+    const key = name.toLowerCase();
+    if (
+      key === 'content-security-policy' ||
+      key === 'content-security-policy-report-only'
+    ) {
+      out.push([key, value]);
+    }
+  }
+  return out;
 }
