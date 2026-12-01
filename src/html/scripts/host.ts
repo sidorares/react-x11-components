@@ -17224,9 +17224,18 @@ export class DomHost {
       // Content 2, 3.1): asked for over `https:`, as Chrome does, from a
       // secure page or a frame in one
       url = this.csp.upgrade(url);
-      if (this.prohibitsMixedContent() && insecureUrl(url)) {
-        url = upgradedUrl(url);
-      }
+      const mixed = this.prohibitsMixedContent();
+      if (mixed && insecureUrl(url)) url = upgradedUrl(url);
+      // and so is each hop a redirect makes (Mixed Content 2, 4.1: an
+      // upgradeable request is upgraded at every hop)
+      const first = url;
+      const nextHop = (to: string): string | null => {
+        let next = this.csp.upgrade(to);
+        if (mixed && insecureUrl(next)) next = upgradedUrl(next);
+        return this.csp.request({ url: first, destination }, el, [next])
+          ? next
+          : null;
+      };
       if (!this.csp.request({ url, destination }, el)) {
         // never from inside the op that asked
         setTimeout(() => tell('failed'), 0);
@@ -17247,6 +17256,7 @@ export class DomHost {
             credentials: 'include',
             mode: 'no-cors',
             destination: tagOf(el) === 'audio' ? 'audio' : 'video',
+            nextHop,
           },
           controller.signal,
         );

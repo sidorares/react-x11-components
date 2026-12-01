@@ -3360,6 +3360,28 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a secure page's media is upgraded at each hop a redirect makes, as at its first", async () => {
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<audio id="a" src="http://media.test/a.mp3"></audio>',
+    {
+      network: true,
+      answer: (request) => {
+        asked.push(request);
+        return null;
+      },
+    },
+  );
+  await settle(60);
+  const media = asked.find((r) => r.url.includes('media.test'));
+  assert.ok(media, doc.fetched.map((r) => r.url).join('\n'));
+  assert.equal(media.url, 'https://media.test/a.mp3');
+  assert.equal(
+    media.nextHop?.('http://elsewhere.test/b.mp3'),
+    'https://elsewhere.test/b.mp3',
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
