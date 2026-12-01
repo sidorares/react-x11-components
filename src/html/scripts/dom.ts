@@ -42439,6 +42439,18 @@ export function installDom(
     KEY_PATHS_OUT.set(handle, [path, out]);
     return out;
   };
+  /** A value cloned for a store, the transaction inactive while it is
+   *  (IndexedDB 3, 4.5 "add or put", 4.8 "update"): a getter the clone runs
+   *  that asks the store anything is told the transaction is not active. */
+  const idbClone = (tx: Any, value: Any): Any => {
+    const was = tx._active;
+    tx._active = false;
+    try {
+      return structuredCopy(value, new Map());
+    } finally {
+      tx._active = was;
+    }
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -42519,10 +42531,11 @@ export function installDom(
     add(value: Any, key?: Any): Any {
       return this._write(value, key, true);
     }
-    _write(value: Any, key: Any, add: boolean): Any {
+    /** `cloned` is a value a cursor's `update()` cloned already. */
+    _write(value: Any, key: Any, add: boolean, cloned = false): Any {
       this._tx._check(this, true);
       const data = this._data;
-      const clone = structuredCopy(value, new Map());
+      const clone = cloned ? value : idbClone(this._tx, value);
       let theKey: Any = undefined;
       if (data.keyPath !== null) {
         if (key !== undefined) {
@@ -43189,16 +43202,16 @@ export function installDom(
       const store = this._store();
       const primaryKey = this._position.primaryKey;
       let request: Any;
+      // cloned once, and the key path read off the clone, which is what
+      // the store keeps (IndexedDB 3, 4.8: "update")
+      const clone = idbClone(store._tx, value);
       if (store._data.keyPath !== null) {
-        const k = atKeyPath(
-          structuredCopy(value, new Map()),
-          store._data.keyPath,
-        );
+        const k = atKeyPath(clone, store._data.keyPath);
         if (k === undefined || cmpKey(k, primaryKey) !== 0) {
           throw dataError('The value names another key than the record has.');
         }
-        request = store.put(value);
-      } else request = store.put(value, primaryKey);
+        request = store._write(clone, undefined, false, true);
+      } else request = store._write(clone, primaryKey, false, true);
       // its request's source is the cursor (IndexedDB 3, 4.8)
       request._source = this;
       return request;
