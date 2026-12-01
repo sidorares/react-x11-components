@@ -2634,9 +2634,7 @@ function blendOf(ctx: PaintContext, box: Box): string | null {
  */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
   if (!box.parent) return false;
-  return (
-    blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box))
-  );
+  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
 }
 
 /** Whether a stacking context's list holds a box that blends. */
