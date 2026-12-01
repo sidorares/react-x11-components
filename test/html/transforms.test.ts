@@ -341,10 +341,7 @@ test('transform-box: content-box and fill-box resolve against the content box', 
   // turned about the content box's corner, 30 in from the border box's:
   // the border box's corner goes 30 right of it and 30 up
   const r = el.elementRect(findById(el.document, 'e')!)!;
-  assert.deepStrictEqual(
-    [r.x, r.y, r.width, r.height],
-    [10, 50, 20, 80],
-  );
+  assert.deepStrictEqual([r.x, r.y, r.width, r.height], [10, 50, 20, 80]);
 });
 
 metric(
