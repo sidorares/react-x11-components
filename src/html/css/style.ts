@@ -1420,6 +1420,11 @@ export interface ComputedStyle {
    *  `auto`; `auto` beside it, as `auto 16 / 9`, gives a replaced element
    *  its own where it has one. Null for `auto` alone. */
   aspectRatio: { ratio: number; auto: boolean } | null;
+  /** `aspect-ratio` as it computes, for a page to read: the two numbers
+   *  it was written with, a lone one over 1, a ratio of nothing among
+   *  them (CSS Sizing 4, 7.1), which `aspectRatio` has as none. Null for
+   *  `auto` alone. Layout never reads it. */
+  aspectRatioWritten: { auto: boolean; width: number; height: number } | null;
   /** How an image fills its content box, and where in it. */
   objectFit: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
   /** `image-rendering` (CSS Images 3, 6.1), in lower case: how an image
@@ -2423,6 +2428,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     textOverflow: 'clip',
     textOverflowMark: '\u2026',
     aspectRatio: null,
+    aspectRatioWritten: null,
     objectFit: 'fill',
     imageRendering: 'auto',
     objectViewBox: null,
@@ -3910,8 +3916,14 @@ export function applyDeclaration(
       return;
     }
     case 'aspect-ratio': {
-      const parsed = parseAspectRatio(value);
-      if (parsed !== undefined) style.aspectRatio = parsed;
+      const parsed = parseAspectRatio(value, ctx);
+      if (parsed !== undefined) {
+        style.aspectRatioWritten = parsed;
+        style.aspectRatio =
+          parsed && parsed.width > 0 && parsed.height > 0
+            ? { ratio: parsed.width / parsed.height, auto: parsed.auto }
+            : null;
+      }
       return;
     }
     case 'object-fit': {
@@ -10051,9 +10063,24 @@ export function settleAlternates(
   style.fontAlternateFeatures = out.join(',');
 }
 
+/** A weight a `font` shorthand says as a number: one from 1 to 1000, or a
+ *  calculation coming to a number, held to that range (CSS Fonts 4, 2.2).
+ *  Null for anything else, a keyword among them. */
+function shorthandWeight(word: string, ctx: UnitContext): number | null {
+  if (isMathFunction(word)) {
+    const n = mathNumberIn(word, ctx);
+    return n === null ? null : Math.max(1, Math.min(1000, n));
+  }
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(word)) return null;
+  const n = Number(word);
+  return n >= 1 && n <= 1000 ? n : null;
+}
+
 /** A `font` shorthand's parts, as written (CSS Fonts 4, 2.8). */
 interface FontShorthand {
   style: ComputedStyle['fontStyle'];
+  /** The slant of an `oblique` with an angle, null for one without. */
+  angle: number | null;
   weight: string | null;
   smallCaps: boolean;
   stretch: number;
@@ -10080,18 +10107,30 @@ function readFontShorthand(
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
+  let angle: number | null = null;
   let weight: string | null = null;
   let smallCaps = false;
   let stretch = 100;
   let i = 0;
   for (; i < parts.length; i += 1) {
     const v = parts[i].toLowerCase();
-    if (v === 'italic' || v === 'oblique') fontStyle = v;
-    else if (
+    if (v === 'italic' || v === 'oblique') {
+      fontStyle = v;
+      // `oblique` takes an angle after it (CSS Fonts 4, 2.4)
+      const slant =
+        v === 'oblique' && parts[i + 1]
+          ? obliqueAngle(`oblique ${parts[i + 1]}`, ctx)
+          : null;
+      if (slant !== null) {
+        angle = slant;
+        fontStyle = slant === 0 ? 'normal' : 'oblique';
+        i += 1;
+      }
+    } else if (
       v === 'bold' ||
       v === 'bolder' ||
       v === 'lighter' ||
-      /^\d{3}$/.test(v)
+      shorthandWeight(v, ctx) !== null
     ) {
       weight = v;
     } else if (v === 'small-caps') smallCaps = true;
@@ -10124,6 +10163,7 @@ function readFontShorthand(
   if (!names) return null;
   return {
     style: fontStyle,
+    angle,
     weight,
     smallCaps,
     stretch,
@@ -10146,9 +10186,10 @@ function applyFontShorthand(
   // than keeping the parent's (CSS 2.1 15.8): `p { font: 12pt serif }`
   // inside a document set at `20px/1em` has lines of normal height, not 20px.
   style.fontStyle = font.style;
-  style.fontStyleAngle = font.style === 'oblique' ? null : 0;
+  style.fontStyleAngle = font.angle ?? (font.style === 'oblique' ? null : 0);
   style.fontWeight = font.weight
-    ? parseWeight(font.weight, parent.fontWeight)
+    ? (shorthandWeight(font.weight, ctx) ??
+      parseWeight(font.weight, parent.fontWeight))
     : 400;
   style.fontStretch = font.stretch;
   // the variants too, save the small capitals it may name, and the features
@@ -10210,7 +10251,10 @@ export function fontQuery(value: string): FontQuery | null {
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
       .map((n) => n.name)
       .filter(Boolean),
-    weight: font.weight ? parseWeight(font.weight, 400) : 400,
+    weight: font.weight
+      ? (shorthandWeight(font.weight, QUERY_UNITS) ??
+        parseWeight(font.weight, 400))
+      : 400,
     italic: font.style !== 'normal',
     stretch: font.stretch,
   };
@@ -11097,24 +11141,38 @@ export const SVG_INHERITED: Readonly<
  */
 function parseAspectRatio(
   value: string,
-): ComputedStyle['aspectRatio'] | undefined {
+  ctx: UnitContext,
+): ComputedStyle['aspectRatioWritten'] | undefined {
+  // `auto`, a `<ratio>`, or both in either order (CSS Sizing 4, 7.1); a
+  // ratio is a number or two about a slash, each of which may be a
+  // calculation, `sign(1rem - 1px)` among them
+  const words = splitValue(value.trim());
   let auto = false;
-  let rest = value.trim().toLowerCase();
-  const word = /(?:^auto\s+|\s+auto$|^auto$)/.exec(rest);
-  if (word) {
-    auto = true;
-    rest = rest.replace(word[0], '').trim();
-    if (!rest) return null;
+  const rest: string[] = [];
+  for (const w of words) {
+    if (/^auto$/i.test(w)) {
+      if (auto) return undefined;
+      auto = true;
+    } else rest.push(w);
   }
-  const m =
-    /^(\d*\.?\d+(?:e[+-]?\d+)?)(?:\s*\/\s*(\d*\.?\d+(?:e[+-]?\d+)?))?$/.exec(
-      rest,
-    );
-  if (!m) return undefined;
-  const w = Number(m[1]);
-  const h = m[2] === undefined ? 1 : Number(m[2]);
-  if (!(w > 0 && h > 0)) return null;
-  return { ratio: w / h, auto };
+  if (!rest.length) return auto ? null : undefined;
+  // the ratio's words are together, with `auto` before them or after
+  if (auto && !/^auto$/i.test(words[0]) && !/^auto$/i.test(words.at(-1)!))
+    return undefined;
+  const text = rest.join(' ');
+  const slash = text.split('/');
+  if (slash.length > 2) return undefined;
+  const number = (part: string): number | null => {
+    const v = part.trim();
+    if (/^(\d*\.?\d+(?:e[+-]?\d+)?)$/i.test(v)) return Number(v);
+    if (isMathFunction(v)) return mathNumberIn(v, ctx);
+    return null;
+  };
+  const width = number(slash[0]);
+  const height = slash.length === 2 ? number(slash[1]) : 1;
+  if (width === null || height === null || width < 0 || height < 0)
+    return undefined;
+  return { auto, width, height };
 }
 
 /**
@@ -13007,7 +13065,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'backgroundPositionY',
     'backgroundPositions',
   ],
-  'aspect-ratio': ['aspectRatio'],
+  'aspect-ratio': ['aspectRatio', 'aspectRatioWritten'],
   'object-fit': ['objectFit'],
   'image-rendering': ['imageRendering'],
   'object-view-box': ['objectViewBox'],

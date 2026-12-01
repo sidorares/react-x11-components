@@ -1955,9 +1955,13 @@ test('background-image computes to the images as written, its urls, colours and 
   assert.strictEqual(image('bad'), 'url("a.png")');
 });
 
-test('font-family reads as its list was written, serialized as Chrome serializes it', async () => {
-  // Chrome 151's answers, each read back from that browser (WebKit quotes
-  // less, and Firefox did not start where this was checked). Not its answer
+test('font-family reads as its list was written, serialized as the engines serialize it', async () => {
+  // Chrome 151's answers, each read back from that browser, but where WPT's
+  // css-fonts/parsing/ has moved past it: a name of identifiers is bare
+  // where none of its words reads as a keyword (`New Century Schoolbook`),
+  // and a generic family's name in another case is quoted (`"Serif"`), as
+  // Firefox 161, Safari 27.2 and Chrome's experimental runs read them on
+  // wpt.fyi, and Chrome 158 does not yet. Not its answer
   // for `BlinkMacSystemFont`, which on a Mac alone comes back `"system-ui"`:
   // here a page reads the name it wrote, as WebKit has it.
   const lists: [string, string][] = [
@@ -1972,9 +1976,10 @@ test('font-family reads as its list was written, serialized as Chrome serializes
     [`'-apple-system'`, '-apple-system'],
     [`'日本語'`, '日本語'],
     ['F\\6Fo', 'Foo'],
+    // and so are identifiers a space joins, none of them a keyword
+    ['Helvetica Neue', 'Helvetica Neue'],
+    ['Helvetica \t  Neue', 'Helvetica Neue'],
     // anything else is a string
-    ['Helvetica Neue', '"Helvetica Neue"'],
-    ['Helvetica \t  Neue', '"Helvetica Neue"'],
     [`'Helvetica  Neue'`, '"Helvetica  Neue"'],
     [`'  Foo'`, '"  Foo"'],
     [`'Foo, Bar'`, '"Foo, Bar"'],
@@ -2011,10 +2016,10 @@ test('font-family reads as its list was written, serialized as Chrome serializes
     [`'math'`, '"math"'],
     [`serif, 'serif'`, 'serif, "serif"'],
     ['monospace, monospace', 'monospace, monospace'],
-    // quoted in another case it is no generic family, and needs none
-    [`'Serif'`, 'Serif'],
-    [`'MONOSPACE'`, 'MONOSPACE'],
-    [`'Sans-Serif'`, 'Sans-Serif'],
+    // quoted in another case it is no generic family, but reads as one bare
+    [`'Serif'`, '"Serif"'],
+    [`'MONOSPACE'`, '"MONOSPACE"'],
+    [`'Sans-Serif'`, '"Sans-Serif"'],
     // what is no keyword to Chrome is a name, in its own case
     ['UI-Sans-Serif', 'UI-Sans-Serif'],
     [`'ui-serif'`, 'ui-serif'],
@@ -2033,11 +2038,11 @@ test('font-family reads as its list was written, serialized as Chrome serializes
     ['Inter , Arial,serif', 'Inter, Arial, serif'],
     [
       `'Inter', 'Helvetica Neue', Arial, sans-serif`,
-      'Inter, "Helvetica Neue", Arial, sans-serif',
+      'Inter, Helvetica Neue, Arial, sans-serif',
     ],
     [
       '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto',
-      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto',
+      '-apple-system, BlinkMacSystemFont, Segoe UI, Roboto',
     ],
   ];
   const { node } = await render(
@@ -2064,7 +2069,7 @@ test('a host may name what no sheet could, and reads as it named it', async () =
   const el = view(node);
   assert.strictEqual(
     el.computedStyle(findById(el.document, 'p')!)?.['font-family'],
-    '"Host 9", "Segoe UI", serif',
+    '"Host 9", Segoe UI, serif',
   );
 });
 
@@ -2152,14 +2157,14 @@ test('font-family takes what Chrome takes, and a name that is none drops the dec
     ['Foo, , Bar', null],
     ['--foo', '"--foo"'],
     ['__foo', '__foo'],
-    ['Foo/**/Bar', '"Foo Bar"'],
+    ['Foo/**/Bar', 'Foo Bar'],
     // an escape is a name's, and may hold what would have ended it
-    ['Foo\\ Bar', '"Foo Bar"'],
+    ['Foo\\ Bar', 'Foo Bar'],
     ['Foo\\, Bar', '"Foo, Bar"'],
     ['Foo\\  Bar', '"Foo  Bar"'],
     ['Foo\\,Bar', '"Foo,Bar"'],
-    ['Foo\\ Bar Baz', '"Foo Bar Baz"'],
-    ['Foo\\ Bar, serif', '"Foo Bar", serif'],
+    ['Foo\\ Bar Baz', 'Foo Bar Baz'],
+    ['Foo\\ Bar, serif', 'Foo Bar, serif'],
     ['Foo\\ , Bar', '"Foo ", Bar'],
     ['Foo\\,,Bar', '"Foo,", Bar'],
     ['Foo\\ ', '"Foo "'],
@@ -2177,7 +2182,7 @@ test('font-family takes what Chrome takes, and a name that is none drops the dec
     ['Foo\\}Bar', '"Foo}Bar"'],
     ['Foo\\(Bar\\)', '"Foo(Bar)"'],
     ['Foo\\\tBar', '"Foo\\9 Bar"'],
-    ['Foo\\ Bar !important', '"Foo Bar"'],
+    ['Foo\\ Bar !important', 'Foo Bar'],
     ['Foo\\  !important', '"Foo "'],
     ['\\1F600 Foo', '😀Foo'],
     // but for a line, which an escape cannot hold outside a string
@@ -2199,7 +2204,7 @@ test('font-family takes what Chrome takes, and a name that is none drops the dec
     [`'a\\\\', Bar`, '"a\\\\", Bar'],
     [`'a\\\\\\'b', Bar`, `"a\\\\'b", Bar`],
     [`'a\\,b'`, '"a,b"'],
-    [`'Foo\\ Bar'`, '"Foo Bar"'],
+    [`'Foo\\ Bar'`, 'Foo Bar'],
     [`'a\\62'`, 'ab'],
     [`'a\\\fb'`, 'ab'],
     [`'a\\\rb'`, 'ab'],
@@ -2413,7 +2418,7 @@ test('where no sheet named a family it reads as the host named one, and the host
   const el = view(node);
   const family = (id: string) =>
     el.computedStyle(findById(el.document, id)!)?.['font-family'];
-  const host = '"Host Sans", "Segoe UI", serif';
+  const host = 'Host Sans, Segoe UI, serif';
   for (const id of ['p', 'a', 'h', 'inherits', 'initial']) {
     assert.strictEqual(family(id), host, id);
   }
@@ -2427,9 +2432,9 @@ test('where no sheet named a family it reads as the host named one, and the host
     (boxOf(el, 'b') as unknown as { style: ComputedStyle }).style.fontFamily,
     `Outer, Host Sans, 'Segoe UI', serif`,
   );
-  assert.strictEqual(family('short'), '"Page Face"', 'through `font`');
-  assert.strictEqual(family('face'), '"Foo Bar", Arial', 'through `face`');
-  assert.strictEqual(family('vars'), 'Inter, "Helvetica Neue"');
+  assert.strictEqual(family('short'), 'Page Face', 'through `font`');
+  assert.strictEqual(family('face'), 'Foo Bar, Arial', 'through `face`');
+  assert.strictEqual(family('vars'), 'Inter, Helvetica Neue');
   // a face of its own that has not loaded, which the list leaves out
   assert.strictEqual(family('declared'), 'Loaded');
   assert.ok(
@@ -2474,7 +2479,7 @@ test('font reads as its longhands come to, in the order every engine writes them
       'font: italic bold 16px/20px Inter, serif',
       'italic 700 16px / 20px Inter, serif',
     ],
-    [`font: 13px 'Helvetica Neue'`, '13px "Helvetica Neue"'],
+    [`font: 13px 'Helvetica Neue'`, '13px Helvetica Neue'],
     ['font: 12px monospace', '12px monospace'],
     [`font-family: 'monospace'`, '16px "monospace"'],
     ['font-family: Inter, sans-serif', '16px Inter, sans-serif'],
@@ -2951,7 +2956,7 @@ test('font reads the host’s family where no sheet named one, in CSS pixels wha
   const el = view(node);
   const font = (id: string, pseudo?: 'before') =>
     el.computedStyle(findById(el.document, id)!, pseudo)?.font;
-  const host = '"Host Sans", "Segoe UI", serif';
+  const host = 'Host Sans, Segoe UI, serif';
   const size = el.computedStyle(findById(el.document, 'plain')!)?.['font-size'];
   assert.strictEqual(font('plain'), `${size} ${host}`);
   assert.strictEqual(font('i'), `italic ${size} ${host}`);
