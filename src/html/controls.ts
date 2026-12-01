@@ -912,7 +912,7 @@ export type GaugeFlow = 'row' | 'row-reverse' | 'column' | 'column-reverse';
 /** The way a gauge of this writing mode and direction fills on the page
  *  (`Gauge.flow`). */
 export function gaugeFlow(
-  writingMode: string,
+  writingMode: ComputedStyle['writingMode'],
   direction: 'ltr' | 'rtl',
 ): GaugeFlow {
   const reversed = direction === 'rtl';
