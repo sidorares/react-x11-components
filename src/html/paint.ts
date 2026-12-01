@@ -2757,14 +2757,7 @@ function blendsIn(ctx: PaintContext, layers: Box[] | undefined): boolean {
  * where nothing nearer stacks it (`layered`).
  */
 function blendsAtRoot(ctx: PaintContext, root: Box): boolean {
-  for (const layers of [STACKED.get(root), NEGATIVE.get(root)]) {
-    for (const layer of layers ?? []) {
-      if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return blendsIn(ctx, STACKED.get(root)) || blendsIn(ctx, NEGATIVE.get(root));
 }
 
 /** A box painted with what it holds, each thing faded on its own where it
