@@ -8628,6 +8628,15 @@ drag — a hand going back over the widths it came through — was made into a
 raster that nothing copied. Zen Garden 214's photographs were 278 of them
 in a drag of the bench's, and a frame's paint went from 17 ms to 10.
 
+**A replaced element's picture is cut by its `overflow`, which the sheet
+makes `clip` at the content box** (`img, video, canvas, iframe, embed,
+object`, as Blink's and WebKit's sheets have it; CSS Overflow 4, 3.1). A
+page's `overflow: visible` lets `object-fit` and `object-position` draw past
+the box (`showsReplacedOverflow`), border radius and all, and the ink goes
+as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
+replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
+a page's `overflow: visible` is cut all the same.
+
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
 hands `drawImage` both as they are where no transform is on the context, so

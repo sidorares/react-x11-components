@@ -929,6 +929,16 @@ function boundsOf(
       y2 = Math.max(y2, drawn.y + drawn.height);
     }
   }
+  // and so is a picture that shows what it draws past its box
+  if (own && (box.replaced === 'image' || box.replaced === 'frame')) {
+    const drawn = replacedOverflow(box);
+    if (drawn) {
+      x1 = Math.min(x1, drawn.x);
+      y1 = Math.min(y1, drawn.y);
+      x2 = Math.max(x2, drawn.x + drawn.w);
+      y2 = Math.max(y2, drawn.y + drawn.h);
+    }
+  }
   // and so is an outline
   if (own && box.style.outlineStyle !== 'none') {
     const reach = Math.max(0, box.style.outlineOffset + box.style.outlineWidth);
@@ -17742,6 +17752,33 @@ const METER_VALUES = {
   'even-less-good': ['#ff7777', '#ffcccc', '#dd4444', '#dd4444'],
 };
 
+/** Whether a replaced box shows what its picture draws past its content
+ *  box: `overflow: visible` both ways, over the sheet's `overflow: clip`
+ *  for the replaced elements, as Blink's and WebKit's sheets have it. */
+function showsReplacedOverflow(box: Box): boolean {
+  return box.style.overflowX === 'visible' && box.style.overflowY === 'visible';
+}
+
+/** Where a picture that shows its overflow draws past its box
+ *  (`showsReplacedOverflow`), in the document's coordinates; null where it
+ *  draws within it, or is cut to it. */
+function replacedOverflow(
+  box: Box,
+): { x: number; y: number; w: number; h: number } | null {
+  if (box.replaced !== 'image' && box.replaced !== 'frame') return null;
+  if (!box.intrinsic) return null;
+  if (!showsReplacedOverflow(box)) return null;
+  const x = box.contentX;
+  const y = box.contentY;
+  const w = box.contentWidth;
+  const h = box.contentHeight;
+  if (w <= 0 || h <= 0) return null;
+  const at = fitted(box, x, y, w, h);
+  return at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h
+    ? at
+    : null;
+}
+
 function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (TRANSITION_IMAGES.has(box)) {
     const draw = options.transitionImage?.(box);
@@ -17771,10 +17808,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     at.x = Math.round(at.x);
     at.y = Math.round(at.y);
     const past =
-      at.x < s.x ||
-      at.y < s.y ||
-      at.x + at.w > s.x + s.w ||
-      at.y + at.h > s.y + s.h;
+      !showsReplacedOverflow(box) &&
+      (at.x < s.x ||
+        at.y < s.y ||
+        at.x + at.w > s.x + s.w ||
+        at.y + at.h > s.y + s.h);
     if (past && ctx.beginPath && ctx.rect && ctx.clip) {
       ctx.beginPath();
       ctx.rect(s.x, s.y, s.w, s.h);
@@ -17809,9 +17847,14 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     // an avatar is a round photograph. A rounded clip is a mask the size
     // of the window on X11, so only a box that has corners pays for one;
     // an image `object-fit` puts past its box is cut by a rectangle
-    const corners = contentCorners(box);
+    // and by nothing where the page shows what overflows it: the sheet's
+    // `overflow: clip` at the content box is all that cuts it (CSS
+    // Overflow 4, 3.1; css-overflow/overflow-img.html)
+    const shows = showsReplacedOverflow(box);
+    const corners = shows ? null : contentCorners(box);
     const past =
-      at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h;
+      !shows &&
+      (at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h);
     const clipped =
       (!!corners || past) && pushClip(ctx, { x, y, w, h }, corners);
     if (image instanceof SvgDrawing) {
