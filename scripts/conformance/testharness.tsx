@@ -1612,7 +1612,15 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
   let shown: Uint8ClampedArray | null = null;
   for (const ref of refs) {
     if (ref.kind === 'match' && matched) continue;
-    const refShot = await render(referenceUrl(ref.href, url), 10000);
+    // `about:blank` is an empty page, which no session fetches: white, as
+    // a browser draws a document with nothing in it
+    const refShot =
+      ref.href.trim() === 'about:blank'
+        ? {
+            pixels: new Uint8ClampedArray(WIDTH * HEIGHT * 4).fill(255),
+            error: undefined,
+          }
+        : await render(referenceUrl(ref.href, url), 10000);
     if (!refShot.pixels) {
       return {
         test,
