@@ -2704,3 +2704,24 @@ test('a doctype the input ends in is emitted, and puts the document in quirks mo
   whole.setSource('<!DOCTYPE html>', true);
   assert.strictEqual(isQuirksDocument(whole.document), false);
 });
+
+test('an HTML 4.01 doctype with an empty system identifier is quirks mode, as one with none is', () => {
+  const quirks = (markup: string): boolean => {
+    const source = new HtmlSource();
+    source.setDocument(true);
+    source.setSource(markup, true);
+    return isQuirksDocument(source.document);
+  };
+  for (const kind of ['Frameset', 'Transitional']) {
+    const pub = `"-//W3C//DTD HTML 4.01 ${kind}//EN"`;
+    assert.strictEqual(quirks(`<!DOCTYPE html PUBLIC ${pub}>`), true, kind);
+    assert.strictEqual(quirks(`<!DOCTYPE html PUBLIC ${pub} "">`), true, kind);
+    assert.strictEqual(
+      quirks(
+        `<!DOCTYPE html PUBLIC ${pub} "http://www.w3.org/TR/html4/x.dtd">`,
+      ),
+      false,
+      kind,
+    );
+  }
+});

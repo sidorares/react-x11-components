@@ -33,3 +33,25 @@ import { scriptedPage } from './harness.js';
     assert.equal(await page.until('out'), '1|ConstraintError|2');
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an explicit key of 2^53 or more spends the key generator',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'var open = indexedDB.open("spent", 1);' +
+        'open.onupgradeneeded = function () { open.result.createObjectStore("s", { autoIncrement: true }); };' +
+        'open.onsuccess = function () {' +
+        '  var tx = open.result.transaction("s", "readwrite");' +
+        '  var s = tx.objectStore("s"); var r = [];' +
+        '  s.put("a", Number.MAX_SAFE_INTEGER + 1).onsuccess = function (e) { r.push(e.target.result === 2 ** 53); };' +
+        '  var next = s.put("b");' +
+        '  next.onsuccess = function () { r.push("generated " + next.result); };' +
+        '  next.onerror = function (e) { e.preventDefault(); r.push(next.error.name); };' +
+        '  tx.oncomplete = function () { console.log("out " + r.join("|")); };' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(await page.until('out'), 'true|ConstraintError');
+  },
+);

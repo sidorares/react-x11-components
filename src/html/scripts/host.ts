@@ -173,6 +173,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
+  setQuirksDocument,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -334,6 +335,7 @@ import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
   agentHeaders,
+  corpBlocked,
   corsCheck,
   forbiddenMethod,
   headerOf,
@@ -3851,6 +3853,9 @@ export class DomHost {
   /** What the document's response says in `Server-Timing`, its metrics:
    *  what its navigation entry hands a page. */
   serverTiming: ReturnType<typeof serverTimingOf> = [];
+  /** Whether the document came from a prefetch, which its navigation
+   *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
+  prefetched = false;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -3943,7 +3948,13 @@ export class DomHost {
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
   navigationSource(): HtmlNavigationSource {
-    const source = { origin: this._origin(), user: this._transientlyActive() };
+    // the document refers the navigation, under its own policy
+    const source = {
+      origin: this._origin(),
+      user: this._transientlyActive(),
+      referrer: this.url,
+      referrerPolicy: this.documentReferrerPolicy(),
+    };
     return this._prefetches.size
       ? { ...source, prefetched: [...this._prefetches.values()] }
       : source;
@@ -4429,10 +4440,12 @@ export class DomHost {
     try {
       const href = base.attribs.href.trim();
       // its query in the document's encoding (HTML's "encoding-parse a URL")
-      return (
+      const url =
         inEncoding(href, fallback, this._encodingOf(doc)) ??
-        new URL(href, fallback).href
-      );
+        new URL(href, fallback).href;
+      // a `data:` or `javascript:` base is none (HTML 2.4.1, "set the
+      // frozen base URL")
+      return /^(?:data|javascript):/i.test(url) ? fallback : url;
     } catch {
       return fallback;
     }
@@ -4644,6 +4657,8 @@ export class DomHost {
   }
   /** Whether the frames the markup has have been asked to load. */
   private _framesLoaded = false;
+  /** The `<object>`s and `<embed>`s with no URL held to `object-src`. */
+  private readonly _pluginsAsked = new WeakSet<Element>();
 
   private readonly _natives = new Map<number, NativeCanvas>();
   private readonly _byElement = new WeakMap<Element, NativeCanvas>();
@@ -8987,6 +9002,9 @@ export class DomHost {
         return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
         this._openParsers.delete(this._node(a) as Document);
+        // in no-quirks mode until what is written says otherwise (HTML
+        // 8.4.2, step 14)
+        setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -9022,6 +9040,12 @@ export class DomHost {
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
       }
+      case 'deliveryType':
+        // how the document's own response came (Navigation Timing 2,
+        // Speculation Rules): a frame's is none of this
+        return this._node(a) === this.document && this.prefetched
+          ? 'navigational-prefetch'
+          : '';
       case 'refreshHeader': {
         // the `Refresh` header of the response a document came in: the
         // page's own, or a frame's this realm loaded
@@ -13367,6 +13391,9 @@ export class DomHost {
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    // in quirks mode, as a new browsing context's first document is (HTML
+    // 7.3.1.2)
+    setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
@@ -14313,6 +14340,8 @@ export class DomHost {
   private _frameParsed(doc: Document, parser: FrameParser): void {
     const made = parser.source.takeMade();
     const root = parser.source.document;
+    // its mode is its parser's, once a doctype or the lack of one said it
+    setQuirksDocument(doc, isQuirksDocument(root));
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -14520,6 +14549,10 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
   }
 
   /** Whether a frame's document a script writes takes a realm of its own
@@ -14549,6 +14582,10 @@ export class DomHost {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14600,12 +14637,14 @@ export class DomHost {
     declarative = true,
   ): ChildNode[] {
     const source = new HtmlSource();
-    this._treeRead = source.document;
     // a document scripts run in reads a `<noscript>`'s content as text, and
     // `DOMParser`'s, the one that attaches no shadow root, runs none
     source.setScripting(declarative);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
+    // the document it was read into, which the source made again as it
+    // was told what it reads
+    this._treeRead = source.document;
     const kids = source.document.children.slice();
     for (const kid of kids) DomUtils.removeElement(kid);
     // a frame's document the browser runs keeps its scripts, which its own
@@ -14639,6 +14678,19 @@ export class DomHost {
      *  it. */
     inserted = false,
   ): void {
+    // one with no URL is held to `object-src` a priori, once (CSP 3, 4.2.5)
+    if (
+      !isForeign(frame) &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !(
+        frame.name === 'object' ? frame.attribs.data : frame.attribs.src
+      )?.trim() &&
+      !this._pluginsAsked.has(frame)
+    ) {
+      this._pluginsAsked.add(frame);
+      this.cspScan(frame);
+      this.csp.plugin(frame);
+    }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
@@ -17007,7 +17059,13 @@ export class DomHost {
   /** A request as the facade sends it. */
   private _pageRequest(json: string): PageRequest {
     const raw = JSON.parse(json) as Partial<PageRequest>;
-    const method = String(raw.method ?? 'GET').toUpperCase();
+    // the six standard names upper case, as Fetch 2.2.1 normalizes them,
+    // and any other in the case the page wrote it: a server reads a
+    // method case-sensitively (`xUNIcorn` is no `XUNICORN`)
+    const given = String(raw.method ?? 'GET');
+    const method = /^(?:delete|get|head|options|post|put)$/i.test(given)
+      ? given.toUpperCase()
+      : given;
     // what a page may not set, which a browser drops (Fetch 2.2.2)
     const headers = Array.isArray(raw.headers)
       ? raw.headers
@@ -17674,6 +17732,20 @@ export class DomHost {
       if (response.redirected && request.redirect === 'error') {
         release(response);
         throw new TypeError('Failed to fetch');
+      }
+      // a `no-cors` response another origin keeps from this one, at any
+      // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      if (
+        request.mode === 'no-cors' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+        )
+      ) {
+        release(response);
+        throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
       }
       const location = redirectOf(response.status, response.headers);
       // one that asks to see a redirect, or to be refused one, is so whether

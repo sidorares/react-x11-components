@@ -160,3 +160,33 @@ test("down a vertical line a cell set upright asks the engine for no alternate s
   }
   assert.equal(brackets, 2);
 });
+
+test('trim-start sets an opening punctuation a line starts at at half its width, and space-first does so past the first line', async () => {
+  // the first line of a block, and one after a forced break
+  const source = (trim: string) =>
+    PAGE +
+    `<div style="text-spacing-trim:${trim}">` +
+    '<p id="a">（国</p><p id="b">国<br>（国</p></div>';
+  const starts = async (trim: string) => [
+    ...(await marked(source(trim), 'a')),
+    ...(await marked(source(trim), 'b')),
+  ];
+  assert.deepEqual(await starts('normal'), ['（国', '国\n', '（国']);
+  cleanup();
+  assert.deepEqual(await starts('trim-start'), [
+    '（国[（]',
+    '国\n',
+    '（国[（]',
+  ]);
+  cleanup();
+  assert.deepEqual(await starts('space-first'), ['（国', '国\n', '（国']);
+  cleanup();
+  // a line a soft wrap starts, which space-first trims
+  const wrapped = await marked(
+    PAGE +
+      '<p id="p" style="text-spacing-trim:space-first;width:1.5em">国（国</p>',
+  );
+  const later = wrapped.filter((line) => line.startsWith('（'));
+  assert.ok(later.length > 0, wrapped.join('|'));
+  for (const line of later) assert.ok(line.endsWith('[（]'), line);
+});

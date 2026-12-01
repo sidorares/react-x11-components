@@ -38,8 +38,8 @@ import { digestOf } from './integrity.js';
 
 /** An element's nonce, as CSP reads it (HTML's `nonce` content attribute;
  *  CSP 3, 6.7.3.1, "Is element nonceable?"): none where an attribute's name
- *  or value holds `<script` or `<style`, which a markup injection could
- *  have put there beside a nonce it found. */
+ *  or value holds `<script`, `<style` or `<link`, which a markup injection
+ *  could have put there beside a nonce it found. */
 export function cspNonceOf(
   element: { attribs: Record<string, string> } | null | undefined,
   /** Its nonce where that is no longer its attribute's (HTML 2.6.3). */
@@ -50,7 +50,10 @@ export function cspNonceOf(
   // nor where its start tag named an attribute twice (HTML 2.6.3)
   if (namedAttributeTwice(element as Element)) return '';
   for (const [name, value] of Object.entries(element.attribs)) {
-    if (/<(script|style)/i.test(name) || /<(script|style)/i.test(value)) {
+    if (
+      /<(script|style|link)/i.test(name) ||
+      /<(script|style|link)/i.test(value)
+    ) {
       return '';
     }
   }
@@ -411,6 +414,28 @@ export class PageCsp<T = unknown> {
         target,
         where,
       );
+      if (policy.disposition === 'enforce') allowed = false;
+    }
+    return allowed;
+  }
+
+  /**
+   * Whether an `<object>` or an `<embed>` with no URL may be shown (CSP 3,
+   * 4.2.5, "Should plugin element be blocked a priori"): not where a
+   * policy's `object-src`, or what it falls back to, is `'none'`, which is
+   * told as a violation of `object-src` with no URL.
+   */
+  plugin(target: T | null): boolean {
+    if (!this.policies.length) return true;
+    let allowed = true;
+    for (const policy of this.policies) {
+      const list = directiveFor(policy.directives, 'object-src');
+      if (!list) continue;
+      const none =
+        list.length === 0 ||
+        (list.length === 1 && list[0].toLowerCase() === "'none'");
+      if (!none) continue;
+      this._violate(policy, 'object-src', '', '', target, {});
       if (policy.disposition === 'enforce') allowed = false;
     }
     return allowed;

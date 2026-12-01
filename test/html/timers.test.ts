@@ -28,7 +28,9 @@ test('a 0ms timeout runs before a 1ms one set ahead of it, and a nesting past fi
         'var gaps = [], last = 0, depth = 0;' +
         'function nest() { var t = performance.now(); if (last) gaps.push(t - last); last = t;' +
         '  if (++depth < 10) setTimeout(nest, 0);' +
-        '  else console.log(order.join() + "|" + (gaps.slice(5).every(function (g) { return g >= 3.5; })));' +
+        // a clamped gap is 4ms, which libuv may fire a millisecond early
+        // against its cached loop time, and an unclamped one some 1ms
+        '  else console.log(order.join() + "|" + (gaps.slice(5).every(function (g) { return g >= 2.5; })));' +
         '}' +
         'setTimeout(nest, 20);' +
         '</script>',

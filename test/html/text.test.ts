@@ -1124,6 +1124,31 @@ metric("a tab goes to the stops its own text's tab-size sets", async () => {
   }
 });
 
+metric(
+  'a tab a wrap moves onto the next line goes to the stop that line has',
+  async () => {
+    // its stop is counted from the line it is on: set from where it was
+    // before the wrap, it was the rest of the way to the first stop
+    // there, half its width (WPT's pre-tab-001)
+    const { node } = await render(
+      '<style>body{margin:0}div{margin:0;font:10px monospace;width:3.4ch;' +
+        'tab-size:4}span{white-space:pre}</style>' +
+        '<div id="d">X <span>\t</span> X</div>',
+    );
+    const el = view(node);
+    const text = el.textContent();
+    const tab = text.indexOf('\t');
+    const start = el.textCaretRect(tab)!;
+    const end = el.textCaretRect(tab + 1)!;
+    const ch = el.textCaretRect(1)!.x - el.textCaretRect(0)!.x;
+    assert.ok(end.y > el.textCaretRect(0)!.y, 'the tab is on the second line');
+    assert.ok(
+      Math.abs(end.x - start.x - 4 * ch) < 0.5,
+      `the tab is ${end.x - start.x} wide, not ${4 * ch}`,
+    );
+  },
+);
+
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:
   // what is between them draws nothing and still breaks the line and goes

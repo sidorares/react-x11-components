@@ -36,6 +36,31 @@ import { scriptedPage } from './harness.js';
 );
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  'a transaction reports the durability it was asked for, and refuses one IndexedDB has not',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'var open = indexedDB.open("durability", 1);' +
+        'open.onupgradeneeded = function () { open.result.createObjectStore("s"); };' +
+        'open.onsuccess = function () {' +
+        '  var db = open.result;' +
+        '  var r = [db.transaction("s").durability];' +
+        '  ["default", "strict", "relaxed"].forEach(function (d) { r.push(db.transaction("s", "readwrite", { durability: d }).durability); });' +
+        '  r.push(threw(function () { db.transaction("s", "readwrite", { durability: "invalid" }); }));' +
+        '  r.push(typeof Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "durability").get);' +
+        '  console.log("out " + r.join("|"));' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'default|default|strict|relaxed|TypeError|function',
+    );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'an IndexedDB attribute is a getter on the prototype named `get` and the attribute',
   async () => {
     const page = await scriptedPage(
