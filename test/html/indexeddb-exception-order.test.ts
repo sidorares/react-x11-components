@@ -156,3 +156,17 @@ import { scriptedPage } from './harness.js';
     );
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an array with a hole is no key',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'var sparse = []; sparse[2] = 1;' +
+        'console.log("out " + [threw(function () { indexedDB.cmp([, 1], 1); }), threw(function () { indexedDB.cmp(sparse, 1); }), threw(function () { indexedDB.cmp([[1], [, 2]], 1); }), threw(function () { indexedDB.cmp([1, 2], 1); })].join("|"));' +
+        '</script>',
+    );
+    assert.equal(await page.until('out'), 'DataError|DataError|DataError|none');
+  },
+);
