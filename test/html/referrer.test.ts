@@ -426,6 +426,49 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
 });
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  "a frame a redirect took to another origin says it was referred as that last request was, under the frame's policy",
+  async () => {
+    const logs: string[] = [];
+    const sent: FetchRequest[] = [];
+    const result = await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><html><body><script>' +
+          "addEventListener('message', function (e) { console.log('got ' + e.data); });" +
+          '</script><iframe src="https://a.example/frame"></iframe></body></html>',
+        partial: false,
+        baseUrl: 'https://a.example/page?q',
+        scripts: {
+          log: (_level: string, text: string) => void logs.push(text),
+          fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+            sent.push(request);
+            return {
+              url: 'https://b.example/landed',
+              status: 200,
+              statusText: 'OK',
+              redirected: true,
+              headers: [['content-type', 'text/html']],
+              body: '<!doctype html><script>parent.postMessage(document.referrer, "*");</script>',
+            };
+          },
+        },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (!logs.some((l) => l.startsWith('got ')) && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    // the first hop is the page's own origin's, the last another's
+    const asked = sent.find((r) => r.url === 'https://a.example/frame');
+    assert.equal(asked?.referrer, 'https://a.example/page?q');
+    assert.equal(asked?.referrerPolicy, 'strict-origin-when-cross-origin');
+    assert.ok(logs.includes('got https://a.example/'), logs.join('\n'));
+    result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   "what a page asks for after its script moved its address is asked as the page's address is now, which its Referer says",
   async () => {
     const asked = new Map<string, string | undefined>();
