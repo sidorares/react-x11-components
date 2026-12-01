@@ -1031,10 +1031,10 @@ export interface ComputedStyle {
   /** `text-autospace-size`: that room, in ems of the text it follows.
    *  Inherited. */
   textAutospaceSize: number;
-  /** Whether `text-combine-upright` combines the text (CSS Writing Modes 4,
-   *  9.1): read for `text-autospace` alone, which puts no room beside it,
-   *  and not laid out. Not inherited. */
-  textCombineUpright: boolean;
+  /** `text-combine-upright` as it computes (CSS Writing Modes 4, 9.1):
+   *  `none`, `all` or `digits <n>`. Read for `text-autospace` alone, which
+   *  puts no room beside what it combines, and not laid out. Inherited. */
+  textCombineUpright: string;
   letterSpacing: number;
   wordSpacing: number;
   /** The part of `letter-spacing` and `word-spacing` that is a percentage of
@@ -2118,6 +2118,7 @@ export const INHERITED = [
   'direction',
   'writingMode',
   'textOrientation',
+  'textCombineUpright',
   'visibility',
   'listStyleType',
   'listStylePosition',
@@ -2275,7 +2276,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     wordSpaceTransform: 'none',
     textAutospace: 'normal',
     textAutospaceSize: 0.125,
-    textCombineUpright: false,
+    textCombineUpright: 'none',
     letterSpacing: 0,
     wordSpacing: 0,
     letterSpacingPct: 0,
@@ -2772,6 +2773,7 @@ export function inherit(
   out.direction = parent.direction;
   out.writingMode = parent.writingMode;
   out.textOrientation = parent.textOrientation;
+  out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
   out.listStylePosition = parent.listStylePosition;
@@ -5383,9 +5385,9 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      if (v === 'none' || v === 'all' || /^digits(?:\s+[234])?$/.test(v)) {
-        style.textCombineUpright = v !== 'none';
-      }
+      const digits = /^digits(?:\s+([234]))?$/.exec(v);
+      if (v === 'none' || v === 'all') style.textCombineUpright = v;
+      else if (digits) style.textCombineUpright = `digits ${digits[1] ?? '2'}`;
       return;
     }
     case 'text-autospace-size': {
@@ -11640,6 +11642,7 @@ const INHERITED_NAMES = new Set<string>([
   'direction',
   'writing-mode',
   'text-orientation',
+  'text-combine-upright',
   'visibility',
   'list-style',
   'list-style-type',
