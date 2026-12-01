@@ -150,6 +150,8 @@ import {
   noteAnimated,
   noteSettled,
   settledOf,
+  transferTransitioned,
+  transitionedCustom,
   transitionsDisplay,
   transitionsHold,
 } from './timeline.js';
@@ -178,6 +180,8 @@ import {
   MARKER_NUMERIC,
   decorate,
   inherit,
+  initialAtZoom,
+  takeZoomedInitials,
   zoomedBy,
   initialStyle,
   sameStyle,
@@ -328,6 +332,10 @@ interface Candidate {
    *  passes where a rule contributes some of its declarations at one level
    *  and the rest at another. `-1` takes them all. */
   only: number;
+  /** A scoped rule's scope proximity, how many generations the element is
+   *  from the root it matched from; absent for one in no `@scope`, which
+   *  is as far as can be (CSS Cascade 6, 6.2). */
+  proximity?: number;
 }
 
 /** A rule that matches an element, as `Cascade.matchedRules` lists it. */
@@ -559,6 +567,18 @@ const UA_SCOPE = -1;
  *  the document did not draw before: new, or under an element that was
  *  `display: none`. Its starting style stands for the style it had. */
 export const UNRENDERED = Symbol('unrendered');
+
+/**
+ * The elements a declaration of theirs takes as `inherit`, whatever the
+ * property: what an animation of their parent changes reaches them where
+ * the property is not inherited too, `height: inherit` under a parent whose
+ * height runs (`HtmlViewNode._animationReach`). Noted as a style is
+ * computed, and never taken back: a mark too many restyles an element at
+ * its parent's frames, which comes to what it was.
+ */
+export const INHERITS_EXPLICITLY = new WeakSet<object>();
+
+const INHERIT_VALUE = /^\s*inherit\s*$/i;
 
 /** The name a rule for an element is filed under: a type selector's,
  *  lower-cased, which in an XML document leaves the matcher to tell `DIV` from
@@ -872,15 +892,17 @@ class RuleIndex {
       scope,
       host,
     };
-    if (rule.selector.includes(':hover') || rule.selector.includes(':active')) {
+    const probe = probeText(rule);
+    if (probe.includes(':hover') || probe.includes(':active')) {
       this.hoverSensitive = true;
     }
-    const focus = FOCUS.test(rule.selector);
+    const focus = FOCUS.test(probe);
     if (focus) this.focusSensitive = true;
-    if (TARGET_PSEUDO.test(rule.selector)) this.targetSensitive = true;
+    if (TARGET_PSEUDO.test(probe)) this.targetSensitive = true;
     // and one under `@container`, whose answer is the container's an
-    // element finds above it, which no sharing key says
-    if (UNSHAREABLE.test(rule.selector) || rule.containers) {
+    // element finds above it, which no sharing key says; and one in an
+    // `@scope`, whose root is an element above it
+    if (UNSHAREABLE.test(rule.selector) || rule.containers || rule.scope) {
       if (key.kind === 'id') this.ownStyleIds.add(key.name);
       else if (key.kind === 'class') this.ownStyleClasses.add(key.name);
       else if (key.kind === 'tag') this.ownStyleTags.add(key.name);
@@ -890,7 +912,7 @@ class RuleIndex {
     }
     this._bucket(key).push(indexed);
     if (rule.media) this.withMedia.push(indexed);
-    if (focus || HOVER.test(rule.selector)) {
+    if (focus || HOVER.test(probe)) {
       this.pointer ??= new RuleIndex(this.self);
       this.pointer.size += 1;
       this.pointer._bucket(key).push(indexed);
@@ -2509,6 +2531,159 @@ function compileSelector(
     }
     return match(el);
   };
+}
+
+/** The root of the `@scope` a scoped rule is being matched in, which its
+ *  `:scope` is (`compileRule`): null for the document's root. Set around
+ *  each call of a matcher, which is synchronous. */
+let SCOPE_ROOT: Element | null = null;
+/** How many generations the last scoped match was from its root: its scope
+ *  proximity (CSS Cascade 6, 6.2), which the cascade orders by. */
+let SCOPE_PROXIMITY = Infinity;
+
+/** A scoped rule's selectors as they are compiled: each `:scope` the root
+ *  `SCOPE_ROOT` says, which css-select's own cannot be told per match. */
+function scopeRooted(selector: string): string {
+  return selector.replace(/:scope(?![\w-])/gi, ':-rx-scope-root');
+}
+
+/**
+ * A rule's selector compiled to a matcher: `compileSelector`'s, and for a
+ * rule in an `@scope` one that finds the roots it can be matched from
+ * (CSS Cascade 6, 2.5). A root of a scope is an element its start matches,
+ * the element itself or an element above it, that is in the scope around
+ * it; an element is in a scope where it is the root or under it and is
+ * neither a limit nor under one between it and the root. The selector is
+ * matched from the nearest root it matches from, whose distance is the
+ * match's proximity (`SCOPE_PROXIMITY`). None of it keeps answers: each
+ * depends on the root it was asked from.
+ */
+function compileRule(
+  rule: StyleRule,
+  adapter: CssSelectAdapter,
+  pseudos: typeof PSEUDOS = PSEUDOS,
+  cache = true,
+  xmlMode = false,
+): (el: Element) => boolean {
+  if (!rule.scope) {
+    return compileSelector(rule.selector, adapter, pseudos, cache, xmlMode);
+  }
+  const root = pseudos.root as (el: Element) => boolean;
+  const own = {
+    ...pseudos,
+    '-rx-scope-root': (el: Element) =>
+      SCOPE_ROOT === null ? root(el) : el === SCOPE_ROOT,
+  } as typeof PSEUDOS;
+  const make = (selector: string) =>
+    compileSelector(scopeRooted(selector), adapter, own, false, xmlMode);
+  const levels = rule.scope.map((level) => ({
+    start: level.start === null ? null : make(level.start),
+    end: level.end === null ? null : make(level.end),
+    sheet: level.sheet,
+  }));
+  const subject = make(rule.selector);
+  /** Whether `el` is in the scope `root` and `end` make. */
+  const within = (
+    el: Element,
+    root: Element,
+    end: ((el: Element) => boolean) | null,
+  ): boolean => {
+    if (!end) return true;
+    for (let at: Element | null = el; at; at = elementParent(at)) {
+      SCOPE_ROOT = root;
+      if (end(at)) return false;
+      if (at === root) break;
+    }
+    return true;
+  };
+  /** The roots of level `i` that `el` is in the scope of, and of the
+   *  scopes around it. */
+  const rootsAt = (i: number, el: Element): Element[] => {
+    const level = levels[i];
+    const around: (Element | null)[] = i === 0 ? [null] : rootsAt(i - 1, el);
+    const out: Element[] = [];
+    for (const outer of around) {
+      if (level.start === null) {
+        const implicit = implicitScopeRoot(level.sheet);
+        if (!implicit) continue;
+        let found = false;
+        for (let at: Element | null = el; at; at = elementParent(at)) {
+          if (at === implicit) found = true;
+          if (found || at === outer) break;
+        }
+        if (found && within(el, implicit, level.end)) out.push(implicit);
+        continue;
+      }
+      for (let at: Element | null = el; at; at = elementParent(at)) {
+        SCOPE_ROOT = outer;
+        if (level.start(at) && within(el, at, level.end)) out.push(at);
+        if (at === outer) break;
+      }
+    }
+    return out;
+  };
+  return (el) => {
+    let best = Infinity;
+    for (const at of rootsAt(levels.length - 1, el)) {
+      let distance = 0;
+      for (
+        let up: Element | null = el;
+        up && up !== at;
+        up = elementParent(up)
+      ) {
+        distance += 1;
+      }
+      if (distance >= best) continue;
+      SCOPE_ROOT = at;
+      if (subject(el)) best = distance;
+    }
+    SCOPE_ROOT = null;
+    SCOPE_PROXIMITY = best;
+    return best !== Infinity;
+  };
+}
+
+/** An implicit scope's root: the parent of the element that holds its
+ *  sheet. */
+function implicitScopeRoot(sheet: Stylesheet | undefined): Element | null {
+  const owner = sheet?.source?.element;
+  return owner ? elementParent(owner) : null;
+}
+
+/**
+ * What a scoped rule reads, as selectors with no `@scope` around them, for
+ * what reads a rule's text for what a change, a hover or a focus reaches:
+ * its own with each `:scope` its root's start, `:is()` of it, and each
+ * limit, as itself and as what it holds. Each says more than the rule
+ * matches, never less: a root's start is asked of every ancestor, and a
+ * limit restyles all it holds.
+ */
+const SCOPE_PROBES = new WeakMap<StyleRule, readonly string[]>();
+function scopeProbes(rule: StyleRule): readonly string[] {
+  let kept = SCOPE_PROBES.get(rule);
+  if (kept) return kept;
+  const limits: string[] = [];
+  let around = '';
+  const rooted = (selector: string): string =>
+    around ? selector.replace(/:scope(?![\w-])/gi, `:is(${around})`) : selector;
+  for (const level of rule.scope ?? []) {
+    const here = level.start === null ? '*' : rooted(level.start);
+    around = here;
+    if (level.end) {
+      for (const part of selectorsOf(rooted(level.end))) {
+        limits.push(part, `${part} *`);
+      }
+    }
+  }
+  kept = [rooted(rule.selector), ...limits];
+  SCOPE_PROBES.set(rule, kept);
+  return kept;
+}
+
+/** A rule's selector as what reads its text for a state reads it: with its
+ *  scopes' starts and limits where it is in an `@scope`. */
+function probeText(rule: StyleRule): string {
+  return rule.scope ? scopeProbes(rule).join(', ') : rule.selector;
 }
 
 /**
@@ -5306,6 +5481,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** Whether a `content-visibility: auto` element is not relevant to the
+   *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
+   *  style is its own alone (`_running`). */
+  autoSkipped: ((el: Element) => boolean) | null = null;
   /** The frame this document is shown in, whose `marginwidth` and
    *  `marginheight` are its body's (`presentationHints`). */
   frameElement: Element | null = null;
@@ -5781,18 +5960,23 @@ export class Cascade {
         }
       }
       if (noted) continue;
-      const selector = (pseudo?.rule ?? rule).selector;
+      const kind = !pseudo
+        ? 0
+        : pseudo.which === 'before' || pseudo.which === 'after'
+          ? 1
+          : 2;
+      const read = pseudo?.rule ?? rule;
+      const [selector, ...limits] = read.scope
+        ? scopeProbes(read)
+        : [read.selector];
       this._hoverRules.note(selector);
       this._focusRules.note(selector);
-      this._changeRules.note(
-        selector,
-        !pseudo
-          ? 0
-          : pseudo.which === 'before' || pseudo.which === 'after'
-            ? 1
-            : 2,
-        rule.declarations,
-      );
+      this._changeRules.note(selector, kind, rule.declarations);
+      for (const limit of limits) {
+        this._hoverRules.note(limit);
+        this._focusRules.note(limit);
+        this._changeRules.note(limit, 0, rule.declarations);
+      }
     }
     for (const rule of sheet.keyframes ?? []) {
       for (const frame of rule.frames) {
@@ -7054,6 +7238,10 @@ export class Cascade {
   /** The custom properties the document's `@property` rules register, the
    *  last rule for a name over any before it; null for none. */
   private _registered: Map<string, Registration> | null = null;
+  /** A custom property's registration, null for none: what a transition
+   *  of one runs it as (`AnimationTimeline.transition`). */
+  private _registration = (name: string): Registration | null =>
+    this._registered?.get(name) ?? null;
   /** What the root inherits: each registered property's initial value. */
   private _registeredBase: CustomProps | null = null;
   /** The registered properties that do not inherit, with their initial
@@ -8528,6 +8716,9 @@ export class Cascade {
   private _running(style: ComputedStyle, el: Element): boolean {
     // and one a script animates, at rest as much as on a clock
     if (this.scripts?.has(el)) return true;
+    // and one whose `content-visibility: auto` skips what it holds while it
+    // is not relevant to the user, which is the element's to be
+    if (style.contentVisibility === 'auto') return true;
     const timeline = this.timeline;
     if (timeline === null) return false;
     return style.animations !== NO_ANIMATIONS || timeline.transiting(el);
@@ -9961,13 +10152,60 @@ export class Cascade {
           },
           animated,
           target,
+          this._registration,
         );
+        // a custom property in transition is read by what its style reads
+        // it with a `var()` (CSS Properties and Values 1, 2.6): the style
+        // is computed again with it at the animation origin, under the
+        // animations' own, and what else is in transition laid over it. So
+        // is a font size in transition, which every `em`, `ex` and `lh` of
+        // the element's measures (CSS Transitions 1, 3: the transition
+        // origin is a cascade origin), and a `rem` of the root's
+        const custom = transitionedCustom(style);
+        const sized =
+          style !== settled &&
+          style.fontSize !== settled.fontSize &&
+          !animated?.has('fontSize');
+        if (custom || sized) {
+          const transitioned = style;
+          const declarations: Declaration[] = [];
+          for (const [prop, value] of custom ?? []) {
+            declarations.push({ prop, value, important: false, custom: true });
+          }
+          if (sized) {
+            declarations.push({
+              prop: 'font-size',
+              value: '',
+              important: false,
+              computed: { fontSize: transitioned.fontSize },
+            });
+          }
+          style = this._cascadeStyle(
+            el,
+            parentStyle,
+            inFlexContainer,
+            withAnimations(candidates, [declarations, ...(layers ?? [])]),
+            own,
+          );
+          const record = style as unknown as Record<string, unknown>;
+          const was = transitioned as unknown as Record<string, unknown>;
+          for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
+            if (!field.startsWith('--')) record[field] = was[field];
+          }
+          style.willChange |= transitioned.willChange;
+          transferTransitioned(transitioned, style);
+        }
         if (settledParent && !settledOf(style)) noteSettled(style, target);
         if (animated) noteAnimated(style, animated);
         // a `content-visibility` a transition runs brings its own
         // containment, which the cascade settled for the value after
         if (style.contentVisibility !== settled.contentVisibility) {
-          settleContentVisibility(style);
+          settleContentVisibility(
+            style,
+            !pseudo &&
+              style.contentVisibility === 'auto' &&
+              !!this.autoSkipped?.(el),
+          );
         }
         // and the transition origin is over the position fallback origin
         // too: what a transition sets now, each position option has
@@ -10051,7 +10289,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last);
+        value = addRegistered(syntax, value, last, true);
       }
     }
     return value;
@@ -10352,6 +10590,12 @@ export class Cascade {
       }
     }
     const zoom = style.effectiveZoom;
+    // the initial values that are lengths are at the element's zoom too: a
+    // border it leaves at `medium` is 3px at its zoom (CSS Viewport 1, 5),
+    // and so is one an `initial` names
+    const initial =
+      zoom === 1 ? this.initial : initialAtZoom(this.initial, zoom);
+    if (initial !== this.initial) takeZoomedInitials(style, initial);
 
     // The unit context has to be built twice: once with the parent's font
     // size, so a `font-size: 1.2em` in the cascade resolves against the
@@ -10385,7 +10629,7 @@ export class Cascade {
       em: parentStyle.fontSize,
       rem: rootStyle.fontSize * rootZoom,
       remRead: this._remRead,
-      initial: this.initial,
+      initial,
       rootElement: this._isRoot(el),
       uaSets: this._uaSets,
       reverted: roll ? () => this._reverted(roll) : undefined,
@@ -10648,7 +10892,10 @@ export class Cascade {
     settleOverflow(style);
     settleOutline(style, this.look, this.scale * zoom);
     settleContainer(style);
-    settleContentVisibility(style);
+    settleContentVisibility(
+      style,
+      own && style.contentVisibility === 'auto' && !!this.autoSkipped?.(el),
+    );
     settleDecorationInset(style, this.scale * zoom);
     // after the containment, which keeps a body's `overflow` its own
     if (own && (el.name.length === 4 || isXmlDocument(el.parent))) {
@@ -10917,6 +11164,9 @@ export class Cascade {
         );
       }
       return;
+    }
+    if (this._styling && INHERIT_VALUE.test(d.value)) {
+      INHERITS_EXPLICITLY.add(this._styling);
     }
     if (!d.vars) {
       applyDeclaration(style, parentStyle, d.prop, d.value, ctx);
@@ -11731,8 +11981,8 @@ export class Cascade {
             try {
               // what it finds above an element depends on which copy it is
               // in, so none of it is kept
-              indexed.inCopy = compileSelector(
-                rule.selector,
+              indexed.inCopy = compileRule(
+                rule,
                 this._copyAdapter,
                 this._pseudos,
                 false,
@@ -11747,8 +11997,8 @@ export class Cascade {
           if (!indexed.compiled) {
             indexed.compiled = true;
             try {
-              indexed.match = compileSelector(
-                rule.selector,
+              indexed.match = compileRule(
+                rule,
                 this._adapter,
                 this._pseudos,
                 true,
@@ -11764,6 +12014,7 @@ export class Cascade {
           match = indexed.match;
         }
         if (!match || !match(el)) continue;
+        const proximity = rule.scope ? SCOPE_PROXIMITY : Infinity;
         if (indexed.host !== null && !indexed.host(tree.root!.host)) continue;
         if (
           rule.containers !== undefined &&
@@ -11775,7 +12026,7 @@ export class Cascade {
         matched?.push(indexed.id);
         if (out === null) continue;
         const origin = rule.order < 0 ? Origin.UserAgent : Origin.Author;
-        pushRule(out, rule, origin, tree.depth, tree.root);
+        pushRule(out, rule, origin, tree.depth, tree.root, proximity);
       }
     };
 
@@ -13342,6 +13593,7 @@ function pushRule(
   origin: Origin,
   context = 0,
   tree: ShadowRoot | null = null,
+  proximity = Infinity,
 ): void {
   let hasImportant = false;
   for (const d of rule.declarations) {
@@ -13360,6 +13612,7 @@ function pushRule(
       order: rule.order,
       declarations: rule.declarations,
       only: -1,
+      ...(proximity !== Infinity && { proximity }),
     });
     return;
   }
@@ -13380,6 +13633,7 @@ function pushRule(
       order: rule.order,
       declarations: rule.declarations,
       only: i,
+      ...(proximity !== Infinity && { proximity }),
     });
   }
 }
@@ -13415,6 +13669,11 @@ function byCascade(a: Candidate, b: Candidate): number {
     if (by !== 0) return a.origin >= Origin.AuthorImportant ? -by : by;
   }
   if (a.specificity !== b.specificity) return a.specificity - b.specificity;
+  // the nearer scope's root wins, after specificity (CSS Cascade 6, 6.2)
+  if (a.proximity !== b.proximity) {
+    const by = (b.proximity ?? Infinity) - (a.proximity ?? Infinity);
+    if (by !== 0) return by;
+  }
   return a.order - b.order;
 }
 

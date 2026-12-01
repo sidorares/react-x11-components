@@ -1050,6 +1050,25 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('document.write once the parse is over opens the document and replaces it, but not from a module or a script from a file as they run', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body><p id="a">a</p>' +
+      // a module's own run, and an async script's, write nothing (HTML's
+      // ignore-destructive-writes counter): the document stays
+      '<script type="module">document.write("<p id=m>m</p>");</script>' +
+      '<script async src="late.js"></script>' +
+      '<script>addEventListener("load", function () { setTimeout(function () {' +
+      '  if (document.getElementById("m") || document.getElementById("x")) return;' +
+      '  document.write("<p id=w>written</p>"); document.close();' +
+      '}, 30) });</script></body></html>',
+    { scripts: { 'late.js': 'document.write("<p id=x>x</p>");' } },
+  );
+  const end = Date.now() + 3000;
+  while (!doc.byId('w') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('w'), 'written');
+  assert.equal(doc.byId('a'), null, 'the document was replaced');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -11194,6 +11213,23 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   );
   // a fragment the page navigated to is told to the host, as it was
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
+});
+
+test('a Location navigation in pageshow replaces the entry, since the document is not completely loaded until pageshow is told', async () => {
+  // HTML 13.2.7, "the end": pageshow is told after load and before the
+  // document is completely loaded, so a navigation either handler makes
+  // replaces (HTML 7.2.4, "Location-object navigate"); WPT's
+  // replace-before-load/*-during-pageshow read it
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onload = function () { location.hash = "a"; r.push(history.length); };' +
+      'onpageshow = function () { location.hash = "b"; r.push(history.length);' +
+      '  setTimeout(function () { location.hash = "c"; r.push(history.length);' +
+      '    document.getElementById("out").textContent = r.join("|"); }, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), '1|1|2');
 });
 
 test('a fragment navigation tells popstate at once, and hashchange a task on, only where the fragment changed', async () => {

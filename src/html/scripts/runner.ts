@@ -367,6 +367,13 @@ export class ScriptRunner {
       this.host.creator = popup.creator;
       this.host.creatorOrigin = popup.creatorOrigin;
       this.host.creatorDocument = popup.creatorDocument;
+    } else if (_link?.frame && ABOUT_BLANK.test(url)) {
+      // a frame's `about:blank` is of the document its frame is in (HTML
+      // 7.1.1): written into, it takes a realm of its own, whose origin is
+      // still that document's, and not the `null` its address says
+      const parent = _link.parent.host;
+      this.host.creator = parent.creator ?? parent.url;
+      this.host.creatorOrigin = parent.opaqueOrigin;
     }
     // a window's flags are every document's it shows, and a host says what a
     // document's own response said of itself
@@ -445,6 +452,9 @@ export class ScriptRunner {
       onTimeout: _options.onTimeout,
       log: _options.log,
       settled: () => this.host.settled(),
+      evaluating: (on) => {
+        this.host.ignoreWrites += on ? 1 : -1;
+      },
       // what a module imports is another origin's only by its leave
       // an `import()` a classic script makes as it runs is made under its
       // element's referrer policy (HTML 8.1.5.1, its fetch options)
@@ -1795,6 +1805,9 @@ export class ScriptRunner {
     this.host.writing = writes ? request.element : null;
     const outer = this._executing;
     this._executing = request.element;
+    // one from a file writes nothing that would replace the document
+    // (HTML's ignore-destructive-writes counter)
+    if (request.src) this.host.ignoreWrites++;
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns
@@ -1806,6 +1819,7 @@ export class ScriptRunner {
         request.src ? null : inlineAt(request.element),
       );
     } finally {
+      if (request.src) this.host.ignoreWrites--;
       this.host.writing = null;
       this._executing = outer;
     }
