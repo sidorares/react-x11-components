@@ -5699,8 +5699,9 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
   assert.strictEqual(style.columnRule.width, 8);
   assert.deepStrictEqual(style.borderImage.outset, [10, 10, 10, 10]);
   assert.strictEqual(style.textDecorationThickness, 4);
-  const circle = (style.shapeOutside as { basic: { r: number; at: number[] } })
-    .basic;
+  const circle = (
+    style.shapeOutside as unknown as { basic: { r: number; at: number[] } }
+  ).basic;
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
 });
 
