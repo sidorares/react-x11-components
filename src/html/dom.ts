@@ -791,6 +791,16 @@ const PRELOAD_KINDS: Record<string, PreloadKind> = {
   font: 'font',
 };
 
+/** A `rel` attribute's keywords, lower-cased: its value split on ASCII
+ *  white space, which a vertical tab is not (HTML 2.3.8, "split a string
+ *  on ASCII whitespace"). */
+export function relTokens(value: string | undefined): string[] {
+  return (value ?? '')
+    .toLowerCase()
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean);
+}
+
 /**
  * What a `<link>` preloads (`rel=preload`, HTML 4.6.7.12): null for no
  * preload, one that is a sheet's link too, one whose `media` holds nowhere,
@@ -2895,16 +2905,6 @@ const ENABLED_LINKS = new WeakSet<Element>();
 /** A `<link>`'s `disabled` attribute taken off: explicitly enabled. */
 export function enableLink(el: Element): void {
   ENABLED_LINKS.add(el);
-}
-
-/** A `rel` attribute's keywords, lower-cased: its value split on ASCII
- *  white space, which a vertical tab is not (HTML 2.3.8, "split a string
- *  on ASCII whitespace"). */
-export function relTokens(value: string | undefined): string[] {
-  return (value ?? '')
-    .toLowerCase()
-    .split(/[\t\n\f\r ]+/)
-    .filter(Boolean);
 }
 
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
