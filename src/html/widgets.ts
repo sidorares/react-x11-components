@@ -94,6 +94,7 @@ import {
   optionElements,
   optionValue,
   radioGroup,
+  radioGroupInOrder,
   rangeValue,
   selectOf,
   setIndeterminate,
@@ -157,6 +158,9 @@ export interface Forms {
   ): { widgets: ReactNode[]; message: ReactNode };
   /** Give a control's widget the focus; false where it has none mounted. */
   focusControl(el: Element): boolean;
+  /** An arrow key on a radio button: the next one of its group, or the
+   *  one before, focused and checked. False where it is no radio's. */
+  radioStep(el: Element, forward: boolean): boolean;
   /** The control whose widget `node` is, or is in, or null. */
   controlOf(node: DrawnNode | null): Element | null;
   /** Something the document draws, activated from the keyboard: a
@@ -973,6 +977,24 @@ export function useForms(options: FormsOptions): Forms {
       };
     },
     focusControl: (el) => widgets.focus(el),
+    // HTML 4.10.5.1.18 leaves the keys to the platform; every engine moves
+    // through the group in tree order, wrapping, past what is disabled,
+    // and checks what it lands on with a click
+    radioStep: (el, forward) => {
+      if (tagOf(el) !== 'input' || inputType(el) !== 'radio') return false;
+      const group = radioGroupInOrder(el);
+      const at = group.indexOf(el);
+      if (at < 0 || group.length < 2) return false;
+      for (let i = 1; i < group.length; i += 1) {
+        const next =
+          group[(at + (forward ? i : group.length - i)) % group.length];
+        if (attr(next, 'disabled') !== undefined || isDisabled(next)) continue;
+        widgets.focus(next);
+        checkRadio(next, { detail: 0 });
+        return true;
+      }
+      return false;
+    },
     controlOf: (node) => widgets.elementOf(node),
     value: (el) => controlState(el, forms),
     setValue: (el, value) => {

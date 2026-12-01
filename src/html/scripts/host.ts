@@ -282,6 +282,7 @@ import {
   constraintErrors,
   copySelectedness,
   optionElements,
+  radioGroup,
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
@@ -5601,6 +5602,21 @@ export class DomHost {
    *  attribute `:checked` reads. */
   private _toldSelectedness(changes: readonly HtmlChange[]): void {
     for (const change of changes) this._tell(change.target, change);
+  }
+
+  /** A radio whose group changed: where it is checked, the other radios
+   *  of the group it is in now are unchecked, as a script's `checked =
+   *  false` would leave them, dirty. */
+  private _radioRegrouped(el: Element): void {
+    if (!/^radio$/i.test((el.attribs.type ?? '').trim())) return;
+    if (this._handle.controlValue(el) !== true) return;
+    for (const other of radioGroup(el)) {
+      if (this._handle.controlValue(other) !== true) continue;
+      if (!this._checkedDefaults.has(other)) {
+        this._checkedDefaults.set(other, other.attribs.checked ?? null);
+      }
+      this._handle.setControlValue(other, false);
+    }
   }
 
   /** A dirty box's `checked` attribute set or taken away: its default
@@ -10965,6 +10981,17 @@ export class DomHost {
         namespaceOf(target) === XHTML_NS
       ) {
         this._detailsChanged(target, name, oldValue);
+      }
+      // a radio button's group changed under it (HTML 4.10.5.1.18): its
+      // name, its form owner or its type, which made it a radio. Checked
+      // still, it unchecks the others of the group it is in now
+      if (
+        (name === 'type' || name === 'name' || name === 'form') &&
+        target instanceof Element &&
+        target.name === 'input' &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._radioRegrouped(target);
       }
       if (
         isImage(target) &&
