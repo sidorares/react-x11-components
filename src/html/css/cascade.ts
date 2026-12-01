@@ -5099,9 +5099,28 @@ export class Cascade {
   readonly initial: ComputedStyle;
   readonly look: RootLook;
   /** Viewport width the media queries were evaluated at, in device pixels
-   *  like every other length here. */
-  viewportWidth: number;
-  viewportHeight: number;
+   *  like every other length here. A move of either moves
+   *  `highlightGeneration`: a custom highlight's style is worked out as it
+   *  is painted, and a `vw` or a `cqw` with no container in it is the
+   *  viewport's, which kept it at the size it had. */
+  get viewportWidth(): number {
+    return this._viewportWidth;
+  }
+  set viewportWidth(width: number) {
+    if (width === this._viewportWidth) return;
+    this._viewportWidth = width;
+    this.highlightGeneration += 1;
+  }
+  get viewportHeight(): number {
+    return this._viewportHeight;
+  }
+  set viewportHeight(height: number) {
+    if (height === this._viewportHeight) return;
+    this._viewportHeight = height;
+    this.highlightGeneration += 1;
+  }
+  private _viewportWidth = 0;
+  private _viewportHeight = 0;
   /** Whether the desktop has asked for less motion, which
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
