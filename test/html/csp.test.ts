@@ -162,7 +162,7 @@ test("an element whose attribute names or holds a script, a style or a link is n
   const nonceOf = (attribs: Record<string, string>) =>
     cspNonceOf({ attribs: { nonce: 'n', ...attribs } });
   assert.equal(nonceOf({ title: 'fine' }), 'n');
-  for (const attribs of [
+  for (const attribs of <Record<string, string>[]>[
     { title: '<script' },
     { title: 'aa<sTylEbb' },
     { title: 'cc<lInKdd' },
