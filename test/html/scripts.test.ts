@@ -165,7 +165,11 @@ async function hosted(
       | Promise<string>
       | ((type?: ValueModule) => LoadedScript | null)
     >;
-    answer?: (request: FetchRequest) => FetchResponse | null;
+    /** What the network answers, and the signal that aborts the request. */
+    answer?: (
+      request: FetchRequest,
+      signal?: { readonly aborted: boolean },
+    ) => FetchResponse | null;
     sheets?: Record<string, string>;
     held?: HeldSheets;
     videos?: boolean;
@@ -241,9 +245,9 @@ async function hosted(
     go: () => {},
     log: (level, text) => void out.logs.push(`${level}: ${text}`),
     title: () => {},
-    fetch: async (request) => {
+    fetch: async (request, signal) => {
       out.fetched.push(request);
-      const response = options.answer?.(request);
+      const response = options.answer?.(request, signal);
       if (!response) throw new Error('no answer');
       return response;
     },
@@ -3456,6 +3460,37 @@ test("a keepalive request's quota is held until its body is in, not until its he
     await settled(doc, 'out', (t) => t.includes('after'), 15000),
     'headers|TypeError|after',
     doc.logs.join('\n'),
+  );
+});
+
+test('a keepalive request a page makes as it goes outlives it, and one that is not keepalive is let go', async () => {
+  const signals = new Map<string, { readonly aborted: boolean } | undefined>();
+  const doc = await hosted(
+    '<script>' +
+      'addEventListener("pagehide", function () {' +
+      '  fetch("plain", { method: "POST", body: "a" });' +
+      '  fetch("beacon", { method: "POST", body: "b", keepalive: true });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request, signal) => {
+        signals.set(new URL(request.url).pathname, signal);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+        };
+      },
+    },
+  );
+  await doc.result.unmount();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(
+    [...signals].map(([path, signal]) => `${path} ${signal?.aborted}`),
+    ['/dir/plain true', '/dir/beacon false'],
   );
 });
 

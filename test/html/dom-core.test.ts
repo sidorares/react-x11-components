@@ -48,6 +48,29 @@ test('an element’s part names are a token list over its part attribute', async
   assert.deepEqual(out, [[0, true], 'a b', 'c d', ['c', 'd'], true]);
 });
 
+test(':link is an <a> or an <area> with an href, and :required a control required applies to', async () => {
+  // HTML 16.1; WPT selectors/pseudo-classes/link and required-optional-hidden
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend',
+       '<a id="a1" href="x"></a><area id="a2" href="x"><link id="a3" href="x">' +
+       '<a id="a4"></a><input id="i1" required><input id="i2" type="hidden" required>' +
+       '<input id="i3" type="checkbox" required>');
+     var links = Array.from(document.querySelectorAll(':link, :any-link'),
+       function (e) { return e.id; });
+     var i2 = document.getElementById('i2');
+     var req = [i2.matches(':required'), i2.matches(':optional')];
+     i2.type = 'text';
+     req.push(i2.matches(':required'),
+       document.getElementById('i1').matches(':required'),
+       document.getElementById('i3').matches(':required'));
+     return [links, req];`,
+  );
+  assert.deepEqual(out, [
+    ['a1', 'a2'],
+    [false, true, true, true, true],
+  ]);
+});
+
 test('a class list is an ordered set of the attribute’s tokens', async () => {
   const out = await inPage(
     `var el = document.createElement('p');
@@ -87,6 +110,32 @@ test('a class list is an ordered set of the attribute’s tokens', async () => {
     'a b',
     false,
     'TypeError',
+  ]);
+});
+
+test('a date and time is read normalized, and a list of addresses stripped address by address', async () => {
+  // HTML 2.3.5.5 and 4.10.5.1.5; WPT forms/the-input-element/datetime-local
+  // and email
+  const out = await inPage(
+    `function v(type, value, multiple) {
+       var i = document.createElement('input'); i.type = type;
+       if (multiple) i.multiple = true;
+       i.value = value; return i.value;
+     }
+     return [v('datetime-local', '2014-01-01 11:11'),
+       v('datetime-local', '2014-01-01T00:00:00.000'),
+       v('datetime-local', '2022-04-19T12:34:56.010'),
+       v('datetime-local', '2022-04-19T12:34:05'),
+       v('email', ' a@b.c , d@e.f ', true),
+       v('email', ' a@b.c ')];`,
+  );
+  assert.deepEqual(out, [
+    '2014-01-01T11:11',
+    '2014-01-01T00:00',
+    '2022-04-19T12:34:56.01',
+    '2022-04-19T12:34:05',
+    'a@b.c,d@e.f',
+    'a@b.c',
   ]);
 });
 
@@ -154,6 +203,30 @@ test('replaceChild and a fragment each make the records a browser makes', async 
       [false, 2, 0],
     ],
     [[1, 3]],
+  ]);
+});
+
+test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
+  // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
+  const out = await inPage(
+    `var form = document.createElement('form');
+     var t = document.createElement('textarea');
+     t.name = 't'; t.cols = 10; form.append(t); document.body.append(form);
+     t.textContent = 'a\\nb\\rc\\r\\nd';
+     var plain = [t.value, new FormData(form).get('t')];
+     t.setAttribute('wrap', 'HaRd');
+     t.value = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+     var cut = new FormData(form).get('t');
+     t.value = 'Some text that is too long';
+     var words = new FormData(form).get('t');
+     t.value = words;
+     return [plain, cut, words, new FormData(form).get('t') === words];`,
+  );
+  assert.deepEqual(out, [
+    ['a\nb\nc\nd', 'a\nb\nc\nd'],
+    'ABCDEFGHIJ\nKLMNOPQRST\nUVWXYZ',
+    'Some text \nthat is \ntoo long',
+    true,
   ]);
 });
 
@@ -364,6 +437,21 @@ test('a custom element’s internals have ARIA, and its form value is submitted'
       ['b', '2'],
     ],
   ]);
+});
+
+test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
+  // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend',
+       '<datalist id="dl"></datalist><p id="p"></p><datalist id="p"></datalist>' +
+       '<input id="a" list="dl"><input id="b" list="p"><input id="c" list="nope">' +
+       '<input id="d" type="hidden" list="dl"><input id="e">');
+     return ['a', 'b', 'c', 'd', 'e'].map(function (id) {
+       var l = document.getElementById(id).list;
+       return l ? l.id : l;
+     });`,
+  );
+  assert.deepEqual(out, ['dl', null, null, null, null]);
 });
 
 test('a wheel or touch listener on the page as a whole is passive, and isTrusted is each event’s own accessor', async () => {

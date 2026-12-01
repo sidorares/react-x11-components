@@ -279,6 +279,41 @@ function notAColour(prop: string, value: string): boolean {
   );
 }
 
+/** `overflow-clip-margin` as `el.style` keeps it (`specifiedValue`); null
+ *  for a value it does not take. */
+function clipMarginSpecified(value: string): string | null {
+  let box: string | null = null;
+  let length: string | null = null;
+  for (const part of splitValue(value).filter(Boolean)) {
+    const lower = part.toLowerCase();
+    if (/^(?:content|padding|border)-box$/.test(lower)) {
+      if (box !== null) return null;
+      box = lower;
+      continue;
+    }
+    if (length !== null) return null;
+    if (/^[a-z-]+\(/i.test(part)) {
+      const math = specifiedMath('overflow-clip-margin', part);
+      if (!math) return null;
+      length = math;
+      continue;
+    }
+    const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-z]*)$/i.exec(
+      part,
+    );
+    if (!m) return null;
+    const n = Number(m[1]);
+    if (!m[2]) {
+      if (n !== 0) return null;
+      length = '0px';
+    } else length = `${Object.is(n, -0) ? 0 : n}${m[2].toLowerCase()}`;
+  }
+  if (box === null && length === null) return null;
+  const nothing = length === null || /^[+-]?0+(?:\.0*)?[a-z]+$/.test(length);
+  if (box === null || box === 'padding-box') return length ?? '0px';
+  return nothing ? box : `${box} ${length}`;
+}
+
 /** `overflow`'s two axes, the second the first's where it is left out;
  *  null for a value it does not take. */
 function overflowAxes(value: string): [string, string] | null {
@@ -419,6 +454,14 @@ export function specifiedValue(
     const axes = overflowAxes(word);
     if (!axes) return null;
     return axes[0] === axes[1] ? axes[0] : axes.join(' ');
+  }
+  // `overflow-clip-margin` is its box first, left out where it is the
+  // padding box, and its length, left out where it is nothing beside
+  // another box (CSS Overflow 4, 3.2, as Chromium writes it)
+  if (name === 'overflow-clip-margin') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    return clipMarginSpecified(word);
   }
   // `contain-intrinsic-size` whose two halves say the same is the one
   // (CSS Sizing 4, 5.3: "5px 5px" is "5px"); anything else goes on

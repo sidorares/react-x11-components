@@ -10,6 +10,7 @@ import { Html } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { timerClock } from '../../src/html/scripts/host.js';
+import { holdClock } from '../held-clock.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -20,6 +21,11 @@ test('a 0ms timeout runs before a 1ms one set ahead of it, and a nesting past fi
   // what each timer is armed to wait, as the host asks the clock for it:
   // the clamp is a delay asked for, which no wall clock need measure, and
   // which a busy runner's late timers cannot hide
+  //
+  // and the clock held, so that no time passes as the page sets its three
+  // timers: on the wall clock, a runner slow enough to take 2ms over them
+  // had the 2ms one genuinely due first
+  const held = holdClock(t, timerClock);
   const armed: number[] = [];
   const arm = timerClock.arm.bind(timerClock);
   t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
@@ -51,9 +57,9 @@ test('a 0ms timeout runs before a 1ms one set ahead of it, and a nesting past fi
     }),
     { backend: 'mock' },
   );
-  const end = Date.now() + 5000;
-  while (!logs.length && Date.now() < end) {
-    await act(() => new Promise((r) => setTimeout(r, 10)));
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
   }
   assert.deepEqual(logs, ['0,1,2']);
   // the nesting's: the five set from timers nested five levels deep or

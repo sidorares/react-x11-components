@@ -16075,9 +16075,31 @@ export function installDom(
   const RealmDate = Date;
 
   const BOX_TYPES = new Set(['checkbox', 'radio']);
+  /** The input types the `list` attribute does not apply to. */
+  const NO_LIST_TYPES = new Set([
+    'hidden',
+    'password',
+    'checkbox',
+    'radio',
+    'file',
+    'submit',
+    'image',
+    'reset',
+    'button',
+  ]);
   class HTMLInputElement extends FormControl {
     // its `type` is `REFLECTED`'s, and an enumerated attribute's
     declare type: string;
+    /** The `<datalist>` its `list` attribute names, the first element of
+     *  that id in its tree, where the attribute applies to its type (HTML
+     *  4.10.5.3.9). */
+    get list(): Any {
+      const id = this.getAttribute('list');
+      if (id === null || NO_LIST_TYPES.has(this.type)) return null;
+      const root = this.getRootNode();
+      const found = root.getElementById ? root.getElementById(id) : null;
+      return found instanceof HTMLDataListElement ? found : null;
+    }
     /** A checkedness goes with an input from type to type (HTML 4.10.5), and
      *  the widget of a box is what holds a box's. Vue's `v-model` sets
      *  `checked` as it makes a radio, ahead of its `type`, and every radio on
@@ -35723,6 +35745,8 @@ export function installDom(
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
             destination: str(request?.destination ?? ''),
+            // what outlives the document that made it (Fetch 2.2.5)
+            ...(probe._keepalive ? { keepalive: true } : {}),
           }),
         );
       };
@@ -41139,6 +41163,28 @@ export function installDom(
     (el instanceof HTMLButtonElement && el.type === 'submit') ||
     (el instanceof HTMLInputElement &&
       ((el as Any).type === 'submit' || (el as Any).type === 'image'));
+  /**
+   * A `<textarea wrap=hard>`'s value as a form sends it (HTML 4.10.11, the
+   * textarea wrapping transformation): each line broken with a line feed so
+   * that none is longer than its `cols`, after a space where one comes early
+   * enough and at `cols` where none does, so that a value sent and put back
+   * is sent the same again. Any other textarea's as it is.
+   */
+  const hardWrapped = (el: Any, value: string): string => {
+    if ((el.getAttribute('wrap') ?? '').toLowerCase() !== 'hard') return value;
+    const cols = Number(el.cols) > 0 ? Number(el.cols) : 20;
+    const out: string[] = [];
+    for (let line of value.split('\n')) {
+      while (line.length > cols) {
+        const space = line.lastIndexOf(' ', cols - 1);
+        const cut = space >= 0 ? space + 1 : cols;
+        out.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+      out.push(line);
+    }
+    return out.join('\n');
+  };
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
@@ -41234,6 +41280,8 @@ export function installDom(
         } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
           // a script's entry list is UTF-8's, whatever the form's encoding
           this.append(name, 'UTF-8');
+        } else if (el instanceof HTMLTextAreaElement) {
+          this.append(name, hardWrapped(el, (el as Any).value));
         } else {
           this.append(name, (el as Any).value);
         }
@@ -42985,6 +43033,18 @@ export function installDom(
     KEY_PATHS_OUT.set(handle, [path, out]);
     return out;
   };
+  /** A value cloned for a store, the transaction inactive while it is
+   *  (IndexedDB 3, 4.5 "add or put", 4.8 "update"): a getter the clone runs
+   *  that asks the store anything is told the transaction is not active. */
+  const idbClone = (tx: Any, value: Any): Any => {
+    const was = tx._active;
+    tx._active = false;
+    try {
+      return structuredCopy(value, new Map());
+    } finally {
+      tx._active = was;
+    }
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -43065,10 +43125,11 @@ export function installDom(
     add(value: Any, key?: Any): Any {
       return this._write(value, key, true);
     }
-    _write(value: Any, key: Any, add: boolean): Any {
+    /** `cloned` is a value a cursor's `update()` cloned already. */
+    _write(value: Any, key: Any, add: boolean, cloned = false): Any {
       this._tx._check(this, true);
       const data = this._data;
-      const clone = structuredCopy(value, new Map());
+      const clone = cloned ? value : idbClone(this._tx, value);
       let theKey: Any = undefined;
       if (data.keyPath !== null) {
         if (key !== undefined) {
@@ -43738,16 +43799,16 @@ export function installDom(
       const store = this._store();
       const primaryKey = this._position.primaryKey;
       let request: Any;
+      // cloned once, and the key path read off the clone, which is what
+      // the store keeps (IndexedDB 3, 4.8: "update")
+      const clone = idbClone(store._tx, value);
       if (store._data.keyPath !== null) {
-        const k = atKeyPath(
-          structuredCopy(value, new Map()),
-          store._data.keyPath,
-        );
+        const k = atKeyPath(clone, store._data.keyPath);
         if (k === undefined || cmpKey(k, primaryKey) !== 0) {
           throw dataError('The value names another key than the record has.');
         }
-        request = store.put(value);
-      } else request = store.put(value, primaryKey);
+        request = store._write(clone, undefined, false, true);
+      } else request = store._write(clone, primaryKey, false, true);
       // its request's source is the cursor (IndexedDB 3, 4.8)
       request._source = this;
       return request;
