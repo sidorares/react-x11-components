@@ -335,6 +335,7 @@ import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
   agentHeaders,
+  corpBlocked,
   corsCheck,
   forbiddenMethod,
   headerOf,
@@ -17716,6 +17717,20 @@ export class DomHost {
       if (response.redirected && request.redirect === 'error') {
         release(response);
         throw new TypeError('Failed to fetch');
+      }
+      // a `no-cors` response another origin keeps from this one, at any
+      // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      if (
+        request.mode === 'no-cors' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+        )
+      ) {
+        release(response);
+        throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
       }
       const location = redirectOf(response.status, response.headers);
       // one that asks to see a redirect, or to be refused one, is so whether
