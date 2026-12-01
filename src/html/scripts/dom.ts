@@ -612,6 +612,17 @@ export function installDom(
     }
   });
 
+  /** The errors a structured clone keeps the kind of (HTML 2.7.3). */
+  const NATIVE_ERRORS = new Set([
+    'Error',
+    'EvalError',
+    'RangeError',
+    'ReferenceError',
+    'SyntaxError',
+    'TypeError',
+    'URIError',
+  ]);
+
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
   class QuotaExceededError extends DOMException {
@@ -38499,7 +38510,44 @@ export function installDom(
    * `DataCloneError` — an `InvalidStateError` for the canvas — before
    * anything is posted. A buffer is `giveUp`'s.
    */
-  const transfersOf = (list: Any[]): Any[] => {
+  const transfersOf = (list: Any[], detachedLater = false): Any[] => {
+    // what is no transferable at all, a `SharedArrayBuffer` and anything
+    // twice, before anything is serialized (HTML 2.7.6, step 4)
+    const listed = new Set<Any>();
+    list.forEach((item, i) => {
+      const tag = Object.prototype.toString.call(item);
+      if (
+        item === null ||
+        (typeof item !== 'object' && typeof item !== 'function') ||
+        item instanceof Node ||
+        item instanceof Blob ||
+        item === G ||
+        item === windowTarget ||
+        tag === '[object Window]' ||
+        tag === '[object SharedArrayBuffer]' ||
+        Array.isArray(item) ||
+        Object.getPrototypeOf(item) === Object.prototype
+      ) {
+        throw new DOMException(
+          `Value at index ${i} does not have a transferable type.`,
+          'DataCloneError',
+        );
+      }
+      if (listed.has(item)) {
+        throw new DOMException(
+          `Value at index ${i} is a duplicate of an earlier value.`,
+          'DataCloneError',
+        );
+      }
+      listed.add(item);
+      // a buffer given up already, where nothing serializes first
+      if (!detachedLater && item instanceof ArrayBuffer && isDetached(item)) {
+        throw new DOMException(
+          `ArrayBuffer at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
     const moving: Any[] = [];
     list.forEach((item, i) => {
       const name =
@@ -38513,23 +38561,9 @@ export function installDom(
                 ? 'MediaStreamTrack'
                 : null;
       if (!name) return;
-      if (
-        item instanceof MessagePort
-          ? item._detached
-          : item instanceof OffscreenCanvas
-            ? item._detached
-            : isTrack(item)
-              ? mediaTransfer.detached(item)
-              : !item._data
-      ) {
+      if (!detachedLater && isDetached(item)) {
         throw new DOMException(
           `${name} at index ${i} is already detached.`,
-          'DataCloneError',
-        );
-      }
-      if (moving.includes(item)) {
-        throw new DOMException(
-          `${name} at index ${i} is a duplicate of an earlier ${name === 'Port' ? 'port' : name}.`,
           'DataCloneError',
         );
       }
@@ -38542,6 +38576,32 @@ export function installDom(
       moving.push(item);
     });
     return moving;
+  };
+  /** Whether a transferable was given up already: a buffer detached, a
+   *  port, a canvas or a track moved, a bitmap closed. */
+  const isDetached = (item: Any): boolean =>
+    item instanceof ArrayBuffer
+      ? (item as Any).detached === true
+      : item instanceof MessagePort
+        ? !!item._detached
+        : item instanceof OffscreenCanvas
+          ? !!item._detached
+          : isTrack(item)
+            ? !!mediaTransfer.detached(item)
+            : item instanceof ImageBitmap
+              ? !item._data
+              : false;
+  /** What a list transfers given up while the message was serialized, or
+   *  before, found once it is (HTML 2.7.6, step 7). */
+  const stillAttached = (list: Any[]): void => {
+    list.forEach((item, i) => {
+      if (isDetached(item)) {
+        throw new DOMException(
+          `Value at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
   };
   /**
    * A port's place taken by `to` (HTML 9.4.4, the transfer steps): `to`
@@ -38568,7 +38628,7 @@ export function installDom(
     message: Any,
     list: Any[],
   ): { data: Any; ports: Any[]; moved: Any[] } => {
-    const moving = transfersOf(list);
+    const moving = transfersOf(list, true);
     // a track is made again here over a port back to where it was, which
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
@@ -38580,7 +38640,10 @@ export function installDom(
         tracks.set(item, out);
         return mediaTransfer.adopt(out.data, out.port);
       }
-      return makeBitmap(item._width, item._height, item._data);
+      // one closed already is refused once the message is serialized
+      return item._data
+        ? makeBitmap(item._width, item._height, item._data)
+        : null;
     });
     let data: Any;
     try {
@@ -38588,6 +38651,7 @@ export function installDom(
         message,
         new Map(moving.map((item, i) => [item, moved[i]])),
       );
+      stillAttached(list);
     } catch (error) {
       for (const out of tracks.values()) out.abort();
       throw error;
@@ -39035,13 +39099,36 @@ export function installDom(
       if (tag === 'Set') {
         return { i: index, t: 'S', e: [...v].map((x) => walk(x)) };
       }
+      if (v instanceof DOMException) {
+        return {
+          i: index,
+          t: 'DE',
+          en: str(v.name),
+          m: str(v.message),
+          qq: v instanceof QuotaExceededError ? v.quota : null,
+          qr: v instanceof QuotaExceededError ? v.requested : null,
+        };
+      }
+      // one of the native errors by its name, else an `Error`, with its own
+      // message, its cause and its stack (HTML 2.7.3, StructuredSerialize).
+      // Its name is `en`: `n` is a number's to `make`
       if (tag === 'Error') {
+        const own = (key: string): Any => {
+          const d = Object.getOwnPropertyDescriptor(v, key);
+          return d && 'value' in d ? d : undefined;
+        };
+        const name = v.name;
+        const message = own('message');
+        const stack = own('stack');
+        const cause = own('cause');
         return {
           i: index,
           t: 'E',
-          n: str(v.name),
-          m: str(v.message),
-          k: v.stack === undefined ? undefined : str(v.stack),
+          en: NATIVE_ERRORS.has(name) ? name : 'Error',
+          m: message ? str(message.value) : undefined,
+          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          c: cause ? walk(cause.value) : undefined,
+          hc: !!cause,
         };
       }
       if (
@@ -39334,14 +39421,31 @@ export function installDom(
           for (const x of v.e) out.add(make(x));
           return out;
         case 'E': {
-          const Kind = (G as Any)[v.n];
-          out =
-            typeof Kind === 'function' && Kind.prototype instanceof Error
-              ? new Kind(v.m)
-              : new Error(v.m);
-          if (v.k !== undefined) out.stack = v.k;
-          break;
+          const Kind = NATIVE_ERRORS.has(v.en) ? (G as Any)[v.en] : Error;
+          out = v.m === undefined ? new Kind() : new Kind(str(v.m));
+          made[v.i] = out;
+          const hidden = (key: string, value: Any): void =>
+            void Object.defineProperty(out, key, {
+              value,
+              writable: true,
+              configurable: true,
+              enumerable: false,
+            });
+          if (typeof v.k === 'string') hidden('stack', v.k);
+          if (v.hc) hidden('cause', make(v.c));
+          return out;
         }
+        case 'DE':
+          // a `DOMException`, by its name and message (Web IDL 3.14.1), and
+          // a `QuotaExceededError` with its quota and what was requested
+          out =
+            v.en === 'QuotaExceededError'
+              ? new QuotaExceededError(str(v.m), {
+                  ...(v.qq !== null && { quota: v.qq }),
+                  ...(v.qr !== null && { requested: v.qr }),
+                })
+              : new DOMException(str(v.m), str(v.en));
+          break;
         case 'P':
           out = Object(make(v.v));
           break;
