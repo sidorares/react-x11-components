@@ -6951,8 +6951,16 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
     return items;
   }
   // where each text item gets room, after which of its code units
-  const spaced = new Map<number, number[]>();
-  let prev: { item: number; at: number; kind: 0 | 1 | 2 | 3 } | null = null;
+  // where each text item gets room: after which of its code units, and
+  // from where the cluster that ends there starts in it, or -1 where its
+  // base is in an item before
+  const spaced = new Map<number, [number, number][]>();
+  let prev: {
+    item: number;
+    at: number;
+    base: number;
+    kind: 0 | 1 | 2 | 3;
+  } | null = null;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind === 'atomic') {
@@ -6967,7 +6975,14 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       const kind = autospaceClass(ch);
       if (kind === -1) {
         // a mark goes with its base, and the room after both
-        if (prev) prev = { item: i, at: next - 1, kind: prev.kind };
+        if (prev) {
+          prev = {
+            item: i,
+            at: next - 1,
+            base: prev.item === i ? prev.base : -1,
+            kind: prev.kind,
+          };
+        }
       } else {
         if (prev && kind && prev.kind && (prev.kind === 1) !== (kind === 1)) {
           const other = prev.kind === 1 ? kind : prev.kind;
@@ -6980,10 +6995,10 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
           ) {
             let list = spaced.get(prev.item);
             if (!list) spaced.set(prev.item, (list = []));
-            list.push(prev.at);
+            list.push([prev.base, prev.at]);
           }
         }
-        prev = { item: i, at: next - 1, kind };
+        prev = { item: i, at: next - 1, base: at, kind };
       }
       at = next;
     }
@@ -7023,13 +7038,15 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       });
       from = to;
     };
-    for (const last of list) {
-      // the character the room is after, alone in its run: its code point,
-      // whose low surrogate `last` may be
+    for (const [base, last] of list) {
+      // the character the room is after, alone in its run: its cluster,
+      // its marks with it, since the engine puts no spacing after a mark
+      // alone; or its code point, whose low surrogate `last` may be, where
+      // the cluster's base is in an item before
       const end = last + 1;
       const pair = end >= 2 && (run.text.codePointAt(end - 2) ?? 0) > 0xffff;
       const width = pair ? 2 : 1;
-      push(end - width, 0);
+      push(base >= 0 ? base : end - width, 0);
       // letter spacing comes after each code unit's glyph, and a pair is one
       push(end, room);
     }
