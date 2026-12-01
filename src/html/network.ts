@@ -114,8 +114,11 @@ import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
 import {
   fetchIsRuntimes,
+  fetchModeOf,
+  keepingFetchMode,
   loadHttp2Fetch,
   loadHttp2WebSocket,
+  runtimeDispatcher,
   webSocketIsRuntimes,
 } from './undici.js';
 import {
@@ -911,9 +914,9 @@ export class HtmlNetwork {
       throw new NetworkError('This runtime has no fetch.', 'ERR_FAILED');
     }
     // the runtime's `fetch` writes its own `Sec-Fetch-Mode` over this one,
-    // `cors` whatever the request is (nodejs/undici#1305): handed undici as a
-    // mode, `navigate` throws and `no-cors` drops the headers it does not
-    // safelist, so the field says less than it should here and no more
+    // `cors` whatever the request is and to insecure URLs as well
+    // (nodejs/undici#1305), so it is handed a dispatcher that puts this
+    // one's back, or takes it out, as the request leaves (`keepingFetchMode`)
     //
     // and it adds `Pragma` and `Cache-Control: no-cache` to a request with a
     // validator, as Fetch has a browser do (4.6, "HTTP-network-or-cache
@@ -921,9 +924,17 @@ export class HtmlNetwork {
     // its own cache's: `force-cache`, which no `fetch` without a cache reads
     // past that step, leaves the request as it is
     const { streamedBody, ...sent } = init;
-    const rest = CONDITIONAL.some((name) => name in sent.headers)
+    const cached = CONDITIONAL.some((name) => name in sent.headers)
       ? { ...sent, cache: 'force-cache' as const }
       : sent;
+    // so the runtime's is handed a dispatcher that puts this one's back
+    const own = !http2 && fetchIsRuntimes() ? runtimeDispatcher() : null;
+    const rest = own
+      ? {
+          ...cached,
+          dispatcher: keepingFetchMode(own, fetchModeOf(sent.headers)),
+        }
+      : cached;
     if (!streamedBody || rest.body === undefined) {
       return runtimeFetch(url, rest);
     }
