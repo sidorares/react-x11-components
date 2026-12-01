@@ -286,6 +286,49 @@ const FOREIGN_COPIES = new WeakMap<Element, Element>();
  * element alone, drawn from `solo`: a tree of the copy's ids, undrawn in a
  * `<defs>`, and the element in groups that hand on what it inherits.
  */
+/** Whether a basic shape, a path or an image is of no geometry, which
+ *  disables its rendering (SVG 2, 9.1–9.7, 10.4): a filter it names draws
+ *  nothing either (css/filter-effects/svg-empty-element-with-filter-001). */
+function rendersNothing(
+  name: string,
+  attribs: Record<string, string>,
+): boolean {
+  const zero = (key: string, absent = true): boolean => {
+    const v = attribs[key];
+    if (v === undefined) return absent;
+    const n = parseFloat(v);
+    return !(n > 0);
+  };
+  // geometry a `style` gives it is read elsewhere: no claim about it here
+  if (/\b(?:width|height|r|rx|ry|d|points)\s*:/.test(attribs.style ?? '')) {
+    return false;
+  }
+  switch (name) {
+    case 'rect':
+      return zero('width') || zero('height');
+    case 'image':
+      // an absent size is the image's own
+      return zero('width', false) || zero('height', false);
+    case 'circle':
+      return zero('r');
+    case 'ellipse':
+      return (
+        (zero('rx', false) && zero('ry', false)) ||
+        (attribs.rx !== undefined && zero('rx')) ||
+        (attribs.ry !== undefined && zero('ry'))
+      );
+    case 'path': {
+      const d = (attribs.d ?? '').trim();
+      return d === '' || d === 'none';
+    }
+    case 'polygon':
+    case 'polyline':
+      return !(attribs.points ?? '').trim();
+    default:
+      return false;
+  }
+}
+
 export interface DrawingFilter {
   /** The element, as the document has it. */
   element: Element;
@@ -3146,6 +3189,9 @@ function copyTree(
     // that does what comes after the filter (`DrawingFilter`)
     let list = el !== root ? filterListOf(attribs, size, viewport) : null;
     if (list && !(filtering ??= drawsForeignObjects())) list = null;
+    // a shape of no geometry is not rendered, and nor is its filter's
+    // result (SVG 2, 9.1: a rect's zero width disables rendering)
+    if (list && rendersNothing(localName(el.name), attribs)) list = null;
     const filters = new Map<string, Element>();
     for (const f of list ?? []) {
       if (f.fn !== 'url') continue;

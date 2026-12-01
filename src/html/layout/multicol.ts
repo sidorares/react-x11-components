@@ -42,7 +42,15 @@
  */
 import { CONTAIN_LAYOUT, CONTAIN_SIZE, scrolls } from '../css/style.js';
 import { AUTO, gapOf } from '../css/values.js';
-import { contained, establishesBFC, forgetOwnLayout, moveTo } from './block.js';
+import {
+  columnLineTrim,
+  contained,
+  establishesBFC,
+  firstFormattedLine,
+  forgetOwnLayout,
+  moveTo,
+} from './block.js';
+import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
   COLUMN_BOXES,
@@ -1196,6 +1204,9 @@ interface Filled {
   /** How far down each column its content starts, for the start edges of
    *  the boxes the break before it fell inside that clone them. */
   lifts: number[];
+  /** How far up each column its content starts, for what `text-box-trim`
+   *  takes off the line at its top (`Clones.trimStart`). */
+  trims: number[];
   /** Where each break falls, for the boxes it clones the edges of. */
   ats: number[];
   /** The boxes whose room a break inside them took some of (`Room`). */
@@ -1219,6 +1230,12 @@ interface Clones {
    *  that ends there is not broken by it. */
   start(at: number, inside: boolean, y: number): number;
   end(at: number, inside: boolean, y: number): number;
+  /** What `text-box-trim` takes off the top of a column that starts with
+   *  group `at`, and off the foot of one that ends with group `i`
+   *  (`trimmedColumns`): a line's half leading, which the column has the
+   *  room of. */
+  trimStart?(at: number): number;
+  trimEnd?(i: number): number;
 }
 
 /** The most columns content is set in: past it, the rest stays in the
@@ -1265,17 +1282,28 @@ function fill(
    *  for the end edges it clones. */
   const drop = (at: number, inside: boolean, y = 0): number =>
     clones && at < groups.length ? clones.end(at, inside, y) : 0;
+  /** What a column ending with a group takes off its foot, for the
+   *  `text-box-trim` of the line it is. */
+  const trimEnd = (i: number): number =>
+    clones?.trimEnd && i >= 0 ? clones.trimEnd(i) : 0;
+  const trimStart = (at: number): number =>
+    clones?.trimStart && at < groups.length ? clones.trimStart(at) : 0;
+  const trims = [trimStart(0)];
   let shortage = Infinity;
   let over = false;
   let head = 0;
-  let columnTop = top;
+  let columnTop = top + trims[0];
   /** Whether the group at the column's head is one the column before
    *  cut: it goes on from the column's top. */
   let goesOn = false;
   let i = 0;
   const missed = (index: number): void => {
     const by =
-      groups[index].bottom + drop(index + 1, false) - columnTop - height;
+      groups[index].bottom +
+      drop(index + 1, false) -
+      trimEnd(index) -
+      columnTop -
+      height;
     if (by > EPS && by < shortage) shortage = by;
   };
   /** Whether nothing with a height has been set in the column before a
@@ -1317,13 +1345,15 @@ function fill(
       slacks.push({ y: from, slack: Math.max(0, columnTop + height - from) });
     }
     const lift = clones ? clones.start(at, inside, y) : 0;
+    const trim = inside ? 0 : trimStart(at);
     ats.push(y);
     starts.push(at);
     tops.push(from);
     cut.push(inside);
     lifts.push(lift);
+    trims.push(trim);
     head = at;
-    columnTop = from - lift;
+    columnTop = from - lift + trim;
     goesOn = inside;
     i = at;
     if (heightOf) height = heightOf(starts.length - 1);
@@ -1547,7 +1577,8 @@ function fill(
       continue;
     }
     if (
-      group.bottom + drop(i + 1, false) - columnTop <= height + EPS ||
+      group.bottom + drop(i + 1, false) - trimEnd(i) - columnTop <=
+        height + EPS ||
       // nothing at all, which takes no room wherever it is
       group.bottom - group.top <= EPS ||
       starts.length >= MOST_COLUMNS
@@ -1667,6 +1698,7 @@ function fill(
     shortage,
     over,
     lifts,
+    trims,
     ats,
     taken,
     lanes,
@@ -1756,6 +1788,9 @@ export function layoutColumns(
    *  its content was laid out down a strip that goes on from the row
    *  before's, and the geometry of all the rows it adds its columns to. */
   row?: { from: number; into: ColumnGeometry; grid: RowGrid | null },
+  /** The fonts the lines were laid out in, for what `text-box-trim` takes
+   *  off a line at a column's top or foot (`trimmedColumns`). */
+  fonts?: FontsLike | null,
 ): number {
   // where the strip it is cut from starts, which the columns are set from
   // `top`
@@ -1840,7 +1875,11 @@ export function layoutColumns(
       spare,
     });
   }
-  const clones = clonesOf(gathered, groups);
+  const clones = clonesOf(
+    gathered,
+    groups,
+    fonts && !row ? trimmedColumns(box, gathered, groups, fonts) : null,
+  );
   // as far down as the content goes, past a box with a height it overflows:
   // what stands out of a box takes room in a column as what is in it does
   for (const group of groups) strip = Math.max(strip, group.bottom - from);
@@ -2083,7 +2122,15 @@ export function layoutColumns(
     filled = fill(groups, from, height, height >= limit, clones?.edges);
     // a container with a `max-height` and less than a column of content
     // is as tall as its content
-    if (filled.starts.length === 1) height = Math.min(height, strip);
+    if (filled.starts.length === 1) {
+      // less what `text-box-trim` took off its first line and its last
+      const last = groups.length - 1;
+      const end =
+        last >= 0 && groups[last].bottom >= from + strip - EPS
+          ? (clones?.edges.trimEnd?.(last) ?? 0)
+          : 0;
+      height = Math.min(height, strip - filled.trims[0] - end);
+    }
   } else {
     // balanced: the strip shared out, and no shorter than the tallest
     // thing that cannot break; then as much taller as lets the next thing
@@ -2193,6 +2240,7 @@ export function layoutColumns(
   if (
     from === top &&
     topOf(0) === top &&
+    !done.trims[0] &&
     !gathered.loose.size &&
     (!groups.length || done.starts.length === 1) &&
     !gathered.units.some(
@@ -2221,16 +2269,17 @@ export function layoutColumns(
     groups[i].last = c;
   }
   // the first column at the start of the line: the right, right to left
-  const { lifts } = done;
+  const { lifts, trims } = done;
   const breaks = clones?.breaks(starts, cut, done.ats);
   const placing = (at: number[]): Placing => ({
     gathered,
     tops: at,
     height,
     dx: left,
-    dy: (c) => topOf(c) - at[c] + lifts[c],
+    dy: (c) => topOf(c) - at[c] + lifts[c] - trims[c],
     geometry,
-    room: (c) => at[c] + heightOf(c) - lifts[c] - (breaks?.[c + 1]?.drop ?? 0),
+    room: (c) =>
+      at[c] + heightOf(c) - lifts[c] + trims[c] - (breaks?.[c + 1]?.drop ?? 0),
     breaks,
     lanes: done.lanes.size ? done.lanes : undefined,
     hang: done.hang.length ? done.hang : undefined,
@@ -2397,6 +2446,70 @@ export const stripReach = {
  *  strip (`moveNested`). */
 const NESTED_ROWS = new WeakSet<Box>();
 
+/**
+ * A multicol container in another's columns whose own are in rows a
+ * spanner makes (`layoutRows`): broken by those columns as one whose rows
+ * they cut is (`NESTED_ROWS`), where it has no height of its own to fill
+ * and what is around it lets it, and each spanner a column's foot falls
+ * inside cut there, a piece in each column it reaches, as a block a
+ * column break falls inside is (CSS Multi-column 1, 8.1). What the rows
+ * hold is moved by the column each starts in (`moveNested`). A row of
+ * columns that a column's foot falls inside is not cut, and goes on in the
+ * column it starts in (WPT's css-multicol/spanner-fragmentation-000 to
+ * -003 have none).
+ */
+export function cutRowsNested(
+  box: Box,
+  spanners: readonly Box[],
+  limit: number,
+  bottom: number,
+): void {
+  const outer = columnsAround.current;
+  NESTED_ROWS.delete(box);
+  ROWS_CUT.delete(box);
+  // what a layout before cut, which this one may not
+  if (columned.any)
+    for (const spanner of spanners) COLUMN_PIECES.delete(spanner);
+  if (
+    outer === null ||
+    Number.isFinite(limit) ||
+    box.parent?.kind !== 'block' ||
+    box.isFloat ||
+    box.outOfFlow ||
+    wholeBetween(box, outer.box)
+  ) {
+    return;
+  }
+  const { base, height } = outer;
+  if (!(height >= 1)) return;
+  // the column feet down the strip the container reaches past
+  const foot = (y: number): number =>
+    base + (Math.floor((y - base + EPS) / height) + 1) * height;
+  if (foot(box.contentY) >= bottom - EPS) return;
+  NESTED_ROWS.add(box);
+  ROWS_CUT.add(box);
+  for (const spanner of spanners) {
+    const top = spanner.y;
+    const end = top + spanner.height;
+    if (foot(top) >= end - EPS) continue;
+    const pieces: ColumnPiece[] = [];
+    for (let y = top; y < end - EPS && pieces.length < MOST_COLUMNS;) {
+      const next = Math.min(end, foot(y));
+      pieces.push({
+        x: spanner.x,
+        y,
+        width: spanner.width,
+        height: next - y,
+        wholeY: top,
+        wholeHeight: spanner.height,
+      });
+      y = next;
+    }
+    COLUMN_PIECES.set(spanner, pieces);
+    columned.any = true;
+  }
+}
+
 /** The multicol containers whose rows the columns about them cut, however
  *  few of those rows their flow fills: what is out of their flow may reach
  *  further (`intoOuterColumns`). */
@@ -2446,6 +2559,75 @@ export function rowGridOf(box: Box, limit: number): RowGrid | null {
   return { height, gap, base: box.contentY };
 }
 
+/**
+ * What `text-box-trim` takes off the lines the columns start and end with
+ * (CSS Inline 3, 5.1): a multicol container's trims the first formatted
+ * line of each column and the last, as Blink and Gecko have it, and a box
+ * that clones its edges at a break (`box-decoration-break: clone`) trims
+ * its lines on either side of a break inside it. The first column's top is
+ * the container's first formatted line alone, where it has one. The
+ * innermost trim wins: a line a box in it trimmed already is left as it
+ * is, and so is one in a box that trims that side and does not clone.
+ * Null where nothing trims: nothing is asked of the columns then.
+ */
+function trimmedColumns(
+  box: Box,
+  gathered: Gathered,
+  groups: Group[],
+  fonts: FontsLike,
+): Pick<Clones, 'trimStart' | 'trimEnd'> | null {
+  const trims = (b: Box, end: boolean): boolean => {
+    const trim = b.style.textBoxTrim;
+    return trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start');
+  };
+  const cloning = gathered.cloned.filter((b) => b.style.textBoxTrim !== 'none');
+  if (box.style.textBoxTrim === 'none' && !cloning.length) return null;
+  const lineOf = new Map<Group, LineBox>();
+  for (const [line, unit] of gathered.lines) {
+    if (unit.group.block === unit.block) lineOf.set(unit.group, line);
+  }
+  /** Whether the line of `block` is trimmed at a break on that side: by
+   *  the nearest box about it that trims the side, where that is the
+   *  container, or a box that clones its edges at the break with nothing
+   *  of its own between it and the line. A box that trims the side and
+   *  does not clone keeps it untrimmed, its trim being for its first line
+   *  or its last alone (WPT's text-box-trim-multicol-004 and -005). */
+  const trimmedBy = (block: Box, end: boolean): boolean => {
+    for (let at: Box | null = block; at; at = at.parent) {
+      if (at === box) return trims(box, end);
+      if (trims(at, end)) {
+        return (
+          at.style.boxDecorationBreak === 'clone' &&
+          !(end ? at.borderBottom + at.padBottom : at.borderTop + at.padTop)
+        );
+      }
+    }
+    return false;
+  };
+  const first = trims(box, false) ? firstFormattedLine(box) : null;
+  const memo = new Map<number, number>();
+  const amount = (i: number, end: boolean): number => {
+    const key = end ? -1 - i : i;
+    let by = memo.get(key);
+    if (by === undefined) {
+      by = 0;
+      const group = groups[i];
+      const line = group && lineOf.get(group);
+      if (line && group.block) {
+        const own =
+          i === 0 && !end ? line === first : trimmedBy(group.block, end);
+        if (own) by = columnLineTrim(fonts, line, group.block, end);
+      }
+      memo.set(key, by);
+    }
+    return by;
+  };
+  return {
+    trimStart: (at) => amount(at, false),
+    trimEnd: (i) => amount(i, true),
+  };
+}
+
 /** A box that clones its edges at a break, and the groups it starts and
  *  ends in. */
 interface Cloned {
@@ -2472,6 +2654,7 @@ interface Break {
 function clonesOf(
   gathered: Gathered,
   groups: Group[],
+  trims: Pick<Clones, 'trimStart' | 'trimEnd'> | null = null,
 ): {
   edges: Clones;
   breaks(
@@ -2480,7 +2663,14 @@ function clonesOf(
     ats: number[],
   ): (Break | undefined)[];
 } | null {
-  if (!gathered.cloned.length && !gathered.repeats?.size) return null;
+  if (!gathered.cloned.length && !gathered.repeats?.size) {
+    return trims
+      ? {
+          edges: { start: () => 0, end: () => 0, ...trims },
+          breaks: (starts) => starts.map(() => undefined),
+        }
+      : null;
+  }
   const index = new Map<Group, number>();
   groups.forEach((group, i) => index.set(group, i));
   const list: Cloned[] = [];
@@ -2536,7 +2726,14 @@ function clonesOf(
       end: box.borderBottom + box.padBottom,
     });
   }
-  if (!list.length) return null;
+  if (!list.length) {
+    return trims
+      ? {
+          edges: { start: () => 0, end: () => 0, ...trims },
+          breaks: (starts) => starts.map(() => undefined),
+        }
+      : null;
+  }
   const open = (at: number, inside: boolean, y: number): Cloned[] =>
     list.filter(
       (c) =>
@@ -2558,6 +2755,7 @@ function clonesOf(
     edges: {
       start: (at, inside, y) => sum(at, inside, y, 'start'),
       end: (at, inside, y) => sum(at, inside, y, 'end'),
+      ...trims,
     },
     breaks(starts, cut, ats) {
       const out: (Break | undefined)[] = [undefined];

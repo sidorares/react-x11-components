@@ -196,6 +196,14 @@ function spaceOf(el: Element): Space {
   return 'linear';
 }
 
+/** A `stdDeviation` on one axis: a negative one is none, which blurs
+ *  nothing along that axis and leaves the other's, as Chrome, Firefox and
+ *  WebKit draw it (css/filter-effects/feGaussianBlur-negative-deviation.svg,
+ *  feDropShadow-negative-deviation.svg). */
+function deviation(value: number): number {
+  return value > 0 ? value : 0;
+}
+
 function numbers(value: string | undefined): number[] {
   if (value === undefined) return [];
   const out: number[] = [];
@@ -603,8 +611,8 @@ function paramsOf(
         p.dx = number(attr(el, 'dx'), 2);
         p.dy = number(attr(el, 'dy'), 2);
         const sd = numbers(attr(el, 'stdDeviation'));
-        p.sdx = sd.length ? sd[0] : 2;
-        p.sdy = sd.length > 1 ? sd[1] : sd.length ? sd[0] : 2;
+        p.sdx = deviation(sd.length ? sd[0] : 2);
+        p.sdy = deviation(sd.length > 1 ? sd[1] : sd.length ? sd[0] : 2);
       }
       break;
     }
@@ -614,8 +622,8 @@ function paramsOf(
       break;
     case 'fegaussianblur': {
       const sd = numbers(attr(el, 'stdDeviation'));
-      p.sdx = sd.length ? sd[0] : 0;
-      p.sdy = sd.length > 1 ? sd[1] : sd.length ? sd[0] : 0;
+      p.sdx = deviation(sd.length ? sd[0] : 0);
+      p.sdy = deviation(sd.length > 1 ? sd[1] : sd.length ? sd[0] : 0);
       p.edge = (attr(el, 'edgeMode') ?? 'none').trim();
       break;
     }
@@ -1290,10 +1298,6 @@ function gaussian(
   c: CompiledFilter,
 ): void {
   if (!(sdx > 0) && !(sdy > 0)) return;
-  if (sdx < 0 || sdy < 0) {
-    data.fill(0);
-    return;
-  }
   const x0 = prim.sub.x - c.region.x;
   const y0 = prim.sub.y - c.region.y;
   const w = prim.sub.width;

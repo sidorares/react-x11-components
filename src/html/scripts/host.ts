@@ -137,6 +137,7 @@ import {
   scriptUrlOf,
   namespaceFor,
   namespaceOf,
+  attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   MADE_AS_HTML,
@@ -6640,6 +6641,9 @@ export class DomHost {
         }
         return null;
       }
+      // the namespace of an attribute, as its `Attr` answers it
+      case 'attrNamespace':
+        return attributeNamespaceOf(this._element(a), text(b)) ?? '';
       case 'attrSpace': {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);
@@ -7298,8 +7302,20 @@ export class DomHost {
       case 'byTag': {
         const root = this._node(a) as ParentNode;
         const xml = this._xml.has(this._ownerOf(root) as Document);
-        const tag = xml ? text(b) : text(b).toLowerCase();
-        return elementsIn(root, (el) => tag === '*' || el.name === tag)
+        // in an HTML document, an HTML element by the name in ASCII lower
+        // case and any other by the name as given (DOM 4.2.6.2), so
+        // `FONT` finds no SVG `<font>` and `altGlyph` finds SVG's
+        const raw = text(b);
+        const lower = xml
+          ? raw
+          : raw.replace(/[A-Z]+/g, (c) => c.toLowerCase());
+        const matches = (el: Element): boolean => {
+          if (raw === '*') return true;
+          if (raw === lower) return el.name === raw;
+          if (el.name === lower) return namespaceOf(el) === HTML_NAMESPACE;
+          return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
+        };
+        return elementsIn(root, matches)
           .map((el) => this.idOf(el))
           .join(',');
       }
