@@ -37381,8 +37381,16 @@ export function installDom(
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
+      // defined, as StructuredDeserialize's CreateDataProperty does, never
+      // set: a setter a page put on Object.prototype is not called, and the
+      // copy has the property as its own
       for (const key of Object.keys(value)) {
-        out[key] = structuredCopy(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: structuredCopy(value[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     return out;
@@ -40092,7 +40100,12 @@ export function installDom(
     return copyKey(key);
   };
 
-  /** What a key path names in a value (IndexedDB 3, 2.5.1), or undefined. */
+  const ownKey = (at: Any, part: string): boolean =>
+    Object.prototype.hasOwnProperty.call(at, part);
+  /** What a key path names in a value (IndexedDB 3, 7.3 "evaluate a key
+   *  path on a value"), or undefined: a string's and an array's length, a
+   *  blob's size and type, a file's name and last modified, and otherwise
+   *  an object's own property alone, never one it inherits. */
   const atKeyPath = (value: Any, path: Any): Any => {
     if (Array.isArray(path)) {
       const keys = path.map((p) => atKeyPath(value, p));
@@ -40101,22 +40114,53 @@ export function installDom(
     if (path === '') return value;
     let at = value;
     for (const part of String(path).split('.')) {
-      if (at === null || at === undefined) return undefined;
       if (typeof at === 'string' && part === 'length') at = at.length;
-      else if (typeof at !== 'object' || !(part in at)) return undefined;
-      else at = at[part];
+      else if (Array.isArray(at) && part === 'length') at = at.length;
+      else if (at instanceof Blob && (part === 'size' || part === 'type')) {
+        at = at[part];
+      } else if (
+        at instanceof File &&
+        (part === 'name' || part === 'lastModified')
+      ) {
+        at = at[part];
+      } else if (at === null || typeof at !== 'object' || !ownKey(at, part)) {
+        return undefined;
+      } else at = at[part];
     }
     return at;
   };
-  /** A generated key put in a value at its key path. */
-  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+  /** Whether a generated key could be put in a value at its key path
+   *  (IndexedDB 3, 7.6): each object on the way is the value's own, and
+   *  what the last name goes on is an object. */
+  const canInjectKey = (value: Any, path: string): boolean => {
     const parts = path.split('.');
     let at = value;
     for (const part of parts.slice(0, -1)) {
-      if (at[part] === undefined) at[part] = {};
+      if (at === null || typeof at !== 'object') return false;
+      if (!ownKey(at, part)) return true;
       at = at[part];
     }
-    at[parts[parts.length - 1]] = key;
+    return at !== null && typeof at === 'object';
+  };
+  /** A generated key put in a value at its key path (IndexedDB 3, 7.7
+   *  "inject a key into a value"): defined, as a page's own data is,
+   *  past any setter or value its prototype chain has. */
+  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+    const define = (at: Any, part: string, v: Any): void => {
+      Object.defineProperty(at, part, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    const parts = path.split('.');
+    let at = value;
+    for (const part of parts.slice(0, -1)) {
+      if (!ownKey(at, part)) define(at, part, {});
+      at = at[part];
+    }
+    define(at, parts[parts.length - 1], key);
   };
   const validKeyPath = (path: Any): boolean =>
     Array.isArray(path)
@@ -41393,6 +41437,9 @@ export function installDom(
         if (theKey === undefined) {
           if (!data.autoIncrement) {
             throw dataError('The key path names nothing in the value.');
+          }
+          if (!canInjectKey(clone, data.keyPath)) {
+            throw dataError('No key can be put in the value at its key path.');
           }
         } else theKey = checkKey(theKey);
       } else if (key === undefined) {
