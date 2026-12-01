@@ -235,6 +235,9 @@ export interface ModuleReferrer {
 export interface LoadedModule {
   text: string;
   options: unknown;
+  /** Where its response came from, after any redirect: a CSS module's
+   *  `url()`s resolve against it. Absent, the URL it was asked for. */
+  url?: string;
 }
 
 interface PageModule {
@@ -822,7 +825,8 @@ export class ScriptEngine {
   /** A constructed sheet of a CSS module's text, made in the page's realm
    *  with what it had before page code ran: null where it has no
    *  `CSSStyleSheet`, a worker's. */
-  private readonly _makeSheet: ((text: string) => unknown) | null;
+  private readonly _makeSheet:
+    ((text: string, baseURL: string) => unknown) | null;
   /** `import.meta.resolve` for a module at a base URL, made in the page's
    *  realm (HTML 8.1.6.4): it hands the specifier and the base over as
    *  strings, and throws its own `TypeError`. */
@@ -916,8 +920,8 @@ export class ScriptEngine {
         if (typeof Sheet !== 'function') return null;
         const replace = Sheet.prototype.replaceSync;
         const call = Function.prototype.call.bind(replace);
-        return (text) => {
-          const sheet = new Sheet();
+        return (text, baseURL) => {
+          const sheet = new Sheet({ baseURL });
           call(sheet, text);
           return sheet;
         };
@@ -1158,7 +1162,12 @@ export class ScriptEngine {
         const made =
           type === 'javascript'
             ? this._compile(code, url)
-            : this._synthetic(code, url, type);
+            : this._synthetic(
+                code,
+                url,
+                type,
+                (typeof got !== 'string' && got.url) || url,
+              );
         // what it imports is fetched under these, whichever graph imports
         // it after
         const options = typeof got === 'string' ? from?.options : got.options;
@@ -1192,7 +1201,13 @@ export class ScriptEngine {
    * script's is; a CSS module where the realm has no sheets — a worker's —
    * a `TypeError`.
    */
-  private _synthetic(code: string, url: string, type: ValueModule): PageModule {
+  private _synthetic(
+    code: string,
+    url: string,
+    type: ValueModule,
+    /** Its response's URL, a CSS module's base URL. */
+    base: string = url,
+  ): PageModule {
     if (!SyntheticModule) {
       throw new TypeError(`A ${type} module cannot be made here: ${url}`);
     }
@@ -1200,7 +1215,7 @@ export class ScriptEngine {
       type === 'json'
         ? this._json(code, url)
         : type === 'css'
-          ? this._sheet(code, url)
+          ? this._sheet(code, url, base)
           : code;
     return new SyntheticModule(
       ['default'],
@@ -1213,15 +1228,17 @@ export class ScriptEngine {
 
   /** A CSS module's sheet, made with the page's `CSSStyleSheet` as it was
    *  before page code ran, its rules replaced as `replaceSync` replaces
-   *  them, which leaves out an `@import`. */
-  private _sheet(code: string, url: string): unknown {
+   *  them, which leaves out an `@import`, and its base URL its response's
+   *  (HTML's "create a CSS module script"), which its `url()`s resolve
+   *  against. */
+  private _sheet(code: string, url: string, base: string): unknown {
     if (!this._makeSheet) {
       throw this._pageError(
         `Failed to load module script ${url}: CSS modules are not supported here.`,
         'TypeError',
       );
     }
-    return this._makeSheet(code);
+    return this._makeSheet(code, base);
   }
 
   /**

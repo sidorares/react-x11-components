@@ -9077,6 +9077,14 @@ that counted would count no more (`counterStyleDescriptorsWork`). **Anything
 new a descriptor takes goes in both**, or a page reads back what nothing
 draws by, or the other way round.
 
+**A constructed sheet's `url()`s resolve against its own base URL**
+(`CSSStyleSheet`'s `baseURL`, `_base`, `hostSheetText`): a CSS module's is its
+response's URL after any redirect (`LoadedModule.url`), and the rules a page
+reads back are as written, with only the text the cascade is handed resolved
+(the `cssAbsolute` op). So **anything new that hands the host a constructed
+sheet's rules goes through `hostSheetText`**, or its images are looked for
+beside the page.
+
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
 `setAdopted`), but where the document's reaches `<Html>` as the `stylesheet`

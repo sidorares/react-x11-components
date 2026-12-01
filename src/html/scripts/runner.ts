@@ -460,6 +460,7 @@ export class ScriptRunner {
           (s) =>
             s && {
               text: s.text,
+              url: s.url,
               options: {
                 element,
                 policy: s.policy || held?.policy || '',
@@ -1831,7 +1832,12 @@ export class ScriptRunner {
      *  referrer policy the importer's response set, if any, which its own
      *  `referrerpolicy` gives way to. */
     imported: { referrer?: string; policy: string } | null = null,
-  ): Promise<{ text: string; muted: boolean; policy: string } | null> {
+  ): Promise<{
+    text: string;
+    muted: boolean;
+    policy: string;
+    url: string;
+  } | null> {
     const origin = this.host.origin;
     // a module imported is fetched with its graph's root's CORS setting
     // (HTML's "descendant script fetch options")
@@ -1904,7 +1910,9 @@ export class ScriptRunner {
     const headers =
       loaded && typeof loaded !== 'string' ? loaded.headers : undefined;
     const policy = module && headers ? referrerPolicyOfHeaders(headers) : '';
-    return { ...judged, policy };
+    // and its base URL, where its response landed
+    const landed = (loaded && typeof loaded !== 'string' && loaded.url) || sent;
+    return { ...judged, policy, url: landed };
   }
 
   /** Whether the document was aborted before it completely loaded, by a
