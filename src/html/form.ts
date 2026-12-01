@@ -1173,8 +1173,13 @@ export function formSubmission(
 
   const written = pick('formaction', 'action') ?? '';
   const documentUrl = context.documentUrl ?? context.base ?? '';
+  // its query in the document's encoding (HTML's "encoding-parse a URL")
   const action = written.trim()
-    ? resolveUrl(written, context.base)
+    ? resolveUrl(
+        written,
+        context.base,
+        context.encoding ? encodingOf(context.encoding) : null,
+      )
     : documentUrl;
   const enctype = enctypeOf(pick('formenctype', 'enctype'));
   const target = pick('formtarget', 'target') ?? baseTarget(rootOf(form));

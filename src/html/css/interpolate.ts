@@ -264,6 +264,7 @@ function interpolateTemplates(
 ): GridTemplate | undefined {
   if (!a?.written || !b?.written || a.subgrid || b.subgrid) return undefined;
   if (!sameShape(a.written, b.written)) return undefined;
+  if (!autoRepeatsRun(a.written, b.written)) return undefined;
   const ta = writtenTracks(a.written);
   const tb = writtenTracks(b.written);
   const mixed = ta.map((track, i) => mixTrack(track, tb[i], q));
@@ -315,6 +316,43 @@ function sameShape(
     }
     return !('repeat' in other);
   });
+}
+
+/** Whether each `repeat(auto-fill)` or `repeat(auto-fit)` of two lists of
+ *  the same shape runs between its ends, every track of it: one with a
+ *  track that only goes over makes the whole list go over, as in every
+ *  engine, since its count of tracks turns on their sizes. */
+function autoRepeatsRun(
+  a: readonly WrittenPart[],
+  b: readonly WrittenPart[],
+): boolean {
+  const x = a.filter((part) => !('names' in part));
+  const y = b.filter((part) => !('names' in part));
+  return x.every((part, i) => {
+    const other = y[i];
+    if (!('repeat' in part) || !('repeat' in other)) return true;
+    if (typeof part.repeat === 'number') {
+      return autoRepeatsRun(part.parts, other.parts);
+    }
+    const ta = writtenTracks(part.parts);
+    const tb = writtenTracks(other.parts);
+    return ta.every((track, j) => tracksRun(track, tb[j]));
+  });
+}
+
+/** Whether a track runs between two ends rather than going over, all of
+ *  it (`mixTrack`). */
+function tracksRun(a: WrittenTrack, b: WrittenTrack): boolean {
+  if (a.form !== b.form) return false;
+  if (a.form === 'minmax') {
+    return (
+      mixSizing(a.track.min, b.track.min, 0.5) !== undefined &&
+      mixSizing(a.track.max, b.track.max, 0.5) !== undefined
+    );
+  }
+  const max = mixSizing(a.track.max, b.track.max, 0.5);
+  if (max === undefined) return false;
+  return Boolean(linear(max)) || same(a.track.min, b.track.min);
 }
 
 /** A written list's tracks in order, each `repeat()`'s once. */

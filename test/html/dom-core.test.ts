@@ -489,3 +489,38 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
   ]);
 });
+
+test('a <base> whose URL is data: or javascript: is none, and the document’s own address stands', async () => {
+  // HTML 2.4.1, "set the frozen base URL"; WPT the-base-element/base-data
+  const out = await inPage(
+    `var a = document.createElement('a'), seen = [];
+     var base = document.createElement('base');
+     document.head.prepend(base);
+     ['data:/,x', 'javascript:/x', 'https://example.com/'].forEach(function (h) {
+       base.href = h; a.href = 'blah'; seen.push(a.href);
+     });
+     base.remove();
+     return seen;`,
+  );
+  const page = 'https://example.test/blah';
+  assert.deepEqual(out, [page, page, 'https://example.com/blah']);
+});
+
+test('an element named for a property of Object.prototype is an element like any', async () => {
+  // WPT html/syntax/parsing/Object-prototype-names
+  const out = await inPage(
+    `return ['constructor', 'hasOwnProperty', '__proto__', 'toString'].map(
+       function (n) {
+         var html = document.createElement(n);
+         var xml = document.createElementNS('https://example.com/', n);
+         return [html.localName, html.constructor === HTMLUnknownElement,
+           xml.localName, xml.constructor === Element];
+       });`,
+  );
+  assert.deepEqual(out, [
+    ['constructor', true, 'constructor', true],
+    ['hasownproperty', true, 'hasOwnProperty', true],
+    ['__proto__', true, '__proto__', true],
+    ['tostring', true, 'toString', true],
+  ]);
+});
