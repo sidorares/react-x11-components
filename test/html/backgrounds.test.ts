@@ -3493,8 +3493,42 @@ test('a background longhand reads as many values as it was given, and a side as 
   const read = (id: string, name: string) =>
     el.computedStyle(findById(el.document, id)!)![name];
   assert.strictEqual(read('a', 'background-attachment'), 'local');
-  assert.strictEqual(read('b', 'background-attachment'), 'scroll, fixed, local');
+  assert.strictEqual(
+    read('b', 'background-attachment'),
+    'scroll, fixed, local',
+  );
   assert.strictEqual(read('c', 'background-position-x'), '50%, 0%, 100%');
   assert.strictEqual(read('d', 'background-position'), '5% 0%');
   assert.strictEqual(read('d', 'object-position'), '40px 0%');
+});
+
+test('two background position lists run repeated to the length both divide, at their ends too', async () => {
+  // Web Animations 1, repeatable lists; WPT background-position-interpolation
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const from = [
+    [0, 0],
+    [80, 0],
+  ];
+  const to = [
+    [40, 40],
+    [80, 80],
+    [0, 80],
+  ];
+  const at = (q: number) =>
+    interpolateField('backgroundPositions', from, to, q);
+  assert.deepStrictEqual(at(0), [
+    from[0],
+    from[1],
+    from[0],
+    from[1],
+    from[0],
+    from[1],
+  ]);
+  assert.deepStrictEqual(at(1), [...to, ...to]);
+  assert.deepStrictEqual((at(0.5) as unknown[])[2], [0, 40]);
+  assert.strictEqual(
+    interpolateField('backgroundSizes', ['cover'], [[1, 1]], 0.5),
+    undefined,
+  );
 });

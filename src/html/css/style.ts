@@ -854,6 +854,11 @@ export const ROUND_CORNERS: CornerShapes = Object.freeze([
 /** `background-position`'s initial value, `0% 0%` (CSS Backgrounds 3, 3.6):
  *  it draws as `0 0` does, and reads as itself. */
 const NO_POSITION: [Len, Len] = [{ pct: 0 }, { pct: 0 }];
+/** The initial lists of a background's sizes and positions, of one layer
+ *  each: these two are always lists, so that an animation can repeat two
+ *  of other lengths to the length both divide (CSS Backgrounds 3, 2.2). */
+const NO_POSITIONS: [Len, Len][] = [NO_POSITION];
+const NO_SIZES: ComputedStyle['backgroundSize'][] = ['auto'];
 
 export type BorderStyle =
   | 'none'
@@ -1832,9 +1837,12 @@ export interface ComputedStyle {
    *  `image-set()`, a gradient's direction. Null for `none`. */
   backgroundImageText: string | null;
   backgroundRepeats: ComputedStyle['backgroundRepeat'][] | null;
-  backgroundSizes: ComputedStyle['backgroundSize'][] | null;
+  /** Every layer's size, the first `backgroundSize`: always a list. */
+  backgroundSizes: ComputedStyle['backgroundSize'][];
   backgroundAttachments: ComputedStyle['backgroundAttachment'][] | null;
-  backgroundPositions: [Len, Len][] | null;
+  /** Every layer's position, the first `backgroundPositionX` and `-Y`:
+   *  always a list. */
+  backgroundPositions: [Len, Len][];
   /** `background-clip: text` (CSS Backgrounds 4): the background is
    *  painted through the element's text rather than behind its box. */
   backgroundClipText: boolean;
@@ -2582,9 +2590,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     backgroundImages: null,
     backgroundImageText: null,
     backgroundRepeats: null,
-    backgroundSizes: null,
+    backgroundSizes: NO_SIZES,
     backgroundAttachments: null,
-    backgroundPositions: null,
+    backgroundPositions: NO_POSITIONS,
     backgroundClipText: false,
     backgroundClip: 'border-box',
     backgroundOrigin: 'padding-box',
@@ -5005,7 +5013,7 @@ export function applyDeclaration(
       );
       if (!sizes) return;
       style.backgroundSize = sizes[0];
-      style.backgroundSizes = sizes.length > 1 ? sizes : null;
+      style.backgroundSizes = sizes;
       return;
     }
     case 'background-position': {
@@ -5014,7 +5022,7 @@ export function applyDeclaration(
       );
       if (!pairs) return;
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
     // One axis of each layer's position (CSS Backgrounds 4, 2.4), the
@@ -5038,7 +5046,7 @@ export function applyDeclaration(
         pairs.push(down ? [x, offset] : [offset, y]);
       }
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
 
@@ -8086,13 +8094,11 @@ function applyBackgroundShorthand(
     ? layers.map((l) => l.imageText ?? 'none').join(', ')
     : null;
   style.backgroundRepeats = many ? layers.map((l) => l.repeat) : null;
-  style.backgroundSizes = many ? layers.map((l) => l.size) : null;
+  style.backgroundSizes = layers.map((l) => l.size);
   style.backgroundAttachments = many ? layers.map((l) => l.attachment) : null;
   style.backgroundOrigins = many ? layers.map((l) => l.origin) : null;
   style.backgroundClips = many ? layers.map((l) => l.clip) : null;
-  style.backgroundPositions = many
-    ? layers.map((l) => l.position ?? NO_POSITION)
-    : null;
+  style.backgroundPositions = layers.map((l) => l.position ?? NO_POSITION);
 }
 
 /** One layer's `background-image`: a url, a gradient, what an
