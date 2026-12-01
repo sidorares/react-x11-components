@@ -2760,7 +2760,11 @@ none: so **what decides whether a kept response answers is in
 `Cache-Control` as well), the same for both, and anything new a request
 asks of the cache — a mode, a directive — goes there and not in either
 caller. An unsafe method's answer makes its URLs stale in both
-(`_invalidate`). **A network with a jar follows redirects itself**
+(`_invalidate`). A stale response inside its `stale-while-revalidate`
+answers in both, and is asked about behind it once a key (`revalidatesBehind`,
+`_revalidating`, RFC 5861), what that brings taking the memory's place too:
+**anything new that answers from a kept response asks `revalidatesBehind`**
+where `freshFor` says no. **A network with a jar follows redirects itself**
 (`_exchange`, `redirect: 'manual'`), because a login's session is set on
 the redirect it answers with and the runtime's `fetch` follows it out of
 sight: anything new that sends a request goes through `_exchange` with what
