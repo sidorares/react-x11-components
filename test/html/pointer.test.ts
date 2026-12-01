@@ -2589,3 +2589,21 @@ metric(
     assert.strictEqual(el.hrefAtPoint(...pointIn(el, 'top')), '#top');
   },
 );
+
+test('a point in the margin of a block an inline box broke around is the inline box', async () => {
+  // The block is in the inline box, which has a fragment around it across
+  // the box it is in (CSS 2.1 9.2.1.1, as Blink and Gecko hit it); the
+  // point was the `<body>`'s (WPT's
+  // css/CSS2/normal-flow/block-in-inline-hittest-margin)
+  const { node } = await render(
+    '<style>body{margin:0}#t{width:100px;height:100px;margin:100px}</style>' +
+      '<a id="a" href="#"><div id="t"></div></a><p id="p">after</p>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id;
+  assert.strictEqual(at(80, 150), 'a', 'in its left margin');
+  assert.strictEqual(at(350, 150), 'a', 'across from it');
+  assert.strictEqual(at(150, 150), 't', 'and the block itself');
+});
