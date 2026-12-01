@@ -17003,7 +17003,13 @@ export class DomHost {
   /** A request as the facade sends it. */
   private _pageRequest(json: string): PageRequest {
     const raw = JSON.parse(json) as Partial<PageRequest>;
-    const method = String(raw.method ?? 'GET').toUpperCase();
+    // the six standard names upper case, as Fetch 2.2.1 normalizes them,
+    // and any other in the case the page wrote it: a server reads a
+    // method case-sensitively (`xUNIcorn` is no `XUNICORN`)
+    const given = String(raw.method ?? 'GET');
+    const method = /^(?:delete|get|head|options|post|put)$/i.test(given)
+      ? given.toUpperCase()
+      : given;
     // what a page may not set, which a browser drops (Fetch 2.2.2)
     const headers = Array.isArray(raw.headers)
       ? raw.headers
