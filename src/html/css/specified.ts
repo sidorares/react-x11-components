@@ -264,6 +264,27 @@ function notAColour(prop: string, value: string): boolean {
   );
 }
 
+/** One half of `contain-intrinsic-size`, `auto`? then `none` or a length
+ *  that is no negative one, plainly written. */
+const INTRINSIC_HALF =
+  /^(?:auto )?(?:none|0|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z]+)$/;
+
+/** `contain-intrinsic-size`'s two halves as each would be written alone,
+ *  where the value is two plain halves; null otherwise. */
+function intrinsicHalves(value: string): [string, string] | null {
+  const words = splitValue(value.toLowerCase());
+  const halves: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const auto = words[i] === 'auto';
+    if (auto) i += 1;
+    if (i >= words.length) return null;
+    const half = auto ? `auto ${words[i]}` : words[i];
+    if (!INTRINSIC_HALF.test(half)) return null;
+    halves.push(half);
+  }
+  return halves.length === 2 ? [halves[0], halves[1]] : null;
+}
+
 export function specifiedValue(
   prop: string,
   value: string,
@@ -354,6 +375,12 @@ export function specifiedValue(
     return name === 'list-style'
       ? listStyleSpecified(word, specifiedValue, declarationTaken)
       : listStyleImageSpecified(word, specifiedValue, declarationTaken);
+  }
+  // `contain-intrinsic-size` whose two halves say the same is the one
+  // (CSS Sizing 4, 5.3: "5px 5px" is "5px"); anything else goes on
+  if (name === 'contain-intrinsic-size') {
+    const halves = intrinsicHalves(value.trim());
+    if (halves && halves[0] === halves[1]) return halves[0];
   }
   // what the cascade reads otherwise, or not at all (`grammars.ts`)
   const grammar = GRAMMARS[name];
