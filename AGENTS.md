@@ -1080,15 +1080,17 @@ with no rid, is routed by its MID (`routeByMid`, wrapping its router's
 layer so. What a codec preference means is held through werift's
 transceiver manager (`keepPreferredCodecs`). And four are negotiation's.
 A remote offer's m-section is paired as JSEP 5.10 has it, only with a
-transceiver `addTrack` made and only where the m-section receives
-(`pairAsJsep`, wrapping `remoteMedia.findTransceiver`; werift#816). werift's
-`develop` has that behind `transceiverPairing: "standard"`, which knows a
-transceiver's origin from werift's own `addTrack` alone, and the adapter
-makes every transceiver with `addTransceiver`, so **a transceiver `addTrack`
-makes says so to the host** (`RTCTransceiverInit.addTrack`), and so does one
-a remote offer made that `addTrack` gave a track (`madeByAddTrack`). A
-rollback keeps that one whatever it sends by then (`heldForAddTrack`,
-answering its `heldByApplication`; werift#817). And a rejected m-section is
+transceiver `addTrack` made and only where the m-section receives, and a
+rollback keeps one a remote offer made that `addTrack` gave a track,
+whatever it sends by then. werift pairs so from 0.28.0
+(`transceiverPairing: "standard"`, werift#816) and keeps so from 0.29.0
+(`heldByApplication`, werift#817), knowing a transceiver's origin from what its own `addTrack`
+marks it with, and the adapter makes every transceiver with
+`addTransceiver`. So **a transceiver `addTrack` makes says so to the host**
+(`RTCTransceiverInit.addTrack`), and so does one a remote offer made that
+`addTrack` gave a track (`madeByAddTrack`), and the adapter sets werift's
+marks for each (`byTrack`: `createdBy` and `reusedForAddTrack`, neither in
+werift's declarations). And a rejected m-section is
 recycled for a new transceiver of any kind (`recycleAnyKind`, which tells
 `sdpManager.buildOfferSdp`, for the one call, that the m-section is of the
 transceiver's kind), where werift recycles one only for its own. A
@@ -1103,13 +1105,19 @@ restart's credentials, which werift makes of base64url, are written in
 ice-chars as werift stages them (`restartsWithIceChars`, wrapping its ICE
 transport's `stageLocalRestart`): libwebrtc refuses a `-` or a `_` in one, and
 so does the adapter's own check of a remote description. Ask werift for each
-of these before reaching in anywhere else. Two more went with 0.27.0, which is why the
-peer range starts there: a page that names no STUN server asks none
+of these before reaching in anywhere else. Two more went with 0.27.0: a page that names no STUN server asks none
 (`iceUseDefaultStunServer: false`, where werift asked Google's and held
 `setLocalDescription` for five seconds on a network that did not answer),
 and a close waits only for what werift has not handed to SCTP
 (`WeriftChannel.close`), since werift's far side now holds a reset until the
-retransmissions it overtook arrive (RFC 6525, 5.2.2), where it dropped them. Simulcast itself uses only what werift
+retransmissions it overtook arrive (RFC 6525, 5.2.2), where it dropped them. And
+two with 0.28.0 and 0.29.0, which is why the peer range starts at 0.29.1, the
+release whose DTLS cookie Firefox takes: a later offer lists every codec
+again (werift#818), which the adapter had widened by hand, and the pairing
+and the rollback above. **A wrapper of a werift method hands on every
+argument it is given**: `recycleAnyKind` and `dataFirst` passed
+`buildOfferSdp` two, and werift 0.28's third, the codecs an offer lists,
+went nowhere, which the widening had hidden. Simulcast itself uses only what werift
 has in the open: werift's sender sends one stream, so a sender's other
 layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 (`MediaSender._sendVideo`), and the rids an offer writes are its
