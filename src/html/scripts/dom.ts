@@ -35905,7 +35905,16 @@ export function installDom(
       } else if (from && fromHas) {
         this._raw = from._raw;
         this._text = from._text;
-        this._stream = from._stream;
+        // the new request's body is a new stream over the same bytes (Fetch
+        // 6.3, "creating a proxy"): where there are bytes, one is made as it
+        // is asked for, and the old one stays the old request's
+        this._stream =
+          from._stream !== null &&
+          (from._raw !== null || from._text !== null) &&
+          !init[REQUEST_PROBE] &&
+          !init[REQUEST_CLONE]
+            ? null
+            : from._stream;
         // the body moves to the new request, and the one it came from is
         // used (Fetch 6.3, "creating a proxy" of its body)
         if (!init[REQUEST_PROBE] && !init[REQUEST_CLONE]) {
@@ -37563,7 +37572,7 @@ export function installDom(
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
-        deliveryType: '',
+        deliveryType: String(call('deliveryType', doc._id) ?? ''),
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
@@ -37819,14 +37828,19 @@ export function installDom(
     entries(): Any {
       return eventCounts.entries();
     }
-    forEach(fn: Any, thisArg?: Any): void {
+    // a maplike's `forEach` takes one argument (Web IDL 3.7.11)
+    forEach(fn: Any): void {
+      const thisArg = arguments[1];
       for (const [key, value] of eventCounts)
         fn.call(thisArg, value, key, this);
     }
-    [Symbol.iterator](): Any {
-      return eventCounts.entries();
-    }
   }
+  // a maplike's @@iterator is its `entries` (Web IDL 3.7.11)
+  Object.defineProperty(EventCounts.prototype, Symbol.iterator, {
+    value: EventCounts.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
   for (const name of [
     'size',
     'get',
@@ -37842,6 +37856,7 @@ export function installDom(
     value: 'EventCounts',
     configurable: true,
   });
+  Object.defineProperty(EventCounts, 'length', { value: 0 });
   const eventCountsObject = new EventCounts(eventCounts);
   /** The interactions so far (`interactionCount`), and the next one's id:
    *  some number from 100, and 7 more each time, as Chromium counts. */
@@ -37972,6 +37987,23 @@ export function installDom(
       if (!one.held) tellEventTiming(one);
     }
   };
+  /** Event Timing 1, 4.3, "get an element selector" of the target as
+   *  retargeted to the document: its name and id, else its name and its
+   *  `src`, else its name; '' for no element. */
+  const targetSelectorOf = (target: Any): string => {
+    let at = target;
+    for (let root = at?.getRootNode?.(); root?.host;) {
+      at = root.host;
+      root = at.getRootNode?.();
+    }
+    if (!(at instanceof Element)) return '';
+    const name = at.localName;
+    const id = at.getAttribute('id');
+    if (id) return `${name}#${id}`;
+    const src = at.getAttribute('src');
+    if (src !== null) return `${name}[src="${src}"]`;
+    return name;
+  };
   const tellEventTiming = (one: EventTimed): void => {
     const target = one.target;
     const make = (entryType: string): Any =>
@@ -37996,6 +38028,7 @@ export function installDom(
             ? at
             : null;
         },
+        targetSelector: targetSelectorOf(target),
         interactionId: () => one.interactionId,
       });
     if (
@@ -41422,7 +41455,13 @@ export function installDom(
     if (Array.isArray(key)) {
       if (seen.has(key)) return 0;
       seen.add(key);
-      return key.every((k) => keyType(k, seen) > 0) ? 5 : 0;
+      // each index its own property: a hole is no key (IndexedDB 3, 7.1,
+      // "convert a value to a key", step 4.4.3)
+      for (let i = 0; i < key.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(key, i)) return 0;
+        if (keyType(key[i], seen) === 0) return 0;
+      }
+      return 5;
     }
     return 0;
   };
@@ -42293,7 +42332,20 @@ export function installDom(
         );
       }
     }
-    transaction(names: Any, mode: Any = 'readonly'): Any {
+    transaction(names: Any, mode: Any = 'readonly', options?: Any): Any {
+      // the options dictionary is converted first, as Web IDL converts an
+      // argument (IndexedDB 3, 4.4: `IDBTransactionOptions`)
+      const durability =
+        options === undefined || options === null
+          ? 'default'
+          : options.durability === undefined
+            ? 'default'
+            : str(options.durability);
+      if (!['default', 'strict', 'relaxed'].includes(durability)) {
+        throw new TypeError(
+          `'${durability}' is not a valid transaction durability.`,
+        );
+      }
       if (this._closed) {
         throw new DOMException(
           'The database connection is closed.',
@@ -42328,7 +42380,9 @@ export function installDom(
       // what another document committed since, where nothing of this
       // realm's is under way
       idbRefresh(this._data);
-      return new IDBTransaction(this, [...new Set(list)], mode);
+      const tx = new IDBTransaction(this, [...new Set(list)], mode);
+      tx._durability = durability;
+      return tx;
     }
     close(): void {
       this._closed = true;
@@ -42342,7 +42396,12 @@ export function installDom(
     _db: Any;
     _names: string[];
     readonly mode: string;
-    readonly durability = 'default';
+    /** The durability it was asked for, which it reports and nothing here
+     *  acts on: a commit is written as soon as it is made. */
+    _durability = 'default';
+    get durability(): string {
+      return this._durability;
+    }
     error: Any = null;
     /** Its requests in order, and the steps of its own between them — a
      *  new index filled — which have no request, and abort it where they
@@ -55151,14 +55210,21 @@ export function installDom(
     ['eventCounts', () => eventCountsObject],
     ['interactionCount', () => interactions],
   ] as const) {
+    const proto = (resourceTiming.interfaces.Performance as Any).prototype;
+    const getter = function (this: Any) {
+      // an attribute read off anything but a Performance throws
+      if (!proto.isPrototypeOf.call(proto, this)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (workerGlobal) return undefined;
+      return get();
+    };
+    Object.defineProperty(getter, 'name', { value: `get ${name}` });
     Object.defineProperty(
       (resourceTiming.interfaces.Performance as Any).prototype,
       name,
       {
-        get(this: Any) {
-          if (workerGlobal) return undefined;
-          return get();
-        },
+        get: getter,
         enumerable: true,
         configurable: true,
       },

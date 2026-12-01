@@ -193,6 +193,8 @@ async function hosted(
     /** How long the page's own code may run in a task, where a test runs
      *  one past it: the task is stopped outright at five times it. */
     timeout?: number;
+    /** Whether the document came from a prefetch. */
+    prefetched?: boolean;
   } = {},
 ): Promise<Hosted> {
   const scale = options.scale ?? 1;
@@ -257,6 +259,7 @@ async function hosted(
     network: options.network,
     serviceWorkers: options.serviceWorkers,
     promptToUnload: options.prompt,
+    prefetched: options.prefetched,
   };
   function Page() {
     const app = useApp();
@@ -3612,6 +3615,21 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
       ],
     ],
   );
+});
+
+test('a document that came from a prefetch says so in its navigation entry', async () => {
+  const entry = async (prefetched?: boolean) => {
+    const doc = await hosted(
+      '<p id="out"></p><script>' +
+        "document.getElementById('out').textContent = '[' + performance.getEntriesByType('navigation')[0].deliveryType + ']';" +
+        '</script>',
+      { prefetched },
+    );
+    await settle(20);
+    return doc.text('out');
+  };
+  assert.equal(await entry(true), '[navigational-prefetch]');
+  assert.equal(await entry(), '[]');
 });
 
 test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
