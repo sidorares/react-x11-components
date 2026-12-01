@@ -11012,9 +11012,12 @@ export class HtmlViewNode extends Node {
       // `<br>`: its line feed is set as a glyph at the line's start
       const band = bands[0];
       const before: Rect[] = [];
-      if (box.subtreeTextStart > 0) {
-        collectBands(
-          tree.root,
+      let block: Box | null = box.parent;
+      while (block && !block.lines) block = block.parent;
+      if (box.subtreeTextStart > 0 && block?.lines) {
+        // on the same lines, laid out as the band is
+        lineBands(
+          block.lines,
           box.subtreeTextStart - 1,
           box.subtreeTextStart,
           0,
@@ -22303,7 +22306,11 @@ function inlineBands(
   let block: Box | null = box.parent;
   while (block && !block.lines) block = block.parent;
   if (box.subtreeTextEnd > box.subtreeTextStart) {
-    if (box.kind === 'inline' && block?.lines) {
+    // on its block's lines, where layout put them, as every caller reads
+    // them: a `<br>`'s and a text's from the root came through every matrix
+    // above them, which `throughTransforms` then applied a second time, so a
+    // `<br>` in a vertical flow was turned twice (WPT's getClientRects-br-*)
+    if (block?.lines) {
       lineBands(
         block.lines,
         box.subtreeTextStart,
@@ -22311,7 +22318,7 @@ function inlineBands(
         0,
         0,
         bands,
-        true,
+        box.kind === 'inline',
       );
     } else {
       collectBands(root, box.subtreeTextStart, box.subtreeTextEnd, 0, 0, bands);
