@@ -36909,7 +36909,8 @@ export function installDom(
       return eventCounts.entries();
     }
     forEach(fn: Any, thisArg?: Any): void {
-      for (const [key, value] of eventCounts) fn.call(thisArg, value, key, this);
+      for (const [key, value] of eventCounts)
+        fn.call(thisArg, value, key, this);
     }
     [Symbol.iterator](): Any {
       return eventCounts.entries();
