@@ -460,11 +460,14 @@ button, input[type=button], input[type=submit], input[type=reset],
 input[type=button], input[type=submit], input[type=reset] { white-space: pre; }
 button[disabled], input[type=button][disabled], input[type=submit][disabled],
 input[type=reset][disabled], ::scroll-button(*):disabled { color: GrayText; }
+/* HTML's (15.3.13): a groove in the system's face colour, and as wide as
+   its content at least */
 fieldset {
   margin-inline: 2px;
-  padding-block: 0.35em 0.6em;
+  padding-block: 0.35em 0.625em;
   padding-inline: 0.75em;
-  border: 1px solid ${look.borderColor};
+  border: 2px groove ThreeDFace;
+  min-inline-size: min-content;
 }
 legend { display: block; padding-inline: 2px; }
 /* What a control shows under the pointer (csswg-drafts#14251, read off the
