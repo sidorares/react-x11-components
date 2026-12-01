@@ -4257,8 +4257,10 @@ and the bottom one wherever `wrap-reverse` stacks them, the leftmost item in
 a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
-vertical writing mode a `last baseline` keeps its fallback, the end: its
-baselines across the page are no line's yet.
+vertical box a `last baseline` lines its items' last lines up by their
+central baselines, as a first one does (`dominantBaselineOf`); a grid put
+back across after it is laid out (`vertical-lr`) still keeps its fallback,
+the end.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
