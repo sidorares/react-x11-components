@@ -13848,7 +13848,14 @@ export class DomHost {
 
   /** A frame put in, loaded where it is in the document and has no
    *  document yet. */
-  private _frameIn(frame: Element): void {
+  private _frameIn(
+    frame: Element,
+    /** Whether a page's script put it in just now: a frame that already has
+     *  a document is then one put back in. The frames `loadFrames` finds
+     *  once the parse ends may have one a script gave them first, and keep
+     *  it. */
+    inserted = false,
+  ): void {
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
@@ -13859,9 +13866,35 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
-    if (!this._frames.has(frame) && this._loadsFrame(frame)) {
-      this._frameDocument(frame, true);
+    if (!this._loadsFrame(frame)) return;
+    // one put back in that had a document took it out with it: taking a frame
+    // out of the document destroys its navigable, and putting it in makes a
+    // new one, its initial `about:blank` and what its attributes name loaded
+    // again (HTML 4.8.5, the iframe's removing and insertion steps), as a
+    // move by `appendChild` does in every engine
+    if (this._frames.has(frame)) {
+      if (!inserted || (frame.name !== 'iframe' && frame.name !== 'frame')) {
+        return;
+      }
+      this._discardNavigable(frame);
     }
+    this._frameDocument(frame, true);
+  }
+
+  /** A frame's navigable, gone with the frame from the document (HTML 4.8.5,
+   *  "destroy a child navigable"): its document unloads, anything still on
+   *  its way to it answers nothing, and it holds no document until it is
+   *  put back. */
+  private _discardNavigable(frame: Element): void {
+    this._unloadFrameDocument(frame);
+    this._framesShown.delete(frame);
+    this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+    this._framesLoading.delete(frame);
+    this._lazyFrames.delete(frame);
+    this._frameWritten.delete(frame);
+    this._frameSent.delete(frame);
+    this._frames.delete(frame);
+    this._frameAt.delete(frame);
   }
 
   /** The `<embed>`s with an address that are not rendered yet, each looked
@@ -13934,7 +13967,7 @@ export class DomHost {
       if (this._disposed) return;
       if (el.name === 'script') this._prepareScript(el);
       else if (el.name === 'link') this._preloadLink(el);
-      else this._frameIn(el);
+      else this._frameIn(el, true);
     }
     // a script a node was put in, connected and not started, is prepared
     // after the scripts put in with it (HTML 4.12.1, "a node or document

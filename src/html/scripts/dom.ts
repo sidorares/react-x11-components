@@ -17554,6 +17554,25 @@ export function installDom(
   const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
+  /** Whether a document is fully active as far as this realm can tell: the
+   *  realm's own, or one a connected frame shows, in a document that is in
+   *  turn. A window whose navigable went with its frame has no parent and
+   *  no top, and a frame in a document that has none has no navigable of
+   *  its own (HTML 7.3.3, 7.2.3.3). */
+  const documentShown = (doc: Any): boolean => {
+    for (let depth = 0; depth < 64 && doc; depth += 1) {
+      if (doc === document) return true;
+      const frame = wrap(Number(call('frameElement', doc._id)));
+      if (!frame || !frame.isConnected || frameDocumentOf(frame) !== doc) {
+        return false;
+      }
+      doc = frame.ownerDocument;
+    }
+    return false;
+  };
+  /** Whether a frame holds a navigable: in a document that is shown. */
+  const holdsNavigable = (frame: Any): boolean =>
+    frame.isConnected && documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -17760,8 +17779,11 @@ export function installDom(
       self: () => proxy,
       frames: () => proxy,
       globalThis: () => proxy,
-      parent: () => windowOfDocument(frame.ownerDocument) ?? proxy,
-      top: () => G,
+      parent: () =>
+        documentShown(current)
+          ? (windowOfDocument(frame.ownerDocument) ?? proxy)
+          : null,
+      top: () => (documentShown(current) ? G : null),
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
@@ -18583,10 +18605,10 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get contentDocument(): Any {
-      return this.isConnected ? heldDocumentOf(this) : null;
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
     get contentWindow(): Any {
-      return this.isConnected ? frameProxyOf(this) : null;
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
     }
     /** SVG 1.1's `GetSVGDocument`, which every engine kept: the document
      *  the frame holds. */
