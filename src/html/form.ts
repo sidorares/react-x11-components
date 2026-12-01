@@ -189,8 +189,12 @@ export function buttonType(el: Element): 'submit' | 'reset' | 'button' | null {
     if (type === 'reset' || type === 'button' || type === 'submit') return type;
     // the Auto state: a submit button, but for one that runs a command
     // (HTML 4.10.6), which submits nothing
+    // and a select's own button, which opens its picker (HTML 4.10.7)
     return attr(el, 'commandfor') !== undefined ||
-      attr(el, 'command') !== undefined
+      attr(el, 'command') !== undefined ||
+      (el.parent !== null &&
+        isElement(el.parent) &&
+        tagOf(el.parent) === 'select')
       ? 'button'
       : 'submit';
   }
@@ -609,6 +613,28 @@ function resetSelectedness(select: Element): boolean {
   return changed;
 }
 
+/** A `<textarea wrap=hard>`'s value as a form sends it (HTML 4.10.11,
+ *  the textarea wrapping transformation): no line longer than its `cols`,
+ *  broken after a space where one comes early enough and at `cols` where
+ *  none does, so that what is sent, put back, is sent the same. The page's
+ *  `FormData` does the same (`hardWrapped` in `scripts/dom.ts`). */
+function hardWrapped(el: Element, value: string): string {
+  if ((attr(el, 'wrap') ?? '').toLowerCase() !== 'hard') return value;
+  const cols = Number(attr(el, 'cols'));
+  const width = Number.isInteger(cols) && cols > 0 ? cols : 20;
+  const out: string[] = [];
+  for (let line of value.split('\n')) {
+    while (line.length > width) {
+      const space = line.lastIndexOf(' ', width - 1);
+      const cut = space >= 0 ? space + 1 : width;
+      out.push(line.slice(0, cut));
+      line = line.slice(cut);
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** A `<textarea>`'s text as its markup has it, which the parser took the
  *  newline straight after its open tag off. */
 export function textareaDefault(el: Element): string {
@@ -635,7 +661,11 @@ export function controlValue(
   live?: (el: Element) => string | undefined,
 ): string {
   const typed = live?.(el);
-  if (tagOf(el) === 'textarea') return typed ?? textareaDefault(el);
+  // a text area's line breaks are line feeds, a CR or a CRLF in its
+  // markup's as much (HTML 4.10.11, its API value)
+  if (tagOf(el) === 'textarea') {
+    return (typed ?? textareaDefault(el)).replace(/\r\n?/g, '\n');
+  }
   const raw = typed ?? attr(el, 'value') ?? '';
   switch (inputType(el)) {
     case 'text':
@@ -643,11 +673,16 @@ export function controlValue(
     case 'tel':
     case 'password':
       return raw.replace(/[\r\n]/g, '');
-    case 'email':
+    case 'email': {
+      const line = raw.replace(/[\r\n]/g, '');
+      // one with `multiple` is a list, each address stripped of white
+      // space (HTML 4.10.5.1.5)
+      return 'multiple' in el.attribs
+        ? line.split(',').map(stripped).join(',')
+        : stripped(line);
+    }
     case 'url':
-      return raw
-        .replace(/[\r\n]/g, '')
-        .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+      return stripped(raw.replace(/[\r\n]/g, ''));
     case 'number':
       return FLOAT.test(raw) ? raw : '';
     case 'range': {
@@ -662,14 +697,39 @@ export function controlValue(
     case 'month':
     case 'week':
     case 'time':
-    case 'datetime-local':
       return fieldNumber(inputType(el), raw) === null ? '' : raw;
+    // a valid normalized local date and time string (HTML 2.3.5.5)
+    case 'datetime-local':
+      return fieldNumber('datetime-local', raw) === null
+        ? ''
+        : normalizedDateTime(raw);
     // a simple colour, in lower case, and black where it is none
     case 'color':
       return /^#[0-9a-f]{6}$/i.test(raw) ? raw.toLowerCase() : '#000000';
     default:
       return raw;
   }
+}
+
+/** A text with no ASCII white space at either end. */
+const stripped = (text: string): string =>
+  text.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+
+/** A valid local date and time string written as HTML normalizes one: a
+ *  `T` between its date and its time, and its seconds, and their fraction
+ *  less its trailing zeros, only where they are not zero (HTML 2.3.5.5). */
+function normalizedDateTime(text: string): string {
+  const m = /^(.+?)[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d+))?)?$/.exec(text);
+  if (!m) return text;
+  const fraction = (m[4] ?? '').replace(/0+$/, '');
+  const seconds = m[3] ?? '00';
+  const time =
+    fraction !== ''
+      ? `${m[2]}:${seconds}.${fraction}`
+      : seconds !== '00'
+        ? `${m[2]}:${seconds}`
+        : m[2];
+  return `${m[1]}T${time}`;
 }
 
 /** The `<input>` types whose value is a place on a line, which `min`, `max`
@@ -952,7 +1012,12 @@ function entriesOf(
       add(name, attr(el, 'value') ?? '');
       continue;
     }
-    add(name, controlValue(el, live));
+    add(
+      name,
+      tag === 'textarea'
+        ? hardWrapped(el, controlValue(el, live))
+        : controlValue(el, live),
+    );
     const dirname = attr(el, 'dirname');
     if (
       dirname &&

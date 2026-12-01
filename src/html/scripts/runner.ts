@@ -139,6 +139,8 @@ export interface ScriptsOptions extends Omit<
   headers?: [string, string][];
   /** The responses that redirected it here (`HtmlScripts.redirects`). */
   redirects?: DocumentHop[];
+  /** It came from a prefetch (`HtmlScripts.prefetched`). */
+  prefetched?: boolean;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -348,6 +350,7 @@ export class ScriptRunner {
     const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
+    this.host.prefetched = _options.prefetched === true;
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {

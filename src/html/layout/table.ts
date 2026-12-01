@@ -81,7 +81,9 @@ export function layoutTable(
   // — and one a grid stretches across its area is as wide as that, as a
   // table with a width of its own is (`STRETCHED_ACROSS`)
   const auto = own && !STRETCHED_ACROSS.has(table);
-  if (!grid.columnCount) {
+  // a table with rows and no columns lays its rows out as any table does,
+  // each across the whole table (`placeRows`)
+  if (!grid.columnCount && !grid.rows.length) {
     layoutColumnless(table, grid.captions, ctx, contentWidth, auto);
     return 0;
   }
@@ -297,8 +299,17 @@ function sizeColumns(
   const style = table.style;
   // between the columns, and between the rows (CSS 2.1 17.6.1)
   const apart = style.borderCollapse !== 'collapse';
-  const spacing = apart ? style.borderSpacing : 0;
-  const rowSpacing = apart ? style.borderSpacingY : 0;
+  // With no columns there is no spacing across, and down only where the
+  // table has a height of its own for its rows to share: an empty table is
+  // as large as its borders, as in every engine
+  const spacing = apart && columnCount ? style.borderSpacing : 0;
+  const rowSpacing =
+    apart &&
+    (columnCount ||
+      style.height !== AUTO ||
+      Number.isFinite(givenHeight(table)))
+      ? style.borderSpacingY
+      : 0;
   const gaps = spacing * (columnCount + 1);
   const available = Math.max(0, contentWidth - gaps);
 
@@ -734,8 +745,13 @@ function placeRows(
   // A row, and a group of them, spans the columns: from the first one's
   // left edge to the last one's right, the spacing around them outside it
   // (CSS 2.1 17.5.1), as it is above and below.
+  // and with no columns, it spans the table's content box, as in every
+  // engine
   const gridX = table.contentX + spacing;
-  const gridWidth = Math.max(0, columns.end - spacing - gridX);
+  const gridWidth = Math.max(
+    0,
+    columnCount ? columns.end - spacing - gridX : table.contentWidth,
+  );
   for (let r = 0; r < rows.length; r += 1) {
     const row = rows[r];
     row.x = gridX;

@@ -81,6 +81,9 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       cancelable: boolean;
       paintTime: number;
       target: () => unknown;
+      /** What names the target (Event Timing 1, 4.3), worked out as the
+       *  entry is made. */
+      targetSelector: string;
       interactionId: () => number;
     }): unknown;
     /** A response's `Server-Timing` metrics as an entry hands them out. */
@@ -471,6 +474,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'processingEnd',
     'cancelable',
     'target',
+    'targetSelector',
     'interactionId',
     'paintTime',
     'presentationTime',
