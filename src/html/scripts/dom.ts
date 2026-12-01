@@ -42420,14 +42420,17 @@ export function installDom(
               );
             }
             k = data.current;
-            data.current += 1;
+            data.current = k >= 2 ** 53 ? 2 ** 53 + 2 : k + 1;
             if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
           } else if (
             data.autoIncrement &&
             typeof k === 'number' &&
             k >= data.current
           ) {
-            data.current = Math.floor(k) + 1;
+            // capped at 2^53 (IndexedDB 3, 2.11): one past it is spent,
+            // and 2^53 + 1 is no double, so it is kept as 2^53 + 2
+            const value = Math.floor(Math.min(k, 2 ** 53));
+            data.current = value >= 2 ** 53 ? 2 ** 53 + 2 : value + 1;
           }
           const at = findKey(data, k);
           if (at.found && add) {
