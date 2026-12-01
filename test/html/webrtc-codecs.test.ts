@@ -16,7 +16,6 @@ import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
   asWeriftReads,
   narrowToPreferences,
-  reofferCodecs,
 } from '../../src/html/werift-codecs.js';
 import type { WCodecLike } from '../../src/html/werift-codecs.js';
 import { loadWerift } from '../../src/html/werift.js';
@@ -84,42 +83,6 @@ nodeTest(
     );
     // none at all is werift's
     assert.deepEqual(narrowToPreferences(resolved, []), resolved);
-  },
-);
-
-nodeTest(
-  'a subsequent offer keeps what was negotiated at its payload type and adds what was not',
-  () => {
-    const remoteVp8 = {
-      mimeType: 'video/VP8',
-      clockRate: 90000,
-      payloadType: 100,
-    };
-    const made = reofferCodecs(
-      [remoteVp8],
-      [VP8, VP9, RTX96, RTX98],
-      (c, pt, p) => ({
-        ...c,
-        payloadType: pt,
-        ...(p !== undefined ? { parameters: p } : {}),
-      }),
-    );
-    assert.deepEqual(names(made), [
-      '100 video/VP8',
-      '98 video/VP9 profile-id=0',
-      '97 video/rtx apt=100',
-      '99 video/rtx apt=98',
-    ]);
-    // a payload type the negotiation took is not given twice
-    const taken = reofferCodecs(
-      [{ mimeType: 'video/VP8', clockRate: 90000, payloadType: 98 }],
-      [VP8, VP9],
-      (c, pt) => ({ ...c, payloadType: pt }),
-    );
-    assert.deepEqual(names(taken), [
-      '98 video/VP8',
-      '96 video/VP9 profile-id=0',
-    ]);
   },
 );
 

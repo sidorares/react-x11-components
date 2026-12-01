@@ -1405,7 +1405,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     this._reserved.set(request.url.split('#')[0], resulting);
     const answered = await this._dispatch(
       version,
-      request,
+      // a navigation follows its redirects itself, so its request's mode is
+      // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
+      // worker's `fetch(event.request)` answers one with an opaque redirect
+      { ...request, redirect: 'manual' },
       signal,
       resulting,
       registration.preload.enabled,
