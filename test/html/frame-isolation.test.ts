@@ -292,7 +292,12 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
       f.contentDocument.close();
     `)}`,
   );
-  assert.equal(await until(s, 'frame origin'), 'https://app.test about:blank');
+  // and its address the page's, which `open` moves a fully active
+  // document's to (HTML 8.4.2, step 12), its window's `location` with it
+  assert.equal(
+    await until(s, 'frame origin'),
+    'https://app.test https://app.test/',
+  );
 });
 
 test('a sandbox with no allow-scripts runs nothing, and its noscript is what it shows', async () => {
