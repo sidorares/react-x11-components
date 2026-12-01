@@ -4570,3 +4570,21 @@ test('a percentage `top` or `bottom` is of a height a flex box or a grid makes d
     cases.map(([id, , y]) => [id, y]),
   );
 });
+
+test('a sticky box in a box fixed to the viewport sticks against the viewport at rest', async () => {
+  // No scroll of the pane moves a fixed box, so the sticky boxes in it were
+  // left where the flow put them; they keep to the viewport as it is at
+  // rest, as Chromium places them (WPT's
+  // css-position/sticky/position-sticky-fixed-ancestor*)
+  for (const pos of ['static', 'absolute', 'fixed']) {
+    const { el } = await renderScrolled(
+      '<style>html,body,div{height:100%;margin:0;width:100%}' +
+        `#c{position:${pos}}#s{position:sticky;bottom:0}</style>` +
+        '<div id="c"><div>x</div><div id="s">y</div></div>',
+      200,
+    );
+    const r = el.elementRect(findById(el.document, 's')!)!;
+    assert.deepStrictEqual([r.y, r.height], [0, 200], pos);
+    cleanup();
+  }
+});
