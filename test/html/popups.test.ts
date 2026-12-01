@@ -963,6 +963,55 @@ test("a frame of another origin's location is a replace and an href to set, and 
   );
 });
 
+test("a frame's parent of another origin has a location of another origin's, which a read of its href refuses", async () => {
+  // YouTube's embed tells that its top is of another origin by reading
+  // `top.location.href` and waiting for the throw; read as undefined, it took
+  // its top for its own origin's and read a property of it, which threw on a
+  // press of its "video unavailable" screen
+  const s = await scene(
+    page(`
+      for (const src of ['${PROVIDER}a', 'https://third.test/b']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}a`]: page(`
+        const refuses = (go) => { try { go(); return 'ok'; } catch (e) { return e.name; } };
+        const across = (w) => { try { return !!w.location.href && false; } catch { return true; } };
+        const up = top.location;
+        console.log('parent', across(top), across(parent), up === top.location,
+          typeof up.replace, up.then,
+          ['assign', 'reload', 'toString', 'hash', 'origin'].map((k) => refuses(() => up[k])).join(' '),
+          refuses(() => { up.hash = 'x'; }),
+          refuses(() => Object.getOwnPropertyDescriptor(up, 'hash')),
+          Object.getOwnPropertyDescriptor(up, 'href').get,
+          Object.getPrototypeOf(up));
+        addEventListener('message', () => {
+          const beside = parent.frames[1].location;
+          console.log('sibling', across(parent.frames[1]),
+            beside === parent.frames[1].location, typeof beside.replace,
+            refuses(() => beside.assign));
+        });
+        setTimeout(() => parent.frames[1].postMessage('go', '*'), 50);
+      `),
+      ['https://third.test/b']: page(`
+        addEventListener('message', (e) => e.source.postMessage('back', '*'));
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}a] parent`),
+    'true true true function undefined SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError undefined null',
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}a] sibling`),
+    'true true function SecurityError',
+  );
+});
+
 test("a frame's fetch takes a Request of the page's, method, body and all, where it was read as a URL", async () => {
   // a frame with a realm of its own has a `Request` of its own, and the
   // page's was no instance of it
