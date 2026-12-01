@@ -13832,7 +13832,14 @@ export class DomHost {
 
   /** A frame put in, loaded where it is in the document and has no
    *  document yet. */
-  private _frameIn(frame: Element): void {
+  private _frameIn(
+    frame: Element,
+    /** Whether a page's script put it in just now: a frame that already has
+     *  a document is then one put back in. The frames `loadFrames` finds
+     *  once the parse ends may have one a script gave them first, and keep
+     *  it. */
+    inserted = false,
+  ): void {
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
@@ -13850,7 +13857,9 @@ export class DomHost {
     // again (HTML 4.8.5, the iframe's removing and insertion steps), as a
     // move by `appendChild` does in every engine
     if (this._frames.has(frame)) {
-      if (frame.name !== 'iframe' && frame.name !== 'frame') return;
+      if (!inserted || (frame.name !== 'iframe' && frame.name !== 'frame')) {
+        return;
+      }
       this._discardNavigable(frame);
     }
     this._frameDocument(frame, true);
@@ -13942,7 +13951,7 @@ export class DomHost {
       if (this._disposed) return;
       if (el.name === 'script') this._prepareScript(el);
       else if (el.name === 'link') this._preloadLink(el);
-      else this._frameIn(el);
+      else this._frameIn(el, true);
     }
     // a script a node was put in, connected and not started, is prepared
     // after the scripts put in with it (HTML 4.12.1, "a node or document
