@@ -308,6 +308,57 @@ test('a scroll container keeps where it is scrolled to through a layout at anoth
   assert.equal(boxOf(node, 'r0').y, 20 - 100);
 });
 
+test('a scroll container keeps its anchor node where it is in the scrollport when what is above it grows, as CSS Scroll Anchoring 1 has it', async () => {
+  const { el: node } = await renderScrolled(LIST, 300);
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 100 });
+  await act();
+  // r2 starts at 80 and r3 at 120: r3 is the first row wholly in the
+  // scrollport, from 100 to 200
+  el(node, 'r0').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140, 'the change read at once');
+  assert.equal(boxOf(node, 'r3').y, 20 + 120 - 100, 'r3 where it was');
+  // what is below it moves nothing
+  el(node, 'r9').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140);
+  // nor where `overflow-anchor: none` takes it out
+  list.attribs.style = 'overflow-anchor:none';
+  node.touchDocument(null);
+  el(node, 'r1').attribs.style += ';height:80px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 140);
+  // and one scrolled to its start is not anchored
+  list.attribs.style = '';
+  node.touchDocument(null);
+  node.scrollElementTo(list, { y: 0 });
+  el(node, 'r0').attribs.style += ';height:120px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(list)?.y, 0);
+});
+
+test('the viewport keeps its anchor node where it is when a change above it lays the document out, but where a property that moves the anchor changed', async () => {
+  const page =
+    '<style>body{margin:0}div{height:100px}</style>' +
+    '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+    '<div id="d"></div><div id="e" style="height:2000px"></div>';
+  const { el: node } = await renderScrolled(page, 300);
+  node.scrollViewport(0, 150);
+  await act();
+  el(node, 'a').attribs.style = 'height:200px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250, 'b kept where it was');
+  // a change to b's own position moves it, and is no anchoring's: b, from
+  // 200 to 300, is partly in the viewport from 250, and is the anchor
+  el(node, 'b').attribs.style = 'position:relative;top:10px';
+  el(node, 'a').attribs.style = 'height:300px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250);
+});
+
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place
   // an area lines up at, and a layout that moves the area the container
@@ -1464,6 +1515,32 @@ test("a scroll container's sticky boxes keep to it where it is scrolled to, as C
   await act(async () => node.touchDocument(null));
   await act();
   assert.deepEqual(tops(), [0, 5, 120, 90], 'laid out again');
+});
+
+test('a sticky table cell keeps inside its table, not its row', async () => {
+  // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
+  // third row's cell sticky at 25px, its table ending at 300px
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{height:150px;overflow:auto}' +
+      'table{border-collapse:collapse}td{padding:0}td>div{height:50px;width:50px}' +
+      '#c{position:sticky;top:25px}</style>' +
+      '<div id="s"><div style="height:100px"></div><table>' +
+      '<tr><td><div></div></td></tr><tr><td><div></div></td></tr>' +
+      '<tr><td id="c"><div></div></td></tr><tr><td><div></div></td></tr>' +
+      '</table><div style="height:250px"></div></div>',
+    300,
+  );
+  const top = () => Math.round(node.elementRect(el(node, 'c'))!.y);
+  // in the flow at 200, stuck at 25 from 175 on, held at the table's end
+  for (const [y, want] of [
+    [150, 50],
+    [225, 25],
+    [250, 0],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { y });
+    await act();
+    assert.equal(top(), want, `scrolled to ${y}`);
+  }
 });
 
 test('a transform moves a sticky box from where it sticks, as all three engines place it, and takes nothing from where it sticks', async () => {

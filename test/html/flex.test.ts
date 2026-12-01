@@ -2810,6 +2810,38 @@ test('a flex item that is a flex or grid container lays its items out in the hei
   assert.deepStrictEqual(at('g2'), [70, 30]);
 });
 
+test("a vertical flex box's absolute child is aligned in the page's axes, its frame's turned", async () => {
+  // WPT's flex-abspos-staticpos-*-vertWM: a `vertical-rl` row runs down the
+  // page and its cross axis from the right; the frame the flex box is lays
+  // it out across, and the fractions were applied across it untouched, so
+  // `align-self: start` came out at the bottom
+  const cell = (id: string, style: string) =>
+    `<div class="c" style="${style}"><div id="${id}"></div></div>`;
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.c{display:flex;position:relative;' +
+      'writing-mode:vertical-rl;padding:1px 2px;border:1px solid;' +
+      'height:10px;width:16px;float:left;margin-right:5px}' +
+      '.c>*{position:absolute;height:6px;width:8px}</style>' +
+      cell('a', '') +
+      cell('b', 'align-items:center') +
+      cell('c', 'align-items:end') +
+      cell('d', 'justify-content:center') +
+      cell('e', 'writing-mode:sideways-lr;justify-content:end'),
+    300,
+  );
+  const at = (id: string) => {
+    const r = node.elementRect(findById(node.document, id)!)!;
+    return [r.x, r.y];
+  };
+  // from the padding box's corner (the border is 1px): Chrome's offsets
+  assert.deepStrictEqual(at('a'), [11, 2], 'the start of both: top, right');
+  assert.deepStrictEqual(at('b'), [27 + 7, 2], 'centred across');
+  assert.deepStrictEqual(at('c'), [54 + 3, 2], 'the end across, the left');
+  assert.deepStrictEqual(at('d'), [81 + 11, 4], 'centred down the row');
+  // a `sideways-lr` row runs up the page, its cross axis from the left
+  assert.deepStrictEqual(at('e'), [108 + 3, 2], 'the end of a row up');
+});
+
 test('an absolute flex box between two offsets lays its items out in the height they leave', async () => {
   // CSS 2.1 10.6.4: with `top` and `bottom` and no height, the box is as
   // tall as they leave of its containing block, and that height is
