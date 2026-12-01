@@ -158,6 +158,24 @@ import { scriptedPage } from './harness.js';
 );
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  'open() drops a version’s fraction, as [EnforceRange] does, and refuses what comes to 0',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'var r = [0.5, NaN, Infinity, -1].map(function (v) { return threw(function () { indexedDB.open("v", v); }); });' +
+        'var o = indexedDB.open("version-fraction", 1.5);' +
+        'o.onsuccess = function () { r.push(o.result.version); console.log("out " + r.join("|")); };' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'TypeError|TypeError|TypeError|TypeError|1',
+    );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'an array with a hole is no key',
   async () => {
     const page = await scriptedPage(

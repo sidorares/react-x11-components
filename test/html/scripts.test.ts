@@ -192,6 +192,8 @@ async function hosted(
     animate?: boolean;
     /** The page's URL, `baseUrl`, where it is not `PAGE`. */
     url?: string;
+    /** The document's encoding, where it is not UTF-8. */
+    charset?: string;
     /** Font files answered by their names, a moment later. */
     fonts?: Record<string, Uint8Array>;
     /** How long the page's own code may run in a task, where a test runs
@@ -278,6 +280,7 @@ async function hosted(
       partial: false,
       ref: handle.ref,
       baseUrl: url,
+      ...(options.charset ? { charset: options.charset } : {}),
       animate: options.animate,
       onLink: (href: string) => void out.links.push(href),
       // where the page sends it: a frame its target names, or the tab
@@ -3695,6 +3698,28 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
       ],
     ],
   );
+});
+
+test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'fetch("q?\u00DF").then(function (r) { document.getElementById("out").textContent = r.url; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+      charset: 'windows-1252',
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text.endsWith('/q?%C3%9F'), text);
+  assert.ok(doc.fetched[0].url.endsWith('/q?%C3%9F'), doc.fetched[0].url);
 });
 
 test('a document that came from a prefetch says so in its navigation entry', async () => {

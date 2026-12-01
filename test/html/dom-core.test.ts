@@ -102,6 +102,24 @@ test('Node’s constants are fixed, and two trees have an order', async () => {
   assert.deepEqual(out, [32, false, false, true, 1, 12, true, 1, 32]);
 });
 
+test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
+  // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
+  const out = await inPage(
+    `var seen = [], before = document.styleSheets.length;
+     ['', 'TEXT/CsS', ' text/css ', 'text/css; charset=utf-8', 'text/less'].forEach(
+       function (type) {
+         var s = document.createElement('style');
+         s.type = type; s.textContent = '#box { color: rgb(0, 128, 0) }';
+         document.head.append(s);
+         seen.push(getComputedStyle(box).color === 'rgb(0, 128, 0)',
+           document.styleSheets.length - before);
+         s.remove();
+       });
+     return seen;`,
+  );
+  assert.deepEqual(out, [true, 1, true, 1, false, 0, false, 0, false, 0]);
+});
+
 test('replaceChild and a fragment each make the records a browser makes', async () => {
   const out = await inPage(
     `var box = document.getElementById('box');
@@ -159,6 +177,21 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
+  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
+  const out = await inPage(
+    `var before = document.styleSheets.length, seen = [];
+     var link = document.createElement('link');
+     link.href = 'data:text/css,'; document.head.append(link);
+     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
+       function (rel) {
+         link.rel = rel; seen.push(document.styleSheets.length - before);
+       });
+     return seen;`,
+  );
+  assert.deepEqual(out, [0, 1, 1]);
+});
+
 test('only an HTML element hosts a shadow root', async () => {
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
@@ -166,6 +199,30 @@ test('only an HTML element hosts a shadow root', async () => {
        ${name("document.createElement('div').attachShadow({ mode: 'open' })")}];`,
   );
   assert.deepEqual(out, ['NotSupportedError', 'none']);
+});
+
+test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
+  // HTML 3.2.6.4; WPT global-attributes/dir-auto-form-associated and
+  // dir-slots-directionality
+  const out = await inPage(
+    `function dir(el) { return el.matches(':dir(rtl)') ? 'rtl' : 'ltr'; }
+     var seen = [];
+     ['text', 'checkbox', 'radio'].forEach(function (type) {
+       var i = document.createElement('input');
+       i.type = type; i.dir = 'auto'; i.value = '\\u05d0';
+       document.body.append(i); seen.push(dir(i));
+     });
+     var host = document.createElement('div');
+     host.dir = 'rtl'; host.textContent = 'abc';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<span dir="auto"><slot></slot></span>';
+     seen.push(dir(root.firstChild));
+     host.dir = 'ltr'; host.textContent = '\\u05d0';
+     seen.push(dir(root.firstChild));
+     return seen;`,
+  );
+  assert.deepEqual(out, ['rtl', 'ltr', 'ltr', 'rtl', 'ltr']);
 });
 
 test('a document made by a script is at about:blank', async () => {
@@ -188,6 +245,19 @@ test('a copy of a customized built-in is one, however it was made', async () => 
        newed.cloneNode(true).constructor === K];`,
   );
   assert.deepEqual(out, [true, true, true]);
+});
+
+test('a copy of an input keeps the checkedness a script set on it, and that it is dirty', async () => {
+  // HTML 4.10.5, the cloning steps; WPT forms/the-input-element/cloning-steps
+  const out = await inPage(
+    `var a = document.createElement('input'); a.checked = true;
+     var b = document.createElement('input'); b.checked = false;
+     var c = b.cloneNode(); c.setAttribute('checked', '');
+     var box = document.createElement('div'); box.append(a);
+     return [a.cloneNode().checked, c.checked,
+       box.cloneNode(true).firstChild.checked];`,
+  );
+  assert.deepEqual(out, [true, false, true]);
 });
 
 test('an is value given before its definition is kept, written and upgraded by', async () => {
@@ -239,6 +309,25 @@ test('a query asks its argument, and a pseudo-element matches nothing', async ()
     true,
     'TypeError',
   ]);
+});
+
+test('a form a submit button sends tells each control that is not valid, and is not sent', async () => {
+  // HTML 4.10.21.3, "interactively validate the constraints"; WPT
+  // forms/form-submission-0/historical
+  const out = await inPage(
+    `var form = document.createElement('form'), heard = [], sent = 0;
+     form.innerHTML = '<input required name="a"><input required name="b" value="x">' +
+       '<input type="submit">';
+     document.body.append(form);
+     form.addEventListener('invalid', function (e) { heard.push('form ' + e.target.name); });
+     form.querySelector('[name=a]').oninvalid = function (e) { heard.push(e.target.name); };
+     form.onsubmit = function (e) { sent++; e.preventDefault(); };
+     form.querySelector('[type=submit]').click();
+     form.noValidate = true;
+     form.querySelector('[type=submit]').click();
+     return [heard, sent];`,
+  );
+  assert.deepEqual(out, [['a'], 1]);
 });
 
 test('a custom element’s internals have ARIA, and its form value is submitted', async () => {
@@ -431,6 +520,28 @@ test('an event’s own enumerable key is isTrusted alone, so one at the window c
     'c',
     '{"isTrusted":false}',
     true,
+  ]);
+});
+
+test('a focus event the user agent fires is composed, and its view is the window', async () => {
+  // HTML 6.6.4, "fire a focus event"; WPT interaction/focus/composed and
+  // focus-management/focus-event-view
+  const out = await inPage(
+    `var i = document.createElement('input'), seen = [];
+     document.body.appendChild(i);
+     ['focus', 'focusin', 'blur', 'focusout'].forEach(function (t) {
+       i.addEventListener(t, function (e) {
+         seen.push([e.type, e.composed, e.view === window]);
+       });
+     });
+     i.focus(); i.blur();
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    ['focus', true, true],
+    ['focusin', true, true],
+    ['blur', true, true],
+    ['focusout', true, true],
   ]);
 });
 

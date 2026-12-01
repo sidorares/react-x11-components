@@ -113,6 +113,7 @@ import {
   isValueOf,
   isForeign,
   isStyleOrScript,
+  hostPreload,
   preloadKind,
   inActiveTransition,
   isModal,
@@ -175,6 +176,7 @@ import {
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
+  styleIsCss,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -8673,12 +8675,16 @@ export class DomHost {
             (el) =>
               (tagOf(el) === 'style' &&
                 isStyleOrScript(el) &&
+                // nor one of a type that is no CSS
+                styleIsCss(el) &&
                 // one a policy refuses makes no sheet (HTML 4.2.6,
                 // "update a style block")
                 this._styleSheetAllowed(el)) ||
               (tagOf(el) === 'link' &&
                 !isForeign(el) &&
-                /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel ?? '') &&
+                /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+                  el.attribs.rel ?? '',
+                ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
                 // alternate one has one that styles nothing
                 el.attribs.disabled === undefined),
@@ -11577,6 +11583,16 @@ export class DomHost {
     oldValue: string | null,
   ): void {
     if (type === 'attributes') {
+      // and as the attribute is set on one in the document
+      if (
+        name === 'style' &&
+        target instanceof Element &&
+        target.attribs.style !== undefined &&
+        this.csp.policies.length &&
+        this._inDocument(target)
+      ) {
+        this._styleAllowed(target, target.attribs.style, 'style attribute');
+      }
       // a `nonce` set is the element's nonce (HTML 2.6.3)
       if (name === 'nonce' && target instanceof Element) {
         this._nonceSlot.set(target, target.attribs.nonce ?? '');
@@ -12036,6 +12052,20 @@ export class DomHost {
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)
+    // a `style` attribute is held to the document's policies as the element
+    // comes in, whether or not anything styles it: one in the head is drawn
+    // by nothing, and is told of all the same (HTML's `style` attribute)
+    if (added.length && this.csp.policies.length && this._inDocument(parent)) {
+      for (const node of added) {
+        if (!(node instanceof Element)) continue;
+        for (const el of DomUtils.findAll(
+          (e) => e.attribs.style !== undefined,
+          [node],
+        )) {
+          this._styleAllowed(el, el.attribs.style, 'style attribute');
+        }
+      }
+    }
     if (added.length && parent instanceof Element && parent.name === 'head') {
       for (const node of added) {
         this._noteCsp(node);
@@ -15014,7 +15044,8 @@ export class DomHost {
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
-   * a sheet, an image, a script, a font): asked for, so
+   * a sheet, an image, a script, a font): a preload `as=fetch` or
+   * `as=track` (`hostPreload`), or a module, asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
@@ -15049,6 +15080,47 @@ export class DomHost {
           mode: 'no-cors',
           credentials: 'include',
           destination: '',
+        },
+        new AbortController().signal,
+      ).then(
+        (response) => {
+          release(response);
+          const { status } = response;
+          tell(
+            status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
+          );
+        },
+        () => tell('error'),
+      );
+      return;
+    }
+    // a preload is of an `as` some preload is for, its `type` one that
+    // takes, and else nothing: no request and no event (HTML 4.6.7.12).
+    // `fetch` and `track` are the page's own requests, timed with the
+    // link for their initiator; a fetch's in CORS, a track's as its
+    // element's would be with no `crossorigin`
+    if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
+      const as = hostPreload(el);
+      if (!as) return;
+      let url: string;
+      try {
+        url = this._resolve(href);
+      } catch {
+        return;
+      }
+      const cors = el.attribs.crossorigin;
+      const withCredentials =
+        cors !== undefined && cors.toLowerCase() === 'use-credentials';
+      this._fetchFor(
+        {
+          url,
+          method: 'GET',
+          headers: [],
+          body: null,
+          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
+          credentials: withCredentials ? 'include' : 'same-origin',
+          destination: as === 'fetch' ? '' : 'track',
+          initiator: 'link',
         },
         new AbortController().signal,
       ).then(
@@ -17231,7 +17303,9 @@ export class DomHost {
       const href =
         el.name === 'script'
           ? el.attribs.src
-          : /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel ?? '')
+          : /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+                el.attribs.rel ?? '',
+              )
             ? el.attribs.href
             : undefined;
       if (!href || this._resolve(href, el) !== url) continue;

@@ -1,0 +1,56 @@
+// A document a script makes, `createHTMLDocument()`'s, `createDocument()`'s or
+// `new Document()`'s, is at `about:blank` with no about base URL, so its base
+// URL is that or what an absolute `<base>` in it says (HTML 2.4.1). WPT's
+// html/infrastructure/urls/base-url/document-base-uri-synthetic-document is
+// the check.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** What a page's script logged, once `count` lines are in. */
+async function logged(body: string, count: number): Promise<string[]> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><html><body>${body}</body></html>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < count && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs;
+}
+
+test('a synthetic document’s base URL is about:blank, or an absolute <base> in it', async () => {
+  const logs = await logged(
+    '<script>' +
+      'var d = document.implementation.createHTMLDocument(), seen = [d.baseURI,' +
+      ' document.implementation.createDocument("", "").baseURI, new Document().baseURI];' +
+      'var b = d.createElement("base"); b.href = "/foo"; d.head.appendChild(b); seen.push(d.baseURI);' +
+      'b.href = "http://example.com/"; seen.push(d.baseURI, document.baseURI);' +
+      'console.log(seen.join(" "));' +
+      '</script>',
+    1,
+  );
+  assert.deepEqual(logs, [
+    'about:blank about:blank about:blank about:blank http://example.com/ https://example.test/page.html',
+  ]);
+});
