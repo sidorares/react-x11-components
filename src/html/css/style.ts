@@ -11053,6 +11053,8 @@ export function parseGridLine(value: string | undefined): GridLine | undefined {
     return undefined;
   }
   if (span) {
+    // and with a number or a name: `span` alone is no line
+    if (count === null && name === null) return undefined;
     if (count !== null && count < 1) return undefined;
     const out: { span: number; name?: string } = { span: count ?? 1 };
     if (name !== null) out.name = name;
