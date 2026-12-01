@@ -90,6 +90,32 @@ test('a class list is an ordered set of the attribute’s tokens', async () => {
   ]);
 });
 
+test('a date and time is read normalized, and a list of addresses stripped address by address', async () => {
+  // HTML 2.3.5.5 and 4.10.5.1.5; WPT forms/the-input-element/datetime-local
+  // and email
+  const out = await inPage(
+    `function v(type, value, multiple) {
+       var i = document.createElement('input'); i.type = type;
+       if (multiple) i.multiple = true;
+       i.value = value; return i.value;
+     }
+     return [v('datetime-local', '2014-01-01 11:11'),
+       v('datetime-local', '2014-01-01T00:00:00.000'),
+       v('datetime-local', '2022-04-19T12:34:56.010'),
+       v('datetime-local', '2022-04-19T12:34:05'),
+       v('email', ' a@b.c , d@e.f ', true),
+       v('email', ' a@b.c ')];`,
+  );
+  assert.deepEqual(out, [
+    '2014-01-01T11:11',
+    '2014-01-01T00:00',
+    '2022-04-19T12:34:56.01',
+    '2022-04-19T12:34:05',
+    'a@b.c,d@e.f',
+    'a@b.c',
+  ]);
+});
+
 test('Node’s constants are fixed, and two trees have an order', async () => {
   const out = await inPage(
     `var d = Object.getOwnPropertyDescriptor(Node, 'DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC');
@@ -487,32 +513,6 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
     ['moved true', 'plain out', 'plain in'],
     false,
-  ]);
-});
-
-test('a date and time is read normalized, and a list of addresses stripped address by address', async () => {
-  // HTML 2.3.5.5 and 4.10.5.1.5; WPT forms/the-input-element/datetime-local
-  // and email
-  const out = await inPage(
-    `function v(type, value, multiple) {
-       var i = document.createElement('input'); i.type = type;
-       if (multiple) i.multiple = true;
-       i.value = value; return i.value;
-     }
-     return [v('datetime-local', '2014-01-01 11:11'),
-       v('datetime-local', '2014-01-01T00:00:00.000'),
-       v('datetime-local', '2022-04-19T12:34:56.010'),
-       v('datetime-local', '2022-04-19T12:34:05'),
-       v('email', ' a@b.c , d@e.f ', true),
-       v('email', ' a@b.c ')];`,
-  );
-  assert.deepEqual(out, [
-    '2014-01-01T11:11',
-    '2014-01-01T00:00',
-    '2022-04-19T12:34:56.01',
-    '2022-04-19T12:34:05',
-    'a@b.c,d@e.f',
-    'a@b.c',
   ]);
 });
 
