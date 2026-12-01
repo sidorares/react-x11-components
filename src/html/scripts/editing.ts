@@ -8867,13 +8867,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // so that what is inserted does not take their styles (WPT's
       // inserthtml-do-not-preserve-inline-styles), where the reference
       // inserts it inside them. Text alone still goes inside, as it does in
-      // every engine.
-      var outside = Array.prototype.some.call(
-        frag.childNodes,
-        function (node: Any) {
+      // every engine, and a block keeps the reference's way, which splits
+      // them around it and carries their styles into it (`editing/run`).
+      var tops = Array.prototype.slice.call(frag.childNodes);
+      var outside =
+        tops.some(function (node: Any) {
           return node.nodeType == 1;
-        },
-      );
+        }) &&
+        !tops.some(function (node: Any) {
+          return isHtmlElement(node, prohibitedParagraphChildNames);
+        });
       if (outside) splitInlineAncestors(getActiveRange());
 
       // "If the active range's start node is a block node:"
