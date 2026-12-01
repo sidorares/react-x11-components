@@ -1126,9 +1126,14 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   host hands one in; with none, nothing is fetched.
   A list rule's URLs and the links a document rule matches (`href_matches`,
   `selector_matches`, `and`, `or`, `not`, through shadow trees) are each
-  asked for once, where the rule's eagerness is `immediate` or `eager`.
-  `moderate` and `conservative`, which wait for a hover or a press, ask for
-  nothing yet, and `prerender` rules are read and prerender nothing.
+  asked for once: at once where the rule's eagerness is `immediate`, and
+  otherwise once the pointer is on a link to the URL, as Chromium has it.
+  `eager` waits for the pointer to come over the link, `moderate` for it to
+  rest there 200 ms, and `conservative` for a press; a press counts for
+  each, whatever the page's `pointerdown` does with it.
+  A rule that waits has the pointer's moves told to the page's realm, as a
+  page that listens for them has.
+  `prerender` rules are read and prerender nothing.
   Only an `https:` URL with no credentials in it is prefetched, a
   cross-site one only under a referrer policy that sends no more than an
   origin there, and none that `requires` an anonymous client IP across
