@@ -69,6 +69,9 @@ export interface WindowDeps {
   /** The window's name, as `window.name` reads it. */
   windowName(): string;
   setWindowName(name: string): void;
+  /** HTML's "encoding-parse a URL", the facade's: a query in the
+   *  document's encoding. */
+  encodingParse(input: string, base?: string): string;
   /** A timer of the facade's own. */
   setTimer(
     fn: () => void,
@@ -376,7 +379,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     if (written !== '') {
       const base = str(call('windowBase'));
       try {
-        href = new G.URL(written, base).href;
+        href = deps.encodingParse(written, base);
       } catch {
         throw new DOMException(
           `Unable to open a window with invalid URL '${written}'.`,

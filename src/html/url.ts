@@ -18,6 +18,8 @@
 // every browser have one. `types: []` keeps node's declarations out of the
 // build, so it is reached structurally, as `TextDecoder` is in svg.ts.
 
+import { loadedEncodings, outputEncoding } from './encoding.js';
+
 interface UrlLike {
   readonly href: string;
 }
@@ -29,10 +31,14 @@ type UrlConstructor = new (url: string, base?: string) => UrlLike;
  * runtime has no `URL`, or the pair makes no URL. A `data:` URL is returned
  * as it is rather than put through the parser: it can be a font or an image
  * hundreds of kilobytes long, and it is absolute already.
+ *
+ * `encoding` is the document's, by its name: HTML's "encoding-parse a URL",
+ * whose query is written in it (`inEncoding`).
  */
 export function resolveUrl(
   url: string,
   base: string | null | undefined,
+  encoding?: string | null,
 ): string {
   if (!base) return url;
   // read when asked rather than at import: nothing here runs on load
@@ -42,10 +48,34 @@ export function resolveUrl(
   const trimmed = url.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
   if (/^data:/i.test(trimmed)) return trimmed;
   try {
-    return new URLClass(trimmed, base).href;
+    return (
+      inEncoding(trimmed, base, encoding) ?? new URLClass(trimmed, base).href
+    );
   } catch {
     return url;
   }
+}
+
+/**
+ * HTML's "encoding-parse a URL" where it differs from the URL parser: a query
+ * with something past ASCII in it, in a document of an encoding that is no
+ * UTF-8, is written in that encoding (URL's basic parser, with an encoding).
+ * Null where the URL parser's own answer is the one, which is nearly always;
+ * the codecs are loaded with any document of a legacy encoding (`readyFor`),
+ * and where they are not, the answer is UTF-8's. Throws where the pair makes
+ * no URL, as `new URL` does.
+ */
+export function inEncoding(
+  url: string,
+  base: string | null | undefined,
+  encoding: string | null | undefined,
+): string | null {
+  // ISO-2022-JP cannot hold three of ASCII's either (`urlInEncoding`)
+  if (!encoding || !/[^\x00-\x7f]|[\x0e\x0f\x1b]/.test(url)) return null;
+  const name = outputEncoding(encoding);
+  if (name === 'UTF-8') return null;
+  const codecs = loadedEncodings();
+  return codecs ? codecs.urlInEncoding(name, url, base ?? undefined) : null;
 }
 
 /**
@@ -56,6 +86,7 @@ export function resolveUrl(
  */
 export class UrlResolver {
   private _base: string | null = null;
+  private _encoding: string | null = null;
   private _memo = new Map<string, string>();
 
   get base(): string | null {
@@ -71,11 +102,24 @@ export class UrlResolver {
     return true;
   }
 
+  /** The document's encoding, by its name, which a query is written in. True
+   *  when it changed, as `setBase` says. */
+  setEncoding(encoding: string | null): boolean {
+    if (encoding === this._encoding) return false;
+    this._encoding = encoding;
+    this._memo.clear();
+    return true;
+  }
+
+  get encoding(): string | null {
+    return this._encoding;
+  }
+
   resolve(url: string): string {
     if (this._base === null) return url;
     let out = this._memo.get(url);
     if (out === undefined) {
-      out = resolveUrl(url, this._base);
+      out = resolveUrl(url, this._base, this._encoding);
       // a document names a bounded number of URLs; a stream of generated
       // ones (a cache-busting query per frame) must not grow this forever
       if (this._memo.size > 4096) this._memo.clear();

@@ -34,3 +34,23 @@ import { scriptedPage } from './harness.js';
     );
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an IndexedDB attribute is a getter on the prototype named `get` and the attribute',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function getter(P, k) { var d = Object.getOwnPropertyDescriptor(P, k); return d && d.get ? d.get.name : "none"; }' +
+        'var r = [getter(IDBRequest.prototype, "result"), getter(IDBRequest.prototype, "onsuccess"), getter(IDBKeyRange.prototype, "lower"), getter(IDBVersionChangeEvent.prototype, "oldVersion")];' +
+        'var range = IDBKeyRange.bound(1, 2, true);' +
+        'var e = new IDBVersionChangeEvent("versionchange", { oldVersion: 1, newVersion: 2 });' +
+        'r.push(range.lower, range.upper, range.lowerOpen, range.upperOpen, e.oldVersion, e.newVersion, Object.prototype.hasOwnProperty.call(range, "lower"));' +
+        'console.log("out " + r.join("|"));' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'get result|get onsuccess|get lower|get oldVersion|1|2|true|false|1|2|false',
+    );
+  },
+);
