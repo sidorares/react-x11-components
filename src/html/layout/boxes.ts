@@ -3159,10 +3159,7 @@ function tailRoot(
   // a block's, or a flex or grid box's, whose children are each an item of
   // their own, with nothing before one that its fix-up carries to it
   const items = box.kind === 'flex';
-  if (
-    (box.kind !== 'block' && !items) ||
-    box.style.contentVisibility === 'hidden'
-  ) {
+  if ((box.kind !== 'block' && !items) || box.style.skipsContents) {
     return null;
   }
   const before = kids[from - 1];
@@ -3955,6 +3952,7 @@ class Builder {
     const rootBox = new Box('block', null, rootStyle);
     const used = copyStyle(style);
     used.contentVisibility = 'visible';
+    used.skipsContents = false;
     used.contain &= ~(CONTAIN_SIZE & used.containFromVisibility);
     used.containFromVisibility &= ~CONTAIN_SIZE;
     if (used.display.startsWith('inline-')) {
@@ -4578,9 +4576,7 @@ class Builder {
     const aroundWord = this._lettered;
     if (flow === 'block') this._endLine();
     if (flow !== 'inline') this._ws = 'start';
-    const skips =
-      style.contentVisibility === 'hidden' &&
-      containmentApplies(box, CONTAIN_SIZE);
+    const skips = style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
     if (!skips) {
       const inFlex =
         style.display === 'flex' || style.display === 'inline-flex';
@@ -5054,9 +5050,7 @@ class Builder {
     // size containment says anyway. `hidden="until-found"` asks for it
     // (HTML 15.3.1), and a menu that keeps every panel it has not opened
     // that way, under a `display: block` of its own, drew all of them.
-    const skips =
-      style.contentVisibility === 'hidden' &&
-      containmentApplies(box, CONTAIN_SIZE);
+    const skips = style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
     if (drawnButton) {
       // its label, and none of what an element's content would be: an
       // `<input>` has no `::before` or `::after` and no children. One

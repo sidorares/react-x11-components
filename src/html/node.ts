@@ -40,7 +40,7 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement } from './dom.js';
+import { isMathMLElement, topLayerOf } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -5635,6 +5635,7 @@ export class HtmlViewNode extends Node {
     cascade.viewportWidth = target;
     cascade.viewportHeight = viewport;
     cascade.dimensionSource = this._dimensionSource;
+    cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
@@ -6148,10 +6149,22 @@ export class HtmlViewNode extends Node {
       // the document's least width, which no answer moves: a container's
       // inline size is its own, whatever is in it, and nothing outside one
       // is under its query.
-      const queried =
+      let queried =
         pass < CONTAINER_PASSES && !question
           ? this._containersMoved(this._tree)
           : null;
+      // and the `content-visibility: auto` elements laid out for the first
+      // time, whose relevance to the user is decided from where they came
+      // to and laid out again: in the same layout, before anything reads it
+      // or paints it (CSS Containment 2, 4.1, "initial determination")
+      const decided =
+        pass < CONTAINER_PASSES && !question && !this._partial
+          ? this._relevanceMoved(this._tree, true)
+          : null;
+      if (decided) {
+        if (queried) for (const el of decided) queried.add(el);
+        else queried = decided;
+      }
       if (!chose && !queried) break;
       this._stale = Stale.Boxes;
       restyleOnly = seededWith = queried ?? new Set<Element>();
@@ -7675,6 +7688,40 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * An element a page sought an animation of, or animates by script, that
+   * is around `element` and whose style now is other than the one it was
+   * last styled and laid out in: styled and laid out again, so that a
+   * query of a container it is (CSS Conditional 5, 3.1) — its size, or a
+   * custom property a style query reads — answers for the time the page
+   * sought, as a browser's style and layout are brought up to date for a
+   * read. Only the element itself is otherwise worked out at this moment
+   * (`_styledNow`), and the frame the seek asked for comes later.
+   */
+  private _settleSoughtAround(element: Element): void {
+    if (!this._animating() && this._scripts.empty) return;
+    const tree = this._tree;
+    const cascade = this._cascade;
+    if (!tree || !cascade) return;
+    let moved: Set<Element> | null = null;
+    for (
+      let at = flatParentOf(element);
+      at && isElement(at);
+      at = flatParentOf(at)
+    ) {
+      if (!this._scripts.has(at) && !this._timeline.sought(at)) continue;
+      const kept = this._styleOf(at);
+      const now = kept && this._styledNow(at);
+      if (!kept || !now) continue;
+      if (laidOutDiffers(kept, now) || kept.custom !== now.custom) {
+        (moved ??= new Set()).add(at);
+      }
+    }
+    if (!moved) return;
+    this._invalidate(Stale.Boxes, moved, true, moved);
+    this._settle();
+  }
+
   /** Whether what `element` draws now may be other than its last frame's:
    *  a script animates it, or a CSS animation on the clock or a transition
    *  of its own runs, which a page may have sought (`seekAnimation`,
@@ -8475,6 +8522,9 @@ export class HtmlViewNode extends Node {
       surface = surface.parent as DrawnNode | null;
     }
     if (!surface) return;
+    // its ends make what they are in relevant to the user, skipped or not
+    // (`_relevantToUser`)
+    this._pageSelection = points && { sc: points.sc, ec: points.ec };
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       return;
@@ -9539,6 +9589,7 @@ export class HtmlViewNode extends Node {
   ): Record<string, string> | null {
     if (waits) this._prepare(this.abs.width || 1);
     else this._settle();
+    this._settleSoughtAround(element);
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
@@ -10036,7 +10087,10 @@ export class HtmlViewNode extends Node {
     pseudo: string | null = null,
   ): string | null {
     this._prepare(this.abs.width || 1);
-    const style = this._styleOf(element);
+    // at this moment, a page's seek of an animation of its own or of what
+    // it inherits from among them (`_settleSoughtAround`)
+    this._settleSoughtAround(element);
+    const style = this._styledNow(element);
     const key = pseudo ? highlightKey(pseudo) : null;
     // a pseudo-element no rule styles inherits every one of its element's
     const own =
@@ -12311,6 +12365,164 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
 
+  /**
+   * Whether a `content-visibility: auto` element skips what it holds, as
+   * last decided (`_relevanceMoved`): the cascade's question
+   * (`Cascade.autoSkipped`). One never decided does not.
+   */
+  private _autoSkipped = (el: Element): boolean => {
+    this._autoElements.add(el);
+    return this._autoStates.get(el) === true;
+  };
+
+  /** The elements a style of `content-visibility: auto` was worked out
+   *  for, which are all the rendering update asks about
+   *  (`_relevanceMoved`). */
+  private _autoElements = new Set<Element>();
+
+  /** Each `content-visibility: auto` element's last decided state: true
+   *  while it skips what it holds, not being relevant to the user. */
+  private _autoStates = new Map<Element, boolean>();
+
+  /** The `contentvisibilityautostatechange` events the states owe, which
+   *  go out with the CSS events (`takeCssEvents`). */
+  private _autoEvents: { el: Element; skipped: boolean }[] = [];
+
+  /** Whether a decision waits for the paint that asked for it to end. */
+  private _autoAfterPaint = false;
+
+  /** What a page selected last, as DOM points, whose ends make what they
+   *  are in relevant to the user (`selectPoints`). */
+  private _pageSelection: { sc: AnyNode; ec: AnyNode } | null = null;
+
+  /**
+   * Decide which `content-visibility: auto` elements are relevant to the
+   * user (CSS Containment 2, 4.1.1): near the viewport — within half of
+   * it either way, as Blink has it — or holding the focus, the selection
+   * or an element of the top layer. One that is not skips what it holds,
+   * laid out under size containment as `hidden` is. `initial` decides
+   * only those never decided, which a layout does as it first lays them
+   * out; the rendering update decides all of them
+   * (`updateContentVisibility`). The elements whose state changed, to be
+   * styled again, or null for none; each owes its element a
+   * `contentvisibilityautostatechange`, a first decision too.
+   */
+  private _relevanceMoved(
+    tree: BoxTree,
+    initial: boolean,
+  ): Set<Element> | null {
+    if (!this._autoElements.size) return null;
+    let moved: Set<Element> | null = null;
+    const viewport = this._viewport();
+    const s = this._scale;
+    const scroll = this.viewportScroll();
+    // with no pane, what the window shows of the document
+    let top = this.parent;
+    while (top?.parent) top = top.parent;
+    const shown = viewport ?? top?.abs ?? this.abs;
+    const width = shown.width / s;
+    const height = shown.height / s;
+    for (const el of this._autoElements) {
+      const box = this._boxOf(tree, el);
+      if (!box || box.style.contentVisibility !== 'auto') {
+        // one no longer `auto`, or no longer in its document, is forgotten;
+        // one with no box for now keeps its state
+        if (!initial && (box || topOf(el) !== this.document)) {
+          this._autoElements.delete(el);
+          this._autoStates.delete(el);
+        }
+        continue;
+      }
+      const was = this._autoStates.get(el);
+      if (initial && was !== undefined) continue;
+      const skipped = !this._relevantToUser(el, scroll, width, height);
+      if (was === skipped) continue;
+      this._autoStates.set(el, skipped);
+      this._autoEvents.push({ el, skipped });
+      this._oweCssEvents();
+      if ((was ?? false) !== skipped) (moved ??= new Set()).add(el);
+    }
+    return moved;
+  }
+
+  /** Whether a `content-visibility: auto` element is relevant to the user
+   *  (`_relevanceMoved`). */
+  private _relevantToUser(
+    el: Element,
+    scroll: { x: number; y: number },
+    width: number,
+    height: number,
+  ): boolean {
+    const within = (node: AnyNode | null | undefined): boolean => {
+      for (let at = node as Element | null; at; at = flatParentOf(at)) {
+        if (at === el) return true;
+      }
+      return false;
+    };
+    if (within(this._focus.element)) return true;
+    const selected = this._pageSelection;
+    if (selected && (within(selected.sc) || within(selected.ec))) return true;
+    for (const top of topLayerOf(el)) if (within(top)) return true;
+    const rect = this._rectOf(el);
+    if (!rect) return false;
+    const top = scroll.y - height / 2;
+    const bottom = scroll.y + height * 1.5;
+    const left = scroll.x - width / 2;
+    const right = scroll.x + width * 1.5;
+    return (
+      rect.y <= bottom &&
+      rect.y + rect.height >= top &&
+      rect.x <= right &&
+      rect.x + rect.width >= left
+    );
+  }
+
+  /**
+   * The rendering update's decision of which `content-visibility: auto`
+   * elements are relevant to the user (`_relevanceMoved`), told as a change
+   * of each element whose state changed, which styles it again: at the
+   * page's intersection steps, and after a paint.
+   */
+  updateContentVisibility(): void {
+    if (!this._autoElements.size) return;
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing) return;
+    const moved = this._relevanceMoved(tree, false);
+    if (!moved) return;
+    this.touchDocument(
+      [...moved].map((target) => ({
+        type: 'attributes' as const,
+        target,
+        attributeName: '-rx-skipped',
+      })),
+    );
+  }
+
+  /**
+   * Make what skips an element relevant to the user at once, as focusing
+   * it or scrolling it into view does (CSS Containment 2, 4.1.1): each
+   * `content-visibility: auto` element around it that skips what it holds
+   * no longer does, and is styled again. Whether any did.
+   */
+  revealSkipped(element: Element): boolean {
+    if (!this._autoStates.size) return false;
+    const changes: HtmlChange[] = [];
+    for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
+      if (this._autoStates.get(at) !== true) continue;
+      this._autoStates.set(at, false);
+      this._autoEvents.push({ el: at, skipped: false });
+      changes.push({
+        type: 'attributes',
+        target: at,
+        attributeName: '-rx-skipped',
+      });
+    }
+    if (!changes.length) return false;
+    this._oweCssEvents();
+    this.touchDocument(changes);
+    return true;
+  }
+
   private _containersMoved(tree: BoxTree): Set<Element> | null {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
@@ -12693,13 +12905,13 @@ export class HtmlViewNode extends Node {
         between.push(at);
         continue;
       }
-      if (box.style.contentVisibility !== 'hidden') return null;
+      if (!box.style.skipsContents) return null;
       holder = at;
       break;
     }
     if (!holder) return null;
     for (const at of between) {
-      if (this._styleOf(at)?.contentVisibility === 'hidden') return at;
+      if (this._styleOf(at)?.skipsContents) return at;
     }
     return holder;
   }
@@ -13085,7 +13297,7 @@ export class HtmlViewNode extends Node {
       ...this._cssEventsLeft.splice(0),
     ];
     if (this._timeline.releaseEnds()) this._scheduleFrame();
-    return this._cssEventOrder(events).map((e) => ({
+    const out: CssEventInfo[] = this._cssEventOrder(events).map((e) => ({
       element: e.el as Element,
       pseudo: e.pseudo ? `::${e.pseudo}` : '',
       type: e.type,
@@ -13093,6 +13305,19 @@ export class HtmlViewNode extends Node {
       elapsedTime: e.elapsed / 1000,
       key: e.key,
     }));
+    // and what `content-visibility: auto` decided, each a
+    // `contentvisibilityautostatechange` with whether it skips now
+    for (const { el, skipped } of this._autoEvents.splice(0)) {
+      out.push({
+        element: el,
+        pseudo: '',
+        type: 'contentvisibilityautostatechange',
+        name: skipped ? 'skipped' : '',
+        elapsedTime: 0,
+        key: 0,
+      });
+    }
+    return out;
   }
 
   /** What a view transition's timeline still owed as the transition
@@ -15110,6 +15335,11 @@ export class HtmlViewNode extends Node {
     // changed is reached by nothing, and still matches what it names
     if (scope.drawings.size) this._tree?.shapeCopies?.forget();
     this._restyleChanged(scope);
+    // what a box's `clip-path`, `mask` or `filter` names by a `url(#id)` is
+    // drawn for the box, not where it stands, and a change in it reaches
+    // no box: a `<clipPath>` in a drawing of no size is all the change is
+    // in. So what is drawn of every such reference goes (`_imagePainted`)
+    if (inReferencedResource(changes!)) this._imagePainted();
   }
 
   /** Whether a rule reads a control's state (`useForms`): one that none
@@ -19269,6 +19499,15 @@ export class HtmlViewNode extends Node {
           : undefined,
       );
     }
+    // and which `content-visibility: auto` elements are relevant to the
+    // user where this paint has things, decided once it is over
+    if (this._autoElements.size && !this._autoAfterPaint) {
+      this._autoAfterPaint = true;
+      void Promise.resolve().then(() => {
+        this._autoAfterPaint = false;
+        this.updateContentVisibility();
+      });
+    }
     // and the sizes it showed are the last remembered ones, for a document
     // that runs no frame to take them (`rememberSizes`): one whose scripts
     // run takes them at its resize step, after its animation frame
@@ -20691,6 +20930,22 @@ export class HtmlViewNode extends Node {
       )),
     };
   }
+}
+
+/** The elements a box may name by a `url(#id)` that are drawn for it and
+ *  not where they stand (`touchDocument`). */
+const REFERENCED_RESOURCES = new Set(['clippath', 'mask', 'filter']);
+
+/** Whether a change told of is in, or at, a `<clipPath>`, a `<mask>` or a
+ *  `<filter>`. */
+function inReferencedResource(changes: readonly HtmlChange[]): boolean {
+  for (const change of changes) {
+    for (let at: AnyNode | null = change.target; at; at = at.parent) {
+      const name = (at as Element).name;
+      if (name && REFERENCED_RESOURCES.has(name.toLowerCase())) return true;
+    }
+  }
+  return false;
 }
 
 const EMPTY_SET: ReadonlySet<Element> = new Set();
