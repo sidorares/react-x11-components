@@ -927,8 +927,9 @@ const LEGACY_PSEUDO =
  */
 function highlightsIn(
   complex: string,
-): { from: number; to: number; name: string }[] | null {
-  const out: { from: number; to: number; name: string }[] = [];
+): { from: number; to: number; name: string; universal?: boolean }[] | null {
+  const out: { from: number; to: number; name: string; universal?: boolean }[] =
+    [];
   HIGHLIGHT_PSEUDO.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = HIGHLIGHT_PSEUDO.exec(complex))) {
@@ -944,6 +945,12 @@ function highlightsIn(
     }
     if (close >= complex.length) return null;
     const arg = complex.slice(open + 1, close).trim();
+    // the universal highlight, `::highlight(*)` (CSS Pseudo 4, 3.4)
+    if (arg === '*') {
+      if (complex.slice(close + 1).trim()) return null;
+      out.push({ from: open + 1, to: close, name: '*', universal: true });
+      continue;
+    }
     if (!IDENT_ESCAPED.test(arg)) return null;
     if (complex.slice(close + 1).trim()) return null;
     out.push({ from: open + 1, to: close, name: unescapeIdent(arg) });
@@ -1004,8 +1011,11 @@ export function canonicalHighlights(selector: string): string {
       const found = highlightsIn(complex) ?? [];
       let out = complex;
       for (let i = found.length - 1; i >= 0; i -= 1) {
-        const { from, to, name } = found[i];
-        out = out.slice(0, from) + serializeIdent(name) + out.slice(to);
+        const { from, to, name, universal } = found[i];
+        out =
+          out.slice(0, from) +
+          (universal ? '*' : serializeIdent(name)) +
+          out.slice(to);
       }
       return out.trim();
     })

@@ -17490,6 +17490,42 @@ async function differing(doc: Hosted, a: string, b: string): Promise<number> {
   return differ;
 }
 
+metric(
+  "::highlight(*) styles every custom highlight beneath its own rules, and counts no specificity",
+  async () => {
+    // CSS Pseudo 4, 3.4 (WPT custom-highlight-universal-*): `foo` takes its
+    // colour from its own rule, though the universal one comes later, and
+    // its band from the universal one; `bar`, which no rule names, takes
+    // both from it; and `\\*` is the highlight named `*`, no universal one
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } ::highlight(foo) { color: #0000ff }' +
+        ' ::highlight(*) { background-color: #ffff00; color: #ff0000 }' +
+        ' .foo { color: #0000ff; background: #ffff00 }' +
+        ' .bar { color: #ff0000; background: #ffff00 }</style>' +
+        '<p id="t"><span>one</span> <span>two</span></p>' +
+        '<p id="ref"><span class="foo">one</span> <span class="bar">two</span></p>' +
+        '<p id="out"></p><script>' +
+        'var t = document.getElementById("t");' +
+        'var r1 = new Range(); r1.selectNodeContents(t.firstChild);' +
+        'var r2 = new Range(); r2.selectNodeContents(t.lastChild);' +
+        'CSS.highlights.set("foo", new Highlight(r1));' +
+        'CSS.highlights.set("bar", new Highlight(r2));' +
+        'document.getElementById("out").textContent = [' +
+        ' document.querySelector("::highlight(*)"),' +
+        ' getComputedStyle(t, "::highlight(bar)").backgroundColor,' +
+        ' getComputedStyle(t, "::highlight(foo)").color].join("|");' +
+        '</script>',
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t !== ''),
+      '|rgb(255, 255, 0)|rgb(0, 0, 255)',
+    );
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'drawn as the spans');
+  },
+);
+
 test('a fragment directive is no part of the URL a page reads, and document.fragmentDirective says it is taken', async () => {
   const read =
     '<p id="sec">sec</p><p id="out"></p><script>' +
