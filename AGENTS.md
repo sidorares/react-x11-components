@@ -4199,6 +4199,22 @@ line keeps the height it had. A line's over side is the frame's top in both
 vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
 the start trims the under side.
 
+**A multicol container's `text-box-trim` is the columns', and is decided as
+they are filled** (`trimmedColumns`, CSS Inline 3, 5.1). `trimTextBox` leaves
+a multicol container alone, since the strip is laid out before it is cut:
+`fill` takes the trim off the line each column starts with (`trimStart`,
+which lifts the column's top) and off the one it ends with (`trimEnd`, which
+a line is measured less when the fit is asked), so a line that fits only
+trimmed stays. The first column's top is the container's first formatted
+line alone (`firstFormattedLine`). Two things are load-bearing. **The
+innermost box that trims a side decides it at a break**: the container
+trims, a box inside that clones its edges trims, and one that trims the
+side and does not clone keeps the line whole, as Blink and Gecko have it
+(WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
+trimmed already is trimmed no more** (`columnLineTrim` asks
+`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
+yet.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
@@ -9331,6 +9347,15 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A rule's place is part of whether it is one** (`keptRules`,
+`checkPlacement`). An `@import` stands only before every rule but other
+imports and `@layer` statements, a `@namespace` only before every rule but
+imports and namespaces, and neither inside another rule; one anywhere else
+is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
+6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
+to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
+page edits by lands on another rule.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
@@ -9797,7 +9822,14 @@ a spanner's is the container, and what is positioned in it is not in the
 blocks it was laid out through. And **nothing a row lays out may be kept
 across rows**: a block is laid out once a row with other children, so
 nothing in a multicol container is kept (`inMulticol`), which this stands
-on.
+on. Such a container in another's columns is cut by them as one with no
+spanner is (`cutRowsNested`, `NESTED_ROWS`), and each spanner a column's
+foot falls in is cut there, a piece in each column: what the rows hold
+moves by the column it starts in (`moveNested`). A row of columns a foot
+falls in is not cut yet, and nor is a spanner's overflow carried on into
+the columns after, so **anything that cuts what `layoutRows` laid out
+calls `cutRowsNested` after the last row**, which drops what a layout
+before cut.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
