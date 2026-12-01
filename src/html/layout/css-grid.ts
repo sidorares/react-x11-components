@@ -2818,15 +2818,21 @@ export function rowItem(
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
       }
+      // and no box is shorter than its padding and borders, as no column
+      // is narrower (`leastWidth`): the automatic minimum is its content
+      // box's, which a fixed track's room cuts and the edges are past
       return (
-        automaticMinimum(
-          item.row,
-          item.rows,
-          tracks,
-          gap,
-          style.overflowY,
-          margins,
-          range ? range.least : height(),
+        Math.max(
+          automaticMinimum(
+            item.row,
+            item.rows,
+            tracks,
+            gap,
+            style.overflowY,
+            margins,
+            range ? range.least : height(),
+          ),
+          box.verticalExtra,
         ) + margins
       );
     },
