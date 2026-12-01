@@ -60,6 +60,15 @@ export function cspNonceOf(
 /** A digest of text as UTF-8, base64, as a hash-source compares one. */
 const digest = digestOf;
 
+/** What a sink mismatch's sample holds of the string (Trusted Types,
+ *  "Should sink type mismatch violation be blocked by Content Security
+ *  Policy?"): a `Function`'s text less the `function anonymous` it starts
+ *  with. */
+const sampleOfSink = (sink: string, value: string): string =>
+  sink === 'Function' && value.startsWith('function anonymous')
+    ? value.slice('function anonymous'.length)
+    : value;
+
 /** What a violation tells, as `SecurityPolicyViolationEvent` has it. */
 export interface CspViolation {
   documentURI: string;
@@ -324,7 +333,7 @@ export class PageCsp<T = unknown> {
         policy,
         'require-trusted-types-for',
         'trusted-types-sink',
-        `${sink}|${value.slice(0, SAMPLE_LENGTH)}`,
+        `${sink}|${sampleOfSink(sink, value).slice(0, SAMPLE_LENGTH)}`,
         null,
         {},
       );
@@ -440,10 +449,21 @@ export class PageCsp<T = unknown> {
   compile(source: string | null, where: CspWhere = {}): boolean {
     if (!this.policies.length) return true;
     const wasm = source === null;
+    // `'trusted-types-eval'` lets a string be compiled where an enforced
+    // policy requires Trusted Types of script, since the string has passed
+    // their check by then (CSP 3, "EnsureCSPDoesNotBlockStringCompilation")
+    const trustedOnly = this.policies.some(
+      (p) =>
+        p.disposition === 'enforce' &&
+        !!p.directives.get('require-trusted-types-for')?.includes("'script'"),
+    );
     let allowed = true;
     for (const policy of this.policies) {
       const list = directiveFor(policy.directives, 'script-src');
       if (!list || evalMatches(list, wasm, source ?? undefined, digest)) {
+        continue;
+      }
+      if (!wasm && trustedOnly && list.includes("'trusted-types-eval'")) {
         continue;
       }
       const sample =

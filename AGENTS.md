@@ -6170,6 +6170,17 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -7216,18 +7227,25 @@ on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can.
 
-**A WOFF2 the engine turns down is offered again as the font inside it.**
-The web serves a font as WOFF2 and as little else, and CoreText reads no
-such container: core's `loadFont` throws for one on macOS, so a page's
-fonts were never set there. `src/html/woff2.ts` rebuilds the sfnt — the
-tables out of their Brotli stream, through node's `zlib` reached the way
-`src/embed/host.ts` reaches `child_process`, and `glyf`, `loca` and `hmtx`
-put back from the form the format stores them in — and `_register` offers
-it only after the file as served was refused. Nothing asks which engine it
-is, which is why the same path hands an ntk whose fontkit cuts no instance
-out of a WOFF2 the TrueType it can cut, and Geist is set on X11 too. The
-decoder is held to the TrueType each of KaTeX's WOFF2s ships beside, glyph
-by glyph, and to a fixture with the two transforms theirs do not use.
+**A WOFF2 is offered as the font inside it, and refused where it breaks
+the format's rules.** The web serves a font as WOFF2 and as little else,
+and CoreText reads no such container: core's `loadFont` throws for one on
+macOS, so a page's fonts were never set there. `src/html/woff2.ts` rebuilds
+the sfnt — the tables out of their Brotli stream, through node's `zlib`
+reached the way `src/embed/host.ts` reaches `child_process`, and `glyf`,
+`loca` and `hmtx` put back from the form the format stores them in — and
+`_register` offers that, and the file as served only where no sfnt can be
+rebuilt (a collection, a runtime with no Brotli). Nothing asks which engine
+it is, which is why the same path hands an ntk whose fontkit cuts no
+instance out of a WOFF2 the TrueType it can cut, and Geist is set on X11
+too. The decoder is held to the TrueType each of KaTeX's WOFF2s ships
+beside, glyph by glyph, and to a fixture with the two transforms theirs do
+not use. It is rebuilt first, and not only after a refusal, because the
+rebuild is what checks the file (`readWoff2`): a browser refuses a WOFF2
+that breaks the format's conformance requirements, fontkit reads it, and
+WPT's `css/WOFF2/` has 22 such files. **Anything new the decoder finds wrong
+with a file throws**, and anything it only cannot rebuild returns null, or
+a page's font is refused for a reason no browser has.
 
 How it was found is the part to keep. The report was a regression: "set in
 Geist before #465, in Arial after". It had never been Geist. The list
@@ -8122,6 +8140,29 @@ macOS the box goes on a layer instead where it can, whose matrix is the
 whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
+
+**A 3D rendering context is painted by its root, sorted by depth**
+(`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
+preserves 3D as used (`preserves3d`: no grouping property flattens it) and
+that is transformed, preserves 3D itself or hides its back is sorted by
+the context
+(`threeDParent`): it is drawn through its accumulated transform, every box
+of the context's own about its origin with each one's `perspective` between
+(`accumulated4`, `placed3d`), not through the box it is in, which may be
+edge on and draw nothing. The root paints itself and each such box, the
+furthest at its centre first (`depth3d`), and each leaves the others out
+where they stand (`PaintOptions.hoisted`), so **anything new that paints a
+stacking context's layers honours `hoisted`**. A box of the context with no
+transform out of the plane and a back it shows is in its parent's plane, and is
+painted where it stands, in its parent's order (`sortsApart`), while what it
+holds is sorted still. A back hidden is hidden by the paint alone: bounds and
+hit tests take the box as drawn, its back or not, as a browser's hit test
+does. `placedMatrix` answers such a
+box relative to its parent through where both are drawn (`placedIn3d`), so
+bounds, hit tests and `elementRect` that walk up through the boxes find it
+where it is drawn; where the parent is edge on that has no inverse, and they
+fall back to the box's own flattened transform. Two planes that cross are
+drawn one over the other, where a browser splits them.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
@@ -9443,6 +9484,14 @@ algorithm (`fixed 3` is `fixed`'s, `extends` any style's), or where a rule
 that counted would count no more (`counterStyleDescriptorsWork`). **Anything
 new a descriptor takes goes in both**, or a page reads back what nothing
 draws by, or the other way round.
+
+**A constructed sheet's `url()`s resolve against its own base URL**
+(`CSSStyleSheet`'s `baseURL`, `_base`, `hostSheetText`): a CSS module's is its
+response's URL after any redirect (`LoadedModule.url`), and the rules a page
+reads back are as written, with only the text the cascade is handed resolved
+(the `cssAbsolute` op). So **anything new that hands the host a constructed
+sheet's rules goes through `hostSheetText`**, or its images are looked for
+beside the page.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,

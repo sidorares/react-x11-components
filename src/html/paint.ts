@@ -123,6 +123,7 @@ import {
   invert,
   mapRect,
   multiply,
+  outOfPlane,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -139,6 +140,10 @@ import {
   contained,
   containmentApplies,
   placedMatrix,
+  placed3d,
+  depth3d,
+  threeDParent,
+  threeDRoot,
   fragmentMatrix,
   containsOutOfFlow,
   viewBoxOf,
@@ -637,6 +642,10 @@ export interface PaintOptions {
    *  tree, it and all it holds, and is a hole where it is laid out — a
    *  layer in it that a context outside it paints too. */
   captured?: ReadonlySet<Box> | null;
+  /** @internal The boxes of the 3D rendering context being painted that
+   *  its root paints sorted by depth (`paint3d`), and the boxes they are in
+   *  leave out where they stand. */
+  hoisted?: ReadonlySet<Box> | null;
   /** @internal The box a capture paints (`paintCapture`), which the
    *  boxes around it do not leave out of it. */
   captureTop?: Box | null;
@@ -9710,9 +9719,87 @@ function paintPositioned(
       return;
     }
   }
+  // the root of a 3D rendering context, and what it holds sorted by depth
+  if (!options.hoisted?.has(box) && threeDRoot(box)) {
+    paint3d(ctx, box, atViewport(box, options));
+    return;
+  }
   // through its matrix, where it turns, scales or skews
   if (turns(box)) paintTransformed(ctx, box, atViewport(box, options));
   else paintBox(ctx, box, atViewport(box, options));
+}
+
+/**
+ * A 3D rendering context (CSS Transforms 2, 4 and 5): its root, and every
+ * box in it its root sorts (`threeDParent`), each painted through its
+ * accumulated transform (`placed3d`) rather than flattened into the plane
+ * of the box it is in, and the furthest from the viewer first
+ * (`depth3d`), the paint order where two are as far. Each paints what it
+ * holds but the boxes the context sorts, which it leaves out where they
+ * stand (`PaintOptions.hoisted`). The depth is of each box's centre, where
+ * a browser splits planes that cross each other: two that cross are drawn
+ * one over the other.
+ */
+function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
+  const items: Box[] = [root];
+  const hoisted = new Set<Box>();
+  const gather = (context: Box) => {
+    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
+      if (!list) continue;
+      for (const child of list) {
+        if (hoisted.has(child) || !threeDParent(child)) continue;
+        // one in the plane of the box it is in is painted where it stands,
+        // in that box's paint order, and what it holds is still sorted
+        if (sortsApart(child)) {
+          hoisted.add(child);
+          items.push(child);
+        }
+        gather(child);
+      }
+    }
+  };
+  gather(root);
+  if (!hoisted.size) {
+    if (turns(root)) paintTransformed(ctx, root, options);
+    else paintBox(ctx, root, options);
+    return;
+  }
+  const depth = new Map<Box, number>();
+  for (const box of items) depth.set(box, depth3d(box));
+  const order = items
+    .map((box, i) => ({ box, i }))
+    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i);
+  const within: PaintOptions = { ...options, hoisted };
+  for (const { box } of order) {
+    if (box === root) {
+      if (turns(root)) paintTransformed(ctx, root, within);
+      else paintBox(ctx, root, within);
+      continue;
+    }
+    if (
+      within.lifted?.has(box) ||
+      within.captured?.has(box) ||
+      COLLAPSED_CELLS.has(box) ||
+      CLAMPED.has(box)
+    ) {
+      continue;
+    }
+    const matrix = placed3d(box);
+    if (!matrix) paintBox(ctx, box, within);
+    else if (typeof ctx.transform !== 'function') continue;
+    else paintThrough(ctx, box, within, matrix, null);
+  }
+}
+
+/** Whether a box of a 3D rendering context is out of the plane of the box
+ *  it is in, which a sort has to place: one whose transform takes it out of
+ *  the plane, or one that hides its back, which its accumulated transform
+ *  may turn away. One with neither — no transform, or one in the plane — is
+ *  in its parent's plane, as far as it is, and is painted in its parent's
+ *  order through its own matrix (WPT's preserve3d-and-flattening-z-order-
+ *  002 and -003, a box after a flattened one and under it). */
+function sortsApart(box: Box): boolean {
+  return outOfPlane(box.style) || box.style.backfaceVisibility === 'hidden';
 }
 
 /**
@@ -13187,6 +13274,17 @@ export function stacksLayers(box: Box): boolean {
   // holds is painted with it, through its matrix, and not by a context
   // outside it
   if (transformed(style) && box.kind !== 'inline') return true;
+  // and `transform-style: preserve-3d`, whose 3D rendering context its
+  // root sorts and paints as one (CSS Transforms 2, 4)
+  if (
+    style.passive['transform-style'] === 'preserve-3d' &&
+    box.kind !== 'inline'
+  ) {
+    return true;
+  }
+  // and a box that hides its back in a 3D rendering context, which the
+  // context sorts and draws through its accumulated transform (`paint3d`)
+  if (style.backfaceVisibility === 'hidden' && threeDParent(box)) return true;
   if (
     typeof style.zIndex === 'number' &&
     (style.position !== 'static' || flexItem(box))
@@ -13324,10 +13422,16 @@ function paintStackedBox(
   box: Box,
   options: PaintOptions,
 ): void {
+  // a box a 3D rendering context sorts is painted by its root (`paint3d`)
+  if (options.hoisted?.has(box)) return;
   options = atViewport(box, options);
   // a box past a clamp point has no ink of its own, and the group of what
-  // escapes it says itself what it meets (`escapeGroup`)
-  if (!intersects(box, options) && !escapeGroup(box)) return;
+  // escapes it says itself what it meets (`escapeGroup`); and the root of
+  // a 3D rendering context draws what it holds through matrices of their
+  // own, which its bounds, taken through its own plane, need not hold
+  if (!intersects(box, options) && !escapeGroup(box) && !threeDRoot(box)) {
+    return;
+  }
   const between = CLIPS_BETWEEN.get(box);
   if (!between) {
     paintPositioned(ctx, box, options);
