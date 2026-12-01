@@ -2609,6 +2609,34 @@ test("a flex basis of the content is the content's, whatever sizes an item has o
   );
 });
 
+test('stretch is what is left of a definite height, in a stretched item and as a limit', async () => {
+  // CSS Sizing 4, 6.1; WPT's css-sizing/stretch/flex-item-height-*,
+  // replaced-stretch-height-001 and flex-stretch-min-max-cross-001. A
+  // stretched item was given its height only where something in it took
+  // a percentage of it, and a replaced box's and an item's `stretch`
+  // limits were none.
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;height:200px"><div>' +
+      '<div id="a" style="height:stretch"></div></div></div>' +
+      '<div style="display:flex;height:200px"><div>' +
+      '<canvas id="b" style="height:stretch;width:100px"></canvas></div></div>' +
+      '<div style="display:flex;height:200px"><div><div id="c" ' +
+      'style="float:left;height:stretch;aspect-ratio:2/1"></div></div></div>' +
+      '<div style="width:100px;height:200px"><canvas id="d" width="50" ' +
+      'height="50" style="min-height:stretch"></canvas></div>' +
+      '<div style="display:flex;width:100px;height:200px"><div id="e" ' +
+      'style="height:300px;max-height:stretch;min-height:250px"></div></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.strictEqual(size('a')[1], 200, "the stretched item's height");
+  assert.deepStrictEqual(size('b'), [100, 200], 'a replaced box alike');
+  assert.deepStrictEqual(size('c'), [400, 200], 'a ratio makes a width of it');
+  assert.deepStrictEqual(size('d'), [200, 200], 'a minimum, through a ratio');
+  assert.strictEqual(size('e')[1], 250, 'a maximum, under a minimum');
+});
+
 test('what is in a stretched or flexed item takes its percentages of its height', async () => {
   // CSS Flexbox 9.8: an item stretched across its line, or flexed in a
   // column of a height of its own, has a definite height, and `h-full` in
@@ -2808,6 +2836,38 @@ test('a flex item that is a flex or grid container lays its items out in the hei
   assert.deepStrictEqual(at('f2'), [50, 30], 'the second, 80 tall');
   assert.strictEqual(boxOf(el, 'g').height, 100, 'what the column leaves');
   assert.deepStrictEqual(at('g2'), [70, 30]);
+});
+
+test("a vertical flex box's absolute child is aligned in the page's axes, its frame's turned", async () => {
+  // WPT's flex-abspos-staticpos-*-vertWM: a `vertical-rl` row runs down the
+  // page and its cross axis from the right; the frame the flex box is lays
+  // it out across, and the fractions were applied across it untouched, so
+  // `align-self: start` came out at the bottom
+  const cell = (id: string, style: string) =>
+    `<div class="c" style="${style}"><div id="${id}"></div></div>`;
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.c{display:flex;position:relative;' +
+      'writing-mode:vertical-rl;padding:1px 2px;border:1px solid;' +
+      'height:10px;width:16px;float:left;margin-right:5px}' +
+      '.c>*{position:absolute;height:6px;width:8px}</style>' +
+      cell('a', '') +
+      cell('b', 'align-items:center') +
+      cell('c', 'align-items:end') +
+      cell('d', 'justify-content:center') +
+      cell('e', 'writing-mode:sideways-lr;justify-content:end'),
+    300,
+  );
+  const at = (id: string) => {
+    const r = node.elementRect(findById(node.document, id)!)!;
+    return [r.x, r.y];
+  };
+  // from the padding box's corner (the border is 1px): Chrome's offsets
+  assert.deepStrictEqual(at('a'), [11, 2], 'the start of both: top, right');
+  assert.deepStrictEqual(at('b'), [27 + 7, 2], 'centred across');
+  assert.deepStrictEqual(at('c'), [54 + 3, 2], 'the end across, the left');
+  assert.deepStrictEqual(at('d'), [81 + 11, 4], 'centred down the row');
+  // a `sideways-lr` row runs up the page, its cross axis from the left
+  assert.deepStrictEqual(at('e'), [108 + 3, 2], 'the end of a row up');
 });
 
 test('an absolute flex box between two offsets lays its items out in the height they leave', async () => {

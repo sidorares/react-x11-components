@@ -51,7 +51,7 @@ export const GRID_SPECIFIED = new Set([
 
 /** A CSS-wide keyword, which a longhand may hold and a shorthand says only
  *  where every longhand it sets holds the same one. */
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 
 /** A grid property's value in its canonical form, or null where the
  *  property does not take it. */

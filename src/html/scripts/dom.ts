@@ -4032,7 +4032,7 @@ export function installDom(
     if (
       !v ||
       v.startsWith('--') ||
-      /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
     ) {
       return fail();
     }
@@ -4649,7 +4649,9 @@ export function installDom(
     const v = text.trim();
     if (name.startsWith('--')) return [unparsedOf(v)];
     // a CSS-wide keyword is one whatever the property, a shorthand's too
-    if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)) {
+    if (
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
+    ) {
       return [new CSSKeywordValue(v.toLowerCase())];
     }
     // what Typed OM 1 has no class for, every value a base CSSStyleValue
@@ -4847,7 +4849,8 @@ export function installDom(
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
-      const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+      const wide =
+        /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
       for (const v of values) {
         if (
           v instanceof CSSUnparsedValue ||
@@ -7189,7 +7192,7 @@ export function installDom(
   const markPaint = (name: string, paintTime: number): void => {
     noteEntry(resourceTiming.internals.paint(name, paintTime));
   };
-  const notePaints = (): void => {
+  const notePaints = (paintTime: number): void => {
     if (contentfulPaintMarked) return;
     let state: unknown;
     try {
@@ -7199,7 +7202,6 @@ export function installDom(
       return;
     }
     if (state !== 1 && state !== 2) return;
-    const paintTime = now();
     if (!firstPaintMarked) {
       firstPaintMarked = true;
       markPaint('first-paint', paintTime);
@@ -7213,6 +7215,54 @@ export function installDom(
         // no view
       }
     }
+  };
+  /**
+   * Largest Contentful Paint 1, 3.4, at each rendering opportunity: the
+   * host walks what the document paints (`HtmlViewNode.contentCandidates`)
+   * and answers the largest candidate this frame paints for the first time
+   * where it is larger than every one before, and a paint that brings one
+   * wakes a frame (`DomHost.renderingMoved`). Its entries are kept apart
+   * from the timeline's (`lcpEntries`): they are for an observer's
+   * `buffered` alone (Performance Timeline 2, `availableFromTimeline`).
+   */
+  const lcpEntries: Any[] = [];
+  const lcpUrl = (url: string): string => {
+    try {
+      return new URL(url, document.baseURI).href;
+    } catch {
+      return url;
+    }
+  };
+  const noteLargestPaint = (paintTime: number): void => {
+    let taken: unknown;
+    try {
+      taken = call('lcp');
+    } catch {
+      return;
+    }
+    if (typeof taken !== 'string') return;
+    const [id, size, url, loadTime] = JSON.parse(taken) as [
+      number,
+      number,
+      string,
+      number,
+    ];
+    const el = wrap(id);
+    const entry = resourceTiming.internals.largestPaint({
+      paintTime,
+      // found by the walk this update asked for, a moment after its time
+      loadTime: Math.min(loadTime, paintTime),
+      size,
+      id: el ? String(el.getAttribute?.('id') ?? '') : '',
+      // as the document resolves it
+      url: url ? lcpUrl(url) : '',
+      element: () =>
+        el && el.isConnected && documentFullyActive(el.ownerDocument)
+          ? el
+          : null,
+    });
+    lcpEntries.push(entry);
+    queueEntry(entry);
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
    *  "autofocus processed flag"), as the host last said: no frame asks
@@ -7245,7 +7295,11 @@ export function installDom(
       return;
     }
     // the first unblocked frame is the document's first paint
-    notePaints();
+    // one rendering update, one time: a first contentful paint and the
+    // largest painted with it are marked at the same
+    const paintTime = now();
+    notePaints(paintTime);
+    noteLargestPaint(paintTime);
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
     if (revealOwed) reveal();
@@ -11573,6 +11627,7 @@ export function installDom(
 
   class Element extends ParentNode {
     _classList: Any;
+    _partList: Any;
     _dataset: Any;
     _style: Any;
     /** The namespace the element was made in, where one was named: none
@@ -11610,6 +11665,14 @@ export function installDom(
     // `[PutForwards=value]`: the list's value, which is the attribute
     set classList(v: Any) {
       this._setAttr('class', str(v));
+    }
+    /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
+     *  4.1), which `::part()` matches. */
+    get part(): Any {
+      return (this._partList ??= tokenList(this, 'part'));
+    }
+    set part(v: Any) {
+      this._setAttr('part', str(v));
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -12927,7 +12990,9 @@ export function installDom(
     set innerText(v: Any) {
       // HTML's rendered text fragment: a line break of any kind a `<br>`
       const fragment = renderedTextFragment(this, str(v));
-      this.textContent = '';
+      // emptied as `Node`'s `textContent` empties it, which a script's own
+      // setter, a sink of Trusted Types, would not be
+      call('setText', this._id, '');
       this.appendChild(fragment);
     }
     get outerText(): string {
@@ -14106,30 +14171,25 @@ export function installDom(
     // The text goes to the host itself: `Node.prototype.textContent` answers
     // by the node's own kind, this one, so `super.textContent` would call
     // this setter again
+    // and what one sets is the script's `[[ScriptText]]` (Trusted Types,
+    // 4.9.1), which keeps it trusted as it is prepared
     set text(v: Any) {
-      call(
-        'setText',
-        this._id,
-        trustedString(v, 'TrustedScript', 'HTMLScriptElement text'),
-      );
+      const text = trustedString(v, 'TrustedScript', 'HTMLScriptElement text');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get textContent(): Any {
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      call(
-        'setText',
-        this._id,
+      const text =
         v === null
           ? ''
-          : scriptTextChecked
-            ? str(v)
-            : trustedString(
-                v,
-                'TrustedScript',
-                'HTMLScriptElement textContent',
-              ),
-      );
+          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get innerText(): Any {
       return super.innerText;
@@ -14139,19 +14199,10 @@ export function installDom(
         v === null
           ? ''
           : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
-      // HTMLElement's setter empties the element through `textContent`
-      // before it puts the fragment in, which is no second sink
-      scriptTextChecked = true;
-      try {
-        super.innerText = text;
-      } finally {
-        scriptTextChecked = false;
-      }
+      call('scriptText', this._id, text);
+      super.innerText = text;
     }
   }
-  /** Whether a script's text being set has been held to Trusted Types
-   *  already, by `innerText`. */
-  let scriptTextChecked = false;
   // true in a script a script made until it is set, as the attribute's
   // absence alone would not say (HTML 4.12.1, "force async"): set false,
   // the script runs in the order it went in, which Google's module loader
@@ -17545,6 +17596,25 @@ export function installDom(
   const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
+  /** Whether a document is fully active as far as this realm can tell: the
+   *  realm's own, or one a connected frame shows, in a document that is in
+   *  turn. A window whose navigable went with its frame has no parent and
+   *  no top, and a frame in a document that has none has no navigable of
+   *  its own (HTML 7.3.3, 7.2.3.3). */
+  const documentShown = (doc: Any): boolean => {
+    for (let depth = 0; depth < 64 && doc; depth += 1) {
+      if (doc === document) return true;
+      const frame = wrap(Number(call('frameElement', doc._id)));
+      if (!frame || !frame.isConnected || frameDocumentOf(frame) !== doc) {
+        return false;
+      }
+      doc = frame.ownerDocument;
+    }
+    return false;
+  };
+  /** Whether a frame holds a navigable: in a document that is shown. */
+  const holdsNavigable = (frame: Any): boolean =>
+    frame.isConnected && documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -17751,8 +17821,11 @@ export function installDom(
       self: () => proxy,
       frames: () => proxy,
       globalThis: () => proxy,
-      parent: () => windowOfDocument(frame.ownerDocument) ?? proxy,
-      top: () => G,
+      parent: () =>
+        documentShown(current)
+          ? (windowOfDocument(frame.ownerDocument) ?? proxy)
+          : null,
+      top: () => (documentShown(current) ? G : null),
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
@@ -18574,10 +18647,10 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get contentDocument(): Any {
-      return this.isConnected ? heldDocumentOf(this) : null;
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
     get contentWindow(): Any {
-      return this.isConnected ? frameProxyOf(this) : null;
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
     }
     /** SVG 1.1's `GetSVGDocument`, which every engine kept: the document
      *  the frame holds. */
@@ -24812,6 +24885,7 @@ export function installDom(
   }
   class HTMLOptGroupElement extends HTMLElement {}
   class HTMLDataListElement extends HTMLElement {}
+  class HTMLSelectedContentElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
     // `value` and `max` are `REFLECTED`'s
     declare value: number;
@@ -26153,7 +26227,7 @@ export function installDom(
     if (!/^(?:--|-?[A-Za-z_\u0080-\uffff])[\w\u0080-\uffff-]*$/.test(v)) {
       return false;
     }
-    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
       v,
     );
   };
@@ -26957,7 +27031,7 @@ export function installDom(
     if (out.length === 1 && /^none$/i.test(out[0])) return [];
     for (const ident of out) {
       if (
-        /^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+        /^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
           ident,
         ) ||
         ident.startsWith('-ua-')
@@ -27240,6 +27314,9 @@ export function installDom(
     _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
+    /** The base URL its `url()`s resolve against, where its constructor was
+     *  given one, and else the document's. */
+    _base = '';
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
@@ -27265,6 +27342,19 @@ export function installDom(
           ? ''
           : String(media.mediaText ?? media);
       this._disabled = !!options?.disabled;
+      // its base URL, resolved against the document's: one that does not
+      // parse is no sheet (CSSOM 6.1.2, the constructor's steps)
+      const base = options?.baseURL;
+      if (base !== undefined && base !== null) {
+        try {
+          this._base = new URL(str(base), document.baseURI).href;
+        } catch {
+          throw new DOMException(
+            "Failed to construct 'CSSStyleSheet': The base URL is not valid.",
+            'NotAllowedError',
+          );
+        }
+      }
     }
     get disabled(): boolean {
       return this._disabled;
@@ -27818,6 +27908,14 @@ export function installDom(
     changed();
   };
 
+  /** A constructed sheet's rules as the cascade reads them: with every
+   *  `url()` made absolute against the sheet's base URL where it was given
+   *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
+   *  the rules a page reads back as it wrote them. */
+  const hostSheetText = (sheet: Any): string => {
+    const text = (sheet._rules as string[]).join('\n');
+    return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
+  };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
    *  edits them in, which tells the host as it changes. */
   const adoptedSheets: Any[] = [];
@@ -27825,9 +27923,7 @@ export function installDom(
     call(
       'adopt',
       JSON.stringify(
-        adoptedSheets
-          .filter((sheet) => !sheet.disabled)
-          .map((sheet) => (sheet._rules as string[]).join('\n')),
+        adoptedSheets.filter((sheet) => !sheet.disabled).map(hostSheetText),
       ),
     );
   };
@@ -27843,7 +27939,7 @@ export function installDom(
     call(
       'adoptedSheet',
       sheet._adopted,
-      sheet.disabled ? '' : (sheet._rules as string[]).join('\n'),
+      sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
   /** Each shadow root's adopted sheets, from the first time it is asked:
@@ -28043,6 +28139,7 @@ export function installDom(
     legend: HTMLLegendElement,
     optgroup: HTMLOptGroupElement,
     datalist: HTMLDataListElement,
+    selectedcontent: HTMLSelectedContentElement,
     progress: HTMLProgressElement,
     meter: HTMLMeterElement,
     output: HTMLOutputElement,
@@ -36745,6 +36842,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'largest-contentful-paint',
       'mark',
       'measure',
       'paint',
@@ -36769,6 +36867,7 @@ export function installDom(
       if (options.buffered) {
         for (const entry of [
           ...entries,
+          ...lcpEntries,
           ...resourceTiming.internals.buffer(),
         ]) {
           if (this._types.has(entry.entryType)) this._queue.push(entry);
@@ -38679,6 +38778,7 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    'LargestContentfulPaint',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -38854,7 +38954,7 @@ export function installDom(
     url: Any,
     made: string,
   ): { resolved: string; source: string | null } => {
-    const href = str(url);
+    const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobUrls.get(href);
       if (!blob) {
@@ -39280,6 +39380,8 @@ export function installDom(
     define: (name: string, value: Any) => define(name, value),
     base: () =>
       workerLocation ? str(workerLocation.href) : str(document.baseURI),
+    trustedScriptURL: (value: Any, sink: string) =>
+      trustedString(value, 'TrustedScriptURL', sink),
     origin: () => str(workerLocation?.origin ?? location.origin),
     bytesOfBase64,
     base64OfBytes,
@@ -46792,6 +46894,13 @@ export function installDom(
     if (call('javascriptAllowed', owner._id, initiator?._id ?? 0) !== true) {
       return;
     }
+    // nor where Trusted Types refuse its script, which the default policy
+    // may rewrite (Trusted Types, its pre-navigation check)
+    if (!held && ttOf?.required) {
+      const allowed = ttOf.javascriptUrl(url);
+      if (allowed === null) return;
+      url = allowed;
+    }
     // nor where the policies of the document that asked refuse it, as
     // inline script whose text is the URL (CSP 3, 4.2.4, "Should navigation
     // request of type be blocked by Content Security Policy?")
@@ -52684,6 +52793,7 @@ export function installDom(
     HTMLLegendElement,
     HTMLOptGroupElement,
     HTMLDataListElement,
+    HTMLSelectedContentElement,
     HTMLProgressElement,
     HTMLMeterElement,
     HTMLOutputElement,
@@ -53746,14 +53856,30 @@ export function installDom(
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer
   // initialization steps; WPT's `eval-scripts-setTimeout-setInterval-*`)
+  // and a string is first what Trusted Types makes of it (HTML 8.6, step 9:
+  // "Get Trusted Type compliant string" under the sink "Window setTimeout"
+  // or "WorkerGlobalScope setTimeout"), which throws where it is refused,
+  // and is then held to the policy as what the default policy made of it
   const stringRefused = (fn: Any): boolean =>
-    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(str(fn));
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, false),
-  );
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, true),
-  );
+    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(fn);
+  const timerHandler = (fn: Any, name: string): Any =>
+    typeof fn === 'function'
+      ? fn
+      : ttOf
+        ? ttOf.comply(
+            fn,
+            'TrustedScript',
+            `${inWorker ? 'WorkerGlobalScope' : 'Window'} ${name}`,
+          )
+        : str(fn);
+  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setTimeout');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+  });
+  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setInterval');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+  });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
@@ -55626,8 +55752,14 @@ export function installDom(
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
     define('importScripts', function importScripts(...urls: Any[]): void {
-      for (const u of urls) {
-        const href = new URL(str(u), workerLocation!.href).href;
+      // each URL is first what Trusted Types make of it, all of them before
+      // any is fetched (HTML 10.3.4, "import scripts into worker global
+      // scope", step 2)
+      const texts = urls.map((u: Any) =>
+        trustedString(u, 'TrustedScriptURL', 'WorkerGlobalScope importScripts'),
+      );
+      for (const text of texts) {
+        const href = new URL(text, workerLocation!.href).href;
         // run by the host as a script of its own; what it threw is left at
         // `__thrown`, and thrown on to the caller here
         const ran = call('importScript', href);
@@ -56939,6 +57071,23 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // a script's text as it is prepared where it is not its `[[ScriptText]]`
+  // (Trusted Types, 4.9.1): what the default policy makes of it under the
+  // sink its interface names, or null where that is refused
+  entry('__scriptText', () => {
+    const [text, svg] = input();
+    try {
+      return ttOf
+        ? ttOf.comply(
+            str(text),
+            'TrustedScript',
+            svg ? 'SVGScriptElement text' : 'HTMLScriptElement text',
+          )
+        : str(text);
+    } catch {
+      return null;
+    }
   });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {

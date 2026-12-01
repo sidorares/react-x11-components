@@ -142,7 +142,7 @@ export function parseContainerPrelude(
 /** A `container-name`'s name: no CSS-wide keyword, and none of the words a
  *  query is made of. */
 export function validName(name: string): boolean {
-  return !/^(?:none|and|or|not|initial|inherit|unset|revert|revert-layer|default)$/i.test(
+  return !/^(?:none|and|or|not|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i.test(
     name,
   );
 }

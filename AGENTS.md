@@ -1780,6 +1780,14 @@ reached still there. Chrome hands the `var()` in an `all` to each longhand, so
 `all: var(--x)` with `--x: 4px` sets every margin to 4px there; Firefox and
 WebKit have it `unset`, as the value is no `all`'s, and so does this.
 
+**A `revert-rule` rolls back to the candidates before its own in cascade
+order, its rule left out** (`_revertedRule`, `customBefore`, CSS Cascade 6,
+7.4), through the style `revert-layer` rolls back to is made with
+(`_rolledBack`). Cascade order and not the sheet's: an `!important` one
+finds a normal declaration written after it. **Anything that lists the
+CSS-wide keywords lists `revert-rule` beside `revert-layer`**, or a
+property that tests for a keyword before it parses takes it for a value.
+
 **A name with a `case` and no table goes back nowhere.** A keyword and a
 `var()` reach a logical name through `LOGICAL` and any other through
 `INHERIT_TARGETS`, and a `case` only parses a value. `place-content` stayed
@@ -2099,6 +2107,13 @@ dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`).
 
+**The cascade has a focus before the page hears of it** (`Forms.focused`):
+the document's `:focus` and `:focus-visible` are set before `focusin` and
+`focus` are told, so a listener that reads its element's computed style
+finds the ring, as WPT's focus-visible tests read it. Told first, the
+listener read the style of before the focus. **Anything new that tells a
+page of a focus sets the document's first.**
+
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
 key typed in that gap reached no page: `dialog-closedby-corner-cases.html`
@@ -2220,6 +2235,22 @@ defaults, deselects the rest of a drop-down and returns the change records to
 tell; written to `attribs.selected` directly, a page's `getAttribute` reads
 the choice and a reset leaves it. The realm asks the host what is selected
 (`selectedness`), never `hasAttribute('selected')`.
+
+**A `<selectedcontent>` is a copy the host and the parser make by one rule**
+(`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
+inserts an option or a selectedcontent and as an option leaves the stack of
+open elements (`_optionParsed`, the adoption agency's `removeOpen` as much as
+an end tag), and says what it replaced (`takeReplaced`, which a host asks
+before `takeMade`), so a page's observers hear it among the nodes it made.
+The host updates them as a script sets a select's `value` or `selectedIndex`,
+an option's `selected`, a reset, and what resets selectedness (`size`,
+`multiple`, `disabled`); a tree change updates them only where it brought a
+selectedcontent or moved which option is selected (`selectionMoved`), and a
+removal waits for the page's next op (`_selectedPending`), which stands in
+for HTML's microtask. **Anything new that changes which option is selected
+updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
+of a customizable select shows the option before. None of it runs before a
+`<selectedcontent>` is made in the process (`anySelectedContent`).
 
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
@@ -4254,6 +4285,18 @@ percentage and an `em` is pixels there. A `<position>` is one value, two,
 or four, and its parts are split at the top level (`topLevel`), since a
 `calc()` holds spaces.
 
+**The offset properties that run, run in the passive record, an entry at a
+time** (`passive-mix.ts`). `offset-distance`, `offset-rotate`,
+`offset-anchor` and `offset-position` are animated through the field
+`passive` (`animatedFields`), which `interpolateField` mixes entry by entry
+in the computed form the record keeps, and which goes over as a whole where
+an entry that differs does not run. `addField` adds only the entry of the
+property being composited, which the cascade hands it (`prop`): the record
+holds every entry the element has, and adding all of them adds what the
+animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
+its computed form in `passive-mix.ts`**, and anything that sets the record
+from an animation re-reads the motion path (`motionAgain`).
+
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
 and the field holds that, whatever it was written in. Where its computed
@@ -4667,6 +4710,27 @@ for the page around it, and a frame with a realm of its own marks its own.
 And **the walk stops at the first contentful box**, and is asked no more
 once one is marked: what it costs is a document's until it has painted
 something, which is a frame or two for nearly every page.
+
+**A largest contentful paint is the host's walk, and the realm only
+reports it** (`contentCandidatesOf` in `paint-timing.ts`,
+`HtmlViewNode.contentCandidates`, `DomHost._lcpTake`). The walk finds each
+element's images that are in, its background images and the text it
+aggregates — the lines of the nearest box up that is an element's, their
+fragments unioned — each with its area in the viewport in CSS pixels, an
+image's scaled down where it is drawn larger than it is. The host keeps
+what was considered: each element's content once, whatever it later
+becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
+the largest that frame painted first, where it beats every one before, so
+there is one entry a frame at most. A paint that brings a larger candidate
+wakes a frame (`renderingMoved`), and nothing else does: no paint is made
+for an entry. Three things are load-bearing. **The walk runs only where
+`contentKey` moved** — the layout, a restyle in place, a scroll, an image
+told of (`ResourceStore.arrivals`) — so a still page costs a string
+compare a frame, and anything new that changes what is drawn without
+moving one of those has to move it. **The user's first press, key or wheel
+ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
+not. And **its entries are no timeline's** (`lcpEntries`): an observer's
+`buffered` reads them, and `getEntries()` does not.
 
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
@@ -6161,6 +6225,27 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
+- **A script's `[[ScriptText]]` is what the parser closed it with or a
+  Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
+  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `_prepareScript` holds a script whose child text is something else to the
+  default policy (`_trustedScriptText`, through `__scriptText`), where a
+  policy requires Trusted Types. **Anything new that sets a script's text as
+  a sink of Trusted Types calls `scriptText` after it**, or the script it
+  trusted is refused, and nothing else does, or a `Text` appended to a
+  script runs unchecked. A refused script is marked started, since the
+  document's later look at its scripts would run it otherwise.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -7079,6 +7164,15 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A frame put back in the document is a new navigable** (`_frameIn`,
+  `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
+  showed is let go and its attributes are loaded again, a move by
+  `appendChild` as much as a removal and an insertion. `_frames` keeps a
+  frame taken out until then, so **anything new that asks a frame's document
+  of a frame that may be out of the document asks `holdsNavigable` in the
+  realm**, which is also what a window's `parent` and `top` go by. The
+  realm's window proxies are by frame and not by navigable, so a window held
+  across a move is the new document's: the engines hand out a new one.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
@@ -7145,6 +7239,18 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
 
+**What `el.style` keeps of a font is `font-specified.ts`'s, and the cascade
+reads the shorthand on its own** (`fontSpecified`, `fontLonghands`,
+`collapseFonts`). A page reads each longhand in its canonical form, `font`
+and `font-variant` as their longhands composed back, '' where a longhand says
+what the shorthand cannot, and `font-stretch` as the `font-width` it is an
+alias of (`FONT_LEGACY_NAMES`, through `blockName` in the host). A system
+font sets every longhand to a marker that reads back as ''. The cascade's
+`readFontShorthand` is lenient and is no reader of this grammar, so
+**anything new `font` takes is read in both**, or a page reads back a value
+the text is not set in. A family is written unquoted where its words read
+back as it (`familyNameText`), which `getComputedStyle` reads too.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
@@ -7207,18 +7313,25 @@ on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can.
 
-**A WOFF2 the engine turns down is offered again as the font inside it.**
-The web serves a font as WOFF2 and as little else, and CoreText reads no
-such container: core's `loadFont` throws for one on macOS, so a page's
-fonts were never set there. `src/html/woff2.ts` rebuilds the sfnt — the
-tables out of their Brotli stream, through node's `zlib` reached the way
-`src/embed/host.ts` reaches `child_process`, and `glyf`, `loca` and `hmtx`
-put back from the form the format stores them in — and `_register` offers
-it only after the file as served was refused. Nothing asks which engine it
-is, which is why the same path hands an ntk whose fontkit cuts no instance
-out of a WOFF2 the TrueType it can cut, and Geist is set on X11 too. The
-decoder is held to the TrueType each of KaTeX's WOFF2s ships beside, glyph
-by glyph, and to a fixture with the two transforms theirs do not use.
+**A WOFF2 is offered as the font inside it, and refused where it breaks
+the format's rules.** The web serves a font as WOFF2 and as little else,
+and CoreText reads no such container: core's `loadFont` throws for one on
+macOS, so a page's fonts were never set there. `src/html/woff2.ts` rebuilds
+the sfnt — the tables out of their Brotli stream, through node's `zlib`
+reached the way `src/embed/host.ts` reaches `child_process`, and `glyf`,
+`loca` and `hmtx` put back from the form the format stores them in — and
+`_register` offers that, and the file as served only where no sfnt can be
+rebuilt (a collection, a runtime with no Brotli). Nothing asks which engine
+it is, which is why the same path hands an ntk whose fontkit cuts no
+instance out of a WOFF2 the TrueType it can cut, and Geist is set on X11
+too. The decoder is held to the TrueType each of KaTeX's WOFF2s ships
+beside, glyph by glyph, and to a fixture with the two transforms theirs do
+not use. It is rebuilt first, and not only after a refusal, because the
+rebuild is what checks the file (`readWoff2`): a browser refuses a WOFF2
+that breaks the format's conformance requirements, fontkit reads it, and
+WPT's `css/WOFF2/` has 22 such files. **Anything new the decoder finds wrong
+with a file throws**, and anything it only cannot rebuild returns null, or
+a page's font is refused for a reason no browser has.
 
 How it was found is the part to keep. The report was a regression: "set in
 Geist before #465, in Arial after". It had never been Geist. The list
@@ -7884,6 +7997,10 @@ here, and its size is the store's, not the cascade's, so the copy stands a
 the image's own size and asks for an image not in yet (`askImage`, a late
 request, or its arrival is told to nobody). Such a drawing keeps no raster
 (`shapesMaskImage`): the image lands after the paint that asked for it.
+An image that comes to nothing is told as an arrival is (`_fail`'s `told`,
+for what a paint asked for), and the copy leaves its layer out
+(`MaskImagePainter.failed`), a mask of that one layer being none: every
+engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
 box was the viewport, so every tile was placed in the wrong area. And
@@ -8113,6 +8230,29 @@ macOS the box goes on a layer instead where it can, whose matrix is the
 whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
+
+**A 3D rendering context is painted by its root, sorted by depth**
+(`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
+preserves 3D as used (`preserves3d`: no grouping property flattens it) and
+that is transformed, preserves 3D itself or hides its back is sorted by
+the context
+(`threeDParent`): it is drawn through its accumulated transform, every box
+of the context's own about its origin with each one's `perspective` between
+(`accumulated4`, `placed3d`), not through the box it is in, which may be
+edge on and draw nothing. The root paints itself and each such box, the
+furthest at its centre first (`depth3d`), and each leaves the others out
+where they stand (`PaintOptions.hoisted`), so **anything new that paints a
+stacking context's layers honours `hoisted`**. A box of the context with no
+transform out of the plane and a back it shows is in its parent's plane, and is
+painted where it stands, in its parent's order (`sortsApart`), while what it
+holds is sorted still. A back hidden is hidden by the paint alone: bounds and
+hit tests take the box as drawn, its back or not, as a browser's hit test
+does. `placedMatrix` answers such a
+box relative to its parent through where both are drawn (`placedIn3d`), so
+bounds, hit tests and `elementRect` that walk up through the boxes find it
+where it is drawn; where the parent is edge on that has no inverse, and they
+fall back to the box's own flattened transform. Two planes that cross are
+drawn one over the other, where a browser splits them.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
@@ -9434,6 +9574,14 @@ algorithm (`fixed 3` is `fixed`'s, `extends` any style's), or where a rule
 that counted would count no more (`counterStyleDescriptorsWork`). **Anything
 new a descriptor takes goes in both**, or a page reads back what nothing
 draws by, or the other way round.
+
+**A constructed sheet's `url()`s resolve against its own base URL**
+(`CSSStyleSheet`'s `baseURL`, `_base`, `hostSheetText`): a CSS module's is its
+response's URL after any redirect (`LoadedModule.url`), and the rules a page
+reads back are as written, with only the text the cascade is handed resolved
+(the `cssAbsolute` op). So **anything new that hands the host a constructed
+sheet's rules goes through `hostSheetText`**, or its images are looked for
+beside the page.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,

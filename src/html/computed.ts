@@ -80,13 +80,7 @@ import {
   stretchKeyword,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
-import {
-  GENERIC_KEYWORDS,
-  NOT_A_NAME,
-  parseUrl,
-  readFamilyName,
-  resolutionOf,
-} from './css/parse.js';
+import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
 import { closingParen } from './css/vars.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -150,6 +144,16 @@ function float6(n: number): string {
   const sign = power < 0 ? '-' : '+';
   const size = String(Math.abs(power)).padStart(2, '0');
   return `${digits.replace(/\.?0+$/, '')}e${sign}${size}`;
+}
+
+/** `aspect-ratio`'s computed value (CSS Sizing 4, 7.1): `auto`, a ratio
+ *  of both its numbers, a lone one over 1, or both, `auto` first. */
+function aspectRatioText(
+  ratio: { auto: boolean; width: number; height: number } | null,
+): string {
+  if (!ratio) return 'auto';
+  const text = `${float6(ratio.width)} / ${float6(ratio.height)}`;
+  return ratio.auto ? `auto ${text}` : text;
 }
 
 /** CSS pixels from device ones. */
@@ -453,7 +457,7 @@ function animationRangeText(
 /** What a name that is a string serializes as a string for: what would
  *  otherwise read as `none` or a keyword every property takes. */
 const NAME_KEYWORDS =
-  /^(?:none|initial|inherit|unset|revert|revert-layer|default)$/i;
+  /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 function animationProperties(
   out: Record<string, string>,
@@ -795,35 +799,6 @@ function urlText(url: string): string {
     .replace(/[\\"]/g, '\\$&')
     .replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
   return `url("${escaped}")`;
-}
-
-/** An identifier as Chrome tells one here: at most one hyphen, and no digit
- *  after it. `--foo` is one to CSS, and Chrome quotes it. */
-const IDENTIFIER = /^-?[a-z_\u0080-\u{10ffff}][-\w\u0080-\u{10ffff}]*$/iu;
-
-/** A family's name: a string where an identifier would not read as it
- *  (CSSOM 6.7.2, and csswg-drafts#5846 for those that need no quotes). */
-function familyNameText(name: string): string {
-  return IDENTIFIER.test(name) &&
-    !NOT_A_NAME.test(name) &&
-    !GENERIC_KEYWORDS.has(name)
-    ? name
-    : `"${name
-        .replace(/[\\"]/g, '\\$&')
-        .replace(
-          /[\x01-\x1f\x7f]/g,
-          (c) => `\\${c.charCodeAt(0).toString(16)} `,
-        )}"`;
-}
-
-/** One name of a `font-family` as it was written. A host's list is no
- *  sheet's, and may hold what `readFamilyName` is not handed. */
-function writtenFamilyText(written: string): string {
-  const family = readFamilyName(written);
-  if (!family) return familyNameText(written.replace(/[ \t\n\r\f]+/g, ' '));
-  return !family.quoted && GENERIC_KEYWORDS.has(family.name)
-    ? family.name
-    : familyNameText(family.name);
 }
 
 /** The lists read so far, by what was written: a document has few, and an
@@ -1377,7 +1352,12 @@ function cssomAt(
   const out: Record<string, string> = {
     display: display(style),
     position: style.position,
-    float: style.float,
+    // `none` on a box positioned out of the flow (CSS 2.1 9.7), with a box
+    // or without one
+    float:
+      style.position === 'absolute' || style.position === 'fixed'
+        ? 'none'
+        : style.float,
     clear: style.clear,
     visibility: style.visibility,
     opacity: float6(style.opacity),
@@ -1464,6 +1444,7 @@ function cssomAt(
     'list-style-position': style.listStylePosition,
     'word-break': style.wordBreak,
     'object-fit': style.objectFit,
+    'aspect-ratio': aspectRatioText(style.aspectRatioWritten),
     'object-position': `${len(style.objectPositionX, scale)} ${len(style.objectPositionY, scale)}`,
     'text-align-last': style.textAlignLast,
     'text-indent':

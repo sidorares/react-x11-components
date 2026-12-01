@@ -1286,6 +1286,39 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test("a CSS module's url()s resolve against where its response came from, as a sheet given a baseURL does", async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><p id="q">q</p><script type="module">' +
+      "import sheet from './p.css' with { type: 'css' };" +
+      "const made = new CSSStyleSheet({ baseURL: 'other/' });" +
+      "made.replaceSync('#q { background-image: url(q.png) }');" +
+      'document.adoptedStyleSheets = [sheet, made];' +
+      "try { new CSSStyleSheet({ baseURL: 'https://[' }); } catch (e) { note('bad:' + e.name); }" +
+      "note('rule:' + sheet.cssRules[0].style.backgroundImage);" +
+      "note('p:' + getComputedStyle(document.getElementById('p')).backgroundImage);" +
+      "note('q:' + getComputedStyle(document.getElementById('q')).backgroundImage);" +
+      '</script></body></html>',
+    {
+      scripts: {
+        // answered from where a redirect took it
+        'https://example.test/dir/p.css': {
+          text: '#p { background-image: url(p.png) }',
+          url: 'https://example.test/moved/p.css',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('rule'));
+  assert.ok(log.includes('bad:NotAllowedError'), log);
+  // what the page reads of the rule is what it wrote
+  assert.match(log, /rule:url\("?p\.png"?\)/);
+  assert.match(log, /p:url\("?https:\/\/example\.test\/moved\/p\.png"?\)/);
+  assert.match(log, /q:url\("?https:\/\/example\.test\/dir\/other\/q\.png"?\)/);
+});
+
 test('a script is prepared by its type string: its language read, a type matched exactly and a module only as written', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -1588,6 +1621,54 @@ test('first contentful paint waits for something contentful, and an entry has it
   assert.equal(
     await rootLog(doc, (l) => l.includes('after')),
     'before:first-paint after:first-paint,first-contentful-paint:true:null:true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('largest contentful paint reports the largest text a frame paints first, once an element', async () => {
+  // Largest Contentful Paint 1: one entry a frame, for the largest candidate
+  // painted for the first time and larger than every one before; an
+  // element's text grown later is not considered again
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) {' +
+      '    seen.push(e.id + ":" + (e.size > 0) + ":" + e.url + ":" +' +
+      '      e.loadTime + ":" + (e.element === document.getElementById(e.id)) +' +
+      '      ":" + (e.startTime === e.renderTime) + ":" + e.toJSON().id);' +
+      '  });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function add(id, text) {' +
+      '  var d = document.createElement("div"); d.id = id;' +
+      '  d.textContent = text; document.body.appendChild(d); return d;' +
+      '}' +
+      'addEventListener("load", function () { frames(2, function () {' +
+      '  add("a", "AB"); add("b", "ABCDEF"); add("c", "A");' +
+      '  frames(3, function () {' +
+      '    document.getElementById("a").textContent = "ABCDEFGHIJKLMNOP";' +
+      '    add("d", "ABC");' +
+      '    frames(3, function () {' +
+      '      add("e", "ABCDEFGHIJ");' +
+      '      frames(3, function () {' +
+      '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
+      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '            "largest-contentful-paint") + "|" +' +
+      '          performance.getEntries().filter(function (e) {' +
+      '            return e.entryType === "largest-contentful-paint" }).length);' +
+      '      });' +
+      '    });' +
+      '  });' +
+      '}) });' +
+      '</script></head><body></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('|')),
+    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
     doc.logs.join('\n'),
   );
 });
@@ -10381,6 +10462,38 @@ test('a focus owed holds the keys with nothing moved: the page stays scrolled wh
   assert.equal(doc.pane?.scrollY, 900);
 });
 
+test('a focus listener reads :focus and :focus-visible in the computed style of what it is told has the focus', async () => {
+  // WPT's focus-visible tests read the ring from inside the listener
+  const doc = await hosted(
+    `<style>:focus-visible{outline:4px solid rgb(0, 128, 0)} :focus{background-color:rgb(255, 0, 0)}</style>
+     <div id="d" tabindex="0">d</div><input id="i"><p id="out"></p>
+     <script>
+       const r = [];
+       function on(el) {
+         el.addEventListener('focus', () => {
+           const s = getComputedStyle(el);
+           r.push(el.id, s.outlineColor, s.backgroundColor, el.matches(':focus-visible'));
+         });
+       }
+       on(d); on(i);
+       d.focus();
+       i.focus();
+       out.textContent = JSON.stringify(r);
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    'd',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+    'i',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+  ]);
+});
+
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
   // HTML 4.10.7, the list of options. Held in a list made before it moved,
   // an option in a `<div>` read as one until the list came to be live
@@ -10449,6 +10562,42 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   await settle();
   await act(() => doc.run('show()'));
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
+});
+
+test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
+  // HTML 4.10.17: as the parser closes the option, as a script sets the
+  // value, as an option comes in, and a removal's update once the task is
+  // on; nothing of an option's own later changes, nor a script it holds
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
+       <option value="1"><b>one</b></option>
+       <option value="2" id="two">two<script>window.ran = (window.ran || 0) + 1</script></option>
+     </select>
+     <script>
+       const s = document.getElementById('s');
+       const c = document.getElementById('c');
+       const r = [c.innerHTML, c instanceof HTMLSelectedContentElement];
+       s.value = '2';
+       r.push(c.textContent, window.ran, c.querySelector('script') === null);
+       document.getElementById('two').firstChild.data = 'changed';
+       r.push(c.textContent);
+       const three = new Option('three', '3', true, true);
+       s.appendChild(three);
+       r.push(c.textContent);
+       three.remove();
+       Promise.resolve().then(() => {
+         r.push(c.textContent);
+         document.getElementById('out').textContent = r.join('|');
+       });
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '<b>one</b>|true|two|1|true|two|three|changed',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
@@ -16263,7 +16412,7 @@ test("a page reads an element's font, and draws on a canvas in it, as it would i
     property: 'italic 700 16px / 20px Inter, serif',
     none: '',
     kept: '',
-    unkept: '13px "Helvetica Neue"',
+    unkept: '13px Helvetica Neue',
     listed: -1,
     family: true,
   });
@@ -16301,8 +16450,10 @@ metric(
       </script>`,
       { fonts: { 'a.ttf': sans } },
     );
-    const written = '"Web Face", "Not Here"';
-    const read = `${written} | ${written} | ${written} | "Web Face"`;
+    // a name of identifiers none of which is a keyword reads bare (CSSOM, as
+    // WPT's css-fonts/parsing/ and the engines have it)
+    const written = 'Web Face, Not Here';
+    const read = `${written} | ${written} | ${written} | Web Face`;
     assert.equal(
       await settled(doc, 'out', (t) => t !== ''),
       `${read} -> ${read}`,

@@ -307,6 +307,10 @@ interface Entry {
   /** Whether only a lazy image has asked for it, which holds no `load`
    *  (`request`'s `lazily`). */
   lazily?: boolean;
+  /** Whether a paint asked for it as an image, a background's or a mask's:
+   *  that it came to nothing is told, since a mask of an image that fails
+   *  is drawn otherwise than one still on its way (`_fail`). */
+  paints?: boolean;
   /** The CORS request an image was asked for by, where it was one. */
   cors?: ResourceCors;
   /** Where an image's response came from, and its type where known. */
@@ -434,6 +438,7 @@ export class ResourceStore {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
       if (!request.speculative) known.quiet = false;
+      if (paintOnly && request.kind === 'image') known.paints = true;
       return;
     }
     const entry: Entry = {
@@ -441,6 +446,7 @@ export class ResourceStore {
       layout: !paintOnly || this._expected.has(url),
       lazily,
       quiet: !!request.speculative,
+      paints: paintOnly && request.kind === 'image',
     };
     this._entries.set(url, entry);
     // the host is asked for the URL, by CORS where the key says so
@@ -454,12 +460,12 @@ export class ResourceStore {
           : { ...request, url: asked, ...(entry.cors && { cors: entry.cors }) },
       );
     } catch {
-      this._fail(url, entry);
+      this._fail(url, entry, !!late);
       if (late) this._done(url);
       return;
     }
     if (!answer) {
-      this._fail(url, entry);
+      this._fail(url, entry, !!late);
       if (late) this._done(url);
       return;
     }
@@ -503,7 +509,7 @@ export class ResourceStore {
       result.kind === 'audio' ||
       result.kind === 'script'
     ) {
-      this._fail(url, entry);
+      this._fail(url, entry, !synchronous);
       // A sheet that will not come holds nothing back, and what was held
       // for it has to hear so: a first rendering waits on the sheets the
       // head links to and the ones they import (`_renderBlocked`), and
@@ -542,7 +548,7 @@ export class ResourceStore {
     const response = responseOf(url, entry.cors, result);
     if (!response) {
       // a CORS request another origin did not let through is no image
-      this._fail(url, entry);
+      this._fail(url, entry, !synchronous);
       return;
     }
     entry.response = response;
@@ -598,7 +604,7 @@ export class ResourceStore {
       return;
     }
     if (!decoded) {
-      this._fail(url, entry);
+      this._fail(url, entry, !synchronous);
       return;
     }
     const turned = turnedBy(decoded, unturned);
@@ -607,6 +613,10 @@ export class ResourceStore {
     entry.state = 'ready';
     if (!synchronous) this._arrived(url, entry);
   }
+
+  /** How many resources have been told of, which what reads the store's
+   *  images by a key goes by (`HtmlViewNode.contentKey`). */
+  arrivals = 0;
 
   /** An image's pixels are in. */
   private _arrived(url: string, entry: Entry, what: ResourceChange = 'image') {
@@ -620,9 +630,13 @@ export class ResourceStore {
 
   /** A resource that came to nothing. One only a speculative parse asked
    *  for is forgotten: the element it stood in for asks for it itself, and
-   *  hears, and tells, why it came to nothing. */
-  private _fail(url: string, entry: Entry): void {
+   *  hears, and tells, why it came to nothing. One a paint asked for is
+   *  told where it is `told`, as an image's arrival is: no box changes for
+   *  it, and a mask whose image fails is drawn otherwise than one whose
+   *  image is still on its way (CSS Masking 1, 7.1). */
+  private _fail(url: string, entry: Entry, told = false): void {
     entry.state = 'failed';
+    if (told && entry.paints) this._tell(entry, 'image', false);
     if (entry.quiet && this._entries.get(url) === entry) {
       this._entries.delete(url);
     }
@@ -636,6 +650,7 @@ export class ResourceStore {
     layout: boolean,
     lazily?: string,
   ): void {
+    this.arrivals += 1;
     if (!entry.quiet) this._changed(what, layout, lazily);
   }
 
@@ -679,7 +694,7 @@ export class ResourceStore {
       },
       () => {
         if (this._destroyed) return;
-        this._fail(key, entry);
+        this._fail(key, entry, !header);
         entry.size = undefined;
         if (header) this._tell(entry, 'resized', entry.layout !== false);
         this._done(key);

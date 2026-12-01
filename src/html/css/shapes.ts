@@ -375,7 +375,12 @@ export function shapeValue(
       ? (ctx.units.initial?.color ?? '#000000')
       : (INITIAL[prop] ?? null);
   }
-  if (wide === 'unset' || wide === 'revert' || wide === 'revert-layer') {
+  if (
+    wide === 'unset' ||
+    wide === 'revert' ||
+    wide === 'revert-layer' ||
+    wide === 'revert-rule'
+  ) {
     return PROPS[prop] ? 'inherit' : (INITIAL[prop] ?? null);
   }
   if (SHAPE_COLORS.has(prop) && SYSTEM_COLOR.test(value)) {
@@ -582,7 +587,8 @@ export function shapeFont(
     wide === 'initial' ||
     wide === 'unset' ||
     wide === 'revert' ||
-    wide === 'revert-layer'
+    wide === 'revert-layer' ||
+    wide === 'revert-rule'
   ) {
     const out: Record<string, string> = {};
     for (const prop of FONT_LONGHANDS) {

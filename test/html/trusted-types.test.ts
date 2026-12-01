@@ -161,3 +161,91 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'require-trusted-types-for: a script whose text something other than a sink changed runs only as the default policy makes it',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<div id="c"></div><script nonce="n">
+      var out = [], c = document.getElementById('c');
+      window.log = function (m) { out.push(m); };
+      var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+      var a = document.createElement('script');
+      a.text = p.createScript('log("trusted")');
+      c.appendChild(a);
+      var b = document.createElement('script');
+      b.appendChild(document.createTextNode('log("appended")'));
+      c.appendChild(b);
+      var d = document.createElement('script');
+      d.text = p.createScript('log("x")');
+      d.firstChild.data = 'log("changed")';
+      c.appendChild(d);
+      trustedTypes.createPolicy('default', { createScript: function (s, t, sink) {
+        return 'log(' + JSON.stringify(sink) + ')'; } });
+      var e = document.createElement('script');
+      e.appendChild(document.createTextNode('log("again")'));
+      c.appendChild(e);
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (v) { return v[8]; })));
+        console.log('out ' + out.join('|'));
+      }, 100);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'trusted',
+        'HTMLScriptElement text',
+        JSON.stringify([
+          'HTMLScriptElement text|log("appended")',
+          'HTMLScriptElement text|log("changed")',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  'require-trusted-types-for: a timer, the Function constructors and a javascript: navigation take a string only as the default policy makes it',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+      try { setTimeout('out.push("ran")'); } catch (e) { out.push('timer ' + e.name); }
+      try { new Function('return 1'); } catch (e) { out.push('Function ' + e.name); }
+      var Gen = Object.getPrototypeOf(function* () {}).constructor;
+      try { new Gen('yield 1'); } catch (e) { out.push('Gen ' + e.name); }
+      // a TrustedScript is read as what it holds, never as its toString
+      var a = p.createScript('a'), body = p.createScript('return a * 2');
+      body.toString = function () { return 'return 0'; };
+      out.push(new Function(a, body)(4));
+      window.go = function () { out.push('navigated'); };
+      location.href = 'javascript:go()';
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (v) { return v[8]; })));
+        console.log('out ' + out.join('|'));
+      }, 100);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'timer TypeError',
+        'Function EvalError',
+        'Gen EvalError',
+        '8',
+        JSON.stringify([
+          'Window setTimeout|out.push("ran")',
+          'Function|(\n) {\nreturn 1\n}',
+          'Function|function* anonymous(\n) {\nyield 1\n}',
+          'Location href|go()',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
