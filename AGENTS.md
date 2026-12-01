@@ -1151,6 +1151,20 @@ HTTP/1.1. Node 20 cannot run undici 8 (it asks for 22.19), so HTTP/2 is Node
 22.19's and later. A page's `wss:` sockets are its too, from a later floor
 of their own (`socketsVersion`, "A page's WebSocket" below).
 
+`src/html/compression-dictionary.ts` is Compression Dictionary Transport
+(RFC 9842), in `HtmlNetwork._send`, where every hop goes: a response with
+`Use-As-Dictionary` is kept as a dictionary once its body has been read, a
+later request its `URLPattern` matches says `Available-Dictionary` and
+`Dictionary-ID`, and a body coded `dcz` against it is decoded with it.
+**A response the HTTP cache answers registers again** (`registerKept`), as
+a browser reads a dictionary from its cache, or a `Clear-Site-Data` that
+lets the dictionaries go and keeps the cache leaves a page that asks for the
+same dictionary again with none. **A coding is offered only where it is
+read**: Node's zlib takes a dictionary for Zstandard and passes over the one
+it is handed for Brotli, so `dcb` is offered only where a probe finds Brotli
+reading one (`codings`), and a server's every `dcb` answer would otherwise
+be a network error. With no `URLPattern` (Node before 23.8) nothing is kept.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,
