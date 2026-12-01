@@ -4436,10 +4436,12 @@ export class DomHost {
     try {
       const href = base.attribs.href.trim();
       // its query in the document's encoding (HTML's "encoding-parse a URL")
-      return (
+      const url =
         inEncoding(href, fallback, this._encodingOf(doc)) ??
-        new URL(href, fallback).href
-      );
+        new URL(href, fallback).href;
+      // a `data:` or `javascript:` base is none (HTML 2.4.1, "set the
+      // frozen base URL")
+      return /^(?:data|javascript):/i.test(url) ? fallback : url;
     } catch {
       return fallback;
     }
