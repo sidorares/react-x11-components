@@ -643,11 +643,16 @@ export function controlValue(
     case 'tel':
     case 'password':
       return raw.replace(/[\r\n]/g, '');
-    case 'email':
+    case 'email': {
+      const line = raw.replace(/[\r\n]/g, '');
+      // one with `multiple` is a list, each address stripped of white
+      // space (HTML 4.10.5.1.5)
+      return 'multiple' in el.attribs
+        ? line.split(',').map(stripped).join(',')
+        : stripped(line);
+    }
     case 'url':
-      return raw
-        .replace(/[\r\n]/g, '')
-        .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+      return stripped(raw.replace(/[\r\n]/g, ''));
     case 'number':
       return FLOAT.test(raw) ? raw : '';
     case 'range': {
@@ -662,14 +667,39 @@ export function controlValue(
     case 'month':
     case 'week':
     case 'time':
-    case 'datetime-local':
       return fieldNumber(inputType(el), raw) === null ? '' : raw;
+    // a valid normalized local date and time string (HTML 2.3.5.5)
+    case 'datetime-local':
+      return fieldNumber('datetime-local', raw) === null
+        ? ''
+        : normalizedDateTime(raw);
     // a simple colour, in lower case, and black where it is none
     case 'color':
       return /^#[0-9a-f]{6}$/i.test(raw) ? raw.toLowerCase() : '#000000';
     default:
       return raw;
   }
+}
+
+/** A text with no ASCII white space at either end. */
+const stripped = (text: string): string =>
+  text.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+
+/** A valid local date and time string written as HTML normalizes one: a
+ *  `T` between its date and its time, and its seconds, and their fraction
+ *  less its trailing zeros, only where they are not zero (HTML 2.3.5.5). */
+function normalizedDateTime(text: string): string {
+  const m = /^(.+?)[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d+))?)?$/.exec(text);
+  if (!m) return text;
+  const fraction = (m[4] ?? '').replace(/0+$/, '');
+  const seconds = m[3] ?? '00';
+  const time =
+    fraction !== ''
+      ? `${m[2]}:${seconds}.${fraction}`
+      : seconds !== '00'
+        ? `${m[2]}:${seconds}`
+        : m[2];
+  return `${m[1]}T${time}`;
 }
 
 /** The `<input>` types whose value is a place on a line, which `min`, `max`
