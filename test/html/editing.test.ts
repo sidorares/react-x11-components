@@ -560,6 +560,45 @@ test("a plaintext-only host's insertParagraph and insertLineBreak commands are a
   );
 });
 
+test("a plaintext-only host's insertHTML inserts the markup's text, a line a paragraph or a <br>, and nothing a page does not draw", async () => {
+  // WPT's plaintext-only/insertHTML, as Chromium and Gecko insert it
+  const p = await editor('', 'contenteditable=plaintext-only');
+  assert.deepEqual(
+    await p.run(`
+      const out = [];
+      for (const markup of [
+        '1st line\\n2nd  line',
+        '<div>abc</div><div>def<br>ghi</div>',
+        '<pre>a  b\\nc</pre>',
+        '<script>x</' + 'script><style>y</style><noscript>z</noscript>',
+      ]) {
+        e.innerHTML = '';
+        select(e, 0);
+        document.execCommand('insertHTML', false, markup);
+        out.push(e.innerHTML);
+      }
+      e.innerHTML = '<b>AB</b>';
+      select(e.firstChild.firstChild, 1);
+      document.execCommand('insertHTML', false, '<i>x</i>');
+      out.push(e.innerHTML);
+      e.innerHTML = 'ABC';
+      select(e.firstChild, 1, e.firstChild, 2);
+      document.execCommand('insertHTML', false, '');
+      out.push(e.innerHTML);
+      report(out);`),
+    [
+      [
+        '1st line 2nd line',
+        'abc<br>def<br>ghi',
+        'a&nbsp; b<br>c',
+        '',
+        '<b>AxB</b>',
+        'AC',
+      ],
+    ],
+  );
+});
+
 test('a host that cannot hold a paragraph breaks its line, and white space that keeps line feeds is broken with one', async () => {
   const span = await open(`<span id=e contenteditable>ab</span><script>
       const e = document.getElementById('e');
