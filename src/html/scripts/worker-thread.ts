@@ -302,6 +302,7 @@ const seams: HostSeams = {
   userAgent,
   language,
   secureContext: init.secure,
+  crossOriginIsolation: init.isolated ? 'logical' : 'none',
 };
 
 /** What this thread's synchronous requests are numbered by, so that one a

@@ -110,6 +110,7 @@ const WASM = '[0, 97, 115, 109, 1, 0, 0, 0]';
 async function page(
   body: string,
   frames: Record<string, [string, string][]>,
+  headers: [string, string][] = [],
 ): Promise<{ until(prefix: string): Promise<string> }> {
   const logs: string[] = [];
   const fetch = async (request: FetchRequest): Promise<FetchResponse> => {
@@ -133,6 +134,7 @@ async function page(
       source: `<!doctype html><html><body>${body}</body></html>`,
       partial: false,
       baseUrl: APP,
+      headers,
       scripts,
       style: { flexGrow: 1 },
     }),
@@ -213,4 +215,45 @@ test('a module crosses to a realm of its own origin as a module of that realm, a
   );
   assert.equal(await s.until('copy'), 'true true');
   assert.equal(await s.until('constructed'), 'DataCloneError');
+});
+
+/** A page that logs whether it and its frame have the `SharedArrayBuffer`
+ *  constructor, and whether either says it is cross-origin isolated. */
+const SAB = `<iframe src="${APP}frame"></iframe><script>
+  const has = (w) => typeof w.SharedArrayBuffer + ' ' + ('SharedArrayBuffer' in w) + ' ' + w.crossOriginIsolated;
+  console.log('page ' + has(self));
+  const f = document.querySelector('iframe');
+  f.onload = () => console.log('frame ' + has(f.contentWindow));
+</script>`;
+
+test("a group no top-level document isolated has no SharedArrayBuffer constructor, in the page or its frames, and a shared memory's buffer is still no message's", async () => {
+  const s = await page(
+    SAB +
+      `<script>
+        const sab = new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer;
+        let sent = 'sent';
+        try { postMessage(sab, '*'); } catch (e) { sent = e.name; }
+        console.log('post ' + sent + ' ' + Object.prototype.toString.call(sab));
+      </script>`,
+    { [`${APP}frame`]: [] },
+  );
+  assert.equal(await s.until('page'), 'undefined false false');
+  assert.equal(await s.until('frame'), 'undefined false false');
+  assert.equal(
+    await s.until('post'),
+    'DataCloneError [object SharedArrayBuffer]',
+  );
+});
+
+test('a top-level document with COOP and COEP keeps the constructor for its group, in the logical mode, where crossOriginIsolated is false', async () => {
+  const s = await page(
+    SAB,
+    { [`${APP}frame`]: [['cross-origin-embedder-policy', 'require-corp']] },
+    [
+      ['cross-origin-opener-policy', 'same-origin'],
+      ['cross-origin-embedder-policy', 'require-corp'],
+    ],
+  );
+  assert.equal(await s.until('page'), 'function true false');
+  assert.equal(await s.until('frame'), 'function true false');
 });

@@ -6144,6 +6144,21 @@ closes a way out a DOM binding opens by accident:
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
+- **Cross-origin isolation is "logical" at most, and that is a decision**
+  (`isolationModeOf`, HTML 7.1.2.1). Every realm here shares one process, which
+  holds other sites' frames and the cookie jar besides, so no realm is given
+  the capability: `crossOriginIsolated` is false, and a `SharedArrayBuffer` is
+  no message's, whatever the headers. Claiming it would hand a page a
+  shared-memory timer in a process with nothing between it and other origins,
+  so WPT's twelve SharedArrayBuffer cloning tests stay failing until a realm can
+  be given a process of its own. What the mode does decide is the constructor: a
+  group whose top-level document sent COOP `same-origin` and COEP over a secure
+  context is `logical` and keeps it, and any other realm is `none` and has no
+  `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
+  worker is its owner's mode (`WorkerInit.isolated`), and a shared and a service
+  worker `none`. **Anything in the facade that asks whether a value is a
+  `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
+  shared `WebAssembly.Memory`'s buffer is one where the global is gone.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
