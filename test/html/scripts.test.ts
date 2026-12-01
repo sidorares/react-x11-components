@@ -17491,7 +17491,7 @@ async function differing(doc: Hosted, a: string, b: string): Promise<number> {
 }
 
 metric(
-  "::highlight(*) styles every custom highlight beneath its own rules, and counts no specificity",
+  '::highlight(*) styles every custom highlight beneath its own rules, and counts no specificity',
   async () => {
     // CSS Pseudo 4, 3.4 (WPT custom-highlight-universal-*): `foo` takes its
     // colour from its own rule, though the universal one comes later, and

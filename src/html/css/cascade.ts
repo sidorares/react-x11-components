@@ -9216,11 +9216,7 @@ export class Cascade {
    * index's, and for a custom highlight the universal highlight's beneath
    * them (`UNIVERSAL_HIGHLIGHT`). False where neither has a rule for it.
    */
-  private _matchHighlight(
-    key: string,
-    el: Element,
-    out: Candidate[],
-  ): boolean {
+  private _matchHighlight(key: string, el: Element, out: Candidate[]): boolean {
     const index =
       key === SELECTION ? this._pseudo.selection : this._highlights.get(key);
     let reached = false;

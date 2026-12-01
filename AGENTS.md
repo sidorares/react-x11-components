@@ -8899,6 +8899,13 @@ colour, the originating element's where no highlight up the chain sets one
 its own. **Anything new a highlight hands paint in a colour goes through
 the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
 drawn blank.
+`::highlight(*)` is a set of rules every custom highlight takes beneath
+its own (`UNIVERSAL_HIGHLIGHT`, `_matchHighlight`), filed at one type less
+specificity than it is written with, since it counts none: a
+`::highlight(foo)` before it in the sheet still wins. **Anything new that
+asks for a custom highlight's rules goes through `_matchHighlight`**, or a
+highlight no rule names is drawn as text with no look, where the universal
+rule gives it one. `::highlight(\*)` is the highlight named `*`.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
