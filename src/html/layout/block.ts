@@ -217,6 +217,7 @@ import { drawingViewport, foreignRect } from '../svg.js';
 import {
   CUT_LINES,
   caretX,
+  blockIndent,
   emptyLinePoint,
   faceExtentOf,
   edgeMetric,
@@ -3247,7 +3248,15 @@ function layoutChildren(
           contentLeft,
           contentLeft + contentWidth,
         );
-        const at = emptyLinePoint(box.style, band.left, band.right);
+        // and where nothing in flow comes before it, on the first line,
+        // past its `text-indent`
+        const indent = first ? blockIndent(box, contentWidth) : 0;
+        const rtl = box.style.direction === 'rtl';
+        const at = emptyLinePoint(
+          box.style,
+          band.left + (rtl ? 0 : indent),
+          band.right - (rtl ? indent : 0),
+        );
         placeStatic(child, box, at, 0, top);
       } else placeStatic(child, box, contentLeft, contentWidth, top);
       ctx.positioned.push({

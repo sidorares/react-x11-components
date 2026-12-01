@@ -6140,7 +6140,8 @@ interface StaticMark {
  * broken the line that content is on, so it goes under that line at the
  * line's start; an inline-level one goes on it, where the pen stood after
  * that content, or under it where a forced break ends the text; either goes
- * at the top where nothing comes before it. Taken as the block's content
+ * at the top where nothing comes before it, an inline-level one past the
+ * first line's `text-indent`. Taken as the block's content
  * top for every one of them, a box after a line of text was drawn over that
  * line, and a menu under its link came up on it. Not from a probe of
  * intrinsic width, whose room is no place for one.
@@ -6162,11 +6163,19 @@ function staticPositions(
 ): void {
   if (!Number.isFinite(options.width)) return;
   const rtl = block.style.direction === 'rtl';
+  // where the first line starts, past its `text-indent`, which is where an
+  // inline-level one with nothing before it would have stood
+  const indents = blockIndents(block, options.width);
   for (const { index, box } of statics) {
     const inline = INLINE_BEFORE_ABSOLUTE.has(box.style);
     let top = lines.length ? lines[0].y : 0;
     let x = 0;
     let right = options.width;
+    const indented = (indent: number): void => {
+      x = inline && !rtl ? indent : 0;
+      right = options.width - (inline && rtl ? indent : 0);
+    };
+    indented(indents.first);
     const after = lines.length ? penAfter(items, index, lines) : null;
     if (after) {
       const { line, pen, broken } = after;
@@ -6179,6 +6188,8 @@ function staticPositions(
         }
       } else {
         top = line.y + line.height;
+        // a line after a forced break starts at its own indent
+        indented(broken ? indents.forced : 0);
       }
     }
     box.staticPosition = {
@@ -10919,7 +10930,7 @@ function lastAlignOf(
  * a line for as a forced break does, and `hanging`, which indents every
  * line but those that would be (CSS Text 3, 7.1).
  */
-function blockIndent(block: Box, width: number): number {
+export function blockIndent(block: Box, width: number): number {
   return blockIndents(block, width).first;
 }
 
