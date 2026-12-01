@@ -489,3 +489,27 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
   ]);
 });
+
+test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
+  // HTML 3.2.6.4; WPT global-attributes/dir-auto-form-associated and
+  // dir-slots-directionality
+  const out = await inPage(
+    `function dir(el) { return el.matches(':dir(rtl)') ? 'rtl' : 'ltr'; }
+     var seen = [];
+     ['text', 'checkbox', 'radio'].forEach(function (type) {
+       var i = document.createElement('input');
+       i.type = type; i.dir = 'auto'; i.value = '\\u05d0';
+       document.body.append(i); seen.push(dir(i));
+     });
+     var host = document.createElement('div');
+     host.dir = 'rtl'; host.textContent = 'abc';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<span dir="auto"><slot></slot></span>';
+     seen.push(dir(root.firstChild));
+     host.dir = 'ltr'; host.textContent = '\\u05d0';
+     seen.push(dir(root.firstChild));
+     return seen;`,
+  );
+  assert.deepEqual(out, ['rtl', 'ltr', 'ltr', 'rtl', 'ltr']);
+});
