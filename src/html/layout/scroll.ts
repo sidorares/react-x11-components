@@ -25,7 +25,13 @@ import {
   scrollsAlong,
 } from '../css/style.js';
 import { contained } from './block.js';
-import { CLAMPED, GRID_TRACKS, clampBox, unclampBox } from './boxes.js';
+import {
+  CLAMPED,
+  COLLAPSED_CELLS,
+  GRID_TRACKS,
+  clampBox,
+  unclampBox,
+} from './boxes.js';
 import {
   FRAME_ROOTS,
   ROWS_MIRRORED,
@@ -801,6 +807,9 @@ function reachOf(
   ) => {
     extentWalkedCount += 1;
     if (child.kind === 'text' || child.kind === 'break') return;
+    // a cell its table took out with its row or column is not there, and
+    // what it holds overflows nothing (css-tables/visibility-collapse-row-005)
+    if (child.kind === 'table-cell' && COLLAPSED_CELLS.has(child)) return;
     if (child.outOfFlow) {
       if (escaping(child)) return;
       outOfFlow = true;

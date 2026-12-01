@@ -248,7 +248,12 @@ import {
   readsPercentBase,
   replacedMinimum,
 } from './flex.js';
-import { finishCaptions, givenHeight, layoutTable } from './table.js';
+import {
+  COLLAPSED_HEIGHT,
+  finishCaptions,
+  givenHeight,
+  layoutTable,
+} from './table.js';
 import { MATH_ROLES, MATH_WIDTHS, mathml } from './math-boxes.js';
 import { layoutMathAt } from './math.js';
 import { collapseEdges } from './collapse.js';
@@ -7034,6 +7039,9 @@ export function finishHeight(box: Box, contentHeight: number): void {
         ? specified
         : specified + box.verticalExtra;
     box.height = Math.max(clampHeight(box, outer, content), content);
+    // less what its rows taken out were given of it
+    const gone = COLLAPSED_HEIGHT.get(box);
+    if (gone) box.height = Math.max(content, box.height - gone);
     return;
   }
   if (specified === null && box.style.aspectRatio) {
