@@ -413,6 +413,7 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
+    'rememberSizes',
     'offset',
     'computed',
     'computedShorthands',
@@ -43342,6 +43343,9 @@ export function installDom(
    * is what moves the boxes.
    */
   const updateResizeObservers = (): void => {
+    // the last remembered sizes are taken at the same step (CSS Sizing 4,
+    // 5.4), and only where a style has asked for one
+    call('rememberSizes');
     if (!resizing.size) {
       if (resizeLooked) {
         resizeLooked = '';

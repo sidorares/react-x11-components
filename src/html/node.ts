@@ -36,6 +36,9 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
+import { rememberSize } from './layout/block.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
@@ -16494,6 +16497,36 @@ export class HtmlViewNode extends Node {
     return `${this._geometry - this._scrollBumps} ${this.abs.width}x${this.abs.height} ${this._viewportHeight()}`;
   }
 
+  /**
+   * The resize step's last remembered sizes (CSS Sizing 4, 5.4;
+   * `layout/remembered.ts`): each element whose style says
+   * `contain-intrinsic-size: auto` and whose box is laid out with its
+   * content remembers that box's content size; one remembering whose box
+   * says no `auto` forgets, and so does one no longer in a document.
+   * One without a box keeps what it had, through a `display: none`. Asked
+   * at each frame of a page's rendering update, before its resize
+   * observers, and after each paint, for a document that runs no frames.
+   */
+  rememberSizes(settle = true): void {
+    if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
+    for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
+    if (!this._tree) return;
+    if (settle) this._settle();
+    else if (this._stale !== Stale.Nothing) return;
+    const tree = this._tree;
+    if (!tree) return;
+    for (const [el, box] of this._firstBoxesOf(tree)) {
+      const style = box.style;
+      if (
+        style.containIntrinsicAutoWidth ||
+        style.containIntrinsicAutoHeight ||
+        REMEMBERING.has(el)
+      ) {
+        rememberSize(box);
+      }
+    }
+  }
+
   /** An element's effective zoom (CSS Viewport 1, 5.3), as its style was
    *  worked out: its own and its ancestors' zooms multiplied, 1 where it
    *  has no style. */
@@ -19210,6 +19243,11 @@ export class HtmlViewNode extends Node {
           : undefined,
       );
     }
+    // and the sizes it showed are the last remembered ones, for a document
+    // that runs no frame to take them (`rememberSizes`): one whose scripts
+    // run takes them at its resize step, after its animation frame
+    // callbacks and never before (WPT's `auto-008`)
+    if (!this._props().onCssEventsOwed) this.rememberSizes(false);
     this._noteFrame();
     this._notePaneScroll();
     if (this._owed.size) this._followOwed();

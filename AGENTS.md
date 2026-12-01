@@ -2248,6 +2248,26 @@ box over one, and keeps the others' last answers while they have not moved
 cards under a fixed header paid a millisecond more at every frame of a
 scroll.
 
+**A last remembered size is the element's, and only the resize step takes
+it** (`layout/remembered.ts`, CSS Sizing 4, 5.4). `contain-intrinsic-size:
+auto` keeps a flag beside each length (`containIntrinsicAutoWidth`), and a
+layout reads the length through `intrinsicContained`, which answers the size
+the element remembers that way, logical by its writing mode against the
+frames' turns, and only while `content-visibility` skips the box's contents:
+under `contain: size` alone the length stands (WPT's `auto-012`). The size is
+taken at the page's resize step (the `rememberSizes` op, before the observers),
+or after a paint in a document whose scripts do not run, from a box laid out
+with its contents, under `contain: size` too (`auto-011`), but never while
+they are skipped, which would remember the placeholder. A document whose
+scripts run takes nothing at a paint: one before its first animation frame
+callbacks is too early (`auto-008`). Three things are load-bearing. **Anything new that reads
+`containIntrinsicWidth` or `-Height` for a layout reads it through
+`intrinsicContained`**, or a box skipped off screen collapses to its
+placeholder. **A box whose style has no `auto` forgets as it is read**: Blink
+drops it as the style comes to the box, which WPT's `auto-006` holds. And
+**what is kept is a `WeakMap` beside a `Set` the step prunes** of elements
+that left their document, which is all that keeps it from growing.
+
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
 which paint asks too), so it takes no press, no focus, no widget and no
