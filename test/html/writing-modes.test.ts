@@ -597,8 +597,12 @@ test('an inline-block in a vertical-lr line keeps its left margin at its left, a
     const el = view(node);
     const r = rectOf(el, 's');
     const used = computed(el, 's');
-    assert.strictEqual(used.marginLeft, '12px', `${mode}: its left margin`);
-    assert.strictEqual(used.marginRight, '6px', `${mode}: its right margin`);
+    assert.strictEqual(used['margin-left'], '12px', `${mode}: its left margin`);
+    assert.strictEqual(
+      used['margin-right'],
+      '6px',
+      `${mode}: its right margin`,
+    );
     if (mode === 'vertical-lr') {
       // the line's left is the block's: the margin box starts there
       assert.strictEqual(r.x, 12, `${mode}: ${r.x}`);
