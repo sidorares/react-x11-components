@@ -10573,7 +10573,11 @@ middle.
 **So anything that reads a vertical box's first baseline from its frame
 for alignment takes `dominantLift` off it**, as a grid's column baselines
 do (`alignColumnBaselines`): `firstBaselineIn` answers the alphabetic one,
-and items lined up by it came out a few pixels apart by their sizes.
+and items lined up by it came out a few pixels apart by their sizes. The
+lift is the font of the line the baseline is read from, not the item's, so
+**a vertical flex box's line, grid's row and table's row read their items
+through `dominantBaselineOf` or `firstAlignedBaselineIn`**, which take each
+line's own lift wherever in the item the line is.
 Six
 things are load-bearing.
 
