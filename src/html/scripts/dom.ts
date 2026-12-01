@@ -35793,7 +35793,11 @@ export function installDom(
       // events count and the bytes are what goes (XHR 3.6.6, steps 4 and 5)
       let sending: Any = null;
       let length = 0;
-      const headers = new Headers(this._headers);
+      // copied by its list, in the order it was set: the iterator sorts
+      const headers = new Headers();
+      for (const [name, value] of this._headers._list) {
+        headers.append(name, value);
+      }
       if (!bodyless && body !== null && body !== undefined) {
         if (body instanceof ReadableStream) sending = body;
         else {
@@ -35833,7 +35837,9 @@ export function installDom(
       xhrsUnderWay.add(this);
       fetch(this._url, {
         method: this._method,
-        headers,
+        // as pairs, which `fetch` copies in order, where a `Headers` it
+        // copies through its iterator, which sorts
+        headers: headers._list.map(([n, v]: [string, string]) => [n, v]),
         body: sending,
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
