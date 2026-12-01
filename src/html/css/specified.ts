@@ -108,6 +108,12 @@ import {
   boxShorthand,
   boxSpecified,
 } from './box-specified.js';
+import {
+  listStyleImageSpecified,
+  listStyleLonghands,
+  listStyleShorthand,
+  listStyleSpecified,
+} from './list-specified.js';
 import { closingParen } from './vars.js';
 import { contentSpecified } from './content-specified.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
@@ -352,6 +358,14 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return passive.take(word);
+  }
+  // a list item's marker (`list-specified.ts`)
+  if (name === 'list-style' || name === 'list-style-image') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    return name === 'list-style'
+      ? listStyleSpecified(word, specifiedValue, declarationTaken)
+      : listStyleImageSpecified(word, specifiedValue, declarationTaken);
   }
   // what the cascade reads otherwise, or not at all (`grammars.ts`)
   const grammar = GRAMMARS[name];
@@ -1433,6 +1447,13 @@ export function expandShorthand(
   if (align) return align;
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
+  const list = listStyleLonghands(
+    name,
+    value,
+    specifiedValue,
+    declarationTaken,
+  );
+  if (list) return list;
   const border = borderLonghands(name, value);
   if (border) return border;
   const corners = cornerShapeLonghands(name, value);
@@ -1558,6 +1579,8 @@ export function composeShorthand(
   if (grid !== null) return grid;
   const align = alignShorthand(name, longhand);
   if (align !== null) return align;
+  const list = listStyleShorthand(name, longhand);
+  if (list !== null) return list;
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
