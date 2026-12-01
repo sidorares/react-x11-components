@@ -12,6 +12,7 @@ import {
   namespaceOf,
   blocksParser,
   createElement,
+  isQuirksDocument,
   parseFragment,
   rawTextOf,
 } from '../../src/html/dom.js';
@@ -2664,3 +2665,30 @@ metric(
     assert.ok(!el.textContent().startsWith('\n'), 'nor of the document');
   },
 );
+
+test('a doctype the input ends in is emitted, and puts the document in quirks mode', () => {
+  for (const markup of ['<!DOCTYPE', '<!DOCTYPE html pu', '<!doctype html']) {
+    const source = new HtmlSource();
+    source.setDocument(true);
+    source.setSource(markup, true);
+    const first = source.document.children[0] as unknown as {
+      type: string;
+      data: string;
+    };
+    assert.strictEqual(first.type, 'directive', markup);
+    assert.ok(/^!doctype/i.test(first.data), markup);
+    assert.strictEqual(isQuirksDocument(source.document), true, markup);
+    assert.strictEqual(
+      documentShape(markup),
+      'html(head() body())',
+      JSON.stringify(markup),
+    );
+  }
+  // one cut short before its keyword is a bogus comment
+  assert.strictEqual(documentShape('<!DOCT'), '#"DOCT" html(head() body())');
+  // and one that ends is no quirks
+  const whole = new HtmlSource();
+  whole.setDocument(true);
+  whole.setSource('<!DOCTYPE html>', true);
+  assert.strictEqual(isQuirksDocument(whole.document), false);
+});

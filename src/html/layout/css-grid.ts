@@ -82,6 +82,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
 import {
+  dominantBaselineOf,
   dominantLift,
   firstAlignedBaselineIn,
   firstBaselineIn,
@@ -277,7 +278,9 @@ function alignBaselines(
     }
     if (text.startsWith('last')) {
       if (!lastBaselines) continue;
-      const at = itemBaselineOf(child, true);
+      const at = fonts
+        ? dominantBaselineOf(child, fonts, true)
+        : itemBaselineOf(child, true);
       const offset =
         (across ? at - child.y : child.y + child.height - at) +
         child.marginBottom;
@@ -684,10 +687,12 @@ export function layoutGrid(
       },
       putBackAcross(box),
       // a grid laid out in a frame lines its items' last baselines up as
-      // it has them, at their rows' ends, its baselines across the page
-      // being no line's
-      box.style.writingMode === 'horizontal-tb' &&
-        !(framed.any && inFrame(box)),
+      // it has them where the frame is its own, a vertical grid's, and
+      // not where it is put back across after (`reflectFrame`) or is
+      // another flow's, its baselines across the page being no line's
+      box.style.writingMode === 'horizontal-tb'
+        ? !(framed.any && inFrame(box))
+        : !putBackAcross(box),
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
     );
     // the rows against a height: percentages of it, or `auto` without one
