@@ -12,6 +12,7 @@ import {
   sameModuloSearch,
 } from '../../src/html/no-vary-search.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { FONTS } from './harness.js';
 import {
   matchesPredicate,
   parseRuleSet,
@@ -221,5 +222,74 @@ test('a prefetch answers a navigation from the document that asked for it, once,
         ['https://a.example/dir/doc-a', 'https://a.example/', '"t"'],
       ],
     );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a rule that waits for the pointer: eager on coming over the link, moderate on resting there, conservative on a press the page cancelled',
+  { timeout: 60_000 },
+  async () => {
+    const asked: string[] = [];
+    const style = 'body{margin:0}a{display:block;height:50px}';
+    const links = ['eager', 'moderate', 'conservative']
+      .map((e) => `<a href="/${e}">${e}</a>`)
+      .join('');
+    const rules = ['eager', 'moderate', 'conservative']
+      .map((e) => `{"urls":["/${e}"],"eagerness":"${e}"}`)
+      .join(',');
+    const result = await renderX11(
+      React.createElement(
+        'box',
+        { style: { width: 400, height: 300 } },
+        React.createElement(Html, {
+          source:
+            `<!doctype html><html><head><style>${style}</style></head><body>${links}` +
+            `<script>document.querySelector('[href="/conservative"]').addEventListener('pointerdown', (e) => e.preventDefault())</script>` +
+            `<script type="speculationrules">{"prefetch":[${rules}]}</script></body></html>`,
+          partial: false,
+          baseUrl: 'https://a.example/page.html',
+          scripts: {
+            prefetch: (request) => {
+              asked.push(new URL(request.url).pathname);
+              return asked.length;
+            },
+          },
+        }),
+      ),
+      { width: 400, height: 300, fonts: FONTS! },
+    );
+    const server = (
+      result as unknown as {
+        server: {
+          injectPointerMove(x: number, y: number): void;
+          injectButton(button: number, down: boolean): void;
+        };
+      }
+    ).server;
+    const wait = (ms: number) =>
+      act(() => new Promise<void>((r) => setTimeout(r, ms)));
+    await wait(300);
+    assert.deepEqual(asked, [], 'nothing before the pointer');
+    // over the eager link, and on at once to the moderate one: the eager
+    // rule asks, and the moderate one has not had its rest
+    server.injectPointerMove(20, 25);
+    await wait(30);
+    server.injectPointerMove(20, 75);
+    await wait(60);
+    assert.deepEqual(asked, ['/eager']);
+    await wait(300);
+    assert.deepEqual(asked, ['/eager', '/moderate']);
+    // resting on the conservative link is not enough, and a press is, though
+    // the page cancelled it
+    server.injectPointerMove(20, 125);
+    await wait(400);
+    assert.deepEqual(asked, ['/eager', '/moderate']);
+    server.injectButton(1, true);
+    await wait(30);
+    server.injectPointerMove(300, 280);
+    server.injectButton(1, false);
+    await wait(100);
+    assert.deepEqual(asked, ['/eager', '/moderate', '/conservative']);
+    result.unmount();
   },
 );

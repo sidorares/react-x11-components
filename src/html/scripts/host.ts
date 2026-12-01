@@ -501,6 +501,9 @@ const nextAlphaVersion = (): number => (alphaEpoch += 1);
 
 /** The user's events that end Largest Contentful Paint (Largest Contentful
  *  Paint 1, 3.3: an input, or a scroll), as `<Html>` tells them. */
+/** How long the pointer rests on a link before a `moderate` rule prefetches
+ *  what it links to, as Chromium waits. */
+const HOVER_MODERATE_MS = 200;
 const LCP_ENDS = new Set(['keydown', 'mousedown', 'pointerdown', 'wheel']);
 
 export interface CanvasPixels {
@@ -3598,6 +3601,15 @@ export class DomHost {
       return true;
     }
     if (event.type.startsWith('mouse')) this._under = event.target;
+    // a rule that waits for the pointer on a link (`_pointerAt`)
+    if (this._linksWatched) {
+      if (event.type === 'mousemove' || event.type === 'mousedown') {
+        this._pointerAt(
+          event.target instanceof Element ? event.target : null,
+          event.type === 'mousedown',
+        );
+      } else if (event.type === 'mouseleave') this._pointerAt(null, false);
+    }
     // the user's focus came to something in a document
     if (event.type === 'focusin' && event.target instanceof Element) {
       this.focusCameTo(this._ownerOf(event.target));
@@ -3896,9 +3908,78 @@ export class DomHost {
     const base = this.documentBaseUrl();
     const read = parseRuleSet(text, this._ruleContext(base));
     if ('error' in read) return read.error;
-    this._ruleSets.set(el, { set: read, text, base });
-    this._speculateSoon();
+    this._addRuleSet(el, { set: read, text, base });
     return null;
+  }
+
+  /** A rule set the document holds from now on. One that waits for the
+   *  pointer has its moves told, which a page that listens for none would
+   *  not have (`movesHeard`). */
+  private _addRuleSet(
+    key: Element | object,
+    kept: { set: SpeculationRuleSet; text: string | null; base: string },
+  ): void {
+    this._ruleSets.set(key, kept);
+    if (kept.set.prefetch.some((r) => r.eagerness !== 'immediate')) {
+      this._linksWatched = true;
+      this.movesHeard = true;
+    }
+    this._speculateSoon();
+  }
+
+  /** Whether a rule waits for the pointer on a link. */
+  private _linksWatched = false;
+  /** The link the pointer is over now, and since when. */
+  private _overLink: Element | null = null;
+  /** The links the pointer came over (an `eager` rule's), was over for
+   *  `HOVER_MODERATE_MS` (a `moderate` one's) and pressed (any rule's). */
+  private _linksHovered = new WeakSet<Element>();
+  private _linksDwelt = new WeakSet<Element>();
+  private _linksPressed = new WeakSet<Element>();
+
+  /**
+   * The pointer moved over, or pressed, what a rule may wait for: the link
+   * it is in. A press counts whatever the page does with it, as a
+   * `preventDefault()` in its `pointerdown` keeps no prefetch back in
+   * Chromium.
+   */
+  private _pointerAt(target: Element | null, pressed: boolean): void {
+    let link: Element | null = null;
+    for (let at = target; at; at = flatParentOf(at)) {
+      if (
+        (at.name === 'a' || at.name === 'area') &&
+        at.attribs.href !== undefined &&
+        namespaceOf(at) === XHTML_NS
+      ) {
+        link = at;
+        break;
+      }
+    }
+    if (pressed) {
+      if (!link || this._linksPressed.has(link)) return;
+      this._linksPressed.add(link);
+      this._speculateSoon();
+      return;
+    }
+    if (link === this._overLink) return;
+    this._overLink = link;
+    if (!link || this._linksHovered.has(link)) return;
+    this._linksHovered.add(link);
+    this._speculateSoon();
+    const over = link;
+    setTimeout(() => {
+      if (this._disposed || this._overLink !== over) return;
+      this._linksDwelt.add(over);
+      this._speculateSoon();
+    }, HOVER_MODERATE_MS);
+  }
+
+  /** Whether a link has had what a rule of an eagerness waits for. */
+  private _linkTriggers(link: Element, eagerness: string): boolean {
+    if (this._linksPressed.has(link)) return true;
+    if (eagerness === 'conservative') return false;
+    if (this._linksDwelt.has(link)) return true;
+    return eagerness === 'eager' && this._linksHovered.has(link);
   }
 
   /**
@@ -3966,8 +4047,7 @@ export class DomHost {
           const text = new TextDecoder().decode(bytes);
           const read = parseRuleSet(text, this._ruleContext(response.url));
           if ('error' in read) return;
-          this._ruleSets.set({}, { set: read, text: null, base: response.url });
-          this._speculateSoon();
+          this._addRuleSet({}, { set: read, text: null, base: response.url });
         },
         () => {},
       );
@@ -4023,11 +4103,14 @@ export class DomHost {
    * "consider speculative loads"), each prefetched once through the host's
    * network (`HostSeams.prefetch`): a list rule's URLs, and the links of the
    * document — and of its shadow trees — a document rule's predicate
-   * matches, where its eagerness says to at once. A rule set whose element
-   * left the document asks for nothing. Only an `https:` URL with no
-   * credentials in it is prefetched, a cross-site one only under a policy
-   * that sends no more than an origin across sites, and none at all where
-   * the host has no network to prefetch with.
+   * matches. An `immediate` rule asks at once, and the others wait for the
+   * pointer on a link to the URL, as Chromium has them: `eager` for it to
+   * come over the link, `moderate` for it to rest there `HOVER_MODERATE_MS`
+   * and `conservative` for a press, which each of them takes. A rule set
+   * whose element left the document asks for nothing. Only an `https:` URL
+   * with no credentials in it is prefetched, a cross-site one only under a
+   * policy that sends no more than an origin across sites, and none at all
+   * where the host has no network to prefetch with.
    */
   private _speculate(): void {
     const wanted = new Map<
@@ -4089,17 +4172,29 @@ export class DomHost {
         if (!('error' in read)) kept.set = read;
       }
       for (const rule of kept.set.prefetch) {
-        if (rule.eagerness !== 'immediate' && rule.eagerness !== 'eager') {
-          continue;
-        }
+        const now = rule.eagerness === 'immediate';
         if (rule.source === 'list') {
           for (const url of rule.urls) {
             if (url.split('#')[0] === self && url.includes('#')) continue;
+            // one that waits waits for a link to the URL
+            if (!now) {
+              const at = url.split('#')[0];
+              if (
+                !linksNow().some(
+                  (l) =>
+                    l.href.split('#')[0] === at &&
+                    this._linkTriggers(l.el, rule.eagerness),
+                )
+              ) {
+                continue;
+              }
+            }
             want(url, rule, rule.referrerPolicy);
           }
           continue;
         }
         for (const { el: link, href } of linksNow()) {
+          if (!now && !this._linkTriggers(link, rule.eagerness)) continue;
           // a link to this document's own fragment is no navigation
           if (href.split('#')[0] === self && href.includes('#')) continue;
           if (
