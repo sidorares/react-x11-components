@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { quirkyLength } from '../css/quirks.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -7172,10 +7173,15 @@ export class DomHost {
         const el = this._element(a);
         const oldValue = el.attribs.style ?? null;
         // a block a policy kept from being parsed holds nothing to add to
+        // in a document in quirks mode a bare number is a length where the
+        // quirk takes one (`el.style.height = 100`)
+        const value = isQuirksDocument(this._ownerOf(el))
+          ? quirkyLength(text(b), text(c))
+          : text(c);
         const written = withDeclaration(
           this._inlineStyle(el) ?? null,
           text(b),
-          text(c),
+          value,
           d,
         );
         if (written === null) return null;

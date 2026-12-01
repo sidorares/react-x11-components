@@ -24236,6 +24236,7 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a document in no-quirks mode, whose root is what scrolls
       // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
         '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
