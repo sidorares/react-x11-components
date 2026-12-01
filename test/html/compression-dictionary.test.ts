@@ -86,8 +86,8 @@ test(
         'https://a.test/',
         signal,
       );
-    const text = (response: { bytes?: Uint8Array; body: string }) =>
-      response.bytes ? new TextDecoder().decode(response.bytes) : response.body;
+    const text = (response: { bytes: Uint8Array }) =>
+      new TextDecoder().decode(response.bytes);
 
     assert.equal(text(await get('https://a.test/dictionary')), DICTIONARY);
     // the dictionary's hash is worked out once its body is in
