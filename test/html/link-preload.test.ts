@@ -51,6 +51,32 @@ scripted(
 );
 
 scripted(
+  'a prefetch, a module preload and a preload as=fetch the markup wrote are requested, and each told of',
+  async () => {
+    const page = await policed(
+      '<link rel=prefetch href="https://example.test/p" onload="window.p = 1">' +
+        '<link rel=modulepreload href="https://example.test/m.js" onload="window.m = 1">' +
+        '<link rel=preload as=fetch href="https://example.test/f" onload="window.f = 1">',
+      `<script>
+      setTimeout(function () {
+        console.log('out ' + [window.p, window.m, window.f].join('|'));
+      }, 300);
+    </script>`,
+    );
+    assert.equal(await page.until('out'), '1|1|1');
+    const sent = page.sent.map((r) => r.url);
+    for (const url of [
+      'https://example.test/p',
+      'https://example.test/m.js',
+      'https://example.test/f',
+    ]) {
+      assert.equal(sent.filter((u) => u === url).length, 1, url);
+    }
+    page.unmount();
+  },
+);
+
+scripted(
   'a preload of a type its destination does not take preloads nothing',
   async () => {
     const link = (attrs: string) =>
