@@ -13891,31 +13891,42 @@ metric(
     // interaction it is, and the first input is an entry whatever it took
     const doc = await hosted(
       '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
-        'var seen = [];' +
+        // read out once the click has happened and pointerdown's entry is
+        // in, whichever comes last: the entry is told at the rendering
+        // update after its pointerup, which a loaded runner puts past any
+        // wait the page could pick
+        'var seen = [], clicked = false, told = false;' +
         'new PerformanceObserver(function (list) {' +
         '  list.getEntries().forEach(function (e) {' +
         '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId + ":" + e.duration);' +
         '  });' +
+        '  report();' +
         '}).observe({ type: "event", durationThreshold: 16 });' +
         "document.getElementById('b').addEventListener('pointerdown', function () {" +
         '  var end = performance.now() + 30; while (performance.now() < end);' +
         '});' +
         "document.getElementById('b').addEventListener('click', function () {" +
-        '  setTimeout(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+        '  clicked = true; report();' +
+        '});' +
+        'function report() {' +
         '    var ids = {};' +
         '    seen.forEach(function (s) { var p = s.split(":"); ids[p[1]] = +p[2]; });' +
+        '    if (told || !clicked || !("pointerdown" in ids)) return;' +
+        '    told = true;' +
         '    var fi = performance.getEntriesByType("first-input")[0];' +
         "    document.getElementById('out').textContent = [" +
         '      performance.eventCounts.get("click"),' +
         '      performance.eventCounts.get("pointerdown"),' +
         '      performance.eventCounts.get("keydown"),' +
         '      performance.interactionCount,' +
-        // the interaction is pointerdown's, mousedown has none, and nothing
-        // under the threshold is told. Which events are over it is the
-        // clock's: a duration runs to the rendering update, which a loaded
-        // runner puts 16 ms away for every pointerover and mouseenter of the
-        // press, so what is told is held to the threshold, not named
-        '      ids.pointerdown > 0 && !(ids.mousedown > 0) &&' +
+        // the interaction is pointerdown's and mousedown has none, and
+        // nothing under the threshold is told. Which events are over it is
+        // the clock's: a duration runs to the rendering update, which a
+        // loaded runner puts 16 ms away for every pointerover and
+        // mouseenter of the press, so what is told is held to the
+        // threshold, not named
+        '      ids.pointerdown > 0,' +
+        '      !(ids.mousedown > 0),' +
         '      seen.every(function (s) { return +s.split(":")[3] >= 16; }),' +
         '      fi.name, fi.target === document.getElementById("b"),' +
         '      fi.duration >= 24,' +
@@ -13923,8 +13934,7 @@ metric(
         '      fi.interactionId === ids.pointerdown,' +
         '      PerformanceObserver.supportedEntryTypes.indexOf("event") >= 0' +
         "    ].join(' ');" +
-        '  }, 50) }) }, 0);' +
-        '});</script>',
+        '}</script>',
     );
     const node = doc.view as unknown as DrawnNode;
     const rect = doc.view.elementRect(doc.byId('b'))!;
@@ -13936,7 +13946,7 @@ metric(
     });
     assert.equal(
       await settled(doc, 'out', (t) => t.length > 0),
-      '1 1 0 1 true pointerdown true true true true true',
+      '1 1 0 1 true true true pointerdown true true true true true',
       doc.logs.join('\n'),
     );
   },
