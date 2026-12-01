@@ -3523,7 +3523,7 @@ function firstStyled(
 
 /** Whether `el` is still in a document, through the host of each shadow
  *  tree it is in, whose root is a document of its own. */
-export function connected(el: Element): boolean {
+function connected(el: Element): boolean {
   let at: { parent: unknown } = el;
   for (;;) {
     while (at.parent) at = at.parent as { parent: unknown };

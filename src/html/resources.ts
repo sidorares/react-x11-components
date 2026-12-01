@@ -40,8 +40,6 @@ import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
 import type { Element } from 'domhandler';
 import { corsAllows, originOf } from './scripts/fetch-hops.js';
-import { referrerPolicyOfHeaders } from './referrer.js';
-import type { ReferrerPolicy } from './referrer.js';
 
 /** What the host is asked for. */
 export interface ResourceRequest {
@@ -182,19 +180,8 @@ export interface ResourceCors {
  * the page plays on unheard.
  */
 export type ResourceResult =
-  | {
-      kind: 'stylesheet';
-      text: string;
-      url?: string;
-      headers?: [string, string][];
-    }
-  | {
-      kind: 'stylesheet';
-      bytes: Uint8Array;
-      charset?: string;
-      url?: string;
-      headers?: [string, string][];
-    }
+  | { kind: 'stylesheet'; text: string; url?: string }
+  | { kind: 'stylesheet'; bytes: Uint8Array; charset?: string; url?: string }
   | ({ kind: 'image'; bytes: Uint8Array } & ImageOrigin)
   | ({
       kind: 'image';
@@ -279,9 +266,6 @@ interface Entry {
   state: 'pending' | 'ready' | 'failed';
   /** A stylesheet's own URL, after redirects, as the host said it. */
   url?: string;
-  /** A stylesheet's referrer policy, from its response's
-   *  `Referrer-Policy`: what the requests its rules make go under. */
-  policy?: ReferrerPolicy;
   text?: string;
   /** A stylesheet handed over as bytes, decoded when it is first read: what
    *  it falls back to is the referrer's, known only then. */
@@ -522,9 +506,6 @@ export class ResourceStore {
     }
     if (result.kind === 'stylesheet') {
       entry.url = result.url || url;
-      entry.policy = result.headers
-        ? referrerPolicyOfHeaders(result.headers)
-        : '';
       if ('bytes' in result) {
         entry.bytes = result.bytes;
         entry.charset = result.charset;
@@ -723,13 +704,6 @@ export class ResourceStore {
     const entry = this._entries.get(this._key(url));
     const base = entry?.state === 'ready' ? entry.url : undefined;
     return base && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(base) ? base : null;
-  }
-
-  /** A loaded stylesheet's referrer policy, as its response said it: ''
-   *  for none, which is the default policy's, not its document's. */
-  sheetReferrerPolicy(url: string): ReferrerPolicy {
-    const entry = this._entries.get(this._key(url));
-    return entry?.state === 'ready' ? (entry.policy ?? '') : '';
   }
 
   /** A loaded image, for the paint pass: `stored` as its file has it,
