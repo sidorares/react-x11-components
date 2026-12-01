@@ -5461,7 +5461,10 @@ closes a way out a DOM binding opens by accident:
   moves no `opEpoch`**: it is a read, and a page reads `complete` in loops
   between its reads of a computed style. What an image answers before the
   engine is here is kept (`Early.images`), since an `onload` in the markup
-  is still to hear it.
+  is still to hear it. An `<input type=image>` is such an image too
+  (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
+  `type` coming to `image` asks for it, so **anything that tells an image's
+  outcome asks `isImage`**, never `name === 'img'`.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and

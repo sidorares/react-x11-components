@@ -281,6 +281,27 @@ test('a script that changes an image in the document is told of the new one', as
   assert.deepEqual(await logged(page, 2), ['load a.png', 'load b.png']);
 });
 
+test('an image button a script makes fetches its src and hears load or error, as an image does', async () => {
+  // HTML 4.10.5.1.20: an <input type=image> is an image of its own. WPT's
+  // fetch/metadata input-image tests wait on its onload before they look
+  // at what the request said, and every one timed out
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var a = document.createElement("input"); a.type = "image";' +
+      '  document.body.appendChild(a);' +
+      '  a.onload = function () { log("load", a.src.slice(-5)); ' +
+      '    var b = document.createElement("input"); b.type = "image";' +
+      '    document.body.appendChild(b);' +
+      '    b.onerror = function () { log("error"); };' +
+      '    b.setAttribute("src", "none.png"); };' +
+      '  a.setAttribute("src", "a.png");' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 2), ['load a.png', 'error']);
+  assert.ok(page.asked.includes('a.png'));
+});
+
 test("an image's crossorigin or referrerpolicy set to another value of the state it is in loads nothing again", async () => {
   // HTML 4.8.4.3.8's relevant mutations are of those two's states: once
   // `referrerPolicy` reflected its attribute, every set of it loaded the

@@ -1635,9 +1635,15 @@ const REFERRER_POLICIES = new Set([
 const asciiLower = (s: string): string =>
   s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-/** Whether a node is an HTML `<img>`. */
+/** Whether a node is an HTML `<img>`, or an `<input>` in the Image Button
+ *  state, which fetches its `src` and fires `load` or `error` at itself as
+ *  an `<img>` does (HTML 4.10.5.1.20). */
 function isImage(node: AnyNode): node is Element {
-  return node instanceof Element && node.name === 'img' && !node.namespace;
+  if (!(node instanceof Element) || node.namespace) return false;
+  if (node.name === 'img') return true;
+  return (
+    node.name === 'input' && asciiLower(node.attribs.type ?? '') === 'image'
+  );
 }
 
 /** The elements a window is reached by the `name` of, as well as by their
@@ -11459,7 +11465,9 @@ export class DomHost {
       }
       if (
         isImage(target) &&
-        IMAGE_ATTRIBUTES.has(name!) &&
+        (IMAGE_ATTRIBUTES.has(name!) ||
+          // an `<input>` that comes to be an image button asks for its image
+          (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
