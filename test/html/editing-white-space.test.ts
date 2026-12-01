@@ -1,7 +1,7 @@
 // <Html scripts>' join of two blocks of other white space, as Chromium and
 // Gecko join them (WPT's `editing/other/join-different-white-space-style-*`):
 // the second block's first line alone moves, in a `<span>` that keeps its
-// white space, where the editing specification's reference moves all of
+// white space (or on its element, where it is one), where the editing specification's reference moves all of
 // it. A `<pre>`'s white space stays its element's, as `editing/run` has it.
 // And the selection's boundary checks and `selectAllChildren` (Selection API).
 import assert from 'node:assert/strict';
@@ -55,7 +55,7 @@ test('a block of other white space gives up its first line, in a span that keeps
   assert.deepEqual(out, [
     '<div>abc<span style="white-space:pre">def</span></div><div data-at="" style="white-space:pre">ghi</div>',
     '<div>abc<span style="white-space:pre-wrap">def</span></div><div data-at="" style="white-space:pre-wrap">ghi</div>',
-    '<div>abc<span style="white-space:pre"><b>def</b></span></div><div data-at="" style="white-space:pre"><b>ghi</b></div>',
+    '<div>abc<b style="white-space: pre;">def</b></div><div data-at="" style="white-space:pre"><b>ghi</b></div>',
     '<div>abc<span style="white-space:pre">def</span></div>',
   ]);
 });
@@ -70,7 +70,7 @@ test('a line after a block, in an element of its own white space, moves into the
     '<style>.keep { white-space: pre-line }</style>',
   );
   assert.deepEqual(out, [
-    '<div style="white-space:pre">abc<span style="white-space:normal"><b data-at="">def</b></span></div>',
+    '<div style="white-space:pre">abc<b data-at="" style="white-space: normal;">def</b></div>',
     '<div>abc<span data-at="" style="white-space:pre">def</span></div><span data-at="" style="white-space:pre">ghi</span>',
     '<div>abc<span data-at="" class="keep" style="white-space: pre-line;"><b>def</b></span></div><span data-at="" class="keep"><b>ghi</b>jkl</span>',
   ]);

@@ -5587,6 +5587,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       }
       return line;
     }
+    // a line that is one element keeps it on the element, as Gecko writes
+    // it, which every engine's expectations take (Chromium's `<span>`
+    // around a `<b>` the join split is written with a second space)
+    var only = line.firstChild;
+    if (
+      only &&
+      only == line.lastChild &&
+      only.nodeType == 1 &&
+      !isHtmlElement(only, 'br') &&
+      !only.style.whiteSpace
+    ) {
+      only.style.whiteSpace = whiteSpace;
+      return line;
+    }
     var span = document.createElement('span');
     span.setAttribute('style', 'white-space:' + whiteSpace);
     span.appendChild(line);
