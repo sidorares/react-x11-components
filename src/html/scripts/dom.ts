@@ -38224,7 +38224,7 @@ export function installDom(
     }
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
-    else if (tag === 'ArrayBuffer') out = value.slice(0);
+    else if (tag === 'ArrayBuffer') out = copiedBuffer(value);
     else if (ArrayBuffer.isView(value)) {
       const buffer = structuredCopy(value.buffer, seen);
       const View = value.constructor as Any;
@@ -38671,6 +38671,16 @@ export function installDom(
    * token its frames come back with (`canvasRoutes`), and an `ImageBitmap`
    * as its pixels, each given up here once nothing has thrown.
    */
+  /** An `ArrayBuffer` copied for a clone in this realm, a resizable one as
+   *  far as it may grow, which `slice` does not keep. */
+  const copiedBuffer = (value: Any): Any => {
+    if (!value.resizable) return value.slice(0);
+    const out = new (ArrayBuffer as Any)(value.byteLength, {
+      maxByteLength: value.maxByteLength,
+    });
+    new Uint8Array(out).set(new Uint8Array(value));
+    return out;
+  };
   const serializeClone = (
     value: Any,
     moved?: Set<Any>,
@@ -38851,7 +38861,14 @@ export function installDom(
         return { i: index, t: 'R', s: v.source, f: v.flags };
       }
       if (tag === 'ArrayBuffer') {
-        return { i: index, t: 'B', b: bytesOf(new Uint8Array(v)) };
+        // a resizable one stays one, as far as it may grow (HTML 2.7.3,
+        // StructuredSerializeInternal, step 13)
+        return {
+          i: index,
+          t: 'B',
+          b: bytesOf(new Uint8Array(v)),
+          ...((v as Any).resizable && { m: (v as Any).maxByteLength }),
+        };
       }
       if (ArrayBuffer.isView(v)) {
         return {
@@ -39143,9 +39160,17 @@ export function installDom(
         case 'R':
           out = new RegExp(v.s, v.f);
           break;
-        case 'B':
-          out = bytesOfBase64(v.b).buffer;
+        case 'B': {
+          const bytes = bytesOfBase64(v.b);
+          if (v.m === undefined) out = bytes.buffer;
+          else {
+            out = new (ArrayBuffer as Any)(bytes.length, {
+              maxByteLength: v.m,
+            });
+            new Uint8Array(out).set(bytes);
+          }
           break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);
