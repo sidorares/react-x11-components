@@ -346,7 +346,11 @@ function sliceable(box: Box, avoiding = true): boolean {
     (box.kind !== 'block' &&
       box.kind !== 'flex' &&
       box.kind !== 'table' &&
-      box.kind !== 'table-cell') ||
+      box.kind !== 'table-cell' &&
+      // a caption is a block container like any (CSS 2.1 17.4), cut where
+      // it holds nothing as a block is (WPT's css-break/table/
+      // table-grid-paint-htb-ltr)
+      box.kind !== 'table-caption') ||
     box.marker
   ) {
     return false;
@@ -770,6 +774,16 @@ function gather(
       continue;
     }
     span[0].top = Math.min(span[0].top, child.y);
+    // a table's start edges are its grid's, below its top captions (CSS
+    // 2.1 17.4): they go with its first row, and not with the caption
+    // that starts the box (WPT's css-break/table/table-border-005)
+    if (child.kind === 'table' && child.captionTop > EPS) {
+      const grid = laidOrder(child.children).find(
+        (c) => c.kind !== 'table-caption' && !c.outOfFlow,
+      );
+      const head = grid && (into.spans.get(grid)?.[0] ?? into.boxes.get(grid));
+      if (head) head.top = Math.min(head.top, child.y + child.captionTop);
+    }
     // what it is taller than its content is room a break may fall in, as
     // in a box with nothing in it (CSS Fragmentation 3, 4.1): stretched
     // over it, the last thing in it went to the next column for the room
@@ -3592,7 +3606,19 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
         hung !== undefined && hung > to.room(c) && hung > from && hung <= end
           ? hung
           : to.room(c);
-      const until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // a table whose grid starts only in a column after this one ends with
+      // its captions here: its border is the grid's (CSS 2.1 17.4)
+      const next = to.tops[c + 1];
+      if (
+        c < last &&
+        box.kind === 'table' &&
+        box.captionTop > EPS &&
+        next !== undefined &&
+        next <= was.y + box.captionTop + EPS
+      ) {
+        until = Math.min(until, next);
+      }
       let y = from + to.dy(c);
       let height = Math.max(0, until - from);
       if (to.breaks) {

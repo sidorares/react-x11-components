@@ -33,6 +33,21 @@ async function inPage(code: string): Promise<unknown> {
 const name = (f: string): string =>
   `(function () { try { ${f}; return 'none'; } catch (e) { return e.name; } })()`;
 
+test('an element’s part names are a token list over its part attribute', async () => {
+  // CSS Shadow 1, 4.1; WPT css-shadow/part/part-name-idl and
+  // invalidation-change-part-name-idl-*
+  const out = await inPage(
+    `var el = document.createElement('span');
+     var empty = [el.part.length, el.part === el.part];
+     el.part.add('a', 'b');
+     var added = el.getAttribute('part');
+     el.part = 'c d';
+     return [empty, added, el.getAttribute('part'), Array.from(el.part),
+       'part' in Element.prototype];`,
+  );
+  assert.deepEqual(out, [[0, true], 'a b', 'c d', ['c', 'd'], true]);
+});
+
 test('a class list is an ordered set of the attribute’s tokens', async () => {
   const out = await inPage(
     `var el = document.createElement('p');
@@ -385,7 +400,7 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
      addEventListener('pageshow', function (e) {
        var out;
        try {
-         out = [JSON.stringify(e), e.persisted, e.target === window];
+         out = [JSON.stringify(e), e.persisted, e.target === document, e.currentTarget === window];
        } catch (err) {
          out = 'threw ' + err.name;
        }
@@ -395,7 +410,9 @@ test('the pageshow event a page hears comes to JSON as a browser’s does', asyn
   );
   const out = JSON.parse(await page.until('shown'));
   page.result.unmount();
-  assert.deepEqual(out, ['{"isTrusted":true}', false, true]);
+  // its target the document, by DOM's legacy target override, and heard
+  // at the window
+  assert.deepEqual(out, ['{"isTrusted":true}', false, true, true]);
 });
 
 test('moveBefore keeps what a remove and an insert would undo, and tells a custom element it moved', async () => {
