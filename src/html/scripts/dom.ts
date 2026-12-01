@@ -41431,7 +41431,13 @@ export function installDom(
     if (Array.isArray(key)) {
       if (seen.has(key)) return 0;
       seen.add(key);
-      return key.every((k) => keyType(k, seen) > 0) ? 5 : 0;
+      // each index its own property: a hole is no key (IndexedDB 3, 7.1,
+      // "convert a value to a key", step 4.4.3)
+      for (let i = 0; i < key.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(key, i)) return 0;
+        if (keyType(key[i], seen) === 0) return 0;
+      }
+      return 5;
     }
     return 0;
   };
