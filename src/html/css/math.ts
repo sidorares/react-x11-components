@@ -771,6 +771,7 @@ const EXPECTED: Record<string, Expected> = {
   'border-left-width': LENGTH_ONLY,
   'outline-width': LENGTH_ONLY,
   'outline-offset': LENGTH_ONLY,
+  'overflow-clip-margin': LENGTH_ONLY,
   'column-width': LENGTH_ONLY,
   perspective: LENGTH_ONLY,
   ...Object.fromEntries(

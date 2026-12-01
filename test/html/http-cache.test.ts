@@ -222,6 +222,54 @@ test('what is kept of a response: not one that says no-store, varies by everythi
   );
 });
 
+test('a stale response inside its stale-while-revalidate answers at once, and is asked about behind it', async (t) => {
+  const site = await cacheSite(t);
+  const network = new HtmlNetwork({ httpCache: new MemoryStore() });
+  const url = `${site.origin}/swr.css`;
+  // asked behind it, and that revalidation over: while one is on its way
+  // no other is made, so a request straight after the server saw it would
+  // be answered from what is kept with nothing asked, as fast as the runner
+  // got there
+  const behind = network as unknown as { _revalidating: Set<string> };
+  const until = async (n: number) => {
+    for (
+      let i = 0;
+      i < 400 && (site.count('/swr.css') < n || behind._revalidating.size > 0);
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(site.count('/swr.css'), n, 'asked behind it');
+    assert.equal(behind._revalidating.size, 0, 'and done with');
+  };
+  assert.equal(await css(network, url, site.page), '/swr.css v1');
+  site.change('/swr.css');
+  assert.equal(
+    await css(network, url, site.page),
+    '/swr.css v1',
+    'the stale one answers',
+  );
+  await until(2);
+  // a page's own fetch goes the same way
+  const signal = new AbortController().signal;
+  const get = async () =>
+    text(
+      (
+        await network.request(
+          { url, method: 'GET', headers: [], body: null },
+          site.page,
+          signal,
+        )
+      ).bytes,
+    );
+  const first = await get();
+  await until(3);
+  site.change('/swr.css');
+  assert.equal(await get(), first, 'the kept one answers');
+  await until(4);
+  assert.equal(await get(), '/swr.css v3', 'what the revalidation brought');
+});
+
 test('a stale response is asked about by its validators, and a 304 takes its fields and drops a Date and an Age it does not have', () => {
   const kept = head([
     ['date', httpDate(NOW - DAY)],
@@ -318,6 +366,9 @@ async function cacheSite(t: { after(fn: () => void): void }) {
     }
     if (path === '/nostore.css') {
       return send({ 'cache-control': 'no-store', etag });
+    }
+    if (path === '/swr.css') {
+      return send({ 'cache-control': 'max-age=0, stale-while-revalidate=60' });
     }
     if (path === '/plain.css') return send({});
     if (path === '/vary.css') {

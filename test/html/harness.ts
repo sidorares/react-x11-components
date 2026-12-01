@@ -60,6 +60,8 @@ export async function scriptedPage(
   images: Record<string, Uint8Array> = {},
   /** The display's scale. */
   scale = 1,
+  /** What the document starts with: '' for one in quirks mode. */
+  doctype = '<!doctype html>',
 ): Promise<{
   logs: string[];
   until(prefix: string): Promise<string>;
@@ -68,7 +70,7 @@ export async function scriptedPage(
   const logs: string[] = [];
   const result = await renderX11(
     h(Html, {
-      source: `<!doctype html><html><head><style>body{margin:0}</style></head><body>${body}</body></html>`,
+      source: `${doctype}<html><head><style>body{margin:0}</style></head><body>${body}</body></html>`,
       partial: false,
       baseUrl: PAGE,
       onResource: ({ url }: { url: string }) =>

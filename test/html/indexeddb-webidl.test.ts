@@ -34,3 +34,48 @@ import { scriptedPage } from './harness.js';
     );
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a transaction reports the durability it was asked for, and refuses one IndexedDB has not',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'var open = indexedDB.open("durability", 1);' +
+        'open.onupgradeneeded = function () { open.result.createObjectStore("s"); };' +
+        'open.onsuccess = function () {' +
+        '  var db = open.result;' +
+        '  var r = [db.transaction("s").durability];' +
+        '  ["default", "strict", "relaxed"].forEach(function (d) { r.push(db.transaction("s", "readwrite", { durability: d }).durability); });' +
+        '  r.push(threw(function () { db.transaction("s", "readwrite", { durability: "invalid" }); }));' +
+        '  r.push(typeof Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "durability").get);' +
+        '  console.log("out " + r.join("|"));' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'default|default|strict|relaxed|TypeError|function',
+    );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an IndexedDB attribute is a getter on the prototype named `get` and the attribute',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'function getter(P, k) { var d = Object.getOwnPropertyDescriptor(P, k); return d && d.get ? d.get.name : "none"; }' +
+        'var r = [getter(IDBRequest.prototype, "result"), getter(IDBRequest.prototype, "onsuccess"), getter(IDBKeyRange.prototype, "lower"), getter(IDBVersionChangeEvent.prototype, "oldVersion")];' +
+        'var range = IDBKeyRange.bound(1, 2, true);' +
+        'var e = new IDBVersionChangeEvent("versionchange", { oldVersion: 1, newVersion: 2 });' +
+        'r.push(range.lower, range.upper, range.lowerOpen, range.upperOpen, e.oldVersion, e.newVersion, Object.prototype.hasOwnProperty.call(range, "lower"));' +
+        'console.log("out " + r.join("|"));' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'get result|get onsuccess|get lower|get oldVersion|1|2|true|false|1|2|false',
+    );
+  },
+);
