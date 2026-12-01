@@ -2056,6 +2056,18 @@ function unsafeRequestHeaders(headers: [string, string][]): string[] {
 }
 
 /** A comma-separated list of tokens, lower-cased unless `fold` is false. */
+/** A list of tokens a preflight's `Access-Control-Allow-Methods` or
+ *  `-Headers` holds, or null where an element is no token: "extract header
+ *  list values" failing, which makes the preflight a network error (Fetch
+ *  4.8, steps 7.3 and 7.4). */
+function tokenListOf(value: string | null, fold = true): Set<string> | null {
+  for (const part of (value ?? '').split(',')) {
+    const token = part.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (token && !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(token)) return null;
+  }
+  return listOf(value, fold);
+}
+
 function listOf(value: string | null, fold = true): Set<string> {
   const out = new Set<string>();
   for (const part of (value ?? '').split(',')) {
@@ -18113,13 +18125,16 @@ export class DomHost {
     if (response.status < 200 || response.status > 299) {
       throw failed('It does not have HTTP ok status.');
     }
-    const methods = listOf(
+    const methods = tokenListOf(
       headerOf(response.headers, 'access-control-allow-methods'),
       false,
     );
-    const allowed = listOf(
+    const allowed = tokenListOf(
       headerOf(response.headers, 'access-control-allow-headers'),
     );
+    if (!methods || !allowed) {
+      throw failed('Its allowed methods or headers are no list of tokens.');
+    }
     const age = Number(
       headerOf(response.headers, 'access-control-max-age') ?? 5,
     );
