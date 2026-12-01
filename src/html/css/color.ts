@@ -1726,6 +1726,7 @@ const NOT_SCHEMES = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
   'default',
 ]);
 

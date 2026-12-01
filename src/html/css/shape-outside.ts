@@ -26,7 +26,7 @@ import type { Len, UnitContext } from './values.js';
 /** What a value is read against where it is only checked. */
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 const SHAPE_BOXES = /^(margin-box|border-box|padding-box|content-box)$/i;
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const DIMENSION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|[a-z]+)?$/i;
 const LENGTH_UNITS = new Set([

@@ -1189,7 +1189,9 @@ function highlightSets(candidates: readonly Candidate[]): {
 function setsColour(value: string | null): boolean {
   if (value === null) return false;
   const v = value.trim().toLowerCase();
-  if (v === 'revert' || v === 'revert-layer') return false;
+  if (v === 'revert' || v === 'revert-layer' || v === 'revert-rule') {
+    return false;
+  }
   if (v === '' || v.includes('(') || CSS_WIDE_KEYWORDS.has(v)) return true;
   // a system colour, which the UA's `::target-text` look is written in
   if (SYSTEM_COLOR.test(v)) return true;
@@ -8399,8 +8401,17 @@ export class Cascade {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
     for (const c of candidates) {
+      // what the rules before this one left, for its `revert-rule`s
+      let before: Map<string, string> | null = null;
       for (const d of pick(c)) {
         if (!d.custom) continue;
+        if (REVERT_RULE.test(d.value)) {
+          before ??= customBefore(candidates, c, resets);
+          const value = before.get(d.prop);
+          if (value !== undefined) own.set(d.prop, value);
+          else own.delete(d.prop);
+          continue;
+        }
         if (!REVERT_LAYER.test(d.value)) {
           own.set(d.prop, d.value);
           continue;
@@ -10644,6 +10655,7 @@ export class Cascade {
       uaSets: this._uaSets,
       reverted: roll ? () => this._reverted(roll) : undefined,
       revertedLayer: roll ? () => this._revertedLayer(roll) : undefined,
+      revertedRule: roll ? () => this._revertedRule(roll) : undefined,
       fallbackFamily: () => (authored ? this.initial.fontFamily : null),
       codeFamily: () => (authored ? null : this._codeFamily),
       vw: this.viewportWidth * zoom,
@@ -11086,6 +11098,24 @@ export class Cascade {
     return this._rolledBack(roll, levelOf(at), () =>
       underLayer(roll.candidates, at),
     );
+  }
+
+  /** The style the candidates before the declaration's own make, its rule
+   *  left out, which a `revert-rule` rolls back to (CSS Cascade 6, 7.4):
+   *  the cascade as though the rule were not there. Cascade order and not
+   *  the sheet's, so an `!important` one finds every normal declaration,
+   *  and one in the `style` attribute the sheets' rules. */
+  private _revertedRule(roll: Rollback): ComputedStyle | null {
+    const { at } = roll;
+    if (!at) return null;
+    return this._rolledBack(roll, `rule ${candidateId(at)}`, () => {
+      const left: Candidate[] = [];
+      for (const c of roll.candidates) {
+        if (c === at) break;
+        if (c.declarations !== at.declarations) left.push(c);
+      }
+      return left;
+    });
   }
 
   /** The style `left` make of the element, made the first time one is met,
@@ -12370,7 +12400,10 @@ function stylesControl(el: Element, candidates: readonly Candidate[]): boolean {
     }
     for (const d of pick(c)) {
       const value = d.value.trim().toLowerCase();
-      const back = value === 'revert' || value === 'revert-layer';
+      const back =
+        value === 'revert' ||
+        value === 'revert-layer' ||
+        value === 'revert-rule';
       if (APPEARANCE_NAMES.has(d.prop)) {
         // by the value that wins: `appearance: none; appearance: auto` keeps
         // the control's look, as a reset a page takes back does
@@ -12980,6 +13013,7 @@ function usesVars(declarations: readonly Declaration[]): boolean {
 const ATTR_IN = /(?:^|[^\w-])attr\(/i;
 const REVERT = /^\s*revert\s*$/i;
 const REVERT_LAYER = /^\s*revert-layer\s*$/i;
+const REVERT_RULE = /^\s*revert-rule\s*$/i;
 
 /**
  * An element's attribute of a name, for an `attr()`: HTML's names are its
@@ -13378,6 +13412,51 @@ function underLayer(candidates: readonly Candidate[], of: Candidate) {
     if (other !== origin) return other < origin;
     return compareLayers(c.layer, of.layer) < 0;
   });
+}
+
+/** A number for each candidate a `revert-rule` rolls back from, which keys
+ *  the style it rolls back to (`Rolling.styles`). */
+const CANDIDATE_IDS = new WeakMap<Candidate, number>();
+let candidateCount = 0;
+function candidateId(c: Candidate): number {
+  let id = CANDIDATE_IDS.get(c);
+  if (id === undefined) CANDIDATE_IDS.set(c, (id = candidateCount += 1));
+  return id;
+}
+
+/** The custom properties the candidates before `of` set, its rule left out,
+ *  which a `revert-rule` in it rolls back to: each `revert-rule` among them
+ *  rolls back the same way, and a `revert-layer` to the layers under it. */
+function customBefore(
+  candidates: readonly Candidate[],
+  of: Candidate,
+  resets: ReadonlyMap<string, string | null> | null | undefined,
+): Map<string, string> {
+  const left: Candidate[] = [];
+  for (const c of candidates) {
+    if (c === of) break;
+    if (c.declarations !== of.declarations) left.push(c);
+  }
+  const own = new Map<string, string>();
+  if (resets) {
+    for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
+  }
+  for (const c of left) {
+    let before: Map<string, string> | null = null;
+    for (const d of pick(c)) {
+      if (!d.custom) continue;
+      let value: string | null | undefined = d.value;
+      if (REVERT_RULE.test(d.value)) {
+        before ??= customBefore(left, c, resets);
+        value = before.get(d.prop);
+      } else if (REVERT_LAYER.test(d.value)) {
+        value = customUnder(d.prop, left, c) ?? undefined;
+      }
+      if (value === undefined || value === null) own.delete(d.prop);
+      else own.set(d.prop, value);
+    }
+  }
+  return own;
 }
 
 /** A custom property's value under the layer of `of`, whose `revert-layer`

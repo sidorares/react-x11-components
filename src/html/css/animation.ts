@@ -492,6 +492,7 @@ const RESERVED = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
   'default',
 ]);
 

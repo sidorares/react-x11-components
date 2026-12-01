@@ -1780,6 +1780,14 @@ reached still there. Chrome hands the `var()` in an `all` to each longhand, so
 `all: var(--x)` with `--x: 4px` sets every margin to 4px there; Firefox and
 WebKit have it `unset`, as the value is no `all`'s, and so does this.
 
+**A `revert-rule` rolls back to the candidates before its own in cascade
+order, its rule left out** (`_revertedRule`, `customBefore`, CSS Cascade 6,
+7.4), through the style `revert-layer` rolls back to is made with
+(`_rolledBack`). Cascade order and not the sheet's: an `!important` one
+finds a normal declaration written after it. **Anything that lists the
+CSS-wide keywords lists `revert-rule` beside `revert-layer`**, or a
+property that tests for a keyword before it parses takes it for a value.
+
 **A name with a `case` and no table goes back nowhere.** A keyword and a
 `var()` reach a logical name through `LOGICAL` and any other through
 `INHERIT_TARGETS`, and a `case` only parses a value. `place-content` stayed
