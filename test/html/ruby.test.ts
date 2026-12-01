@@ -270,7 +270,11 @@ metric(
     const [c] = columnsIn(boxIn(el, 'c'));
     assert.ok(a.marginLeft < 0 && a.marginRight < 0, 'hangs over both');
     assert.strictEqual(a.marginLeft, a.marginRight, 'centred');
-    assert.deepStrictEqual([b.marginLeft, b.marginRight], [0, 0], 'auto: none');
+    // `auto` hangs over them too, half the annotation's size at most
+    assert.ok(
+      b.marginLeft < 0 && -b.marginLeft <= 5 + 1e-6,
+      `auto: ${b.marginLeft}`,
+    );
     assert.deepStrictEqual([c.marginLeft, c.marginRight], [0, 0], 'no space');
     // as wide as a space at most, where the annotation passes the base by
     // more: a space at 20px is a few pixels
@@ -296,5 +300,36 @@ metric(
     // the first marks at the same place: the first character starts both
     assert.equal(spaced.length, 3);
     assert.ok(Math.abs(spaced[0] - plain[0]) < 0.5, `${spaced} ${plain}`);
+  },
+);
+
+metric(
+  'ruby-overhang: auto hangs an annotation over the text beside its column, half its size at most',
+  async () => {
+    // as Blink hangs it (WPT's ruby-overhang-none): over text no larger
+    // than the base, a letter or a space, and not with `none`, nor from a
+    // base that holds nothing
+    const width = async (style: string, ruby: string) => {
+      const { node } = await render(
+        `<p id=p style="font: 16px/5 monospace;${style}">X${ruby}X</p>`,
+      );
+      const [column] = columnsIn(boxIn(view(node), 'p'));
+      const room = column.width + column.marginLeft + column.marginRight;
+      cleanup();
+      return room;
+    };
+    const base = await width('', '<ruby>X<rt>XXXX</rt></ruby>');
+    const none = await width(
+      'ruby-overhang:none',
+      '<ruby>X<rt>XXXX</rt></ruby>',
+    );
+    // the annotation's font is half the base's: 4px over each side
+    assert.ok(Math.abs(none - base - 8) < 0.5, `${none} and ${base}`);
+    const empty = await width('', '<ruby><rt>XXXX</rt></ruby>');
+    const emptyNone = await width(
+      'ruby-overhang:none',
+      '<ruby><rt>XXXX</rt></ruby>',
+    );
+    assert.ok(Math.abs(empty - emptyNone) < 0.5, `${empty} and ${emptyNone}`);
   },
 );

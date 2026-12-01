@@ -6527,10 +6527,13 @@ const OVERHUNG = new WeakMap<
 const OVERHANG_SPACE = /[ \u00a0\u3000]$/;
 
 /**
- * `ruby-overhang: spaces` (CSS Ruby 1, 4.2): a ruby column whose
- * annotation is wider than its base hangs that much over a space beside
- * it, at either end, as far as its `ruby-align` leaves the annotation past
- * the base there and no further than the space is wide. Taken off the
+ * `ruby-overhang` (CSS Ruby 1, 4.2): a ruby column whose annotation is
+ * wider than its base hangs that much over what is beside it, at either
+ * end, as far as its `ruby-align` leaves the annotation past the base
+ * there: with `spaces`, over a space and no further than the space is
+ * wide; with `auto`, over text no larger than the base, and no further
+ * than half the annotation's font size, as Blink hangs it, and not at all
+ * from a base that holds nothing on a line. Taken off the
  * column's margins, so the line sets the column into the space.
  */
 function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
@@ -6551,11 +6554,12 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
       column.marginRight += kept.right;
     }
     OVERHUNG.delete(column);
-    if (
-      passiveValue(column.style.passiveInherited, 'ruby-overhang') !== 'spaces'
-    ) {
-      continue;
-    }
+    const overhang = passiveValue(
+      column.style.passiveInherited,
+      'ruby-overhang',
+    );
+    // nor where the base holds nothing on a line, as Blink has it
+    if (overhang === 'none' || !ruby.base.lines?.length) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
@@ -6563,8 +6567,19 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     // what the annotation reaches past the base at its start and its end
     const start = align === 'start' ? 0 : excess / 2;
     const end = excess - start;
-    const before = spaceBeside(items, i, -1, fonts);
-    const after = spaceBeside(items, i, 1, fonts);
+    // `spaces` over a space beside it, as wide as the space; `auto` over
+    // the text beside it, half the annotation's size at most, where that
+    // text is no larger than the base, as Blink hangs it
+    const annotation = ruby.annotations[0];
+    const half = annotation ? annotation.style.fontSize / 2 : 0;
+    const beside = (step: 1 | -1): number =>
+      overhang === 'spaces'
+        ? spaceBeside(items, i, step, fonts)
+        : textBeside(items, i, step, ruby.base.style.fontSize)
+          ? half
+          : 0;
+    const before = beside(-1);
+    const after = beside(1);
     const left = Math.min(rtl ? end : start, before);
     const right = Math.min(rtl ? start : end, after);
     if (!(left > 0 || right > 0)) continue;
@@ -6608,6 +6623,29 @@ function spaceBeside(
     return Math.max(0, width(`x${ch}x`) - width('xx'));
   }
   return 0;
+}
+
+/** Whether the item next to a ruby column, the way `step` goes past the
+ *  edges of inline boxes that take no room, is text no larger than `size`
+ *  — a letter or a space — that `ruby-overhang: auto` lets an annotation
+ *  hang over. */
+function textBeside(
+  items: readonly Item[],
+  at: number,
+  step: 1 | -1,
+  size: number,
+): boolean {
+  for (let k = at + step; k >= 0 && k < items.length; k += step) {
+    const next = items[k];
+    if (next.kind === 'edge') {
+      if (next.width > 0) return false;
+      continue;
+    }
+    if (next.kind !== 'text') return false;
+    if (next.control || !next.run.text) continue;
+    return next.box.style.fontSize <= size;
+  }
+  return false;
 }
 
 /** How wide a ruby base's content is: its widest line's text. */
