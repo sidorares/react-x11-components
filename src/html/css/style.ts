@@ -1031,10 +1031,10 @@ export interface ComputedStyle {
   /** `text-autospace-size`: that room, in ems of the text it follows.
    *  Inherited. */
   textAutospaceSize: number;
-  /** Whether `text-combine-upright` combines the text (CSS Writing Modes 4,
-   *  9.1): read for `text-autospace` alone, which puts no room beside it,
-   *  and not laid out. Not inherited. */
-  textCombineUpright: boolean;
+  /** `text-combine-upright` as it computes (CSS Writing Modes 4, 9.1):
+   *  `none`, `all` or `digits <n>`. Read for `text-autospace` alone, which
+   *  puts no room beside what it combines, and not laid out. Inherited. */
+  textCombineUpright: string;
   letterSpacing: number;
   wordSpacing: number;
   /** The part of `letter-spacing` and `word-spacing` that is a percentage of
@@ -1227,6 +1227,11 @@ export interface ComputedStyle {
    *  else set (`settleContentVisibility`): what a transition of it, which
    *  runs after the cascade has settled them, takes back. */
   containFromVisibility: number;
+  /** Whether `content-visibility` skips what the box holds: `hidden`
+   *  always, and `auto` while the element is not relevant to the user
+   *  (CSS Containment 2, 4.1; `HtmlViewNode._autoSkipped`). What skips is
+   *  laid out as though it held nothing, under size containment. */
+  skipsContents: boolean;
   /** `container-type` (CSS Conditional 5, 3.1): whether the element is a
    *  query container for size queries, and in which axes — which applies
    *  the size containment of those axes and style containment to it, and
@@ -2118,6 +2123,7 @@ export const INHERITED = [
   'direction',
   'writingMode',
   'textOrientation',
+  'textCombineUpright',
   'visibility',
   'listStyleType',
   'listStylePosition',
@@ -2275,7 +2281,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     wordSpaceTransform: 'none',
     textAutospace: 'normal',
     textAutospaceSize: 0.125,
-    textCombineUpright: false,
+    textCombineUpright: 'none',
     letterSpacing: 0,
     wordSpacing: 0,
     letterSpacingPct: 0,
@@ -2347,6 +2353,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     contain: 0,
     contentVisibility: 'visible',
     containFromVisibility: 0,
+    skipsContents: false,
     containerType: 'normal',
     scrollStateContainer: false,
     anchoredContainer: false,
@@ -2772,6 +2779,7 @@ export function inherit(
   out.direction = parent.direction;
   out.writingMode = parent.writingMode;
   out.textOrientation = parent.textOrientation;
+  out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
   out.listStylePosition = parent.listStylePosition;
@@ -2846,11 +2854,120 @@ const BOX_WIDTHS = [
   'outlineOffset',
 ] as const satisfies readonly (keyof ComputedStyle)[];
 
+const SCROLL_PADDINGS = [
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+] as const satisfies readonly (keyof ComputedStyle)[];
+const SCROLL_MARGINS = [
+  'scrollMarginTop',
+  'scrollMarginRight',
+  'scrollMarginBottom',
+  'scrollMarginLeft',
+] as const satisfies readonly (keyof ComputedStyle)[];
+
+/** A shape scaled by `r` (`zoomedBy`): its lengths, its points and its
+ *  radii, a path's polygons; a `shape()` and a `url()` as they are. */
+function zoomClip(c: ClipPath, r: number): ClipPath {
+  const all = <T extends Len | string>(list: readonly T[]): T[] =>
+    list.map((v) => zoomLen(v as Len, r) as T);
+  const four = <T extends Len>(list: readonly T[] | null) =>
+    list && (all(list) as unknown as readonly [T, T, T, T]);
+  let basic = c.basic ?? null;
+  if (basic) {
+    switch (basic.kind) {
+      case 'circle':
+        basic = {
+          ...basic,
+          r: zoomLen(basic.r as Len, r) as typeof basic.r,
+          at: all(basic.at) as [Len, Len],
+        };
+        break;
+      case 'ellipse':
+        basic = {
+          ...basic,
+          rx: zoomLen(basic.rx as Len, r) as typeof basic.rx,
+          ry: zoomLen(basic.ry as Len, r) as typeof basic.ry,
+          at: all(basic.at) as [Len, Len],
+        };
+        break;
+      case 'polygon':
+        basic = { ...basic, points: all(basic.points) };
+        break;
+      case 'path':
+        basic = {
+          ...basic,
+          polys: basic.polys.map((poly) => poly.map((v) => v * r)),
+        };
+        break;
+      case 'shape':
+        break;
+      default:
+        basic = {
+          ...basic,
+          lengths: four(basic.lengths)!,
+          radii: four(basic.radii),
+          radiiY: four(basic.radiiY),
+        };
+    }
+  }
+  return {
+    ...c,
+    lengths: four(c.lengths)!,
+    points: c.points && all(c.points),
+    radii: four(c.radii),
+    radiiY: four(c.radiiY),
+    ...(c.basic !== undefined ? { basic } : null),
+  };
+}
+
 /** A length scaled by `r`, its percentage left as it is. */
 function zoomLen<T extends Len | 'none'>(v: T, r: number): T {
   if (typeof v === 'number') return (v * r) as T;
   if (typeof v !== 'object' || v.px === undefined) return v;
   return { ...v, px: v.px * r } as T;
+}
+
+/** The initial values that are lengths other than nothing: `medium`
+ *  widths, which a style's lengths hold at its effective zoom. */
+const ZOOMED_INITIALS = [...BOX_WIDTHS.filter((k) => k !== 'outlineOffset')];
+
+const INITIALS_AT = new WeakMap<ComputedStyle, Map<number, ComputedStyle>>();
+
+/** `initial` at an effective zoom of `zoom` (CSS Viewport 1, 5): its
+ *  lengths scaled by it, the rest as they are. Kept by the zoom. */
+export function initialAtZoom(
+  initial: ComputedStyle,
+  zoom: number,
+): ComputedStyle {
+  let byZoom = INITIALS_AT.get(initial);
+  if (!byZoom) INITIALS_AT.set(initial, (byZoom = new Map()));
+  let out = byZoom.get(zoom);
+  if (!out) {
+    out = copyStyle(initial);
+    for (const key of ZOOMED_INITIALS) out[key] = initial[key] * zoom;
+    out.columnRule = {
+      ...initial.columnRule,
+      width: initial.columnRule.width * zoom,
+    };
+    out.rowRule = { ...initial.rowRule, width: initial.rowRule.width * zoom };
+    if (byZoom.size >= 64) byZoom.clear();
+    byZoom.set(zoom, out);
+  }
+  return out;
+}
+
+/** A style just made from `inherit` at an effective zoom other than 1 takes
+ *  the zoomed initial lengths `initialAtZoom` made, which `inherit` took
+ *  unzoomed from the initial style: every one of them is not inherited. */
+export function takeZoomedInitials(
+  style: ComputedStyle,
+  initial: ComputedStyle,
+): void {
+  for (const key of ZOOMED_INITIALS) style[key] = initial[key];
+  style.columnRule = initial.columnRule;
+  style.rowRule = initial.rowRule;
 }
 
 /**
@@ -2898,6 +3015,47 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   const fields = out as unknown as Record<string, unknown>;
   for (const key of BOX_LENGTHS) fields[key] = zoomLen(style[key], r);
   for (const key of BOX_WIDTHS) fields[key] = style[key] * r;
+  // and what only an `inherit` takes: the corners, the scroll margins and
+  // paddings, a shape's margin
+  out.borderRadius = style.borderRadius.map((v) => zoomLen(v, r)) as [
+    Len,
+    Len,
+    Len,
+    Len,
+  ];
+  if (style.borderRadiusY) {
+    out.borderRadiusY = style.borderRadiusY.map((v) => zoomLen(v, r)) as [
+      Len,
+      Len,
+      Len,
+      Len,
+    ];
+  }
+  for (const key of SCROLL_PADDINGS) fields[key] = zoomLen(style[key], r);
+  for (const key of SCROLL_MARGINS) fields[key] = style[key] * r;
+  out.shapeMargin = zoomLen(style.shapeMargin, r);
+  if (style.textDecorationThickness !== null) {
+    out.textDecorationThickness = style.textDecorationThickness * r;
+  }
+  if (!style.columnRule.widths) {
+    out.columnRule = { ...style.columnRule, width: style.columnRule.width * r };
+  }
+  if (!style.rowRule.widths) {
+    out.rowRule = { ...style.rowRule, width: style.rowRule.width * r };
+  }
+  const image = style.borderImage;
+  out.borderImage = {
+    ...image,
+    width: image.width.map((v) =>
+      zoomLen(v as Len, r),
+    ) as unknown as typeof image.width,
+    outset: image.outset.map((v) =>
+      zoomLen(v as Len, r),
+    ) as unknown as typeof image.outset,
+  };
+  if (style.shapeOutside && typeof style.shapeOutside === 'object') {
+    out.shapeOutside = zoomClip(style.shapeOutside, r);
+  }
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }
@@ -5383,9 +5541,9 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      if (v === 'none' || v === 'all' || /^digits(?:\s+[234])?$/.test(v)) {
-        style.textCombineUpright = v !== 'none';
-      }
+      const digits = /^digits(?:\s+([234]))?$/.exec(v);
+      if (v === 'none' || v === 'all') style.textCombineUpright = v;
+      else if (digits) style.textCombineUpright = `digits ${digits[1] ?? '2'}`;
       return;
     }
     case 'text-autospace-size': {
@@ -6889,20 +7047,35 @@ function parseWillChange(value: string): number | null {
  * where the box is not on screen, which a document laid out whole never
  * tells — and `hidden` all four.
  */
-export function settleContentVisibility(style: ComputedStyle): void {
+export function settleContentVisibility(
+  style: ComputedStyle,
+  /** Whether an `auto` element is not relevant to the user, and so skips
+   *  what it holds as `hidden` does. */
+  autoSkipped = false,
+): void {
   // what an earlier settling added is taken back first: a transition of
   // `content-visibility` settles it again (`Cascade._computeStyle`)
   style.contain &= ~style.containFromVisibility;
+  const skips =
+    style.contentVisibility === 'hidden' ||
+    (style.contentVisibility === 'auto' && autoSkipped);
   let bits = 0;
-  if (style.contentVisibility === 'auto') {
+  if (style.contentVisibility !== 'visible') {
     bits = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
-  } else if (style.contentVisibility === 'hidden') {
-    bits = CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
   }
+  if (skips) bits |= CONTAIN_SIZE;
   style.containFromVisibility = bits & ~style.contain;
   style.contain |= bits;
-  if (style.contentVisibility === 'hidden')
-    style.contain &= ~CONTAIN_INLINE_SIZE;
+  style.skipsContents = skips;
+  // and `auto` keeps the size it was last laid out at, as though its
+  // `contain-intrinsic-size` said `auto` both ways (CSS Containment 2, 4.1;
+  // csswg-drafts#8407): what it skips off screen keeps its size
+  if (style.contentVisibility === 'auto') {
+    style.containIntrinsicAutoWidth = true;
+    style.containIntrinsicAutoHeight = true;
+    INTRINSIC_AUTO.seen = true;
+  }
+  if (skips) style.contain &= ~CONTAIN_INLINE_SIZE;
 }
 
 /**
@@ -11640,6 +11813,7 @@ const INHERITED_NAMES = new Set<string>([
   'direction',
   'writing-mode',
   'text-orientation',
+  'text-combine-upright',
   'visibility',
   'list-style',
   'list-style-type',

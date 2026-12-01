@@ -1761,6 +1761,7 @@ export class AnimationTimeline {
             run.start = this.now - (run.trig?.rate ?? 1) * currentTime;
           }
           target.next = 0;
+          this._sought.add(el);
           return el;
         }
       }

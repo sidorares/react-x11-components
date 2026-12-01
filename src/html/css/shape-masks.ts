@@ -6,10 +6,13 @@
 // alone, and a layer of CSS's own drew nothing of the mask.
 //
 // What a layer can be here: a gradient, a `<mask>` in the document a
-// `url(#id)` names, and nothing else yet — a fetched image is no element
-// a `<mask>` can hold, and is a transparent layer, as an image that cannot
-// be had is (7.2). Layers are added together, whatever `mask-composite`
-// says.
+// `url(#id)` names, and a fetched image. An image is no element a `<mask>`
+// can hold, and its size is the store's and not the cascade's, so its layer
+// goes to the copy as its area, size, position and repetition, and the copy
+// stands a `<foreignObject>` for it that the document draws the tiles of
+// (`MaskImageJob` in `svg.ts`); until the image is in, it is a transparent
+// layer, as an image that cannot be had is (7.2). Layers are added
+// together, whatever `mask-composite` says.
 
 import type { Element } from 'domhandler';
 import type { ShapeAnimations, ShapeBox } from './shape-animations.js';
@@ -63,7 +66,7 @@ export function isShapeMask(prop: string): boolean {
 export const INLINE_MASK = /(?:^|[;\s])(?:-webkit-)?mask(?:-image)?\s*:/i;
 
 /** A rectangle in user units: x, y, width, height. */
-type Rect4 = [number, number, number, number];
+export type Rect4 = [number, number, number, number];
 
 /** One layer of a drawing's CSS mask, as its copy draws it. */
 interface ShapeMaskLayer {
@@ -81,6 +84,15 @@ interface ShapeMaskLayer {
   tiles?: Rect4[];
   line?: [number, number, number, number];
   stops?: [number, string, number][];
+  /** Or a fetched image, by its url, laid down as a background's is in its
+   *  positioning area `area` by its `size`, `position` and `repeat`, which
+   *  the copy hands the document to draw (`MaskImageJob`). */
+  image?: string;
+  area?: Rect4;
+  size?: MaskLayers['sizes'][number];
+  position?: readonly [Len, Len];
+  repeat?: readonly [RepeatMode, RepeatMode];
+  scale?: number;
 }
 
 /** A drawing's element's CSS mask as its copy draws it: its layers, the
@@ -91,7 +103,7 @@ export interface ShapeMask {
 
 /** No more tiles than this a layer: past it, a layer is its painting area
  *  filled with one tile's average, which is what a pattern so fine shows. */
-const MAX_TILES = 1024;
+export const MAX_TILES = 1024;
 
 /**
  * A drawing's element's CSS mask, from its mask declarations in cascade
@@ -137,8 +149,7 @@ export function drawingMask(
       clipBox === 'no-clip' ? null : rect4(box(clipBox));
     const url = urlOf(image);
     if (url !== null) {
-      // a `<mask>` in the document, over the element's fill box; a fetched
-      // image is no layer yet
+      // a `<mask>` in the document, over the element's fill box
       if (url[0] === '#') {
         const mode = nth(layers.modes, i);
         out.push({
@@ -146,6 +157,18 @@ export function drawingMask(
           mask: url.slice(1),
           fill: rect4(box('fill-box')),
           ...(mode === 'match-source' ? {} : { type: mode }),
+        });
+      } else if (nth(layers.modes, i) !== 'luminance') {
+        // a fetched image, by its alpha: what the document draws of it
+        // in the copy's `<mask>`, which is composited by alpha
+        out.push({
+          clip,
+          image: url,
+          area: rect4(box(nth(layers.origins, i))),
+          size: nth(layers.sizes, i),
+          position: nth(layers.positions, i),
+          repeat: nth(layers.repeats, i),
+          scale,
         });
       }
       continue;
@@ -222,7 +245,7 @@ function tileSize(
  * fill the positioning area; for `space`, as many as fit it, spread
  * evenly from its edges. Null where there are too many to lay down.
  */
-function tileStarts(
+export function tileStarts(
   mode: RepeatMode,
   at: number,
   size: number,
@@ -301,4 +324,116 @@ function linearLine(
     return [offsets[k], `#${c(r)}${c(g)}${c(b)}`, a];
   });
   return { line, stops };
+}
+
+/** An image layer of a drawing's CSS mask, as the copy hands the document
+ *  to draw (`MaskImageJob` in `svg.ts`): its url, the scale its lengths are
+ *  device pixels at, and what lays its tiles down. */
+export type ShapeMaskImage = Required<
+  Pick<ShapeMaskLayer, 'image' | 'area' | 'size' | 'position' | 'repeat'>
+> & { clip: Rect4 | null; scale: number };
+
+/**
+ * Where an image layer's tiles are, in user units (CSS Backgrounds 3, 3.4,
+ * 3.6, 3.9): its size from the image's own `width` and `height`, either
+ * of which an SVG may lack, its ratio and the layer's `size`; its place
+ * from `position` in the positioning area; and its repetition, out as far
+ * as the layer may paint. Null where there are none to lay down.
+ */
+export function maskImageTiles(
+  layer: ShapeMaskImage,
+  own: { width?: number | null; height?: number | null; ratio?: number },
+): Rect4[] | null {
+  const { scale } = layer;
+  const [ax, ay, aw, ah] = layer.area;
+  const iw = own.width && own.width > 0 ? own.width : null;
+  const ih = own.height && own.height > 0 ? own.height : null;
+  const ratio =
+    iw !== null && ih !== null
+      ? iw / ih
+      : own.ratio && own.ratio > 0
+        ? own.ratio
+        : null;
+  let w: number;
+  let h: number;
+  const size = layer.size;
+  if (size === 'cover' || size === 'contain') {
+    if (ratio === null) {
+      w = aw;
+      h = ah;
+    } else {
+      const wide = aw / ah > ratio;
+      const byWidth = size === 'cover' ? wide : !wide;
+      w = byWidth ? aw : ah * ratio;
+      h = byWidth ? aw / ratio : ah;
+    }
+  } else {
+    const [sw, sh] = size === 'auto' ? (['auto', 'auto'] as const) : size;
+    const gw = sw === 'auto' ? null : lengthIn(sw, aw, scale);
+    const gh = sh === 'auto' ? null : lengthIn(sh, ah, scale);
+    if (gw !== null && gh !== null) {
+      w = gw;
+      h = gh;
+    } else if (gw !== null) {
+      w = gw;
+      h = ratio !== null ? gw / ratio : (ih ?? ah);
+    } else if (gh !== null) {
+      h = gh;
+      w = ratio !== null ? gh * ratio : (iw ?? aw);
+    } else {
+      w = iw ?? (ih !== null && ratio !== null ? ih * ratio : aw);
+      h = ih ?? (iw !== null && ratio !== null ? iw / ratio : ah);
+    }
+  }
+  if (!(w > 0 && h > 0)) return null;
+  const [rx, ry] = layer.repeat;
+  // a `round` on one axis and `auto` on the other keeps the image's ratio
+  // (3.9): the other axis is rounded first, and this one follows it
+  if (rx === 'round' && w > 0) {
+    const n = Math.max(1, Math.round(aw / w));
+    const k = aw / n / w;
+    w *= k;
+    if (
+      ry !== 'round' &&
+      size !== 'auto' &&
+      Array.isArray(size) &&
+      size[1] === 'auto'
+    )
+      h *= k;
+  }
+  if (ry === 'round' && h > 0) {
+    const n = Math.max(1, Math.round(ah / h));
+    const k = ah / n / h;
+    h *= k;
+    if (rx !== 'round' && Array.isArray(size) && size[0] === 'auto') w *= k;
+  }
+  const [px, py] = layer.position;
+  const x = ax + lengthIn(px, aw - w, scale);
+  const y = ay + lengthIn(py, ah - h, scale);
+  const reach = layer.clip ?? [-1e6, -1e6, 2e6, 2e6];
+  const xs = tileStarts(
+    rx === 'round' ? 'repeat' : rx,
+    rx === 'round' ? ax : x,
+    w,
+    ax,
+    aw,
+    reach[0],
+    reach[2],
+  );
+  const ys = tileStarts(
+    ry === 'round' ? 'repeat' : ry,
+    ry === 'round' ? ay : y,
+    h,
+    ay,
+    ah,
+    reach[1],
+    reach[3],
+  );
+  if (!xs || !ys || xs.starts.length * ys.starts.length > MAX_TILES)
+    return null;
+  const tiles: Rect4[] = [];
+  for (const ty of ys.starts) {
+    for (const tx of xs.starts) tiles.push([tx, ty, xs.size, ys.size]);
+  }
+  return tiles;
 }

@@ -24,7 +24,7 @@ import {
   scrolls,
   scrollsAlong,
 } from '../css/style.js';
-import { contained } from './block.js';
+import { contained, placedMatrix } from './block.js';
 import {
   CLAMPED,
   COLLAPSED_CELLS,
@@ -32,6 +32,7 @@ import {
   clampBox,
   unclampBox,
 } from './boxes.js';
+import { drawnThrough, mapRect } from '../css/transform.js';
 import {
   FRAME_ROOTS,
   ROWS_MIRRORED,
@@ -427,7 +428,7 @@ function scrollMapFor(anchored: Box, scroller: Box): ScrollMap | null {
 /** Forget what was measured of how far the scroll containers around a box
  *  reach (`extentOf`): a scroll moved the box with an anchor it scrolls,
  *  and they reach as far as it is now (CSS Overflow 3, 2.2). */
-function forgetExtentsAround(box: Box): void {
+export function forgetExtentsAround(box: Box): void {
   for (let at = box.parent; at; at = at.parent) extents.delete(at);
 }
 
@@ -730,6 +731,8 @@ function reachOf(
   escaping: (child: Box) => boolean,
   holder: Box | null,
   holderDy: number,
+  /** A box measured as its matrix leaves it: the one a caller maps. */
+  unturned: Box | null = null,
 ): Reach {
   let right = -Infinity;
   let bottom = -Infinity;
@@ -838,6 +841,38 @@ function reachOf(
       );
       return;
     }
+    // a box drawn through a matrix — a turn, a scale, a skew — reaches
+    // where the matrix draws it and all it holds, by its border box and
+    // not its margins (CSS Overflow 3, 2.2; css-overflow/scrollable-
+    // overflow-transform-*); its translation is layout's, and moved it
+    if (child !== unturned && hasRect(child) && drawnThrough(child.style)) {
+      const m = placedMatrix(child);
+      if (m) {
+        const inner = reachOf(left, null, [child], escaping, null, 0, child);
+        const x1 = Math.min(inner.leftmost, inner.outLeftmost);
+        const y1 = Math.min(inner.topmost, inner.outTopmost);
+        const x2 = Math.max(inner.right, inner.plainRight, inner.outRight);
+        const y2 = Math.max(inner.bottom, inner.plainBottom, inner.outBottom);
+        if (x2 > x1 && y2 > y1) {
+          const at = mapRect(m, x1, y1, x2 - x1, y2 - y1);
+          if (
+            at.width + at.height > 0 &&
+            Number.isFinite(at.x) &&
+            Number.isFinite(at.y)
+          ) {
+            take(
+              at.x + dx,
+              at.y + dy,
+              at.x + at.width + dx,
+              at.y + at.height + dy,
+              outOfFlow,
+              true,
+            );
+          }
+        }
+        return;
+      }
+    }
     if (hasRect(child) && child.width + child.height > 0) {
       const x2 = child.x + dx + child.width;
       const y2 = child.y + dy + child.height;
@@ -931,7 +966,7 @@ function reachOf(
       );
   };
   linesOf(lines, false, 0, 0);
-  for (const child of children) walk(child, false, true, 0, 0);
+  for (const child of children) walk(child, false, child !== unturned, 0, 0);
   if (holder) aside(holder, false, holderDy);
   return {
     right,
