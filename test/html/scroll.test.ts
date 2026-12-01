@@ -1542,6 +1542,30 @@ test('a sticky box taller than what its top and bottom leave gives way at its bo
   }
 });
 
+test("a sticky box keeps inside its scroll container's padding", async () => {
+  // The sticky view rectangle is the scrollport less the container's
+  // padding (CSS Position 3, 3.4); taken as the scrollport, `top: 0` stuck
+  // a header into the padding (WPT's position-sticky-overflow-padding)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{position:relative;width:100px;height:200px;' +
+      'overflow:hidden;padding:20px 0}#t{position:sticky;top:0;' +
+      'height:100px}</style><div id="s"><div style="height:500px">' +
+      '<div style="height:100px"></div><div style="height:300px">' +
+      '<div style="height:100px"></div><div id="t"></div></div></div></div>',
+    300,
+  );
+  for (const [y, want] of [
+    [150, 220],
+    [250, 270],
+    [300, 320],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { y });
+    await act();
+    const top = node.elementRect(el(node, 't'))!.y + y;
+    assert.equal(Math.round(top), want, `scrolled to ${y}`);
+  }
+});
+
 test('a sticky table cell keeps inside its table, not its row', async () => {
   // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
   // third row's cell sticky at 25px, its table ending at 300px
