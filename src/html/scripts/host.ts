@@ -13181,7 +13181,10 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const referrer = this._frameReferrer(frame, src);
+    const { referrer, policy: referrerPolicy } = this._frameReferral(
+      frame,
+      src,
+    );
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -13204,6 +13207,9 @@ export class DomHost {
               mode: 'navigate',
               destination: frameDestination(frame),
               referrer,
+              // which each redirect works it out again under
+              referrerPolicy:
+                referrerPolicy || 'strict-origin-when-cross-origin',
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
               ...((this.csp.policies.length || mixed) && {
@@ -13341,7 +13347,17 @@ export class DomHost {
         }
         this._s.encodings.set(doc, encoding);
         if (shownAs) this._s.mediaTypes.set(doc, shownAs);
-        this._s.referrers.set(doc, referrer ?? '');
+        // what its last request was referred as: worked out again for where
+        // a redirect took it, under the same policy (Fetch 4.4, step 14)
+        const landedReferrer =
+          referrer && response.url && response.url !== asked
+            ? determineReferrer(
+                referrer,
+                response.url,
+                referrerPolicy || 'strict-origin-when-cross-origin',
+              )
+            : referrer;
+        this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
         this._responseReferrers.set(
@@ -15498,6 +15514,14 @@ export class DomHost {
    *  `<iframe>`'s `referrerpolicy` for what its `src` loads, the link's for
    *  where a link sent it, and the document's otherwise. */
   private _frameReferrer(frame: Element, url: string): string | null {
+    return this._frameReferral(frame, url).referrer;
+  }
+  /** The same, with the policy it was made under, which each redirect the
+   *  navigation follows works it out again by (Fetch 4.4, step 14). */
+  private _frameReferral(
+    frame: Element,
+    url: string,
+  ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there,
@@ -15506,17 +15530,14 @@ export class DomHost {
     const from = this._frameSources.get(frame);
     this._frameSources.delete(frame);
     const source = from ? from.url : this._referrerSource(undefined);
-    if (source === null) return null;
     const own =
       sent ??
       (frame.name === 'iframe' && !from
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
-    return determineReferrer(
-      source,
-      url,
-      own || (from ? from.policy : this.documentReferrerPolicy()),
-    );
+    const policy = own || (from ? from.policy : this.documentReferrerPolicy());
+    if (source === null) return { referrer: null, policy };
+    return { referrer: determineReferrer(source, url, policy), policy };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
