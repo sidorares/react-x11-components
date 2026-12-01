@@ -60,6 +60,8 @@ import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
+import { serverTimingOf } from '../resource-timing.js';
+import { integrityMatches } from './integrity.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
 import type { ServiceClient } from './sw-registry.js';
@@ -345,6 +347,7 @@ export class ScriptRunner {
     if (modified) this.host.lastModified = Date.parse(modified[1]);
     const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
     if (refresh) this.host.refresh = refresh[1];
+    this.host.serverTiming = serverTimingOf(headers);
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
@@ -1899,6 +1902,17 @@ export class ScriptRunner {
     }
     const judged = judgeScript(loaded, sent, origin, mode, module, type);
     if (!judged) return null;
+    // a body that is not what its element's `integrity` says is a network
+    // error (SRI 3.3.5), as is one that cannot be checked, another origin's
+    // with no CORS; a script's that is is reported by hash where a policy
+    // asks (CSP 3, "potentially report hash")
+    const integrity = element?.attribs.integrity ?? '';
+    if (integrity && !integrityMatches(integrity, judged.text, !judged.muted)) {
+      return null;
+    }
+    if (csp.destination === 'script' && this.host.csp.policies.length) {
+      this.host.csp.reportHash(sent, judged.text, judged.muted);
+    }
     // a module's response may set what its own imports are fetched under
     // (HTML's "create a JavaScript module script")
     const headers =

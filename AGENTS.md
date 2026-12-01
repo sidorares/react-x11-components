@@ -2640,6 +2640,19 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A script's body is checked before it runs, and reported by hash after**
+(`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
+says, or of another origin's with no CORS, is a network error and runs
+nothing (SRI, `integrity.ts`), and one that runs is sent as a `csp-hash`
+report to each policy whose script directive names `'report-sha256'`,
+`'report-sha384'` or `'report-sha512'` and reports to a `report-to` group
+(`CspHost.reportHash`), with no hash where it is another origin's with no
+CORS. The hash is of the text as UTF-8, which is the body only where the
+host decoded UTF-8. **Anything new that fetches a script for an element
+holds its `integrity` there too.** WPT's tests of it read their report ids
+from the navigation entry's `serverTiming`, which is the document's response's
+(`DomHost.serverTiming`, the `serverTiming` op).
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the

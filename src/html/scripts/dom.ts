@@ -36185,7 +36185,10 @@ export function installDom(
         encodedBodySize: 0,
         decodedBodySize: 0,
         responseStatus: 200,
-        serverTiming: [],
+        // what its response said in `Server-Timing` (Server Timing, 4)
+        serverTiming: resourceTiming.internals.serverTimings(
+          JSON.parse(String(call('serverTiming', doc._id) ?? '[]')),
+        ),
         unloadEventStart: 0,
         unloadEventEnd: 0,
         domInteractive: 0,

@@ -245,7 +245,7 @@ import { serializeXml } from './xml.js';
 import { RenderBlocking } from './render-blocking.js';
 import { agentClusterOf, originSite } from './agent-cluster.js';
 import type { AgentCluster } from './agent-cluster.js';
-import { resourceEntry } from '../resource-timing.js';
+import { resourceEntry, serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
@@ -3610,6 +3610,9 @@ export class DomHost {
    *  a declarative refresh as a `<meta http-equiv=refresh>` is one (HTML
    *  7.4.6.1). Null where it says nothing. */
   refresh: string | null = null;
+  /** What the document's response says in `Server-Timing`, its metrics:
+   *  what its navigation entry hands a page. */
+  serverTiming: ReturnType<typeof serverTimingOf> = [];
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -8055,6 +8058,17 @@ export class DomHost {
         this._fill(doc as Document, text(b));
         this._wroteFrame(doc as Document);
         return null;
+      }
+      case 'serverTiming': {
+        // what the response a document came in said in `Server-Timing`, for
+        // its navigation entry: the page's own, or a frame's this realm
+        // loaded
+        const doc = this._node(a);
+        if (doc === this.document) return JSON.stringify(this.serverTiming);
+        if (!(doc instanceof Document)) return '[]';
+        return JSON.stringify(
+          serverTimingOf(this._responseHeaders.get(doc) ?? []),
+        );
       }
       case 'refreshHeader': {
         // the `Refresh` header of the response a document came in: the
