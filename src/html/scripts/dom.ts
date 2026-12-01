@@ -13148,6 +13148,69 @@ export function installDom(
     set translate(v: Any) {
       this._setAttr('translate', v ? 'yes' : 'no');
     }
+    // HTML 6.8.6, spelling and grammar checking: `true` or `''`, `false`,
+    // in ASCII's case, and else what the nearest ancestor says, else true
+    get spellcheck(): boolean {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'spellcheck');
+        if (value === null) continue;
+        const v = asciiLower(value);
+        if (v === '' || v === 'true') return true;
+        if (v === 'false') return false;
+      }
+      return true;
+    }
+    set spellcheck(v: Any) {
+      this._setAttr('spellcheck', v ? 'true' : 'false');
+    }
+    // HTML 6.8.7, autocapitalization: the element's own hint, else for a
+    // control its form owner's, as a keyword, '' for none
+    get autocapitalize(): string {
+      let hint = ownAutocapitalize(this);
+      if (hint === '' && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) hint = ownAutocapitalize(form);
+      }
+      return hint;
+    }
+    set autocapitalize(v: Any) {
+      this._setAttr('autocapitalize', str(v));
+    }
+    // HTML 6.8.8, autocorrection: on but where the attribute says `off`, or,
+    // missing on a control, its form owner's does; and off in a URL, an
+    // e-mail or a password field
+    get autocorrect(): boolean {
+      let on = ownAutocorrect(this);
+      if (on === null && INHERITS_HINTS.has(this.localName)) {
+        const form = (this as Any).form;
+        if (form) on = ownAutocorrect(form);
+      }
+      if (on === false) return false;
+      if (this.localName === 'input') {
+        const type = asciiLower(attrValue(this, 'type') ?? '');
+        if (type === 'url' || type === 'email' || type === 'password') {
+          return false;
+        }
+      }
+      return true;
+    }
+    set autocorrect(v: Any) {
+      this._setAttr('autocorrect', v ? 'on' : 'off');
+    }
+    // HTML 6.8.9, writing suggestions: `false` in ASCII's case is off, any
+    // other value on, and none the nearest ancestor's, as `'true'` or
+    // `'false'`
+    get writingSuggestions(): string {
+      for (let at: Any = this; at; at = at.parentElement) {
+        const value = attrValue(at, 'writingsuggestions');
+        if (value === null) continue;
+        return asciiLower(value) === 'false' ? 'false' : 'true';
+      }
+      return 'true';
+    }
+    set writingSuggestions(v: Any) {
+      this._setAttr('writingsuggestions', str(v));
+    }
     // HTML 6.1: `until-found` is a state of its own, and every falsy value
     // but `false` itself takes the attribute off as well
     get hidden(): boolean | string {
@@ -32668,6 +32731,42 @@ export function installDom(
       at = frame.ownerDocument;
     }
     return false;
+  };
+  /** The elements a form owner's autocapitalization and autocorrection
+   *  reach (HTML, "autocapitalize-and-autocorrect inheriting elements"). */
+  const INHERITS_HINTS = new Set([
+    'button',
+    'fieldset',
+    'input',
+    'output',
+    'select',
+    'textarea',
+  ]);
+  /** An element's own autocapitalization hint, as its IDL attribute names
+   *  it: '' for the default, a missing or empty attribute. */
+  const ownAutocapitalize = (el: Any): string => {
+    const value = attrValue(el, 'autocapitalize');
+    if (value === null) return '';
+    switch (asciiLower(value)) {
+      case '':
+        return '';
+      case 'none':
+      case 'off':
+        return 'none';
+      case 'characters':
+        return 'characters';
+      case 'words':
+        return 'words';
+      default:
+        return 'sentences';
+    }
+  };
+  /** An element's own autocorrection state: null for the default, which a
+   *  missing attribute is, false for `off`, and true for any other. */
+  const ownAutocorrect = (el: Any): boolean | null => {
+    const value = attrValue(el, 'autocorrect');
+    if (value === null) return null;
+    return asciiLower(value) !== 'off';
   };
   const madeBlank = (doc: Any): Any => {
     doc._blank = true;
