@@ -205,6 +205,19 @@ test('a copy of a customized built-in is one, however it was made', async () => 
   assert.deepEqual(out, [true, true, true]);
 });
 
+test('a copy of an input keeps the checkedness a script set on it, and that it is dirty', async () => {
+  // HTML 4.10.5, the cloning steps; WPT forms/the-input-element/cloning-steps
+  const out = await inPage(
+    `var a = document.createElement('input'); a.checked = true;
+     var b = document.createElement('input'); b.checked = false;
+     var c = b.cloneNode(); c.setAttribute('checked', '');
+     var box = document.createElement('div'); box.append(a);
+     return [a.cloneNode().checked, c.checked,
+       box.cloneNode(true).firstChild.checked];`,
+  );
+  assert.deepEqual(out, [true, false, true]);
+});
+
 test('an is value given before its definition is kept, written and upgraded by', async () => {
   const out = await inPage(
     `var made = document.createElement('p', { is: 'later-p' });
