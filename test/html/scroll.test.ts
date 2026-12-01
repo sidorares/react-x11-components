@@ -1466,7 +1466,7 @@ test("a scroll container's sticky boxes keep to it where it is scrolled to, as C
   assert.deepEqual(tops(), [0, 5, 120, 90], 'laid out again');
 });
 
-test("a sticky table cell keeps inside its table, not its row", async () => {
+test('a sticky table cell keeps inside its table, not its row', async () => {
   // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
   // third row's cell sticky at 25px, its table ending at 300px
   const { el: node } = await renderScrolled(
