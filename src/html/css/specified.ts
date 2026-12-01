@@ -12,6 +12,11 @@ import {
 } from './gap-rule-specified.js';
 import { colorLayersText, colorValid } from './color-syntax.js';
 import { GRAMMARS } from './grammars.js';
+import {
+  fontLonghands,
+  fontShorthandComposed,
+  fontSpecified,
+} from './font-specified.js';
 import { PASSIVE } from './passive-properties.js';
 import { parseTransform } from './transform.js';
 import { parseFilter } from './filter.js';
@@ -320,6 +325,13 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return svg.specified(word);
+  }
+  // the font properties and their shorthands (`font-specified.ts`)
+  if (name.startsWith('font')) {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const font = fontSpecified(name, word);
+    if (font !== undefined) return font;
   }
   // what is held and read back and nothing here draws yet
   // (`passive-properties.ts`)
@@ -1385,6 +1397,8 @@ export function expandShorthand(
   const name = prop.toLowerCase();
   const snap = snapLonghands(name, value);
   if (snap) return snap;
+  const font = fontLonghands(name, value);
+  if (font) return font;
   const trigger = triggerLonghands(name, value);
   if (trigger) return trigger;
   const grid = gridLonghands(name, value);
@@ -1510,6 +1524,8 @@ export function composeShorthand(
   const name = prop.toLowerCase();
   const snap = snapComposed(name, longhand);
   if (snap !== null) return snap;
+  const font = fontShorthandComposed(name, longhand);
+  if (font !== null) return font;
   const trigger = triggerComposed(name, longhand);
   if (trigger !== null) return trigger;
   const grid = gridShorthand(name, longhand);

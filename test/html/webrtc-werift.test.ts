@@ -1739,7 +1739,11 @@ test('a connection whose peer goes away is disconnected once it has heard nothin
     pc2.close();
     await wait('disconnected', function () { return pc1.iceConnectionState === 'disconnected'; }, 20000);
     var took = Date.now() - gone;
-    log('gone', pc1.iceConnectionState, transport.state, told.join(','), took >= 6000 && took < 15000);
+    // QUIET_MS (7 s) after the last thing pc1 heard, which may be up to 6 s
+    // before the close: werift checks consent every CONSENT_INTERVAL of 5 s
+    // times 0.8 to 1.2 (werift's iceBase.ts and consent.ts), and so does the
+    // peer. Well short of consent's expiry, 30 s on, either way.
+    log('gone', pc1.iceConnectionState, transport.state, told.join(','), took >= 1000 && took < 15000);
     pc1.close();
   `);
   for (const line of [

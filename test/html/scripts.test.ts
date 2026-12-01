@@ -1285,6 +1285,39 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test("a CSS module's url()s resolve against where its response came from, as a sheet given a baseURL does", async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><p id="q">q</p><script type="module">' +
+      "import sheet from './p.css' with { type: 'css' };" +
+      "const made = new CSSStyleSheet({ baseURL: 'other/' });" +
+      "made.replaceSync('#q { background-image: url(q.png) }');" +
+      'document.adoptedStyleSheets = [sheet, made];' +
+      "try { new CSSStyleSheet({ baseURL: 'https://[' }); } catch (e) { note('bad:' + e.name); }" +
+      "note('rule:' + sheet.cssRules[0].style.backgroundImage);" +
+      "note('p:' + getComputedStyle(document.getElementById('p')).backgroundImage);" +
+      "note('q:' + getComputedStyle(document.getElementById('q')).backgroundImage);" +
+      '</script></body></html>',
+    {
+      scripts: {
+        // answered from where a redirect took it
+        'https://example.test/dir/p.css': {
+          text: '#p { background-image: url(p.png) }',
+          url: 'https://example.test/moved/p.css',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('rule'));
+  assert.ok(log.includes('bad:NotAllowedError'), log);
+  // what the page reads of the rule is what it wrote
+  assert.match(log, /rule:url\("?p\.png"?\)/);
+  assert.match(log, /p:url\("?https:\/\/example\.test\/moved\/p\.png"?\)/);
+  assert.match(log, /q:url\("?https:\/\/example\.test\/dir\/other\/q\.png"?\)/);
+});
+
 test('a script is prepared by its type string: its language read, a type matched exactly and a module only as written', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -10380,6 +10413,38 @@ test('a focus owed holds the keys with nothing moved: the page stays scrolled wh
   assert.equal(doc.pane?.scrollY, 900);
 });
 
+test('a focus listener reads :focus and :focus-visible in the computed style of what it is told has the focus', async () => {
+  // WPT's focus-visible tests read the ring from inside the listener
+  const doc = await hosted(
+    `<style>:focus-visible{outline:4px solid rgb(0, 128, 0)} :focus{background-color:rgb(255, 0, 0)}</style>
+     <div id="d" tabindex="0">d</div><input id="i"><p id="out"></p>
+     <script>
+       const r = [];
+       function on(el) {
+         el.addEventListener('focus', () => {
+           const s = getComputedStyle(el);
+           r.push(el.id, s.outlineColor, s.backgroundColor, el.matches(':focus-visible'));
+         });
+       }
+       on(d); on(i);
+       d.focus();
+       i.focus();
+       out.textContent = JSON.stringify(r);
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    'd',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+    'i',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+  ]);
+});
+
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
   // HTML 4.10.7, the list of options. Held in a list made before it moved,
   // an option in a `<div>` read as one until the list came to be live
@@ -16219,7 +16284,7 @@ test("a page reads an element's font, and draws on a canvas in it, as it would i
     property: 'italic 700 16px / 20px Inter, serif',
     none: '',
     kept: '',
-    unkept: '13px "Helvetica Neue"',
+    unkept: '13px Helvetica Neue',
     listed: -1,
     family: true,
   });
@@ -16257,8 +16322,10 @@ metric(
       </script>`,
       { fonts: { 'a.ttf': sans } },
     );
-    const written = '"Web Face", "Not Here"';
-    const read = `${written} | ${written} | ${written} | "Web Face"`;
+    // a name of identifiers none of which is a keyword reads bare (CSSOM, as
+    // WPT's css-fonts/parsing/ and the engines have it)
+    const written = 'Web Face, Not Here';
+    const read = `${written} | ${written} | ${written} | Web Face`;
     assert.equal(
       await settled(doc, 'out', (t) => t !== ''),
       `${read} -> ${read}`,

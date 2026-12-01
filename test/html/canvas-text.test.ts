@@ -245,7 +245,7 @@ test('a font is read as CSS reads it, and what is none is ignored', async () => 
     '20px serif',
     'italic 12px serif',
     '700 13.3333px serif',
-    'small-caps 700 8px "Unknown Font", sans-serif',
+    'small-caps 700 8px Unknown Font, sans-serif',
   ]);
   assert.strictEqual(await p.until('kept|'), '20px serif');
   assert.strictEqual(await p.until('em|'), '60px serif');
