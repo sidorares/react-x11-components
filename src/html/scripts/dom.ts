@@ -57,6 +57,7 @@ import type { installResourceTiming } from './resource-timing.js';
 import type { installCsp } from './csp-page.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
+import type { installSanitizer } from './sanitizer.js';
 import type { installClipboard } from './clipboard.js';
 import type { installNotifications } from './notifications.js';
 import type { installWindows, WindowInternals } from './windows.js';
@@ -116,6 +117,7 @@ export function installDom(
   pathDataApi: typeof installPathData,
   workletsApi: typeof installWorklets,
   trustedTypesApi: typeof installTrustedTypes,
+  sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
   namedAccess: boolean,
   inWorker: boolean,
@@ -168,6 +170,17 @@ export function installDom(
   let cspOf: Any = null;
   /** Trusted Types (`trusted-types.ts`), once installed. */
   let ttOf: Any = null;
+  /** The Sanitizer API (`sanitizer.ts`), a window's. */
+  let sanitizerOf: Any = null;
+  /** What a sanitizing method's options make of a sanitizer, as JSON, or
+   *  null for none (`fromOptions`). */
+  const sanitizerJson = (options: Any, safe: boolean, from: string): Any =>
+    sanitizerOf ? sanitizerOf.fromOptions(options, safe, from) : null;
+  /** Whether an element is a script, which `setHTML` puts nothing in. */
+  const isScriptElement = (el: Any): boolean =>
+    el.localName === 'script' &&
+    (el.namespaceURI === 'http://www.w3.org/1999/xhtml' ||
+      el.namespaceURI === 'http://www.w3.org/2000/svg');
   /** What a sink that takes HTML, script or a script's URL is handed, as
    *  the string it takes, where the document may require Trusted Types. */
   /** Whether `toggleAttribute` is setting the attribute. */
@@ -10716,12 +10729,29 @@ export function installDom(
     getHTML(options?: Any): string {
       return getHTML(this, options);
     }
-    setHTMLUnsafe(html: Any): void {
+    setHTMLUnsafe(html: Any, options: Any = undefined): void {
+      const text = trustedString(
+        html,
+        'TrustedHTML',
+        'ShadowRoot setHTMLUnsafe',
+      );
       call(
         'setHtml',
         this._id,
-        trustedString(html, 'TrustedHTML', 'ShadowRoot setHTMLUnsafe'),
+        text,
         true,
+        sanitizerJson(options, false, 'setHTMLUnsafe'),
+      );
+      upgradeParsed(this);
+    }
+    setHTML(html: Any, options: Any = undefined): void {
+      const text = str(html);
+      call(
+        'setHtml',
+        this._id,
+        text,
+        true,
+        sanitizerJson(options, true, 'setHTML'),
       );
       upgradeParsed(this);
     }
@@ -11918,13 +11948,24 @@ export function installDom(
     getHTML(options?: Any): string {
       return getHTML(this, options);
     }
-    setHTMLUnsafe(html: Any): void {
+    setHTMLUnsafe(html: Any, options: Any = undefined): void {
+      const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
       call(
         'setHtml',
         this._id,
-        trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe'),
+        text,
         true,
+        sanitizerJson(options, false, 'setHTMLUnsafe'),
       );
+      upgradeParsed(this);
+    }
+    // markup made safe (HTML 8.5, "set and filter HTML"): sanitized with
+    // the default where no sanitizer is named, and never into a script
+    setHTML(html: Any, options: Any = undefined): void {
+      const text = str(html);
+      const json = sanitizerJson(options, true, 'setHTML');
+      if (isScriptElement(this)) return;
+      call('setHtml', this._id, text, true, json);
       upgradeParsed(this);
     }
     get outerHTML(): string {
@@ -29181,8 +29222,17 @@ export function installDom(
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
      *  declarative shadow roots are attached. */
-    static parseHTMLUnsafe(html: Any): Any {
-      const doc = wrap(Number(call('parseDocument', str(html))));
+    static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
+      const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
+      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      doc._ownUrl = 'about:blank';
+      return doc;
+    }
+    /** `Document.parseHTML` (HTML 8.5.1): as `parseHTMLUnsafe`, sanitized
+     *  with the default where no sanitizer is named. */
+    static parseHTML(html: Any, options: Any = undefined): Any {
+      const json = sanitizerJson(options, true, 'parseHTML');
+      const doc = wrap(Number(call('parseDocument', str(html), json)));
       doc._ownUrl = 'about:blank';
       return doc;
     }
@@ -32363,6 +32413,16 @@ export function installDom(
   } as unknown as Any;
   DocumentConstructor.prototype = Document.prototype;
   Object.setPrototypeOf(DocumentConstructor, Object.getPrototypeOf(Document));
+  // and the class's static operations, `parseHTML` and `parseHTMLUnsafe`
+  // (HTML 8.5.1), as a page reads them off `Document`
+  for (const name of ['parseHTMLUnsafe', 'parseHTML']) {
+    Object.defineProperty(DocumentConstructor, name, {
+      value: (Document as Any)[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   Object.defineProperty(Document.prototype, 'constructor', {
     value: DocumentConstructor,
     writable: true,
@@ -54443,6 +54503,28 @@ export function installDom(
       configurable: true,
       enumerable: true,
     });
+  }
+
+  // --- The HTML Sanitizer API ---------------------------------------------------
+  //
+  // `Sanitizer` and what `setHTML`, `setHTMLUnsafe` and `parseHTML` make of
+  // their options (`sanitizer.ts`); the host sanitizes what it parses
+  // (`../sanitize.ts`). A window's.
+  if (!inWorker) {
+    const handlerOn = (proto: Any): string[] =>
+      proto
+        ? Object.getOwnPropertyNames(proto).filter((n) => n.startsWith('on'))
+        : [];
+    sanitizerOf = sanitizerApi({
+      eventHandlers: () =>
+        Array.from(
+          new Set([
+            ...handlerOn(G.HTMLElement?.prototype),
+            ...handlerOn(G.HTMLBodyElement?.prototype),
+          ]),
+        ),
+    });
+    define('Sanitizer', sanitizerOf.Sanitizer);
   }
 
   // --- WebRTC and media capture -------------------------------------------------

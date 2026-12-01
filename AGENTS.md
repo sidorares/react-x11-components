@@ -6246,6 +6246,18 @@ closes a way out a DOM binding opens by accident:
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
   document's later look at its scripts would run it otherwise.
+- **The Sanitizer API is two halves, and the configuration crosses as
+  data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
+  `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
+  checks it, removes what is unsafe for `setHTML` and `parseHTML`, and hands
+  the host JSON; the host sanitizes what it parsed before any of it is in the
+  document (`_sanitized`, from `setHtml` and `parseDocument`), so nothing the
+  markup held connects, loads, upgrades or runs first. **Anything new that
+  parses markup with a sanitizer takes its JSON to the host and sanitizes
+  there**, never by walking the facade's nodes after they are in the tree.
+  The sanitize is a walk of the tree the parser made, where the HTML
+  standard now sanitizes as it parses; the two differ only where the
+  adoption agency or foster parenting would have moved what was removed.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
