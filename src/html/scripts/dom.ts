@@ -30016,7 +30016,16 @@ export function installDom(
         this._parsing = undefined;
         // at the address of the document whose script opened it (HTML
         // 8.4.2, "document open steps")
-        if (this._ownUrl === undefined) this._ownUrl = String(call('location'));
+        // where it is fully active, which a frame's document is while its
+        // frame is in a fully active document and shows it (HTML 8.4.2,
+        // step 12)
+        const frame = Number(call('frameElement', this._id));
+        if (this._ownUrl === undefined && frame && openedActive(this)) {
+          this._ownUrl = String(call('location'));
+          // and its window's `location` with it, which the host keeps by the
+          // frame (`frameLocation`)
+          call('setFrameLocation', frame, this._ownUrl);
+        }
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
@@ -32590,6 +32599,19 @@ export function installDom(
       return madeBlank(made);
     },
   });
+  /** Whether a document this realm holds is fully active (HTML 7.3.1): its
+   *  own, or a frame's whose frame is connected, shows it, and is in a
+   *  document that is. */
+  const openedActive = (doc: Any): boolean => {
+    for (let at = doc, depth = 0; depth < 64; depth++) {
+      if (at === document) return true;
+      const id = Number(call('frameElement', at._id));
+      const frame = id ? wrap(id) : null;
+      if (!frame?.isConnected || frame.contentDocument !== at) return false;
+      at = frame.ownerDocument;
+    }
+    return false;
+  };
   const madeBlank = (doc: Any): Any => {
     doc._blank = true;
     return doc;
