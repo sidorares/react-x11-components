@@ -1318,6 +1318,45 @@ test('a forced break after an item beside another belongs to the row, and goes o
   assert.strictEqual(COLUMN_PIECES.get(b as never), undefined, 'not cut');
 });
 
+metric(
+  'a multicol container with spanners, in another’s columns, is cut where they end, and so is a spanner a column’s foot falls in',
+  async () => {
+    // as Chromium has it: three spanners, 60, 60 and 80px, fill two columns
+    // 100px tall, the second cut at the first column's foot
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}.s{column-span:all;' +
+        'background:#00ff00}</style>' +
+        '<div style="columns:2;width:100px;height:100px;column-fill:auto;' +
+        'column-gap:0;background:#ff0000"><div style="columns:2;column-gap:0">' +
+        '<div class="s" style="height:60px"></div>' +
+        '<div class="s" id="cut" style="height:60px"></div>' +
+        '<div class="s" style="height:80px"></div></div></div>',
+    );
+    const pieces = (
+      COLUMN_PIECES.get(boxOf(view(node), 'cut') as never) ?? []
+    ).map((p) => [p.width, p.height]);
+    assert.deepStrictEqual(pieces, [
+      [50, 40],
+      [50, 20],
+    ]);
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    for (const [x, y] of [
+      [25, 10],
+      [25, 90],
+      [75, 10],
+      [75, 95],
+    ]) {
+      const [r, g] = await pixelsIn(result.ctx, {
+        x: abs.x + x,
+        y: abs.y + y,
+        width: 1,
+        height: 1,
+      });
+      assert.deepStrictEqual([r, g], [0, 255], `${x}, ${y}`);
+    }
+  },
+);
+
 test('what is positioned in a box that spans the columns, and in nothing in it, is positioned in the container', async () => {
   // CSS Multi-column 1, 6: a spanner's containing block is the multicol
   // container, past the boxes it is laid out through; and its offset
@@ -3440,3 +3479,65 @@ test('a box broken across columns goes on past the foot of a column as far as wh
     [50, 0, 50, 100],
   ]);
 });
+
+metric(
+  'a box columns broke in a vertical writing mode paints its background level with the page',
+  async () => {
+    // a gradient's direction is physical (CSS Writing Modes 4, 7.1): each
+    // piece of a box in a vertical-rl multicol is red above and lime below,
+    // as the whole box would be, and not turned with the frame
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="writing-mode:vertical-rl;inline-size:40px">' +
+        '<div style="columns:2;gap:0;column-fill:auto;block-size:100px">' +
+        '<div style="block-size:160px;background:linear-gradient(#ff0000 50%,' +
+        '#00ff00 50%)"></div></div></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    // the first piece is the column on top, 20px tall; the second below it
+    for (const top of [0, 20]) {
+      assert.deepStrictEqual(await at(50, top + 3), [255, 0, 0], `${top}`);
+      assert.deepStrictEqual(await at(50, top + 17), [0, 255, 0], `${top}`);
+    }
+  },
+);
+
+metric(
+  'a box columns broke in a vertical-lr multicol has each piece from its column’s left',
+  async () => {
+    // laid out as vertical-rl's and put back across a piece at a time: the
+    // second column holds the last 60px of the box, at its left, where the
+    // box's block start is
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="writing-mode:vertical-lr;inline-size:40px">' +
+        '<div style="columns:2;gap:0;column-fill:auto;block-size:100px">' +
+        '<div style="block-size:160px;background:#00ff00"></div></div></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(30, 30), [0, 255, 0]);
+    assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
+  },
+);
