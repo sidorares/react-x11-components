@@ -3995,6 +3995,9 @@ function createParser(
  *  surface: the stack of open tag names, top first, its frames of what those
  *  hold, the tag being read and its tokenizer. Held to htmlparser2 12 by
  *  `test/html/document.test.ts`. */
+/** What opens a CDATA section after its `<!`. */
+const CDATA_OPEN = '[CDATA[';
+
 interface ParserInternals {
   readonly stack: string[];
   readonly foreignContext: number[];
@@ -4961,7 +4964,32 @@ class DocumentParser extends Parser {
   }
 
   override oncomment(start: number, endIndex: number, offset: number): void {
+    // a CDATA section the input ended in: the tokenizer hands it on as a
+    // comment, which HTML makes it only outside foreign content (13.2.5.42,
+    // "CDATA section state", EOF), and in SVG or MathML it is its text. Told
+    // from a comment that starts `[CDATA[` by what is before it, `<!` and
+    // not `<!--`
+    if (
+      offset === 0 &&
+      this.isInForeignContext() &&
+      this._cdataAtEnd(start, endIndex)
+    ) {
+      super.oncdata(start + CDATA_OPEN.length, endIndex, 0);
+      return;
+    }
     this._comment(() => super.oncomment(start, endIndex, offset));
+  }
+
+  private _cdataAtEnd(start: number, endIndex: number): boolean {
+    const self = this as unknown as ParserInternals;
+    try {
+      return (
+        endIndex - start >= CDATA_OPEN.length &&
+        self.getSlice(start - 1, start + CDATA_OPEN.length) === `!${CDATA_OPEN}`
+      );
+    } catch {
+      return false;
+    }
   }
 
   override oncdata(start: number, endIndex: number, offset: number): void {
