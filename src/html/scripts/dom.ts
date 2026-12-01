@@ -35043,6 +35043,8 @@ export function installDom(
       if (!makingUpload) throw new TypeError('Illegal constructor');
     }
   }
+  /** The asynchronous requests under way, which `window.stop()` ends. */
+  const xhrsUnderWay = new Set<Any>();
   const madeUpload = (): Any => {
     makingUpload = true;
     try {
@@ -35092,6 +35094,7 @@ export function installDom(
     set timeout(value: Any) {
       this._refuseSync('timeout');
       this._timeout = Number(value) || 0;
+      this._armTimeout();
     }
     get responseType(): string {
       return this._responseType;
@@ -35202,10 +35205,17 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      xhrsUnderWay.delete(this);
+      this._uploadHeard = false;
+      this._uploadDone = true;
+      clearTimer(this._timer);
+      this._timer = 0;
       this._status = 0;
       this._statusText = '';
       this._responseURL = '';
-      this._state(1);
+      // a second `open()` changes no state, and says nothing (XHR 3.6.1,
+      // step 15)
+      if (this._readyState !== 1) this._state(1);
     }
     setRequestHeader(name: Any, value: Any): void {
       if (this.readyState !== 1 || this._sent) {
@@ -35236,80 +35246,214 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      this._sent = true;
       if (this._sync) {
+        this._sent = true;
         this._sendNow(body);
         return;
       }
+      const bodyless = this._method === 'GET' || this._method === 'HEAD';
+      // the body is extracted here, once, so its length is what the upload's
+      // events count and the bytes are what goes (XHR 3.6.6, steps 4 and 5)
+      let sending: Any = null;
+      let length = 0;
+      const headers = new Headers(this._headers);
+      if (!bodyless && body !== null && body !== undefined) {
+        if (body instanceof ReadableStream) sending = body;
+        else {
+          const extracted = extractBody(body, "Failed to execute 'send'");
+          sending = extracted.bytes ?? new Uint8Array(0);
+          length = sending.length;
+          if (extracted.type && !headers.has('content-type')) {
+            headers.set('content-type', extracted.type);
+          }
+        }
+      }
+      // whether the upload object is listened to is decided as the request
+      // is sent, and a listener added later hears nothing of it (XHR 3.6.6,
+      // step 6)
+      const upload = this._upload;
+      this._uploadHeard = Object.keys(upload._listeners).some(
+        (type) => upload._listeners[type].length > 0,
+      );
+      this._uploadDone = sending === null;
+      this._timedOut = false;
+      this._sent = true;
+      this._attempt += 1;
       const attempt = this._attempt;
       const controller = new AbortController();
       this._controller = controller;
-      const bodyless = this._method === 'GET' || this._method === 'HEAD';
-      this._progress('loadstart');
-      let timer = 0;
-      if (this.timeout > 0) {
-        timer = setTimer(
-          () => {
-            if (attempt !== this._attempt || this.readyState === 4) return;
-            this._attempt += 1;
-            controller.abort();
-            this._fail('timeout');
-          },
-          this.timeout,
-          [],
-          false,
-        );
+      this._sentAt = now();
+      this._progress('loadstart', { loaded: 0, total: 0 });
+      if (!this._uploadDone && this._uploadHeard) {
+        this._uploadProgress('loadstart', 0, length);
       }
+      // a listener may have aborted or opened again (step 11.3)
+      if (attempt !== this._attempt || this.readyState !== 1 || !this._sent) {
+        return;
+      }
+      this._armTimeout();
+      xhrsUnderWay.add(this);
       fetch(this._url, {
         method: this._method,
-        headers: this._headers,
-        body: bodyless ? null : body,
+        headers,
+        body: sending,
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
       }).then(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
+          // the request's body went in one write, so it is all sent by the
+          // time an answer comes: "process request end-of-body" (step 11.5)
+          if (!this._uploadDone) {
+            this._uploadDone = true;
+            if (this._uploadHeard) {
+              this._uploadProgress('progress', length, length);
+              if (attempt !== this._attempt) return undefined;
+              this._uploadProgress('load', length, length);
+              if (attempt !== this._attempt) return undefined;
+              this._uploadProgress('loadend', length, length);
+              if (attempt !== this._attempt) return undefined;
+            }
+          }
           this._response = response;
           this._status = response.status;
           this._statusText = response.statusText;
           this._responseURL = response.url;
           this._state(2);
-          // a body an `abort()` cut off, or the network lost, rejects: the
-          // abort has said so already, and a lost one is an `error` (XHR
-          // 3.6.6, "process response end-of-body"). Left unhandled, a
-          // request Google's sign-in page aborts while its body is on the
-          // way was an uncaught `AbortError`.
-          return response.bytes().then(
-            (bytes: Uint8Array) => {
-              if (attempt !== this._attempt) return;
-              this._raw = bytes;
-              this._text = this._decode(bytes);
-              this._state(3);
-              const size = {
-                lengthComputable: true,
-                loaded: bytes.length,
-                total: bytes.length,
-              };
-              this._progress('progress', size);
-              clearTimer(timer);
-              this._state(4);
-              this._progress('load', size);
-              this._progress('loadend', size);
-            },
-            () => {
-              if (attempt !== this._attempt) return;
-              clearTimer(timer);
-              this._fail('error');
-            },
+          if (attempt !== this._attempt || this.readyState !== 2) {
+            return undefined;
+          }
+          // the body's length is what its header says, as it came, so a
+          // compressed body counts its compressed bytes (step 11.8)
+          const said = /^\s*(\d+)\s*$/.exec(
+            response.headers.get('content-length') ?? '',
           );
+          const total = said ? Number(said[1]) : 0;
+          const reader = response.body?.getReader?.();
+          const ended = () => this._receivedAll(attempt, total);
+          if (!reader) {
+            ended();
+            return undefined;
+          }
+          const chunks: Uint8Array[] = [];
+          let lastChunkAt = -Infinity;
+          const pump = (): Any =>
+            reader.read().then(
+              ({ done, value }: Any) => {
+                if (attempt !== this._attempt) {
+                  reader.cancel?.().catch?.(() => {});
+                  return undefined;
+                }
+                if (done) {
+                  ended();
+                  return undefined;
+                }
+                chunks.push(value);
+                this._raw = joinBytes(chunks);
+                this._text = this._decode(this._raw);
+                // a chunk is told at most every 50ms or so ("process
+                // response body chunk")
+                const at = now();
+                if (at - lastChunkAt >= 50) {
+                  lastChunkAt = at;
+                  if (this.readyState === 2) this._readyState = 3;
+                  this._state(3);
+                  if (attempt !== this._attempt) return undefined;
+                  this._progress('progress', {
+                    lengthComputable: total > 0,
+                    loaded: this._raw.length,
+                    total,
+                  });
+                  if (attempt !== this._attempt) return undefined;
+                }
+                return pump();
+              },
+              () => {
+                // a body an `abort()` cut off has been told of; a lost one
+                // is an `error` (XHR 3.6.6, "process response end-of-body"),
+                // and left unhandled it was an uncaught `AbortError`
+                if (attempt !== this._attempt) return;
+                this._fail('error');
+              },
+            );
+          return pump();
         },
         () => {
           if (attempt !== this._attempt) return;
-          clearTimer(timer);
-          this._fail('error');
+          this._fail(this._timedOut ? 'timeout' : 'error');
         },
       );
+    }
+    /** Whether the upload object had listeners as `send()` began, whether its
+     *  body is all sent, and whether the timeout ran out (XHR 3.6.6). */
+    _uploadHeard = false;
+    _uploadDone = true;
+    _timedOut = false;
+    _sentAt = 0;
+    _timer = 0;
+    /** The timeout counts from `send()` whenever it was set (XHR 3.5.4): set
+     *  again under way it is armed again for what is left, and set to what
+     *  has passed already it runs out at once. */
+    _armTimeout(): void {
+      clearTimer(this._timer);
+      this._timer = 0;
+      if (this._timeout <= 0 || !this._sent || this._sync) return;
+      const attempt = this._attempt;
+      const left = Math.max(0, this._timeout - (now() - this._sentAt));
+      this._timer = setTimer(
+        () => {
+          // what the network said while a long task held the thread is
+          // heard before the clock is believed
+          this._timer = setTimer(
+            () => {
+              if (attempt !== this._attempt || !this._sent) return;
+              this._timedOut = true;
+              this._attempt += 1;
+              this._controller?.abort();
+              this._controller = null;
+              this._fail('timeout');
+            },
+            0,
+            [],
+            false,
+          );
+        },
+        left,
+        [],
+        false,
+      );
+    }
+    /** "Handle response end-of-body" (XHR 3.6.6): the last progress, then
+     *  done, `load` and `loadend`. */
+    _receivedAll(attempt: number, total: number): void {
+      const loaded = this._raw.length;
+      const size = {
+        lengthComputable: total > 0,
+        loaded,
+        total,
+      };
+      this._progress('progress', size);
+      if (attempt !== this._attempt) return;
+      clearTimer(this._timer);
+      this._timer = 0;
+      this._sent = false;
+      this._controller = null;
+      xhrsUnderWay.delete(this);
+      this._state(4);
+      if (attempt !== this._attempt) return;
+      this._progress('load', size);
+      if (attempt !== this._attempt) return;
+      this._progress('loadend', size);
+    }
+    _uploadProgress(type: string, loaded: number, total: number): void {
+      const ev = new ProgressEvent(type, {
+        lengthComputable: total > 0,
+        loaded,
+        total,
+      });
+      ev.isTrusted = true;
+      dispatch(this._upload, ev);
     }
     /** `send()` of a synchronous request (XHR 3.6.6): this thread sleeps in
      *  the op, and on waking there is no `loadstart`, no progress and no state
@@ -35393,15 +35537,23 @@ export function installDom(
       this._progress('loadend', size);
     }
     abort(): void {
-      const under = this._sent && this.readyState !== 4;
+      // a request under way ends in `abort`; one done is let go of with no
+      // event at all (XHR 3.6.7)
+      const under =
+        (this.readyState === 1 && this._sent) ||
+        this.readyState === 2 ||
+        this.readyState === 3;
       this._attempt += 1;
       this._controller?.abort();
       this._controller = null;
       if (under) this._fail('abort');
-      // where it ends, after the events (XHR 3.6.7)
       if (this.readyState === 4) {
         this._readyState = 0;
         this._sent = false;
+        this._response = null;
+        this._status = 0;
+        this._statusText = '';
+        this._responseURL = '';
       }
     }
     getResponseHeader(name: Any): string | null {
@@ -35502,16 +35654,30 @@ export function installDom(
     get responseXML(): null {
       return null;
     }
-    /** The request failed, timed out or was aborted: done, and said so. */
+    /** The request failed, timed out or was aborted: XHR 3.6.6's "request
+     *  error steps", done, then the upload's events where its body was still
+     *  going, then the request's own. */
     _fail(type: 'error' | 'timeout' | 'abort'): void {
+      xhrsUnderWay.delete(this);
+      clearTimer(this._timer);
+      this._timer = 0;
+      this._sent = false;
       this._status = 0;
       this._statusText = '';
+      this._responseURL = '';
       this._response = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._state(4);
-      this._progress(type);
-      this._progress('loadend');
+      if (!this._uploadDone) {
+        this._uploadDone = true;
+        if (this._uploadHeard) {
+          this._uploadProgress(type, 0, 0);
+          this._uploadProgress('loadend', 0, 0);
+        }
+      }
+      this._progress(type, { loaded: 0, total: 0 });
+      this._progress('loadend', { loaded: 0, total: 0 });
     }
     _state(state: number): void {
       this._readyState = state;
@@ -53129,6 +53295,24 @@ export function installDom(
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
+    // and the document's fetches: an `XMLHttpRequest` under way hears
+    // `abort` in a task of its own, which an `open()` before it takes back
+    // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)
+    for (const xhr of xhrsUnderWay) {
+      xhrsUnderWay.delete(xhr);
+      xhr._attempt += 1;
+      const attempt = xhr._attempt;
+      xhr._controller?.abort();
+      xhr._controller = null;
+      setTimer(
+        () => {
+          if (xhr._attempt === attempt && xhr._sent) xhr._fail('abort');
+        },
+        0,
+        [],
+        false,
+      );
+    }
   });
   /** CSSOM View, `resizeTo` / `resizeBy`: the window's content size at
    *  once, and a `resize` at the next frame. A view transition under way is skipped at its next
