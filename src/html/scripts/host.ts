@@ -13007,6 +13007,23 @@ export class DomHost {
     return out;
   }
 
+  /** A frame that shows another document keeps the focus where it had
+   *  it: the focused navigable is the frame's whatever document it shows,
+   *  so where the focus was in the one it leaves, or in a frame under it,
+   *  it is in the new one, as every engine keeps a focused frame focused
+   *  across its navigations. Left on the document that went, the next
+   *  `contentWindow.focus()` read it as another top-level window's, and
+   *  took nothing (WPT's insertparagraph-in-child-of-html). */
+  private _keepFocusIn(frame: Element, doc: Document): void {
+    const old = this._frames.get(frame);
+    const focused = this._s.focused;
+    if (!old || old === doc || !focused) return;
+    if (focused !== old && !this._isAbove(old, focused)) return;
+    this._s.focused = doc;
+    const top = this._topOf(old);
+    if (this._s.lastIn.get(top) === focused) this._s.lastIn.set(top, doc);
+  }
+
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
@@ -13015,6 +13032,7 @@ export class DomHost {
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -13817,6 +13835,7 @@ export class DomHost {
     // anything hears of the document, so no view can say it is loaded first.
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
+    this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
     this._frameAt.set(frame, address);

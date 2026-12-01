@@ -25230,6 +25230,41 @@ test('window.focus() of a frame’s window hands its document the focus and keep
   );
 });
 
+test('a frame that has the focus keeps it as it shows another document, whose window a script then focuses again', async () => {
+  // WPT's editing/other/insertparagraph-in-child-of-html: a frame focused,
+  // then sent to another document and its window focused again, keys the
+  // new document; the focus left on the document that went read as
+  // another top-level window's, and the second focus() took nothing
+  const { text, logs } = await hostedFrames(
+    '<iframe id="own" src="own.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("own"), r = [];' +
+      'onload = function () {' +
+      '  f.contentWindow.focus();' +
+      '  r.push(f.contentDocument.hasFocus(), document.activeElement.id);' +
+      '  f.addEventListener("load", function () {' +
+      '    f.contentWindow.focus();' +
+      '    r.push(f.contentDocument.querySelector("p").textContent, f.contentDocument.hasFocus(), document.activeElement.id);' +
+      '    document.getElementById("out").textContent = r.join(",");' +
+      '  }, { once: true });' +
+      '  f.src = "two.html";' +
+      '};' +
+      '</script>',
+    {
+      'own.html': '<!doctype html><p>one</p><script>var ready = 1;</script>',
+      'two.html': '<!doctype html><p>two</p><script>var ready = 2;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'true,own,two,true,own',
+    logs.join('\n'),
+  );
+});
+
 test('a frame the parser has only just put in takes the focus into its first about:blank, and the page’s activeElement is the frame', async () => {
   // WPT's focus/activeelement-after-immediately-focusing-same-site-iframe:
   // focused before anything read its document, which it has none of yet
