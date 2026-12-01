@@ -164,6 +164,7 @@ import {
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
+  INHERITS_EXPLICITLY,
 } from './css/cascade.js';
 import type {
   BelowReach,
@@ -13798,14 +13799,18 @@ export class HtmlViewNode extends Node {
         continue;
       }
       generated ||= pseudo;
+      // and, where what changes is not inherited, the children that take
+      // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
+      // the chain of them
       const stack: Element[] = [element];
       while (stack.length) {
         const at = stack.pop()!;
         if (reach.has(at)) continue;
         reach.add(at);
-        if (!inherits) continue;
-        for (const child of at.children)
-          if (isElement(child)) stack.push(child);
+        for (const child of at.children) {
+          if (!isElement(child)) continue;
+          if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
+        }
       }
     }
     return { reach, generated };

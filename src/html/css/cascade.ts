@@ -562,6 +562,18 @@ const UA_SCOPE = -1;
  *  `display: none`. Its starting style stands for the style it had. */
 export const UNRENDERED = Symbol('unrendered');
 
+/**
+ * The elements a declaration of theirs takes as `inherit`, whatever the
+ * property: what an animation of their parent changes reaches them where
+ * the property is not inherited too, `height: inherit` under a parent whose
+ * height runs (`HtmlViewNode._animationReach`). Noted as a style is
+ * computed, and never taken back: a mark too many restyles an element at
+ * its parent's frames, which comes to what it was.
+ */
+export const INHERITS_EXPLICITLY = new WeakSet<object>();
+
+const INHERIT_VALUE = /^\s*inherit\s*$/i;
+
 /** The name a rule for an element is filed under: a type selector's,
  *  lower-cased, which in an XML document leaves the matcher to tell `DIV` from
  *  `div` (`compoundKey`). */
@@ -9972,13 +9984,28 @@ export class Cascade {
         // a custom property in transition is read by what its style reads
         // it with a `var()` (CSS Properties and Values 1, 2.6): the style
         // is computed again with it at the animation origin, under the
-        // animations' own, and what else is in transition laid over it
+        // animations' own, and what else is in transition laid over it. So
+        // is a font size in transition, which every `em`, `ex` and `lh` of
+        // the element's measures (CSS Transitions 1, 3: the transition
+        // origin is a cascade origin), and a `rem` of the root's
         const custom = transitionedCustom(style);
-        if (custom) {
+        const sized =
+          style !== settled &&
+          style.fontSize !== settled.fontSize &&
+          !animated?.has('fontSize');
+        if (custom || sized) {
           const transitioned = style;
           const declarations: Declaration[] = [];
-          for (const [prop, value] of custom) {
+          for (const [prop, value] of custom ?? []) {
             declarations.push({ prop, value, important: false, custom: true });
+          }
+          if (sized) {
+            declarations.push({
+              prop: 'font-size',
+              value: '',
+              important: false,
+              computed: { fontSize: transitioned.fontSize },
+            });
           }
           style = this._cascadeStyle(
             el,
@@ -10950,6 +10977,9 @@ export class Cascade {
         );
       }
       return;
+    }
+    if (this._styling && INHERIT_VALUE.test(d.value)) {
+      INHERITS_EXPLICITLY.add(this._styling);
     }
     if (!d.vars) {
       applyDeclaration(style, parentStyle, d.prop, d.value, ctx);
