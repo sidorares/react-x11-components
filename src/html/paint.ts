@@ -152,6 +152,7 @@ import {
   isScroller,
   ownScroll,
   scrollBarsOf,
+  scrollStateOf,
   thumbRect,
   wheelScrolls,
 } from './layout/scroll.js';
@@ -2443,6 +2444,12 @@ function paintLayer(
   layer: ComputedStyle,
   image?: (layer: ComputedStyle) => void,
 ): void {
+  if (
+    layer.backgroundAttachment === 'local' &&
+    paintLocalLayer(ctx, box, options, layer, image)
+  ) {
+    return;
+  }
   // painted over the border box, inside what the border paints
   const area = layer.backgroundClip === 'border-area';
   if (area && !pushBorderArea(ctx, box, options)) return;
@@ -2450,6 +2457,94 @@ function paintLayer(
   if (image && layer.backgroundImage) image(layer);
   if (area) ctx.restore();
 }
+
+/**
+ * A `local` layer of a scroll container's background (CSS Backgrounds 3,
+ * 3.4): placed and painted in its scrollable overflow area where the scroll
+ * has it, as though that were the box's border box and padding box both,
+ * with the box's padding inside it for `content-box`, and cut to the box's
+ * padding box and its inner corners, since the overflow area does not reach
+ * the border (a `border-box` clip is a `padding-box` one). False where the
+ * box is no scroll container, which paints the layer as `scroll`.
+ */
+function paintLocalLayer(
+  ctx: PaintContext,
+  box: Frame,
+  options: PaintOptions,
+  layer: ComputedStyle,
+  image?: (layer: ComputedStyle) => void,
+): boolean {
+  if (!('el' in box) || !isScroller(box as Box)) return false;
+  if (!ctx.save || !ctx.restore || !ctx.clip || !ctx.beginPath) return false;
+  const scroller = box as Box;
+  const port = clipArea(box, options, paddingClipped(layer), true);
+  if (!port) return true;
+  const state = scrollStateOf(scroller);
+  const left = scroller.x + scroller.borderLeft;
+  const top = frameY(scroller) + scroller.borderTop;
+  const local: Frame = {
+    x: left - state.x,
+    y: top - state.y,
+    width: state.width,
+    height: state.height,
+    captionTop: 0,
+    captionBottom: 0,
+    borderTop: 0,
+    borderRight: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    padTop: scroller.padTop,
+    padRight: scroller.padRight,
+    padBottom: scroller.padBottom,
+    padLeft: scroller.padLeft,
+    style: layer,
+  };
+  const flat = squareCornered(layer);
+  ctx.save();
+  ctx.beginPath();
+  if (port.corners)
+    roundedRect(ctx, port.x, port.y, port.w, port.h, port.corners);
+  else ctx.rect!(port.x, port.y, port.w, port.h);
+  ctx.clip();
+  paintBackground(ctx, local, options, flat);
+  if (image && flat.backgroundImage) frameImages(ctx, local, options)(flat);
+  ctx.restore();
+  return true;
+}
+
+/** A layer whose `background-clip` is the padding box: where a `local`
+ *  layer is cut. */
+function paddingClipped(layer: ComputedStyle): ComputedStyle {
+  let style = PADDING_CLIPPED.get(layer);
+  if (!style) {
+    style = Object.create(layer) as ComputedStyle;
+    style.backgroundClip = 'padding-box';
+    PADDING_CLIPPED.set(layer, style);
+  }
+  return style;
+}
+
+const PADDING_CLIPPED = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** A layer with square corners and no border shape: a `local` layer's
+ *  areas, whose corners the cut to the padding box rounds. */
+function squareCornered(layer: ComputedStyle): ComputedStyle {
+  let style = SQUARE_CORNERED.get(layer);
+  if (!style) {
+    style = Object.create(layer) as ComputedStyle;
+    style.borderRadius = [0, 0, 0, 0];
+    style.borderRadiusY = null;
+    style.borderShape = null;
+    style.backgroundClip =
+      layer.backgroundClip === 'border-area'
+        ? 'border-box'
+        : layer.backgroundClip;
+    SQUARE_CORNERED.set(layer, style);
+  }
+  return style;
+}
+
+const SQUARE_CORNERED = new WeakMap<ComputedStyle, ComputedStyle>();
 
 /** A box's padding box in window coordinates. */
 function paddingBox(box: Box, options: PaintOptions): Rect {
