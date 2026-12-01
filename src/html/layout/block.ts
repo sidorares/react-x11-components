@@ -15227,6 +15227,8 @@ function stuck(
   // where both insets leave the sticky view rectangle shorter than the box,
   // the end one gives way until it is as long as the box (CSS Position 3,
   // 3.4): a box taller than what `top` and `bottom` leave still moves
+  // — the end in its containing block's direction, which across a
+  // right-to-left one is the left (`startWins` false there)
   if (
     start !== null &&
     end !== null &&
@@ -15234,7 +15236,8 @@ function stuck(
     Number.isFinite(end) &&
     portSize - start - end < size
   ) {
-    end = portSize - start - size;
+    if (startWins) end = portSize - start - size;
+    else start = portSize - end - size;
   }
   let byStart = 0;
   if (start !== null && Number.isFinite(start) && at < portAt + start) {
