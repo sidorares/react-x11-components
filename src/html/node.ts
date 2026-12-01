@@ -869,6 +869,11 @@ export interface OffsetRect {
   y: number;
   width: number;
   height: number;
+  /** Its first fragment's border edge from the document's corner, as layout
+   *  put it before a transform or a scroll moved it: an `<img>`'s `x` and
+   *  `y` (CSSOM View 8). */
+  pageX: number;
+  pageY: number;
 }
 
 /**
@@ -11107,8 +11112,10 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     const width = own.all.width / s;
     const height = own.all.height / s;
+    const pageX = own.first.x / s;
+    const pageY = own.first.y / s;
     if (tagOf(element) === 'body') {
-      return { parent: null, x: 0, y: 0, width, height };
+      return { parent: null, x: 0, y: 0, width, height, pageX, pageY };
     }
     let parent = offsetParentOf(box, element);
     const at = this._offsetFrom(tree, parent);
@@ -11124,7 +11131,15 @@ export class HtmlViewNode extends Node {
       }
       parent = next;
     }
-    return { parent: parent?.el ?? null, x: x / s, y: y / s, width, height };
+    return {
+      parent: parent?.el ?? null,
+      x: x / s,
+      y: y / s,
+      width,
+      height,
+      pageX,
+      pageY,
+    };
   }
 
   /** The point an offset parent measures the offsets from, in device

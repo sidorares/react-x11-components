@@ -19805,6 +19805,31 @@ test('a document with no doctype is in quirks mode, and its scrolling element is
   );
 });
 
+test("an <img>'s x and y are where layout put its box, and the point methods hold their arguments to WebIDL's", async () => {
+  // WPT cssom-view-img-attributes-001, image-x-y-zoom, elementFromPoint-
+  // parameters, caretPositionFromPoint and escape
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 8px"><div style="height: 20px"></div>' +
+      '<img id="i" style="display: block; width: 10px; height: 10px; position: relative; top: 5px; transform: scale(3)">' +
+      '<img id="n" style="display: none"><p id="out"></p><script>' +
+      'var i = document.getElementById("i"), n = document.getElementById("n"), r = [i.x, i.y, n.x, n.y];' +
+      'function throws(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+      'r.push(throws(function () { document.elementFromPoint(); }));' +
+      'r.push(throws(function () { document.elementsFromPoint(0); }));' +
+      'r.push(throws(function () { document.elementFromPoint(0, Infinity); }));' +
+      'r.push(throws(function () { document.caretPositionFromPoint("foo", 5); }));' +
+      'r.push(throws(function () { CSS.escape(); }));' +
+      'r.push(throws(function () { document.elementFromPoint(1, 1); }), document.caretRangeFromPoint() !== undefined);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('the viewport snaps where the root makes it a snap container, and again where the area it was snapped to stops being one', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>html { scroll-snap-type: y mandatory }' +

@@ -9140,7 +9140,7 @@ export class DomHost {
         this.flush();
         const r = this._handle.offsetRect(this._element(a));
         return r
-          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height}`
+          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`
           : '';
       }
       // every name a style has an attribute for, a computed style's list
