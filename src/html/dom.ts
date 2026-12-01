@@ -4437,8 +4437,10 @@ function quirksDoctype(value: string): boolean {
   if (pub === undefined) return false;
   if (QUIRKS_EXACT.has(pub)) return true;
   if (QUIRKS_PREFIXES.some((prefix) => pub.startsWith(prefix))) return true;
+  // an empty system identifier is as good as none, as every engine has
+  // it (WPT's doctype-system-identifier-distinction)
   return (
-    sys === undefined &&
+    !sys &&
     (pub.startsWith('-//w3c//dtd html 4.01 frameset//') ||
       pub.startsWith('-//w3c//dtd html 4.01 transitional//'))
   );
