@@ -109,6 +109,7 @@ import {
   boxSpecified,
 } from './box-specified.js';
 import { closingParen } from './vars.js';
+import { contentSpecified } from './content-specified.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
 
@@ -262,6 +263,17 @@ export function specifiedValue(
   prop: string,
   value: string,
 ): string | null | undefined {
+  // generated content, whose `attr()` is an item of its own as much as a
+  // substitution (`content-specified.ts`)
+  if (
+    prop.toLowerCase() === 'content' &&
+    !/(?<![\w-])(?:var|env|ident|if|sibling-index|sibling-count)\(/i.test(
+      value,
+    ) &&
+    !CSS_WIDE.test(value.trim().toLowerCase())
+  ) {
+    return contentSpecified(value.trim(), specifiedValue, declarationTaken);
+  }
   // a value that is only known once it is substituted, or a keyword
   // every property takes, is kept as written
   if (
