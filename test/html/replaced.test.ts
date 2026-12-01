@@ -1887,6 +1887,50 @@ metric(
 );
 
 metric(
+  "a drawing's element masked by a fetched image is masked by its tiles",
+  async () => {
+    // CSS Masking 1, 7.2: an image layer of a drawing's element was a
+    // transparent one, and the element drew nothing. Its tiles are the
+    // document's to draw, at the image's own size, placed and repeated in
+    // the fill box, which a rule may size (WPT mask-repeat-1-svg,
+    // mask-repeat-2-svg, mask-position-1a-svg)
+    const square = svgBytes(
+      `<svg ${SVG_NS} width="10" height="10">` +
+        '<rect width="10" height="10" fill="#0000ff"/></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'rect{mask-image:url(square.svg)}' +
+        '.n{mask-repeat:no-repeat}.p{mask-position:10px 0}' +
+        '.c{width:30px;height:20px;mask-position:right top}</style>' +
+        '<svg width="120" height="20">' +
+        '<rect class="n" width="30" height="20" fill="#00ff00"/>' +
+        '<rect x="30" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="n p" x="60" width="30" height="20" fill="#00ff00"/>' +
+        // a box a rule sizes, which its attributes do not
+        '<rect class="n c" x="90" fill="#00ff00"/>' +
+        '</svg>',
+      { 'square.svg': square },
+      100,
+    );
+    await act();
+    await act();
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 5, 5, '#00ff00', { message: 'the one tile' });
+    await expectPixel(ctx, 15, 5, '#ffffff', { message: 'not repeated' });
+    await expectPixel(ctx, 5, 15, '#ffffff', { message: 'nor down' });
+    await expectPixel(ctx, 45, 15, '#00ff00', { message: 'repeated' });
+    await expectPixel(ctx, 65, 5, '#ffffff', { message: 'before its place' });
+    await expectPixel(ctx, 75, 5, '#00ff00', { message: 'placed' });
+    await expectPixel(ctx, 95, 5, '#ffffff', { message: 'not at the left' });
+    await expectPixel(ctx, 115, 5, '#00ff00', {
+      message: 'at the right of the box a rule sizes',
+    });
+  },
+);
+
+metric(
   "a group's stroke-box is what it holds with their strokes, through their transforms",
   async () => {
     // SVG 2, 8.10: a container's stroke bounding box is the union of what

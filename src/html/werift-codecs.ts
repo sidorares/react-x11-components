@@ -1,9 +1,9 @@
 // Where werift's codec negotiation differs from a browser's, and what the
-// adapter (`./werift.ts`) does about each. Three are werift's choices of
-// codecs, made inside its transceiver manager, so the adapter narrows or
-// widens what werift made there (`keepPreferredCodecs`) or around its
-// `createOffer` (`reofferCodecs`); the rest is the remote SDP, which is put
-// as werift reads it before it is handed over (`asWeriftReads`).
+// adapter (`./werift.ts`) does about each. Two are werift's choices of
+// codecs, made inside its transceiver manager, so the adapter narrows what
+// werift made there (`keepPreferredCodecs`); the rest is the remote SDP,
+// which is put as werift reads it before it is handed over
+// (`asWeriftReads`).
 // docs/prd-webrtc.md has the table, with the werift issue for each.
 //
 // None of it changes an offer that nothing asked to change: a transceiver
@@ -165,69 +165,6 @@ export function keepPreferredCodecs(pc: unknown): void {
     refresh.call(this, t, remote);
     t.codecs = narrowToPreferences(t.codecs, PREFERRED.get(t));
   };
-}
-
-/** The payload types an m-section may give a codec, in the order a free
- *  one is taken: the dynamic range, then the low one Chrome uses. */
-function* dynamicTypes(): Generator<number> {
-  for (let pt = 96; pt <= 127; pt++) yield pt;
-  for (let pt = 35; pt <= 63; pt++) yield pt;
-}
-
-/**
- * A subsequent offer's codecs (JSEP 5.2.2, RFC 8829): what the last
- * negotiation kept, at the payload types it kept them at, then every other
- * codec the transceiver supports — `full`, as an initial offer has them —
- * with a payload type no other codec has, each rtx carrying its codec's
- * payload type here. werift 0.26 offers the negotiated codecs alone, so a
- * connection could never move to a codec the first answer left out
- * (werift#818). `make` copies a codec at another payload type.
- */
-export function reofferCodecs(
-  negotiated: WCodecLike[],
-  full: WCodecLike[],
-  make: (c: WCodecLike, payloadType: number, parameters?: string) => WCodecLike,
-): WCodecLike[] {
-  const out = [...negotiated];
-  const used = new Set(out.map((c) => c.payloadType));
-  const free = (wanted: number | undefined): number | null => {
-    if (wanted !== undefined && !used.has(wanted)) return wanted;
-    for (const pt of dynamicTypes()) if (!used.has(pt)) return pt;
-    return null;
-  };
-  // each media codec of `full`, at the payload type it has in `out`
-  const here = new Map<number | undefined, number>();
-  for (const c of full) {
-    if (AUXILIARY.has(nameOf(c))) continue;
-    const match = out.find(
-      (n) => !AUXILIARY.has(nameOf(n)) && sameFormat(c, n),
-    );
-    if (match?.payloadType !== undefined) {
-      here.set(c.payloadType, match.payloadType);
-      continue;
-    }
-    const pt = free(c.payloadType);
-    if (pt === null) continue;
-    used.add(pt);
-    out.push(pt === c.payloadType ? c : make(c, pt));
-    here.set(c.payloadType, pt);
-  }
-  for (const c of full) {
-    if (nameOf(c) !== 'rtx') continue;
-    const apt = aptOf(c);
-    const target = apt === null ? undefined : here.get(apt);
-    if (target === undefined) continue;
-    if (out.some((n) => nameOf(n) === 'rtx' && aptOf(n) === target)) continue;
-    const pt = free(c.payloadType);
-    if (pt === null) continue;
-    used.add(pt);
-    out.push(
-      pt === c.payloadType && apt === target
-        ? c
-        : make(c, pt, (c.parameters ?? '').replace(/apt=\d+/, `apt=${target}`)),
-    );
-  }
-  return out;
 }
 
 /** The payload types RFC 3551 gives a format, which an m-section may list

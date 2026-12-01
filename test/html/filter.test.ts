@@ -1746,3 +1746,50 @@ test('a primitive reads the result it names, the one before for a name nothing m
   assert.deepStrictEqual(composed.at(10, 50), [255, 0, 0, 255]);
   assert.deepStrictEqual(composed.at(40, 50), [0, 0, 0, 0], 'out of the flood');
 });
+
+test('a negative stdDeviation is none on its axis, leaving the input as it was there, as every engine draws it', () => {
+  // css/filter-effects/feGaussianBlur-negative-deviation.svg and
+  // feDropShadow-negative-deviation.svg: since #2251 ran the filter, a
+  // negative deviation drew nothing at all
+  for (const blur of ['-1', '-1 -1']) {
+    const f = filtered(
+      `<svg><filter id="f"><feGaussianBlur stdDeviation="${blur}"/></filter></svg>`,
+    );
+    assert.ok(f && f !== 'none');
+    assert.deepStrictEqual(f.at(10, 10), [255, 0, 0, 255], blur);
+    assert.deepStrictEqual(f.at(90, 90), [0, 128, 0, 255], blur);
+  }
+  // one axis blurred and the other not: the edge across stays sharp
+  const across = filtered(
+    '<svg><filter id="f"><feGaussianBlur stdDeviation="-1 4"/></filter></svg>',
+  );
+  assert.ok(across && across !== 'none');
+  assert.deepStrictEqual(across.at(49, 50), [255, 0, 0, 255]);
+  assert.deepStrictEqual(across.at(50, 50), [0, 128, 0, 255]);
+  const shadow = filtered(
+    '<svg><filter id="f"><feDropShadow stdDeviation="-1" dx="0" dy="0"/></filter></svg>',
+  );
+  assert.ok(shadow && shadow !== 'none');
+  assert.deepStrictEqual(shadow.at(10, 10), [255, 0, 0, 255]);
+});
+
+test("a drawing's empty shape is not rendered, and nor is the result of the filter it names", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // css/filter-effects/svg-empty-element-with-filter-001: since #2251 ran
+  // the filter, a flood over a rect of no size covered the drawing
+  const result = await drawn(
+    '<svg width="100" height="100" style="display:block">' +
+      '<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">' +
+      '<feFlood flood-color="#ff0000"/></filter>' +
+      '<rect x="10" y="10" width="0" height="0" filter="url(#f)"/>' +
+      '<circle cx="40" cy="40" r="0" filter="url(#f)"/>' +
+      '<path d="" filter="url(#f)"/>' +
+      '<polygon points="" filter="url(#f)"/>' +
+      '<rect x="80" y="80" width="10" height="10" fill="#0000ff"/>' +
+      '</svg>',
+  );
+  await waitForPixel(result.ctx, 85, 85, '#0000ff', { message: 'drawn' });
+  await expectPixel(result.ctx, 50, 50, '#ffffff', {
+    message: 'no flood of an empty shape',
+  });
+});
