@@ -13588,12 +13588,16 @@ export class DomHost {
         // event steps as it is put in (HTML 4.8.5, "process the iframe
         // attributes" with initialInsertion), before the script that put it
         // in goes on: a page that sets `onload` after it hears the next
-        // document's, a form's submission into the frame among them
+        // document's, a form's submission into the frame among them. Its
+        // address matches `about:blank` with no `src`, an empty one, and
+        // one of `about:blank` with a query or a fragment alike
         if (
           inserted &&
           !src &&
           frame.name === 'iframe' &&
-          frame.attribs.src === undefined
+          (frame.attribs.src === undefined ||
+            frame.attribs.src === '' ||
+            /^about:blank(?:[?#]|$)/i.test(frame.attribs.src.trim()))
         )
           loaded();
         else setTimeout(loaded, 0);

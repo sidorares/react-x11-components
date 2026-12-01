@@ -9846,12 +9846,19 @@ test('an iframe with nothing to load hears its load as it is put in, so a submis
       'r.push("after");' +
       'var b = document.createElement("iframe"); b.onload = function () { r.push("b"); };' +
       'c.appendChild(b); r.push("appended");' +
+      // and one whose src is empty, or about:blank with or without a query
+      // or a fragment, whose address matches about:blank as much
+      '["", "about:blank", "about:blank#foo", "about:blank?foo"].forEach(function (src) {' +
+      '  var f = document.createElement("iframe"); f.src = src;' +
+      '  f.onload = function () { r.push("[" + src + "]"); };' +
+      '  c.appendChild(f); r.push("+");' +
+      '});' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'attribute|after|b|appended',
+    'attribute|after|b|appended|[]|+|[about:blank]|+|[about:blank#foo]|+|[about:blank?foo]|+',
   );
 });
 
