@@ -15121,6 +15121,18 @@ function stuck(
   end: number | null,
   startWins: boolean,
 ): number {
+  // where both insets leave the sticky view rectangle shorter than the box,
+  // the end one gives way until it is as long as the box (CSS Position 3,
+  // 3.4): a box taller than what `top` and `bottom` leave still moves
+  if (
+    start !== null &&
+    end !== null &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    portSize - start - end < size
+  ) {
+    end = portSize - start - size;
+  }
   let byStart = 0;
   if (start !== null && Number.isFinite(start) && at < portAt + start) {
     const room = cbAt + cbSize - (at + size + marginEnd);

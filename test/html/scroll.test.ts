@@ -1517,6 +1517,31 @@ test("a scroll container's sticky boxes keep to it where it is scrolled to, as C
   assert.deepEqual(tops(), [0, 5, 120, 90], 'laid out again');
 });
 
+test('a sticky box taller than what its top and bottom leave gives way at its bottom inset', async () => {
+  // CSS Position 3, 3.4: where both insets leave the sticky view rectangle
+  // shorter than the box, the end one is reduced until it is not; held to
+  // both, the box stood where the flow put it (WPT's
+  // position-sticky-top-and-bottom-overconstrained, its numbers)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{height:100px;overflow:auto;position:relative}' +
+      '.p{height:200px}#t{position:sticky;top:20px;bottom:0;height:200px}' +
+      '</style><div id="s"><div class="p"></div><div id="t"></div>' +
+      '<div class="p"></div></div>',
+    300,
+  );
+  for (const [y, want] of [
+    [0, 20],
+    [160, 180],
+    [220, 240],
+    [500, 400],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { y });
+    await act();
+    const top = node.elementRect(el(node, 't'))!.y + y;
+    assert.equal(Math.round(top), want, `scrolled to ${y}`);
+  }
+});
+
 test('a sticky table cell keeps inside its table, not its row', async () => {
   // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
   // third row's cell sticky at 25px, its table ending at 300px
