@@ -5043,6 +5043,19 @@ listens for a message**: an `--import` still running holds back core's pane
 entry, and a listener starts reading the IPC channel and takes the hello
 the entry waits for. `BROWSER_SPARE_PANE=0` turns it off.
 
+**A restored session starts the tab shown first** (`tab-start.ts`). Every
+tab mounted its pane in one render, so six restored tabs forked six
+processes at once and the tab shown asked for its page behind the five
+nobody could see, two seconds later than alone. A restored tab that is not
+shown is held, its pane not mounted, and the held tabs start one at a time,
+nearest the shown one first, each once the tabs starting before it have
+had their first `finish` or `stop` and a second more, or ten seconds
+whatever they have done. Two things are load-bearing. **The tab shown is
+never held**: the reducer starts it after every action (`shown`), so
+anything new that changes which tab shows goes through the reducer. And
+**a held tab has no page to tell it its title**, so the session keeps each
+tab's (`SavedTab.title`) and the strip shows it until the page says one.
+
 **`<Html scripts>` runs a page's scripts in a context of their own, and
 what keeps them there is a few rules** (`src/html/scripts/`,
 docs/prd-html-scripts.md). The engine is a `node:vm` context a document —
