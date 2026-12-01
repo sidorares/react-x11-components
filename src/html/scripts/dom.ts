@@ -38358,7 +38358,7 @@ export function installDom(
   const workerScript = (
     url: Any,
     made: string,
-  ): { resolved: string; source: string | null } => {
+  ): { resolved: string; source: string | null; refused?: boolean } => {
     const href = str(url);
     if (href.startsWith('blob:')) {
       const blob = blobUrls.get(href);
@@ -38373,17 +38373,39 @@ export function installDom(
         source: new TextDecoder().decode(blob._bytes),
       };
     }
-    const resolved = new URL(href, location.href).href;
+    // a URL that does not parse is the constructor's to throw (HTML
+    // 10.2.6.3, step 6), and one of another origin is a fetch that fails,
+    // told as the worker's `error` (10.2.4, "run a worker")
+    let resolved: string;
+    try {
+      resolved = new URL(href, location.href).href;
+    } catch {
+      throw new DOMException(
+        `Failed to construct '${made}': The URL '${href}' is invalid.`,
+        'SyntaxError',
+      );
+    }
     // a `data:` script is any document's, and runs at an origin of none
     // (HTML 10.2.5.1, "fetch a classic worker script")
     if (/^data:/i.test(resolved)) return { resolved, source: null };
     if (new URL(resolved).origin !== location.origin) {
-      throw new DOMException(
-        `Failed to construct '${made}': Script at '${resolved}' cannot be accessed from origin '${location.origin}'.`,
-        'SecurityError',
-      );
+      return { resolved, source: null, refused: true };
     }
     return { resolved, source: null };
+  };
+  /** A worker whose script could not be fetched hears a plain `error` a
+   *  task later, and nothing is started for it. */
+  const failWorker = (target: Any): void => {
+    setTimer(
+      () => {
+        const ev = new Event('error');
+        ev.isTrusted = true;
+        dispatch(target, ev);
+      },
+      0,
+      [],
+      false,
+    );
   };
   /**
    * A transform's options posted to its worker (WebRTC Encoded Transform,
@@ -38415,7 +38437,16 @@ export function installDom(
     _id = 0;
     constructor(url: Any, options: Any = {}) {
       super();
-      const { resolved, source } = workerScript(url, 'Worker');
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Worker': 1 argument required, but only 0 present.",
+        );
+      }
+      const { resolved, source, refused } = workerScript(url, 'Worker');
+      if (refused) {
+        failWorker(this);
+        return;
+      }
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
       const credentials = options?.credentials;
@@ -38507,14 +38538,24 @@ export function installDom(
     };
     return port;
   };
+  /** Each `SharedWorker`'s port, read through its readonly attribute. */
+  const SHARED_PORTS = new WeakMap<object, Any>();
   class SharedWorker extends EventTarget {
-    readonly port: Any;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.",
+        );
+      }
+      // `(DOMString or WorkerOptions)`: anything but an object, null and
+      // undefined is the name, as a string (Web IDL 3.2.24)
       const named =
-        typeof options === 'string' || options === undefined
-          ? { name: options ?? '' }
-          : (options ?? {});
+        options === undefined || options === null
+          ? { name: '' }
+          : typeof options === 'object' || typeof options === 'function'
+            ? options
+            : { name: str(options) };
       const name = str(named.name ?? '');
       // the dictionary's members, an enum each, read as Web IDL reads them
       const member = (
@@ -38558,23 +38599,19 @@ export function installDom(
         extendedLifetime,
         sameSiteCookies,
       ]);
-      const { resolved, source } = workerScript(url, 'SharedWorker');
+      const { resolved, source, refused } = workerScript(url, 'SharedWorker');
+      if (refused) {
+        SHARED_PORTS.set(this, new MessagePort());
+        failWorker(this);
+        return;
+      }
       const key = `${resolved}\u0000${name}`;
       let id = sharedThreads.get(key);
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        this.port = new MessagePort();
-        setTimer(
-          () => {
-            const ev = new Event('error');
-            ev.isTrusted = true;
-            dispatch(this, ev);
-          },
-          0,
-          [],
-          false,
-        );
+        SHARED_PORTS.set(this, new MessagePort());
+        failWorker(this);
         return;
       }
       if (id === undefined) {
@@ -38598,12 +38635,17 @@ export function installDom(
       sharedWorkersOf.get(id)!.add(this);
       const c = ++connections;
       const thread = id;
-      this.port = wirePort(
+      const port = wirePort(
         (d) => call('workerPost', thread, JSON.stringify({ c, d })),
         threadAcross(thread),
       );
-      sharedPorts.set(c, this.port);
+      SHARED_PORTS.set(this, port);
+      sharedPorts.set(c, port);
       call('workerPost', thread, JSON.stringify({ c, connect: true }));
+    }
+    /** `[SameObject] readonly attribute MessagePort port`. */
+    get port(): Any {
+      return SHARED_PORTS.get(this);
     }
   }
   Object.defineProperty(SharedWorker.prototype, 'onerror', {
