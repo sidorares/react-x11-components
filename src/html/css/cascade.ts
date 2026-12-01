@@ -3786,8 +3786,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // and its first legend, told as a change of it (`legendMovedIn`)
   disabled: ['a:disabled', 'a:type'],
   enabled: ['a:disabled', 'a:type'],
-  required: ['a:required'],
-  optional: ['a:required'],
+  // and the type, which says whether `required` applies at all
+  required: ['a:required', 'a:type'],
+  optional: ['a:required', 'a:type'],
   'read-only': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'read-write': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'placeholder-shown': ['a:placeholder', 'a:value', 'a:type', 'a:-rx-form'],
