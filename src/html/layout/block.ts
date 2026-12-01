@@ -2117,6 +2117,10 @@ function layoutDocumentPass(
     if (!child.el || !isRootElement(child.el)) continue;
     child.percentHeightBase = viewportHeight;
     if (readsPercentHeight(child.style)) readsViewportHeight = true;
+    // and a quirks-mode root element that fills it (`quirkFill`)
+    if (quirkHeights.any && quirkFill(child) !== null) {
+      readsViewportHeight = true;
+    }
   }
   const flow = layoutChildren(root, ctx, floats, root.contentY, contentWidth);
   const aside = ctx.setAside;
@@ -6379,6 +6383,48 @@ function quirkBase(box: Box): number {
   return QUIRK_BASE.get(box) ?? box.percentHeightBase;
 }
 
+/**
+ * The border-box height a quirks-mode document's root element and its body
+ * are at least (Quirks Mode Standard 3.6 and 3.7): the root element the
+ * viewport's height less its margins, and the body the root element's
+ * content height less its own margins — where each is in the flow, `auto`
+ * tall and horizontal, and the body the root element's child. Definite, so
+ * a percentage or a `stretch` in the body is of it: `height: 100%` there is
+ * the viewport's height less the body's margins, as in every engine. Null
+ * for any other box.
+ */
+function quirkFill(box: Box): number | null {
+  const style = box.style;
+  const el = box.el;
+  if (
+    el === null ||
+    box.kind !== 'block' ||
+    box.isFloat ||
+    isInlineLevel(box) ||
+    style.height !== AUTO ||
+    style.heightKeyword !== null ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.writingMode !== 'horizontal-tb'
+  ) {
+    return null;
+  }
+  const parent = box.parent;
+  if (parent === null) return null;
+  if (isRootElement(el)) {
+    if (parent.parent !== null) return null;
+    const viewport = box.percentHeightBase;
+    if (!Number.isFinite(viewport)) return null;
+    return Math.max(0, viewport - box.marginTop - box.marginBottom);
+  }
+  if (tagOf(el) !== 'body' || !parent.el || !isRootElement(parent.el)) {
+    return null;
+  }
+  const inside = percentBaseInside(parent);
+  if (!Number.isFinite(inside)) return null;
+  return Math.max(0, inside - box.marginTop - box.marginBottom);
+}
+
 /** What the quirk would hand a box whose `height` is a percentage, where
  *  its containing block's height is `auto` (`quirkBase`): kept apart from
  *  `percentHeightBase`, since only such a box takes it — its children
@@ -6395,6 +6441,10 @@ export function percentBaseInside(box: Box): number {
   if (!box.el && !box.pseudo) return box.percentHeightBase;
   const resolved = specifiedHeight(box);
   if (resolved === null) {
+    // the height a quirks-mode document's root element or body fills is
+    // definite, as a browser takes it (`quirkFill`)
+    const fill = quirkHeights.any ? quirkFill(box) : null;
+    if (fill !== null) return Math.max(0, fill - box.verticalExtra);
     // a height `aspect-ratio` gives from a width is as definite as the width
     const ratio = ratioHeight(box);
     if (ratio === null) return NaN;
@@ -7270,6 +7320,12 @@ export function finishHeight(box: Box, contentHeight: number): void {
   // Tables 3, "computing the table height"): `max-height: 0` ended a
   // table's box at its padding, over its rows
   box.height = box.kind === 'table' ? Math.max(clamped, content) : clamped;
+  // the root element fills the viewport and the body the root element in a
+  // quirks-mode document (`quirkFill`)
+  if (specified === null && quirkHeights.any) {
+    const fill = quirkFill(box);
+    if (fill !== null) box.height = Math.max(box.height, fill);
+  }
   // in a row of columns a spanner ends, its part of that height
   const row = specified !== null && columned.any ? ROW_HEIGHT.get(box) : null;
   if (row) {
