@@ -1293,3 +1293,34 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array {
   }
   return out;
 }
+
+test("a page's header names go in the case it gave them, and the network's as HTTP writes them", async (t) => {
+  let raw: string[] = [];
+  const server = createServer((req, res) => {
+    raw = req.rawHeaders;
+    res.end('ok');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const response = await new HtmlNetwork().request(
+    {
+      url: `${base}/a`,
+      method: 'GET',
+      headers: [
+        ['X-Empty', ''],
+        ['content-TYPE', 'x/x'],
+      ],
+      body: null,
+      referrer: `${base}/page`,
+    },
+    `${base}/page`,
+    new AbortController().signal,
+  );
+  assert.equal(response.status, 200);
+  const names = raw.filter((_, i) => i % 2 === 0);
+  for (const name of ['X-Empty', 'content-TYPE', 'User-Agent', 'Referer']) {
+    assert.ok(names.includes(name), `${name} in ${names.join(', ')}`);
+  }
+});

@@ -9447,6 +9447,9 @@ A `StaticRange` that is no range — reversed, or past its node's end — lights
 nothing.
 A live range follows the tree as it changes; a highlight with no rule is not
 drawn, since a custom highlight has no look of its own.
+`::highlight(*)` styles every custom highlight beneath that highlight's own
+rules, which win over it wherever they stand in the sheet, so a highlight no
+rule names takes the universal one's look.
 A highlight that holds a replaced element whole — an image, an `<svg>`, a
 canvas — lays its background over the element's content box, as written, so an
 opaque one hides the image and a translucent one tints it.
