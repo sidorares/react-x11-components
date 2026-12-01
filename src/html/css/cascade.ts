@@ -159,6 +159,7 @@ import {
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
 import {
+  motionAgain,
   ANCHOR_SIZE_UNSET,
   animatedFields,
   applyDeclaration,
@@ -10487,6 +10488,7 @@ export class Cascade {
                   underOf(key),
                   record[key],
                   mode === 'accumulate',
+                  prop,
                 );
                 if (added !== undefined) outRecord[key] = added;
               }
@@ -10514,7 +10516,7 @@ export class Cascade {
               styleAt(lastFrame) as unknown as Record<string, unknown>
             )[key];
             for (let i = 0; i < times; i += 1) {
-              const added = addField(key, value, last, true);
+              const added = addField(key, value, last, true, prop);
               if (added === undefined) break;
               value = added;
             }
@@ -11191,6 +11193,9 @@ export class Cascade {
         unknown
       >;
       Object.assign(style, rest);
+      // the offset properties an animation runs are a passive record's,
+      // which the motion path is read from
+      if (rest.passive) motionAgain(style, ctx);
       if (anchorInsets) {
         style.anchorInsets = mergedAnchors(
           style.anchorInsets,
