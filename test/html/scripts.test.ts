@@ -2399,7 +2399,7 @@ test("a global's onerror is handed the error's message, file, line, column and e
       'window.onerror = function (message, source, line, column, error) {' +
       '  r.push(typeof message, message, source === location.href, line > 0, column > 0, error.message, this === window);' +
       '  return true; };' +
-      'addEventListener("error", function (e) { r.push(e.defaultPrevented);' +
+      'addEventListener("error", function (e) { r.push(e.defaultPrevented, e.isTrusted);' +
       '  document.getElementById("out").textContent = r.join("|"); });' +
       'setTimeout(function () { throw new Error("boom"); });' +
       '</script>',
@@ -2407,7 +2407,8 @@ test("a global's onerror is handed the error's message, file, line, column and e
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    'string|Uncaught Error: boom|true|true|true|boom|true|true',
+    // and the user agent's event, trusted (HTML 8.1.4.6)
+    'string|Uncaught Error: boom|true|true|true|boom|true|true|true',
   );
 });
 
@@ -3356,6 +3357,53 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   assert.equal(
     await settled(doc, 'out', (t) => t.includes('done'), 15000),
     'chunk:one |chunk:one two|done:one two',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var big = new Uint8Array(65535);' +
+      'var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'fetch("slow", { method: "POST", keepalive: true, body: big }).then(function (res) {' +
+      '  r.push("headers");' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" })["catch"](function (e) { return e.name; })' +
+      '    .then(function (x) { r.push(x); out(); return res.text(); });' +
+      '}).then(function () {' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" }).then(function () { r.push("after"); out(); });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        ...(request.url.endsWith('/slow')
+          ? {
+              chunks: (async function* () {
+                await held;
+                yield new TextEncoder().encode('x');
+              })(),
+            }
+          : {}),
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'headers|TypeError',
+    doc.logs.join('\n'),
+  );
+  release();
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('after'), 15000),
+    'headers|TypeError|after',
     doc.logs.join('\n'),
   );
 });
@@ -14002,6 +14050,41 @@ metric(
 );
 
 metric(
+  'an event timing entry’s target is the shadow host the event is retargeted to',
+  async () => {
+    // Event Timing 1, 4.3: the target retargeted against the document, so a
+    // press on a button in a shadow tree reads as its host, not null
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>';" +
+        'var done = false;' +
+        'function report() {' +
+        '  var fi = performance.getEntriesByType("first-input")[0];' +
+        '  if (done || !fi) return;' +
+        '  done = true;' +
+        "  document.getElementById('out').textContent = fi.name + ' ' + (fi.target === h);" +
+        '}' +
+        'new PerformanceObserver(report).observe({ type: "first-input" });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    await act(async () => {
+      const dx = rect.x + 5 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'pointerdown true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
@@ -24135,8 +24218,9 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
-        '<style>body { margin: 0 } div { height: 100px }</style>' +
+        '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
         '<div style="height: 200px"></div>' +
         '<div style="scroll-initial-target: nearest"></div>' +
         '<div style="height: 400px"></div>',

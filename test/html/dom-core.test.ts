@@ -504,3 +504,22 @@ test('a link’s rel is split on ASCII white space, which a vertical tab is not'
   );
   assert.deepEqual(out, [0, 1, 1]);
 });
+
+test('an element named for a property of Object.prototype is an element like any', async () => {
+  // WPT html/syntax/parsing/Object-prototype-names
+  const out = await inPage(
+    `return ['constructor', 'hasOwnProperty', '__proto__', 'toString'].map(
+       function (n) {
+         var html = document.createElement(n);
+         var xml = document.createElementNS('https://example.com/', n);
+         return [html.localName, html.constructor === HTMLUnknownElement,
+           xml.localName, xml.constructor === Element];
+       });`,
+  );
+  assert.deepEqual(out, [
+    ['constructor', true, 'constructor', true],
+    ['hasownproperty', true, 'hasOwnProperty', true],
+    ['__proto__', true, '__proto__', true],
+    ['tostring', true, 'toString', true],
+  ]);
+});

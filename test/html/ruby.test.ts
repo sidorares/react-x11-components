@@ -298,3 +298,38 @@ metric(
     assert.ok(Math.abs(spaced[0] - plain[0]) < 0.5, `${spaced} ${plain}`);
   },
 );
+
+metric(
+  'a base with nothing in its flow is a line of its strut, the annotation over it',
+  async () => {
+    // as a base of a no-break space is: Blink and Gecko make an empty base
+    // an inline box of nothing, which still takes its line (WPT's
+    // empty-ruby-base-container, ruby-base-container-float and -abs)
+    const page = (base: string) =>
+      '<p id=p style="font: 20px/3 sans-serif">a<ruby>' +
+      base +
+      '<rt>b</rt></ruby>c</p>';
+    const of = async (base: string) => {
+      const { node } = await render(page(base));
+      const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+      const at = {
+        base: column.base.height,
+        over: column.base.y - column.annotations[0].y,
+      };
+      cleanup();
+      return at;
+    };
+    const spaced = await of('<rb>&nbsp;</rb>');
+    for (const base of ['', '<span style="float:right">x</span>']) {
+      const empty = await of(base);
+      assert.ok(
+        Math.abs(empty.base - spaced.base) < 0.5,
+        `${base}: ${empty.base}`,
+      );
+      assert.ok(
+        Math.abs(empty.over - spaced.over) < 0.5,
+        `${base}: ${empty.over}`,
+      );
+    }
+  },
+);

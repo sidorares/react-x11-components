@@ -25,9 +25,11 @@ import {
 } from '../../src/html/scripts/script-origin.js';
 import {
   agentHeaders,
+  corpBlocked,
   nextHop,
   redirectTainted,
 } from '../../src/html/scripts/fetch-hops.js';
+import { registrableSite } from '../../src/html/scripts/agent-cluster.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -263,6 +265,65 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
     judgeScript('x', 'data:text/javascript,x', 'https://app.test', null, false)
       ?.muted,
     false,
+  );
+});
+
+test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
+  // Fetch 3.7: no header, a value it does not know and `cross-origin` keep
+  // nothing; `same-origin` keeps it from every other origin; `same-site`
+  // from another site, and from an insecure origin over https
+  const corp = (value: string | null, from: string, url: string) =>
+    corpBlocked(
+      from,
+      url,
+      value === null ? [] : [['cross-origin-resource-policy', value]],
+      registrableSite,
+    );
+  const page = 'http://a.example.test';
+  assert.equal(corp(null, page, 'http://b.other.test/x'), false);
+  assert.equal(corp('cross-origin', page, 'http://b.other.test/x'), false);
+  assert.equal(corp('Same-Origin', page, 'http://b.other.test/x'), false);
+  assert.equal(corp('same-origin', page, `${page}/x`), false);
+  assert.equal(corp('same-origin', page, 'http://b.example.test/x'), true);
+  assert.equal(corp('same-site', page, 'http://b.example.test/x'), false);
+  assert.equal(corp('same-site', page, 'http://b.other.test/x'), true);
+  assert.equal(corp('same-site', page, 'https://b.example.test/x'), true);
+  assert.equal(
+    corp('same-site', 'https://a.example.test', 'http://b.example.test/x'),
+    false,
+  );
+  assert.equal(corp('same-origin', 'null', 'http://b.other.test/x'), true);
+
+  // and a page's no-cors fetch fails where it keeps the response, and a
+  // cors one is CORS's to decide
+  const { logs } = await scene(
+    `
+    (async () => {
+      for (const [name, mode] of [['no-cors', 'no-cors'], ['cors', 'cors']]) {
+        await fetch('${OTHER}kept', { mode }).then(
+          (r) => console.log(name, 'answered', r.type),
+          (e) => console.log(name, e.name),
+        );
+      }
+      console.log('done');
+    })();
+    `,
+    {
+      pages: {
+        [`${OTHER}kept`]: {
+          headers: [
+            ['cross-origin-resource-policy', 'same-origin'],
+            ['access-control-allow-origin', '*'],
+          ],
+          body: 'x',
+        },
+      },
+    },
+  );
+  await seen(logs, 'done');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (no-cors|cors)/.test(l)),
+    ['log: no-cors TypeError', 'log: cors answered cors'],
   );
 });
 
