@@ -676,8 +676,23 @@ export function uprightInMixed(cp: number): boolean {
 const UPRIGHT = Symbol('upright');
 
 /** Mark a run as set upright, drawn from `glyph`. */
-export function setUpright(run: TextRun, glyph: TextLayoutLike): void {
+export function setUpright(
+  run: TextRun,
+  glyph: TextLayoutLike,
+  /** How far along the line the glyph is drawn from its cell's middle: a
+   *  punctuation trimmed to half its cell keeps the half its ink is in. */
+  shift = 0,
+): void {
   (run as unknown as Record<symbol, TextLayoutLike>)[UPRIGHT] = glyph;
+  if (shift) (run as unknown as Record<symbol, number>)[SHIFT] = shift;
+}
+
+const SHIFT = Symbol('upright shift');
+
+/** How far along the line a run set upright draws its glyph from its
+ *  cell's middle (`setUpright`). */
+function uprightShiftOf(run: TextRun | undefined): number {
+  return (run && (run as unknown as Record<symbol, number>)[SHIFT]) || 0;
 }
 
 /** The glyph a run set upright is drawn from, or undefined for any other
@@ -693,6 +708,8 @@ export function uprightGlyphOf(
 export interface UprightCell {
   x: number;
   width: number;
+  /** How far along the line from the cell's middle its glyph is drawn. */
+  shift: number;
   /** Where its middle is down the frame, from the layout's origin. */
   middle: number;
   glyph: TextLayoutLike;
@@ -718,6 +735,7 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
       const own = glyph.lines[0];
       cells[i].push({
         x: line.x + run.x,
+        shift: uprightShiftOf(run.span),
         width: run.width,
         middle: own
           ? line.baseline + (own.descent - own.ascent) / 2
