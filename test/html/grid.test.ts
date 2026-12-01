@@ -2847,3 +2847,28 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
 });
+
+test("a row's automatic minimum is no less than an item's padding and borders, whatever a fixed maximum leaves", async () => {
+  // CSS Grid 1, 6.6: the automatic minimum is the item's content box's,
+  // which `minmax(auto, 0px)` cuts to nothing, and its edges are past it,
+  // as a column's are (WPT's css-grid/layout-algorithm/
+  // grid-minimum-size-grid-items-023 and -025, and grid-lanes'
+  // row-minimum-size-grid-items-002 and -003)
+  const grid = (id: string, item: string) =>
+    '<div style="display:grid;width:50px;height:50px;' +
+    'grid-template-columns:25px 25px;grid-template-rows:minmax(auto,0px)">' +
+    `<div style="${item}"></div><div id="${id}"></div></div>`;
+  const { node } = await render(
+    grid('padding', 'padding:5px 0') +
+      grid('border', 'border:solid 5px') +
+      grid('vertical', 'writing-mode:vertical-lr;padding:5px 0') +
+      grid('margin', 'margin:5px 0'),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['padding', 'border', 'vertical', 'margin'].map(
+      (id) => boxOf(el, id).height,
+    ),
+    [10, 10, 10, 10],
+  );
+});
