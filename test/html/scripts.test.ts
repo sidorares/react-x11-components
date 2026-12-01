@@ -10420,8 +10420,14 @@ test('an arrow key moves through a radio group in tree order, checking what it l
        const r = [];
        document.getElementById('f').addEventListener('change', (e) => r.push(e.target.id));
        document.getElementById('y').type = 'radio';
+       const n = document.createElement('input');
+       n.id = 'n';
+       n.type = 'radio';
+       n.setAttribute('form', 'f');
+       n.name = 'g';
+       document.getElementById('a').after(n);
        r.push(document.getElementById('x').checked, [...document.forms.f.elements].map((e) => e.id).join(''));
-       document.getElementById('a').focus();
+       document.forms.f.elements[0].focus();
        window.show = () => {
          document.getElementById('out').textContent = r.concat(document.activeElement.id).join('|');
        };
@@ -10430,15 +10436,19 @@ test('an arrow key moves through a radio group in tree order, checking what it l
     { pane: 300 },
   );
   await settle();
-  assert.equal(doc.text('out'), 'false|abc|a', doc.logs.join('\n'));
+  assert.equal(doc.text('out'), 'false|anbc|a', doc.logs.join('\n'));
   await userEvent.key(XK_RIGHT);
   await settle();
   await act(() => doc.run('show()'));
-  assert.equal(doc.text('out'), 'false|abc|c|c', doc.logs.join('\n'));
+  assert.equal(doc.text('out'), 'false|anbc|n|n', doc.logs.join('\n'));
   await userEvent.key(XK_RIGHT);
   await settle();
   await act(() => doc.run('show()'));
-  assert.equal(doc.text('out'), 'false|abc|c|a|a', doc.logs.join('\n'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|c', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
 });
 
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
