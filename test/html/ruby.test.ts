@@ -82,6 +82,27 @@ metric(
   },
 );
 
+metric(
+  'ruby-align: space-between spreads a base or an annotation out to its column, its one line too',
+  async () => {
+    // a line the column is wider than is justified, as text-align-last:
+    // justify sets one (CSS Ruby 1, 4.1; WPT's ruby-align-001 and -002)
+    const { node } = await render(
+      '<p id=p style="font: 20px/3 monospace">' +
+        '<ruby style="ruby-align:space-between"><rb>a b c</rb>' +
+        '<rt><span style="display:inline-block;width:200px"></span></rt></ruby></p>',
+    );
+    const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+    const lines =
+      (column.base.children[0] as LaidBox).lines ?? column.base.lines!;
+    const line = lines[0] as LineBox;
+    assert.ok(
+      Math.abs(line.x + line.width - (column.base.x + column.base.width)) < 1,
+      `the line runs from ${line.x} to ${line.x + line.width}, the base to ${column.base.x + column.base.width}`,
+    );
+  },
+);
+
 metric('ruby-position: under puts the annotation below its base', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif"><ruby style="ruby-position: under">b<rt>c</rt></ruby></p>',
@@ -312,5 +333,40 @@ metric(
       el.computedStyle(findById(el.document, 't')!)!['text-indent'],
       '0px',
     );
+  },
+);
+
+metric(
+  'a base with nothing in its flow is a line of its strut, the annotation over it',
+  async () => {
+    // as a base of a no-break space is: Blink and Gecko make an empty base
+    // an inline box of nothing, which still takes its line (WPT's
+    // empty-ruby-base-container, ruby-base-container-float and -abs)
+    const page = (base: string) =>
+      '<p id=p style="font: 20px/3 sans-serif">a<ruby>' +
+      base +
+      '<rt>b</rt></ruby>c</p>';
+    const of = async (base: string) => {
+      const { node } = await render(page(base));
+      const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+      const at = {
+        base: column.base.height,
+        over: column.base.y - column.annotations[0].y,
+      };
+      cleanup();
+      return at;
+    };
+    const spaced = await of('<rb>&nbsp;</rb>');
+    for (const base of ['', '<span style="float:right">x</span>']) {
+      const empty = await of(base);
+      assert.ok(
+        Math.abs(empty.base - spaced.base) < 0.5,
+        `${base}: ${empty.base}`,
+      );
+      assert.ok(
+        Math.abs(empty.over - spaced.over) < 0.5,
+        `${base}: ${empty.over}`,
+      );
+    }
   },
 );

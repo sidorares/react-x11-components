@@ -91,13 +91,13 @@ declare const performance: { now(): number };
 function initiatorOf(request: ResourceRequest): string {
   const tag = request.element ? tagOf(request.element) : '';
   if (tag === 'link') {
-    // a sheet's own `<link>`, and not an `@import` in what it holds
+    // what a `<link>` names itself, and not what the sheet it names
+    // imports or draws with, an `@import`, a font, an image
     const href = (request.element.attribs.href ?? '').trim();
     const own =
-      request.kind !== 'stylesheet' ||
-      (!!href &&
-        (request.url === href ||
-          request.url.split('#')[0].endsWith(href.replace(/^\.?\//, ''))));
+      !!href &&
+      (request.url === href ||
+        request.url.split('#')[0].endsWith(href.replace(/^\.?\//, '')));
     return own ? 'link' : 'css';
   }
   switch (request.kind) {
@@ -276,6 +276,12 @@ export interface HtmlScripts {
    * and `html` answer them.
    */
   redirects?: DocumentHop[];
+  /**
+   * Whether the document came from a prefetch its referrer's speculation
+   * rules made (`HtmlDocument.prefetched`), which its navigation entry says
+   * as `deliveryType: "navigational-prefetch"`. Default: no.
+   */
+  prefetched?: boolean;
   /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
@@ -798,6 +804,7 @@ export function useScriptedHtml(
     prefetch: config.prefetch,
     headers: config.headers ?? props.headers,
     redirects: config.redirects,
+    prefetched: config.prefetched,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

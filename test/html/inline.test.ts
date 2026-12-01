@@ -750,6 +750,31 @@ metric(
 );
 
 metric(
+  'a line the line at a time made is no line the engine cut, for a min-content width',
+  async () => {
+    // an inline-block after a word lays its paragraph out a piece at a
+    // time, and the engine says of each piece that its text wrapped, which
+    // was read as a cut by `text-overflow`: the word was taken whole, and a
+    // `min-content` box was as wide as its text, where it may break after a
+    // hyphen (or between an ideograph and a letter, as WPT's
+    // word-break-keep-all-011 has it in a face of its own)
+    const box = (inner: string) =>
+      '<style>body{margin:0}p{margin:0;font:16px sans-serif;width:min-content}</style>' +
+      `<p id="p">${inner}</p>`;
+    const one = await render(box('aaaa-bbbb'));
+    const plain = boxOf(view(one.node), 'p').width;
+    cleanup();
+    const { node } = await render(
+      box(
+        'aaaa-bbbb<span style="display:inline-block;width:1px;height:1px"></span>',
+      ),
+    );
+    const width = boxOf(view(node), 'p').width;
+    assert.ok(Math.abs(width - plain) < 0.5, `${width}, not ${plain}`);
+  },
+);
+
+metric(
   'a shrink-to-fit box that does not wrap is as wide as its line',
   async () => {
     // min(max(min-content, room), max-content) (CSS 2.1 10.3.5), and a line

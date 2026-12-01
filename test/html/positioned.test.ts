@@ -177,6 +177,32 @@ test('an absolute box that was inline-level ends where its line left the pen in 
   assert.deepStrictEqual(at('between', 'q'), [76, 0], 'before what follows it');
 });
 
+test("an absolute box that was inline-level with nothing before it starts past the first line's text-indent", async () => {
+  // where it would have stood in the flow: on the first line, which
+  // starts past its indent, with or without text after it, and not on a
+  // line after a forced break, nor where it was block-level (WPT's
+  // text-indent-with-absolute-pos-child)
+  const abs = (id: string, display = 'inline') =>
+    `<div id="${id}" style="display:${display};position:absolute;width:5px;height:5px"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0} div.c{width:100px;text-indent:20px;line-height:10px}' +
+      '.r{direction:rtl}</style>' +
+      `<div class="c" id="a">${abs('alone')}</div>` +
+      `<div class="c" id="b">${abs('before')}x</div>` +
+      `<div class="c" id="c">x<br>${abs('broken')}</div>` +
+      `<div class="c" id="d">${abs('block', 'block')}</div>` +
+      `<div class="c r" id="e">${abs('rtl')}</div>`,
+  );
+  const el = view(node);
+  const x = (id: string, block: string) => boxOf(el, id).x - boxOf(el, block).x;
+  assert.strictEqual(x('alone', 'a'), 20, 'alone');
+  assert.strictEqual(x('before', 'b'), 20, 'with text after it');
+  assert.strictEqual(x('broken', 'c'), 0, 'after a forced break');
+  assert.strictEqual(x('block', 'd'), 0, 'block-level');
+  const rtl = boxOf(el, 'rtl');
+  assert.strictEqual(rtl.x + rtl.width - boxOf(el, 'e').x, 80, 'right to left');
+});
+
 metric(
   'an absolute box that was inline-level is on a line of its own among blocks',
   async () => {
@@ -2491,6 +2517,25 @@ metric(
     assert.strictEqual(apart(), 4, 'and back');
   },
 );
+
+test("a scroll container's end padding is past where the flow has a relatively offset child, as well as where it went", async () => {
+  // CSS Overflow 3, 2.2: the alignment rectangle is laid out with no
+  // relative offsets, and the padding is past it. A child offset far up
+  // took its margin box with it, and the container scrolled no further
+  // than its padding box (WPT's css-overflow/scrollable-overflow-padding)
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}.s{width:100px;height:100px;overflow:scroll;' +
+      'padding:10px 5px;line-height:0}.s>div{position:relative}</style>' +
+      '<div class="s" id="down"><div style="width:0;height:200px;' +
+      'margin-bottom:50px;top:-1000px"></div></div>' +
+      '<div class="s" id="across"><div style="width:200px;height:0;' +
+      'margin-right:50px;left:-1000px"></div></div>',
+    300,
+  );
+  const state = (id: string) => el.scrollStateOf(findById(el.document, id)!);
+  assert.strictEqual(state('down')?.height, 270);
+  assert.strictEqual(state('across')?.width, 260);
+});
 
 metric(
   'under a vertical-rl root a fixed box is placed in the viewport as the pane has it scrolled, and takes the option that fits there',

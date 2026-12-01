@@ -82,6 +82,11 @@ test('a grid line has its number before its name and span first', () => {
   for (const value of ['0', 'span 0', 'i 2 i', '1 / 2 / 3 / 4 / 5']) {
     invalid('grid-area', value);
   }
+  // `span` takes a number or a name (WPT's css-grid/parsing/
+  // grid-area-invalid, grid-row-invalid and grid-column-invalid)
+  invalid('grid-row-end', 'span');
+  invalid('grid-column-end', 'sPaN');
+  invalid('grid-row', 'span / span');
 });
 
 test('the placement shorthands set their longhands and read back from them', () => {

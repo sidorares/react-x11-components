@@ -8266,10 +8266,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
 
   const column = (bases: Box[][], levels: (Box[] | undefined)[]): Box => {
     const box = new Box('block', null, anonymous(ruby.style, 'inline-block'));
+    // aligned as its base says, which inherits the ruby's where it says
+    // nothing of its own
+    const first = bases[0]?.[0];
     const base = new Box(
       'block',
       null,
-      rubyBlockStyle(anonymous, ruby.style, align),
+      rubyBlockStyle(
+        anonymous,
+        ruby.style,
+        first && first.kind !== 'text'
+          ? passiveValue(first.style.passiveInherited, 'ruby-align')
+          : align,
+      ),
     );
     box.append(base);
     for (let i = 0; i < bases.length; i++) {
@@ -8452,7 +8461,13 @@ function rubyBlockStyle(
   let style = byAlign.get(align);
   if (!style) {
     style = copyStyle(anonymous(parent, 'block'));
-    style.textAlign = align === 'start' ? 'start' : 'center';
+    // `space-between` shares the room out between the content's letters
+    // and words, its last line too, as a justified line does
+    // (CSS Ruby 1, 4.1); `space-around` is centred
+    if (align === 'space-between') {
+      style.textAlign = 'justify';
+      style.textAlignLast = 'justify';
+    } else style.textAlign = align === 'start' ? 'start' : 'center';
     byAlign.set(align, style);
     (ANONYMOUS_MADE.get(anonymous) as Set<ComputedStyle> | undefined)?.add(
       style,

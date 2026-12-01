@@ -1265,6 +1265,19 @@ function ruleAndScrollProperties(
   out['scroll-padding-bottom'] = len(style.scrollPaddingBottom, scale);
   out['scroll-padding-left'] = len(style.scrollPaddingLeft, scale);
   out['outline-offset'] = px(style.outlineOffset, scale);
+  // its box first, left out where it is the padding box, and its length,
+  // left out where it is nothing beside another box (CSS Overflow 4, 3.2),
+  // as Chromium writes it
+  {
+    const margin = px(style.overflowClipMargin, scale);
+    const box = style.overflowClipBox;
+    out['overflow-clip-margin'] =
+      box === 'padding-box'
+        ? margin
+        : style.overflowClipMargin === 0
+          ? box
+          : `${box} ${margin}`;
+  }
 }
 
 /** What `cssomAt` reads from a box rather than from a style, or a shorthand
