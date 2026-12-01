@@ -37,6 +37,30 @@ test('text-autospace and its size read back as they compute, and are inherited',
 });
 
 metric(
+  'the room after an ideograph or a letter is after its marks and its variation selector too',
+  async () => {
+    // the room went on the mark alone, which the engine puts no spacing
+    // after, and was lost wherever a mark or a selector followed the base
+    const { node } = await render(
+      '<style>body{margin:0} p{font:40px/1 monospace;margin:0}</style>' +
+        '<p>国\u0301<span id="mark">X</span></p>' +
+        '<p style="text-autospace:no-autospace">国\u0301<span id="mark-off">X</span></p>' +
+        '<p>国\ufe00<span id="vs">X</span></p>' +
+        '<p style="text-autospace:no-autospace">国\ufe00<span id="vs-off">X</span></p>',
+    );
+    const el = view(node);
+    await act();
+    const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+    assert.ok(
+      near(x('mark') - x('mark-off'), 5),
+      `${x('mark')} - ${x('mark-off')}`,
+    );
+    assert.ok(near(x('vs') - x('vs-off'), 5), `${x('vs')} - ${x('vs-off')}`);
+  },
+);
+
+metric(
   'an eighth of an em goes between an ideograph and a letter or a numeral, and nowhere else',
   async () => {
     const { node } = await render(
