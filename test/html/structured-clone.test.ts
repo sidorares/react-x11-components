@@ -93,3 +93,47 @@ test('a resizable ArrayBuffer stays resizable, as far as it may grow, cloned her
   );
   assert.deepEqual(logs, ['here 4,64,true,7', 'back 4,64,true,7', 'done']);
 });
+
+test('an Error and a DOMException keep their kind, name and message, cloned here and sent to a worker', async () => {
+  const SAID =
+    'function said(e) { return [Object.getPrototypeOf(e) === (e instanceof DOMException ? DOMException : self[e.name]).prototype, e.name, e.hasOwnProperty("message") ? e.message : "-"].join(","); }';
+  const logs = await page(
+    '<script>' +
+      SAID +
+      'var all = [Error(), new TypeError("t"), new DOMException("d", "AbortError")];' +
+      'console.log("here " + all.map(function (e) { return said(structuredClone(e)); }).join(";"));' +
+      'var w = new Worker("worker.js");' +
+      'w.onmessage = function (e) { console.log("back " + e.data.map(said).join(";")); console.log("done"); };' +
+      'w.postMessage(all);' +
+      '</script>',
+    { 'worker.js': 'self.onmessage = function (e) { postMessage(e.data); };' },
+  );
+  const want = 'true,Error,-;true,TypeError,t;true,AbortError,d';
+  assert.deepEqual(logs, [`here ${want}`, `back ${want}`, 'done']);
+});
+
+test('a transfer list is checked before the message is serialized, and what it gave up after', async () => {
+  const logs = await page(
+    '<script>' +
+      'function tried(f) { try { f(); return "ok"; } catch (e) { return e.name + (e === boom ? "!" : ""); } }' +
+      'var boom = new Error("boom"), getter = { get x() { throw boom; } };' +
+      'var b = new ArrayBuffer(1), p = new MessageChannel().port1;' +
+      'console.log([' +
+      ' tried(function () { postMessage(getter, "*", [document]); }),' +
+      ' tried(function () { postMessage(getter, "*", [b, b]); }),' +
+      ' tried(function () { postMessage(getter, "*", [new Blob()]); }),' +
+      ' tried(function () { postMessage(null, "*", [p]); postMessage(getter, "*", [p]); }),' +
+      // a buffer is detached by the runtime's transfer(), which Node 20
+      // has not got: there it is never given up
+      ' ArrayBuffer.prototype.transfer ? tried(function () { postMessage(null, "*", [b]); postMessage(null, "*", [b]); }) : "DataCloneError",' +
+      ' tried(function () { var q = new MessageChannel().port1;' +
+      '   postMessage({ get a() { postMessage(null, "*", [q]); } }, "*", [q]); })' +
+      '].join());' +
+      'console.log("done");' +
+      '</script>',
+  );
+  assert.deepEqual(logs, [
+    'DataCloneError,DataCloneError,DataCloneError,Error!,DataCloneError,DataCloneError',
+    'done',
+  ]);
+});

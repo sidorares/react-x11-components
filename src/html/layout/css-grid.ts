@@ -87,6 +87,7 @@ import {
   firstAlignedBaselineIn,
   firstBaselineIn,
   itemBaselineOf,
+  mirroredBaselineIn,
 } from './inline.js';
 import {
   FRAMES,
@@ -290,10 +291,16 @@ function alignBaselines(
       else ends.set(row, [{ item, offset }]);
       continue;
     }
-    const found = firstAlignedBaselineIn(child, fonts);
+    // An item put back across moves its lines with it, each whole
+    // (`mirroredBaselineIn`); one with no baseline of its own is taken as
+    // mirrored whole
+    const found = across
+      ? mirroredBaselineIn(child, fonts)
+      : firstAlignedBaselineIn(child, fonts);
     const at = found === null ? child.y + child.height : found;
     const offset =
-      (across ? child.y + child.height - at : at - child.y) + child.marginTop;
+      (across && found === null ? child.y + child.height - at : at - child.y) +
+      child.marginTop;
     const list = rows.get(item.row);
     if (list) list.push({ item, offset });
     else rows.set(item.row, [{ item, offset }]);
@@ -660,14 +667,10 @@ export function layoutGrid(
   };
   handOnRows();
 
-  // the rows sized and placed, in the grid's height or its own
-  const placeRows = (): {
-    heights: number[];
-    tops: number[];
-    height: number;
-  } => {
-    // the items aligned by their baselines in each row, as they were laid
-    // out last, each moved down to meet the others
+  // the items aligned by their baselines in each row, whoever sized the
+  // rows: a subgrid's own, where its parent sized them (`givenRows`)
+  const alignRows = (): void => {
+    // as they were laid out last, each moved down to meet the others
     alignBaselines(
       items,
       style,
@@ -695,6 +698,14 @@ export function layoutGrid(
         : !putBackAcross(box),
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
     );
+  };
+  // the rows sized and placed, in the grid's height or its own
+  const placeRows = (): {
+    heights: number[];
+    tops: number[];
+    height: number;
+  } => {
+    alignRows();
     // the rows against a height: percentages of it, or `auto` without one
     // — and those from the cut on the sizes they were, their items left
     // out
@@ -775,7 +786,9 @@ export function layoutGrid(
   let height: number;
   const givenRows = sub?.rows ? fromParent(sub.rows, rowGap, box, 'y') : null;
   if (givenRows) {
-    // a subgrid's rows are its parent's, sized with everything in it
+    // a subgrid's rows are its parent's, sized with everything in it, and
+    // its items still line up by their baselines in them
+    alignRows();
     heights = givenRows.sizes;
     tops = givenRows.at;
     height = givenRows.size;
@@ -2812,15 +2825,21 @@ export function rowItem(
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
       }
+      // and no box is shorter than its padding and borders, as no column
+      // is narrower (`leastWidth`): the automatic minimum is its content
+      // box's, which a fixed track's room cuts and the edges are past
       return (
-        automaticMinimum(
-          item.row,
-          item.rows,
-          tracks,
-          gap,
-          style.overflowY,
-          margins,
-          range ? range.least : height(),
+        Math.max(
+          automaticMinimum(
+            item.row,
+            item.rows,
+            tracks,
+            gap,
+            style.overflowY,
+            margins,
+            range ? range.least : height(),
+          ),
+          box.verticalExtra,
         ) + margins
       );
     },
