@@ -455,6 +455,10 @@ function liftableBox(
   // a motion path's transform is layout's, by the box, which the frames a
   // layer is handed are sampled without (`css/motion.ts`)
   if (box.style.motion) return false;
+  // nor is a transform about a reference box other than the border box,
+  // whose frames are sampled against the border box (`transformFrame`)
+  const which = box.style.passive['transform-box'];
+  if (which === 'content-box' || which === 'fill-box') return false;
   if (box.style.clipPath || masked(box.style)) return false;
   // a filter's colour functions are run over the box's pixels as the
   // document draws them (`paintFiltered`), which a layer does not do

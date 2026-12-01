@@ -1716,6 +1716,24 @@ export function assignedSlot(node: ChildNode): Element | null {
   return shadow ? shadow.slotOf(node) : null;
 }
 
+/**
+ * Whether `el` matches `:focus` with `focused` holding the focus: it is that
+ * element, or a shadow host whose shadow tree holds it, however deep — a
+ * shadow-including ancestor by way of hosts alone (HTML 6.6.5, "has the
+ * focus", and CSS Scoping 1's `:focus` on a host). A slotted element holds
+ * the focus for no host it is slotted into.
+ */
+export function matchesFocus(el: Element, focused: Element | null): boolean {
+  if (!focused) return false;
+  if (el === focused) return true;
+  if (!SHADOW_ROOTS.has(el)) return false;
+  for (let root = shadowRootAround(focused); root;) {
+    if (root.host === el) return true;
+    root = shadowRootAround(root.host);
+  }
+  return false;
+}
+
 /** The shadow root whose tree `node` is in, or null for the document's. */
 export function shadowRootAround(node: AnyNode): ShadowRoot | null {
   for (let at = node.parent; at; at = at.parent) {
