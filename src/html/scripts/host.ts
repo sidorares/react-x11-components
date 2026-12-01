@@ -3748,6 +3748,10 @@ export class DomHost {
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
   onLoadDelayed: ((on: boolean) => void) | null = null;
+  /** Whether the document is in a window a page opened (an auxiliary
+   *  browsing context), set by the runner: its focus is its own window's,
+   *  and what the application draws beside it holds none of it. */
+  auxiliary = false;
   /** A script of the realm's own document a script reopened and wrote
    *  into, run as a classic script of the realm's (`_frameRun`): set by the
    *  runner, which holds the engine. */
@@ -8694,6 +8698,9 @@ export class DomHost {
       // HTML 6.6.5, the candidates flushed at a rendering step
       case 'autofocusFlush':
         return this._autofocusFlush();
+      case 'noteTarget':
+        this._noteTarget();
+        return null;
       // a document's autofocus delegate (HTML, "autofocus delegate"): the
       // first element in it with `autofocus` that is a focusable area, or 0
       case 'autofocusDelegate': {
@@ -14678,6 +14685,11 @@ export class DomHost {
   /** The document's autofocus processed flag (HTML 6.6.5): one element
    *  took the focus by it, or something had it first, and no other will. */
   private _autofocused = false;
+  /** Whether the document had a target element (`:target`) at the address
+   *  it was last asked at, which autofocus does not take the focus from. */
+  private _target = false;
+  private _targetFor: string | null = null;
+  private _targetTree = -1;
 
   /** The candidates, scanned for the first time they are asked. */
   private _autofocusList(): Element[] {
@@ -14735,6 +14747,28 @@ export class DomHost {
    * address names an element. The element to focus, 0 for none yet, and -1
    * once none ever will be.
    */
+  /**
+   * The document's target element, as its address made it: one taken out
+   * of the document since is its target still (HTML 7.4.6.4), so once one
+   * is found it holds for the address, and until then it is looked for
+   * again as the tree changes — at the end of the parse (`noteTarget`) and
+   * at each flush. An empty fragment costs nothing.
+   */
+  private _noteTarget(): void {
+    if (this._targetFor !== this.url) {
+      this._targetFor = this.url;
+      this._target = false;
+      this._targetTree = -1;
+    }
+    if (this._target || this._targetTree === treeGeneration()) return;
+    this._targetTree = treeGeneration();
+    let fragment = '';
+    try {
+      fragment = new URL(this.url).hash.slice(1);
+    } catch {}
+    this._target = indicatedElement(this.document, fragment) !== null;
+  }
+
   private _autofocusFlush(): number {
     if (this._autofocused || this.frameParent) return -1;
     const done = (): void => {
@@ -14746,17 +14780,17 @@ export class DomHost {
       done();
       return -1;
     }
+    this._noteTarget();
     const list = this._autofocusList();
     if (!list.length) return 0;
-    let fragment = '';
-    try {
-      fragment = new URL(this.url).hash.slice(1);
-    } catch {}
     if (
       this._handle.activeElement ||
       this._focusing ||
-      this._handle.focusOutside?.() ||
-      indicatedElement(this.document, fragment)
+      // the application's own focus, which a page never takes — but for a
+      // window a page opened, which is a window of its own, whatever else
+      // the application draws beside it has
+      (!this.auxiliary && this._handle.focusOutside?.()) ||
+      this._target
     ) {
       done();
       return -1;

@@ -57125,6 +57125,10 @@ export function installDom(
     document._ready = state;
     // the size the first resize steps compare with, where no frame took it
     if (state === 'interactive' && !told) watchViewport(ownViewport);
+    // the target element its address names, now that the parse has made
+    // it: what autofocus does not take the focus from, even once it is
+    // taken out (`DomHost._autofocusFlush`)
+    if (state === 'interactive' && !told) call('noteTarget');
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
     if (state === 'interactive' && !told && textTracksOf) {
