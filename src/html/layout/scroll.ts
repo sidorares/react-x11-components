@@ -24,7 +24,7 @@ import {
   scrolls,
   scrollsAlong,
 } from '../css/style.js';
-import { contained, placedMatrix } from './block.js';
+import { contained, placedMatrix, relativeOffset } from './block.js';
 import {
   CLAMPED,
   COLLAPSED_CELLS,
@@ -724,6 +724,10 @@ interface Reach {
  * rest, a last child a negative margin drew up scrolled by the margin, and
  * a row with negative side margins across by the padding.
  */
+/** Whether the boxes `reachOf` walks have had their relative offsets
+ *  applied: all but `scrollableRect`'s, which are measured before any is. */
+let offsetsApplied = true;
+
 function reachOf(
   left: number,
   lines: readonly LineBox[] | null,
@@ -889,6 +893,26 @@ function reachOf(
         if (child.marginRight < 0 || child.marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
+        // and where a relative offset moved it, its margin box where the
+        // flow has it as well, which is what the padding is past (CSS
+        // Overflow 3, 2.2: the alignment rectangle is laid out with no
+        // relative offsets; css-overflow/scrollable-overflow-padding)
+        if (
+          offsetsApplied &&
+          child.style.position === 'relative' &&
+          child.kind !== 'inline'
+        ) {
+          const [ox, oy] = relativeOffset(child);
+          if (ox || oy) {
+            take(
+              child.x + dx - ox - Math.max(0, child.marginLeft),
+              child.y + dy - oy - Math.max(0, child.marginTop),
+              x2 - ox + child.marginRight,
+              y2 - oy + child.marginBottom,
+              false,
+            );
+          }
+        }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
     }
     // an outside marker hangs off its item's border box, at its start, and
@@ -995,14 +1019,14 @@ export function scrollableRect(
   box: Box,
   padding: { x: number; y: number; width: number; height: number },
 ): { x: number; y: number; width: number; height: number } {
-  const { right, bottom, plainRight, plainBottom, leftmost, topmost } = reachOf(
-    padding.x,
-    box.lines,
-    box.children,
-    () => true,
-    null,
-    0,
-  );
+  offsetsApplied = false;
+  let reach: Reach;
+  try {
+    reach = reachOf(padding.x, box.lines, box.children, () => true, null, 0);
+  } finally {
+    offsetsApplied = true;
+  }
+  const { right, bottom, plainRight, plainBottom, leftmost, topmost } = reach;
   const x1 = Math.min(
     padding.x,
     leftmost === Infinity ? padding.x : leftmost - box.padLeft,
