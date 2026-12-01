@@ -1445,3 +1445,27 @@ test("a redirect's Location is read as bytes, each past ASCII percent-encoded as
   );
   assert.equal(response.url, `${base}/to?%E2%98%83`);
 });
+
+test("a response that clears its site's cookies forgets them, and keeps none it sets beside it", async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url === '/set') {
+      res.writeHead(200, { 'set-cookie': 'a=1', 'content-type': 'text/plain' });
+    } else {
+      res.writeHead(200, {
+        'set-cookie': 'b=2',
+        'clear-site-data': '"cookies"',
+        'content-type': 'text/plain',
+      });
+    }
+    res.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  await network.html(`${origin}/set`);
+  assert.equal(jar.documentCookie(`${origin}/`, null), 'a=1');
+  await network.html(`${origin}/clear`);
+  assert.equal(jar.documentCookie(`${origin}/`, null), '');
+});
