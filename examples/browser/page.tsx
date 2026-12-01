@@ -517,6 +517,8 @@ interface Doc {
   headers?: [string, string][];
   /** The responses that redirected it here, which count as much. */
   redirects?: HtmlDocumentHop[];
+  /** It came from a prefetch (`HtmlScripts.prefetched`). */
+  prefetched?: boolean;
 }
 
 /** How many documents a tab keeps to show again as they were left, its
@@ -548,6 +550,8 @@ interface View {
   headers?: [string, string][];
   /** The responses that redirected it here (`Doc.redirects`). */
   redirects?: HtmlDocumentHop[];
+  /** It came from a prefetch (`HtmlScripts.prefetched`). */
+  prefetched?: boolean;
 }
 
 /** The documents the tab has an `<Html>` for, and which of them is shown. */
@@ -934,6 +938,7 @@ export default function Page(props: PageProps): ReactElement {
       zoom: live.current.zoom,
       headers: doc.headers,
       redirects: doc.redirects,
+      prefetched: doc.prefetched,
     };
     setViews(({ views }) => ({
       views: [...overtaken(views, again), view],
@@ -1622,6 +1627,7 @@ export default function Page(props: PageProps): ReactElement {
     view.scripted && {
       headers: view.headers,
       redirects: view.redirects,
+      prefetched: view.prefetched,
       userAgent: props.userAgent ?? DEFAULT_USER_AGENT,
       language: (process.env.LANG ?? 'en-US').split('.')[0].replace('_', '-'),
       // what the platform's player opens, where there is one: a stream's
@@ -2409,6 +2415,7 @@ async function loadDocument(
     url: at,
     headers: response.headers,
     redirects: response.redirects,
+    prefetched: response.prefetched,
   };
   on.commit(at, first, null, posted);
   let last = Date.now();

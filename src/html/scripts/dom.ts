@@ -37563,7 +37563,7 @@ export function installDom(
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
-        deliveryType: '',
+        deliveryType: String(call('deliveryType', doc._id) ?? ''),
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
