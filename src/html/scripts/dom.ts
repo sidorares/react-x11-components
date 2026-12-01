@@ -51928,6 +51928,152 @@ export function installDom(
         if (line) edit(host, 'insertText', line, null, false);
       });
     },
+    // markup's text alone, a line a paragraph or a `<br>`, each line
+    // inserted as the command inserts text and a line break between them,
+    // as Chromium and Gecko insert it (WPT's plaintext-only/insertHTML)
+    inserthtml(host, value) {
+      const lines = linesOfMarkup(value);
+      if (!lines.length) {
+        richCommand('inserttext', '');
+        return;
+      }
+      lines.forEach((line, i) => {
+        if (i) richCommand('insertlinebreak', '');
+        if (line || lines.length === 1) richCommand('inserttext', line);
+      });
+      // the break a line break at a block's end adds to hold its empty
+      // line, which the last line's text now holds
+      if (lines.length > 1 && lines[lines.length - 1]) {
+        recorded(host, false, () => dropTrailingBreak(host));
+      }
+    },
+  };
+  /** A `<br>` or a line feed straight after a collapsed selection that
+   *  ends its block, taken out. */
+  const dropTrailingBreak = (host: Any): void => {
+    if (!selection.isCollapsed) return;
+    const node = selection.focusNode;
+    const offset = selection.focusOffset;
+    if (node?.nodeType === 3) {
+      if (
+        offset === node.data.length - 1 &&
+        node.data.endsWith('\n') &&
+        !node.nextSibling
+      ) {
+        node.deleteData(offset, 1);
+        return;
+      }
+      if (offset !== node.data.length) return;
+    }
+    const next =
+      node?.nodeType === 3 ? node.nextSibling : node?.childNodes[offset];
+    if (
+      next?.localName === 'br' &&
+      !next.nextSibling &&
+      (next.parentNode === host || host.contains(next.parentNode))
+    ) {
+      next.remove();
+    }
+  };
+  /** What markup reads as text, a line for each paragraph and each `<br>`,
+   *  white space collapsed but in a `<pre>`, and nothing of what no page
+   *  draws. */
+  const UNDRAWN_MARKUP = new Set([
+    'script',
+    'style',
+    'noscript',
+    'noframes',
+    'template',
+    'title',
+    'head',
+  ]);
+  const BLOCK_MARKUP = new Set([
+    'address',
+    'article',
+    'aside',
+    'blockquote',
+    'dd',
+    'div',
+    'dl',
+    'dt',
+    'fieldset',
+    'figcaption',
+    'figure',
+    'footer',
+    'form',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'header',
+    'hr',
+    'li',
+    'main',
+    'nav',
+    'ol',
+    'p',
+    'pre',
+    'section',
+    'table',
+    'tr',
+    'ul',
+  ]);
+  const linesOfMarkup = (markup: string): string[] => {
+    const template = document.createElement('template');
+    template.innerHTML = markup;
+    const lines: string[] = [];
+    let line: string | null = null;
+    // a `<br>` ending a paragraph breaks no line of its own
+    let broke = false;
+    const end = (): void => {
+      if (line !== null && !(broke && line === '')) {
+        lines.push(line.replace(/^ | $/g, ''));
+      }
+      line = null;
+      broke = false;
+    };
+    const add = (text: string): void => {
+      line = (line ?? '') + text;
+      broke = false;
+    };
+    const walk = (node: Any, pre: boolean): void => {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 3) {
+          if (pre) {
+            child.data.split('\n').forEach((part: string, i: number) => {
+              if (i) {
+                lines.push(line ?? '');
+                line = '';
+              }
+              add(part);
+            });
+            continue;
+          }
+          const text = child.data.replace(/[ \t\n\f\r]+/g, ' ');
+          if (text === ' ' && (line === null || line.endsWith(' '))) continue;
+          add(line?.endsWith(' ') && text[0] === ' ' ? text.slice(1) : text);
+          continue;
+        }
+        if (child.nodeType !== 1) continue;
+        const name = child.localName;
+        if (UNDRAWN_MARKUP.has(name)) continue;
+        if (name === 'br') {
+          lines.push((line ?? '').replace(/^ | $/g, ''));
+          line = '';
+          broke = true;
+          continue;
+        }
+        const block = BLOCK_MARKUP.has(name);
+        if (block) end();
+        walk(child, pre || name === 'pre');
+        if (block) end();
+      }
+    };
+    walk(template.content, false);
+    end();
+    return lines;
   };
   const plainCommand = (host: Any, name: string, value: string): boolean => {
     if (name === 'selectall') {
