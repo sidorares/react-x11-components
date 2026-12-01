@@ -85,6 +85,14 @@ import {
   itemBaselineOf,
 } from './inline.js';
 import { TABLE_CONTENT } from './table.js';
+import {
+  FRAMES,
+  framed,
+  frameTurn,
+  pageRectOf,
+  reflects,
+  turnsUp,
+} from './writing.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
 import type { FontsLike } from './inline.js';
@@ -656,6 +664,36 @@ export function layoutFlex(
     );
   }
 
+  // a column's items aligned by their baselines across it, whose lines
+  // run down it (`columnBaselines`), laid out again set together
+  const sideways =
+    !row && framed.any ? columnBaselines(box.style, items, ctx.engine) : null;
+  if (sideways) {
+    for (const { node, edge, margin, align } of sideways) {
+      node.setMargin(edge, margin);
+      node.setAlignSelf(align);
+    }
+    ctx.flexDepth = depth + 1;
+    try {
+      calculate();
+    } finally {
+      ctx.flexDepth = depth;
+    }
+    bottom = placeItems(
+      box,
+      ctx,
+      items,
+      row,
+      own,
+      lined,
+      contentWidth,
+      height ?? root.getComputedHeight(),
+      started,
+      undefined,
+      true,
+    );
+  }
+
   const contentHeight = root.getComputedHeight();
   noteAutoMargins(
     box.style,
@@ -1084,6 +1122,9 @@ function placeItems(
   started?: ReadonlySet<Box>,
   /** Where each item is across a column that wraps (`crossLines`). */
   crossed?: ReadonlyMap<Box, Across>,
+  /** Whether a column's items are set by their baselines across it
+   *  already (`columnBaselines`), rather than at one edge. */
+  sideways = false,
 ): number {
   // from the content box's top, wherever it is: a box laid out where it
   // stands is above the origin once its document is scrolled, and counting
@@ -1094,7 +1135,7 @@ function placeItems(
   // the left edge a column's items aligned by baselines share, where it
   // does not wrap (`baselineEdge`); a column that wraps is `crossed`
   const edge =
-    row || box.style.flexWrap !== 'nowrap'
+    row || sideways || box.style.flexWrap !== 'nowrap'
       ? NaN
       : baselineEdge(box.style, items);
   const justified = row
@@ -3975,6 +4016,98 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
   }
   // one alone on its line is at its start already
   return several ? out : null;
+}
+
+/**
+ * A column's items aligned by their baselines (CSS Box Alignment 3, 9.3),
+ * where some item's lines run down the column — a box in a writing mode
+ * orthogonal to the flex box's, in a frame of its own: what Yoga cannot
+ * see, as it cannot see a row's. Each item's alignment baseline is its
+ * first or its last line's dominant one (`dominantBaselineOf`), or one it
+ * synthesizes from its line-under edge where its lines run along the
+ * column, as the grid's columns take it (`alignColumnBaselines`). From the
+ * flex box's side, an item whose lines stack the other way across the
+ * column has its first baseline in the last baseline group and its last in
+ * the first, as a `vertical-rl` item's first line pairs with a
+ * `vertical-lr` one's last (9.1). The first group is set together at the
+ * cross start and the last at the cross end, each by the margin there.
+ * Null where no item is in a frame of its own, or none needs moving.
+ */
+function columnBaselines<T extends { box: Box; node: FlexNode }>(
+  style: ComputedStyle,
+  items: readonly T[],
+  fonts: FontsLike | null,
+): { node: FlexNode; edge: number; margin: number; align: number }[] | null {
+  const rtl = style.direction === 'rtl';
+  const starts: { item: T; offset: number }[] = [];
+  const ends: { item: T; offset: number }[] = [];
+  let orthogonal = false;
+  for (const item of items) {
+    const child = item.box;
+    const kind = baselineKind(style, child.style);
+    if (!kind) continue;
+    if (child.style.marginLeft === AUTO || child.style.marginRight === AUTO) {
+      continue;
+    }
+    const frame = FRAMES.get(child);
+    let at = child.x;
+    let against = false;
+    if (frame) {
+      const last = kind === 'last';
+      const found = fonts
+        ? dominantBaselineOf(frame, fonts, last)
+        : itemBaselineOf(frame, last);
+      const turn = frameTurn(frame);
+      at = pageRectOf(
+        frame,
+        { x: frame.x, y: found, width: 0, height: 0 },
+        turn,
+      ).x;
+      const forward = turnsUp(turn) || reflects(turn);
+      against = rtl ? forward : !forward;
+      orthogonal = true;
+    } else if (kind === 'last') {
+      at = child.x + child.width;
+    }
+    const startEdge = rtl
+      ? child.x + child.width + child.marginRight
+      : child.x - child.marginLeft;
+    const endEdge = rtl
+      ? child.x - child.marginLeft
+      : child.x + child.width + child.marginRight;
+    // which group it is in, from the flex box's side
+    if ((kind === 'last') === against) {
+      starts.push({ item, offset: Math.abs(at - startEdge) });
+    } else ends.push({ item, offset: Math.abs(endEdge - at) });
+  }
+  if (!orthogonal) return null;
+  const out: {
+    node: FlexNode;
+    edge: number;
+    margin: number;
+    align: number;
+  }[] = [];
+  const set = (
+    group: { item: T; offset: number }[],
+    atStart: boolean,
+  ): void => {
+    let furthest = -Infinity;
+    for (const { offset } of group) furthest = Math.max(furthest, offset);
+    for (const { item, offset } of group) {
+      const child = item.box;
+      const left = atStart !== rtl;
+      out.push({
+        node: item.node,
+        edge: left ? Y.EDGE_LEFT : Y.EDGE_RIGHT,
+        margin:
+          (left ? child.marginLeft : child.marginRight) + furthest - offset,
+        align: atStart ? Y.ALIGN_FLEX_START : Y.ALIGN_FLEX_END,
+      });
+    }
+  };
+  set(starts, true);
+  set(ends, false);
+  return out.length ? out : null;
 }
 
 /**

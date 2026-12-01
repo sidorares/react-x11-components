@@ -2177,3 +2177,32 @@ test("a vertical flex box, grid and table line their items up by their lines' ce
     cleanup();
   }
 });
+test("a column flex box lines up the baselines of items whose lines run down it, a vertical-rl item's last with a vertical-lr one's first", async () => {
+  // Yoga sees no baseline across a column, and the items stood at its
+  // start (WPT's css-flexbox/alignment/flex-align-baseline-001 to -007).
+  // From the flex box's side a `vertical-rl` item's last line is on the
+  // same side as a `vertical-lr` one's first, so they share a group; the
+  // first group goes to the cross start, and squares on the lines meet by
+  // their middles, which are on the lines' central baselines.
+  const { node } = await render(
+    '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+      '#t{display:flex;flex-direction:column;align-items:baseline;' +
+      'width:200px;line-height:0;font-family:sans-serif}' +
+      '.lr{writing-mode:vertical-lr}.rl{writing-mode:vertical-rl}</style>' +
+      '<div id="t">' +
+      '<div class="lr" style="font-size:10px;margin-left:20px"><span id="a"></span></div>' +
+      '<div class="lr" style="font-size:30px"><span id="b"></span></div>' +
+      '<div class="rl" style="font-size:20px;align-self:last baseline">' +
+      '<span></span><br><span id="c"></span></div></div>',
+  );
+  const el = view(node);
+  const middle = (id: string) => {
+    const r = rectOf(el, id);
+    return r.x + r.width / 2;
+  };
+  const [a, b, c] = ['a', 'b', 'c'].map(middle);
+  assert.ok(Math.abs(a - b) < 0.5 && Math.abs(a - c) < 0.5, `${a} ${b} ${c}`);
+  // and the one with the furthest to go from its margin edge, `a`, is at
+  // the start: its square's middle 5px past its 20px margin
+  assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
+});
