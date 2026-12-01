@@ -58405,6 +58405,22 @@ export function installDom(
     return true;
   });
 
+  // one of them has a handler now: `rejectionhandled`, which nothing
+  // cancels (HTML 8.1.6.3)
+  entry('__handled', () => {
+    const reason = G.__thrown;
+    const promise = G.__promise;
+    G.__thrown = undefined;
+    G.__promise = undefined;
+    const ev = new PromiseRejectionEvent('rejectionhandled', {
+      promise,
+      reason,
+    });
+    ev.isTrusted = true;
+    dispatch(windowTarget, ev);
+    return true;
+  });
+
   entry('__muted', () => {
     reportMuted();
     return true;
