@@ -4057,7 +4057,14 @@ user unit, a frame's mount, a container query's lengths — and anything that
 answers a page in CSS pixels from a style divides by both, as
 `cssomStyle` does. And **a length a child inherits is rescaled by its own
 zoom**: one added to `INHERITED` that holds a length joins `zoomedBy`, or a
-zoomed child inherits it at its parent's size.
+zoomed child inherits it at its parent's size. That holds for what only an `inherit` takes as
+much — a corner, a scroll margin, a shape, a rule's width, which `zoomedBy`
+scales too — and for an initial value that is a length: a `medium` width a
+zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
+(`initialAtZoom`), where the initial style is at the display's scale alone.
+**Anything new that keeps a length in a field that does not inherit joins
+`zoomedBy`, and one whose initial value is a length joins
+`ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
 
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A

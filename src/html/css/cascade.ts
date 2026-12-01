@@ -180,6 +180,8 @@ import {
   MARKER_NUMERIC,
   decorate,
   inherit,
+  initialAtZoom,
+  takeZoomedInitials,
   zoomedBy,
   initialStyle,
   sameStyle,
@@ -10588,6 +10590,12 @@ export class Cascade {
       }
     }
     const zoom = style.effectiveZoom;
+    // the initial values that are lengths are at the element's zoom too: a
+    // border it leaves at `medium` is 3px at its zoom (CSS Viewport 1, 5),
+    // and so is one an `initial` names
+    const initial =
+      zoom === 1 ? this.initial : initialAtZoom(this.initial, zoom);
+    if (initial !== this.initial) takeZoomedInitials(style, initial);
 
     // The unit context has to be built twice: once with the parent's font
     // size, so a `font-size: 1.2em` in the cascade resolves against the
@@ -10621,7 +10629,7 @@ export class Cascade {
       em: parentStyle.fontSize,
       rem: rootStyle.fontSize * rootZoom,
       remRead: this._remRead,
-      initial: this.initial,
+      initial,
       rootElement: this._isRoot(el),
       uaSets: this._uaSets,
       reverted: roll ? () => this._reverted(roll) : undefined,
