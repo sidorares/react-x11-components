@@ -2305,6 +2305,31 @@ test('an item whose lines run down the rows sizes them from its narrowest and it
   );
 });
 
+test("an orthogonal grid item aligned to its area's start wraps its lines in the area's height", async () => {
+  // CSS Writing Modes 4, 7.3: its inline size is down the rows, and one
+  // not stretched fits its content to the area's height, as a stretched
+  // one fills it. Laid out with no limit, it was one line as tall as all
+  // its text (WPT's css-grid/grid-item-sizing-orthogonal-flows-001,
+  // grid-item-positioning- and grid-spanning-items-orthogonal-flows-001)
+  const grid = (id: string, align: string) =>
+    '<div style="display:grid;font:10px/1 monospace;width:300px;' +
+    'height:80px;grid-template-columns:minmax(min-content,max-content);' +
+    `grid-template-rows:minmax(min-content,max-content);${align}">` +
+    `<div id="${id}" style="writing-mode:vertical-rl">` +
+    'X X X X X X X X X X X X X X X</div></div>';
+  const { node } = await render(
+    grid('stretched', '') + grid('start', 'align-items:start'),
+  );
+  const el = view(node);
+  const stretched = boxOf(el, 'stretched');
+  const start = boxOf(el, 'start');
+  assert.strictEqual(stretched.height, 80);
+  assert.deepStrictEqual(
+    [start.width, start.height],
+    [stretched.width, stretched.height],
+  );
+});
+
 test('a dozen grids around an item whose lines run down the rows lay it out about as often as one that does not', async () => {
   const nest = (core: string) =>
     '<div style="display:grid">'.repeat(12) + core + '</div>'.repeat(12);

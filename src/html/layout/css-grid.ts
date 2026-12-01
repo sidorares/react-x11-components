@@ -817,7 +817,14 @@ export function layoutGrid(
       const child = item.box;
       const base = child.percentHeightBase;
       child.percentHeightBase = spanBefore(item);
-      const given = heightGiven(child);
+      // and an orthogonal item not stretched down its area has the area's
+      // height for the room its lines wrap in, which it fits its content to
+      // (CSS Writing Modes 4, 7.3)
+      const given =
+        heightGiven(child) ??
+        (orthogonalAuto(child) && Number.isFinite(child.percentHeightBase)
+          ? child.percentHeightBase
+          : null);
       if (given === null || laidAsGiven(child, given, ctx)) {
         child.percentHeightBase = base;
       } else {
