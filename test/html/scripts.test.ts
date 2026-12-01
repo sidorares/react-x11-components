@@ -2399,7 +2399,7 @@ test("a global's onerror is handed the error's message, file, line, column and e
       'window.onerror = function (message, source, line, column, error) {' +
       '  r.push(typeof message, message, source === location.href, line > 0, column > 0, error.message, this === window);' +
       '  return true; };' +
-      'addEventListener("error", function (e) { r.push(e.defaultPrevented);' +
+      'addEventListener("error", function (e) { r.push(e.defaultPrevented, e.isTrusted);' +
       '  document.getElementById("out").textContent = r.join("|"); });' +
       'setTimeout(function () { throw new Error("boom"); });' +
       '</script>',
@@ -2407,7 +2407,8 @@ test("a global's onerror is handed the error's message, file, line, column and e
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    'string|Uncaught Error: boom|true|true|true|boom|true|true',
+    // and the user agent's event, trusted (HTML 8.1.4.6)
+    'string|Uncaught Error: boom|true|true|true|boom|true|true|true',
   );
 });
 
@@ -14049,6 +14050,41 @@ metric(
 );
 
 metric(
+  'an event timing entry’s target is the shadow host the event is retargeted to',
+  async () => {
+    // Event Timing 1, 4.3: the target retargeted against the document, so a
+    // press on a button in a shadow tree reads as its host, not null
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>';" +
+        'var done = false;' +
+        'function report() {' +
+        '  var fi = performance.getEntriesByType("first-input")[0];' +
+        '  if (done || !fi) return;' +
+        '  done = true;' +
+        "  document.getElementById('out').textContent = fi.name + ' ' + (fi.target === h);" +
+        '}' +
+        'new PerformanceObserver(report).observe({ type: "first-input" });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    await act(async () => {
+      const dx = rect.x + 5 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'pointerdown true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
@@ -24182,8 +24218,9 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
-        '<style>body { margin: 0 } div { height: 100px }</style>' +
+        '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
         '<div style="height: 200px"></div>' +
         '<div style="scroll-initial-target: nearest"></div>' +
         '<div style="height: 400px"></div>',

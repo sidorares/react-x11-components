@@ -744,6 +744,8 @@ export function installDom(
       let handled = false;
       try {
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
+        // the user agent's, as every event it reports an exception with is
+        ev.isTrusted = true;
         handled = !dispatch(windowTarget, ev);
       } catch {
       } finally {
@@ -1644,6 +1646,9 @@ export function installDom(
             : 2
           : 0;
 
+  /** The elements whose `click()` is running: their click in progress
+   *  flag. */
+  const clicking = new WeakSet<object>();
   /** Where `on<type>` handlers are compiled from attributes, by text. */
   const compiled = new Map<string, Any>();
   /** And a `<body onerror>`'s, which take the window's five arguments. */
@@ -9687,14 +9692,15 @@ export function installDom(
     const Kind =
       type === 1
         ? ns === undefined
-          ? (ELEMENT_CLASSES[name] ??
+          ? (classOf(ELEMENT_CLASSES, name) ??
             (SVG_TAGS.has(name)
-              ? (SVG_CLASSES[name] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (ELEMENT_CLASSES[name] ?? htmlKind(name))
+            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
             : ns === SVG_NS
-              ? (SVG_CLASSES[name.slice(name.indexOf(':') + 1)] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+                SVGElement)
               : ns === MATHML_NS
                 ? name === 'a'
                   ? MathMLAnchorElement
@@ -13425,16 +13431,24 @@ export function installDom(
     }
     click(): void {
       if (isDisabled(this)) return;
-      activated(
-        this,
-        new PointerEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          view: G,
-          pointerId: -1,
-        }),
-      );
+      // not again from inside its own click: the click in progress flag
+      // (HTML 6.4.1, `click()`, steps 2 to 5)
+      if (clicking.has(this)) return;
+      clicking.add(this);
+      try {
+        activated(
+          this,
+          new PointerEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: G,
+            pointerId: -1,
+          }),
+        );
+      } finally {
+        clicking.delete(this);
+      }
     }
   }
   class SVGElement extends Element {
@@ -28459,6 +28473,11 @@ export function installDom(
       ? HTMLElement
       : HTMLUnknownElement;
 
+  /** An element's interface by its local name, of a table's own names
+   *  alone: `<constructor>` and `<toString>` are elements like any, not
+   *  `Object.prototype`'s (WPT's syntax/parsing/Object-prototype-names). */
+  const classOf = (table: Record<string, Any>, name: string): Any =>
+    hasOwn.call(table, name) ? table[name] : undefined;
   const ELEMENT_CLASSES: Record<string, Any> = {
     a: HTMLAnchorElement,
     area: HTMLAreaElement,
@@ -30152,7 +30171,23 @@ export function installDom(
     writeln(...parts: Any[]): void {
       this.write(...parts, '\n');
     }
-    open(): Any {
+    open(...args: Any[]): Any {
+      // with three arguments, its window's `open` (HTML 8.4.2, the
+      // `open(url, name, features)` overload), where it has a window
+      if (args.length >= 3) {
+        // the window's own method, whatever a page named `open`
+        if (this === document && WINDOWS) {
+          return WINDOWS.open(args[0], args[1], args[2]);
+        }
+        const win = windowOfDocument(this);
+        if (!win) {
+          throw new DOMException(
+            "Failed to execute 'open' on 'Document': The document has no window associated.",
+            'InvalidAccessError',
+          );
+        }
+        return win.open(args[0], args[1], args[2]);
+      }
       notXml(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
@@ -30181,6 +30216,8 @@ export function installDom(
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
+        // loading again, which no listener is left to hear (step 15)
+        this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();
@@ -37866,10 +37903,18 @@ export function installDom(
         processingEnd: one.processingEnd,
         cancelable: one.cancelable,
         paintTime: one.paintTime,
-        target: () =>
-          target?.isConnected && target.getRootNode?.() === target.ownerDocument
-            ? target
-            : null,
+        // the target retargeted against the document (Event Timing 1, 4.3):
+        // a node in a shadow tree reads as the host outside it
+        target: () => {
+          let at = target;
+          for (let root = at?.getRootNode?.(); root?.host;) {
+            at = root.host;
+            root = at.getRootNode?.();
+          }
+          return at?.isConnected && at.getRootNode?.() === at.ownerDocument
+            ? at
+            : null;
+        },
         interactionId: () => one.interactionId,
       });
     if (

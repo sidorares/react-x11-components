@@ -417,6 +417,28 @@ export class PageCsp<T = unknown> {
   }
 
   /**
+   * Whether an `<object>` or an `<embed>` with no URL may be shown (CSP 3,
+   * 4.2.5, "Should plugin element be blocked a priori"): not where a
+   * policy's `object-src`, or what it falls back to, is `'none'`, which is
+   * told as a violation of `object-src` with no URL.
+   */
+  plugin(target: T | null): boolean {
+    if (!this.policies.length) return true;
+    let allowed = true;
+    for (const policy of this.policies) {
+      const list = directiveFor(policy.directives, 'object-src');
+      if (!list) continue;
+      const none =
+        list.length === 0 ||
+        (list.length === 1 && list[0].toLowerCase() === "'none'");
+      if (!none) continue;
+      this._violate(policy, 'object-src', '', '', target, {});
+      if (policy.disposition === 'enforce') allowed = false;
+    }
+    return allowed;
+  }
+
+  /**
    * Whether inline content may run or apply (CSP 3, 4.2.3, "Should element's
    * inline type behavior be blocked?"): a `<script>`'s text, a `<style>`'s,
    * an `on…` attribute's, a `style` attribute's, a `javascript:` URL's.

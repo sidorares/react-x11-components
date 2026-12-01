@@ -5594,7 +5594,8 @@ function ownBaseline(box: Box): number | null {
   // a ruby column sits on its base's, whatever is over it (`placeRuby`)
   const ruby = RUBY_COLUMNS.get(box);
   if (ruby) {
-    const found = firstBaselineIn(ruby.base) ?? ruby.base.y;
+    const empty = EMPTY_BASE_BASELINES.get(ruby.base);
+    const found = firstBaselineIn(ruby.base) ?? ruby.base.y + (empty ?? 0);
     return box.marginTop + (found - box.y);
   }
   // a control on its text's baseline, or on its border box's bottom,
@@ -5908,8 +5909,45 @@ let dominantFonts: FontsLike | null = null;
  *  whose first line is in a smaller font than its own has its central
  *  baseline that much nearer its alphabetic one. */
 function lineBaseline(block: Box, line: LineBox): number {
-  const at = line.y + line.baseline;
-  return dominantFonts ? at - dominantLift(dominantFonts, block.style) : at;
+  const base = line.y + line.baseline;
+  const at = dominantFonts
+    ? base - dominantLift(dominantFonts, block.style)
+    : base;
+  if (!mirroredLines) return at;
+  // where it is once the line is put back across, whole, in its block's
+  // content box (`reflectFrame`): as far from the line's other edge as it
+  // is from this one, and as far from the block's bottom as the line is
+  // from its content's top, past the block's own edges there
+  // (`mirroredBaselineIn`)
+  const above = block.contentY - block.y;
+  const below = block.y + block.height - block.contentY - block.contentHeight;
+  return 2 * line.y + line.height - at + below - above;
+}
+
+/** Whether `lineBaseline` reads a line as it is put back across
+ *  (`mirroredBaselineIn`). */
+let mirroredLines = false;
+
+/**
+ * `firstAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
+ * after its layout (`reflectFrame`), which moves each line whole to the
+ * other side of the box it is in: where the baseline will be as far from
+ * the box's bottom as the answer is from its top here. A line is not
+ * mirrored, so a baseline that is not its middle — an image's alphabetic
+ * one on a line of its own — is not where reading the box as mirrored
+ * whole would put it.
+ */
+export function mirroredBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  const was = mirroredLines;
+  mirroredLines = true;
+  try {
+    return firstAlignedBaselineIn(box, fonts);
+  } finally {
+    mirroredLines = was;
+  }
 }
 
 /** A flex item's baseline as a vertical flex box's line lines it up by (CSS
@@ -6126,6 +6164,10 @@ function childBaseline(
   return inside(child);
 }
 
+/** Where the baseline of a ruby base with nothing in its flow is, from
+ *  its top: its strut's, which `placeRuby` makes it as tall as. */
+export const EMPTY_BASE_BASELINES = new WeakMap<Box, number>();
+
 /** An absolutely positioned box among a paragraph's content, before the
  *  item at `index`. */
 interface StaticMark {
@@ -6140,7 +6182,8 @@ interface StaticMark {
  * broken the line that content is on, so it goes under that line at the
  * line's start; an inline-level one goes on it, where the pen stood after
  * that content, or under it where a forced break ends the text; either goes
- * at the top where nothing comes before it. Taken as the block's content
+ * at the top where nothing comes before it, an inline-level one past the
+ * first line's `text-indent`. Taken as the block's content
  * top for every one of them, a box after a line of text was drawn over that
  * line, and a menu under its link came up on it. Not from a probe of
  * intrinsic width, whose room is no place for one.
@@ -6162,11 +6205,19 @@ function staticPositions(
 ): void {
   if (!Number.isFinite(options.width)) return;
   const rtl = block.style.direction === 'rtl';
+  // where the first line starts, past its `text-indent`, which is where an
+  // inline-level one with nothing before it would have stood
+  const indents = blockIndents(block, options.width);
   for (const { index, box } of statics) {
     const inline = INLINE_BEFORE_ABSOLUTE.has(box.style);
     let top = lines.length ? lines[0].y : 0;
     let x = 0;
     let right = options.width;
+    const indented = (indent: number): void => {
+      x = inline && !rtl ? indent : 0;
+      right = options.width - (inline && rtl ? indent : 0);
+    };
+    indented(indents.first);
     const after = lines.length ? penAfter(items, index, lines) : null;
     if (after) {
       const { line, pen, broken } = after;
@@ -6179,6 +6230,8 @@ function staticPositions(
         }
       } else {
         top = line.y + line.height;
+        // a line after a forced break starts at its own indent
+        indented(broken ? indents.forced : 0);
       }
     }
     box.staticPosition = {
@@ -10919,7 +10972,7 @@ function lastAlignOf(
  * a line for as a forced break does, and `hanging`, which indents every
  * line but those that would be (CSS Text 3, 7.1).
  */
-function blockIndent(block: Box, width: number): number {
+export function blockIndent(block: Box, width: number): number {
   return blockIndents(block, width).first;
 }
 
