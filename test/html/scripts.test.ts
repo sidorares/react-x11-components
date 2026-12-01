@@ -24110,8 +24110,9 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
-        '<style>body { margin: 0 } div { height: 100px }</style>' +
+        '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
         '<div style="height: 200px"></div>' +
         '<div style="scroll-initial-target: nearest"></div>' +
         '<div style="height: 400px"></div>',
