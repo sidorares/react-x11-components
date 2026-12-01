@@ -113,6 +113,7 @@ import {
   isValueOf,
   isForeign,
   isStyleOrScript,
+  hostPreload,
   preloadKind,
   inActiveTransition,
   isModal,
@@ -15027,7 +15028,8 @@ export class DomHost {
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
-   * a sheet, an image, a script, a font): asked for, so
+   * a sheet, an image, a script, a font): a preload `as=fetch` or
+   * `as=track` (`hostPreload`), or a module, asked for, so
    * that it hears `load` or `error` (HTML 4.2.4), which is all it is for
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
@@ -15062,6 +15064,47 @@ export class DomHost {
           mode: 'no-cors',
           credentials: 'include',
           destination: '',
+        },
+        new AbortController().signal,
+      ).then(
+        (response) => {
+          release(response);
+          const { status } = response;
+          tell(
+            status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
+          );
+        },
+        () => tell('error'),
+      );
+      return;
+    }
+    // a preload is of an `as` some preload is for, its `type` one that
+    // takes, and else nothing: no request and no event (HTML 4.6.7.12).
+    // `fetch` and `track` are the page's own requests, timed with the
+    // link for their initiator; a fetch's in CORS, a track's as its
+    // element's would be with no `crossorigin`
+    if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
+      const as = hostPreload(el);
+      if (!as) return;
+      let url: string;
+      try {
+        url = this._resolve(href);
+      } catch {
+        return;
+      }
+      const cors = el.attribs.crossorigin;
+      const withCredentials =
+        cors !== undefined && cors.toLowerCase() === 'use-credentials';
+      this._fetchFor(
+        {
+          url,
+          method: 'GET',
+          headers: [],
+          body: null,
+          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
+          credentials: withCredentials ? 'include' : 'same-origin',
+          destination: as === 'fetch' ? '' : 'track',
+          initiator: 'link',
         },
         new AbortController().signal,
       ).then(
