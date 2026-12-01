@@ -1869,6 +1869,7 @@ function linesOf(
       !clamp &&
       !cut &&
       !pretty &&
+      style.textJustify !== 'inter-character' &&
       engineJustifies(
         fonts,
         layoutOptions,
@@ -2028,7 +2029,11 @@ function linesOf(
         layoutOptions,
         layout,
         options.width,
-        { rest: justifyRest, last: justifyLast },
+        {
+          rest: justifyRest,
+          last: justifyLast,
+          chars: style.textJustify === 'inter-character',
+        },
       ).layout;
     }
     const lines: LineBox[] = [];
@@ -10407,10 +10412,15 @@ function justifiedRuns(
   rest = true,
   last = false,
   skip?: ReadonlySet<number>,
+  /** `text-justify: inter-character`: the room is shared out between
+   *  every two typographic character units of a line, not its spaces. */
+  chars = false,
 ): TextRun[] | null {
   const text = runs.map((run) => run.text).join('');
-  // each space's extra, by its offset in the paragraph
+  // each space's extra, by its offset in the paragraph — or each
+  // cluster's, with how long it is
   const extra = new Map<number, number>();
+  const lengths = chars ? new Map<number, number>() : undefined;
   const lines = layout.lines;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -10428,9 +10438,20 @@ function justifiedRuns(
     )
       end -= 1;
     const spaces: number[] = [];
-    for (let at = line.start; at < end; at += 1) {
-      if ((text[at] === ' ' || text[at] === '\u00a0') && !skip?.has(at)) {
+    if (lengths) {
+      // after every cluster but the line's last
+      graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      const clusters = [...graphemes.segment(text.slice(line.start, end))];
+      for (let k = 0; k < clusters.length - 1; k += 1) {
+        const at = line.start + clusters[k].index;
         spaces.push(at);
+        lengths.set(at, clusters[k].segment.length);
+      }
+    } else {
+      for (let at = line.start; at < end; at += 1) {
+        if ((text[at] === ' ' || text[at] === '\u00a0') && !skip?.has(at)) {
+          spaces.push(at);
+        }
       }
     }
     // a hair short, so that the engine breaks where it did
@@ -10438,7 +10459,7 @@ function justifiedRuns(
     if (!spaces.length || !(slack > 0)) continue;
     for (const at of spaces) extra.set(at, slack / spaces.length);
   }
-  return extra.size ? widenedAt(runs, extra) : null;
+  return extra.size ? widenedAt(runs, extra, lengths) : null;
 }
 
 /** The runs' text before offset `end`, cut where it falls in one. */
@@ -10457,8 +10478,13 @@ function runsBefore(runs: TextRun[], end: number): TextRun[] {
 }
 
 /** The runs with the character at each offset of `extra` a run of its
- *  own, spaced that much more. */
-function widenedAt(runs: TextRun[], extra: Map<number, number>): TextRun[] {
+ *  own, spaced that much more — or the cluster `lengths` says starts
+ *  there, which the engine spaces after as one. */
+function widenedAt(
+  runs: TextRun[],
+  extra: Map<number, number>,
+  lengths?: Map<number, number>,
+): TextRun[] {
   const text = runs.map((run) => run.text).join('');
   const out: TextRun[] = [];
   let from = 0;
@@ -10468,14 +10494,16 @@ function widenedAt(runs: TextRun[], extra: Map<number, number>): TextRun[] {
     for (let at = from; at < end; at += 1) {
       const add = extra.get(at);
       if (add === undefined) continue;
+      const to = Math.min(end, at + (lengths?.get(at) ?? 1));
       if (at > piece) out.push({ ...run, text: text.slice(piece, at) });
       out.push({
         ...run,
-        text: text[at],
+        text: text.slice(at, to),
         letterSpacing: (run.letterSpacing ?? 0) + add,
         kernAcross: true,
       });
-      piece = at + 1;
+      piece = to;
+      at = to - 1;
     }
     if (end > piece) out.push({ ...run, text: text.slice(piece, end) });
     from = end;
@@ -10598,11 +10626,16 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
  *  its end or a forced break does not end, where `text-align` is
  *  `justify`, and those it does, where `text-align-last` is — neither
  *  where the text does not wrap, nor under `text-justify: none`. */
-function justification(style: ComputedStyle): { rest: boolean; last: boolean } {
+function justification(style: ComputedStyle): {
+  rest: boolean;
+  last: boolean;
+  chars: boolean;
+} {
   const on = wraps(style) && style.textJustify !== 'none';
   return {
     rest: on && style.textAlign === 'justify',
     last: on && lastAlignOf(style) === 'justify',
+    chars: style.textJustify === 'inter-character',
   };
 }
 
@@ -10622,7 +10655,11 @@ function justifiedLayout(
   options: Parameters<FontsLike['layout']>[2],
   layout: TextLayoutLike,
   width: number,
-  { rest, last }: { rest: boolean; last: boolean },
+  {
+    rest,
+    last,
+    chars = false,
+  }: { rest: boolean; last: boolean; chars?: boolean },
   skip?: ReadonlySet<number>,
 ): { layout: TextLayoutLike; runs: TextRun[] } {
   if (
@@ -10635,14 +10672,22 @@ function justifiedLayout(
   // separators, from the shaping the paragraph keeps — where spacing every
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
-  if (engineJustifies(fonts, options, width, mode) && !skip?.size) {
+  if (!chars && engineJustifies(fonts, options, width, mode) && !skip?.size) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
     return { layout: out, runs };
   }
   const spaced = spacedApart(runs);
   const measured = fonts.layout(spaced, base, options);
-  const justified = justifiedRuns(spaced, measured, width, rest, last, skip);
+  const justified = justifiedRuns(
+    spaced,
+    measured,
+    width,
+    rest,
+    last,
+    skip,
+    chars,
+  );
   const out = justified ? fonts.layout(justified, base, options) : measured;
   const outRuns = justified ?? spaced;
   LAYOUT_RUNS.set(out, outRuns);
