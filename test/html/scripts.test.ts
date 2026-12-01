@@ -2739,6 +2739,47 @@ test('a SharedWorker that names a shared worker with other options connects to n
   );
 });
 
+test("a worker's constructor reads its arguments as Web IDL does: none is a TypeError, a URL that does not parse a SyntaxError, another origin's script an error event, and a SharedWorker's name a string", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function seen(t) { r.push(t); if (r.length === 7) document.getElementById("out").textContent = r.join("|"); }' +
+      'try { new Worker(); } catch (e) { seen("worker " + e.name); }' +
+      'try { new SharedWorker(); } catch (e) { seen("shared " + e.name); }' +
+      'try { new SharedWorker("http://foo bar"); } catch (e) { seen("url " + e.name); }' +
+      'var w = new Worker("ftp://example.org/w.js");' +
+      'w.onerror = function (e) { seen("worker " + e.type); };' +
+      'var s = new SharedWorker("ftp://example.org/s.js");' +
+      's.onerror = function (e) { seen("shared " + e.type); };' +
+      'var src = "onconnect = function (e) { e.ports[0].postMessage(name); };";' +
+      'var url = URL.createObjectURL(new Blob([src], { type: "application/javascript" }));' +
+      'var n = new SharedWorker(url, Infinity);' +
+      'var port = n.port; n.port = 1;' +
+      'seen("port " + (n.port === port) + " " + Object.prototype.hasOwnProperty.call(n, "port"));' +
+      'n.port.onmessage = function (e) { seen("name " + e.data); };' +
+      '</script>',
+  );
+  const out = await settled(doc, 'out', (t) => t !== '', 15000);
+  const parts = out.split('|');
+  // the two refused fetches and the name come a task or more later, in any
+  // order between them
+  assert.deepEqual(
+    parts.slice(0, 4),
+    [
+      'worker TypeError',
+      'shared TypeError',
+      'url SyntaxError',
+      'port true false',
+    ],
+    doc.logs.join('\n'),
+  );
+  assert.deepEqual(
+    parts.slice(4).sort(),
+    ['name Infinity', 'shared error', 'worker error'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's script is UTF-8 whatever its response's charset says, and one with a UTF-16 BOM does not compile", async () => {
   const utf8 = new TextEncoder().encode('postMessage("\u00e5");');
   const utf16 = Uint8Array.from([0xfe, 0xff, 0, 0x70, 0, 0x6f, 0, 0x73]);
