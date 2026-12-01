@@ -2012,6 +2012,10 @@ export class HtmlNetwork {
        *  sent, an address typed — which a server hears as
        *  `Sec-Fetch-User`. */
       user?: boolean;
+      /** Where its `Referer` is worked out from, and under what policy
+       *  (`HtmlNavigationSource.referrer`): absent, none is sent. */
+      referrer?: string | null;
+      referrerPolicy?: ReferrerPolicy;
       /** The prefetches the document that started it holds
        *  (`HtmlNavigationSource.prefetched`), one of which may answer it. */
       prefetched?: readonly number[];
@@ -2146,6 +2150,12 @@ export class HtmlNetwork {
           // the browser's own navigation is no site's
           origin: initiator === null ? null : originOf(initiator),
           user: options.user ?? initiator === null,
+          // the document that started it refers it, at each hop
+          ...(options.referrer !== undefined &&
+            !posting && {
+              referrer: options.referrer,
+              referrerPolicy: options.referrerPolicy,
+            }),
         },
       );
     } catch (error) {
@@ -2819,6 +2829,8 @@ export class HtmlNetwork {
             initiator: from.origin,
             user: from.user,
             prefetched: from.prefetched,
+            referrer: from.referrer,
+            referrerPolicy: from.referrerPolicy,
           }
         : {},
     );

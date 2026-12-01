@@ -3923,7 +3923,13 @@ export class DomHost {
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
   navigationSource(): HtmlNavigationSource {
-    const source = { origin: this._origin(), user: this._transientlyActive() };
+    // the document refers the navigation, under its own policy
+    const source = {
+      origin: this._origin(),
+      user: this._transientlyActive(),
+      referrer: this.url,
+      referrerPolicy: this.documentReferrerPolicy(),
+    };
     return this._prefetches.size
       ? { ...source, prefetched: [...this._prefetches.values()] }
       : source;
