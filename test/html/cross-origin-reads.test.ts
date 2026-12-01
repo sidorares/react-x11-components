@@ -266,6 +266,23 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
   );
 });
 
+test('a request made from another has a body stream of its own, and the old one keeps its own, used', async () => {
+  // Fetch 6.3: the new request's body is a proxy of the old one's. WPT's
+  // request-disturbed found the very stream the old one had handed out
+  const { logs } = await scene(
+    `
+    (async () => {
+      const old = new Request('${APP}x', { method: 'POST', body: 'abc' });
+      const body = old.body;
+      const made = new Request(old);
+      console.log('done', made.body !== body, old.body === body, old.bodyUsed, await made.text());
+    })();
+    `,
+    {},
+  );
+  assert.equal(await seen(logs, 'done'), 'true true true abc');
+});
+
 /** A page that hears every name it can, then points a script at a word. */
 const LISTEN = `
   const heard = [];

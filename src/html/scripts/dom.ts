@@ -35705,7 +35705,16 @@ export function installDom(
       } else if (from && fromHas) {
         this._raw = from._raw;
         this._text = from._text;
-        this._stream = from._stream;
+        // the new request's body is a new stream over the same bytes (Fetch
+        // 6.3, "creating a proxy"): where there are bytes, one is made as it
+        // is asked for, and the old one stays the old request's
+        this._stream =
+          from._stream !== null &&
+          (from._raw !== null || from._text !== null) &&
+          !init[REQUEST_PROBE] &&
+          !init[REQUEST_CLONE]
+            ? null
+            : from._stream;
         // the body moves to the new request, and the one it came from is
         // used (Fetch 6.3, "creating a proxy" of its body)
         if (!init[REQUEST_PROBE] && !init[REQUEST_CLONE]) {
