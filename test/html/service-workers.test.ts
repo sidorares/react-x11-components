@@ -790,6 +790,37 @@ test('a frame a worker answers with a redirect its own fetch saw goes where that
   assert.ok(!site.asked.includes('/sub/landed'));
 });
 
+test("the referrer of a frame's navigation a worker hears is the one the navigation was made with, under its source's policy", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/framed': `<!doctype html><p id="out"></p><script>
+        var f = document.createElement('iframe');
+        f.src = '/setter';
+        f.onload = function () {
+          var said = f.contentDocument.getElementById('said');
+          if (said) document.getElementById('out').textContent = said.textContent;
+        };
+        document.body.appendChild(f);
+        </script>`,
+      '/setter': `<!doctype html><meta name="referrer" content="origin"><script>
+        addEventListener('load', function () { location = '/sub/target'; });
+        </script>`,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/sub/target') return;
+        e.respondWith(new Response('<p id="said">' + e.request.referrer + '</p>',
+          { headers: { 'content-type': 'text/html' } }));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/framed'), network, keeper);
+  assert.equal(await page.text('out'), site.url('/'));
+});
+
 test("another origin's image goes through a worker, into its cache and out again, with no script reading a byte of it", async (t) => {
   const pixel = Uint8Array.from(
     Buffer.from(

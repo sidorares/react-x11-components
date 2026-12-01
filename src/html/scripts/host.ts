@@ -16382,7 +16382,13 @@ export class DomHost {
           mode: 'navigate',
           destination: request.destination ?? 'iframe',
           credentials: 'include',
-          referrer: this.url,
+          // the referrer the navigation was made with, its source's under
+          // its policy (Fetch 4.1, "main fetch", step 8, before the worker
+          // hears it), and not this document's address
+          referrer:
+            request.referrer === undefined
+              ? this.url
+              : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
         },
         signal,
