@@ -1951,6 +1951,44 @@ test('an item too tall to keep whole starts a column, and the row it is in goes 
   assert.deepStrictEqual(at(el, 'p', 'm').slice(0, 2), [160, 40]);
 });
 
+test("a subgrid's items are broken in their parent's rows, each on its own account", async () => {
+  // subgrid-gap-decorations-fragmentation-007: rows of 20px 10px apart in
+  // columns 72px tall, the subgrid in rows 2 to 4; its row 60px down is
+  // cut at the foot of the first column, and each of its three items goes
+  // on 8px into the next, where the second and third had been set whole
+  // after the first, in the column it ended in
+  const items = (n: number, p: string) =>
+    Array.from({ length: n }, (_, i) => `<div id="${p}${i}"></div>`).join('');
+  const { node } = await render(
+    '<style>body{margin:0}</style><div id="m" style="columns:2;' +
+      'column-fill:auto;width:280px;height:72px;column-gap:0">' +
+      '<div style="display:grid;grid-template-columns:repeat(5,1fr);' +
+      'grid-template-rows:repeat(5,1fr);gap:10px;height:140px">' +
+      items(16, 'o') +
+      '<div style="display:grid;grid-template:subgrid/subgrid;' +
+      'grid-column:2/-2;grid-row:2/-2">' +
+      items(9, 'i') +
+      '</div></div></div>',
+    400,
+  );
+  const el = view(node);
+  for (const [n, x] of [
+    [3, 30],
+    [4, 60],
+    [5, 90],
+  ] as const) {
+    assert.deepStrictEqual(
+      piecesAt(el, `i${n}`, 'm'),
+      [
+        [x, 60, 20, 12],
+        [x + 140, 0, 20, 8],
+      ],
+      `i${n}`,
+    );
+  }
+  assert.deepStrictEqual(at(el, 'i7', 'm'), [200, 18, 20, 20], 'below');
+});
+
 test('a forced break goes before the box it is on, and keeps its margin', async () => {
   // single-line-row-flex-fragmentation-015: the first item's break before
   // is the flex box's
