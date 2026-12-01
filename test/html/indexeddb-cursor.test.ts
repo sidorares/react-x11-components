@@ -67,3 +67,28 @@ import { scriptedPage } from './harness.js';
     );
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a cursor’s key and primary key, and a store’s and an index’s key path, are the same object each time they are read',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'var open = indexedDB.open("same-object", 1);' +
+        'open.onupgradeneeded = function () {' +
+        '  var s = open.result.createObjectStore("s", { keyPath: ["a", "b"] });' +
+        '  var i = s.createIndex("i", ["b", "a"]);' +
+        '  var r = [s.keyPath === s.keyPath, i.keyPath === i.keyPath];' +
+        '  s.keyPath.push("c"); r.push(s.keyPath.length);' +
+        '  s.put({ a: 1, b: 2 });' +
+        '  s.openCursor().onsuccess = function (e) {' +
+        '    var c = e.target.result;' +
+        '    r.push(c.key === c.key, c.primaryKey === c.primaryKey);' +
+        '    c.key.push(3); r.push(c.key.length);' +
+        '    console.log("out " + r.join("|"));' +
+        '  };' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(await page.until('out'), 'true|true|3|true|true|3');
+  },
+);
