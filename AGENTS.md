@@ -2099,6 +2099,13 @@ dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`).
 
+**The cascade has a focus before the page hears of it** (`Forms.focused`):
+the document's `:focus` and `:focus-visible` are set before `focusin` and
+`focus` are told, so a listener that reads its element's computed style
+finds the ring, as WPT's focus-visible tests read it. Told first, the
+listener read the style of before the focus. **Anything new that tells a
+page of a focus sets the document's first.**
+
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
 key typed in that gap reached no page: `dialog-closedby-corner-cases.html`
@@ -6155,6 +6162,17 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **The Sanitizer API is two halves, and the configuration crosses as
   data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
   `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
@@ -7897,6 +7915,10 @@ here, and its size is the store's, not the cascade's, so the copy stands a
 the image's own size and asks for an image not in yet (`askImage`, a late
 request, or its arrival is told to nobody). Such a drawing keeps no raster
 (`shapesMaskImage`): the image lands after the paint that asked for it.
+An image that comes to nothing is told as an arrival is (`_fail`'s `told`,
+for what a paint asked for), and the copy leaves its layer out
+(`MaskImagePainter.failed`), a mask of that one layer being none: every
+engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
 box was the viewport, so every tile was placed in the wrong area. And
