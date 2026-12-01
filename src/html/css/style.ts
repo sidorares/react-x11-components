@@ -14315,5 +14315,13 @@ export function keepComputedOverflow(
 export function computedOverflowOf(
   style: ComputedStyle,
 ): [ComputedStyle['overflowX'], ComputedStyle['overflowY']] {
-  return OVERFLOW_AS_COMPUTED.get(style) ?? [style.overflowX, style.overflowY];
+  const kept = OVERFLOW_AS_COMPUTED.get(style);
+  if (kept) return kept;
+  // `clip` beside an axis that scrolls is cut as `hidden` is, and computes
+  // to `clip` still, as every engine reads it now (`settleOverflow`)
+  const clipped = CLIPPED_AXIS.get(style);
+  return [
+    clipped === 'x' ? 'clip' : style.overflowX,
+    clipped === 'y' ? 'clip' : style.overflowY,
+  ];
 }
