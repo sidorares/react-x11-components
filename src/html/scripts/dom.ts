@@ -30116,7 +30116,23 @@ export function installDom(
     writeln(...parts: Any[]): void {
       this.write(...parts, '\n');
     }
-    open(): Any {
+    open(...args: Any[]): Any {
+      // with three arguments, its window's `open` (HTML 8.4.2, the
+      // `open(url, name, features)` overload), where it has a window
+      if (args.length >= 3) {
+        // the window's own method, whatever a page named `open`
+        if (this === document && WINDOWS) {
+          return WINDOWS.open(args[0], args[1], args[2]);
+        }
+        const win = windowOfDocument(this);
+        if (!win) {
+          throw new DOMException(
+            "Failed to execute 'open' on 'Document': The document has no window associated.",
+            'InvalidAccessError',
+          );
+        }
+        return win.open(args[0], args[1], args[2]);
+      }
       notXml(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
@@ -30145,6 +30161,8 @@ export function installDom(
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
+        // loading again, which no listener is left to hear (step 15)
+        this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();

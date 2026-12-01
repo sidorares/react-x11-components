@@ -172,6 +172,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
+  setQuirksDocument,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -8930,6 +8931,9 @@ export class DomHost {
         return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
         this._openParsers.delete(this._node(a) as Document);
+        // in no-quirks mode until what is written says otherwise (HTML
+        // 8.4.2, step 14)
+        setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -13284,6 +13288,9 @@ export class DomHost {
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    // in quirks mode, as a new browsing context's first document is (HTML
+    // 7.3.1.2)
+    setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
@@ -14230,6 +14237,8 @@ export class DomHost {
   private _frameParsed(doc: Document, parser: FrameParser): void {
     const made = parser.source.takeMade();
     const root = parser.source.document;
+    // its mode is its parser's, once a doctype or the lack of one said it
+    setQuirksDocument(doc, isQuirksDocument(root));
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -14437,6 +14446,10 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
   }
 
   /** Whether a frame's document a script writes takes a realm of its own
@@ -14466,6 +14479,10 @@ export class DomHost {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14517,12 +14534,14 @@ export class DomHost {
     declarative = true,
   ): ChildNode[] {
     const source = new HtmlSource();
-    this._treeRead = source.document;
     // a document scripts run in reads a `<noscript>`'s content as text, and
     // `DOMParser`'s, the one that attaches no shadow root, runs none
     source.setScripting(declarative);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
+    // the document it was read into, which the source made again as it
+    // was told what it reads
+    this._treeRead = source.document;
     const kids = source.document.children.slice();
     for (const kid of kids) DomUtils.removeElement(kid);
     // a frame's document the browser runs keeps its scripts, which its own

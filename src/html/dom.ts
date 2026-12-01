@@ -234,6 +234,14 @@ export function isQuirksDocument(doc: Document): boolean {
   return QUIRKS_DOCUMENTS.has(doc);
 }
 
+/** A document's mode set where nothing parsed it: an initial `about:blank`
+ *  is in quirks mode, and one `document.open()` empties in no-quirks mode
+ *  (HTML 7.3.1.2, 8.4.2). */
+export function setQuirksDocument(doc: Document, quirks: boolean): void {
+  if (quirks) QUIRKS_DOCUMENTS.add(doc);
+  else QUIRKS_DOCUMENTS.delete(doc);
+}
+
 /** A document made of what a parser read into another takes its mode. */
 export function keepQuirks(from: Document, to: Document): void {
   if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
