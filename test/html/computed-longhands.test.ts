@@ -198,3 +198,27 @@ test('aspect-ratio computes to both its numbers, a lone one over 1', async () =>
     '2 / 3',
   ]);
 });
+
+test('aspect-ratio is kept by el.style as both its numbers, auto first', async () => {
+  const values = ['16', '16 /9', '16 auto', 'calc(1) / 2', '-1', 'auto auto'];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+      var e = document.getElementById('e');
+      console.log('out ' + JSON.stringify(${JSON.stringify(values)}.map(function (v) {
+        e.style.aspectRatio = '';
+        e.style.aspectRatio = v;
+        return e.style.aspectRatio;
+      })));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    '16 / 1',
+    '16 / 9',
+    'auto 16 / 1',
+    'calc(1) / 2',
+    '',
+    '',
+  ]);
+});
