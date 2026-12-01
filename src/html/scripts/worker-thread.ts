@@ -570,6 +570,8 @@ host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 if (/^(blob|data):/i.test(init.url)) host.csp.addHeaders(init.csp ?? []);
 // and its owner's insecure requests policy, whatever its own says
 host.csp.upgradeInherited = !!init.upgrades;
+// and Mixed Content where its owner is held to it, whatever its address
+host.ownerProhibitsMixed = !!init.mixed;
 /** What the worker's own script is to Fetch (HTML 10.2.5.1). */
 const OWN_SCRIPT = {
   destination: init.service

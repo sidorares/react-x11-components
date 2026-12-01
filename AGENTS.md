@@ -4848,6 +4848,11 @@ upgradeable only as an `<img>`'s: an `<object>`'s or an `<embed>`'s is
 blockable, since its destination is no image's. **Anything new that sends a
 secure document's request holds each hop to Mixed Content, and says which
 element asked.**
+A worker is held to it by its owner, whatever its own address
+(`WorkerInit.mixed`, `ownerProhibitsMixed`): one a secure page makes of a
+`data:` or a blob URL asked for `http:` at a redirect and was let through.
+**Anything new a worker inherits of its owner's settings travels in
+`WorkerInit`.**
 
 **What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
 "fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or

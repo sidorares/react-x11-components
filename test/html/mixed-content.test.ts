@@ -24,3 +24,22 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'Mixed Content: a worker a secure page makes of a data: URL is held to it as its owner is, its address being none of it',
+  async () => {
+    const page = await policed(
+      '',
+      `<script>
+      var src = "fetch('http://other.test/x', { mode: 'no-cors' }).then(" +
+        "function () { postMessage('sent'); }, function (e) { postMessage(e.name); });";
+      var w = new Worker('data:text/javascript,' + encodeURIComponent(src));
+      w.onmessage = function (e) { console.log('out ' + e.data); };
+      w.onerror = function () { console.log('out error'); };
+    </script>`,
+    );
+    assert.equal(await page.until('out'), 'TypeError');
+    assert.ok(!page.sent.some((r) => r.url === 'http://other.test/x'));
+    page.unmount();
+  },
+);
