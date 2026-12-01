@@ -9520,7 +9520,14 @@ a spanner's is the container, and what is positioned in it is not in the
 blocks it was laid out through. And **nothing a row lays out may be kept
 across rows**: a block is laid out once a row with other children, so
 nothing in a multicol container is kept (`inMulticol`), which this stands
-on.
+on. Such a container in another's columns is cut by them as one with no
+spanner is (`cutRowsNested`, `NESTED_ROWS`), and each spanner a column's
+foot falls in is cut there, a piece in each column: what the rows hold
+moves by the column it starts in (`moveNested`). A row of columns a foot
+falls in is not cut yet, and nor is a spanner's overflow carried on into
+the columns after, so **anything that cuts what `layoutRows` laid out
+calls `cutRowsNested` after the last row**, which drops what a layout
+before cut.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
