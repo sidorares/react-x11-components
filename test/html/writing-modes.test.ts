@@ -2263,3 +2263,37 @@ test('a vertical-rl flex box and grid line their items up by their last baseline
     cleanup();
   }
 });
+
+test('a vertical-lr grid lines its items up by their first baselines as a vertical-rl one does, mirrored', async () => {
+  // css-grid/alignment/grid-align-baseline-*-003, -vertical: the grid is
+  // put back across after it is laid out, each line moved whole within its
+  // block's content box, so where an item's first baseline is from its
+  // start is its line's distance from the block's other edge. Taken as the
+  // item mirrored whole, items of two sizes of text or of two paddings
+  // came out apart by the difference.
+  const grid = (mode: string) =>
+    `<div id="${mode}" style="display:grid;grid-auto-flow:column;` +
+    `justify-items:start;align-items:baseline;writing-mode:${mode};` +
+    'font:20px/1 monospace;width:300px;height:200px">' +
+    `<div id="${mode}-a">ab<br>cd</div>` +
+    `<div id="${mode}-b" style="font-size:10px;` +
+    `padding-block-start:15px">ab<br>cd</div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' + grid('vertical-rl') + grid('vertical-lr'),
+    400,
+  );
+  const el = view(node);
+  // each item's distance from the grid's block start: the right of a
+  // vertical-rl grid and the left of a vertical-lr one
+  const start = (mode: string, item: string) => {
+    const g = rectOf(el, mode);
+    const b = rectOf(el, `${mode}-${item}`);
+    return mode === 'vertical-rl'
+      ? Math.round(g.x + g.width - (b.x + b.width))
+      : Math.round(b.x - g.x);
+  };
+  assert.deepStrictEqual(
+    ['a', 'b'].map((item) => start('vertical-lr', item)),
+    ['a', 'b'].map((item) => start('vertical-rl', item)),
+  );
+});
