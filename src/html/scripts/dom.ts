@@ -42155,7 +42155,15 @@ export function installDom(
       return store;
     }
     abort(): void {
-      if (this._finished || this._committing) {
+      // a transaction that has no request left and is no longer active is
+      // committing, as it auto-commits (IndexedDB 3, 5.4): `_settling` is
+      // that round's, and `_active` goes at the end of the task that
+      // answered the last request
+      if (
+        this._finished ||
+        this._committing ||
+        (this._settling && !this._active && !this._queue.length)
+      ) {
         throw new DOMException(
           'The transaction has finished.',
           'InvalidStateError',
