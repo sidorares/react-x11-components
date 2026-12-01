@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
@@ -1094,6 +1095,8 @@ export interface HandleInternals {
   /** Make what skips an element relevant at once, as a focus does
    *  (`HtmlViewNode.revealSkipped`). */
   revealSkipped?(element: Element): boolean;
+  /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
+  rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
    *  1 something paintable, 2 something contentful, null with no document
    *  (`HtmlViewNode.paintTiming`). */
@@ -8249,16 +8252,26 @@ export class DomHost {
       // — and, where `a` says so, whether the page's `ResizeObserver`s
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
-      // which `content-visibility: auto` elements are relevant to the user,
-      // at the rendering update's intersection steps
+      // what skips an element made relevant to the user, as a focus or a
+      // scroll into view does
       case 'revealSkipped': {
         this.flush();
         this._handle.revealSkipped?.(this._element(a));
         return '';
       }
+      // which `content-visibility: auto` elements are relevant to the user,
+      // at the rendering update's intersection steps
       case 'contentVisibility': {
         this.flush();
         this._handle.updateContentVisibility?.();
+        return '';
+      }
+      // the rendering update's last remembered sizes, before its resize
+      // observers (CSS Sizing 4, 5.4)
+      case 'rememberSizes': {
+        if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
+        this.flush();
+        this._handle.rememberSizes?.();
         return '';
       }
       case 'geometry': {

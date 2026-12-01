@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
 import {
   AUTO,
@@ -1324,6 +1325,11 @@ export interface ComputedStyle {
    *  comes to under size containment, none where it says `none`. */
   containIntrinsicWidth: number | null;
   containIntrinsicHeight: number | null;
+  /** Whether each of the two says `auto`: the box's last remembered size
+   *  that way stands for the length, where it has one (CSS Sizing 4, 5.4;
+   *  `layout/remembered.ts`). */
+  containIntrinsicAutoWidth: boolean;
+  containIntrinsicAutoHeight: boolean;
   position: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky';
   float: 'none' | 'left' | 'right';
   clear: 'none' | 'left' | 'right' | 'both';
@@ -2376,6 +2382,8 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     overflowClipMargin: 0,
     containIntrinsicWidth: null,
     containIntrinsicHeight: null,
+    containIntrinsicAutoWidth: false,
+    containIntrinsicAutoHeight: false,
     position: 'static',
     float: 'none',
     clear: 'none',
@@ -3958,12 +3966,20 @@ export function applyDeclaration(
     case 'contain-intrinsic-height': {
       const parts = splitValue(value);
       const sizes: (number | null)[] = [];
+      // `auto` before a length or `none`: the last remembered size, where
+      // the box has one, and the length where it has not
+      const autos: boolean[] = [];
       for (let i = 0; i < parts.length; i += 1) {
         const word = parts[i].toLowerCase();
-        // `auto` beside a length remembers a size last laid out, which a
-        // document that does not change has not got: the length
-        if (word === 'auto' && i + 1 < parts.length) continue;
-        if (word === 'none') {
+        const auto = word === 'auto';
+        if (auto) {
+          if (i + 1 >= parts.length) return;
+          i += 1;
+        }
+        const next = auto ? parts[i].toLowerCase() : word;
+        if (next === 'auto') return;
+        autos.push(auto);
+        if (next === 'none') {
           sizes.push(null);
           continue;
         }
@@ -3972,13 +3988,21 @@ export function applyDeclaration(
         sizes.push(len);
       }
       if (!sizes.length || sizes.length > 2) return;
+      if (autos.includes(true)) INTRINSIC_AUTO.seen = true;
       if (name === 'contain-intrinsic-size') {
         style.containIntrinsicWidth = sizes[0];
         style.containIntrinsicHeight = sizes.length > 1 ? sizes[1] : sizes[0];
+        style.containIntrinsicAutoWidth = autos[0];
+        style.containIntrinsicAutoHeight =
+          sizes.length > 1 ? autos[1] : autos[0];
       } else if (sizes.length === 1) {
         if (name === 'contain-intrinsic-width') {
           style.containIntrinsicWidth = sizes[0];
-        } else style.containIntrinsicHeight = sizes[0];
+          style.containIntrinsicAutoWidth = autos[0];
+        } else {
+          style.containIntrinsicHeight = sizes[0];
+          style.containIntrinsicAutoHeight = autos[0];
+        }
       }
       return;
     }
@@ -12842,9 +12866,20 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'anchoredContainer',
   ],
   'overflow-clip-margin': ['overflowClipBox', 'overflowClipMargin'],
-  'contain-intrinsic-size': ['containIntrinsicWidth', 'containIntrinsicHeight'],
-  'contain-intrinsic-width': ['containIntrinsicWidth'],
-  'contain-intrinsic-height': ['containIntrinsicHeight'],
+  'contain-intrinsic-size': [
+    'containIntrinsicWidth',
+    'containIntrinsicHeight',
+    'containIntrinsicAutoWidth',
+    'containIntrinsicAutoHeight',
+  ],
+  'contain-intrinsic-width': [
+    'containIntrinsicWidth',
+    'containIntrinsicAutoWidth',
+  ],
+  'contain-intrinsic-height': [
+    'containIntrinsicHeight',
+    'containIntrinsicAutoHeight',
+  ],
   'object-position': ['objectPositionX', 'objectPositionY'],
   position: ['position'],
   top: ['top'],
