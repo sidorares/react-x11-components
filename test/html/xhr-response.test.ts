@@ -1,0 +1,110 @@
+// What an XMLHttpRequest's body is made into (XHR 3.6.9): `responseXML` a
+// document of an XML response, or of HTML where a document was asked for,
+// none for any other type or for XML that is not well-formed, and the same
+// object at every read. WPT's xhr/responsexml-* and response-data-* are the
+// check.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+const BODIES: Record<string, [string, string]> = {
+  xml: ['text/xml', '<x><y>1</y></x>'],
+  svg: ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"/>'],
+  html: ['text/html', '<p id=a>hi</p>'],
+  plain: ['text/plain', '<x/>'],
+  broken: ['application/xml', '<x><y></x>'],
+  json: ['application/json', '{"a":1}'],
+};
+
+async function run(script: string): Promise<string> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><html><body><script>${script}</script></body></html>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          const [type, body] = BODIES[request.url.split('/').pop()!];
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', type]],
+            body,
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs[0] ?? '';
+}
+
+const GET =
+  'function get(path, type) { return new Promise(function (go) {' +
+  '  var x = new XMLHttpRequest(); x.open("GET", path);' +
+  '  if (type) x.responseType = type;' +
+  '  x.onload = function () { go(x) }; x.send(); }) }';
+
+test('responseXML is a document of XML, and none of anything else', async () => {
+  const got = await run(
+    GET +
+      'Promise.all(["xml", "svg", "html", "plain", "broken"].map(function (p) { return get(p) }))' +
+      '.then(function (xs) { console.log(xs.map(function (x) {' +
+      '  var d = x.responseXML; return d ? d.documentElement.localName + ":" + (d instanceof XMLDocument) : "null";' +
+      '}).join(" ")) });',
+  );
+  assert.equal(got, 'x:true svg:true null null null');
+});
+
+test("a document responseType makes HTML a document, the same at every read", async () => {
+  const got = await run(
+    GET +
+      'get("html", "document").then(function (x) {' +
+      '  var d = x.response;' +
+      '  console.log(d.getElementById("a").textContent + " " + (d === x.responseXML) + " " + (d === x.response));' +
+      '});',
+  );
+  assert.equal(got, 'hi true true');
+});
+
+test('a response object is made once', async () => {
+  const got = await run(
+    GET +
+      'Promise.all([get("json", "json"), get("json", "arraybuffer"), get("json", "blob")])' +
+      '.then(function (xs) { console.log(xs.map(function (x) { return x.response === x.response }).join(" ")) });',
+  );
+  assert.equal(got, 'true true true');
+});
+
+test('responseXML throws for a responseType that is no document', async () => {
+  const got = await run(
+    GET +
+      'get("json", "json").then(function (x) {' +
+      '  try { x.responseXML; console.log("no") } catch (e) { console.log(e.name) }' +
+      '});',
+  );
+  assert.equal(got, 'InvalidStateError');
+});
