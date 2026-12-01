@@ -25471,3 +25471,17 @@ test('a press on what takes no focus takes the focus out of a frame, to the docu
     logs.join('\n'),
   );
 });
+
+test('an on<type> attribute\'s name binds nothing in its body: <body onload="onload()"> calls the page\'s onload', async () => {
+  const log = await rootLog(
+    await hosted(
+      `<!doctype html><html id="root"><head><script>${ROOT_NOTE}` +
+        'function onload() { note("page"); setTimeout(function () { note("done"); }); }' +
+        '</script></head><body onload="onload()" onclick="note(onclick === window.onclick)">' +
+        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === window.onclick)\\n}");' +
+        'document.body.click();</script></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  assert.equal(log, 'true true page done');
+});

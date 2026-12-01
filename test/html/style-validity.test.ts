@@ -90,6 +90,18 @@ const INVALID: [string, string][] = [
   ['color', 'rgb(sign(0% - 0px), 0, 0)'],
   ['color', 'alpha(from red / calc(r * 0.5))'],
   ['color', 'color-layers(calc(12px + 100%), red, blue)'],
+  // a logical property, by the physical one it stands for, and an axis's
+  // shorthand, by two of its longhand's values at most
+  ['block-size', 'none'],
+  ['inline-size', '-10px'],
+  ['min-block-size', 'none'],
+  ['max-inline-size', 'auto'],
+  ['border-block-start-style', 'auto'],
+  ['border-inline-style', 'hidden inset dashed'],
+  ['border-block-width', '-20px'],
+  ['border-inline-end-color', 'rgb(1,2,3,4,5)'],
+  ['inset-block-start', 'red'],
+  ['margin-inline', '1px 2px 3px'],
 ];
 
 const VALID: [string, string][] = [
@@ -144,6 +156,13 @@ const VALID: [string, string][] = [
   ['height', 'stretch'],
   ['color', 'var(--x)'],
   ['box-shadow', 'inherit'],
+  ['block-size', 'fit-content(10px)'],
+  ['max-inline-size', 'none'],
+  ['border-block-style', 'dotted dashed'],
+  ['border-inline-width', 'thin 2px'],
+  ['border-block-end-color', 'currentcolor'],
+  ['inset-inline', 'auto 10%'],
+  ['margin-block', 'auto'],
 ];
 
 test('a value its property does not take is refused alike by the setter, setProperty, cssText and CSS.supports()', async () => {
@@ -218,6 +237,26 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['quotes', 'normal', ''],
     ['quotes', 'auto auto', ''],
     ['quotes', '"a" "b" "c"', ''],
+    // a counter's name, with the number it stands for where none is
+    // written: 0, or 1 for an increment, and none for a reversed() reset
+    ['counter-reset', 'chapter', 'chapter 0'],
+    [
+      'counter-increment',
+      'first -1 second third 99',
+      'first -1 second 1 third 99',
+    ],
+    ['counter-set', 'section calc(1)', 'section calc(1)'],
+    [
+      'counter-reset',
+      'reversed(first) -1 reversed(second) third',
+      'reversed(first) -1 reversed(second) third 0',
+    ],
+    ['counter-reset', 'a\\ 8 9', 'a\\ 8 9'],
+    ['counter-increment', 'reversed(chapter)', ''],
+    ['counter-reset', 'none chapter', ''],
+    ['counter-set', 'section 3.14', ''],
+    ['counter-reset', 'section -1, imagenum 99', ''],
+    ['counter-increment', 'inherit 1', ''],
     // an if() is substituted before a property's grammar reads it
     [
       'background-image',

@@ -1151,6 +1151,19 @@ HTTP/1.1. Node 20 cannot run undici 8 (it asks for 22.19), so HTTP/2 is Node
 22.19's and later. A page's `wss:` sockets are its too, from a later floor
 of their own (`socketsVersion`, "A page's WebSocket" below).
 
+`src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
+cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
+LF, a control byte in a header's value and a `Content-Length` given twice,
+and refuses to send such a value too, where a browser reads and sends all of
+them (Fetch has a value be any bytes but NUL, CR and LF). A request with such
+a value goes there at once, and a safe one whose response failed to parse
+(`parseFailed`) goes there again; an unsafe one is not sent twice, and fails
+as before. It is one request on a connection of its own, closed after it,
+over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
+(`fetchIsRuntimes`): **a fallback, never the way a request goes**, so nothing
+of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
+it. Its names go as `casedHeaders` writes them.
+
 ## Running someone else's program
 
 `src/embed/`, `src/terminal/` and `src/media-player/` are the first things

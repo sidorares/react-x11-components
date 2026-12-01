@@ -13321,7 +13321,10 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     return v === unsaid.initial || unsaid.takes(v);
   }
   const fields = INHERIT_TARGETS[PREFIXED_ALIASES[prop] ?? prop];
-  if (!fields?.length) return undefined;
+  if (!fields?.length) {
+    const logical = LOGICAL[prop];
+    return logical ? logicalTakes(logical, value) : undefined;
+  }
   const v = value.trim();
   if (
     !v ||
@@ -13348,6 +13351,49 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     return undefined;
   }
   return fields.some((f) => style[f] !== UNTOUCHED);
+}
+
+/**
+ * Whether the cascade takes a logical property's value: what the physical
+ * property it stands for takes, in a horizontal left-to-right flow, since
+ * which side it is changes nothing of what it takes. An axis's shorthand
+ * takes one value for both sides, or, where it takes one each, two at most,
+ * each one its side's longhand takes. Not by the logical name's own fields,
+ * which it has none of: it is mapped as it is applied (`LOGICAL`), so the
+ * probe found nothing to change and every value was taken.
+ */
+function logicalTakes(logical: Logical, value: string): boolean | undefined {
+  const v = value.trim();
+  switch (logical.kind) {
+    case 'side':
+      return cascadeTakes(
+        logical.physical(physicalSide(logical.side, false)),
+        v,
+      );
+    case 'size':
+      return cascadeTakes(logical.physical, v);
+    case 'corner':
+      return cascadeTakes(logical.physical('top-left'), v);
+    case 'axis': {
+      const longhand = logical.physical('top');
+      if (logical.same) return cascadeTakes(longhand, v);
+      const parts = splitValue(v);
+      if (!parts.length || parts.length > 2) return false;
+      if (
+        parts.length === 2 &&
+        parts.some((p) => CSS_WIDE_KEYWORD.test(p.toLowerCase()))
+      ) {
+        return false;
+      }
+      let taken: boolean | undefined = true;
+      for (const part of parts) {
+        const one = cascadeTakes(longhand, part);
+        if (one === false) return false;
+        if (one === undefined) taken = undefined;
+      }
+      return taken;
+    }
+  }
 }
 
 /**

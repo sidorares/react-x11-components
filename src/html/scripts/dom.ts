@@ -1873,9 +1873,17 @@ export function installDom(
         // and then the function its source text says it is (HTML 8.1.8.1,
         // "getting the current value of the event handler", step 3.10)
         void new NativeFunction(...params.split(', '), text);
+        // its source text is `function onload(event) {…}`, but its name
+        // binds nothing in its body, as a browser's has it: `onload()` in
+        // `<body onload="onload()">` is the page's own function, not the
+        // handler calling itself. A named function expression would bind
+        // the name around its body; a declaration a direct eval made in a
+        // sloppy wrapper binds it in the wrapper, where it can be deleted
         fn = new NativeFunction(
-          `return function ${name}(${params}) {\n${text}\n}`,
-        )();
+          'eval',
+          `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
+            `try { return ${name}; } finally { delete ${name}; }`,
+        )(NativeEval);
       } catch (error) {
         report(error);
         fn = () => {};
