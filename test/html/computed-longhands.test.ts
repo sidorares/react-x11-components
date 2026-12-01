@@ -162,6 +162,22 @@ test("a mask's boxes are read by their names, and the mask shorthand as Chrome w
   ]);
 });
 
+test('float computes to none on an absolute or a fixed box, with no box as well', async () => {
+  // CSS 2.1 9.7; WPT's CSS2/floats/computed-float-position-absolute
+  const page = await scriptedPage(
+    '<style>.t{float:left}</style>' +
+      '<div class="t" id="a" style="position:absolute;display:none"></div>' +
+      '<div class="t" id="b" style="position:fixed;display:contents"></div>' +
+      '<div class="t" id="c" style="position:relative"></div><script>' +
+      "console.log('out ' + JSON.stringify(['a', 'b', 'c'].map(function (id) {" +
+      ' return getComputedStyle(document.getElementById(id)).float; })));' +
+      '</script>',
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['none', 'none', 'left']);
+});
+
 test('aspect-ratio computes to both its numbers, a lone one over 1', async () => {
   // CSS Sizing 4, 7.1: a ratio of nothing is kept as written, though it
   // lays out as none; a calculation is its number

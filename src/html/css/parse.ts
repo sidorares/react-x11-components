@@ -3703,6 +3703,7 @@ const KEYFRAMES_RESERVED = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
   'default',
 ]);
 
@@ -4809,7 +4810,7 @@ function supportsDeclaration(
   // a CSS-wide keyword is every property's (CSS Cascade 4, 7.3)
   if (
     Object.hasOwn(SHORTHAND_GRAMMARS, property) &&
-    /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(value)
+    /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(value)
   ) {
     return true;
   }

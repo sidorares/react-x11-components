@@ -457,7 +457,7 @@ function animationRangeText(
 /** What a name that is a string serializes as a string for: what would
  *  otherwise read as `none` or a keyword every property takes. */
 const NAME_KEYWORDS =
-  /^(?:none|initial|inherit|unset|revert|revert-layer|default)$/i;
+  /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 function animationProperties(
   out: Record<string, string>,
@@ -1352,7 +1352,12 @@ function cssomAt(
   const out: Record<string, string> = {
     display: display(style),
     position: style.position,
-    float: style.float,
+    // `none` on a box positioned out of the flow (CSS 2.1 9.7), with a box
+    // or without one
+    float:
+      style.position === 'absolute' || style.position === 'fixed'
+        ? 'none'
+        : style.float,
     clear: style.clear,
     visibility: style.visibility,
     opacity: float6(style.opacity),

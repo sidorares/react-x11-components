@@ -94,7 +94,7 @@ import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
-import type { AdoptedSheet } from '../dom.js';
+import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import {
   HtmlSource,
   ShadowRoot,
@@ -161,6 +161,9 @@ import {
   setStyleGate,
   sourcePositionOf,
   xmlTree,
+  childTextOf,
+  scriptTextOf,
+  setScriptText,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -256,6 +259,14 @@ import { matchesSyntax, validSyntax } from '../css/syntax.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
+import {
+  anySelectedContent,
+  holdsSelectedContent,
+  selectedContentMade,
+  selectionMoved,
+  selectsTouched,
+  updateSelectedContents,
+} from '../selectedcontent.js';
 import { RenderBlocking } from './render-blocking.js';
 import {
   agentClusterOf,
@@ -289,6 +300,7 @@ import {
   constraintErrors,
   copySelectedness,
   optionElements,
+  selectOf,
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
@@ -475,6 +487,11 @@ const nextAlphaVersion = (): number => (alphaEpoch += 1);
 /** A `<canvas>`'s pixels as the page's script drew them (`canvasPut`):
  *  straight RGBA, and a count of the changes, which a view that draws them
  *  re-renders on. */
+
+/** The user's events that end Largest Contentful Paint (Largest Contentful
+ *  Paint 1, 3.3: an input, or a scroll), as `<Html>` tells them. */
+const LCP_ENDS = new Set(['keydown', 'mousedown', 'pointerdown', 'wheel']);
+
 export interface CanvasPixels {
   width: number;
   height: number;
@@ -860,6 +877,9 @@ export interface HandleInternals {
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
+  /** What the parser replaced selectedcontent elements' children with,
+   *  asked before `parserMade`. */
+  parserReplaced?(): readonly ParsedReplace[];
   /** The document styled and laid out as it stands now, and what that
    *  moves — a snap container re-snapped — done, for a page that reads
    *  where the viewport is scrolled (`HtmlViewNode.layoutNow`). */
@@ -1129,6 +1149,10 @@ export interface HandleInternals {
    *  1 something paintable, 2 something contentful, null with no document
    *  (`HtmlViewNode.paintTiming`). */
   paintTiming?(): 0 | 1 | 2 | null;
+  /** What Largest Contentful Paint counts of what the document paints now
+   *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
+  contentCandidates?(): { el: Element; url: string; size: number }[];
+  contentKey?(): string;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -3375,6 +3399,7 @@ export class DomHost {
   /** A task of the page's ended: the documents of the frames it took out
    *  of the document unload (`_framesLeft`), and what it changed is drawn. */
   settled(): void {
+    if (this._selectedPending.size) this._selectedFlush();
     if (this._framesGone) this._framesLeft();
     this.flush();
   }
@@ -3479,6 +3504,9 @@ export class DomHost {
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {
+    // the user's first input or scroll ends Largest Contentful Paint (Largest
+    // Contentful Paint 1, 3.3): what paints after it is no candidate
+    if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
     // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
     // a document's fully active state changes, its focused area of the
     // document will stay the same"): the blur `<Html>` reports as it is
@@ -4269,6 +4297,7 @@ export class DomHost {
   parserInserted(): { body: boolean; media: string } | null {
     // what the parser put before the body holds the document's rendering
     this._renderBlocking.parsed();
+    const replaced = this._seams.handle.parserReplaced?.() ?? [];
     const made = this._seams.handle.parserMade?.();
     this._noteAutofocus(made ?? [], false);
     if (made?.length && this._policed(this.document)) this._judgeMade(made);
@@ -4296,12 +4325,27 @@ export class DomHost {
       };
       walk(this.document.children);
     }
-    if (!made?.length) {
+    if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
-    const fresh = this._custom || this._scoped ? new Set<AnyNode>(made) : null;
+    const list = made ?? [];
+    const fresh = this._custom || this._scoped ? new Set<AnyNode>(list) : null;
     let body = false;
-    for (const node of made) {
+    let next = 0;
+    // what the parser put in a selectedcontent in place of what it held,
+    // told where it did it among what it made
+    const replacedUpTo = (at: number): void => {
+      while (next < replaced.length && replaced[next].at <= at) {
+        const { target, removed, added } = replaced[next++];
+        this._record(target, added, removed, null, null);
+        if (fresh && this._custom && this._inDocument(target)) {
+          for (const node of added) this._customLog('c', node);
+        }
+      }
+    };
+    for (let i = 0; i < list.length; i += 1) {
+      replacedUpTo(i);
+      const node = list[i];
       const parent = node.parent;
       if (!parent) continue;
       if (node instanceof Element && MEDIA_TAGS.has(tagOf(node))) {
@@ -4339,6 +4383,7 @@ export class DomHost {
         }
       }
     }
+    replacedUpTo(Infinity);
     return { body, media: [...media].join(',') };
   }
 
@@ -4636,6 +4681,80 @@ export class DomHost {
    *  mark (`paintTiming`), and what it was last answered. */
   private _paintsOwed = false;
   private _paintsSeen: 0 | 1 | 2 = 0;
+  /**
+   * Largest Contentful Paint (`lcp`): whether candidates are still looked
+   * for, the content each element was a candidate with (an image's URL, ''
+   * for its text), each considered once whatever it later becomes, the
+   * largest reported, and when each candidate not yet reported was first
+   * found painted, which an image's `loadTime` is. The boxes are walked
+   * again only where `contentKey` moved (`_lcpWalk`).
+   */
+  private _lcpOn = true;
+  private _lcpSeen = new WeakMap<Element, Set<string>>();
+  private _lcpLargest = 0;
+  private _lcpFound = new WeakMap<Element, Map<string, number>>();
+  private _lcpWalked: {
+    key: string;
+    found: { el: Element; url: string; size: number }[];
+  } | null = null;
+  /** Whether a candidate is waiting for the page's next frame to report. */
+  private _lcpOwed = false;
+
+  /** What the document paints that Largest Contentful Paint counts, walked
+   *  again only where its key moved; each candidate's first sighting is
+   *  noted. */
+  private _lcpWalk(): { el: Element; url: string; size: number }[] {
+    const key = this._handle.contentKey?.() ?? '';
+    if (key && this._lcpWalked?.key === key) return this._lcpWalked.found;
+    const found = this._handle.contentCandidates?.() ?? [];
+    // a layout the walk itself did moves the key: what it answers is the
+    // key after it
+    this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
+    const at = performance.now();
+    for (const c of found) {
+      if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
+      let times = this._lcpFound.get(c.el);
+      if (!times) this._lcpFound.set(c.el, (times = new Map()));
+      if (!times.has(c.url)) times.set(c.url, at);
+    }
+    return found;
+  }
+
+  /** Whether a candidate not yet considered paints larger than the largest
+   *  reported, which a frame reports (`lcp`). */
+  private _lcpWaiting(): boolean {
+    if (!this._lcpOn) return false;
+    for (const c of this._lcpWalk()) {
+      if (c.size <= this._lcpLargest) continue;
+      if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
+    }
+    return false;
+  }
+
+  /** The largest of the candidates this frame paints for the first time,
+   *  where it is larger than every one before (Largest Contentful Paint 1,
+   *  3.4, one entry a frame), as `[id, size, url, loadTime]`; every one of
+   *  them is considered, and none is again. */
+  private _lcpTake(): [number, number, string, number] | null {
+    this._lcpOwed = false;
+    if (!this._lcpOn) return null;
+    let best: { el: Element; url: string; size: number } | null = null;
+    for (const c of this._lcpWalk()) {
+      let seen = this._lcpSeen.get(c.el);
+      if (seen?.has(c.url)) continue;
+      if (!seen) this._lcpSeen.set(c.el, (seen = new Set()));
+      seen.add(c.url);
+      if (c.size > this._lcpLargest && (!best || c.size > best.size)) {
+        best = c;
+      }
+    }
+    if (!best) return null;
+    this._lcpLargest = best.size;
+    const loaded = best.url
+      ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
+      : 0;
+    return [this.idOf(best.el), best.size, best.url, loaded];
+  }
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
   private _slotsWatched = false;
@@ -4662,6 +4781,14 @@ export class DomHost {
         this.entries.call('__rendering', null);
         return;
       }
+    }
+    // a candidate for Largest Contentful Paint the page has yet to hear of,
+    // which only a paint shows
+    if (!this._lcpOwed && this._lcpWaiting()) {
+      this._lcpOwed = true;
+      this._viewportsWoken = true;
+      this.entries.call('__rendering', null);
+      return;
     }
     for (const [id, was] of this._viewports) {
       if (this._viewportKey(id) === was) continue;
@@ -5551,6 +5678,8 @@ export class DomHost {
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
       if (this.inert.has(from[i])) this.inert.add(to[i]);
+      // and its `[[ScriptText]]` (Trusted Types, the cloning steps)
+      setScriptText(to[i], scriptTextOf(from[i]));
     }
   }
 
@@ -5633,16 +5762,27 @@ export class DomHost {
   private _selectedAttribute(el: Element, value: string | null): void {
     const kept = selectedDefault(el);
     const oldValue = kept !== undefined ? kept : (el.attribs.selected ?? null);
-    for (const change of setSelectedAttribute(el, value)) {
+    const changes = setSelectedAttribute(el, value);
+    for (const change of changes) {
       if (change.target !== el) this._tell(change.target, change);
     }
     this._changed(el, 'attributes', 'selected', oldValue);
+    if (changes.length) this._selectedChanged(el);
   }
 
   /** What selectedness changes made: each told, as a change of the
    *  attribute `:checked` reads. */
   private _toldSelectedness(changes: readonly HtmlChange[]): void {
     for (const change of changes) this._tell(change.target, change);
+  }
+
+  /** What a select's selectedness came to, shown in its selectedcontent
+   *  elements: the `value` and `selectedIndex` setters, an option's
+   *  `selected`, a reset (HTML 4.10.7). */
+  private _selectedChanged(el: Element): void {
+    if (!anySelectedContent()) return;
+    const select = el.name === 'select' ? el : selectOf(el);
+    if (select) this._selectedUpdate(select);
   }
 
   /** A dirty box's `checked` attribute set or taken away: its default
@@ -6094,6 +6234,9 @@ export class DomHost {
     d: Primitive,
   ): Primitive {
     const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
+    // the selectedcontent updates a removal queued are done by the time the
+    // page asks anything again (`_selectedPending`)
+    if (this._selectedPending.size) this._selectedFlush();
     // a WebTransport session's or stream's (`transports.ts`)
     if (op.charCodeAt(0) === 119 && op.charCodeAt(1) === 116) {
       return this._transports().op(op, a, b, c);
@@ -6298,6 +6441,7 @@ export class DomHost {
           if (typeof d === 'string' && d) el.namespace = d === '~' ? '' : d;
           else MADE_AS_HTML.add(el);
           if (el.name === 'script') this._forceAsync.set(el, true);
+          if (el.name === 'selectedcontent') selectedContentMade();
           node = el;
         } else if (a === 'text') node = new Text(text(b));
         else if (a === 'cdata') {
@@ -6588,6 +6732,11 @@ export class DomHost {
       case 'scriptAsyncSet': {
         const el = this._element(a);
         if (this._forceAsync.has(el)) this._forceAsync.set(el, false);
+        return null;
+      }
+      // a script's text as a Trusted Types sink set it (`SCRIPT_TEXTS`)
+      case 'scriptText': {
+        setScriptText(this._element(a), text(b));
         return null;
       }
       case 'clone': {
@@ -9205,6 +9354,12 @@ export class DomHost {
         this._paintsSeen = state ?? 0;
         return state;
       }
+      // Largest Contentful Paint's entry for this frame, if it has one:
+      // `[id, size, url, loadTime]`, or null
+      case 'lcp': {
+        const taken = this._lcpTake();
+        return taken ? JSON.stringify(taken) : null;
+      }
       // what a render-blocking element fetches settled
       case 'renderUnblock': {
         const node = this._nodes.get(Number(a));
@@ -9667,20 +9822,28 @@ export class DomHost {
         ) {
           this._checkedDefaults.set(el, el.attribs.checked ?? null);
         }
-        return this._handle.setControlValue(
+        const set = this._handle.setControlValue(
           el,
           typeof b === 'boolean' ? b : text(b),
         );
+        if (el.name === 'select') this._selectedChanged(el);
+        return set;
       }
       // an option's selectedness as a script sets it (HTML 4.10.10, the
       // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
       // index (its `selectedIndex` setter), and what is selected: an
       // option's own, or the ids of a select's options that are
-      case 'optionSelect':
-        this._toldSelectedness(
-          setSelectedness(this._element(a), b === true, c === true),
+      case 'optionSelect': {
+        const changes = setSelectedness(
+          this._element(a),
+          b === true,
+          c === true,
         );
+        this._toldSelectedness(changes);
+        // the same selectedness set again shows nothing new
+        if (changes.length) this._selectedChanged(this._element(a));
         return null;
+      }
       case 'selectIndex': {
         const options = optionElements(this._element(a));
         const index = Number(b);
@@ -9691,6 +9854,7 @@ export class DomHost {
         const chosen = options[index];
         if (chosen) changes.push(...setSelectedness(chosen, true, true));
         this._toldSelectedness(changes);
+        this._selectedChanged(this._element(a));
         return null;
       }
       case 'selectedness': {
@@ -9926,6 +10090,14 @@ export class DomHost {
       case 'reset': {
         const form = this._element(a);
         this._handle.resetForm(form);
+        if (anySelectedContent()) {
+          for (const select of DomUtils.findAll(
+            (e) => e.name === 'select',
+            form.children,
+          )) {
+            this._selectedChanged(select);
+          }
+        }
         // and a reset puts a dirty box back to its default, clean again
         for (const el of DomUtils.findAll(
           (e) => this._checkedDefaults.has(e),
@@ -11026,6 +11198,21 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
+      // `size` or `multiple`, an option's or a group's `disabled`. Where
+      // that moved which option is selected, its selectedcontent elements
+      // show the one that is
+      if (
+        anySelectedContent() &&
+        target instanceof Element &&
+        (((name === 'size' || name === 'multiple') &&
+          target.name === 'select') ||
+          (name === 'disabled' &&
+            (target.name === 'option' || target.name === 'optgroup')))
+      ) {
+        const select = target.name === 'select' ? target : selectOf(target);
+        if (select && selectionMoved(select)) this._selectedUpdate(select);
+      }
       if (
         isImage(target) &&
         IMAGE_ATTRIBUTES.has(name!) &&
@@ -11162,6 +11349,75 @@ export class DomHost {
     if (old === null) return;
     delete el.attribs.open;
     this._changed(el, 'attributes', 'open', old);
+  }
+
+  /** The selects a removal queued an update of the selectedcontent
+   *  elements of (HTML 4.10.17, "queue an update of a select's descendant
+   *  selectedcontent elements"): done before the page's next op, or at the
+   *  end of its task, which stands in for the microtask. */
+  private readonly _selectedPending = new Set<Element>();
+  /** Set while selectedcontent elements are updated, whose own changes
+   *  update nothing. */
+  private _selectedUpdating = false;
+
+  private _selectedFlush(): void {
+    const selects = [...this._selectedPending];
+    this._selectedPending.clear();
+    for (const select of selects) this._selectedUpdate(select);
+  }
+
+  /** A select's selectedcontent elements made to hold copies of what its
+   *  selected option holds, as one record each (HTML 4.10.17, "update a
+   *  select's descendant selectedcontent elements"). */
+  private _selectedUpdate(select: Element): void {
+    this._selectedPending.delete(select);
+    if (!anySelectedContent() || this._selectedUpdating) return;
+    this._selectedUpdating = true;
+    try {
+      updateSelectedContents(
+        select,
+        (option) => option.children.map((kid) => this._clone(kid, true)),
+        (target, nodes) => {
+          if (!nodes.length && !target.children.length) return;
+          this._replaceAll(target, nodes);
+        },
+      );
+    } finally {
+      this._selectedUpdating = false;
+    }
+  }
+
+  /** What a tree change does to selectedcontent elements: what was put in
+   *  updates them now (the insertion and post-connection steps), what was
+   *  taken out queues an update (the removing steps). */
+  private _selectedTouched(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    if (this._selectedUpdating) return;
+    for (const node of removed) {
+      for (const select of selectsTouched(node, parent)) {
+        this._selectedPending.add(select);
+      }
+    }
+    // what was put in at once updates each select once: where it brought a
+    // selectedcontent, or changed which option is selected, and only in a
+    // select in a document (the insertion steps' "if not connected")
+    const selects = new Set<Element>();
+    const contents = new Set<Element>();
+    for (const node of added) {
+      for (const select of selectsTouched(node, parent)) selects.add(select);
+      if (node instanceof Element && holdsSelectedContent(node)) {
+        for (const select of selectsTouched(node, parent)) contents.add(select);
+      }
+    }
+    for (const select of selects) {
+      if (!this._inDocument(select)) continue;
+      if (contents.has(select) || selectionMoved(select)) {
+        this._selectedUpdate(select);
+      }
+    }
   }
 
   /** Nodes put into `parent` before `before`, or at its end, each taken
@@ -11343,6 +11599,7 @@ export class DomHost {
       if (!this._moving) this._renderBlocking.removed();
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)
@@ -13027,7 +13284,10 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const referrer = this._frameReferrer(frame, src);
+    const { referrer, policy: referrerPolicy } = this._frameReferral(
+      frame,
+      src,
+    );
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -13050,6 +13310,9 @@ export class DomHost {
               mode: 'navigate',
               destination: frameDestination(frame),
               referrer,
+              // which each redirect works it out again under
+              referrerPolicy:
+                referrerPolicy || 'strict-origin-when-cross-origin',
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
               ...((this.csp.policies.length || mixed) && {
@@ -13187,7 +13450,17 @@ export class DomHost {
         }
         this._s.encodings.set(doc, encoding);
         if (shownAs) this._s.mediaTypes.set(doc, shownAs);
-        this._s.referrers.set(doc, referrer ?? '');
+        // what its last request was referred as: worked out again for where
+        // a redirect took it, under the same policy (Fetch 4.4, step 14)
+        const landedReferrer =
+          referrer && response.url && response.url !== asked
+            ? determineReferrer(
+                referrer,
+                response.url,
+                referrerPolicy || 'strict-origin-when-cross-origin',
+              )
+            : referrer;
+        this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
         this._responseReferrers.set(
@@ -14236,8 +14509,8 @@ export class DomHost {
     // (HTML 4.12.1.1: an inline one "immediately executes"), so a
     // resolution on the next line reads it
     if (type === 'importmap' || type === 'speculationrules') {
-      let text = '';
-      for (const kid of el.children) if (kid instanceof Text) text += kid.data;
+      const text = this._trustedScriptText(el);
+      if (text === null) return;
       this.scriptConnected?.({
         type,
         src:
@@ -14251,9 +14524,10 @@ export class DomHost {
     }
     if (!classic && !module) return;
     // its child text content: the text of its children, and not of what
-    // they hold
-    let code = '';
-    for (const kid of el.children) if (kid instanceof Text) code += kid.data;
+    // they hold, held to Trusted Types where it is not what the parser or
+    // a sink set (`_trustedScriptText`)
+    const code = this._trustedScriptText(el);
+    if (code === null) return;
     // an SVG script's source is its `href`, and a `src` is no attribute
     // of its
     const src =
@@ -14274,6 +14548,39 @@ export class DomHost {
     if (attribs.nomodule !== undefined || scriptForOther(el)) return;
     if (!this._inlineAllowed(el, code, true)) return;
     exec.call(this.entries, code, this.url, this.idOf(el));
+  }
+
+  /**
+   * A script's source text as it is prepared (Trusted Types, 4.9.1, the
+   * "prepare the script element" steps): its child text content, unless
+   * that is no longer its `[[ScriptText]]` and the document's policies
+   * require Trusted Types — text put in by a way that takes no Trusted Type,
+   * a `Text` appended, a `nodeValue`, `innerHTML` — when it is what the
+   * default policy makes of it, under the sink its element's interface
+   * names. Null where that is refused, and the script is not run: it is
+   * marked started, as nothing else is to run it.
+   */
+  private _trustedScriptText(el: Element): string | null {
+    const code = childTextOf(el);
+    if (code === scriptTextOf(el) || !this._requiresTrustedTypes()) {
+      return code;
+    }
+    const answer = this.entries?.call('__scriptText', [
+      code,
+      namespaceOf(el) === SVG_NS,
+    ]);
+    if (typeof answer === 'string') return answer;
+    // nor run by the document's later look at its scripts
+    this.inert.add(el);
+    return null;
+  }
+  /** Whether a policy of the document's, enforced or reported, says
+   *  `require-trusted-types-for`. */
+  private _requiresTrustedTypes(): boolean {
+    this.cspScan();
+    return this.csp.policies.some((p) =>
+      p.directives.has('require-trusted-types-for'),
+    );
   }
 
   /** What the policies said of each `<style>`'s text, kept: the scan asks
@@ -15310,6 +15617,14 @@ export class DomHost {
    *  `<iframe>`'s `referrerpolicy` for what its `src` loads, the link's for
    *  where a link sent it, and the document's otherwise. */
   private _frameReferrer(frame: Element, url: string): string | null {
+    return this._frameReferral(frame, url).referrer;
+  }
+  /** The same, with the policy it was made under, which each redirect the
+   *  navigation follows works it out again by (Fetch 4.4, step 14). */
+  private _frameReferral(
+    frame: Element,
+    url: string,
+  ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there,
@@ -15318,17 +15633,14 @@ export class DomHost {
     const from = this._frameSources.get(frame);
     this._frameSources.delete(frame);
     const source = from ? from.url : this._referrerSource(undefined);
-    if (source === null) return null;
     const own =
       sent ??
       (frame.name === 'iframe' && !from
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
-    return determineReferrer(
-      source,
-      url,
-      own || (from ? from.policy : this.documentReferrerPolicy()),
-    );
+    const policy = own || (from ? from.policy : this.documentReferrerPolicy());
+    if (source === null) return { referrer: null, policy };
+    return { referrer: determineReferrer(source, url, policy), policy };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
