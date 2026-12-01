@@ -219,6 +219,22 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['object-position', 'bottom 10% right 20%', 'right 20% bottom 10%'],
     ['object-position', 'center left 1px', ''],
     ['object-position', 'auto', ''],
+    // generated content: its items, then its alternative text, strings,
+    // counters and attr() alone, a counter's decimal style left out
+    ['content', 'counter(c, DECIMAL) / "alt"', 'counter(c) / "alt"'],
+    [
+      'content',
+      'counters(c, ".", symbols(symbolic "a"))',
+      'counters(c, ".", symbols("a"))',
+    ],
+    ['content', 'open-quote \'a\' url("p.png")', 'open-quote "a" url("p.png")'],
+    ['content', 'counter(\\})', 'counter(\\})'],
+    ['content', 'attr()', ''],
+    ['content', 'counter(c, none)', ''],
+    ['content', 'counters(c)', ''],
+    ['content', 'counter(c, symbols(numeric "a"))', ''],
+    ['content', '"a" / no-close-quote', ''],
+    ['content', '"a" / url("p.png")', ''],
     // a list item's marker: its position, image and type, each once and
     // written back where not initial, and one `none` for both
     ['list-style', 'disc outside none', 'outside'],
