@@ -716,7 +716,8 @@ scripted(
   async () => {
     const p = await page(
       LOG +
-        'var f = document.querySelector("iframe"); f.onload = function () { var d = f.contentDocument; log("before", d.characterSet);' +
+        // once: a document written and closed tells its frame `load` again
+        'var f = document.querySelector("iframe"); f.onload = function () { f.onload = null; var d = f.contentDocument; log("before", d.characterSet);' +
         'd.write("<!doctype html><base href=\\"/z?\\u00e5\\"><a href></a>"); d.close();' +
         'log("after", d.characterSet, d.baseURI, d.links[0].href); };',
       {
