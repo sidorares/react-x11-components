@@ -344,7 +344,12 @@ test('vertical items aligned by their baselines across a column meet at their ce
   const a = boxOf(el, 'a');
   const b = boxOf(el, 'b');
   assert.strictEqual(b.x, 0, 'the larger at the start');
-  assert.strictEqual(a.x + 5, b.x + 10, `middles of the lines: ${a.x}`);
+  // within a pixel: the face's metrics are rounded where the lines are set,
+  // and the alphabetic baselines are some 3.5px apart here
+  assert.ok(
+    Math.abs(a.x + 5 - (b.x + 10)) < 1,
+    `middles of the lines: ${a.x + 5} and ${b.x + 10}`,
+  );
 });
 
 test('an auto repetition with no size to count against fills the least size, its own or through its ratio', async () => {
