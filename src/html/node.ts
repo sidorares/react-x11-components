@@ -387,6 +387,7 @@ import {
   anchorScrollsOf,
   movesAnchors,
   followPane,
+  forgetExtentsAround,
   positionVisibilityBoxes,
   refitAnchored,
   scrollContent,
@@ -12138,6 +12139,18 @@ export class HtmlViewNode extends Node {
       const was = box.style;
       box.style = style;
       if (style.scrollSnapType !== was.scrollSnapType) snapTyped = true;
+      // a transform is where the box reaches for the scroll containers
+      // around it (`reachOf`), and no layout says so
+      if (
+        style.transform !== was.transform ||
+        style.translate !== was.translate ||
+        style.rotate !== was.rotate ||
+        style.scale !== was.scale ||
+        style.transformOrigin !== was.transformOrigin ||
+        style.motion !== was.motion
+      ) {
+        forgetExtentsAround(box);
+      }
       if (kept) this._restyledSprites(box, was, style);
       // a box turned into the plane or out of it is a still part to offer
       // or one no longer (`_tiltedBoxes`)
