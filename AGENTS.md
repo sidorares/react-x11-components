@@ -5115,6 +5115,15 @@ closes a way out a DOM binding opens by accident:
   registry's `define()` misses the document. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
+- **`moveBefore` is the host's `move` op, which runs no removing or
+  insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
+  a modal dialog and a fullscreen element stay in the top layer, a script is
+  not prepared, a nonce is not hidden, what blocked rendering still does, and
+  a custom element is told `connectedMoveCallback`, or a disconnection and a
+  connection where its definition has none. It is the same `_put` as an
+  insert, so the records are an insert's. **Anything new that `_childList` or
+  `_connected` does for a node that goes or comes asks `_moving` first**, and
+  does it only where a move is meant to: a hover is, and a focus is not.
 - **What an `<img>` came to is `<Html>`'s to tell, in the document and out
   of it** (`askImage`, `_watchImage`, `imageState`). `new Image()` is how a
   page preloads and how it tests for a format: Apple's product pages hold

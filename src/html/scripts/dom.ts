@@ -205,6 +205,7 @@ export function installDom(
     if (
       textTracksOf &&
       (op === 'insert' ||
+        op === 'move' ||
         op === 'remove' ||
         op === 'setHtml' ||
         op === 'replaceChildren')
@@ -503,6 +504,7 @@ export function installDom(
   const MUTATES = new Set([
     'setText',
     'insert',
+    'move',
     'replace',
     'remove',
     'replaceData',
@@ -10216,7 +10218,7 @@ export function installDom(
         fail('Only one element on document allowed.');
       }
       if (child === node) return;
-      this.insertBefore(node, child);
+      call('move', this._id, node._id, child ? child._id : 0);
     }
     querySelector(selector: Any): Any {
       if (!arguments.length) throw new TypeError('1 argument required.');
@@ -23892,7 +23894,7 @@ export function installDom(
         if (
           pointer &&
           (Number(bridge('parent', pointer._id)) !== el._id ||
-            (op === 'insert' && b === pointer._id))
+            ((op === 'insert' || op === 'move') && b === pointer._id))
         ) {
           const back = prev ? wrap(prev) : null;
           sel.pointer =
@@ -23911,6 +23913,7 @@ export function installDom(
    *  (or, for `adjacent`, beside it). */
   const INSERTING_OPS = new Set([
     'insert',
+    'move',
     'replace',
     'replaceChildren',
     'setHtml',
@@ -48377,7 +48380,17 @@ export function installDom(
         const custom = customOf.get(el);
         if (custom?.state === 'custom') {
           if (kind === 'c') enqueueCallback(el, 'connectedCallback', []);
-          else if (kind === 'd') {
+          else if (kind === 'm') {
+            // HTML 4.13.6: a moved custom element hears its move, or, where
+            // its definition has no callback for one, a disconnection and a
+            // connection
+            if (custom.def!.callbacks.connectedMoveCallback) {
+              enqueueCallback(el, 'connectedMoveCallback', []);
+            } else {
+              enqueueCallback(el, 'disconnectedCallback', []);
+              enqueueCallback(el, 'connectedCallback', []);
+            }
+          } else if (kind === 'd') {
             enqueueCallback(el, 'disconnectedCallback', []);
           } else if (kind === 'a') {
             enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
@@ -48685,6 +48698,7 @@ export function installDom(
         const callbacks = callbacksOf(proto, [
           'connectedCallback',
           'disconnectedCallback',
+          'connectedMoveCallback',
           'adoptedCallback',
           'attributeChangedCallback',
         ]);
