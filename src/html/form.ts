@@ -609,6 +609,28 @@ function resetSelectedness(select: Element): boolean {
   return changed;
 }
 
+/** A `<textarea wrap=hard>`'s value as a form sends it (HTML 4.10.11,
+ *  the textarea wrapping transformation): no line longer than its `cols`,
+ *  broken after a space where one comes early enough and at `cols` where
+ *  none does, so that what is sent, put back, is sent the same. The page's
+ *  `FormData` does the same (`hardWrapped` in `scripts/dom.ts`). */
+function hardWrapped(el: Element, value: string): string {
+  if ((attr(el, 'wrap') ?? '').toLowerCase() !== 'hard') return value;
+  const cols = Number(attr(el, 'cols'));
+  const width = Number.isInteger(cols) && cols > 0 ? cols : 20;
+  const out: string[] = [];
+  for (let line of value.split('\n')) {
+    while (line.length > width) {
+      const space = line.lastIndexOf(' ', width - 1);
+      const cut = space >= 0 ? space + 1 : width;
+      out.push(line.slice(0, cut));
+      line = line.slice(cut);
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** A `<textarea>`'s text as its markup has it, which the parser took the
  *  newline straight after its open tag off. */
 export function textareaDefault(el: Element): string {
@@ -635,7 +657,11 @@ export function controlValue(
   live?: (el: Element) => string | undefined,
 ): string {
   const typed = live?.(el);
-  if (tagOf(el) === 'textarea') return typed ?? textareaDefault(el);
+  // a text area's line breaks are line feeds, a CR or a CRLF in its
+  // markup's as much (HTML 4.10.11, its API value)
+  if (tagOf(el) === 'textarea') {
+    return (typed ?? textareaDefault(el)).replace(/\r\n?/g, '\n');
+  }
   const raw = typed ?? attr(el, 'value') ?? '';
   switch (inputType(el)) {
     case 'text':
@@ -982,7 +1008,12 @@ function entriesOf(
       add(name, attr(el, 'value') ?? '');
       continue;
     }
-    add(name, controlValue(el, live));
+    add(
+      name,
+      tag === 'textarea'
+        ? hardWrapped(el, controlValue(el, live))
+        : controlValue(el, live),
+    );
     const dirname = attr(el, 'dirname');
     if (
       dirname &&

@@ -795,6 +795,9 @@ interface PageRequest extends FetchRequest {
   cache?: string;
   redirect?: 'follow' | 'error' | 'manual';
   integrity?: string;
+  /** Whether it outlives the document that made it (Fetch 2.2.5, a
+   *  request's keepalive), which a document unloaded does not abort. */
+  keepalive?: boolean;
   referrerPolicy?: string;
   /** Its referrer as the page's `Request` has it: `client`, `no-referrer`
    *  or a URL of the page's origin (Fetch 2.2.5). Absent, `client`. */
@@ -3265,6 +3268,8 @@ export class DomHost {
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
+  /** The fetches of `_fetches` that are keepalive requests. */
+  private _keepalive = new Set<number>();
   /** What a page's `MediaSource`s were appended (`clips.ts`), and the files
    *  the player is handed them in. */
   private readonly _clips = new VideoClips({
@@ -5771,8 +5776,14 @@ export class DomHost {
     this._timers.clear();
     this._due.clear();
     this._paused = null;
-    for (const fetch of this._fetches.values()) fetch.abort();
+    // a keepalive request goes on to its end with the document gone, and
+    // nobody hears its answer (Fetch 4.1, "fetch", the keepalive step):
+    // a page's beacon on `pagehide` is one
+    for (const [id, fetch] of this._fetches) {
+      if (!this._keepalive.has(id)) fetch.abort();
+    }
     this._fetches.clear();
+    this._keepalive.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
     this._mediaFetches.clear();
     this._clips.dispose();
@@ -17128,6 +17139,7 @@ export class DomHost {
     }
     const controller = new AbortController();
     this._fetches.set(id, controller);
+    if (request.keepalive) this._keepalive.add(id);
     this._fetchFor(request, controller.signal, clock)
       .then((value) => checkedIntegrity(request, value))
       .then(answer, (error) => {
@@ -17228,6 +17240,7 @@ export class DomHost {
           ? raw.redirect
           : 'follow',
       integrity: raw.integrity,
+      ...(raw.keepalive === true ? { keepalive: true } : {}),
       referrerPolicy: raw.referrerPolicy,
       ...(typeof raw.referrer === 'string'
         ? { referrerSource: raw.referrer }

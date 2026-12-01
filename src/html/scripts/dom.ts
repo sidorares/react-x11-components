@@ -35745,6 +35745,8 @@ export function installDom(
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
             destination: str(request?.destination ?? ''),
+            // what outlives the document that made it (Fetch 2.2.5)
+            ...(probe._keepalive ? { keepalive: true } : {}),
           }),
         );
       };
@@ -41161,6 +41163,28 @@ export function installDom(
     (el instanceof HTMLButtonElement && el.type === 'submit') ||
     (el instanceof HTMLInputElement &&
       ((el as Any).type === 'submit' || (el as Any).type === 'image'));
+  /**
+   * A `<textarea wrap=hard>`'s value as a form sends it (HTML 4.10.11, the
+   * textarea wrapping transformation): each line broken with a line feed so
+   * that none is longer than its `cols`, after a space where one comes early
+   * enough and at `cols` where none does, so that a value sent and put back
+   * is sent the same again. Any other textarea's as it is.
+   */
+  const hardWrapped = (el: Any, value: string): string => {
+    if ((el.getAttribute('wrap') ?? '').toLowerCase() !== 'hard') return value;
+    const cols = Number(el.cols) > 0 ? Number(el.cols) : 20;
+    const out: string[] = [];
+    for (let line of value.split('\n')) {
+      while (line.length > cols) {
+        const space = line.lastIndexOf(' ', cols - 1);
+        const cut = space >= 0 ? space + 1 : cols;
+        out.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+      out.push(line);
+    }
+    return out.join('\n');
+  };
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
@@ -41256,6 +41280,8 @@ export function installDom(
         } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
           // a script's entry list is UTF-8's, whatever the form's encoding
           this.append(name, 'UTF-8');
+        } else if (el instanceof HTMLTextAreaElement) {
+          this.append(name, hardWrapped(el, (el as Any).value));
         } else {
           this.append(name, (el as Any).value);
         }
