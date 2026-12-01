@@ -206,6 +206,30 @@ test('replaceChild and a fragment each make the records a browser makes', async 
   ]);
 });
 
+test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
+  // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
+  const out = await inPage(
+    `var form = document.createElement('form');
+     var t = document.createElement('textarea');
+     t.name = 't'; t.cols = 10; form.append(t); document.body.append(form);
+     t.textContent = 'a\\nb\\rc\\r\\nd';
+     var plain = [t.value, new FormData(form).get('t')];
+     t.setAttribute('wrap', 'HaRd');
+     t.value = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+     var cut = new FormData(form).get('t');
+     t.value = 'Some text that is too long';
+     var words = new FormData(form).get('t');
+     t.value = words;
+     return [plain, cut, words, new FormData(form).get('t') === words];`,
+  );
+  assert.deepEqual(out, [
+    ['a\nb\nc\nd', 'a\nb\nc\nd'],
+    'ABCDEFGHIJ\nKLMNOPQRST\nUVWXYZ',
+    'Some text \nthat is \ntoo long',
+    true,
+  ]);
+});
+
 test('a range counts a processing instruction’s data, and surrounds nothing in a text', async () => {
   const out = await inPage(
     `var xml = document.implementation.createDocument(null, 'r', null);
