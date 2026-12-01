@@ -1644,6 +1644,9 @@ export function installDom(
             : 2
           : 0;
 
+  /** The elements whose `click()` is running: their click in progress
+   *  flag. */
+  const clicking = new WeakSet<object>();
   /** Where `on<type>` handlers are compiled from attributes, by text. */
   const compiled = new Map<string, Any>();
   /** And a `<body onerror>`'s, which take the window's five arguments. */
@@ -13425,16 +13428,24 @@ export function installDom(
     }
     click(): void {
       if (isDisabled(this)) return;
-      activated(
-        this,
-        new PointerEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          view: G,
-          pointerId: -1,
-        }),
-      );
+      // not again from inside its own click: the click in progress flag
+      // (HTML 6.4.1, `click()`, steps 2 to 5)
+      if (clicking.has(this)) return;
+      clicking.add(this);
+      try {
+        activated(
+          this,
+          new PointerEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: G,
+            pointerId: -1,
+          }),
+        );
+      } finally {
+        clicking.delete(this);
+      }
     }
   }
   class SVGElement extends Element {
