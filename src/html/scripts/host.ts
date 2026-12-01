@@ -6861,6 +6861,7 @@ export class DomHost {
         if (this._sendsFrame(el, name, true)) {
           const asked = this._attributeNavigation(el);
           if (asked) return asked;
+          this._attributeStep(el);
           this._frameSent.delete(el);
           this._loadFrame(el, true);
         } else if (
@@ -12917,6 +12918,32 @@ export class DomHost {
    * frame goes there at once — a document of a realm of its own hears its
    * navigation there, and another origin's hears nothing.
    */
+  /**
+   * A frame whose document this realm does not run — another origin's, or
+   * one with a realm of its own — sent elsewhere by its attributes: a step
+   * of the joint history, as the frame's own navigation would be
+   * (`frameStepped`), since no session here sees the push (HTML 7.4.2.2,
+   * "navigate": a push, but from the initial `about:blank`, and a replace
+   * where the address is the one it shows and of this document's origin).
+   */
+  private _attributeStep(frame: Element): void {
+    if (frame.name !== 'iframe' && frame.name !== 'frame') return;
+    const doc = this._frames.get(frame);
+    if (!doc || !this.entries || this._initialBlank.has(doc)) return;
+    if (!this._s.realms.has(doc) && this._reaches(frame)) return;
+    const raw = (frame.attribs.src ?? '').trim();
+    if (/^javascript:/i.test(raw)) return;
+    const to =
+      frame.name === 'iframe' && 'srcdoc' in frame.attribs
+        ? 'about:srcdoc'
+        : raw
+          ? this._resolve(raw)
+          : 'about:blank';
+    const at = this._frameAt.get(frame) ?? '';
+    if (to === at && this._sameOrigin(to)) return;
+    this.frameStepped(frame, 'away', to);
+  }
+
   private _attributeNavigation(frame: Element): string | null {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return null;
     const doc = this._frames.get(frame);
