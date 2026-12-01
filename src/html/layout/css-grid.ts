@@ -721,6 +721,17 @@ export function layoutGrid(
       );
     };
     let heights = sizeRows(definite, own ? definite : Infinity, least);
+    // and flexible rows that would make it taller than its greatest height
+    // are shared that height instead (CSS Grid 1, 12.7.1), as they are its
+    // least where they would make it shorter
+    if (!own && fractionOf(rowDefs) > 0) {
+      const most = greatestHeight(box);
+      let sum = rowGap * Math.max(0, heights.length - 1);
+      for (const h of heights) sum += h;
+      if (most !== null && sum > most + 1e-6) {
+        heights = sizeRows(definite, Math.max(most, least), least);
+      }
+    }
     // with no height of its own, the grid is as tall as its rows come to
     // with their percentages `auto`, and the percentages are of that (7.2.1)
     // — and it stays that tall, what the rows come to then running past it
@@ -2919,6 +2930,19 @@ export function leastAlong(box: Box, rows: boolean): number {
     ? leastWidthInside(box) / ratio
     : leastHeight(box) * ratio;
   return Math.max(own, Number.isFinite(across) ? across : 0);
+}
+
+/** A grid's greatest content height where it has one, a length or a
+ *  percentage of a height; null for none. */
+function greatestHeight(box: Box): number | null {
+  const style = box.style;
+  if (style.maxHeight === 'none') return null;
+  const px = resolveOrNull(style.maxHeight, box.percentHeightBase);
+  if (px === null || !Number.isFinite(px)) return null;
+  return Math.max(
+    0,
+    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+  );
 }
 
 /** A grid's least content height where it has no height of its own: its

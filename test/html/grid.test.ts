@@ -2847,3 +2847,21 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
 });
+
+test('flexible rows of a grid with no height are shared its greatest height where they would pass it', async () => {
+  // CSS Grid 1, 12.7.1: with no height of its own, the rows' flex fraction
+  // is their content's, and where that makes the grid taller than its
+  // `max-height` the rows are shared that height instead, each no less
+  // than its least (WPT's css-grid/grid-definition/
+  // flex-sizing-rows-min-max-height-001, -002 and -border-box-001)
+  const { node } = await render(
+    '<div id="g" style="display:grid;max-height:70px;' +
+      'grid:minmax(10px,1fr) minmax(10px,4fr) / 50px;row-gap:33px">' +
+      '<div id="a"></div><div id="b"></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [boxOf(el, 'a').height, boxOf(el, 'b').height, boxOf(el, 'g').height],
+    [10, 27, 70],
+  );
+});
