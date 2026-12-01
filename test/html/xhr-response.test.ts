@@ -79,7 +79,7 @@ test('responseXML is a document of XML, and none of anything else', async () => 
   assert.equal(got, 'x:true svg:true null null null');
 });
 
-test("a document responseType makes HTML a document, the same at every read", async () => {
+test('a document responseType makes HTML a document, the same at every read', async () => {
   const got = await run(
     GET +
       'get("html", "document").then(function (x) {' +

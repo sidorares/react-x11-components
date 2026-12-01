@@ -5870,6 +5870,11 @@ closes a way out a DOM binding opens by accident:
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
   (`imageCount`).
+- **What an `XMLHttpRequest`'s body is made into is made once**
+  (`_responseObject`, XHR 3.6.9's response object): `response` and
+  `responseXML` answer the same object, a failure's `null` as much as a
+  document, until the next `open()` or answer. **Anything that sets
+  `_response` clears `_made`**, or a read answers the last request's object.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
