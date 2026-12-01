@@ -8035,6 +8035,17 @@ layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
 
+**A custom property a transition runs on is a field named for it**
+(`isCustom`, `fieldOf`), read from the style's `custom` and run as its
+registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
+a syntax that does not mix, goes over at once, or half-way under
+`allow-discrete`. What it comes to is no field anything draws, so the
+cascade computes the style again with each such value at the animation
+origin (`transitionedCustom`), and lays the other fields in transition over
+that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
+notes by a style is carried to that second style in
+`transferTransitioned`**, or it is noted of a style nothing keeps.
+
 **A starting style stands for the style an element had where the
 document drew none of it** (CSS Transitions 2, 3.1; `_startingStyle`,
 `UNRENDERED`). `Cascade.previous` answers `UNRENDERED` for the first
