@@ -406,11 +406,6 @@ export function useForms(options: FormsOptions): Forms {
       owedTo.current = null;
       const was = holder.current;
       holder.current = el;
-      if (was !== el) {
-        if (was) leave(was, el);
-        if (isTextField(el)) values.current.set(el, forms.value(el));
-        fire('focusin', el, { relatedTarget: was });
-      }
       // what accepts typing shows however it took the focus (Selectors 4,
       // 9.4); what a script focused, as its ask said, and a range as a
       // button would, which a press lights no ring on
@@ -419,16 +414,24 @@ export function useForms(options: FormsOptions): Forms {
       // an owed focus its widget or its stop took at last shows as it did
       // when it was told: a control in a dialog a press opened lights no
       // ring as it is mounted
-      if (was === el && ask?.el !== el && view.current?.focusedElement === el) {
-        return;
+      const kept =
+        was === el && ask?.el !== el && view.current?.focusedElement === el;
+      // and the cascade has it before the page hears of it: a `focus`
+      // listener reads `:focus` and `:focus-visible` in a computed style
+      if (!kept) {
+        const visible =
+          isTextField(el) ||
+          isDateField(el) ||
+          (ask?.el === el
+            ? ask.visible
+            : !isRange(el) || lastInput.current !== 'pointer');
+        view.current?.setFocus(el, visible);
       }
-      const visible =
-        isTextField(el) ||
-        isDateField(el) ||
-        (ask?.el === el
-          ? ask.visible
-          : !isRange(el) || lastInput.current !== 'pointer');
-      view.current?.setFocus(el, visible);
+      if (was !== el) {
+        if (was) leave(was, el);
+        if (isTextField(el)) values.current.set(el, forms.value(el));
+        fire('focusin', el, { relatedTarget: was });
+      }
       return;
     }
     blurred.current = el;

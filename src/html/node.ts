@@ -115,7 +115,7 @@ import {
   scriptUrlOf,
   styleGateOf,
 } from './dom.js';
-import type { Document, HtmlChange, SheetRef } from './dom.js';
+import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
@@ -363,7 +363,11 @@ import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
-import { FRAMED_VIDEOS, paintTimingOf } from './paint-timing.js';
+import {
+  contentCandidatesOf,
+  FRAMED_VIDEOS,
+  paintTimingOf,
+} from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
@@ -3217,6 +3221,12 @@ export class HtmlViewNode extends Node {
    *  the first script it waited at on (`HtmlSource.takeMade`). */
   parserMade(): readonly ChildNode[] {
     return this._source.takeMade();
+  }
+
+  /** What the parser replaced selectedcontent elements' children with since
+   *  this was last asked (`HtmlSource.takeReplaced`). */
+  parserReplaced(): readonly ParsedReplace[] {
+    return this._source.takeReplaced();
   }
 
   /**
@@ -7164,6 +7174,95 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /**
+   * What the document paints that Largest Contentful Paint counts
+   * (`contentCandidatesOf`): each element's image or text drawn in the
+   * viewport, with its size in CSS pixels — its visible area, an image's
+   * scaled down where it is drawn larger than its natural size (Largest
+   * Contentful Paint 1, 3.2, "effective visual size"). Laid out first, as
+   * `paintTiming` is; empty with no document or before the first
+   * rendering. `key` moves with what could change it, so the host need not
+   * walk the boxes again after a paint that moved nothing.
+   */
+  contentCandidates(): { el: Element; url: string; size: number }[] {
+    if (this._renderBlocked()) return [];
+    this._prepare(this.abs.width || 1);
+    this._followViewport();
+    const tree = this._tree;
+    if (!tree) return [];
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const view = {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
+      height:
+        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+    };
+    const s = this._scale;
+    const found = contentCandidatesOf(tree, {
+      view,
+      viewportWidth: this.abs.width,
+      drawn: (rect, box) => throughTransforms(rect, box),
+      loaded: (url) => this._resources.image(url, false) !== null,
+      shows: () => false,
+      elementOf: (box) =>
+        box.kind === 'text'
+          ? null
+          : (box.el ?? GENERATED_FROM.get(box) ?? null),
+      imageOf: (box) => {
+        const el = box.el;
+        const generated = CONTENT_IMAGES.get(box);
+        const url = generated ?? (el ? this._imageUrl(el) : undefined);
+        if (url === undefined) return null;
+        const stored = storedAsWritten(box.style);
+        if (
+          this._resources.animation(url) === null &&
+          this._resources.image(url, stored) === null
+        ) {
+          return null;
+        }
+        const size =
+          el && generated === undefined
+            ? this._imageSize(el)
+            : this._resources.imageSize(url, stored);
+        // a drawing with no size of its own is as large as it is drawn
+        if (!size || size.width === null || size.height === null) {
+          return { url, width: Infinity, height: 1 };
+        }
+        // CSS pixels, at the element's zoom, in the boxes' device pixels
+        const z = s * box.style.effectiveZoom;
+        return { url, width: size.width * z, height: size.height * z };
+      },
+      backgroundSize: (url) => {
+        const size = this._resources.imageSize(url, false);
+        return size && size.width !== null && size.height !== null
+          ? { width: size.width * s, height: size.height * s }
+          : null;
+      },
+    });
+    const out: { el: Element; url: string; size: number }[] = [];
+    const s2 = s * s;
+    for (const c of found) {
+      let size = c.visibleArea;
+      if (c.natural !== undefined && c.drawnArea) {
+        size *= Math.min(1, c.natural / c.drawnArea);
+      }
+      size /= s2;
+      if (size > 0) out.push({ el: c.el, url: c.url, size });
+    }
+    return out;
+  }
+
+  /** What `contentCandidates` would answer moves with: the layout, a
+   *  restyle in place, a scroll, an image arriving. */
+  contentKey(): string {
+    return `${this._geometry} ${this._stale} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+  }
+
   private _renderBlocked(): boolean {
     for (const ref of this._source.facts().sheets) {
       if (ref.kind !== 'link' || ref.media !== null) continue;
@@ -10234,7 +10333,7 @@ export class HtmlViewNode extends Node {
         const word = v.toLowerCase();
         if (
           !attribute &&
-          /^(inherit|initial|unset|revert|revert-layer)$/.test(word)
+          /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
           won[name] = `\u0000${word}`;
           return;
@@ -21438,6 +21537,7 @@ export class HtmlViewNode extends Node {
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
       },
+      imageFailed: (url) => this._resources.state(url) === 'failed',
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(

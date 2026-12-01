@@ -56,6 +56,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
+    /** A Largest Contentful Paint entry, at a rendering update's time:
+     *  `element` answers the element while it is connected in a fully active
+     *  document, and null after. */
+    largestPaint(record: {
+      paintTime: number;
+      loadTime: number;
+      size: number;
+      id: string;
+      url: string;
+      element: () => unknown;
+    }): unknown;
     /** An Event Timing entry, `event` or `first-input`: `target` answers
      *  the event's target while it is connected in its document, outside
      *  any shadow tree, and null after; `interactionId` reads what it holds
@@ -391,6 +402,48 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   tag(PerformancePaintTiming.prototype, 'PerformancePaintTiming');
   Object.defineProperty(PerformancePaintTiming, 'length', { value: 0 });
 
+  /** Largest Contentful Paint 1, 2.1: the largest image or text painted so
+   *  far, with the PaintTimingMixin's times. Its `renderTime` is the
+   *  rendering update's, as its `paintTime` is, and its `presentationTime`
+   *  null, as a paint timing entry's is. */
+  class LargestContentfulPaint extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get element(): Any {
+      return slotOf(this, 'element').element();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      // the element is no part of its JSON
+      for (const name of LCP_FIELDS) {
+        if (name !== 'element') json[name] = this[name];
+      }
+      return json;
+    }
+  }
+  const LCP_FIELDS = [
+    'renderTime',
+    'loadTime',
+    'size',
+    'id',
+    'url',
+    'element',
+    'paintTime',
+    'presentationTime',
+  ];
+  reader(
+    LargestContentfulPaint.prototype,
+    LCP_FIELDS.filter((n) => n !== 'element'),
+  );
+  for (const name of ['element', 'toJSON']) {
+    Object.defineProperty(LargestContentfulPaint.prototype, name, {
+      enumerable: true,
+    });
+  }
+  tag(LargestContentfulPaint.prototype, 'LargestContentfulPaint');
+  Object.defineProperty(LargestContentfulPaint, 'length', { value: 0 });
+
   /** Event Timing 1, 4.1: how long a user's event took, from its time stamp
    *  to the rendering update after its listeners ran. Its `paintTime` is
    *  that update's, and its `presentationTime` null, as a paint timing
@@ -648,6 +701,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceMark,
       PerformanceMeasure,
       PerformancePaintTiming,
+      LargestContentfulPaint,
       PerformanceEventTiming,
       PerformanceResourceTiming,
       PerformanceServerTiming,
@@ -689,6 +743,24 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       eventTiming(record) {
         const entry = new PerformanceEventTiming(KEY);
         slots.set(entry, { ...record, presentationTime: null });
+        return entry;
+      },
+      largestPaint(record) {
+        const entry = new LargestContentfulPaint(KEY);
+        slots.set(entry, {
+          name: '',
+          entryType: 'largest-contentful-paint',
+          startTime: record.paintTime,
+          duration: 0,
+          renderTime: record.paintTime,
+          loadTime: record.loadTime,
+          size: record.size,
+          id: record.id,
+          url: record.url,
+          element: record.element,
+          paintTime: record.paintTime,
+          presentationTime: null,
+        });
         return entry;
       },
     },

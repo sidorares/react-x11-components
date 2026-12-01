@@ -3120,6 +3120,94 @@ test("an author's revert-layer rolls a property back to what the layers under it
   );
 });
 
+test('a revert-rule rolls a property back to what the rules before its own in cascade order make of it', async () => {
+  // CSS Cascade 6, 7.4: as though its rule were not there. Cascade order
+  // and not the sheet's, so a rule of more specificity reverts to one of
+  // less written after it, an `!important` one to a normal one written
+  // after it, and one in the `style` attribute to the sheets' rules. It was
+  // no value of any property, and the property kept what the rule had
+  // declared before it. Each answer is Chrome's.
+  const cases: [string, string, string, string][] = [
+    [
+      '#t{color:green} #t{color:red;color:revert-rule}',
+      '',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '#t{color:red} #t#t#t{color:red;color:revert-rule} #t#t{color:green}',
+      '',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '#t{color:red} #t{color:green}',
+      'color:red;color:revert-rule',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '#t{z-index:1} #t{z-index:2} #t{z-index:-1;z-index:revert-rule} #t{z-index:-1;z-index:revert-rule}',
+      '',
+      'z-index',
+      '2',
+    ],
+    [
+      '#t{color:revert-rule!important} #t{color:green}',
+      '',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '@layer{#t{color:revert-rule!important}} #t{color:green}',
+      '',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '@layer{#t{color:green}} @layer{#t{color:red;color:revert-rule}}',
+      '',
+      'color',
+      'rgb(0, 128, 0)',
+    ],
+    [
+      '#t{color:green;width:33px} #t{color:red;width:44px;all:revert-rule}',
+      '',
+      'width',
+      '33px',
+    ],
+    [
+      '#t{--a:red;--b:20px} #t{--a:20px;--b:revert-rule} #t{--a:revert-rule;--b:revert-rule;width:var(--a);height:var(--b)}',
+      '',
+      'width',
+      '20px',
+    ],
+    [
+      '#t{--a:red;--b:20px} #t{--a:20px;--b:revert-rule} #t{--a:revert-rule;--b:revert-rule;width:var(--a);height:var(--b)}',
+      '',
+      'height',
+      '20px',
+    ],
+    ['#t{--a:30px;--a:revert-rule;width:var(--a,11px)}', '', 'width', '11px'],
+  ];
+  const got: string[] = [];
+  for (const [css, style, prop] of cases) {
+    const { node } = await render(
+      `<!doctype html><style>body{font-size:16px;color:#000}${css}</style><div id=t style="${style}">x</div>`,
+    );
+    const el = view(node);
+    const own = el.computedStyle(
+      findById(el.document, 't')!,
+    )! as unknown as Record<string, unknown>;
+    got.push(`${css} ${style} -> ${own[prop]}`);
+    await cleanup();
+  }
+  assert.deepStrictEqual(
+    got,
+    cases.map(([css, style, , want]) => `${css} ${style} -> ${want}`),
+  );
+});
+
 test('an @scope rule matches from its roots, stops at its limits and wins by proximity after specificity', async () => {
   // CSS Cascade 6, 2.5 and 6.2: `@scope` was an at-rule nobody knew, and
   // every rule in it was dropped

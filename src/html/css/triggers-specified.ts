@@ -9,7 +9,7 @@
 import { specifiedMath } from './math.js';
 import { splitCommas, splitValue } from './values.js';
 
-const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 const DASHED = /^--(?:[\w\u0080-￿-]|\\.)+$/;
 const RANGE_NAME =
   /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i;

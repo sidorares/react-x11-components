@@ -1959,6 +1959,53 @@ metric(
 );
 
 metric(
+  "a drawing's element masked by an image that comes to nothing is drawn whole",
+  async () => {
+    // CSS Masking 1, 7.1: a layer whose image fails to load is ignored, and
+    // a mask of that layer alone is none, as every engine draws it; the
+    // element was masked by a transparent layer and drew nothing (WPT
+    // bad-mask-image-svg-2, mask-image-svg-loading-error). Two such layers
+    // mask it all (bad-mask-image-svg)
+    const square = svgBytes(
+      `<svg ${SVG_NS} width="10" height="10">` +
+        '<rect width="10" height="10" fill="#0000ff"/></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.m{mask-image:url(missing.png)}.t{mask-image:url(bad.png)}' +
+        '.b{mask:url(missing.png),url(square.svg) no-repeat}' +
+        '.two{mask-image:url(missing.png),url(bad.png)}</style>' +
+        '<svg width="120" height="20">' +
+        '<rect class="m" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="t" x="30" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="b" x="60" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="two" x="90" width="30" height="20" fill="#00ff00"/>' +
+        '</svg>',
+      // a file cut short, which decodes to nothing
+      { 'square.svg': square, 'bad.png': new Uint8Array([0x50, 0x4e, 0x47]) },
+      130,
+    );
+    await act();
+    await act();
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 25, 15, '#00ff00', { message: 'no image' });
+    await expectPixel(ctx, 55, 15, '#00ff00', {
+      message: 'an image cut short',
+    });
+    await expectPixel(ctx, 65, 5, '#00ff00', {
+      message: 'the layer whose image came',
+    });
+    await expectPixel(ctx, 85, 15, '#ffffff', {
+      message: 'and only it, beside the one that did not',
+    });
+    await expectPixel(ctx, 105, 10, '#ffffff', {
+      message: 'two layers of nothing mask it all',
+    });
+  },
+);
+
+metric(
   "a group's stroke-box is what it holds with their strokes, through their transforms",
   async () => {
     // SVG 2, 8.10: a container's stroke bounding box is the union of what
