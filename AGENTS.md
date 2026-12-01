@@ -10600,7 +10600,10 @@ things are load-bearing.
   glyph it is drawn from under a symbol (`setUpright`), which a copy of the
   run (`{ ...run, nowrap }`) keeps and its identity would not, and its
   spacing a hair no horizontal run's has, so the layout cache never hands
-  one's layout to the other. The frame's own draw leaves the upright cells
+  one's layout to the other. The hair is taken off and never added: each
+  run's part of a line is rounded up to a 64th (`PARAGRAPH_FIT`), and a
+  hair over an em came to a 64th more, so a line four ems long held three
+  ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
 - **What `text-combine-upright` combines is one upright cell, drawn as
@@ -10610,10 +10613,8 @@ things are load-bearing.
   in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
   an em in, full-width forms read as the half-width ones, and smaller where
   none fits. So the line breaker, the hit test and every offset see the
-  text as it is. Its spacing comes to a hair _under_ an em, where an
-  upright character's is over: each run's part of a line is rounded up to
-  a 64th (`PARAGRAPH_FIT`), and a hair over would make the cell a 64th
-  more than the em it is. **Anything new that reads an upright cell's
+  text as it is. Its spacing comes to a hair _under_ an em, as an
+  upright character's does. **Anything new that reads an upright cell's
   glyph reads it as possibly wider than it is tall.**
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17
