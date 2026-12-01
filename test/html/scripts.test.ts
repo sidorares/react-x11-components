@@ -1050,6 +1050,20 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('a window hears load and pageshow with the document for their target', async () => {
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>' +
+      'var seen = [];' +
+      'function hear(e) { seen.push(e.type + ":" + (e.target === document) + ":" + (e.currentTarget === window)) }' +
+      'addEventListener("load", hear); addEventListener("pageshow", function (e) { hear(e);' +
+      '  document.getElementById("out").textContent = seen.join(",") });' +
+      '</script>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), 'load:true:true,pageshow:true:true');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
