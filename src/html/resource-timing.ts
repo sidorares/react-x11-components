@@ -292,7 +292,7 @@ export function contentEncodingOf(
 }
 
 /** A `Server-Timing` field's metrics (Server Timing, 3). */
-const serverTimingOf = (
+export const serverTimingOf = (
   headers: [string, string][] | undefined,
 ): ResourceEntryRecord['serverTiming'] => {
   const value = field(headers, 'server-timing');
