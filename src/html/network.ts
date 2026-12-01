@@ -117,7 +117,11 @@ import type { HtmlNavigationSource } from './popups.js';
 import { parseNoVarySearch, sameModuloSearch } from './no-vary-search.js';
 import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
-import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
+import {
+  corsCheck,
+  locationText,
+  redirectTainted,
+} from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
@@ -1198,7 +1202,8 @@ export class HtmlNetwork {
       if (sending) {
         sending.jar.store(at, setCookies(response.headers), sending.context);
       }
-      const location = response.headers.get('location');
+      const field = response.headers.get('location');
+      const location = field === null ? null : locationText(field);
       if (manual || !REDIRECTS.has(response.status) || location === null) {
         const landed = response.url || at;
         return answered(
