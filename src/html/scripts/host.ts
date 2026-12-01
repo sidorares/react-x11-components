@@ -260,7 +260,7 @@ import {
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
-import { resourceEntry } from '../resource-timing.js';
+import { resourceEntry, serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
@@ -3606,7 +3606,7 @@ export class DomHost {
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
     tell: (v, target) => this._tellViolation(v, target),
     send: (url, body, type) => this._sendReport(url, body, type),
-    endpoint: (group) => this.reportEndpoints.get(group) ?? null,
+    endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
     // guarded, and else once what runs has returned: an entry entered
     // inside another would take the input the outer one has yet to read
@@ -3650,6 +3650,9 @@ export class DomHost {
    *  a declarative refresh as a `<meta http-equiv=refresh>` is one (HTML
    *  7.4.6.1). Null where it says nothing. */
   refresh: string | null = null;
+  /** What the document's response says in `Server-Timing`, its metrics:
+   *  what its navigation entry hands a page. */
+  serverTiming: ReturnType<typeof serverTimingOf> = [];
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -8487,6 +8490,17 @@ export class DomHost {
         this._wroteFrame(doc as Document);
         return null;
       }
+      case 'serverTiming': {
+        // what the response a document came in said in `Server-Timing`, for
+        // its navigation entry: the page's own, or a frame's this realm
+        // loaded
+        const doc = this._node(a);
+        if (doc === this.document) return JSON.stringify(this.serverTiming);
+        if (!(doc instanceof Document)) return '[]';
+        return JSON.stringify(
+          serverTimingOf(this._responseHeaders.get(doc) ?? []),
+        );
+      }
       case 'refreshHeader': {
         // the `Refresh` header of the response a document came in: the
         // page's own, or a frame's this realm loaded
@@ -13224,7 +13238,7 @@ export class DomHost {
         status: () => response.status,
         tell: () => {},
         send: (to, body, type) => this._sendReport(to, body, type),
-        endpoint: (group) => endpoints.get(group) ?? null,
+        endpoint: (group) => endpointUrl(endpoints.get(group), url),
       });
       own.addHeaders(response.headers);
       own.refusedAncestors(ancestors, url);
@@ -17384,4 +17398,19 @@ function drawsInCurrentColor(filter: Element): boolean {
     stack.push(...(node.children as AnyNode[]));
   }
   return false;
+}
+
+/** A reporting endpoint as a response's header named it, resolved against
+ *  that response's URL (Reporting 3.2): written relative, as WPT writes
+ *  every one, it was sent to a path and went nowhere. */
+function endpointUrl(
+  endpoint: string | undefined,
+  base: string,
+): string | null {
+  if (!endpoint) return null;
+  try {
+    return new URL(endpoint, base).href;
+  } catch {
+    return null;
+  }
 }

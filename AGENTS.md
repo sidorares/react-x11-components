@@ -2689,6 +2689,19 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A script's body is checked before it runs, and reported by hash after**
+(`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
+says, or of another origin's with no CORS, is a network error and runs
+nothing (SRI, `integrity.ts`), and one that runs is sent as a `csp-hash`
+report to each policy whose script directive names `'report-sha256'`,
+`'report-sha384'` or `'report-sha512'` and reports to a `report-to` group
+(`CspHost.reportHash`), with no hash where it is another origin's with no
+CORS. The hash is of the text as UTF-8, which is the body only where the
+host decoded UTF-8. **Anything new that fetches a script for an element
+holds its `integrity` there too.** WPT's tests of it read their report ids
+from the navigation entry's `serverTiming`, which is the document's response's
+(`DomHost.serverTiming`, the `serverTiming` op).
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the
@@ -4896,6 +4909,13 @@ profile, per-host pacing,
 `file:` only for `file:` pages, no mixed content (a secure page's
 stylesheets and fonts over an insecure connection are blocked and its images
 upgraded, as a browser has it), no cookies.
+
+**A reporting endpoint is a URL against its response** (Reporting 3.2,
+`endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
+relative, as WPT writes every one, is resolved against the URL of the
+response that named it, the document's or a frame's, before a report is
+sent to it. Sent as written, every `report-to` report went nowhere. **Anything
+new that reads an endpoint out of a header goes through `endpointUrl`.**
 
 **Mixed Content holds at every hop, and by who asks** (`mixedContent`, its
 `element`). `load` holds each redirect to it as it holds the first request
