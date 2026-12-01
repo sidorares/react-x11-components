@@ -40916,7 +40916,10 @@ export function installDom(
       request._result = result;
       request._error = null;
       this._activate();
-      fireAtRequest(this, [request], new Event('success'));
+      // its path is the transaction's and the database's as an error's
+      // is (IndexedDB 3, 4.2 "get the parent"): a listener capturing
+      // there hears it, though it does not bubble
+      fireAtRequest(this, [request, this, this._db], new Event('success'));
     }
     _schedule(): void {
       if (this._scheduled || this._finished) return;
