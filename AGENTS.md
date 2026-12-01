@@ -5671,6 +5671,12 @@ closes a way out a DOM binding opens by accident:
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
   where there is a filter.
+  **A `float16` canvas keeps what `putImageData` put past its gamut**
+  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
+  floats beside it are what `getImageData` reads back there, unclamped and
+  at half-float precision, until anything else draws. `markCanvas` drops
+  them, so **anything new that writes a canvas's bytes goes through
+  `markCanvas`**, or a page reads back what it put before the draw.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
