@@ -141,7 +141,20 @@ const NAME_AS_STRING =
   /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 /** Properties whose every value is one of a few keywords. */
+/** What an axis of `overflow` takes (CSS Overflow 3, 3.1). */
+const OVERFLOW_KEYWORDS = new Set([
+  'visible',
+  'hidden',
+  'clip',
+  'scroll',
+  'auto',
+]);
+
 const KEYWORD_ONLY: Record<string, ReadonlySet<string>> = {
+  'overflow-x': OVERFLOW_KEYWORDS,
+  'overflow-y': OVERFLOW_KEYWORDS,
+  'overflow-block': OVERFLOW_KEYWORDS,
+  'overflow-inline': OVERFLOW_KEYWORDS,
   overlay: new Set(['none', 'auto']),
   'backface-visibility': new Set(['visible', 'hidden']),
   isolation: new Set(['auto', 'isolate']),
@@ -266,6 +279,15 @@ function notAColour(prop: string, value: string): boolean {
   );
 }
 
+/** `overflow`'s two axes, the second the first's where it is left out;
+ *  null for a value it does not take. */
+function overflowAxes(value: string): [string, string] | null {
+  const words = splitValue(value.toLowerCase()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  if (!words.every((w) => OVERFLOW_KEYWORDS.has(w))) return null;
+  return [words[0], words[1] ?? words[0]];
+}
+
 /** One half of `contain-intrinsic-size`, `auto`? then `none` or a length
  *  that is no negative one, plainly written. */
 const INTRINSIC_HALF =
@@ -388,6 +410,15 @@ export function specifiedValue(
     return name === 'list-style'
       ? listStyleSpecified(word, specifiedValue, declarationTaken)
       : listStyleImageSpecified(word, specifiedValue, declarationTaken);
+  }
+  // `overflow` is one keyword for both axes or one each, and two that say
+  // the same are the one (CSS Overflow 3, 3.1)
+  if (name === 'overflow') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const axes = overflowAxes(word);
+    if (!axes) return null;
+    return axes[0] === axes[1] ? axes[0] : axes.join(' ');
   }
   // `contain-intrinsic-size` whose two halves say the same is the one
   // (CSS Sizing 4, 5.3: "5px 5px" is "5px"); anything else goes on
@@ -1494,6 +1525,16 @@ export function expandShorthand(
   if (grid) return grid;
   const align = alignLonghands(name, value, specifiedValue);
   if (align) return align;
+  if (name === 'overflow') {
+    const v = value.trim();
+    const axes = CSS_WIDE.test(v.toLowerCase())
+      ? ([v.toLowerCase(), v.toLowerCase()] as const)
+      : (overflowAxes(v) ?? [value, value]);
+    return [
+      ['overflow-x', axes[0]],
+      ['overflow-y', axes[1]],
+    ];
+  }
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1630,6 +1671,14 @@ export function composeShorthand(
   if (align !== null) return align;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
+  if (name === 'overflow') {
+    const x = longhand('overflow-x');
+    const y = longhand('overflow-y');
+    if (x === null || y === null) return '';
+    if (/var\(/i.test(x) || /var\(/i.test(y)) return '';
+    if (CSS_WIDE.test(x) || CSS_WIDE.test(y)) return x === y ? x : '';
+    return x === y ? x : `${x} ${y}`;
+  }
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
