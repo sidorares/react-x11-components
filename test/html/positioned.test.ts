@@ -2518,6 +2518,25 @@ metric(
   },
 );
 
+test("a scroll container's end padding is past where the flow has a relatively offset child, as well as where it went", async () => {
+  // CSS Overflow 3, 2.2: the alignment rectangle is laid out with no
+  // relative offsets, and the padding is past it. A child offset far up
+  // took its margin box with it, and the container scrolled no further
+  // than its padding box (WPT's css-overflow/scrollable-overflow-padding)
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}.s{width:100px;height:100px;overflow:scroll;' +
+      'padding:10px 5px;line-height:0}.s>div{position:relative}</style>' +
+      '<div class="s" id="down"><div style="width:0;height:200px;' +
+      'margin-bottom:50px;top:-1000px"></div></div>' +
+      '<div class="s" id="across"><div style="width:200px;height:0;' +
+      'margin-right:50px;left:-1000px"></div></div>',
+    300,
+  );
+  const state = (id: string) => el.scrollStateOf(findById(el.document, id)!);
+  assert.strictEqual(state('down')?.height, 270);
+  assert.strictEqual(state('across')?.width, 260);
+});
+
 metric(
   'under a vertical-rl root a fixed box is placed in the viewport as the pane has it scrolled, and takes the option that fits there',
   async () => {
