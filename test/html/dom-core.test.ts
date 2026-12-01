@@ -403,7 +403,7 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     `var box = document.getElementById('box');
      var to = box.appendChild(document.createElement('section'));
      var pop = box.appendChild(document.createElement('div'));
-     pop.setAttribute('popover', '');
+     pop.setAttribute('popover', 'manual');
      pop.showPopover();
      var dialog = box.appendChild(document.createElement('dialog'));
      dialog.showModal();
