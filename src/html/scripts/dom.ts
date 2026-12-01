@@ -35770,6 +35770,7 @@ export function installDom(
       );
       this._uploadDone = sending === null;
       this._timedOut = false;
+      this._toldLoaded = -1;
       this._sent = true;
       this._attempt += 1;
       const attempt = this._attempt;
@@ -35853,6 +35854,7 @@ export function installDom(
                   if (this.readyState === 2) this._readyState = 3;
                   this._state(3);
                   if (attempt !== this._attempt) return undefined;
+                  this._toldLoaded = this._raw.length;
                   this._progress('progress', {
                     lengthComputable: total > 0,
                     loaded: this._raw.length,
@@ -35885,6 +35887,8 @@ export function installDom(
     _timedOut = false;
     _sentAt = 0;
     _timer = 0;
+    /** How much of the body the last `progress` told of, -1 for none. */
+    _toldLoaded = -1;
     /** The timeout counts from `send()` whenever it was set (XHR 3.5.4): set
      *  again under way it is armed again for what is left, and set to what
      *  has passed already it runs out at once. */
@@ -35926,8 +35930,12 @@ export function installDom(
         loaded,
         total,
       };
-      this._progress('progress', size);
-      if (attempt !== this._attempt) return;
+      // the last `progress`, unless a chunk's told these bytes already, as
+      // browsers have it: one `progress` for a body that came in one piece
+      if (this._toldLoaded !== loaded) {
+        this._progress('progress', size);
+        if (attempt !== this._attempt) return;
+      }
       clearTimer(this._timer);
       this._timer = 0;
       this._sent = false;
