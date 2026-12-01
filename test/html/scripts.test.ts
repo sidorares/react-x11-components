@@ -195,6 +195,8 @@ async function hosted(
     /** How long the page's own code may run in a task, where a test runs
      *  one past it: the task is stopped outright at five times it. */
     timeout?: number;
+    /** Whether the document came from a prefetch. */
+    prefetched?: boolean;
   } = {},
 ): Promise<Hosted> {
   const scale = options.scale ?? 1;
@@ -259,6 +261,7 @@ async function hosted(
     network: options.network,
     serviceWorkers: options.serviceWorkers,
     promptToUnload: options.prompt,
+    prefetched: options.prefetched,
   };
   function Page() {
     const app = useApp();
@@ -3364,6 +3367,51 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a secure page's module worker imports nothing insecure, and a redirect out of https is refused", async () => {
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<p id="http"></p><p id="https"></p><script>' +
+      'var run = function (url, id) {' +
+      '  var src = "import \\"" + url + "\\"; postMessage(\\"ran\\");";' +
+      '  var w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" });' +
+      '  w.onmessage = function () { document.getElementById(id).textContent = "ran"; };' +
+      '  w.onerror = function () { document.getElementById(id).textContent = "error"; };' +
+      '};' +
+      'run("http://other.test/m.js", "http");' +
+      'run("https://other.test/m.js", "https");' +
+      '</script>',
+    {
+      answer: (request) => {
+        asked.push(request);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', '*'],
+          ],
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'https', (t) => t !== '', 15000),
+    'ran',
+    doc.logs.join('\n'),
+  );
+  assert.equal(
+    await settled(doc, 'http', (t) => t !== '', 15000),
+    'error',
+    doc.logs.join('\n'),
+  );
+  assert.ok(!asked.some((r) => r.url.startsWith('http:')), 'never asked for');
+  const secure = asked.find((r) => r.url === 'https://other.test/m.js');
+  assert.equal(secure?.nextHop?.('http://other.test/n.js'), null);
+});
+
 test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -3637,6 +3685,21 @@ test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async (
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.ok(text.endsWith('/q?%C3%9F'), text);
   assert.ok(doc.fetched[0].url.endsWith('/q?%C3%9F'), doc.fetched[0].url);
+});
+
+test('a document that came from a prefetch says so in its navigation entry', async () => {
+  const entry = async (prefetched?: boolean) => {
+    const doc = await hosted(
+      '<p id="out"></p><script>' +
+        "document.getElementById('out').textContent = '[' + performance.getEntriesByType('navigation')[0].deliveryType + ']';" +
+        '</script>',
+      { prefetched },
+    );
+    await settle(20);
+    return doc.text('out');
+  };
+  assert.equal(await entry(true), '[navigational-prefetch]');
+  assert.equal(await entry(), '[]');
 });
 
 test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
@@ -24243,6 +24306,7 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a document in no-quirks mode, whose root is what scrolls
       // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
         '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
@@ -25665,8 +25729,8 @@ test('an on<type> attribute\'s name binds nothing in its body: <body onload="onl
     await hosted(
       `<!doctype html><html id="root"><head><script>${ROOT_NOTE}` +
         'function onload() { note("page"); setTimeout(function () { note("done"); }); }' +
-        '</script></head><body onload="onload()" onclick="note(onclick === window.onclick)">' +
-        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === window.onclick)\\n}");' +
+        '</script></head><body onload="onload()" onclick="note(onclick === document.body.onclick)">' +
+        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === document.body.onclick)\\n}");' +
         'document.body.click();</script></body></html>',
     ),
     (t) => t.includes('done'),

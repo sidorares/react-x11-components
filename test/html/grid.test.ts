@@ -2305,6 +2305,31 @@ test('an item whose lines run down the rows sizes them from its narrowest and it
   );
 });
 
+test("an orthogonal grid item aligned to its area's start wraps its lines in the area's height", async () => {
+  // CSS Writing Modes 4, 7.3: its inline size is down the rows, and one
+  // not stretched fits its content to the area's height, as a stretched
+  // one fills it. Laid out with no limit, it was one line as tall as all
+  // its text (WPT's css-grid/grid-item-sizing-orthogonal-flows-001,
+  // grid-item-positioning- and grid-spanning-items-orthogonal-flows-001)
+  const grid = (id: string, align: string) =>
+    '<div style="display:grid;font:10px/1 monospace;width:300px;' +
+    'height:80px;grid-template-columns:minmax(min-content,max-content);' +
+    `grid-template-rows:minmax(min-content,max-content);${align}">` +
+    `<div id="${id}" style="writing-mode:vertical-rl">` +
+    'X X X X X X X X X X X X X X X</div></div>';
+  const { node } = await render(
+    grid('stretched', '') + grid('start', 'align-items:start'),
+  );
+  const el = view(node);
+  const stretched = boxOf(el, 'stretched');
+  const start = boxOf(el, 'start');
+  assert.strictEqual(stretched.height, 80);
+  assert.deepStrictEqual(
+    [start.width, start.height],
+    [stretched.width, stretched.height],
+  );
+});
+
 test('a dozen grids around an item whose lines run down the rows lay it out about as often as one that does not', async () => {
   const nest = (core: string) =>
     '<div style="display:grid">'.repeat(12) + core + '</div>'.repeat(12);
@@ -2846,6 +2871,31 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'b').height, 100);
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
+});
+
+test("a row's automatic minimum is no less than an item's padding and borders, whatever a fixed maximum leaves", async () => {
+  // CSS Grid 1, 6.6: the automatic minimum is the item's content box's,
+  // which `minmax(auto, 0px)` cuts to nothing, and its edges are past it,
+  // as a column's are (WPT's css-grid/layout-algorithm/
+  // grid-minimum-size-grid-items-023 and -025, and grid-lanes'
+  // row-minimum-size-grid-items-002 and -003)
+  const grid = (id: string, item: string) =>
+    '<div style="display:grid;width:50px;height:50px;' +
+    'grid-template-columns:25px 25px;grid-template-rows:minmax(auto,0px)">' +
+    `<div style="${item}"></div><div id="${id}"></div></div>`;
+  const { node } = await render(
+    grid('padding', 'padding:5px 0') +
+      grid('border', 'border:solid 5px') +
+      grid('vertical', 'writing-mode:vertical-lr;padding:5px 0') +
+      grid('margin', 'margin:5px 0'),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['padding', 'border', 'vertical', 'margin'].map(
+      (id) => boxOf(el, id).height,
+    ),
+    [10, 10, 10, 10],
+  );
 });
 
 test('a subgrid lines its items up by their baselines in the rows its parent sizes', async () => {

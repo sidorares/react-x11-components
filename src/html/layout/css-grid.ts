@@ -817,7 +817,14 @@ export function layoutGrid(
       const child = item.box;
       const base = child.percentHeightBase;
       child.percentHeightBase = spanBefore(item);
-      const given = heightGiven(child);
+      // and an orthogonal item not stretched down its area has the area's
+      // height for the room its lines wrap in, which it fits its content to
+      // (CSS Writing Modes 4, 7.3)
+      const given =
+        heightGiven(child) ??
+        (orthogonalAuto(child) && Number.isFinite(child.percentHeightBase)
+          ? child.percentHeightBase
+          : null);
       if (given === null || laidAsGiven(child, given, ctx)) {
         child.percentHeightBase = base;
       } else {
@@ -2818,15 +2825,21 @@ export function rowItem(
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
       }
+      // and no box is shorter than its padding and borders, as no column
+      // is narrower (`leastWidth`): the automatic minimum is its content
+      // box's, which a fixed track's room cuts and the edges are past
       return (
-        automaticMinimum(
-          item.row,
-          item.rows,
-          tracks,
-          gap,
-          style.overflowY,
-          margins,
-          range ? range.least : height(),
+        Math.max(
+          automaticMinimum(
+            item.row,
+            item.rows,
+            tracks,
+            gap,
+            style.overflowY,
+            margins,
+            range ? range.least : height(),
+          ),
+          box.verticalExtra,
         ) + margins
       );
     },

@@ -1649,10 +1649,22 @@ export function installDom(
   /** The elements whose `click()` is running: their click in progress
    *  flag. */
   const clicking = new WeakSet<object>();
-  /** Where `on<type>` handlers are compiled from attributes, by text. */
-  const compiled = new Map<string, Any>();
-  /** And a `<body onerror>`'s, which take the window's five arguments. */
-  const compiledGlobalErrors = new Map<string, Any>();
+  /** Where `on<type>` handlers are compiled from attributes, by element
+   *  and text: each closes over its element, its form owner and its
+   *  document. */
+  const compiled = new WeakMap<object, Map<string, Any>>();
+  /** The form-associated elements, whose handler attributes have their
+   *  form owner in scope (HTML 4.10.17). */
+  const FORM_ASSOCIATED = new Set([
+    'button',
+    'fieldset',
+    'img',
+    'input',
+    'object',
+    'output',
+    'select',
+    'textarea',
+  ]);
 
   /** What `EventTarget`'s methods do on a window, by the window: the
    *  page's global keeps its listeners on `windowTarget`, and a frame's
@@ -1892,16 +1904,31 @@ export function installDom(
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
     if (!el) return null;
-    return attributeHandler(el, type, el !== target && type === 'error');
+    const fn = attributeHandler(
+      el,
+      type,
+      el !== target && type === 'error',
+      el !== target,
+    );
+    if (fn !== NOT_COMPILED) return fn;
+    // a body that does not compile was reported once, and the handler is
+    // null from then on, in the place among the listeners the attribute
+    // gave it (HTML 8.1.8.1, "getting the current value of the event
+    // handler", step 3.10)
+    (target._handlers ??= Object.create(null))[type] = null;
+    return null;
   };
-  /** An element's `on<type>` attribute, compiled once for its text: a
-   *  `<body onerror>`, which is the window's, with the five arguments the
-   *  window's `onerror` is handed (HTML 8.1.8.1, "getting the current
-   *  value of the event handler"). */
+  /** What `attributeHandler` answers for a body that does not compile. */
+  const NOT_COMPILED = Symbol('not compiled');
+  /** An element's `on<type>` attribute, compiled once for the element and
+   *  its text: a `<body onerror>`, which is the window's (`windows`), with
+   *  the five arguments the window's `onerror` is handed (HTML 8.1.8.1,
+   *  "getting the current value of the event handler"). */
   const attributeHandler = (
     target: Any,
     type: string,
     globalError = false,
+    windows = false,
   ): Any => {
     const text = target.getAttribute(`on${type.toLowerCase()}`);
     if (text === null) return null;
@@ -1910,7 +1937,6 @@ export function installDom(
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
     const doc = target.ownerDocument;
     if (doc && doc !== document && !windowOfDocument(doc)) return null;
-    const cache = globalError ? compiledGlobalErrors : compiled;
     const name = `on${type.toLowerCase()}`;
     const key = `${name}\u0000${text}`;
     // none where the document's policies refuse the attribute (HTML
@@ -1926,7 +1952,10 @@ export function installDom(
       }
       if (!allowed) return null;
     }
-    let fn = cache.get(key);
+    let cache = compiled.get(target);
+    if (!cache) compiled.set(target, (cache = new Map()));
+    const cacheKey = windows ? `${globalError ? '!' : '*'}${key}` : key;
+    let fn = cache.get(cacheKey);
     if (!fn) {
       const params = globalError
         ? 'event, source, lineno, colno, error'
@@ -1942,16 +1971,39 @@ export function installDom(
         // handler calling itself. A named function expression would bind
         // the name around its body; a declaration a direct eval made in a
         // sloppy wrapper binds it in the wrapper, where it can be deleted
+        //
+        // its scope is the element, then its form owner where it is
+        // form-associated, then its document, then the global, each an
+        // object environment that honours `Symbol.unscopables` (step
+        // 3.10's "scope"), but for a `<body>`'s handler that is the
+        // window's, whose scope is the global alone
+        const none = Object.create(null);
+        const ns = target.namespaceURI;
+        const owner =
+          ns === 'http://www.w3.org/1999/xhtml' &&
+          (FORM_ASSOCIATED.has(target.localName) ||
+            customOf.get(target)?.def?.formAssociated)
+            ? formOf(target)
+            : null;
         fn = new NativeFunction(
           'eval',
-          `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
+          '\u0275document',
+          '\u0275form',
+          '\u0275element',
+          `with (\u0275document) with (\u0275form) with (\u0275element) ` +
+            `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
             `try { return ${name}; } finally { delete ${name}; }`,
-        )(NativeEval);
+        )(
+          NativeEval,
+          windows ? none : (target.ownerDocument ?? none),
+          windows ? none : (owner ?? none),
+          windows ? none : target,
+        );
       } catch (error) {
         report(error);
-        fn = () => {};
+        return NOT_COMPILED;
       }
-      cache.set(key, fn);
+      cache.set(cacheKey, fn);
     }
     return fn;
   };
@@ -13320,8 +13372,9 @@ export function installDom(
       return String(call('text', this._id, 'rendered'));
     }
     set innerText(v: Any) {
-      // HTML's rendered text fragment: a line break of any kind a `<br>`
-      const fragment = renderedTextFragment(this, str(v));
+      // HTML's rendered text fragment: a line break of any kind a `<br>`;
+      // null is '' (`[LegacyNullToEmptyString]`)
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       // emptied as `Node`'s `textContent` empties it, which a script's own
       // setter, a sink of Trusted Types, would not be
       call('setText', this._id, '');
@@ -13340,7 +13393,7 @@ export function installDom(
       }
       const next = this.nextSibling;
       const previous = this.previousSibling;
-      const fragment = renderedTextFragment(this, str(v));
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       if (!fragment.firstChild) {
         fragment.appendChild(
           (this.ownerDocument ?? document).createTextNode(''),
@@ -31060,6 +31113,31 @@ export function installDom(
     Object.setPrototypeOf(Kind.prototype, Node.prototype);
     Object.setPrototypeOf(Kind, Node);
   }
+  // what a `with` over a node leaves out ([Unscopable], Web IDL 3.7.3):
+  // the mixins' methods newer than the code an event handler attribute
+  // closes over, which would otherwise shadow a global of the same name
+  const unscopable = (Kind: Any, names: string[]): void => {
+    const set = Object.create(null);
+    for (const name of names) set[name] = true;
+    Object.defineProperty(Kind.prototype, Symbol.unscopables, {
+      value: set,
+      configurable: true,
+    });
+  };
+  unscopable(Element, [
+    'after',
+    'append',
+    'before',
+    'prepend',
+    'remove',
+    'replaceChildren',
+    'replaceWith',
+    'slot',
+  ]);
+  unscopable(Document, ['append', 'prepend', 'replaceChildren']);
+  unscopable(DocumentFragment, ['append', 'prepend', 'replaceChildren']);
+  unscopable(CharacterData, ['after', 'before', 'remove', 'replaceWith']);
+  unscopable(DocumentType, ['after', 'before', 'remove', 'replaceWith']);
 
   // --- ranges -------------------------------------------------------------------
   //
@@ -35906,7 +35984,16 @@ export function installDom(
       } else if (from && fromHas) {
         this._raw = from._raw;
         this._text = from._text;
-        this._stream = from._stream;
+        // the new request's body is a new stream over the same bytes (Fetch
+        // 6.3, "creating a proxy"): where there are bytes, one is made as it
+        // is asked for, and the old one stays the old request's
+        this._stream =
+          from._stream !== null &&
+          (from._raw !== null || from._text !== null) &&
+          !init[REQUEST_PROBE] &&
+          !init[REQUEST_CLONE]
+            ? null
+            : from._stream;
         // the body moves to the new request, and the one it came from is
         // used (Fetch 6.3, "creating a proxy" of its body)
         if (!init[REQUEST_PROBE] && !init[REQUEST_CLONE]) {
@@ -37525,13 +37612,61 @@ export function installDom(
       : arrived === 'traverse'
         ? 'back_forward'
         : 'navigate';
-  /** HTML's legacy `performance.navigation`, its type as a number. */
-  const legacyNavigation = (arrived: string | null): Any => ({
-    type: { navigate: 0, reload: 1, back_forward: 2 }[
-      navigationTypeOf(arrived)
-    ],
-    redirectCount: 0,
+  /** Navigation Timing's legacy `PerformanceNavigation` (Navigation
+   *  Timing 2, 6.2): its type as a number, beside the constants that name
+   *  them, and its redirects. */
+  const LEGACY_NAVIGATION = Symbol('legacy navigation');
+  class PerformanceNavigation {
+    static readonly TYPE_NAVIGATE = 0;
+    static readonly TYPE_RELOAD = 1;
+    static readonly TYPE_BACK_FORWARD = 2;
+    static readonly TYPE_RESERVED = 255;
+    _type: number;
+    constructor(token?: Any, type = 0) {
+      if (token !== LEGACY_NAVIGATION) {
+        throw new TypeError('Illegal constructor');
+      }
+      this._type = type;
+      Object.defineProperty(this, '_type', { enumerable: false });
+    }
+    get type(): number {
+      return this._type;
+    }
+    get redirectCount(): number {
+      return 0;
+    }
+    toJSON(): Any {
+      return { type: this.type, redirectCount: this.redirectCount };
+    }
+  }
+  for (const [name, value] of [
+    ['TYPE_NAVIGATE', 0],
+    ['TYPE_RELOAD', 1],
+    ['TYPE_BACK_FORWARD', 2],
+    ['TYPE_RESERVED', 255],
+  ] as const) {
+    for (const target of [
+      PerformanceNavigation,
+      PerformanceNavigation.prototype,
+    ]) {
+      Object.defineProperty(target, name, { value, enumerable: true });
+    }
+  }
+  for (const name of ['type', 'redirectCount', 'toJSON']) {
+    Object.defineProperty(PerformanceNavigation.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceNavigation.prototype, Symbol.toStringTag, {
+    value: 'PerformanceNavigation',
+    configurable: true,
   });
+  /** HTML's legacy `performance.navigation`, its type as a number. */
+  const legacyNavigation = (arrived: string | null): Any =>
+    new PerformanceNavigation(
+      LEGACY_NAVIGATION,
+      { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
+    );
   /** Navigation Timing 2: a document's `navigation` entry, which says how
    *  it came to be shown (`type`) and when its parse and its load got
    *  where. What no network here says — the hops, the bytes — is 0. */
@@ -37564,7 +37699,7 @@ export function installDom(
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
-        deliveryType: '',
+        deliveryType: String(call('deliveryType', doc._id) ?? ''),
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
@@ -37615,11 +37750,19 @@ export function installDom(
       entry.domContentLoadedEventStart = at;
       entry.domContentLoadedEventEnd = at;
     } else {
+      // and its `load` handlers have yet to run: their end is told after
+      // them (`loadEnded`)
       entry.domComplete = at;
       entry.loadEventStart = at;
-      entry.loadEventEnd = at;
-      entry.duration = at;
     }
+  };
+  /** A document's `load` was told at `at`, its handlers all run: its
+   *  navigation entry is complete, and queued to the observers that hear
+   *  it (Navigation Timing 2, 5.3, after "the end"'s load event). */
+  const loadEnded = (entry: Any, at: number): void => {
+    entry.loadEventEnd = at;
+    entry.duration = at;
+    queueEntry(entry);
   };
   /** A frame's `performance` where its document has no realm of its own:
    *  the page's, but for the navigation entry, which is its document's. */
@@ -37665,6 +37808,7 @@ export function installDom(
       'largest-contentful-paint',
       'mark',
       'measure',
+      'navigation',
       'paint',
       'resource',
     ];
@@ -37743,6 +37887,13 @@ export function installDom(
       observers.add(this);
       if (options.buffered) {
         const kept = [
+          // a document's navigation entry once it is loaded, as it is
+          // queued then (`loadEnded`), which a worker has none of
+          ...(workerGlobal
+            ? []
+            : pageEntries()
+                .slice(0, 1)
+                .filter((entry: Any) => entry.loadEventEnd > 0)),
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
@@ -37820,14 +37971,19 @@ export function installDom(
     entries(): Any {
       return eventCounts.entries();
     }
-    forEach(fn: Any, thisArg?: Any): void {
+    // a maplike's `forEach` takes one argument (Web IDL 3.7.11)
+    forEach(fn: Any): void {
+      const thisArg = arguments[1];
       for (const [key, value] of eventCounts)
         fn.call(thisArg, value, key, this);
     }
-    [Symbol.iterator](): Any {
-      return eventCounts.entries();
-    }
   }
+  // a maplike's @@iterator is its `entries` (Web IDL 3.7.11)
+  Object.defineProperty(EventCounts.prototype, Symbol.iterator, {
+    value: EventCounts.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
   for (const name of [
     'size',
     'get',
@@ -37843,6 +37999,7 @@ export function installDom(
     value: 'EventCounts',
     configurable: true,
   });
+  Object.defineProperty(EventCounts, 'length', { value: 0 });
   const eventCountsObject = new EventCounts(eventCounts);
   /** The interactions so far (`interactionCount`), and the next one's id:
    *  some number from 100, and 7 more each time, as Chromium counts. */
@@ -37973,6 +38130,23 @@ export function installDom(
       if (!one.held) tellEventTiming(one);
     }
   };
+  /** Event Timing 1, 4.3, "get an element selector" of the target as
+   *  retargeted to the document: its name and id, else its name and its
+   *  `src`, else its name; '' for no element. */
+  const targetSelectorOf = (target: Any): string => {
+    let at = target;
+    for (let root = at?.getRootNode?.(); root?.host;) {
+      at = root.host;
+      root = at.getRootNode?.();
+    }
+    if (!(at instanceof Element)) return '';
+    const name = at.localName;
+    const id = at.getAttribute('id');
+    if (id) return `${name}#${id}`;
+    const src = at.getAttribute('src');
+    if (src !== null) return `${name}[src="${src}"]`;
+    return name;
+  };
   const tellEventTiming = (one: EventTimed): void => {
     const target = one.target;
     const make = (entryType: string): Any =>
@@ -37997,6 +38171,7 @@ export function installDom(
             ? at
             : null;
         },
+        targetSelector: targetSelectorOf(target),
         interactionId: () => one.interactionId,
       });
     if (
@@ -41423,7 +41598,13 @@ export function installDom(
     if (Array.isArray(key)) {
       if (seen.has(key)) return 0;
       seen.add(key);
-      return key.every((k) => keyType(k, seen) > 0) ? 5 : 0;
+      // each index its own property: a hole is no key (IndexedDB 3, 7.1,
+      // "convert a value to a key", step 4.4.3)
+      for (let i = 0; i < key.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(key, i)) return 0;
+        if (keyType(key[i], seen) === 0) return 0;
+      }
+      return 5;
     }
     return 0;
   };
@@ -42294,7 +42475,20 @@ export function installDom(
         );
       }
     }
-    transaction(names: Any, mode: Any = 'readonly'): Any {
+    transaction(names: Any, mode: Any = 'readonly', options?: Any): Any {
+      // the options dictionary is converted first, as Web IDL converts an
+      // argument (IndexedDB 3, 4.4: `IDBTransactionOptions`)
+      const durability =
+        options === undefined || options === null
+          ? 'default'
+          : options.durability === undefined
+            ? 'default'
+            : str(options.durability);
+      if (!['default', 'strict', 'relaxed'].includes(durability)) {
+        throw new TypeError(
+          `'${durability}' is not a valid transaction durability.`,
+        );
+      }
       if (this._closed) {
         throw new DOMException(
           'The database connection is closed.',
@@ -42329,7 +42523,9 @@ export function installDom(
       // what another document committed since, where nothing of this
       // realm's is under way
       idbRefresh(this._data);
-      return new IDBTransaction(this, [...new Set(list)], mode);
+      const tx = new IDBTransaction(this, [...new Set(list)], mode);
+      tx._durability = durability;
+      return tx;
     }
     close(): void {
       this._closed = true;
@@ -42343,7 +42539,12 @@ export function installDom(
     _db: Any;
     _names: string[];
     readonly mode: string;
-    readonly durability = 'default';
+    /** The durability it was asked for, which it reports and nothing here
+     *  acts on: a commit is written as soon as it is made. */
+    _durability = 'default';
+    get durability(): string {
+      return this._durability;
+    }
     error: Any = null;
     /** Its requests in order, and the steps of its own between them — a
      *  new index filled — which have no request, and abort it where they
@@ -53840,7 +54041,10 @@ export function installDom(
       const n = G.navigator;
       return n?.languages?.length ? [...n.languages] : [n?.language ?? 'en'];
     },
-    attributeHandler: (el: Any, type: string) => attributeHandler(el, type),
+    attributeHandler: (el: Any, type: string) => {
+      const fn = attributeHandler(el, type);
+      return fn === NOT_COMPILED ? null : fn;
+    },
     report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
@@ -54476,6 +54680,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    PerformanceNavigation,
     PerformanceObserverEntryList,
     MessageEvent,
     MessageChannel,
@@ -55152,14 +55357,21 @@ export function installDom(
     ['eventCounts', () => eventCountsObject],
     ['interactionCount', () => interactions],
   ] as const) {
+    const proto = (resourceTiming.interfaces.Performance as Any).prototype;
+    const getter = function (this: Any) {
+      // an attribute read off anything but a Performance throws
+      if (!proto.isPrototypeOf.call(proto, this)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (workerGlobal) return undefined;
+      return get();
+    };
+    Object.defineProperty(getter, 'name', { value: `get ${name}` });
     Object.defineProperty(
       (resourceTiming.interfaces.Performance as Any).prototype,
       name,
       {
-        get(this: Any) {
-          if (workerGlobal) return undefined;
-          return get();
-        },
+        get: getter,
         enumerable: true,
         configurable: true,
       },
@@ -57737,6 +57949,10 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      loadEnded(
+        navigationTimingOf(document, String(call('location')), pageArrival()),
+        now(),
+      );
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is

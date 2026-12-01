@@ -359,6 +359,18 @@ test('Touch, TouchList and TouchEvent are a page’s, and a TouchEvent it makes 
   ]);
 });
 
+test('innerText and outerText take null for the empty string', async () => {
+  // `[LegacyNullToEmptyString]`; WPT the-innertext-and-outertext-properties
+  const out = await inPage(
+    `var p = document.createElement('p'); p.textContent = 'x';
+     p.innerText = null;
+     var box = document.createElement('div'), q = document.createElement('q');
+     box.append('a', q, 'b'); q.outerText = null;
+     return [p.textContent, p.childNodes.length, box.textContent];`,
+  );
+  assert.deepEqual(out, ['', 0, 'ab']);
+});
+
 test('a node has no own enumerable property, so copying a node’s keys makes no alias of it', async () => {
   // video.js ingests a `<video-js>` with `Object.keys(el).forEach(k =>
   // tech[k] = el[k])`: with `_id` among the keys the new `<video>` was the
@@ -488,6 +500,22 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     ['moved true', 'plain out', 'plain in'],
     false,
   ]);
+});
+
+test('a <base> whose URL is data: or javascript: is none, and the document’s own address stands', async () => {
+  // HTML 2.4.1, "set the frozen base URL"; WPT the-base-element/base-data
+  const out = await inPage(
+    `var a = document.createElement('a'), seen = [];
+     var base = document.createElement('base');
+     document.head.prepend(base);
+     ['data:/,x', 'javascript:/x', 'https://example.com/'].forEach(function (h) {
+       base.href = h; a.href = 'blah'; seen.push(a.href);
+     });
+     base.remove();
+     return seen;`,
+  );
+  const page = 'https://example.test/blah';
+  assert.deepEqual(out, [page, page, 'https://example.com/blah']);
 });
 
 test('an element named for a property of Object.prototype is an element like any', async () => {

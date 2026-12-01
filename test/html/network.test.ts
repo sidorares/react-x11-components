@@ -587,6 +587,30 @@ test('a page’s fetch carries cookies as its credentials mode says, and a redir
   assert.deepEqual(seen, ['GET /api hopped=1']);
 });
 
+test("a response that clears its site's cookies forgets them, and keeps none it sets beside it", async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url === '/set') {
+      res.writeHead(200, { 'set-cookie': 'a=1', 'content-type': 'text/plain' });
+    } else {
+      res.writeHead(200, {
+        'set-cookie': 'b=2',
+        'clear-site-data': '"cookies"',
+        'content-type': 'text/plain',
+      });
+    }
+    res.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  await network.html(`${origin}/set`);
+  assert.equal(jar.documentCookie(`${origin}/`, null), 'a=1');
+  await network.html(`${origin}/clear`);
+  assert.equal(jar.documentCookie(`${origin}/`, null), '');
+});
+
 test("a frame's request carries the frame's Origin and Referer, and its own origin's cookies, under the page's site", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {

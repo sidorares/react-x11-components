@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { quirkyLength } from '../css/quirks.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -345,6 +346,7 @@ import {
   redirectTainted,
 } from './fetch-hops.js';
 import type { Hop } from './fetch-hops.js';
+import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
@@ -581,6 +583,10 @@ export interface FetchRequest {
    * after it landed, held to every URL on its way.
    */
   nextHop?: (url: string) => string | null;
+  /** Whether a redirect to an insecure URL is refused, as Mixed Content
+   *  holds a blockable request from a secure context at each hop: what a
+   *  worker's thread says where no `nextHop` can cross to the page. */
+  blockInsecureHops?: boolean;
   /** Whether its `Origin` is `null`, whatever its client's is: a sandboxed
    *  document's, whose address says nothing of who it is, or one a redirect
    *  through another origin tainted (`redirectTainted`). */
@@ -1897,6 +1903,51 @@ const escapeAttribute = (text: string): string =>
  *  `no-cors` answer's, one CORS refused, one the page no longer wants. */
 function release(response: FetchResponse): void {
   void response.chunks?.[Symbol.asyncIterator]().return?.();
+}
+
+/**
+ * A page's `fetch` held to its request's `integrity` (Fetch 4.1, "main
+ * fetch", step 22; SRI 3.3.5): where the metadata names a hash this knows,
+ * an opaque response fails, and any other is read whole and fails where its
+ * bytes are not what the strongest hash says. A body that would have come a
+ * chunk at a time comes whole, as it has to be read before a page sees it.
+ */
+async function checkedIntegrity(
+  request: { integrity?: string },
+  value: FetchResponse,
+): Promise<FetchResponse> {
+  const metadata = (request.integrity ?? '').trim();
+  // empty, or naming no hash this knows (which holds of anything, eligible
+  // or not): nothing to hold it to
+  if (!metadata || integrityMatches(metadata, new Uint8Array(0), false)) {
+    return value;
+  }
+  if (value.type === 'opaque' || value.type === 'opaqueredirect') {
+    release(value);
+    throw new TypeError('Failed to fetch: integrity on an opaque response.');
+  }
+  let bytes = value.bytes ?? new TextEncoder().encode(value.body ?? '');
+  if (value.chunks) {
+    const parts: Uint8Array[] = [];
+    let length = 0;
+    for await (const chunk of value.chunks) {
+      parts.push(chunk);
+      length += chunk.length;
+    }
+    bytes = new Uint8Array(length);
+    let at = 0;
+    for (const part of parts) {
+      bytes.set(part, at);
+      at += part.length;
+    }
+  }
+  if (!integrityMatches(metadata, bytes, true)) {
+    throw new TypeError(
+      'Failed to fetch: the body is not what its integrity says.',
+    );
+  }
+  const { chunks: _chunks, ...rest } = value;
+  return { ...rest, body: '', bytes };
 }
 
 /** The types a frame shows a media document for, rather than the text of. */
@@ -3849,6 +3900,9 @@ export class DomHost {
   /** What the document's response says in `Server-Timing`, its metrics:
    *  what its navigation entry hands a page. */
   serverTiming: ReturnType<typeof serverTimingOf> = [];
+  /** Whether the document came from a prefetch, which its navigation
+   *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
+  prefetched = false;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -4433,10 +4487,12 @@ export class DomHost {
     try {
       const href = base.attribs.href.trim();
       // its query in the document's encoding (HTML's "encoding-parse a URL")
-      return (
+      const url =
         inEncoding(href, fallback, this._encodingOf(doc)) ??
-        new URL(href, fallback).href
-      );
+        new URL(href, fallback).href;
+      // a `data:` or `javascript:` base is none (HTML 2.4.1, "set the
+      // frozen base URL")
+      return /^(?:data|javascript):/i.test(url) ? fallback : url;
     } catch {
       return fallback;
     }
@@ -7167,10 +7223,15 @@ export class DomHost {
         const el = this._element(a);
         const oldValue = el.attribs.style ?? null;
         // a block a policy kept from being parsed holds nothing to add to
+        // in a document in quirks mode a bare number is a length where the
+        // quirk takes one (`el.style.height = 100`)
+        const value = isQuirksDocument(this._ownerOf(el))
+          ? quirkyLength(text(b), text(c))
+          : text(c);
         const written = withDeclaration(
           this._inlineStyle(el) ?? null,
           text(b),
-          text(c),
+          value,
           d,
         );
         if (written === null) return null;
@@ -9031,6 +9092,12 @@ export class DomHost {
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
       }
+      case 'deliveryType':
+        // how the document's own response came (Navigation Timing 2,
+        // Speculation Rules): a frame's is none of this
+        return this._node(a) === this.document && this.prefetched
+          ? 'navigational-prefetch'
+          : '';
       case 'refreshHeader': {
         // the `Refresh` header of the response a document came in: the
         // page's own, or a frame's this realm loaded
@@ -16989,20 +17056,22 @@ export class DomHost {
     }
     const controller = new AbortController();
     this._fetches.set(id, controller);
-    this._fetchFor(request, controller.signal, clock).then(answer, (error) => {
-      if (error instanceof CorsError) {
-        this._seams.log(
-          'error',
-          `Access to fetch at '${request.url}' from origin '${this._origin()}' has been blocked by CORS policy: ${error.message}`,
+    this._fetchFor(request, controller.signal, clock)
+      .then((value) => checkedIntegrity(request, value))
+      .then(answer, (error) => {
+        if (error instanceof CorsError) {
+          this._seams.log(
+            'error',
+            `Access to fetch at '${request.url}' from origin '${this._origin()}' has been blocked by CORS policy: ${error.message}`,
+          );
+        }
+        answer(
+          error instanceof CorsError || !(error instanceof TypeError)
+            ? 'Failed to fetch'
+            : error.message,
+          error instanceof CorsError,
         );
-      }
-      answer(
-        error instanceof CorsError || !(error instanceof TypeError)
-          ? 'Failed to fetch'
-          : error.message,
-        error instanceof CorsError,
-      );
-    });
+      });
   }
 
   /** A body handed on a chunk at a time (`__fetchChunk`) until it ends
@@ -18280,7 +18349,11 @@ export class DomHost {
       mode: 'cors',
       ...(request.destination ? { destination: request.destination } : {}),
       referrer,
+      // its body is nobody's: only its head is read, and one that never
+      // ends holds nothing up (WPT's cors-preflight-unterminated-body)
+      stream: true,
     };
+    release(response);
     const failed = (why: string) =>
       new CorsError(
         `Response to preflight request doesn't pass access control check: ${why}`,
