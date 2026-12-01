@@ -348,6 +348,7 @@ export function installDom(
   const KEEPS_LISTS = new Set([
     'info',
     'mediaType',
+    'quirks',
     'typedNumber',
     'longhands',
     'opaqueSrcdoc',
@@ -6193,6 +6194,26 @@ export function installDom(
     vertical?: boolean;
     reversed?: boolean;
   }
+  /** Whether a body is potentially scrollable (CSSOM View 7): it has a
+   *  box, its overflow is its own because its parent's is not `visible`,
+   *  and it scrolls. A root of `overflow: clip` keeps the body's from the
+   *  viewport as any other value but `visible` does, which is what WPT's
+   *  scroll-overflow-clip-quirks holds the three engines to
+   *  (w3c/csswg-drafts#5601), where the text has the parent's `clip` count
+   *  as `visible`. */
+  const potentiallyScrollable = (body: Any): boolean => {
+    const view = body.ownerDocument?.defaultView ?? window;
+    const own = view.getComputedStyle(body);
+    if (own.display === 'none') return false;
+    const parent = body.parentElement;
+    if (!parent) return false;
+    const up = view.getComputedStyle(parent);
+    if (up.overflowX === 'visible' && up.overflowY === 'visible') return false;
+    return (
+      !/^(visible|clip)$/.test(own.overflowX) ||
+      !/^(visible|clip)$/.test(own.overflowY)
+    );
+  };
   const scrollGeometry = (el: Any): ScrollGeometry | null => {
     if (!el || !el.isConnected) return null;
     if (el === document.scrollingElement || el === document.documentElement) {
@@ -12230,6 +12251,7 @@ export function installDom(
       return scrollStateOf(this)?.[1] ?? 0;
     }
     set scrollTop(v: Any) {
+      if (this._quirksRoot()) return;
       this._scrollTo(undefined, Number(v));
     }
     get scrollLeft(): number {
@@ -12237,16 +12259,45 @@ export function installDom(
       return scrollStateOf(this)?.[0] ?? 0;
     }
     set scrollLeft(v: Any) {
+      if (this._quirksRoot()) return;
       this._scrollTo(Number(v), undefined);
     }
     /** Whether this element's scrolling is the viewport's: the root's. */
     _viewport(): boolean {
-      if (this === document.documentElement) return true;
       // a frame's document of this realm's, which its frame's view draws
       // and scrolls (CSSOM View 7: its root's scrolling is its viewport's)
       const own = this.ownerDocument;
+      if (!own || (own !== document && !own.defaultView)) return false;
+      // in quirks mode the body's, where it scrolls nothing of its own, and
+      // the root's is an element's like any other
+      if (this === own.documentElement) return !call('quirks', own._id);
       return (
-        own !== document && !!own?.defaultView && this === own.documentElement
+        this.localName === 'body' &&
+        this === own.body &&
+        !!call('quirks', own._id) &&
+        !potentiallyScrollable(this)
+      );
+    }
+    /** Whether this is a root in quirks mode, whose own scrolling a page
+     *  neither reads nor sets (CSSOM View 7). */
+    _quirksRoot(): boolean {
+      const own = this.ownerDocument;
+      return (
+        !!own &&
+        this === own.documentElement &&
+        (own === document || !!own.defaultView) &&
+        !!call('quirks', own._id)
+      );
+    }
+    /** Whether scrolling this scrolls the viewport: `_viewport`'s, or the
+     *  root's whatever the mode, which is how the window scrolls. */
+    _scrollsViewport(): boolean {
+      if (this._viewport()) return true;
+      const own = this.ownerDocument;
+      return (
+        !!own &&
+        this === own.documentElement &&
+        (own === document || !!own.defaultView)
       );
     }
     /** The viewport this root's scrolling is: the page's, or its frame's. */
@@ -12273,7 +12324,7 @@ export function installDom(
           const from: [number, number] = [this.scrollLeft, this.scrollTop];
           // a viewport's reach is the host's to clamp to, which a frame's
           // root does not read back
-          const viewport = this._viewport();
+          const viewport = this._scrollsViewport();
           const maxX = viewport
             ? Infinity
             : Math.max(0, this.scrollWidth - this.clientWidth);
@@ -12297,7 +12348,7 @@ export function installDom(
       }
       // what a scroll-driven animation draws follows at the next frame
       nudgeFrames();
-      if (this._viewport() && this.ownerDocument !== document) {
+      if (this._scrollsViewport() && this.ownerDocument !== document) {
         const v = frameViewport(this.ownerDocument);
         call(
           'viewScrollTo',
@@ -12306,7 +12357,7 @@ export function installDom(
         );
         return;
       }
-      if (this._viewport()) {
+      if (this._scrollsViewport()) {
         const v = viewport();
         call(
           'scrollTo',
@@ -12331,6 +12382,7 @@ export function installDom(
       this.scrollTo(a, b);
     }
     scrollTo(a?: Any, b?: Any): void {
+      if (this._quirksRoot()) return;
       if (a && typeof a === 'object') {
         this._scrollTo(
           a.left === undefined ? undefined : Number(a.left),
@@ -12341,6 +12393,7 @@ export function installDom(
       } else if (a !== undefined) this._scrollTo(Number(a), Number(b));
     }
     scrollBy(a?: Any, b?: Any): void {
+      if (this._quirksRoot()) return;
       const by =
         a && typeof a === 'object'
           ? { x: Number(a.left ?? 0), y: Number(a.top ?? 0) }
@@ -29380,7 +29433,7 @@ export function installDom(
       return this.characterSet;
     }
     get compatMode(): string {
-      return 'CSS1Compat';
+      return call('quirks', this._id) ? 'BackCompat' : 'CSS1Compat';
     }
     get visibilityState(): string {
       return this._hidden ? 'hidden' : 'visible';
@@ -29425,8 +29478,14 @@ export function installDom(
       const seen = retargetTo(focused, this);
       return seen && seen.getRootNode() === this ? seen : this.body;
     }
+    // the root, or in quirks mode the body where it scrolls nothing of
+    // its own, and else nothing (CSSOM View 7)
     get scrollingElement(): Any {
-      return this.documentElement;
+      if (!call('quirks', this._id)) return this.documentElement;
+      const body = this.body;
+      return body && body.localName === 'body' && !potentiallyScrollable(body)
+        ? body
+        : null;
     }
     get forms(): Any {
       return heldList(this, 'forms', () =>
@@ -30145,6 +30204,9 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        // what moves a heading's level, and where that stops (`headingLevel`)
+        headingOffset: unsigned(0),
+        headingReset: FLAG,
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
@@ -40561,8 +40623,9 @@ export function installDom(
         : null;
     if (
       !view ||
-      (typeof SharedArrayBuffer === 'function' &&
-        view.buffer instanceof SharedArrayBuffer)
+      // a shared memory's, whose constructor may be no global here
+      Object.prototype.toString.call(view.buffer) ===
+        '[object SharedArrayBuffer]'
     ) {
       throw new TypeError('The chunk is not a BufferSource.');
     }
@@ -55277,6 +55340,14 @@ export function installDom(
       });
     }
   }
+
+  // A realm whose agent cluster is not cross-origin isolated at all has no
+  // `SharedArrayBuffer` constructor (HTML 7.1.2.1, "none"): one whose top-level
+  // document asked for isolation keeps it, in the "logical" mode that is all
+  // one process can give, where `crossOriginIsolated` is false and a
+  // `SharedArrayBuffer` is still no message's. What the facade reads of it is
+  // read before this, or behind a `typeof`.
+  if (call('isolationMode') !== 'logical') delete (G as Any).SharedArrayBuffer;
 
   // What a frame's window shares with this one (`frameWindowOf`): every
   // global defined as a value, as it is before any page code runs.

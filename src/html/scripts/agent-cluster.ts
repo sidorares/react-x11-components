@@ -57,6 +57,14 @@ export function markIsolated(group: object): void {
   ISOLATED.add(group);
 }
 
+/** The cross-origin isolation mode of a group (HTML 7.1.2.1): `logical`
+ *  where its top-level document asked for isolation (`markIsolated`), which
+ *  is all a process that every realm shares can give, and `none` otherwise,
+ *  where no realm of the group has the `SharedArrayBuffer` constructor. */
+export function isolationModeOf(group: object): 'none' | 'logical' {
+  return ISOLATED.has(group) ? 'logical' : 'none';
+}
+
 /**
  * A host's site (HTML 7.1.1.2, "obtain a site"): its registrable domain, or
  * the host itself where it has none — an IP address, or a public suffix.

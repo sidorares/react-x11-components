@@ -1886,6 +1886,71 @@ test('a grid breaks between its rows', async () => {
   assert.deepStrictEqual(at(el, 'c', 'm'), [25, 0, 10, 60], 'the next column');
 });
 
+test('a grid item that overflows its row is no part of the row below it', async () => {
+  // grid-item-fragmentation-028 and -029: the first row is 50px and its
+  // item 100px; the second row, `break-inside: avoid`, goes to the next
+  // column, and the first item stays whole in its own
+  for (const areas of [false, true]) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div id="m" style="width:100px;' +
+        'height:100px;columns:2;column-gap:0"><div style="display:grid;' +
+        (areas
+          ? 'grid-template:50px 100px / 25px 25px;' +
+            "grid-template-areas:'a a' 'b c'\">" +
+            '<div id="a" style="grid-area:a;height:100px"></div>' +
+            '<div style="grid-area:b"></div>' +
+            '<div id="c" style="grid-area:c;break-inside:avoid"></div>'
+          : 'grid-template:50px 100px / 50px">' +
+            '<div id="a" style="height:100px"></div>' +
+            '<div id="c" style="break-inside:avoid"></div>') +
+        '</div></div>',
+      200,
+    );
+    const el = view(node);
+    const label = areas ? 'areas' : 'one column';
+    const place = (id: string) => {
+      const [x, y, , height] = at(el, id, 'm');
+      return [x, y, height];
+    };
+    assert.deepStrictEqual(place('a'), [0, 0, 100], label);
+    assert.deepStrictEqual(piecesAt(el, 'a', 'm'), [], label);
+    assert.deepStrictEqual(
+      place('c'),
+      areas ? [75, 0, 100] : [50, 0, 100],
+      label,
+    );
+  }
+});
+
+test('an item too tall to keep whole starts a column, and the row it is in goes with it', async () => {
+  // grid-lanes/row-breaks-015: the orange item avoids a break and is 140px
+  // in columns 100px tall; its row starts the next column, the teal item
+  // beside it too, and both are broken 100px and 40px
+  const { node } = await render(
+    '<style>body{margin:0}.m{columns:3;column-gap:0;column-fill:auto;' +
+      'width:240px;height:100px}</style>' +
+      '<div class="m" id="m"><div style="display:grid-lanes;' +
+      'grid-template-rows:40px 140px 20px;width:80px">' +
+      '<div style="grid-row:1;width:80px"></div>' +
+      '<div id="t" style="grid-row:2;width:40px"></div>' +
+      '<div id="o" style="grid-row:2;width:40px;height:140px;break-inside:avoid"></div>' +
+      '<div id="p" style="grid-row:3;width:80px"></div></div></div>',
+    300,
+  );
+  const el = view(node);
+  const tops = (id: string) =>
+    piecesAt(el, id, 'm').map((p) => [p[0], p[1], p[3]]);
+  assert.deepStrictEqual(tops('t'), [
+    [80, 0, 100],
+    [160, 0, 40],
+  ]);
+  assert.deepStrictEqual(tops('o'), [
+    [120, 0, 100],
+    [200, 0, 40],
+  ]);
+  assert.deepStrictEqual(at(el, 'p', 'm').slice(0, 2), [160, 40]);
+});
+
 test('a forced break goes before the box it is on, and keeps its margin', async () => {
   // single-line-row-flex-fragmentation-015: the first item's break before
   // is the flex box's

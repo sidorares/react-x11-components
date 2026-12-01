@@ -13894,7 +13894,7 @@ metric(
         'var seen = [];' +
         'new PerformanceObserver(function (list) {' +
         '  list.getEntries().forEach(function (e) {' +
-        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId + ":" + e.duration);' +
         '  });' +
         '}).observe({ type: "event", durationThreshold: 16 });' +
         "document.getElementById('b').addEventListener('pointerdown', function () {" +
@@ -13910,7 +13910,13 @@ metric(
         '      performance.eventCounts.get("pointerdown"),' +
         '      performance.eventCounts.get("keydown"),' +
         '      performance.interactionCount,' +
-        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        // the interaction is pointerdown's, mousedown has none, and nothing
+        // under the threshold is told. Which events are over it is the
+        // clock's: a duration runs to the rendering update, which a loaded
+        // runner puts 16 ms away for every pointerover and mouseenter of the
+        // press, so what is told is held to the threshold, not named
+        '      ids.pointerdown > 0 && !(ids.mousedown > 0) &&' +
+        '      seen.every(function (s) { return +s.split(":")[3] >= 16; }),' +
         '      fi.name, fi.target === document.getElementById("b"),' +
         '      fi.duration >= 24,' +
         '      fi.processingEnd - fi.processingStart >= 29,' +
@@ -19729,6 +19735,49 @@ test('a re-snap after a layout keeps the area it was snapped to among those that
     await settled(doc, 'out', (t) => t !== ''),
     '100|300|100|300',
     doc.logs.join('\n'),
+  );
+});
+
+test('a document with no doctype is in quirks mode, and its scrolling element is its body where the body scrolls nothing of its own', async () => {
+  // WPT HTMLBody-ScrollArea_quirksmode and scroll-overflow-clip-quirks
+  const page = (style: string, doctype: string) =>
+    hosted(
+      doctype +
+        '<html><head><style>' +
+        style +
+        '</style></head><body style="margin: 0"><div style="height: 2000px"></div>' +
+        '<p id="out"></p><script>' +
+        'var e = document.scrollingElement;' +
+        'var who = e === document.body ? "body" : e === document.documentElement ? "html" : String(e);' +
+        'var r = [document.compatMode, who, getComputedStyle(document.documentElement).overflowY];' +
+        'if (e) { e.scrollTop = 120; r.push(e.scrollTop, document.documentElement.scrollTop, scrollY); }' +
+        'document.getElementById("out").textContent = r.join("|");' +
+        '</script></body></html>',
+      { pane: 300 },
+    );
+  const quirks = await page('', '');
+  assert.strictEqual(
+    await settled(quirks, 'out', (t) => t !== ''),
+    'BackCompat|body|visible|120|0|120',
+    quirks.logs.join('\n'),
+  );
+  // a body that scrolls itself, inside a root that does too, leaves none;
+  // and the root's overflow reads as it computed, though it went to the
+  // viewport
+  const neither = await page(
+    ':root { overflow-y: scroll } body { overflow-y: scroll }',
+    '',
+  );
+  assert.strictEqual(
+    await settled(neither, 'out', (t) => t !== ''),
+    'BackCompat|null|scroll',
+    neither.logs.join('\n'),
+  );
+  const standards = await page('', '<!DOCTYPE html>');
+  assert.strictEqual(
+    await settled(standards, 'out', (t) => t !== ''),
+    'CSS1Compat|html|visible|120|120|120',
+    standards.logs.join('\n'),
   );
 });
 
