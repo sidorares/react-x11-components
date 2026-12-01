@@ -2762,11 +2762,14 @@ const SHORTHANDS: Record<string, Composer> = {
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>
-    style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap'
-      ? 'preserve'
-      : style.whiteSpace === 'pre-line'
-        ? 'preserve-breaks'
-        : 'collapse',
+    style.breakSpaces &&
+    (style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap')
+      ? 'break-spaces'
+      : style.whiteSpace === 'pre' || style.whiteSpace === 'pre-wrap'
+        ? 'preserve'
+        : style.whiteSpace === 'pre-line'
+          ? 'preserve-breaks'
+          : 'collapse',
   'page-break-inside': (_, style) => style.breakInside,
   'font-kerning': (_, style) =>
     style.fontKerning === 'kern=1'

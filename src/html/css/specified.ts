@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { parseWhiteSpace, whiteSpaceText } from './white-space.js';
 import {
   gapRuleComposed,
   gapRuleLonghands,
@@ -745,6 +746,27 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(word) ? word : null;
+  }
+  // its three longhands' keywords, as it serializes (`white-space.ts`)
+  if (name === 'white-space') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const parts = parseWhiteSpace(word);
+    return parts ? whiteSpaceText(parts) : null;
+  }
+  // `distribute` is a parse-time alias of `inter-character` (CSS Text 3,
+  // 7.4)
+  if (name === 'text-justify' && value.trim().toLowerCase() === 'distribute') {
+    return 'inter-character';
+  }
+  // a number of spaces or a length, never a percentage (CSS Text 3, 4.2)
+  if (name === 'tab-size' && value.includes('%')) return null;
+  // a bare zero is the length it stands for (CSS Text 3, 8.1 and 8.2)
+  if (
+    (name === 'letter-spacing' || name === 'word-spacing') &&
+    value.trim() === '0'
+  ) {
+    return '0px';
   }
   // a length or a percentage with `hanging` and `each-line` after it, in
   // that order (CSS Text 3, 7.1); a lone length is a length's to read
