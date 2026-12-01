@@ -1655,7 +1655,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
       '      add("e", "ABCDEFGHIJ");' +
       '      frames(3, function () {' +
       '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
-      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '          PerformanceObserver.supportedEntryTypes.includes(' +
       '            "largest-contentful-paint") + "|" +' +
       '          performance.getEntries().filter(function (e) {' +
       '            return e.entryType === "largest-contentful-paint" }).length);' +
@@ -1667,7 +1667,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
   );
   assert.equal(
     await rootLog(doc, (l) => l.includes('|')),
-    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
+    'function|b:true::0:true:true:b e:true::0:true:true:e|true|0',
     doc.logs.join('\n'),
   );
 });
