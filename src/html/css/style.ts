@@ -3476,6 +3476,19 @@ export function applyDeclaration(
     const unset =
       lower === 'unset' ||
       (lower !== 'initial' && ctx.uaSets !== undefined && !ctx.uaSets(name));
+    // `color`'s initial value is `CanvasText`, which the element's own
+    // scheme picks (CSS Color Adjust 1, 2.1): the initial style holds the
+    // page's, so an element whose scheme is the other one takes the
+    // system colour instead
+    if (
+      name === 'color' &&
+      lower === 'initial' &&
+      ctx.initial &&
+      style.colorScheme !== ctx.initial.colorScheme
+    ) {
+      applyDeclaration(style, parent, name, 'CanvasText', ctx);
+      return;
+    }
     if (unset && isInherited(name)) inheritOne(style, parent, name);
     else if ((lower === 'initial' || unset) && ctx.initial) {
       inheritOne(style, ctx.initial, name);
