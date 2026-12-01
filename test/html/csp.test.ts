@@ -666,6 +666,43 @@ scripted(
 );
 
 scripted(
+  'a worker named by an insecure URL of the page’s own host runs from its secure URL where the page upgrades insecure requests',
+  async () => {
+    // WPT's upgrade-insecure-requests worker-classic: the origin is checked
+    // after the URL is upgraded (Fetch 4.1, main fetch), so an `http:` URL
+    // the upgrade makes the page's own origin's is no SecurityError
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">`,
+      `<script>
+      var w;
+      try {
+        w = new Worker('http://example.test/w.js');
+        w.onmessage = function (e) { console.log('out ' + e.data); };
+        w.onerror = function () { console.log('out error'); };
+      } catch (e) {
+        console.log('out ' + e.name);
+      }
+    </script>`,
+      [],
+      (request) =>
+        request.url === 'https://example.test/w.js'
+          ? {
+              url: request.url,
+              status: 200,
+              statusText: 'OK',
+              redirected: false,
+              headers: [['content-type', 'text/javascript']],
+              body: "postMessage('ran');",
+            }
+          : null,
+    );
+    assert.equal(await page.until('out', 20000), 'ran');
+    assert.ok(!page.sent.some((r) => r.url === 'http://example.test/w.js'));
+    page.unmount();
+  },
+);
+
+scripted(
   'a header’s policy hides a nonce from its attribute and keeps it for itself',
   async () => {
     const page = await policed(
