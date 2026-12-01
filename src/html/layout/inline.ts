@@ -5831,6 +5831,58 @@ export function itemBaselineOf(item: Box, last = false): number {
   return found ?? item.y + item.height;
 }
 
+/** The text engine a line's baseline is read with as its dominant one,
+ *  while `dominantBaselineOf` asks: a vertical line's central baseline, and
+ *  not the alphabetic one its frame lays it out on. Null otherwise. */
+let dominantFonts: FontsLike | null = null;
+
+/** A line's baseline as what it is in a flex or grid item is lined up by:
+ *  its dominant one where `dominantBaselineOf` asks (`dominantFonts`), its
+ *  alphabetic one otherwise. The block's own style is the line's strut, so
+ *  the lift is of the font the line is set in, not the item's: an item
+ *  whose first line is in a smaller font than its own has its central
+ *  baseline that much nearer its alphabetic one. */
+function lineBaseline(block: Box, line: LineBox): number {
+  const at = line.y + line.baseline;
+  return dominantFonts ? at - dominantLift(dominantFonts, block.style) : at;
+}
+
+/** A flex item's baseline as a vertical flex box's line lines it up by (CSS
+ *  Box Alignment 3, 9.1): `itemBaselineOf`, each line's baseline its
+ *  dominant one, a vertical line's central baseline. Read off the frame,
+ *  where lines sit on the alphabetic baseline, items in two sizes of font
+ *  came out the difference of their central lifts apart. */
+export function dominantBaselineOf(
+  item: Box,
+  fonts: FontsLike,
+  last = false,
+): number {
+  return withDominant(fonts, () => itemBaselineOf(item, last));
+}
+
+/** `firstBaselineIn`, each line's baseline its dominant one where `fonts`
+ *  is given (`dominantBaselineOf`): what a vertical table's row and a
+ *  vertical grid's row line their cells and items up by, as a vertical flex
+ *  box lines its items up. */
+export function firstAlignedBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  return fonts
+    ? withDominant(fonts, () => firstBaselineIn(box))
+    : firstBaselineIn(box);
+}
+
+function withDominant<T>(fonts: FontsLike, read: () => T): T {
+  const was = dominantFonts;
+  dominantFonts = fonts;
+  try {
+    return read();
+  } finally {
+    dominantFonts = was;
+  }
+}
+
 /**
  * A box's last baseline as a flex or grid item aligns by it (CSS Box
  * Alignment 3, 9.1), in document coordinates: a flex box's or a grid's
@@ -5847,7 +5899,7 @@ function alignmentLast(box: Box): number | null {
   if (box.kind === 'table') return heldIn(box, tableBaseline(box, true));
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
-    return heldIn(box, line.y + line.baseline);
+    return heldIn(box, lineBaseline(box, line));
   }
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const found = alignmentLast(box.children[i]);
@@ -5906,7 +5958,7 @@ function lastBaselineIn(box: Box): number | null {
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
-    return heldIn(box, line.y + line.baseline);
+    return heldIn(box, lineBaseline(box, line));
   }
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const found = childBaseline(box.children[i], lastBaselineIn);
@@ -5936,7 +5988,7 @@ export function firstBaselineIn(box: Box): number | null {
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));
   if (box.lines?.length) {
-    return heldIn(box, box.lines[0].y + box.lines[0].baseline);
+    return heldIn(box, lineBaseline(box, box.lines[0]));
   }
   // a fieldset's is its content's, past its rendered legend, which is no
   // part of that (HTML's rendering section, the fieldset and legend
