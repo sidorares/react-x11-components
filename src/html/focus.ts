@@ -273,7 +273,7 @@ function firstAfter(
  * place inside it is found, and Tab passes over all of it; so it does over a
  * host that delegates its focus, which Tab goes into and not onto.
  */
-function tabOrder(stops: readonly FocusStop[]): {
+export function tabOrder(stops: readonly FocusStop[]): {
   order: readonly FocusStop[];
   skipped: Set<FocusStop> | null;
 } {
@@ -347,7 +347,7 @@ function tabOrder(stops: readonly FocusStop[]): {
   };
   /** Lists an owner in the scope it is in, and the owners around it. */
   const addOwner = (owner: Element): void => {
-    for (let at: Element | null = owner; at && !listed.has(at); ) {
+    for (let at: Element | null = owner; at && !listed.has(at);) {
       listed.add(at);
       const invoker = popovers.get(at);
       if (invoker) {

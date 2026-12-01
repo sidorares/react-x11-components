@@ -53,7 +53,7 @@ import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
 import { attr, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
-import { stepFrom } from './focus.js';
+import { stepFrom, tabOrder } from './focus.js';
 import type { FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
 import type { DomEventHandler } from './dom-events.js';
@@ -76,7 +76,7 @@ export interface Stops {
   /** The element's `onFocusStops` and `watchStops`. */
   onFocusStops: (stops: readonly FocusStop[]) => void;
   watch: readonly Element[];
-  /** The boxes mounted, in the document's order, each with its element. */
+  /** The boxes mounted, in Tab's order, each with its element. */
   render(): { element: Element; node: ReactNode }[];
   /** The box that has core's focus while a focus is owed: mounted for as
    *  long as a page can owe one. */
@@ -86,7 +86,8 @@ export interface Stops {
   hold(): void;
   /** Whether `node` is that box. */
   holds(node: DrawnNode | null): boolean;
-  /** Where an element stands among the document's focusable areas. */
+  /** Where an element stands among the document's focusable areas, in
+   *  Tab's order (`tabOrder`). */
   orderOf(el: Element): number | undefined;
   /** The root's: Tab, and where a press leaves Tab to go on from. */
   onKeyDown: (ev: X11KeyboardEvent<DrawnNode>) => void;
@@ -130,15 +131,19 @@ export function useFocusStops(options: StopsOptions): Stops {
     [view],
   );
 
+  // the stops in Tab's order (`tabOrder`), which is the order the boxes
+  // and the widgets are mounted in, so that core's own Tab comes into the
+  // document at its first and leaves it after its last
+  const { order, skipped } = React.useMemo(() => tabOrder(stops), [stops]);
   const index = React.useMemo(() => {
     const map = new Map<Element, number>();
-    stops.forEach((s, i) => map.set(s.element, i));
+    order.forEach((s, i) => map.set(s.element, i));
     return map;
-  }, [stops]);
+  }, [order]);
 
   const shown = React.useMemo(
-    () => mountedStops(stops, index, anchor, pending),
-    [stops, index, anchor, pending],
+    () => mountedStops(order, skipped, index, anchor, pending),
+    [order, skipped, index, anchor, pending],
   );
   // where the one at full size is, for it to follow its element
   const watch = React.useMemo(
@@ -417,6 +422,7 @@ export function useFocusableMarkup(source: string): boolean {
  */
 function mountedStops(
   stops: readonly FocusStop[],
+  skipped: ReadonlySet<FocusStop> | null,
   index: ReadonlyMap<Element, number>,
   anchor: Element | null,
   pending: Element | null,
@@ -424,7 +430,7 @@ function mountedStops(
   const picked = new Set<number>();
   const tabbable = (from: number, step: number): number => {
     for (let i = from; i >= 0 && i < stops.length; i += step) {
-      if (stops[i].tabbable) return i;
+      if (stops[i].tabbable && !skipped?.has(stops[i])) return i;
     }
     return -1;
   };

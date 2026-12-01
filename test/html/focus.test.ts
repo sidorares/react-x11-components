@@ -253,7 +253,18 @@ test('Tab orders by a positive tabindex first, within each scope of a host and a
       '<input id="j2" tabindex="4">' +
       '</template></div>',
   );
-  const forward = ['i0', 'j1', 'i1', 'i2', 'i3', 'j2', 'xbar', 'l1', 'l2', 'k1'];
+  const forward = [
+    'i0',
+    'j1',
+    'i1',
+    'i2',
+    'i3',
+    'j2',
+    'xbar',
+    'l1',
+    'l2',
+    'k1',
+  ];
   assert.deepStrictEqual(tour(), forward);
   assert.deepStrictEqual(tour(true), [...forward].reverse());
 });

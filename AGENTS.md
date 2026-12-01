@@ -4726,10 +4726,12 @@ things are load-bearing:
   and its neighbours — because a box per link is a node core walks on every
   hit test and paint. So Tab inside the document is the root's `onKeyDown`,
   in the markup's order, and only running off the end is left to core.
-- **Widgets and stops are mounted in the document's order**, since core's
-  own cycle, which takes Tab into the document and out of it, goes by tree
-  order. The merge is in `index.ts`; the first test in
-  `test/html/focus.test.ts` fails without it.
+- **Widgets and stops are mounted in Tab's order** (`tabOrder`), since
+  core's own cycle, which takes Tab into the document and out of it, goes by
+  tree order: so it comes in at the document's first, a positive `tabindex`
+  first, and leaves after its last. The merge is in `index.ts`; the first
+  test in `test/html/focus.test.ts` fails without it, and the tabindex test
+  in `test/html/forms.test.ts` without the order.
 - **Nothing it changes may repaint the document.** An unfocused stop is a
   point (a box of no size damages nothing as it mounts), `watchStops` is in
   `selfDamagedProps`, and the root's `tabIndex` is guessed from the source
