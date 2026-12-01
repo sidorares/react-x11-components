@@ -81,7 +81,7 @@ import {
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
-import { firstBaselineIn, itemBaselineOf } from './inline.js';
+import { dominantLift, firstBaselineIn, itemBaselineOf } from './inline.js';
 import {
   FRAMES,
   framed,
@@ -368,6 +368,9 @@ export function alignColumnBaselines(
   /** The column an item's group is of: its first, or for grid lanes the
    *  lane it was placed in. */
   columnOf: (item: Item) => number = (item) => item.col,
+  /** The text engine, which a vertical item's central baseline is worked
+   *  out with (`dominantLift`); none lines it up by its alphabetic one. */
+  fonts: FontsLike | null = null,
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
   for (const item of items) {
@@ -395,9 +398,12 @@ export function alignColumnBaselines(
     const found = frame ? firstBaselineIn(frame) : null;
     if (frame && found !== null) {
       const turn = frameTurn(frame);
+      // its dominant baseline: a vertical line's central one, above the
+      // alphabetic one the frame lays its lines out on
+      const lift = fonts ? dominantLift(fonts, own) : 0;
       at = pageRectOf(
         frame,
-        { x: frame.x, y: found, width: 0, height: 0 },
+        { x: frame.x, y: found - lift, width: 0, height: 0 },
         turn,
       ).x;
       // its lines stack along the columns' start to end, or the other way
@@ -621,7 +627,10 @@ export function layoutGrid(
   // (CSS Grid 1, 11.5): only where one moves, and so only where an item's
   // lines run across the columns, since one whose lines run along them
   // has its edge for its baseline
-  if (!givenCols && alignColumnBaselines(items, style, rtl)) {
+  if (
+    !givenCols &&
+    alignColumnBaselines(items, style, rtl, undefined, ctx.engine)
+  ) {
     const before = widths;
     ({ widths, lefts } = sizeCols());
     if (widths.some((width, i) => Math.abs(width - before[i]) > 1e-6)) {

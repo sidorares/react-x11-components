@@ -327,6 +327,26 @@ test("an item aligned by its baseline across a column whose lines stack the othe
   assert.strictEqual(boxOf(el, 'b').x, 0, 'at the end, the left');
 });
 
+test('vertical items aligned by their baselines across a column meet at their central baselines', async () => {
+  // CSS Box Alignment 3, 9.1: an item's baseline is its dominant one, which
+  // for a vertical line not set sideways is the central one, half way down
+  // a line of line-height 1. They met at their alphabetic ones, the
+  // smaller a few pixels out (WPT's grid-self-baseline-changes-grid-area-
+  // size-007 to 012)
+  const { node } = await render(
+    '<style>body{margin:0}.g>*{writing-mode:vertical-lr;line-height:1}</style>' +
+      '<div class="g" style="display:grid;width:100px;justify-items:baseline;' +
+      'grid-auto-rows:50px">' +
+      '<div id="a" style="font-size:10px">x</div>' +
+      '<div id="b" style="font-size:20px">x</div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  const b = boxOf(el, 'b');
+  assert.strictEqual(b.x, 0, 'the larger at the start');
+  assert.strictEqual(a.x + 5, b.x + 10, `middles of the lines: ${a.x}`);
+});
+
 test('an auto repetition with no size to count against fills the least size, its own or through its ratio', async () => {
   // CSS Grid 1, 7.2.3.2: as few as reach the grid's least size; and a
   // `min-height` reaches the columns through `aspect-ratio`. A float of
