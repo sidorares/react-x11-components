@@ -6303,8 +6303,9 @@ export function percentBaseInside(box: Box): number {
  */
 const INSET_HEIGHT = new WeakMap<Box, number>();
 
-/** Whether anything in a box takes a percentage of a height: what a height
- *  a flex or grid layout makes definite changes. Kept for the tree's life. */
+/** Whether anything in a box takes a percentage of a height, or `stretch`s
+ *  to it: what a height a flex or grid layout makes definite changes. Kept
+ *  for the tree's life. */
 export function percentHeightsIn(box: Box): boolean {
   let found = PERCENT_HEIGHTS.get(box);
   if (found === undefined) {
@@ -6320,6 +6321,10 @@ export function percentHeightsIn(box: Box): boolean {
         isPct(style.height) ||
         isPct(style.minHeight) ||
         (style.maxHeight !== 'none' && isPct(style.maxHeight)) ||
+        // `stretch` is what is left of that height (CSS Sizing 4, 6.1)
+        style.heightKeyword === 'stretch' ||
+        style.minHeightKeyword === 'stretch' ||
+        style.maxHeightKeyword === 'stretch' ||
         (column && style.flexBasis !== 'content' && isPct(style.flexBasis)) ||
         percentHeightsIn(child)
       ) {
@@ -6743,7 +6748,8 @@ export function ratioWidth(
   const ratio = boxRatio(box);
   const style = box.style;
   if (!ratio || !noWidth) return null;
-  const set = resolveOrNull(style.height, box.percentHeightBase);
+  // a length, a percentage that resolves, or `stretch`'s
+  const set = specifiedHeight(box);
   if (set === null) return null;
   const outer = clampHeight(
     box,
@@ -9305,9 +9311,15 @@ function sizeReplaced(
         : null) ??
     across(style.minWidth) ??
     0;
+  // `stretch` down is what the margins leave of a definite height, and none
+  // where it is indefinite (CSS Sizing 4, 6.1)
+  const stretchedDown = (): number | null => {
+    const outer = stretchHeight(box);
+    return outer === null ? null : Math.max(0, outer - box.verticalExtra);
+  };
   const minH = style.minHeightKeyword
     ? style.minHeightKeyword === 'stretch'
-      ? 0
+      ? (stretchedDown() ?? 0)
       : least(
           style.minHeightKeyword,
           style.height,
@@ -9329,11 +9341,13 @@ function sizeReplaced(
   );
   const maxH = Math.max(
     minH,
-    style.maxHeightKeyword && style.maxHeightKeyword !== 'stretch'
-      ? contentHeight()
-      : style.maxHeight === 'none'
-        ? Infinity
-        : (down(style.maxHeight) ?? Infinity),
+    style.maxHeightKeyword === 'stretch'
+      ? (stretchedDown() ?? Infinity)
+      : style.maxHeightKeyword
+        ? contentHeight()
+        : style.maxHeight === 'none'
+          ? Infinity
+          : (down(style.maxHeight) ?? Infinity),
   );
   let w: number;
   let h: number;
