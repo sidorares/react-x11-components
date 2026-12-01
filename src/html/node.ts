@@ -11994,6 +11994,10 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // a border of a table whose borders collapse is the grid's, chosen
+        // once for the table from all that meets there (`collapseTable`):
+        // another colour or style is another choice, which a build makes
+        if (inCollapsingTable(box) && bordersDiffer(kept, style)) return false;
         // lengths a block's own flow, a flex box's or a grid's lays it out
         // at; a replaced box's, a table's and an inline box's are read as
         // their boxes are built
@@ -21619,6 +21623,29 @@ function inCollapsingTable(box: Box): boolean {
   }
   return false;
 }
+/** Whether two styles draw other borders: their colours or styles, which
+ *  a restyle in place takes as ink. */
+function bordersDiffer(a: ComputedStyle, b: ComputedStyle): boolean {
+  return (
+    a.borderTopColor !== b.borderTopColor ||
+    a.borderRightColor !== b.borderRightColor ||
+    a.borderBottomColor !== b.borderBottomColor ||
+    a.borderLeftColor !== b.borderLeftColor ||
+    a.borderTopStyle !== b.borderTopStyle ||
+    a.borderRightStyle !== b.borderRightStyle ||
+    a.borderBottomStyle !== b.borderBottomStyle ||
+    a.borderLeftStyle !== b.borderLeftStyle ||
+    // a `currentColor` border follows the colour
+    (a.color !== b.color &&
+      [
+        b.borderTopColor,
+        b.borderRightColor,
+        b.borderBottomColor,
+        b.borderLeftColor,
+      ].includes('currentColor'))
+  );
+}
+
 const TABLE_PARTS = new Set([
   'table-cell',
   'table-row',

@@ -3035,7 +3035,11 @@ attribute and what an element holds (`MutationRules`, `scanChanges`): its
 subject, before a descendant or a child combinator, before a sibling
 combinator, or in a `:has()` (`CHANGES_*`); and the element finds the
 elements those reach from each change (`_changeScope`, `spreadChange`).
-What only inks is restyled in place, as a hover is; a box out of the flow
+What only inks is restyled in place, as a hover is — but for a border of a
+table whose borders collapse, which the grid chose once for the table
+(`collapseTable`) and a build chooses again (`bordersDiffer`): anything new
+a table caches of its parts' styles is taken out of the in-place path the
+same way. A box out of the flow
 that moved goes through a frame's build (`_rebuildFrame`); anything else
 is a build keeping every other element's style with `follow`, so what is
 under a restyled element is styled again only where its parent's style
@@ -7983,6 +7987,17 @@ left of itself on macOS, where every box is drawn through its matrix.
 `PaintOptions.matrix` is the matrix the context draws through, and a box
 painted on a surface as it was laid out (`onSurface`) has none.
 
+**A transform's percentages and origin are of its reference box**
+(`transformFrame`, CSS Transforms 1, 4): a CSS box's content box for
+`transform-box: content-box` and `fill-box`, its border box for the rest, and
+an SVG element's fill box for `content-box` and stroke box for `border-box`
+(`referenceBox` in `css/shape-animations.ts`). So **anything new that resolves a
+box's `transform-origin`, or sizes its matrix for a percentage, asks
+`transformFrame`** rather than `box.width` and `box.height`, as layout's
+translation, `placedMatrix` and the computed `transform` do; a layer is not
+offered for such a box (`liftableBox`), whose frames are sampled against its
+border box.
+
 **A motion path is one of a box's transforms, and only layout can say what
 it is** (`css/motion.ts`, CSS Motion Path 1). `offset-path` and the
 properties with it place the box's anchor point on a path and turn it the
@@ -9299,6 +9314,17 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
+Rules are their texts, made into objects as a page reads them, and a list
+of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
+same list after an edit, its items made again from the texts with each rule
+whose text is still there kept as the same object, in order, and each that
+is not let go of, its `parentStyleSheet` and `parentRule` null, and its own
+rules' with it. **Anything new that changes a sheet's rules goes through
+`syncRules`**, never `_list = null`, or a page holding the list reads the
+old rules, and a rule it holds of the old ones still says it is the
+sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
 `counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
@@ -10157,6 +10183,14 @@ things are load-bearing.
   (`layoutSerial`). A float is put back across its formatting context
   (`floatsPutBack`), as the lines that went round it are: moved with its
   block alone, it stood at the frame's other end, over them.
+  A box columns broke is put back a piece at a time, each piece and the
+  whole box it is cut from (`wholeY`) in its own column, since each column
+  is put back across on its own: moved whole, a piece in a column it fills
+  less of kept the other end of it. So **anything that reads which end of
+  a piece is the box's start or end asks where the whole box is**, as
+  `paintColumnPieces` does for a shadow, and never which piece is first;
+  and **anything that paints a piece names its box as the frame's
+  `level`**, or an image in it is drawn through the frame's turn.
 - **A frame is laid out with what holds it, or moved whole with it.** All a
   frame holds is a blocker (`noteBlockers`), so no block in one is kept
   alone: its heights run across the page, and in `vertical-lr` its lines are

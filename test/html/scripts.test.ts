@@ -1077,6 +1077,15 @@ test('an attribute the parser adjusts on SVG is in its namespace, with its prefi
   );
 });
 
+test('a doctype with no name is named the empty string', async () => {
+  const doc = await hosted(
+    '<!DOCTYPE><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = JSON.stringify(document.doctype.name);' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), '""');
+});
+
 test('document.write once the parse is over opens the document and replaces it, but not from a module or a script from a file as they run', async () => {
   const doc = await hosted(
     '<!doctype html><html><body><p id="a">a</p>' +
