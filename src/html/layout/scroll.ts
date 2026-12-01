@@ -724,10 +724,6 @@ interface Reach {
  * rest, a last child a negative margin drew up scrolled by the margin, and
  * a row with negative side margins across by the padding.
  */
-/** Whether the boxes `reachOf` walks have had their relative offsets
- *  applied: all but `scrollableRect`'s, which are measured before any is. */
-let offsetsApplied = true;
-
 function reachOf(
   left: number,
   lines: readonly LineBox[] | null,
@@ -896,9 +892,12 @@ function reachOf(
         // and where a relative offset moved it, its margin box where the
         // flow has it as well, which is what the padding is past (CSS
         // Overflow 3, 2.2: the alignment rectangle is laid out with no
-        // relative offsets; css-overflow/scrollable-overflow-padding)
+        // relative offsets; css-overflow/scrollable-overflow-padding). Only
+        // in a scroll container's own walk (`holder`): what a clip lets
+        // past a box inside it is where that is drawn, and a scrollable
+        // containing block is measured before any offset is applied
         if (
-          offsetsApplied &&
+          holder !== null &&
           child.style.position === 'relative' &&
           child.kind !== 'inline'
         ) {
@@ -1019,14 +1018,14 @@ export function scrollableRect(
   box: Box,
   padding: { x: number; y: number; width: number; height: number },
 ): { x: number; y: number; width: number; height: number } {
-  offsetsApplied = false;
-  let reach: Reach;
-  try {
-    reach = reachOf(padding.x, box.lines, box.children, () => true, null, 0);
-  } finally {
-    offsetsApplied = true;
-  }
-  const { right, bottom, plainRight, plainBottom, leftmost, topmost } = reach;
+  const { right, bottom, plainRight, plainBottom, leftmost, topmost } = reachOf(
+    padding.x,
+    box.lines,
+    box.children,
+    () => true,
+    null,
+    0,
+  );
   const x1 = Math.min(
     padding.x,
     leftmost === Infinity ? padding.x : leftmost - box.padLeft,
