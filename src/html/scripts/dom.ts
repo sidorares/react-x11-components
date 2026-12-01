@@ -37866,10 +37866,18 @@ export function installDom(
         processingEnd: one.processingEnd,
         cancelable: one.cancelable,
         paintTime: one.paintTime,
-        target: () =>
-          target?.isConnected && target.getRootNode?.() === target.ownerDocument
-            ? target
-            : null,
+        // the target retargeted against the document (Event Timing 1, 4.3):
+        // a node in a shadow tree reads as the host outside it
+        target: () => {
+          let at = target;
+          for (let root = at?.getRootNode?.(); root?.host;) {
+            at = root.host;
+            root = at.getRootNode?.();
+          }
+          return at?.isConnected && at.getRootNode?.() === at.ownerDocument
+            ? at
+            : null;
+        },
         interactionId: () => one.interactionId,
       });
     if (
