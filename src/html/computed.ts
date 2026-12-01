@@ -40,6 +40,7 @@ import {
   CONTAIN_PAINT,
   CONTAIN_SIZE,
   CONTAIN_STYLE,
+  computedOverflowOf,
   fontVariantPartText,
   fontVariantText,
   urlOf,
@@ -1343,6 +1344,7 @@ function cssomAt(
   const box = given?.edgesOnly ? null : given;
   const color = style.color;
   const flex = style.flexRead ?? style;
+  const overflowXY = computedOverflowOf(style);
   // Under 128 keys, past which V8 makes a literal a dictionary, and as near
   // them as it goes: an object is held to as many keys added by a name
   // worked out, as `SIDES` and `logicalProperties` do, as its literal has.
@@ -1365,12 +1367,13 @@ function cssomAt(
     'z-index': String(style.zIndex),
     'clip-path': clipPathText(style.clipPath, scale),
     'box-sizing': style.boxSizing,
-    'overflow-x': style.overflowX,
-    'overflow-y': style.overflowY,
+    // as it computed, where it went to the viewport (`propagateOverflow`)
+    'overflow-x': overflowXY[0],
+    'overflow-y': overflowXY[1],
     overflow:
-      style.overflowX === style.overflowY
-        ? style.overflowX
-        : `${style.overflowX} ${style.overflowY}`,
+      overflowXY[0] === overflowXY[1]
+        ? overflowXY[0]
+        : `${overflowXY[0]} ${overflowXY[1]}`,
     cursor: style.cursor ?? 'auto',
     'pointer-events': style.pointerEvents,
     'user-select': style.userSelect,

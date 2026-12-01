@@ -3541,7 +3541,7 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
         'q=1',
         // a page sets no cookie of its own; a string's type is implied
         [
-          ['x-test', 'yes'],
+          ['X-Test', 'yes'],
           ['content-type', 'text/plain;charset=UTF-8'],
         ],
       ],
@@ -4243,7 +4243,7 @@ test('XMLHttpRequest is fetch with its states, its events and its headers', asyn
         'POST',
         'q=1',
         [
-          ['x-test', 'yes'],
+          ['X-Test', 'yes'],
           ['content-type', 'text/plain;charset=UTF-8'],
         ],
       ],
@@ -13894,7 +13894,7 @@ metric(
         'var seen = [];' +
         'new PerformanceObserver(function (list) {' +
         '  list.getEntries().forEach(function (e) {' +
-        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId + ":" + e.duration);' +
         '  });' +
         '}).observe({ type: "event", durationThreshold: 16 });' +
         "document.getElementById('b').addEventListener('pointerdown', function () {" +
@@ -13910,7 +13910,13 @@ metric(
         '      performance.eventCounts.get("pointerdown"),' +
         '      performance.eventCounts.get("keydown"),' +
         '      performance.interactionCount,' +
-        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        // the interaction is pointerdown's, mousedown has none, and nothing
+        // under the threshold is told. Which events are over it is the
+        // clock's: a duration runs to the rendering update, which a loaded
+        // runner puts 16 ms away for every pointerover and mouseenter of the
+        // press, so what is told is held to the threshold, not named
+        '      ids.pointerdown > 0 && !(ids.mousedown > 0) &&' +
+        '      seen.every(function (s) { return +s.split(":")[3] >= 16; }),' +
         '      fi.name, fi.target === document.getElementById("b"),' +
         '      fi.duration >= 24,' +
         '      fi.processingEnd - fi.processingStart >= 29,' +
@@ -17927,6 +17933,42 @@ metric(
   },
 );
 
+metric(
+  '::highlight(*) styles every custom highlight beneath its own rules, and counts no specificity',
+  async () => {
+    // CSS Pseudo 4, 3.4 (WPT custom-highlight-universal-*): `foo` takes its
+    // colour from its own rule, though the universal one comes later, and
+    // its band from the universal one; `bar`, which no rule names, takes
+    // both from it; and `\\*` is the highlight named `*`, no universal one
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #000000 }' +
+        ' p { margin: 0 } ::highlight(foo) { color: #0000ff }' +
+        ' ::highlight(*) { background-color: #ffff00; color: #ff0000 }' +
+        ' .foo { color: #0000ff; background: #ffff00 }' +
+        ' .bar { color: #ff0000; background: #ffff00 }</style>' +
+        '<p id="t"><span>one</span> <span>two</span></p>' +
+        '<p id="ref"><span class="foo">one</span> <span class="bar">two</span></p>' +
+        '<p id="out"></p><script>' +
+        'var t = document.getElementById("t");' +
+        'var r1 = new Range(); r1.selectNodeContents(t.firstChild);' +
+        'var r2 = new Range(); r2.selectNodeContents(t.lastChild);' +
+        'CSS.highlights.set("foo", new Highlight(r1));' +
+        'CSS.highlights.set("bar", new Highlight(r2));' +
+        'document.getElementById("out").textContent = [' +
+        ' document.querySelector("::highlight(*)"),' +
+        ' getComputedStyle(t, "::highlight(bar)").backgroundColor,' +
+        ' getComputedStyle(t, "::highlight(foo)").color].join("|");' +
+        '</script>',
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t !== ''),
+      '|rgb(255, 255, 0)|rgb(0, 0, 255)',
+    );
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'drawn as the spans');
+  },
+);
+
 test('a fragment directive is no part of the URL a page reads, and document.fragmentDirective says it is taken', async () => {
   const read =
     '<p id="sec">sec</p><p id="out"></p><script>' +
@@ -19716,6 +19758,49 @@ test('a re-snap after a layout keeps the area it was snapped to among those that
     await settled(doc, 'out', (t) => t !== ''),
     '100|300|100|300',
     doc.logs.join('\n'),
+  );
+});
+
+test('a document with no doctype is in quirks mode, and its scrolling element is its body where the body scrolls nothing of its own', async () => {
+  // WPT HTMLBody-ScrollArea_quirksmode and scroll-overflow-clip-quirks
+  const page = (style: string, doctype: string) =>
+    hosted(
+      doctype +
+        '<html><head><style>' +
+        style +
+        '</style></head><body style="margin: 0"><div style="height: 2000px"></div>' +
+        '<p id="out"></p><script>' +
+        'var e = document.scrollingElement;' +
+        'var who = e === document.body ? "body" : e === document.documentElement ? "html" : String(e);' +
+        'var r = [document.compatMode, who, getComputedStyle(document.documentElement).overflowY];' +
+        'if (e) { e.scrollTop = 120; r.push(e.scrollTop, document.documentElement.scrollTop, scrollY); }' +
+        'document.getElementById("out").textContent = r.join("|");' +
+        '</script></body></html>',
+      { pane: 300 },
+    );
+  const quirks = await page('', '');
+  assert.strictEqual(
+    await settled(quirks, 'out', (t) => t !== ''),
+    'BackCompat|body|visible|120|0|120',
+    quirks.logs.join('\n'),
+  );
+  // a body that scrolls itself, inside a root that does too, leaves none;
+  // and the root's overflow reads as it computed, though it went to the
+  // viewport
+  const neither = await page(
+    ':root { overflow-y: scroll } body { overflow-y: scroll }',
+    '',
+  );
+  assert.strictEqual(
+    await settled(neither, 'out', (t) => t !== ''),
+    'BackCompat|null|scroll',
+    neither.logs.join('\n'),
+  );
+  const standards = await page('', '<!DOCTYPE html>');
+  assert.strictEqual(
+    await settled(standards, 'out', (t) => t !== ''),
+    'CSS1Compat|html|visible|120|120|120',
+    standards.logs.join('\n'),
   );
 });
 

@@ -10602,9 +10602,16 @@ export function parseGridTemplate(
           continue;
         }
         const times = repeatCount(n);
-        if (!Number.isInteger(times) || times < 1 || times > 1000) return false;
+        if (!Number.isInteger(times) || times < 1) return false;
         written.push({ repeat: times, parts: innerWritten });
-        for (let i = 0; i < times; i += 1) {
+        // an explicit grid past its limit is clamped (CSS Grid 2, 7.10):
+        // `repeat(1000, 1px)` written a hundred thousand times would be a
+        // hundred million tracks, which no layout lays out
+        for (
+          let i = 0;
+          i < times && into.length < MAX_EXPLICIT_TRACKS;
+          i += 1
+        ) {
           names[names.length - 1].push(...innerNames[0]);
           for (let t = 0; t < inner.length; t += 1) {
             into.push(inner[t]);
@@ -10674,6 +10681,11 @@ function counterIntegers(value: string, ctx: UnitContext): string | null {
   }
   return words.join(' ');
 }
+
+/** How many tracks an explicit grid takes along an axis, past which a
+ *  track list is cut (CSS Grid 2, 7.10, "Clamping Overly Large Grids"):
+ *  ten thousand lines, as Gecko's. */
+const MAX_EXPLICIT_TRACKS = 9999;
 
 /** A `repeat()`'s count: an integer, or a calculation that comes to one,
  *  rounded as an `<integer>` is (CSS Values 4, 10.9). NaN for anything
@@ -14195,4 +14207,31 @@ function sideInParent<T extends string>(
   if (value === 'start') return rtl ? 'right' : 'left';
   if (value === 'end') return rtl ? 'left' : 'right';
   return value;
+}
+
+/** The `overflow` an element computed to, by its style, where it went to
+ *  the viewport and its style holds `visible` for the box's sake
+ *  (`propagateOverflow`): what `getComputedStyle` answers, as the three
+ *  engines answer the value the cascade gave (CSS Overflow 3, 3.3). */
+const OVERFLOW_AS_COMPUTED = new WeakMap<
+  ComputedStyle,
+  [ComputedStyle['overflowX'], ComputedStyle['overflowY']]
+>();
+
+/** Keep what a style's `overflow` computed to before it went to the
+ *  viewport. */
+export function keepComputedOverflow(
+  style: ComputedStyle,
+  x: ComputedStyle['overflowX'],
+  y: ComputedStyle['overflowY'],
+): void {
+  OVERFLOW_AS_COMPUTED.set(style, [x, y]);
+}
+
+/** A style's `overflow` as it computed, before any of it went to the
+ *  viewport. */
+export function computedOverflowOf(
+  style: ComputedStyle,
+): [ComputedStyle['overflowX'], ComputedStyle['overflowY']] {
+  return OVERFLOW_AS_COMPUTED.get(style) ?? [style.overflowX, style.overflowY];
 }

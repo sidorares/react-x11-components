@@ -10784,6 +10784,7 @@ function framedClipPath(box: Box, options: ClipSpace): PathClip | null {
   const margin = pageMargins(
     [box.marginTop, box.marginRight, box.marginBottom, box.marginLeft],
     frameTurn(frame),
+    box.style,
   );
   // the border box on the page, from its top left
   const w = frameHeight(box);

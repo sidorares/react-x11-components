@@ -54,6 +54,7 @@ import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
   COLUMN_BOXES,
+  GRID_TRACKS,
   COLUMN_LINES,
   COLUMN_PIECES,
   COLUMN_ROWS,
@@ -132,6 +133,10 @@ interface Unit {
   /** Whether what runs past `below`'s box is held there by an `overflow:
    *  clip` box, and is cut into no column after it (`cutIntoColumns`). */
   stays?: true;
+  /** Whether `below` is where a grid item's area ends (`overflowsArea`):
+   *  what runs past it is cut into the columns the item's own height
+   *  reaches, and does not end with the rows after it. */
+  area?: true;
   /** Whether a forced break comes before it (CSS Fragmentation 3, 3.1),
    *  and where the column after it starts: above the margin it keeps. */
   forced?: number;
@@ -628,6 +633,8 @@ function gather(
       last = room;
     }
   };
+  // where each item of a grid ends its area, down the strip
+  const areas = gridAreaBottoms(box);
   for (const child of emptyGrid
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
@@ -641,6 +648,17 @@ function gather(
       continue;
     }
     if (!flows(child)) continue;
+    // what overflows a grid item's area takes no part in where the columns
+    // break: the grid breaks between its rows, and an item that reaches
+    // past the row it is in is cut into the columns after as overflow is,
+    // and is no part of the row below it (CSS Grid 1, 12; WPT's
+    // css-break/grid/grid-item-fragmentation-028)
+    const area = areas?.get(child);
+    // — one that starts past it, pushed there by a margin, is placed where
+    // its margin puts it, and goes on to the column that reaches (WPT's
+    // css-break/grid/grid-item-fragmentation-026)
+    const itemClip =
+      area === undefined || child.y >= area - EPS ? clip : Math.min(clip, area);
     if (columned.any) {
       COLUMN_PIECES.delete(child);
       REPEATED.delete(child);
@@ -691,7 +709,8 @@ function gather(
         end: 0,
         group: NO_GROUP,
       };
-      into.units.push(clipped(made(unit), clip, stay));
+      into.units.push(clipped(made(unit), itemClip, stay));
+      overflowsArea(unit, itemClip, clip);
       into.boxes.set(child, unit);
       // a box with nothing in it whose height is its border box's has its
       // cloned edges in that height, which its pieces share out: no room
@@ -713,7 +732,7 @@ function gather(
     }
     const outside = into.beside;
     into.beside ||= beside;
-    const span = gather(child, into, clip, stay);
+    const span = gather(child, into, itemClip, stay);
     into.beside = outside;
     // a box `break-inside: avoid` cannot keep whole starts a column, where
     // nothing comes before it in it, and is broken where it must be (CSS
@@ -732,7 +751,7 @@ function gather(
       // its end edges whole: no break falls inside a border or a padding,
       // and one whose start edges do not fit goes on to the next column,
       // as Blink has it (WPT's css-break/borders-001)
-      const edged = edgedSlices(child, tall, clip, stay, into);
+      const edged = edgedSlices(child, tall, itemClip, stay, into);
       if (edged) {
         into.spans.set(child, edged);
         reach(edged);
@@ -753,7 +772,8 @@ function gather(
         end: 0,
         group: NO_GROUP,
       };
-      into.units.push(clipped(made(unit), clip, stay));
+      into.units.push(clipped(made(unit), itemClip, stay));
+      overflowsArea(unit, itemClip, clip);
       into.boxes.set(child, unit);
       // a box with nothing in it whose height is its border box's has its
       // cloned edges in that height, which its pieces share out: no room
@@ -803,7 +823,7 @@ function gather(
     if (bottom - foot > span[1].bottom + EPS && !sizedByItems(child)) {
       span[1] = clipped(
         space(span[1].bottom, bottom - foot, null, into),
-        clip,
+        itemClip,
         stay,
       );
       if (!beside && !into.beside) {
@@ -821,9 +841,9 @@ function gather(
           end: 0,
           group: NO_GROUP,
         };
-        into.units.push(clipped(made(edge), clip, stay));
+        into.units.push(clipped(made(edge), itemClip, stay));
         span[1] = edge;
-      } else if (span[1].below === undefined && bottom <= clip + EPS) {
+      } else if (span[1].below === undefined && bottom <= itemClip + EPS) {
         span[1].bottom = bottom;
       }
     }
@@ -839,10 +859,38 @@ function gather(
     shunning ||= avoidInside === true;
   }
   if (emptyGrid) gridRoom(box.contentY + box.contentHeight);
-  if (laning) laneSets(itemsAt, into, lined);
+  if (laning) laneSets(itemsAt, into, lined, areas);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
+}
+
+/** Where each item of a grid ends its area down the strip, the end of the
+ *  last row it spans: none for a grid lanes container, whose items are
+ *  placed down their lanes rather than in rows. */
+function gridAreaBottoms(box: Box): Map<Box, number> | null {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || tracks.lanes.stack) return null;
+  const { rows, areas, items } = tracks.lanes;
+  let bottoms: Map<Box, number> | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    const [, , row, span] = areas[i];
+    const track = rows[row + span - 1];
+    if (!track) continue;
+    (bottoms ??= new Map()).set(items[i], box.contentY + track[1]);
+  }
+  return bottoms;
+}
+
+/** A unit of a grid item cut at the end of its area: the item is broken as
+ *  its own content is, and what it reaches past its area is overflow, cut
+ *  into the columns its own height reaches (`cutIntoColumns`) and not at
+ *  the breaks the rows after it make. */
+function overflowsArea(unit: Unit, area: number, clip: number): void {
+  if (unit.below !== undefined && area < clip - EPS) {
+    unit.sliced = false;
+    unit.area = true;
+  }
 }
 
 /** The boxes that are a lane of a row of boxes side by side. */
@@ -859,6 +907,9 @@ function laneSets(
   /** Whether the lanes are a column flex box's lines, each the items one
    *  under another across from the same place. */
   lines = false,
+  /** Where each item of a grid ends its area, which its row ends at,
+   *  whatever it overflows it by (`gridAreaBottoms`). */
+  areas: Map<Box, number> | null = null,
 ): void {
   const items: { box: Box; units: Unit[] }[] = [];
   for (let i = 0; i < made.length; i += 1) {
@@ -942,7 +993,8 @@ function laneSets(
   for (const item of items) {
     if (row.length && item.box.y >= bottom - EPS) close();
     row.push(item);
-    bottom = Math.max(bottom, item.box.y + item.box.height);
+    const end = item.box.y + item.box.height;
+    bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
 }
@@ -1079,6 +1131,17 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
     for (const set of sets) {
       for (const lane of set.lanes) for (const unit of lane) members.add(unit);
       const first = set.lanes.flat().reduce((a, b) => (b.top < a.top ? b : a));
+      // a forced break before any lane's first unit at the row's top is
+      // the row's: an item `break-inside: avoid` too tall to keep whole
+      // starts a column, and so does the row it is in, whose other lanes
+      // go with it (WPT's css-break/grid/grid-lanes/row-breaks-015)
+      let forced = first.forced;
+      for (const lane of set.lanes) {
+        for (const unit of lane) {
+          if (unit.forced === undefined || unit.top > set.top + EPS) continue;
+          forced = Math.min(forced ?? Infinity, unit.forced);
+        }
+      }
       const unit: Unit = {
         top: set.top,
         bottom: set.bottom,
@@ -1087,7 +1150,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
         size: set.bottom - set.top,
         end: set.bottom,
         group: NO_GROUP,
-        forced: first.forced,
+        forced,
         avoid: first.avoid,
       };
       stand.set(unit, set);
@@ -1203,7 +1266,9 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
 
 function endBelow(units: Unit[], groups: Group[]): Group[] {
   for (const unit of units) {
-    if (unit.below !== undefined) unit.ends = groupAt(groups, unit.below, true);
+    if (unit.below !== undefined && !unit.area) {
+      unit.ends = groupAt(groups, unit.below, true);
+    }
   }
   return groups;
 }

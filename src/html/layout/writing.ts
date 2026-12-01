@@ -416,6 +416,24 @@ const ANTICLOCKWISE_SIDES: readonly Side[] = ['Left', 'Top', 'Right', 'Bottom'];
  *  back in the other order across (`reflectFrame`), the margin a block has
  *  before it in the frame is the one after it on the page. */
 const REFLECTED_MARGINS: readonly Side[] = ['Left', 'Bottom', 'Right', 'Top'];
+
+/** Whether a box in `mode`'s frame takes its margins reflected
+ *  (`REFLECTED_MARGINS`): a block, a float or a positioned box, which
+ *  `reflectFrame` puts back across. An inline-level one is on a line, and a
+ *  line is moved whole, so its right margin is still on the page's right. */
+function reflectsMargins(
+  style: { display: string },
+  mode: WritingMode,
+): boolean {
+  if (!reflects(mode)) return false;
+  const display = style.display;
+  return !(
+    display === 'inline' ||
+    display === 'inline-block' ||
+    display === 'inline-flex' ||
+    display === 'inline-table'
+  );
+}
 const FRAME_SIDES: readonly Side[] = ['Top', 'Right', 'Bottom', 'Left'];
 
 /** The style each turned one was made from (`framedStyle`): what a float's
@@ -442,7 +460,7 @@ export function framedStyle(
   if (INLINE_BEFORE_ABSOLUTE.has(style)) INLINE_BEFORE_ABSOLUTE.add(out);
   const up = turnsUp(mode);
   const sides = up ? ANTICLOCKWISE_SIDES : CLOCKWISE_SIDES;
-  const margins = reflects(mode) ? REFLECTED_MARGINS : sides;
+  const margins = reflectsMargins(style, mode) ? REFLECTED_MARGINS : sides;
   const from = style as unknown as Record<string, unknown>;
   const to = out as unknown as Record<string, unknown>;
   for (let i = 0; i < 4; i += 1) {
@@ -560,7 +578,7 @@ function turnAnchoring(
     // each field at the frame's the page's is laid out at, as
     // `framedStyle` hands the box's own over: a margin as its margins are
     const sides = turnsUp(mode) ? ANTICLOCKWISE_SIDES : CLOCKWISE_SIDES;
-    const margins = reflects(mode) ? REFLECTED_MARGINS : sides;
+    const margins = reflectsMargins(style, mode) ? REFLECTED_MARGINS : sides;
     const to: Record<string, AnchorSizeField> = {
       width: 'height',
       height: 'width',
@@ -1150,6 +1168,7 @@ export function pageEdgesOf(
     margin: pageMargins(
       [box.marginTop, box.marginRight, box.marginBottom, box.marginLeft],
       mode,
+      box.style,
     ),
   };
 }
@@ -1169,8 +1188,11 @@ export function pageSides<T>(
 export function pageMargins<T>(
   frame: readonly [T, T, T, T],
   mode: WritingMode,
+  /** The box's style, whose display says whether its margins were
+   *  reflected (`reflectsMargins`). */
+  style: { display: string },
 ): [T, T, T, T] {
-  return reflects(mode)
+  return reflectsMargins(style, mode)
     ? drawnAt(frame, REFLECTED_MARGINS)
     : pageSides(frame, mode);
 }

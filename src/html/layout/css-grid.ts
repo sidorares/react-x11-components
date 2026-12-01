@@ -1396,7 +1396,7 @@ function planGrid(
 
 /** How many implicit tracks the items' lines make before a grid's explicit
  *  grid on an axis (CSS Grid 1, 7.5): as many as the line furthest before
- *  its first is, and no more than a grid takes of `repeat()`. */
+ *  its first is, up to the grid's limit. */
 export function leadingTracks(
   boxes: Box[],
   lines: GridLines,
@@ -1410,7 +1410,9 @@ export function leadingTracks(
       : placement(s.gridColumnStart, s.gridColumnEnd, lines, true);
     if (from !== null && from < 0) lead = Math.max(lead, -from);
   }
-  return Math.min(lead, 1000);
+  // as far as line -10000, which is where Gecko and Blink clamp a grid's
+  // lines (CSS Grid 2, 7.10)
+  return Math.min(lead, 9999);
 }
 
 /**

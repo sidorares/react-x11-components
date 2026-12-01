@@ -2252,6 +2252,17 @@ updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
 of a customizable select shows the option before. None of it runs before a
 `<selectedcontent>` is made in the process (`anySelectedContent`).
 
+**A pseudo-class that is a function and a name both is two to css-select**
+(`HEADING_PSEUDOS`, `headingBare`). css-select checks a function's arity
+against whether the selector gave it an argument, so no one function takes
+`:heading` and `:heading(2)`: `compileHoisted` writes a bare `:heading` as
+`:-rx-heading` before anything compiles it. **Anything new that is both goes
+the same way**, and anything that compiles a selector goes through
+`compileHoisted`, or a bare one is an unknown pseudo-class and drops its rule.
+A heading's level reads `headingoffset` and `headingreset` up its parents and
+through a shadow root to its host, never through a slot (`headingLevel`), so
+`:heading()` reaches what is in the element that changed, as `:lang()` does.
+
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
 `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`,
@@ -5573,6 +5584,22 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+- **A document's mode is its parser's** (`isQuirksDocument`, HTML
+  13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
+  which `compatMode` says and which makes the body, not the root, the
+  viewport's scrolling element where it scrolls nothing of its own
+  (`scrollingElement`, `_viewport`, CSSOM View 7). The parser's own document
+  is the page's, so **a document the host makes from what a parser read
+  takes the mode with `keepQuirks`**, as `_documentOf` does, but for an
+  `iframe srcdoc` document, which is never in quirks mode, and a document
+  made to show an image, a media file or text. Whether a body is
+  potentially scrollable reads its root's `overflow` as it computed, which
+  `getComputedStyle` answers too (`computedOverflowOf`): the style holds
+  `visible` once the value went to the viewport (`propagateOverflow`), so
+  **anything that answers a page a root's or a body's `overflow` reads
+  `computedOverflowOf`**, never the field. Nothing lays a quirks
+  document out otherwise yet: its tables, its body's height and its line
+  heights are a standards document's.
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
@@ -5984,6 +6011,16 @@ closes a way out a DOM binding opens by accident:
   `responseXML` answer the same object, a failure's `null` as much as a
   document, until the next `open()` or answer. **Anything that sets
   `_response` clears `_made`**, or a read answers the last request's object.
+- **A request's header names go on the wire in the case the page gave
+  them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
+  facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server
+  that reads raw headers sees it, as WPT's echo scripts do. Everything in
+  the network reads a request's record by lower-case name, so the case
+  rides beside it under a symbol, which a spread copies and no walk of the
+  names sees, and a name the page did not give goes as HTTP writes it
+  (`User-Agent`). **Anything that copies a page's headers copies `_list`**,
+  never the iterator, which lowercases (`fillHeaders` does), and **anything
+  new that rebuilds a request's record keeps the symbol** by spreading it.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
@@ -6149,6 +6186,21 @@ closes a way out a DOM binding opens by accident:
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
+- **Cross-origin isolation is "logical" at most, and that is a decision**
+  (`isolationModeOf`, HTML 7.1.2.1). Every realm here shares one process, which
+  holds other sites' frames and the cookie jar besides, so no realm is given
+  the capability: `crossOriginIsolated` is false, and a `SharedArrayBuffer` is
+  no message's, whatever the headers. Claiming it would hand a page a
+  shared-memory timer in a process with nothing between it and other origins,
+  so WPT's twelve SharedArrayBuffer cloning tests stay failing until a realm can
+  be given a process of its own. What the mode does decide is the constructor: a
+  group whose top-level document sent COOP `same-origin` and COEP over a secure
+  context is `logical` and keeps it, and any other realm is `none` and has no
+  `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
+  worker is its owner's mode (`WorkerInit.isolated`), and a shared and a service
+  worker `none`. **Anything in the facade that asks whether a value is a
+  `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
+  shared `WebAssembly.Memory`'s buffer is one where the global is gone.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -9439,6 +9491,13 @@ colour, the originating element's where no highlight up the chain sets one
 its own. **Anything new a highlight hands paint in a colour goes through
 the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
 drawn blank.
+`::highlight(*)` is a set of rules every custom highlight takes beneath
+its own (`UNIVERSAL_HIGHLIGHT`, `_matchHighlight`), filed at one type less
+specificity than it is written with, since it counts none: a
+`::highlight(foo)` before it in the sheet still wins. **Anything new that
+asks for a custom highlight's rules goes through `_matchHighlight`**, or a
+highlight no rule names is drawn as text with no look, where the universal
+rule gives it one. `::highlight(\*)` is the highlight named `*`.
 A highlight's band, the selection's as much as a custom one's, has each of
 its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
 inline box's background has: a width rounded up from a rounded left ran a
@@ -10136,7 +10195,16 @@ column's: **anything that moves a unit of a lane by its column asks
 edges or repeats a header, and in rows of columns of their own heights,
 a row goes as its units do (`laned`): each would need its lanes to know
 the clones and the rows. `GRID_ROW_CONTEXTS_RECTS` holds all of it to
-Chromium. **What overflows a flex item takes no
+Chromium.
+**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+an item is cut where its area ends, so what it reaches past its row is
+overflow, cut into the columns its own height reaches, and neither makes
+the row below one with it nor follows that row to a later column.
+**Anything new that reads where a grid item ends for the breaks asks its
+area.**
+And a forced break at the top of any lane is the row's (`groupsOf`), so an
+item too tall to keep whole takes the items beside it to the next column.
+**What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
 grouped with what follows would push it a column on. A flex container's
@@ -10524,6 +10592,14 @@ things are load-bearing.
   `paintColumnPieces` does for a shadow, and never which piece is first;
   and **anything that paints a piece names its box as the frame's
   `level`**, or an image in it is drawn through the frame's turn.
+  **What is on a line keeps its margins as the page has them**
+  (`reflectsMargins`): an inline-block, an inline table, an image is moved
+  with its line, never put back across, so its left margin stays at its
+  left. Handed them reflected, an inline-block with a 12px left margin and
+  a 6px right one stood 6px left of where it goes, and every reference page
+  that lines inline-blocks up in a `vertical-lr` block was drawn so.
+  Anything new that reads a framed box's margins back goes through
+  `pageMargins` with the box's style.
 - **A frame is laid out with what holds it, or moved whole with it.** All a
   frame holds is a blocker (`noteBlockers`), so no block in one is kept
   alone: its heights run across the page, and in `vertical-lr` its lines are
