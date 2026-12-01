@@ -2402,7 +2402,7 @@ test("a global's onerror is handed the error's message, file, line, column and e
       'window.onerror = function (message, source, line, column, error) {' +
       '  r.push(typeof message, message, source === location.href, line > 0, column > 0, error.message, this === window);' +
       '  return true; };' +
-      'addEventListener("error", function (e) { r.push(e.defaultPrevented);' +
+      'addEventListener("error", function (e) { r.push(e.defaultPrevented, e.isTrusted);' +
       '  document.getElementById("out").textContent = r.join("|"); });' +
       'setTimeout(function () { throw new Error("boom"); });' +
       '</script>',
@@ -2410,7 +2410,8 @@ test("a global's onerror is handed the error's message, file, line, column and e
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    'string|Uncaught Error: boom|true|true|true|boom|true|true',
+    // and the user agent's event, trusted (HTML 8.1.4.6)
+    'string|Uncaught Error: boom|true|true|true|boom|true|true|true',
   );
 });
 
@@ -24235,8 +24236,9 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
       '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
       '</script>',
     {
+      // a doctype, or the frame is in quirks mode and its body scrolls
       'frame.html':
-        '<style>body { margin: 0 } div { height: 100px }</style>' +
+        '<!doctype html><style>body { margin: 0 } div { height: 100px }</style>' +
         '<div style="height: 200px"></div>' +
         '<div style="scroll-initial-target: nearest"></div>' +
         '<div style="height: 400px"></div>',
