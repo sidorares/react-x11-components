@@ -7688,6 +7688,40 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * An element a page sought an animation of, or animates by script, that
+   * is around `element` and whose style now is other than the one it was
+   * last styled and laid out in: styled and laid out again, so that a
+   * query of a container it is (CSS Conditional 5, 3.1) — its size, or a
+   * custom property a style query reads — answers for the time the page
+   * sought, as a browser's style and layout are brought up to date for a
+   * read. Only the element itself is otherwise worked out at this moment
+   * (`_styledNow`), and the frame the seek asked for comes later.
+   */
+  private _settleSoughtAround(element: Element): void {
+    if (!this._animating() && this._scripts.empty) return;
+    const tree = this._tree;
+    const cascade = this._cascade;
+    if (!tree || !cascade) return;
+    let moved: Set<Element> | null = null;
+    for (
+      let at = flatParentOf(element);
+      at && isElement(at);
+      at = flatParentOf(at)
+    ) {
+      if (!this._scripts.has(at) && !this._timeline.sought(at)) continue;
+      const kept = this._styleOf(at);
+      const now = kept && this._styledNow(at);
+      if (!kept || !now) continue;
+      if (laidOutDiffers(kept, now) || kept.custom !== now.custom) {
+        (moved ??= new Set()).add(at);
+      }
+    }
+    if (!moved) return;
+    this._invalidate(Stale.Boxes, moved, true, moved);
+    this._settle();
+  }
+
   /** Whether what `element` draws now may be other than its last frame's:
    *  a script animates it, or a CSS animation on the clock or a transition
    *  of its own runs, which a page may have sought (`seekAnimation`,
@@ -9555,6 +9589,7 @@ export class HtmlViewNode extends Node {
   ): Record<string, string> | null {
     if (waits) this._prepare(this.abs.width || 1);
     else this._settle();
+    this._settleSoughtAround(element);
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
@@ -10052,7 +10087,10 @@ export class HtmlViewNode extends Node {
     pseudo: string | null = null,
   ): string | null {
     this._prepare(this.abs.width || 1);
-    const style = this._styleOf(element);
+    // at this moment, a page's seek of an animation of its own or of what
+    // it inherits from among them (`_settleSoughtAround`)
+    this._settleSoughtAround(element);
+    const style = this._styledNow(element);
     const key = pseudo ? highlightKey(pseudo) : null;
     // a pseudo-element no rule styles inherits every one of its element's
     const own =
