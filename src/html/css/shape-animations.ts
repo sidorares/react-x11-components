@@ -337,12 +337,16 @@ export class ShapeAnimations {
     which: string | null,
     own: Record<string, string> | null,
   ): ShapeBox {
+    // an element with no CSS layout box has its content box in its fill
+    // box and its border box in its stroke box (CSS Transforms 1, 4)
+    if (which === 'content-box') which = 'fill-box';
+    else if (which === 'border-box') which = 'stroke-box';
     if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
       const box = this.strokeBox?.(el) ?? null;
       if (box) return box;
     }
     if (which === 'fill-box' || which === 'stroke-box') {
-      const box = this.bbox?.(el) ?? null;
+      const box = placedBox(el, own) ?? this.bbox?.(el) ?? null;
       // the stroke's box is the fill's grown by half the stroke's width
       // all round, where it is stroked (SVG 2, 8.10)
       if (box && which === 'stroke-box') {
@@ -811,4 +815,61 @@ function staticTransform(motion: ShapeMotion): string | null {
   const transform = motion.transform?.trim();
   if (transform && transform.toLowerCase() !== 'none') parts.push(transform);
   return parts.length ? parts.join(' ') : 'none';
+}
+
+/** A number of user units a geometry attribute or property says, or null
+ *  for what is no plain number: a percentage is the viewport's, which the
+ *  copy works out (`placesByPercent`). */
+function userUnits(value: string | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  const v = value.trim().replace(/px$/, '');
+  return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v) ? Number(v) : null;
+}
+
+/**
+ * The fill box of a rectangle, an image, an object, a circle or an ellipse
+ * whose geometry a rule gives it (`GEOMETRY_OF`), which the copy writes as
+ * its attributes and the attributes alone do not say: `rect { width: 100px }`
+ * is a rectangle a hundred wide, of no size by its attributes. Null where no
+ * rule gives it geometry, or what one gives is no plain number, and the
+ * element's measured box stands.
+ */
+function placedBox(
+  el: Element,
+  own: Record<string, string> | null,
+): ShapeBox | null {
+  if (!own) return null;
+  const name = el.name.toLowerCase();
+  const of = (prop: string): number | null | undefined => {
+    const set = userUnits(own[prop]);
+    if (set !== undefined) return set;
+    return (
+      userUnits(el.attribs[prop]) ?? (el.attribs[prop] === undefined ? 0 : null)
+    );
+  };
+  if (
+    name === 'rect' ||
+    name === 'image' ||
+    name === 'foreignobject' ||
+    name === 'use'
+  ) {
+    if (!['x', 'y', 'width', 'height'].some((p) => own[p] !== undefined)) {
+      return null;
+    }
+    const [x, y, width, height] = ['x', 'y', 'width', 'height'].map(of);
+    if ([x, y, width, height].some((v) => typeof v !== 'number')) return null;
+    return { x: x!, y: y!, width: width!, height: height! };
+  }
+  if (name === 'circle' || name === 'ellipse') {
+    const props =
+      name === 'circle' ? ['cx', 'cy', 'r'] : ['cx', 'cy', 'rx', 'ry'];
+    if (!props.some((p) => own[p] !== undefined)) return null;
+    const cx = of('cx');
+    const cy = of('cy');
+    const rx = of(name === 'circle' ? 'r' : 'rx');
+    const ry = of(name === 'circle' ? 'r' : 'ry');
+    if ([cx, cy, rx, ry].some((v) => typeof v !== 'number')) return null;
+    return { x: cx! - rx!, y: cy! - ry!, width: 2 * rx!, height: 2 * ry! };
+  }
+  return null;
 }

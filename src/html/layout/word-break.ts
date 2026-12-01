@@ -21,8 +21,9 @@ export interface BreakRule {
   keepsSpaces?: boolean;
   /** `line-break`'s strictness (CSS Text 3, 5.3). */
   lineBreak?: 'auto' | 'loose' | 'normal' | 'strict';
-  /** Whether its content language is Chinese or Japanese, which
-   *  `normal` and `auto` break before U+301C and U+30A0 in. */
+  /** Whether its content language is Chinese or Japanese, which `normal`
+   *  and `loose` break before U+301C and U+30A0 in, and `loose` before the
+   *  centred punctuation and the postfixes (`LOOSE_CJK`). */
   cjk?: boolean;
   /** Whether it keeps them as `break-spaces` does, a place to break after
    *  each (CSS Text 3, 4.1.3). */
@@ -120,7 +121,7 @@ export function movesBreaks(
  * which are NS. CSS lets a line break before each in `normal` and `loose`
  * (CSS Text 3, 5.3), as every browser does by default, which is reading it
  * as an ideograph: before a hyphen only where the text is Chinese or
- * Japanese (`CJK_HYPHENS`), and in `loose` wherever it is.
+ * Japanese (`CJK_HYPHENS`), in `loose` as much as in `normal`.
  */
 export const SMALL_KANA =
   /[\u301C\u30A0\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u3095\u3096\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6\u30FC\u31F0-\u31FF\uFF67-\uFF70]/;
@@ -130,11 +131,22 @@ export const CJK_HYPHENS = /[\u301C\u30A0]/;
 
 /**
  * What `line-break: loose` breaks before besides (CSS Text 3, 5.3): the
- * iteration marks, the inseparable leaders, the centred punctuation, and the postfixes and
- * prefixes Chinese and Japanese set apart, read as ideographs.
+ * iteration marks, the inseparable leaders and the prefixes of East Asian
+ * width wherever they are, read as ideographs (WPT's
+ * css-text-line-break-de-pr-loose).
  */
 const LOOSE =
-  /[\u3005\u303B\u309D\u309E\u30FD\u30FE\u2024-\u2026\u30FB\uFF1A\uFF1B\uFF65\u203C\u2047-\u2049\uFF01\uFF1F\u00B0\u2030\u2032\u2033\u2103\uFF05\uFFE0\u00A5\u20AC\u2116\uFF04\uFFE1\uFFE5]/;
+  /[\u3005\u303B\u309D\u309E\u30FD\u30FE\u2024-\u2026\u00A5\u20AC\u2116\uFF04\uFFE1\uFFE5]/;
+
+/**
+ * …and what it breaks before only where the text is Chinese or Japanese
+ * (`BreakRule.cjk`): the centred punctuation, and the postfixes those
+ * languages set apart. Broken before in German text too, as it was,
+ * where every browser keeps them with what is before (WPT's
+ * css-text-line-break-de-{cpm,po,hyphens}-loose, and the unknown-lang ones).
+ */
+export const LOOSE_CJK =
+  /[\u30FB\uFF1A\uFF1B\uFF65\u203C\u2047-\u2049\uFF01\uFF1F\u00B0\u2030\u2032\u2033\u2035\u2103\u2109\uFE6A\uFF05\uFFE0]/;
 
 /** A letter, a number or a mark: what `keep-all` keeps together. */
 const WORD_LETTER = /[\p{L}\p{N}\p{M}]/u;
@@ -190,13 +202,12 @@ export function breakOpportunities(
     if (!r || !r.wraps || at < r.start) return cls;
     if (r.lineBreak !== 'strict') {
       const ch = text[at];
-      if (CJK_HYPHENS.test(ch) && !r.cjk && r.lineBreak !== 'loose') {
-        return cls;
-      }
+      if (CJK_HYPHENS.test(ch) && !r.cjk) return cls;
       if (SMALL_KANA.test(ch)) {
         return r.wordBreak === 'keep-all' ? c.AL : c.ID;
       }
       if (r.lineBreak === 'loose' && LOOSE.test(ch)) return c.ID;
+      if (r.lineBreak === 'loose' && r.cjk && LOOSE_CJK.test(ch)) return c.ID;
       // and a hyphen after an ideograph, `break-all`'s letters among
       // them (WPT's line-break-loose-hyphens-*)
       if (

@@ -3119,3 +3119,110 @@ test("an author's revert-layer rolls a property back to what the layers under it
     cases.map(([css, style, , , want]) => `${css} ${style} -> ${want}`),
   );
 });
+
+test('an @scope rule matches from its roots, stops at its limits and wins by proximity after specificity', async () => {
+  // CSS Cascade 6, 2.5 and 6.2: `@scope` was an at-rule nobody knew, and
+  // every rule in it was dropped
+  const markup =
+    '<div id="main"><div id="a" class="a"><div id="b" class="b">' +
+    '<span id="s">x</span></div><div id="c" class="c"><span id="t">x</span>' +
+    '</div></div></div>';
+  const zOf = async (css: string, ids: string[], more = '') => {
+    const { node } = await render(`<style>${css}</style>${markup}${more}`);
+    const out = ids.map((id) => {
+      const box = boxOf(view(node), id) as unknown as {
+        style: { zIndex: number | 'auto' };
+      };
+      return String(box.style.zIndex);
+    });
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(
+    await zOf('@scope (.a) { span { z-index: 1 } }', ['s', 't', 'a']),
+    ['1', '1', 'auto'],
+    'what is under the root, and not the root',
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (.a) to (.c) { span { z-index: 1 } }', ['s', 't']),
+    ['1', 'auto'],
+    'a limit and what it holds are out of the scope',
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (.a) { :scope { z-index: 1 } > .b { z-index: 2 } }', [
+      'a',
+      'b',
+      'c',
+    ]),
+    ['1', '2', 'auto'],
+    '`:scope` is the root, and a relative selector is from it',
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (.a) { z-index: 3 }', ['a', 'b']),
+    ['3', 'auto'],
+    'its own declarations are its root’s',
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (.a) { @scope (.b) { span { z-index: 5 } } }', [
+      's',
+      't',
+    ]),
+    ['5', 'auto'],
+    'a scope in a scope',
+  );
+  assert.deepStrictEqual(
+    await zOf('.a { @scope (.b) { span { z-index: 6 } } }', ['s', 't']),
+    ['6', 'auto'],
+    'a scope nested in a style rule is under what the rule matches',
+  );
+  // the nearer root wins whatever the order, and specificity before it
+  assert.deepStrictEqual(
+    await zOf(
+      '@scope (.a) { span { z-index: 1 } } @scope (.b) { span { z-index: 2 } }',
+      ['s'],
+    ),
+    ['2'],
+  );
+  assert.deepStrictEqual(
+    await zOf(
+      '@scope (.b) { span { z-index: 2 } } @scope (.a) { span { z-index: 1 } }',
+      ['s'],
+    ),
+    ['2'],
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (#main) { .b { z-index: 1 } } :is(.b) { z-index: 2 }', [
+      'b',
+    ]),
+    ['1'],
+    'a scoped rule over an unscoped one of the same specificity',
+  );
+  assert.deepStrictEqual(
+    await zOf('div.b { z-index: 2 } @scope (#main) { .b { z-index: 1 } }', [
+      'b',
+    ]),
+    ['2'],
+    'and specificity over proximity',
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope (#main) { & .b { z-index: 1 } } .b { z-index: 2 }', [
+      'b',
+    ]),
+    ['1'],
+    '`&` is `:where(:scope)`, and adds nothing',
+  );
+});
+
+test('an implicit @scope is rooted at the parent of the sheet’s element', async () => {
+  const { node } = await render(
+    '<div id="one"><style>@scope { p { z-index: 1 } }</style><p id="in">x</p></div>' +
+      '<p id="out">x</p>',
+  );
+  const z = (id: string) =>
+    String(
+      (boxOf(view(node), id) as unknown as { style: { zIndex: unknown } }).style
+        .zIndex,
+    );
+  assert.strictEqual(z('in'), '1');
+  assert.strictEqual(z('out'), 'auto');
+});

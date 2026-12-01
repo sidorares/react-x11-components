@@ -513,7 +513,9 @@ test('workers are on unless they are turned off', async (t) => {
 test('the page is shown in the pane around <Html>: it measures it, scrolls it, and hears it scroll', async (t) => {
   if (!(await preloadHtmlScripts())) return t.skip();
   const page = await shown(
-    '<p id="out"></p><div style="height:2000px"></div><script>' +
+    // what is written to #out is below what the page shows, where it moves
+    // nothing the viewport keeps in place (CSS Scroll Anchoring 1)
+    '<div style="height:2000px"></div><p id="out"></p><script>' +
       'var r = [innerWidth, innerHeight];' +
       'window.addEventListener("scroll", function () {' +
       '  r.push("scroll", scrollY); document.getElementById("out").textContent = r.join("|"); });' +
@@ -590,9 +592,9 @@ test('on a display of scale 2 the page reads the pane in its own pixels: its scr
   // pane had scrolled
   if (!(await preloadHtmlScripts())) return t.skip();
   const page = await shown(
-    '<style>body{margin:0}</style><p id="out"></p>' +
+    '<style>body{margin:0}</style>' +
       '<div id="d" style="position:absolute;top:600px;width:5px;height:5px"></div>' +
-      '<div style="height:2000px"></div><script>' +
+      '<div style="height:2000px"></div><p id="out"></p><script>' +
       'var r = [innerWidth, innerHeight];' +
       'window.addEventListener("scroll", function () {' +
       '  r.push(scrollY, document.getElementById("d").getBoundingClientRect().top);' +
