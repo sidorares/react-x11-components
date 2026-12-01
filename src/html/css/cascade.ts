@@ -70,6 +70,7 @@ import {
   localNameOf,
   namespaceOf,
   typeNameOf,
+  HTML_NAMESPACE,
 } from '../dom.js';
 import type { StyleGate } from '../dom.js';
 import {
@@ -2451,6 +2452,7 @@ export function compileHoisted<Pseudos extends object>(
   make: (selector: string, pseudos: Pseudos) => (el: Element) => boolean,
 ): (el: Element) => boolean {
   const hoisted: Hoisted[] = [];
+  selector = headingBare(selector);
   let text = selector.includes('|')
     ? hoistAttributes(selector, hoisted)
     : selector;
@@ -3561,9 +3563,10 @@ function anchorOf(
 }
 
 /** The pseudo-classes an element's answer to is read from elements above
- *  it (`PSEUDO_INHERITED`, `READS_AROUND`'s `:lang()` and `:dir()`). */
+ *  it (`PSEUDO_INHERITED`, `READS_AROUND`'s `:lang()`, `:dir()` and
+ *  `:heading()`). */
 const READS_ABOVE =
-  /:(?:disabled|enabled|read-only|read-write|dir|lang|(?:user-)?(?:in)?valid|in-range|out-of-range)\b/i;
+  /:(?:disabled|enabled|read-only|read-write|dir|lang|heading|(?:user-)?(?:in)?valid|in-range|out-of-range)\b/i;
 
 /** The pseudo-classes an element's answer to is read from what it holds
  *  (`HOLDS_TESTS`): a level below it. */
@@ -3711,6 +3714,9 @@ const RANGE_READS: readonly string[] = [
 const PSEUDO_READS: Record<string, readonly string[]> = {
   root: [],
   scope: [],
+  // an `<hN>` in HTML's namespace, which no change makes another; its
+  // level, which `:heading()` reads, is the function's (`scanChanges`)
+  heading: [],
   hover: [],
   active: [],
   focus: [],
@@ -3821,7 +3827,7 @@ const SITS_KEYS = new Set(['s', 'h', 'e', 'n', 'k', 't']);
  *  around it that no key says: a focus inside it, a slot's assigned
  *  nodes, a radio's group, a direction from its text. */
 const READS_AROUND =
-  /:(?:focus-within|has-slotted|indeterminate|default|dir|lang)\b/i;
+  /:(?:focus-within|has-slotted|indeterminate|default|dir|lang|heading)\b/i;
 
 /** The pseudo-classes whose answer an element's descendants take from it —
  *  a fieldset's `disabled`, an editing host's — so a change of what they
@@ -4135,6 +4141,13 @@ function scanFunctionChanges(
     // whose checkboxes tell the list `-rx-form` (`controlsReached`)
     const keys = name === 'lang' ? ['a:lang', 'a:xml:lang'] : DIR_READS;
     for (const key of keys) {
+      note(key, has ? bits : bits | CHANGES_BELOW, has, subject ?? stable);
+    }
+  } else if (name === 'heading') {
+    // a heading's level, from the `headingoffset` of it and of each
+    // element up its parents and hosts to a `headingreset` (`headingLevel`),
+    // which reaches what is in it as a language does
+    for (const key of ['a:headingoffset', 'a:headingreset']) {
       note(key, has ? bits : bits | CHANGES_BELOW, has, subject ?? stable);
     }
   } else if (name === '-rx-scroll-button') {
@@ -12661,6 +12674,99 @@ function asRoot(style: ComputedStyle): ComputedStyle {
   return style;
 }
 
+/** `:heading` and `:heading()` (Selectors 5, 14.3), here and of a page's
+ *  own query. css-select checks a function's arity against whether the
+ *  pseudo-class has an argument, so one name cannot be both: a bare
+ *  `:heading` is handed it as `:-rx-heading` (`headingBare`). */
+export const HEADING_PSEUDOS = {
+  '-rx-heading': (el: Element): boolean => headingLevel(el) > 0,
+  heading: (el: Element, levels?: string | null): boolean => {
+    const level = headingLevel(el);
+    return (
+      level > 0 &&
+      (levels ?? '').split(',').some((one) => Number(one.trim()) === level)
+    );
+  },
+};
+
+/** A selector with each bare `:heading` written `:-rx-heading`, outside a
+ *  string and an attribute selector's brackets; as it was where it has
+ *  none, which is nearly every selector. */
+export function headingBare(selector: string): string {
+  if (!/:heading/i.test(selector)) return selector;
+  let out = '';
+  let quote = '';
+  let brackets = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') {
+        out += c + (selector[++i] ?? '');
+        continue;
+      }
+      if (c === quote) quote = '';
+    } else if (c === '\\') {
+      out += c + (selector[++i] ?? '');
+      continue;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '[') {
+      brackets++;
+    } else if (c === ']') {
+      brackets = Math.max(0, brackets - 1);
+    } else if (
+      c === ':' &&
+      !brackets &&
+      selector[i - 1] !== ':' &&
+      /^heading(?![\w(\\-])/i.test(selector.slice(i + 1, i + 9 + 1))
+    ) {
+      out += ':-rx-heading';
+      i += 'heading'.length;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/**
+ * An element's heading level (HTML 4.3.6, "heading level"): an HTML `<hN>`'s
+ * N, plus the `headingoffset` of it and of each element up its parents —
+ * through a shadow root to its host, never through a slot — as far as the
+ * first that has `headingreset`, whose own offset counts, at most 9. 0 for
+ * what is no heading. A negative offset, or one no integer, adds nothing.
+ */
+export function headingLevel(el: Element): number {
+  const name = el.name;
+  const digit = name.charCodeAt(name.length - 1) - 48;
+  if (digit < 1 || digit > 6) return 0;
+  if (tagOf(el) !== `h${digit}` || namespaceOf(el) !== HTML_NAMESPACE) {
+    return 0;
+  }
+  let level = digit;
+  for (let at: Element | null = el; at && level < 9;) {
+    const { headingoffset, headingreset } = at.attribs;
+    if (
+      (headingoffset !== undefined || headingreset !== undefined) &&
+      namespaceOf(at) === HTML_NAMESPACE
+    ) {
+      if (headingoffset !== undefined) {
+        const n = /^[\t\n\f\r ]*([+-]?\d+)/.exec(headingoffset);
+        if (n && Number(n[1]) > 0) level += Number(n[1]);
+      }
+      if (headingreset !== undefined) break;
+    }
+    const parent: Element['parent'] = at.parent;
+    at =
+      parent instanceof ShadowRoot
+        ? parent.host
+        : parent && isTag(parent as Element)
+          ? (parent as Element)
+          : null;
+  }
+  return Math.min(level, 9);
+}
+
 /** What `qualifiedSelector` leaves for a matcher to ask, here and of a page's
  *  own query: an element's namespace, by the number it calls it. */
 export const NAMESPACE_PSEUDOS = {
@@ -12681,6 +12787,7 @@ export const NAMESPACE_PSEUDOS = {
  *  the flow at the top of every page. */
 const PSEUDOS = {
   ...CONTROL_PSEUDOS,
+  ...HEADING_PSEUDOS,
   root: (el: Element) => {
     const parent = el.parent;
     if (parent && isTag(parent as Element)) return false;

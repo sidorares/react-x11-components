@@ -3314,3 +3314,55 @@ test('an implicit @scope is rooted at the parent of the sheet’s element', asyn
   assert.strictEqual(z('in'), '1');
   assert.strictEqual(z('out'), 'auto');
 });
+
+test(':heading matches the six headings, :heading() their level, which headingoffset moves and headingreset stops', async () => {
+  // Selectors 5, 14.3, and HTML's heading level: css-select had neither, and
+  // every rule that named one was dropped
+  const css =
+    ':heading{z-index:1} :heading(2){z-index:2} :heading(3, 9){z-index:39} ' +
+    ':heading(4){z-index:44} ' +
+    'p:has(+ div :heading(4)){z-index:4}';
+  const source =
+    `<style>${css}</style>` +
+    '<h1 id="h1">a</h1><h2 id="h2">a</h2><h3 id="h3">a</h3>' +
+    '<h7 id="h7">a</h7><hgroup id="hg">a</hgroup><p id="p">a</p>' +
+    '<div id="o" headingoffset="1"><h1 id="i1">a</h1>' +
+    '<div headingreset><h2 id="r2">a</h2></div>' +
+    '<h6 id="i6" headingoffset="9">a</h6></div>';
+  await renderX11(
+    h(
+      'box',
+      { style: { width: 300 } },
+      h(Html, { source, 'data-testname': 'doc' }),
+    ),
+    { backend: 'mock' },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const z = (id: string) =>
+    String(
+      (boxOf(el, id) as unknown as { style: { zIndex: number | 'auto' } }).style
+        .zIndex,
+    );
+  const ids = ['h1', 'h2', 'h3', 'h7', 'hg', 'p', 'i1', 'r2', 'i6'];
+  assert.deepStrictEqual(
+    ids.map(z),
+    ['1', '2', '39', 'auto', 'auto', 'auto', '2', '2', '39'],
+    'as first styled',
+  );
+  const o = boxOf(el, 'o').el as unknown as Element;
+  o.attribs.headingoffset = '3';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: o,
+      attributeName: 'headingoffset',
+      oldValue: '1',
+    },
+  ]);
+  await act();
+  assert.deepStrictEqual(
+    ['i1', 'r2', 'i6', 'p'].map(z),
+    ['44', '2', '39', '4'],
+    'a refresh told of the offset, a :has() of it among them',
+  );
+});

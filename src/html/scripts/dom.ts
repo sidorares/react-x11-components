@@ -30126,6 +30126,9 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        // what moves a heading's level, and where that stops (`headingLevel`)
+        headingOffset: unsigned(0),
+        headingReset: FLAG,
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
