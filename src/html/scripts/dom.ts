@@ -28674,6 +28674,8 @@ export function installDom(
     /** What `document.write` has written since `open`, where a page
      *  opened a document of its own: parsed at `close`. */
     _written: string | null = null;
+    /** `window.stop()` aborted its parser (HTML 8.4.2). */
+    declare _parserAborted: boolean | undefined;
     /** Whether what is written since `open` goes to the host's parser of
      *  the document (`frameWrite`): undefined until the first write asks. */
     declare _parsing: boolean | undefined;
@@ -29360,7 +29362,26 @@ export function installDom(
         this._written += text;
         return;
       }
-      if (call('write', text) === true) return;
+      // opened since its parse ended: what is written is its markup at
+      // `close`, as a frame's document's is
+      if (this._written != null) {
+        this._written += text;
+        return;
+      }
+      const wrote = call('write', text);
+      if (wrote === true) return;
+      // no insertion point, the parse over, and nothing running that holds
+      // the ignore-destructive-writes counter: the write opens the
+      // document, which replaces what it held (HTML 8.4.3)
+      if (wrote === 'open' && this._ready !== 'loading') {
+        this.open();
+        // `open` did nothing where `window.stop()` aborted the parser
+        // (`open` set it, which the narrowing above does not see)
+        const opened: Any = this;
+        if (opened._written == null) return;
+        opened._written += text;
+        return;
+      }
       bridge(
         'log',
         'warn',
@@ -29393,6 +29414,20 @@ export function installDom(
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();
+      } else if (
+        this === document &&
+        this._written == null &&
+        this._ready !== 'loading' &&
+        !this._parserAborted &&
+        !WINDOWS?.blank()
+      ) {
+        // the realm's own document, its parse over: emptied and its
+        // listeners erased, its markup what is written until `close`
+        // (HTML 8.4.2). One still being parsed is left to its parser, as
+        // `open` from a script it runs does nothing there.
+        this._written = '';
+        eraseListeners(this);
+        this.replaceChildren();
       }
       return this;
     }
@@ -29402,7 +29437,13 @@ export function installDom(
         WINDOWS.wrote(this);
         return;
       }
-      if (this === document || this._written == null) return;
+      if (this._written == null) return;
+      if (this === document) {
+        const markup = this._written;
+        this._written = null;
+        call('fillOwn', markup);
+        return;
+      }
       const markup = this._written;
       this._written = null;
       const parsing = this._parsing;
@@ -53324,6 +53365,9 @@ export function installDom(
   // `defaultPrevented` — and after dispatch only the navigation is aborted,
   // so `defaultPrevented` stays as the listeners left it.
   define('stop', () => {
+    // a stop while the document is parsed aborts its parser, after which
+    // `open` does nothing to it (HTML 8.4.2, "active parser was aborted")
+    if (document._ready === 'loading') document._parserAborted = true;
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();

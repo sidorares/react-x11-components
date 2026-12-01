@@ -4701,6 +4701,17 @@ each styled all of the page again. Six things are load-bearing:
   075 and 101, which write into a frame that does take one and look at what
   ran before `write` returned, wait for that realm to be made as the writing
   starts.
+- **A write with no insertion point opens the realm's own document**
+  (HTML 8.4.3, "document write steps"): once its parse is over, a
+  `document.write` from a timer, a promise or a module's code after its
+  `await` empties the document and is its markup at `close` (`fillOwn`), as
+  a frame's document's is. What holds it off is HTML's
+  ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
+  raised by the runner around a script from a file and by the engine around
+  a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an
+  `async` script's write, and a module's own, still write nothing. **Anything
+  new that runs a script element's code from a file raises it too**, or the
+  page that script was written for is replaced by what it writes.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's

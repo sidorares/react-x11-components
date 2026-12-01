@@ -452,6 +452,9 @@ export class ScriptRunner {
       onTimeout: _options.onTimeout,
       log: _options.log,
       settled: () => this.host.settled(),
+      evaluating: (on) => {
+        this.host.ignoreWrites += on ? 1 : -1;
+      },
       // what a module imports is another origin's only by its leave
       // an `import()` a classic script makes as it runs is made under its
       // element's referrer policy (HTML 8.1.5.1, its fetch options)
@@ -1802,6 +1805,9 @@ export class ScriptRunner {
     this.host.writing = writes ? request.element : null;
     const outer = this._executing;
     this._executing = request.element;
+    // one from a file writes nothing that would replace the document
+    // (HTML's ignore-destructive-writes counter)
+    if (request.src) this.host.ignoreWrites++;
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns
@@ -1813,6 +1819,7 @@ export class ScriptRunner {
         request.src ? null : inlineAt(request.element),
       );
     } finally {
+      if (request.src) this.host.ignoreWrites--;
       this.host.writing = null;
       this._executing = outer;
     }
