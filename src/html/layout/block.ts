@@ -233,6 +233,7 @@ import {
   uncutWidth,
   widestWord,
   breaksBetweenLetters,
+  quirkLines,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
 import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
@@ -2003,6 +2004,7 @@ function layoutDocumentPass(
   // whether any box's layout asks whether it holds a frame
   framed.any = tree.vertical;
   quirkHeights.any = tree.quirks === true;
+  quirkLines.any = quirkHeights.any;
   // and whether the layers gathered after it ask for a broken block's
   // inline box (`brokenZIndex`)
   brokenZIndex.any = tree.positionedInline;
@@ -2424,6 +2426,7 @@ export function layoutApart(
   const marks = layerMarks.moved;
   framed.any = false;
   quirkHeights.any = tree.quirks === true;
+  quirkLines.any = quirkHeights.any;
   brokenZIndex.any = tree.positionedInline;
   const ctx: LayoutContext = {
     fonts,
