@@ -1600,15 +1600,27 @@ function renderControl(
       const gauge = rect.gauge!;
       if (rect.bare) return null;
       // half as thick as its box and across the middle of it, as a
-      // browser's native bar is
-      const bar = Math.max(1, Math.round(height / 2));
+      // browser's native bar is, filling from its inline start: down the
+      // page in a vertical writing mode of its own (`Gauge.flow`)
+      const flow = gauge.flow ?? 'row';
+      const down = flow === 'column' || flow === 'column-reverse';
+      const thick = down ? width : height;
+      const bar = Math.max(1, Math.round(thick / 2));
+      const inset = Math.floor((thick - bar) / 2);
       widget = h(ProgressBar, {
         value: gauge.share ?? 0,
         indeterminate: gauge.share === null,
         height: bar,
         ...(gauge.region &&
           gauge.region !== 'optimum' && { color: METER_INK[gauge.region] }),
-        style: { width: '100%', marginTop: Math.floor((height - bar) / 2) },
+        style: down
+          ? {
+              flexDirection: flow,
+              width: bar,
+              height: '100%',
+              marginLeft: inset,
+            }
+          : { flexDirection: flow, width: '100%', marginTop: inset },
       });
       break;
     }

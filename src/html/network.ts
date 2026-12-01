@@ -109,13 +109,18 @@ import {
 } from './fetch-metadata.js';
 import type { FetchMetadata, FetchMode } from './fetch-metadata.js';
 import type { HtmlNavigationSource } from './popups.js';
+import { parseNoVarySearch, sameModuloSearch } from './no-vary-search.js';
+import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
 import {
   fetchIsRuntimes,
+  fetchModeOf,
+  keepingFetchMode,
   loadHttp2Fetch,
   loadHttp2WebSocket,
+  runtimeDispatcher,
   webSocketIsRuntimes,
 } from './undici.js';
 import {
@@ -556,6 +561,39 @@ export interface DocumentResponse {
    *  yet: one asking its user where to save it. The clock starts again as
    *  the body is first read. */
   hold?: () => void;
+  /** It is a prefetch's response (`HtmlNetwork.prefetch`), which a page's
+   *  navigation timing says (`deliveryType`). */
+  prefetched?: boolean;
+}
+
+/** What a page's speculation rules ask to be prefetched
+ *  (`HtmlScripts.prefetch`, `HtmlNetwork.prefetch`). */
+export interface HtmlPrefetchRequest {
+  /** Absolute. */
+  url: string;
+  /** The `Referer` it is sent with, worked out under the rule's policy, or
+   *  null for none. */
+  referrer: string | null;
+  /** The address of the document that asked, which its `Sec-Fetch-Site`
+   *  is reckoned from. */
+  initiator: string;
+  /** The rule's `expects_no_vary_search`, a `No-Vary-Search` value. */
+  noVarySearchHint?: string | null;
+  /** Its `Sec-Speculation-Tags`, where a rule set or a rule has a tag. */
+  tags?: string | null;
+}
+
+/** How long a prefetch is kept for a navigation to use: Chrome's five
+ *  minutes. */
+const PREFETCH_KEPT_MS = 5 * 60 * 1000;
+
+interface Prefetch {
+  url: string;
+  hint: SearchVariance;
+  variance: SearchVariance | null;
+  done: boolean;
+  until: number;
+  response: Promise<{ response: DocumentResponse; bytes: Uint8Array } | null>;
 }
 
 /** What a form sends with a POST: its body as `<Html>` encoded it, the type
@@ -911,9 +949,9 @@ export class HtmlNetwork {
       throw new NetworkError('This runtime has no fetch.', 'ERR_FAILED');
     }
     // the runtime's `fetch` writes its own `Sec-Fetch-Mode` over this one,
-    // `cors` whatever the request is (nodejs/undici#1305): handed undici as a
-    // mode, `navigate` throws and `no-cors` drops the headers it does not
-    // safelist, so the field says less than it should here and no more
+    // `cors` whatever the request is and to insecure URLs as well
+    // (nodejs/undici#1305), so it is handed a dispatcher that puts this
+    // one's back, or takes it out, as the request leaves (`keepingFetchMode`)
     //
     // and it adds `Pragma` and `Cache-Control: no-cache` to a request with a
     // validator, as Fetch has a browser do (4.6, "HTTP-network-or-cache
@@ -921,9 +959,17 @@ export class HtmlNetwork {
     // its own cache's: `force-cache`, which no `fetch` without a cache reads
     // past that step, leaves the request as it is
     const { streamedBody, ...sent } = init;
-    const rest = CONDITIONAL.some((name) => name in sent.headers)
+    const cached = CONDITIONAL.some((name) => name in sent.headers)
       ? { ...sent, cache: 'force-cache' as const }
       : sent;
+    // so the runtime's is handed a dispatcher that puts this one's back
+    const own = !http2 && fetchIsRuntimes() ? runtimeDispatcher() : null;
+    const rest = own
+      ? {
+          ...cached,
+          dispatcher: keepingFetchMode(own, fetchModeOf(sent.headers)),
+        }
+      : cached;
     if (!streamedBody || rest.body === undefined) {
       return runtimeFetch(url, rest);
     }
@@ -1493,14 +1539,20 @@ export class HtmlNetwork {
     // and each hop a redirect makes is held to it as the first is (Fetch
     // 4.1, "main fetch", step 7, which every redirect goes through again):
     // a secure image redirected to an insecure URL is asked for securely,
-    // and an `<object>`'s not at all
+    // and an `<object>`'s not at all. A hop Mixed Content would block goes
+    // to the asker first, whose `upgrade-insecure-requests` comes before
+    // Mixed Content (Fetch 4.1, main fetch, steps 4 and 7): a worklet's
+    // script redirected to `http:` is sent securely under the page's
+    // policy, where it was blocked
     if (schemeOf(page) === 'https') {
       const then = asker.nextHop;
       asker = {
         ...asker,
         nextHop: (to) => {
           const held = mixedContent(to, kind, page, tag);
-          return held === null ? null : then ? then(held) : held;
+          if (held !== null) return then ? then(held) : held;
+          const asked = then ? then(to) : null;
+          return asked === null ? null : mixedContent(asked, kind, page, tag);
         },
       };
     }
@@ -1856,8 +1908,24 @@ export class HtmlNetwork {
        *  sent, an address typed — which a server hears as
        *  `Sec-Fetch-User`. */
       user?: boolean;
+      /** The prefetches the document that started it holds
+       *  (`HtmlNavigationSource.prefetched`), one of which may answer it. */
+      prefetched?: readonly number[];
+      /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
+       *  rules that asked for it. */
+      prefetch?: { referrer: string | null; tags: string | null };
     } = {},
   ): Promise<DocumentResponse> {
+    // not where a service worker would hear the navigation now, which the
+    // prefetch went past (`serviceWorkers: false`)
+    if (
+      !post &&
+      options.prefetched?.length &&
+      !this._serviceWorkers?.controls(url)
+    ) {
+      const kept = await this._takePrefetched(url, options.prefetched);
+      if (kept) return kept;
+    }
     const scheme = schemeOf(url);
     if (scheme === 'file') {
       if (!this._files) {
@@ -1916,6 +1984,15 @@ export class HtmlNetwork {
       'accept-language': this._language,
     };
     const posting = post && (scheme === 'http' || scheme === 'https');
+    if (options.prefetch) {
+      headers['sec-purpose'] = 'prefetch';
+      if (options.prefetch.referrer) {
+        headers.referer = options.prefetch.referrer;
+      }
+      if (options.prefetch.tags) {
+        headers['sec-speculation-tags'] = options.prefetch.tags;
+      }
+    }
     if (posting) {
       headers['content-type'] = post.contentType;
       headers.origin = originOf(post.from);
@@ -1990,6 +2067,120 @@ export class HtmlNetwork {
       whole: this._observed(id, arriving(bodyOf(response, Infinity), stall)),
       hold: stall.hold,
     };
+  }
+
+  /** What has been prefetched (`prefetch`), by the number the document that
+   *  asked holds it by. */
+  private _prefetches = new Map<number, Prefetch>();
+  private _prefetchCount = 0;
+
+  /**
+   * Prefetch a document for a navigation the page expects to make
+   * (Speculation Rules, "prefetch"): it is asked for now, as a navigation
+   * is, with `Sec-Purpose: prefetch`, and kept, whole, for a navigation
+   * that names the number this answers in `HtmlNavigationSource.prefetched`
+   * — the document that asked, and no other. Its response is used for a
+   * navigation to its URL, or to one its `No-Vary-Search` says is the same,
+   * once, within five minutes; a navigation while it is on its way waits
+   * for it where the URL is its own or the rule's hint says it will be the
+   * same. One that fails, or answers other than 2xx, answers nothing.
+   */
+  prefetch(request: HtmlPrefetchRequest): number {
+    const key = ++this._prefetchCount;
+    const controller = new AbortController();
+    const record: Prefetch = {
+      url: request.url.split('#')[0],
+      hint: parseNoVarySearch(request.noVarySearchHint ?? null),
+      variance: null,
+      done: false,
+      until: Date.now() + PREFETCH_KEPT_MS,
+      response: this.document(request.url, controller.signal, null, {
+        initiator: request.initiator,
+        serviceWorkers: false,
+        prefetch: { referrer: request.referrer, tags: request.tags ?? null },
+      })
+        .then(async (response) => {
+          if (response.status < 200 || response.status > 299) return null;
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of response.body) chunks.push(chunk);
+          const bytes = concat(chunks);
+          const nvs =
+            response.headers?.find(
+              ([k]) => k.toLowerCase() === 'no-vary-search',
+            )?.[1] ?? null;
+          record.variance = parseNoVarySearch(nvs);
+          return { response, bytes };
+        })
+        .catch(() => null)
+        .finally(() => {
+          record.done = true;
+        }),
+    };
+    this._prefetches.set(key, record);
+    void record.response.then((kept) => {
+      if (!kept) this._prefetches.delete(key);
+    });
+    return key;
+  }
+
+  /** Whether a prefetch is in, or failed, by its number: a host that tells
+   *  a page of its status (`'ready'`, `'failure'`, or `'pending'`). */
+  async prefetchStatus(key: number): Promise<'ready' | 'failure'> {
+    const record = this._prefetches.get(key);
+    if (!record) return 'failure';
+    return (await record.response) ? 'ready' : 'failure';
+  }
+
+  /** The prefetch among `keys` that answers a navigation to `url`, taken
+   *  (HTML's "find a matching complete prefetch record" and its waiting
+   *  counterpart): its own URL first, then what its `No-Vary-Search` says
+   *  is the same, waiting for one still on its way where its URL or its
+   *  hint says it may be. */
+  private async _takePrefetched(
+    url: string,
+    keys: readonly number[],
+  ): Promise<DocumentResponse | null> {
+    const at = url.split('#')[0];
+    const now = Date.now();
+    const live: [number, Prefetch][] = [];
+    for (const key of keys) {
+      const record = this._prefetches.get(key);
+      if (!record) continue;
+      if (record.until < now) {
+        this._prefetches.delete(key);
+        continue;
+      }
+      live.push([key, record]);
+    }
+    const fits = (record: Prefetch): boolean =>
+      record.url === at ||
+      (!!record.variance && sameModuloSearch(record.url, at, record.variance));
+    // what is in first, then what is on its way and may be the one
+    const order = [
+      ...live.filter(([, r]) => r.done && fits(r)),
+      ...live.filter(
+        ([, r]) =>
+          !r.done && (r.url === at || sameModuloSearch(r.url, at, r.hint)),
+      ),
+    ];
+    for (const [key, record] of order) {
+      const kept = await record.response;
+      if (!kept || !fits(record) || !this._prefetches.has(key)) continue;
+      this._prefetches.delete(key);
+      const { response, bytes } = kept;
+      return {
+        ...response,
+        // at the address navigated to, which `No-Vary-Search` may have
+        // said is the prefetch's under another query, where no redirect
+        // took it elsewhere
+        url: response.redirected ? response.url : at,
+        body: once(bytes),
+        whole: once(bytes),
+        hold: undefined,
+        prefetched: true,
+      };
+    }
+    return null;
   }
 
   /**
@@ -2512,7 +2703,13 @@ export class HtmlNetwork {
       url,
       signal,
       options.post ?? null,
-      from ? { initiator: from.origin, user: from.user } : {},
+      from
+        ? {
+            initiator: from.origin,
+            user: from.user,
+            prefetched: from.prefetched,
+          }
+        : {},
     );
     const chunks: Uint8Array[] = [];
     for await (const chunk of response.body) chunks.push(chunk);
@@ -3145,6 +3342,8 @@ export function resourceResult(
       bytes: fetched.bytes,
       charset: fetched.charset ?? undefined,
       url: fetched.url,
+      // its `Referrer-Policy`, which what its rules ask for goes under
+      headers: fetched.headers,
     };
   }
   // what says where a font or a script came from, for what CORS lets

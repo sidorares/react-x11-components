@@ -185,3 +185,27 @@ metric('hyphens: none breaks at no soft hyphen, and manual does', async () => {
   });
   assert.equal(JSON.stringify(node.selectedText()), JSON.stringify(word));
 });
+
+test('line-break: loose breaks before centred punctuation and postfixes in Chinese and Japanese alone', () => {
+  // WPT's css-text-line-break-{de,ja}-{cpm,po,hyphens}-loose: a German or
+  // unknown-language text keeps them with what is before, as every browser does
+  for (const ch of ['・', '：', '‼', '°', '‵', '℉', '﹪', '〜']) {
+    const text = `本${ch}`;
+    assert.deepEqual(
+      places(text, [rule(text, { lineBreak: 'loose', cjk: true })]),
+      [1, 2],
+      `before U+${ch.codePointAt(0)!.toString(16)} in Japanese`,
+    );
+    assert.deepEqual(
+      places(text, [rule(text, { lineBreak: 'loose', cjk: false })]),
+      [2],
+      `not before U+${ch.codePointAt(0)!.toString(16)} in German`,
+    );
+  }
+  // the iteration marks and the leaders are broken before in any language
+  const marks = '本々';
+  assert.deepEqual(
+    places(marks, [rule(marks, { lineBreak: 'loose' })]),
+    [1, 2],
+  );
+});

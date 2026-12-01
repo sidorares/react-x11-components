@@ -72,6 +72,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       target: () => unknown;
       interactionId: () => number;
     }): unknown;
+    /** A response's `Server-Timing` metrics as an entry hands them out. */
+    serverTimings(records: unknown[] | null | undefined): unknown;
   };
 } {
   'use strict';
@@ -621,6 +623,21 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     Object.defineProperty(Performance.prototype, name, { enumerable: true });
   }
 
+  /** A response's `Server-Timing` metrics, as an entry hands them out:
+   *  frozen, one `PerformanceServerTiming` a metric. */
+  const serverTimings = (records: Any[] | null | undefined): Any =>
+    Object.freeze(
+      (records ?? []).map((m: Any) => {
+        const one = new PerformanceServerTiming(KEY);
+        slots.set(one, {
+          name: String(m.name),
+          duration: Number(m.duration) || 0,
+          description: String(m.description ?? ''),
+        });
+        return one;
+      }),
+    );
+
   return {
     interfaces: {
       Performance,
@@ -638,19 +655,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
         return performanceObject;
       },
       buffer: () => primary,
+      serverTimings,
       add(record) {
         const entry = new PerformanceResourceTiming(KEY);
-        const metrics = Object.freeze(
-          ((record.serverTiming as Any[]) ?? []).map((m: Any) => {
-            const one = new PerformanceServerTiming(KEY);
-            slots.set(one, {
-              name: String(m.name),
-              duration: Number(m.duration) || 0,
-              description: String(m.description ?? ''),
-            });
-            return one;
-          }),
-        );
+        const metrics = serverTimings(record.serverTiming as Any[]);
         slots.set(entry, {
           workerRouterEvaluationStart: 0,
           workerCacheLookupStart: 0,

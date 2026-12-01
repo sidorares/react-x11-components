@@ -250,3 +250,41 @@ metric(
     );
   },
 );
+
+metric(
+  'a multicol container trims the line each column starts with and ends with, which makes room for another',
+  async () => {
+    // a 40px line, two to a 70px column only once each loses its half
+    // leading at the column's top and foot (WPT's text-box-trim-multicol-*)
+    const doc = (trim: string) =>
+      '<style>body{margin:0} div{font:20px/2 monospace}</style>' +
+      `<div id="m" style="columns:4;column-fill:auto;column-gap:0;width:400px;height:70px;${trim}">` +
+      '<span id="a">x</span><br><span id="b">x</span><br>' +
+      '<span id="c">x</span><br><span id="d">x</span></div>';
+    const placed = async (trim: string) => {
+      const { node } = await render(doc(trim));
+      const el = view(node);
+      await act();
+      const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+      return { rect, top: rect('m').y };
+    };
+    const plain = await placed('');
+    assert.ok(
+      plain.rect('b').x > plain.rect('a').x + 50,
+      'untrimmed, a line to a column',
+    );
+    const { rect, top } = await placed('text-box-trim:trim-both');
+    assert.equal(rect('b').x, rect('a').x, 'two lines in the first column');
+    assert.equal(rect('d').x, rect('c').x, 'and two in the second');
+    assert.ok(rect('c').x > rect('a').x + 50, `${rect('c').x}`);
+    // the text of each column's first line at the column's top
+    for (const id of ['a', 'c']) {
+      assert.ok(Math.abs(rect(id).y - top) < 0.5, `${id}: ${rect(id).y}`);
+    }
+    // and nothing between a column's lines is trimmed
+    assert.ok(
+      Math.abs(rect('b').y - rect('a').y - 40) < 0.5,
+      `${rect('b').y - rect('a').y}`,
+    );
+  },
+);

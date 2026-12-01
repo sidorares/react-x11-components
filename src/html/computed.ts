@@ -541,7 +541,7 @@ export function cssomTransform(
  *  `matrix()`, or `matrix3d()` where it is no matrix of the plane. */
 function transformMatrixText(
   list: TransformFunction[],
-  box: UsedBox,
+  box: { width: number; height: number },
   scale: number,
 ): string {
   const only = {
@@ -570,6 +570,22 @@ function transformMatrixText(
   }
   const [a, b, c, d, e, f] = matrixOf(only, box.width, box.height);
   return `matrix(${[a, b, c, d, e / scale, f / scale].map(float6).join(', ')})`;
+}
+
+/** The size of a transform's reference box (`transformFrame` in layout):
+ *  the content box for `content-box` and `fill-box`, the border box for the
+ *  rest. */
+function referenceBoxOf(
+  box: UsedBox,
+  which: string | undefined,
+): { width: number; height: number } {
+  if (which !== 'content-box' && which !== 'fill-box') return box;
+  const [bt, br, bb, bl] = box.border;
+  const [pt, pr, pb, pl] = box.padding;
+  return {
+    width: Math.max(0, box.width - bl - br - pl - pr),
+    height: Math.max(0, box.height - bt - bb - pt - pb),
+  };
 }
 
 function primitiveText(fn: Primitive, scale: number): string {
@@ -1553,6 +1569,7 @@ function cssomAt(
     direction: style.direction,
     'writing-mode': style.writingMode,
     'text-orientation': style.textOrientation,
+    'text-combine-upright': style.textCombineUpright,
     'list-style-type': listStyleTypeText(style.listStyleType),
     'min-width': minSizeText(
       style.minWidth,
@@ -1644,7 +1661,11 @@ function cssomAt(
     !style.transform || unrendered
       ? 'none'
       : box
-        ? transformMatrixText(style.transform, box, scale)
+        ? transformMatrixText(
+            style.transform,
+            referenceBoxOf(box, style.passive['transform-box']),
+            scale,
+          )
         : cssomTransform(style.transform, scale);
   // and the transforms of their own, as they compute (CSS Transforms 2,
   // 5): what is left at its initial value at the end left out
@@ -2391,20 +2412,16 @@ function backgroundSizeText(
     : `${len(size[0], scale)} ${len(size[1], scale)}`;
 }
 
-/** A background longhand's values, one for each layer an image has, each
- *  list taken in turn and over again as a layer's image does. */
+/** A background longhand's values, as many as it was given: its computed
+ *  value is its own list, however many layers `background-image` makes
+ *  (CSS Backgrounds 3, 2.2), as Firefox and Safari read it. */
 function eachLayer<T>(
-  all: Record<string, string>,
+  _all: Record<string, string>,
   list: readonly T[] | null,
   one: T,
   text: (value: T) => string = String,
 ): string {
-  const layers = splitCommas(all['background-image']).length;
-  const out: string[] = [];
-  for (let i = 0; i < layers; i += 1) {
-    out.push(text(list ? list[i % list.length] : one));
-  }
-  return out.join(', ');
+  return (list ?? [one]).map(text).join(', ');
 }
 
 /** The first layer's position, which a style keeps apart from the list. */
@@ -2612,10 +2629,11 @@ const SHORTHANDS: Record<string, Composer> = {
     eachLayer(all, style.backgroundOrigins, style.backgroundOrigin),
   'background-repeat': (all, style) =>
     eachLayer(all, style.backgroundRepeats, style.backgroundRepeat, repeatText),
-  // a height of `auto` is left out, which the shorthand writes
+  // a width with no height reads with its `auto`, as the property's own
+  // grammar keeps both (CSS Backgrounds 3, 3.9)
   'background-size': (all, style, scale) =>
     eachLayer(all, style.backgroundSizes, style.backgroundSize, (size) =>
-      backgroundSizeText(size, scale).replace(/^(?!auto)(\S+) auto$/, '$1'),
+      backgroundSizeText(size, scale),
     ),
   'background-position': (all, style, scale) =>
     eachLayer(

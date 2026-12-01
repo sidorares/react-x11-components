@@ -122,3 +122,37 @@ import { scriptedPage } from './harness.js';
     assert.equal(await page.until('out'), 'one|two|committed');
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a change to the schema checks for an upgrade, then that it is active, then its arguments',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'var r = [];' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'var open = indexedDB.open("schema", 1);' +
+        'open.onupgradeneeded = function () {' +
+        '  var db = open.result;' +
+        '  var s = db.createObjectStore("s");' +
+        '  s.createIndex("i", "x");' +
+        '  r.push(threw(function () { db.createObjectStore("s", { keyPath: "not valid" }); }));' +
+        '  open.transaction.abort();' +
+        '  r.push(' +
+        '    threw(function () { db.createObjectStore("t", { keyPath: "-bad-" }); }),' +
+        '    threw(function () { db.deleteObjectStore("nothing"); }),' +
+        '    threw(function () { s.deleteIndex("i"); }),' +
+        '    threw(function () { s.index("i"); })' +
+        '  );' +
+        '};' +
+        'open.onerror = function () {' +
+        '  r.push(threw(function () { open.result; }));' +
+        '  console.log("out " + r.join("|"));' +
+        '};' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      'SyntaxError|TransactionInactiveError|TransactionInactiveError|InvalidStateError|InvalidStateError|none',
+    );
+  },
+);
