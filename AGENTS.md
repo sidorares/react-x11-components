@@ -9520,7 +9520,12 @@ a spanner's is the container, and what is positioned in it is not in the
 blocks it was laid out through. And **nothing a row lays out may be kept
 across rows**: a block is laid out once a row with other children, so
 nothing in a multicol container is kept (`inMulticol`), which this stands
-on.
+on. A block a spanner breaks that has a height of its own takes in each
+row only as much of it as what it holds there needs, and in its last row
+what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
+broken box's height: **anything that lays a box a spanner breaks out a row
+at a time keeps `consumed` up to date**, or each row's columns are as tall
+as all of it.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**

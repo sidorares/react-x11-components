@@ -5588,6 +5588,8 @@ function layoutRows(
       first: number;
       last: number;
       strip: { x: number; y: number; width: number; bottom: number } | null;
+      /** How much of its height the rows before took (`ROW_HEIGHT`). */
+      consumed: number;
     }
   >();
   for (const [b, slice] of slices) {
@@ -5599,6 +5601,7 @@ function layoutRows(
       first: slice.first,
       last: slice.last,
       strip: null,
+      consumed: 0,
     });
   }
   const all = box.children;
@@ -5625,6 +5628,10 @@ function layoutRows(
         if (r < piece.first || r > piece.last) continue;
         b.children = slices.get(b)!.rows[r] ?? [];
         CUT_EDGES.set(b, { top: r > piece.first, bottom: r < piece.last });
+        ROW_HEIGHT.set(b, {
+          consumed: piece.consumed,
+          last: r === piece.last,
+        });
       }
       if (row.length) {
         const set = row.some(
@@ -5652,6 +5659,7 @@ function layoutRows(
         // (`setStripPlace`): here, before the columns move it
         for (const [b, piece] of broken) {
           if (r < piece.first || r > piece.last) continue;
+          piece.consumed += b.height;
           for (const child of b.children) {
             if (child.outOfFlow && child.staticPosition?.from === b) {
               rowStatics.push([child, b, b.y]);
@@ -5719,6 +5727,7 @@ function layoutRows(
     for (const [b, piece] of broken) {
       b.children = piece.children;
       CUT_EDGES.delete(b);
+      ROW_HEIGHT.delete(b);
     }
   }
   // each box a spanner broke: as one rect around its pieces, as a box a
@@ -5798,6 +5807,18 @@ interface CutPiece {
  *  Its top edges in its first row of columns and its bottom ones in its
  *  last, as `box-decoration-break: slice` has them (CSS Fragmentation 3). */
 const CUT_EDGES = new WeakMap<Box, { top: boolean; bottom: boolean }>();
+
+/**
+ * A box a spanner breaks that has a height of its own, laid out a row of
+ * columns at a time (`layoutRows`): what of that height the rows before
+ * took, and whether this is its last. Each row's part is as tall as what
+ * it holds there, as far as the height leaves, and the last takes what is
+ * left of it, as Blink consumes a fragmented box's block size (CSS
+ * Fragmentation 3, 5.2): the whole height in every row made each row's
+ * columns as tall as all of it (WPT's css-multicol/
+ * multicol-span-all-children-height-004a).
+ */
+const ROW_HEIGHT = new WeakMap<Box, { consumed: number; last: boolean }>();
 
 /** What a row of columns made of a box a spanner is in: its pieces in that
  *  row — the ones a column break made of it, or the box — and its edges as
@@ -7079,6 +7100,12 @@ export function finishHeight(box: Box, contentHeight: number): void {
   // Tables 3, "computing the table height"): `max-height: 0` ended a
   // table's box at its padding, over its rows
   box.height = box.kind === 'table' ? Math.max(clamped, content) : clamped;
+  // in a row of columns a spanner ends, its part of that height
+  const row = specified !== null && columned.any ? ROW_HEIGHT.get(box) : null;
+  if (row) {
+    const left = Math.max(0, box.height - row.consumed);
+    box.height = row.last ? left : Math.min(content, left);
+  }
 }
 
 /**

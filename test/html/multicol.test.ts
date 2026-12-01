@@ -3440,3 +3440,22 @@ test('a box broken across columns goes on past the foot of a column as far as wh
     [50, 0, 50, 100],
   ]);
 });
+
+test('a block with a height of its own that spanners break takes in each row only what it holds there, and what is left in its last', async () => {
+  // Chromium's: the 450px block's 200px before each spanner is balanced
+  // into two columns of 100px, and its last row is the 50px left
+  const { node } = await render(
+    '<style>body{margin:0}.b{height:200px}.s{column-span:all;height:50px}' +
+      '</style><div id="m" style="column-count:2;width:400px">' +
+      '<div style="height:450px"><div class="b"></div>' +
+      '<div class="s" id="s1"></div><div class="b"></div>' +
+      '<div class="s" id="s2"></div><div class="b"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  const top = boxOf(el, 'm').y;
+  assert.deepStrictEqual(
+    [boxOf(el, 's1').y - top, boxOf(el, 's2').y - top],
+    [100, 250],
+  );
+});
