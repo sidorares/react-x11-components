@@ -14061,8 +14061,9 @@ export function installDom(
     // 4.9.1), which keeps it trusted as it is prepared
     set text(v: Any) {
       const text = trustedString(v, 'TrustedScript', 'HTMLScriptElement text');
-      call('setText', this._id, text);
+      // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get textContent(): Any {
       return call('text', this._id);
@@ -14072,8 +14073,9 @@ export function installDom(
         v === null
           ? ''
           : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
-      call('setText', this._id, text);
+      // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get innerText(): Any {
       return super.innerText;
