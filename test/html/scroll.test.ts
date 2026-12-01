@@ -1457,6 +1457,26 @@ test('overflow: overlay is auto, the legacy name every engine still reads', asyn
   });
 });
 
+test('overflow: clip beside an axis that scrolls clips as hidden does and computes to clip', async () => {
+  // CSS Overflow 3, 3.1, as every engine reads it now (WPT's
+  // css-overflow/parsing/overflow-computed): `auto clip` is `auto clip`,
+  // where it read `auto hidden`; the box is still a scroll container
+  const tall = '<div style="height:200px;width:200px"></div>';
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}div[id]{width:100px;height:50px}</style>' +
+      `<div id="a" style="overflow:auto clip">${tall}</div>` +
+      `<div id="b" style="overflow:clip hidden">${tall}</div>` +
+      `<div id="c" style="overflow:visible clip">${tall}</div>`,
+    300,
+  );
+  const read = (id: string) => node.computedStyle(el(node, id))?.overflow;
+  assert.equal(read('a'), 'auto clip');
+  assert.equal(read('b'), 'clip hidden');
+  assert.equal(read('c'), 'visible clip');
+  const state = node.scrollStateOf(el(node, 'a'));
+  assert.deepEqual([state?.height, state?.clientHeight], [200, 50]);
+});
+
 test('a scroll is told once it is drawn, by the element that scrolled', async () => {
   const told: string[] = [];
   await renderX11(
@@ -1539,6 +1559,32 @@ test('a sticky box taller than what its top and bottom leave gives way at its bo
     await act();
     const top = node.elementRect(el(node, 't'))!.y + y;
     assert.equal(Math.round(top), want, `scrolled to ${y}`);
+  }
+});
+
+test('a sticky box across a right-to-left containing block gives way at its left inset, the end there', async () => {
+  // the inset at the end of the containing block's direction is reduced
+  // (CSS Position 3, 3.4), and across a right-to-left one that is the left
+  // (WPT's position-sticky-horizontal-rtl-overconstrained, its numbers)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{width:100px;overflow:auto;position:relative}' +
+      '.c{display:flex;position:relative;width:600px;direction:rtl}' +
+      '.p{width:200px;height:100px;flex:none}#t{position:sticky;left:0;' +
+      'right:0;width:200px;height:100px;flex:none;direction:ltr}</style>' +
+      '<div id="s"><div class="c"><div class="p"></div><div id="t"></div>' +
+      '<div class="p"></div></div></div>',
+    300,
+  );
+  for (const [x, want] of [
+    [0, 0],
+    [180, 80],
+    [220, 120],
+    [500, 400],
+  ]) {
+    node.scrollElementTo(el(node, 's'), { x });
+    await act();
+    const left = node.elementRect(el(node, 't'))!.x + x;
+    assert.equal(Math.round(left), want, `scrolled to ${x}`);
   }
 });
 

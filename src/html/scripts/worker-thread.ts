@@ -4,6 +4,7 @@
 // posts arrives as text and is made again here; what this posts, and what
 // it fetches, goes to the page process, whose network the browser's policy
 // is kept by.
+import { trustworthy } from '../fetch-metadata.js';
 import { referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
@@ -684,6 +685,12 @@ const engine = new ScriptEngine(host.bridge, {
     // main fetch, step 4)
     const asked = host.csp.upgrade(url);
     if (dynamic && !host.csp.request({ url: asked, destination })) return null;
+    // a script from a secure context is blockable mixed content, at its
+    // first hop as at each a redirect makes (Mixed Content 2, 4.3)
+    const mixed = host.prohibitsMixedContent();
+    if (mixed && /^(http|ws):/i.test(asked) && !trustworthy(asked)) {
+      return null;
+    }
     try {
       const response = await fetchThrough(
         {
@@ -697,6 +704,9 @@ const engine = new ScriptEngine(host.bridge, {
           mode: 'cors',
           credentials: init.credentials ?? 'same-origin',
           destination,
+          // a script, which Mixed Content blocks at each hop a redirect
+          // makes from a worker of a secure context (Mixed Content 2, 4.3)
+          ...(mixed && { blockInsecureHops: true }),
         },
         new AbortController().signal,
       );
