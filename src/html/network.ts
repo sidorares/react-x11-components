@@ -60,6 +60,11 @@ import {
 import type { CookieJar } from './cookies.js';
 import type { HtmlServiceWorkers } from './service-workers.js';
 import { downloadName } from './download.js';
+import {
+  DictionaryStore,
+  dictionaryResponse,
+  withDictionary,
+} from './compression-dictionary.js';
 import type { HtmlDownloadRequest, HtmlDownloadSource } from './download.js';
 import {
   cacheControl,
@@ -112,7 +117,11 @@ import type { HtmlNavigationSource } from './popups.js';
 import { parseNoVarySearch, sameModuloSearch } from './no-vary-search.js';
 import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
-import { corsCheck, redirectTainted } from './scripts/fetch-hops.js';
+import {
+  corsCheck,
+  locationText,
+  redirectTainted,
+} from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
@@ -741,6 +750,8 @@ export class HtmlNetwork {
   private _language: string;
   private _userAgent: string;
   private readonly _transport: HtmlTransport | null;
+  /** The compression dictionaries responses registered (RFC 9842). */
+  private readonly _dictionaries = new DictionaryStore();
   private readonly _http2: boolean;
   private readonly _threadSetup: string | null;
   private readonly _files: boolean;
@@ -939,15 +950,31 @@ export class HtmlNetwork {
     url: string,
     timed: Parameters<HtmlTransport>[1] & { clock?: ResourceClock },
   ): Promise<ResponseLike> {
-    const { clock, ...init } = timed;
-    if (!clock) return this._sendNow(url, init);
+    const { clock, ...asked } = timed;
+    // a dictionary kept for the URL is said, and a response coded against
+    // it decoded with it (`compression-dictionary.ts`)
+    const dictionary = this._dictionaries.forRequest(url, asked.headers);
+    const init = dictionary
+      ? { ...asked, headers: withDictionary(asked.headers, dictionary) }
+      : asked;
+    const requestTime = Date.now();
+    const answered = (response: ResponseLike) =>
+      dictionaryResponse(
+        this._dictionaries,
+        url,
+        init.headers,
+        response,
+        dictionary,
+        requestTime,
+      );
+    if (!clock) return answered(await this._sendNow(url, init));
     const hop: ResourceHop = { url, sent: timingNow() };
     clock.hops.push(hop);
     const response = await this._sendNow(url, init);
     hop.answered = timingNow();
     hop.status = response.status;
     hop.headers = [...response.headers.entries()];
-    return response;
+    return answered(response);
   }
 
   private async _sendNow(
@@ -1175,7 +1202,8 @@ export class HtmlNetwork {
       if (sending) {
         sending.jar.store(at, setCookies(response.headers), sending.context);
       }
-      const location = response.headers.get('location');
+      const field = response.headers.get('location');
+      const location = field === null ? null : locationText(field);
       if (manual || !REDIRECTS.has(response.status) || location === null) {
         const landed = response.url || at;
         return answered(
@@ -1858,6 +1886,7 @@ export class HtmlNetwork {
     const reload = !!had && had.requestTime < this._clearedAt;
     const stored = had && !reload && varyMatches(had, headers) ? had : null;
     if (stored && isFresh(stored, Date.now())) {
+      this._dictionaries.registerKept(url, stored, headers);
       const fetched = fetchedOf(url, stored);
       if (clock) {
         clock.cache = 'disk';
@@ -2494,6 +2523,7 @@ export class HtmlNetwork {
         cache === 'only-if-cached' ||
         (cache === 'default' && freshFor(kept, now, headers)))
     ) {
+      this._dictionaries.registerKept(request.url, kept, headers);
       return this._fromCache(id, request, kept, 'disk');
     }
     if (caching && cache === 'only-if-cached') {

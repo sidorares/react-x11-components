@@ -2666,6 +2666,18 @@ metric(
   },
 );
 
+test('a CDATA section the input ends in is its text in a drawing, and a comment that starts with one stays a comment', () => {
+  documentHolds([
+    ['<svg><![CDATA[foo', 'html(head() body(s:svg("foo")))'],
+    ['<svg><![CDATA[', 'html(head() body(s:svg()))'],
+    ['<svg><![CDATA[]]', 'html(head() body(s:svg("]]")))'],
+    ['<svg><![CDATA[</svg>a', 'html(head() body(s:svg("</svg>a")))'],
+    ['<math><![CDATA[x', 'html(head() body(m:math("x")))'],
+    ['<svg><!--[CDATA[foo', 'html(head() body(s:svg(#"[CDATA[foo")))'],
+    ['<p><![CDATA[foo', 'html(head() body(p(#"[CDATA[foo")))'],
+  ]);
+});
+
 test('a doctype the input ends in is emitted, and puts the document in quirks mode', () => {
   for (const markup of ['<!DOCTYPE', '<!DOCTYPE html pu', '<!doctype html']) {
     const source = new HtmlSource();

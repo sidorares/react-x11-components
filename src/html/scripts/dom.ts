@@ -38224,7 +38224,7 @@ export function installDom(
     }
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
-    else if (tag === 'ArrayBuffer') out = value.slice(0);
+    else if (tag === 'ArrayBuffer') out = copiedBuffer(value);
     else if (ArrayBuffer.isView(value)) {
       const buffer = structuredCopy(value.buffer, seen);
       const View = value.constructor as Any;
@@ -38671,6 +38671,16 @@ export function installDom(
    * token its frames come back with (`canvasRoutes`), and an `ImageBitmap`
    * as its pixels, each given up here once nothing has thrown.
    */
+  /** An `ArrayBuffer` copied for a clone in this realm, a resizable one as
+   *  far as it may grow, which `slice` does not keep. */
+  const copiedBuffer = (value: Any): Any => {
+    if (!value.resizable) return value.slice(0);
+    const out = new (ArrayBuffer as Any)(value.byteLength, {
+      maxByteLength: value.maxByteLength,
+    });
+    new Uint8Array(out).set(new Uint8Array(value));
+    return out;
+  };
   const serializeClone = (
     value: Any,
     moved?: Set<Any>,
@@ -38851,7 +38861,14 @@ export function installDom(
         return { i: index, t: 'R', s: v.source, f: v.flags };
       }
       if (tag === 'ArrayBuffer') {
-        return { i: index, t: 'B', b: bytesOf(new Uint8Array(v)) };
+        // a resizable one stays one, as far as it may grow (HTML 2.7.3,
+        // StructuredSerializeInternal, step 13)
+        return {
+          i: index,
+          t: 'B',
+          b: bytesOf(new Uint8Array(v)),
+          ...((v as Any).resizable && { m: (v as Any).maxByteLength }),
+        };
       }
       if (ArrayBuffer.isView(v)) {
         return {
@@ -39143,9 +39160,17 @@ export function installDom(
         case 'R':
           out = new RegExp(v.s, v.f);
           break;
-        case 'B':
-          out = bytesOfBase64(v.b).buffer;
+        case 'B': {
+          const bytes = bytesOfBase64(v.b);
+          if (v.m === undefined) out = bytes.buffer;
+          else {
+            out = new (ArrayBuffer as Any)(bytes.length, {
+              maxByteLength: v.m,
+            });
+            new Uint8Array(out).set(bytes);
+          }
           break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);
@@ -47533,6 +47558,51 @@ export function installDom(
     others();
   };
 
+  /**
+   * HTML's ancestor revealing algorithm (6.1): what hides `target` until it
+   * is found, collected first, from it up the flat tree — a `<details>` it is
+   * in the content of, which opens, and an element of `hidden=until-found`,
+   * which hears `beforematch` and is shown — then revealed in that order,
+   * each step stopping where what a page's handler did left it no longer
+   * so. An element that is both is opened, then shown.
+   */
+  const revealAncestors = (target: Any): void => {
+    const reveal: [Any, 'details' | 'hidden'][] = [];
+    for (let at = target; ;) {
+      const parent = at.assignedSlot ?? at.parentNode;
+      const up = parent instanceof ShadowRoot ? parent.host : parent;
+      if (!up || up.nodeType !== 1) {
+        if (untilFound(at)) reveal.push([at, 'hidden']);
+        break;
+      }
+      if (untilFound(at)) reveal.push([at, 'hidden']);
+      // slotted into a details' second slot: in its content, not its summary
+      if (
+        up instanceof HTMLDetailsElement &&
+        !(
+          at instanceof HTMLElement &&
+          at.localName === 'summary' &&
+          up.querySelector(':scope > summary') === at
+        )
+      ) {
+        reveal.push([up, 'details']);
+      }
+      at = up;
+    }
+    for (const [el, kind] of reveal) {
+      if (!el.isConnected) return;
+      if (kind === 'details') {
+        if (!el.hasAttribute('open')) el.setAttribute('open', '');
+        continue;
+      }
+      if (!untilFound(el)) return;
+      dispatch(el, asTrusted(new Event('beforematch', { bubbles: true })));
+      el.removeAttribute('hidden');
+    }
+  };
+  const untilFound = (el: Any): boolean =>
+    el.nodeType === 1 &&
+    asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (doc: Any, url: string): boolean => {
@@ -47543,7 +47613,9 @@ export function installDom(
     const el =
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`));
-    if (el) el.scrollIntoView?.();
+    // what hides it until it is found is revealed first (7.4.6.4, step 3)
+    if (el) revealAncestors(el);
+    if (el?.isConnected) el.scrollIntoView?.();
     else if ((!name || name.toLowerCase() === 'top') && doc === document) {
       G.scrollTo?.(0, 0);
     }
@@ -58377,6 +58449,22 @@ export function installDom(
     ev.isTrusted = true;
     if (!dispatch(windowTarget, ev)) return true;
     bridge('log', 'error', `Uncaught (in promise) ${describe(reason).text}`);
+    return true;
+  });
+
+  // one of them has a handler now: `rejectionhandled`, which nothing
+  // cancels (HTML 8.1.6.3)
+  entry('__handled', () => {
+    const reason = G.__thrown;
+    const promise = G.__promise;
+    G.__thrown = undefined;
+    G.__promise = undefined;
+    const ev = new PromiseRejectionEvent('rejectionhandled', {
+      promise,
+      reason,
+    });
+    ev.isTrusted = true;
+    dispatch(windowTarget, ev);
     return true;
   });
 

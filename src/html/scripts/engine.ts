@@ -649,6 +649,16 @@ const onRejection: RejectionListener = (reason, promise) => {
 };
 
 /**
+ * A page's promise the page was told of as unhandled that has a handler
+ * now (HTML 8.1.6.3, "HostPromiseRejectionTracker", "handle"): the runtime
+ * tells it of a promise it told `unhandledRejection` of, which is HTML's
+ * outstanding rejected promises, and the page hears `rejectionhandled`.
+ */
+const onHandled = (promise: Promise<unknown>): void => {
+  ENGINES.get(Object.getPrototypeOf(promise) as object)?.handled(promise);
+};
+
+/**
  * A promise a muted script rejects is none of the page's to hear (HTML
  * 8.1.6.3, "HostPromiseRejectionTracker": a running script whose errors are
  * muted reports nothing). The runtime tells every rejection after the task it
@@ -691,6 +701,9 @@ function watchRejections(): void {
   }
   if (!process.listeners('unhandledRejection').includes(onRejection)) {
     process.on('unhandledRejection', onRejection);
+  }
+  if (!process.listeners('rejectionHandled').includes(onHandled)) {
+    process.on('rejectionHandled', onHandled);
   }
 }
 
@@ -2318,7 +2331,40 @@ export class ScriptEngine {
     } catch {
       return;
     }
+    if (typeof promise === 'object' && promise) {
+      this._outstanding.set(promise, reason);
+    }
     this.call('__rejected', null);
+  }
+
+  /** The page's promises it was told were rejected unhandled, with their
+   *  reasons: HTML's outstanding rejected promises weak set. */
+  private readonly _outstanding = new WeakMap<object, unknown>();
+
+  /** One of them has a handler now: told in the page as
+   *  `rejectionhandled`, in a task of its own (HTML 8.1.6.3). */
+  handled(promise: object): void {
+    if (!this._outstanding.has(promise)) return;
+    const reason = this._outstanding.get(promise);
+    this._outstanding.delete(promise);
+    setTimeout(() => {
+      if (this._broken || this._disposed) return;
+      if (this._held) {
+        this._held.push(() => this._tellHandled(promise, reason));
+        return;
+      }
+      this._tellHandled(promise, reason);
+    }, 0);
+  }
+
+  private _tellHandled(promise: object, reason: unknown): void {
+    try {
+      (this._context as Record<string, unknown>).__thrown = reason;
+      (this._context as Record<string, unknown>).__promise = promise;
+    } catch {
+      return;
+    }
+    this.call('__handled', null);
   }
 
   /**

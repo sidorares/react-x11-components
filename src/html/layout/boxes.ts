@@ -6841,12 +6841,13 @@ const LETTER_UNIT = /[\p{L}\p{N}]/u;
 
 /**
  * What does not end a word (UAX #29): a combining mark, and the
- * punctuation that joins letters into one — `x.y`, `don't`, `a:b`. Any
+ * punctuation that joins letters into one — `x.y`, `don't`, `a:b`, and a
+ * connector, `foo_bar`, which is `Foo_bar`. Any
  * other character that is not a letter or a number is between words: a
  * space, a no-break space, a hyphen, a bracket.
  */
 const IN_WORD =
-  /[\p{M}'.:\u00b7\u0387\u05f4\u2018\u2019\u2024\u2027\ufe13\ufe52\ufe55\uff07\uff0e\uff1a]/u;
+  /[\p{M}\p{Pc}'.:\u00b7\u0387\u05f4\u2018\u2019\u2024\u2027\ufe13\ufe52\ufe55\uff07\uff0e\uff1a]/u;
 
 /**
  * `text-transform: capitalize` (CSS Text 3, 2.1): the first letter or
@@ -6914,6 +6915,11 @@ function titleCase(ch: string): string {
     return String.fromCharCode(cp + 9);
   }
   if (cp === 0x1fbc || cp === 0x1fcc || cp === 0x1ffc) return ch;
+  // Georgian's Mkhedruli is its own title case, where its upper case is
+  // Mtavruli (Unicode 11, SpecialCasing)
+  if ((cp >= 0x10d0 && cp <= 0x10fa) || (cp >= 0x10fd && cp <= 0x10ff)) {
+    return ch;
+  }
   const upper = ch.toUpperCase();
   if (upper.length <= ch.length) return upper;
   const first = String.fromCodePoint(upper.codePointAt(0)!);
@@ -6937,7 +6943,7 @@ export function letteredAfter(text: string, lettered: boolean): boolean {
       ) {
         return true;
       }
-      if (c === 0x27 || c === 0x2e || c === 0x3a) continue;
+      if (c === 0x27 || c === 0x2e || c === 0x3a || c === 0x5f) continue;
       return false;
     }
     // a low surrogate is read with the high one before it

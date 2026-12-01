@@ -279,6 +279,7 @@ import {
   COLUMN_LINES,
   COLUMN_PIECES,
   COLUMN_ROWS,
+  BROKEN_BY,
   CUT_BLOCKS,
   GENERATED_FROM,
   COLUMN_BOXES,
@@ -24237,6 +24238,29 @@ function deepestAt(
         y >= child.y &&
         y < child.y + child.height;
     const own = inside && hasRect(child);
+    // a block an inline box broke around is in that box, which has a
+    // fragment around it across the box it is in and as tall as its border
+    // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
+    // box's, as Blink's block-in-inline and Gecko's anonymous block have them
+    const broken = clipped.length === 0 ? BROKEN_BY.get(child) : undefined;
+    const around = child.parent;
+    if (
+      broken?.el &&
+      around &&
+      y >= child.y &&
+      y < child.y + child.height &&
+      x >= around.x &&
+      x < around.x + around.width
+    ) {
+      take(
+        broken.el,
+        broken.style,
+        [...context, HIT_BLOCK],
+        false,
+        null,
+        broken,
+      );
+    }
     if (!own) {
       const left = bounds ? bounds.x : child.boundsX;
       const reach = bounds ? bounds.y : child.boundsY;

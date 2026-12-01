@@ -15378,14 +15378,25 @@ function restick(box: Box, port: Box): boolean {
     cbw = Math.max(cbw, state.width - port.padLeft - port.padRight);
     cbh = Math.max(cbh, state.height - port.padTop - port.padBottom);
   }
+  // the scrollport less the container's padding (CSS Position 3, 3.4,
+  // "sticky view rectangle"): a header stuck to `top: 0` in a list with
+  // padding stands below the padding
   return placeSticky(
     box,
     cb,
     port,
-    port.x + port.borderLeft,
-    port.y + port.borderTop,
-    port.width - port.borderLeft - port.borderRight,
-    port.height - port.borderTop - port.borderBottom,
+    port.x + port.borderLeft + port.padLeft,
+    port.y + port.borderTop + port.padTop,
+    port.width -
+      port.borderLeft -
+      port.borderRight -
+      port.padLeft -
+      port.padRight,
+    port.height -
+      port.borderTop -
+      port.borderBottom -
+      port.padTop -
+      port.padBottom,
     cbx,
     cby,
     cbw,

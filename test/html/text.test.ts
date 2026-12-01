@@ -633,6 +633,33 @@ metric(
 );
 
 metric(
+  'a percentage offset and thickness read back as percentages, and an inherited offset is of the size of the box it is used in',
+  async () => {
+    // CSS Text Decoration 4, 2.4 and 2.5: both compute to the percentage
+    // of the font size, with lengths made absolute, so a child of another
+    // size resolves the offset it inherits against its own size
+    const { node } = await render(
+      '<style>body{margin:0;font:20px sans-serif}p{margin:0}</style>' +
+        '<p id="a" style="text-underline-offset:50%;' +
+        'text-decoration-thickness:calc(20% - 2px)">' +
+        '<u id="u" style="font-size:40px">big</u></p>' +
+        '<p id="b" style="text-underline-offset:calc(2em - 50%)"></p>',
+    );
+    const el = view(node);
+    const read = (id: string, name: string) =>
+      el.computedStyle(findById(el.document, id)!)![name];
+    assert.equal(read('a', 'text-underline-offset'), '50%');
+    assert.equal(read('a', 'text-decoration-thickness'), 'calc(20% - 2px)');
+    assert.equal(read('u', 'text-underline-offset'), '50%');
+    assert.equal(read('b', 'text-underline-offset'), 'calc(-50% + 40px)');
+    const box = boxOf(el, 'u') as unknown as {
+      style: { underlineOffset: number | null };
+    };
+    assert.equal(box.style.underlineOffset, 20, 'half of 40px');
+  },
+);
+
+metric(
   "an underline is as thick as its box's font size makes it, and as clear of the baseline",
   async () => {
     // `text-decoration-thickness: auto` and `text-underline-offset: auto`
