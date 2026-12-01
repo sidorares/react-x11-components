@@ -3364,28 +3364,6 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
-test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
-  const doc = await hosted(
-    '<p id="out"></p><script>' +
-      'fetch("q?\u00DF").then(function (r) { document.getElementById("out").textContent = r.url; });' +
-      '</script>',
-    {
-      answer: (request) => ({
-        url: request.url,
-        status: 200,
-        statusText: 'OK',
-        redirected: false,
-        headers: [],
-        body: '',
-      }),
-      charset: 'windows-1252',
-    },
-  );
-  const text = await settled(doc, 'out', (t) => t !== '');
-  assert.ok(text.endsWith('/q?%C3%9F'), text);
-  assert.ok(doc.fetched[0].url.endsWith('/q?%C3%9F'), doc.fetched[0].url);
-});
-
 test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -3637,6 +3615,28 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
       ],
     ],
   );
+});
+
+test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'fetch("q?\u00DF").then(function (r) { document.getElementById("out").textContent = r.url; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+      charset: 'windows-1252',
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text.endsWith('/q?%C3%9F'), text);
+  assert.ok(doc.fetched[0].url.endsWith('/q?%C3%9F'), doc.fetched[0].url);
 });
 
 test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
