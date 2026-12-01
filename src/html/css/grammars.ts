@@ -564,6 +564,34 @@ function textWrap(word: string): string | null {
   return parts.filter(Boolean).join(' ') || 'wrap';
 }
 
+/** `aspect-ratio` (CSS Sizing 4, 7.1) as `el.style` keeps it: `auto`, a
+ *  `<ratio>` of both its numbers, a lone one over 1, or both, `auto`
+ *  first, whichever order they were written in. */
+function aspectRatio(word: string): string | null {
+  const words = splitValue(word);
+  let auto = false;
+  const rest: string[] = [];
+  for (const w of words) {
+    if (/^auto$/i.test(w)) {
+      if (auto) return null;
+      auto = true;
+    } else rest.push(w);
+  }
+  if (!rest.length) return auto ? 'auto' : null;
+  if (auto && !/^auto$/i.test(words[0]) && !/^auto$/i.test(words.at(-1)!)) {
+    return null;
+  }
+  const halves = rest.join(' ').split('/');
+  if (halves.length > 2) return null;
+  const parts = halves.map((half) => {
+    const w = half.trim();
+    return w.startsWith('-') ? null : numberOf(w);
+  });
+  if (parts.some((part) => part === null)) return null;
+  const ratio = `${parts[0]} / ${parts[1] ?? '1'}`;
+  return auto ? `auto ${ratio}` : ratio;
+}
+
 /** The properties read here, by name. */
 export const GRAMMARS: Readonly<
   Record<string, (word: string) => string | null | undefined>
@@ -572,6 +600,7 @@ export const GRAMMARS: Readonly<
   // a `<position>` of CSS Values 4, which has no three-value form
   'object-position': (word) => positionSpecified(splitValue(word)),
   'object-fit': objectFit,
+  'aspect-ratio': aspectRatio,
   'font-synthesis': fontSynthesis,
   'font-style': fontStyle,
   'text-decoration-line': textDecorationLine,
