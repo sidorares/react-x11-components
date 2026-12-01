@@ -10255,10 +10255,12 @@ export function installDom(
       return old;
     }
     cloneNode(deep = false): Any {
-      if (this.nodeType === 9 || !registriesMatterNow()) {
-        return wrap(call('clone', this._id, !!deep));
-      }
-      return copyOf('clone', this, !!deep, null, this.ownerDocument);
+      const copy =
+        this.nodeType === 9 || !registriesMatterNow()
+          ? wrap(call('clone', this._id, !!deep))
+          : copyOf('clone', this, !!deep, null, this.ownerDocument);
+      keepCloned(this, copy, !!deep);
+      return copy;
     }
     /** Adjacent texts made one, and empty ones taken out (DOM 4.4). */
     normalize(): void {
@@ -15968,6 +15970,25 @@ export function installDom(
   const RealmDate = Date;
 
   const BOX_TYPES = new Set(['checkbox', 'radio']);
+  /**
+   * What the facade keeps of an input that its copy keeps too (HTML
+   * 4.10.5, the input element's cloning steps): a checkedness a script set
+   * on a type no widget shows it for, and with it that it is dirty. The host
+   * copies the rest.
+   */
+  const keepCloned = (from: Any, to: Any, deep: boolean): void => {
+    const pair = (a: Any, b: Any): void => {
+      if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
+        (b as Any)._checkedness = a._checkedness;
+      }
+    };
+    pair(from, to);
+    if (!deep || !from.querySelectorAll || !to?.querySelectorAll) return;
+    const a = from.querySelectorAll('input');
+    if (!a.length) return;
+    const b = to.querySelectorAll('input');
+    for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
+  };
   class HTMLInputElement extends FormControl {
     // its `type` is `REFLECTED`'s, and an enumerated attribute's
     declare type: string;
