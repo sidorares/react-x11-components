@@ -907,6 +907,10 @@ function overflowsArea(unit: Unit, area: number, clip: number): void {
 /** The boxes that are a lane of a row of boxes side by side. */
 const LANE_BOXES = new WeakSet<Box>();
 
+/** The rooms of boxes with a height of their own that nothing in the flow
+ *  follows, by the groups they are rooms in: taken after the last group. */
+const TRAILING_ROOMS = new WeakMap<Group[], Room[]>();
+
 /**
  * The rows of a box whose items stand side by side, each item a lane of
  * the units it made: items whose extents overlap down the strip are one
@@ -1687,28 +1691,30 @@ function fill(
     goesOn = false;
     return true;
   };
+  /** A box's room taken: what follows it starts as much higher. */
+  const takeRoom = (room: Room): void => {
+    // the room a box has under its content is less by what the breaks
+    // inside it left, but what a box in it was moved up by already
+    let left = 0;
+    for (const b of slacks) {
+      if (b.y > room.top + EPS && b.y < room.bottom - EPS) left += b.slack;
+    }
+    for (const t of shifts) {
+      if (t.y > room.top + EPS && t.y <= room.from + EPS) left -= t.shift;
+    }
+    const shift = Math.min(left, room.spare);
+    if (shift <= EPS) return;
+    const last = tops.length - 1;
+    taken.push({ box: room.box, column: last, top: tops[last] });
+    tops[last] += shift;
+    columnTop += shift;
+    shifts.push({ y: room.from, shift });
+  };
   while (i < groups.length) {
     const group = groups[i];
     if (group.rooms && !roomed.has(i)) {
       roomed.add(i);
-      for (const room of group.rooms) {
-        // the room a box has under its content is less by what the breaks
-        // inside it left, but what a box in it was moved up by already
-        let left = 0;
-        for (const b of slacks) {
-          if (b.y > room.top + EPS && b.y < room.bottom - EPS) left += b.slack;
-        }
-        for (const t of shifts) {
-          if (t.y > room.top + EPS && t.y <= room.from + EPS) left -= t.shift;
-        }
-        const shift = Math.min(left, room.spare);
-        if (shift <= EPS) continue;
-        const last = tops.length - 1;
-        taken.push({ box: room.box, column: last, top: tops[last] });
-        tops[last] += shift;
-        columnTop += shift;
-        shifts.push({ y: room.from, shift });
-      }
+      for (const room of group.rooms) takeRoom(room);
     }
     if (
       group.forced !== undefined &&
@@ -1843,6 +1849,9 @@ function fill(
     at = shunned(at);
     next(at, groups[at].top, false);
   }
+  // the rooms of boxes nothing in the flow follows, which what is out of
+  // it and placed after them goes from
+  for (const room of TRAILING_ROOMS.get(groups) ?? []) takeRoom(room);
   return {
     starts,
     tops,
@@ -2027,26 +2036,24 @@ export function layoutColumns(
       spare,
     });
   }
-  // a flex item with a height of its own: a break inside it uses up what
-  // is left of its column, so it ends where that height does, and what a
-  // break pushed of its content on overflows it rather than pushing what
-  // follows it down, as Blink counts a fragment against the box's block
-  // size (WPT's css-break/flexbox/multi-line-row-flex-fragmentation-011
-  // and single-line-column-flex-fragmentation-011)
+  // a box with a height of its own: a break inside it uses up what is left
+  // of its column, so it ends where that height does, and what a break
+  // pushed of its content on overflows it rather than pushing what follows
+  // it down, as Blink counts a fragment against the box's block size (WPT's
+  // css-break/flexbox/multi-line-row-flex-fragmentation-011 and -030, and
+  // single-line-column-flex-fragmentation-011)
   for (const [item, span] of gathered.spans) {
-    if (
-      item.parent?.kind !== 'flex' ||
-      item.style.columns ||
-      (item.style.height === AUTO && !item.style.heightSize) ||
-      (laned && LANE_BOXES.has(item))
-    ) {
-      continue;
-    }
+    if (!heightOwn(item) || (laned && LANE_BOXES.has(item))) continue;
     const bottom = item.y + item.height;
     if (span[1].bottom < bottom - EPS) continue;
     const next = groups.find((g) => g.top >= bottom - EPS);
-    if (!next) continue;
-    (next.rooms ??= []).push({
+    let rooms: Room[];
+    if (next) rooms = next.rooms ??= [];
+    else {
+      rooms = TRAILING_ROOMS.get(groups) ?? [];
+      TRAILING_ROOMS.set(groups, rooms);
+    }
+    rooms.push({
       box: item,
       top: item.y,
       bottom,
@@ -3652,7 +3659,8 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   // it: pushed on past it, a grid item 200px tall over 250px of lines took
   // a third column, and it ends where the second ends (WPT's
   // css-break/grid/grid-item-fragmentation-017)
-  const own = span !== null && !laned && overflowsInFlow(box);
+  const own =
+    span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
   // what it holds, by its own column tops where its room took some (`Room`)
   const inner = to.holds?.get(box) ?? to;
   const lines = box.lines;
@@ -4136,6 +4144,32 @@ export function forgetColumns(box: Box): void {
  *  height, and hangs out of an auto one as much as a fixed one; nor is what
  *  a child lets run out of itself, which the child's height already left
  *  out (WPT's single-line-column-flex-fragmentation-072). */
+/** Whether a box has a height of its own, which its pieces come to
+ *  whatever a break pushed what it holds on to: not a table's parts, which
+ *  are as tall as their rows make them. */
+function heightOwn(box: Box): boolean {
+  return (
+    (box.style.height !== AUTO || !!box.style.heightSize) &&
+    // a flex box of rows, or an item of one: in a column, an item's height
+    // is where its flexing starts, and no more what it comes to
+    // — not a grid, which has a flex box's kind
+    (flexRows(box) || (!!box.parent && flexRows(box.parent))) &&
+    box.style.boxDecorationBreak !== 'clone' &&
+    !box.style.columns
+  );
+}
+
+/** Whether a box is a flex box of rows: a flex box, and not a column. */
+function flexRows(box: Box): boolean {
+  const display = box.style.display;
+  return (
+    box.kind === 'flex' &&
+    (display === 'flex' || display === 'inline-flex') &&
+    !box.style.grid &&
+    !columnFlex(box)
+  );
+}
+
 function overflowsInFlow(box: Box): boolean {
   const bottom = box.y + box.height + EPS;
   for (const line of box.lines ?? []) {
