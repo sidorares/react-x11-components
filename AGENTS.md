@@ -4436,8 +4436,10 @@ was handed, and a step that makes the selection a new one, as collapsing it
 does, left the selection behind the range it went on moving. **A key's edit in
 a rich host is the command's** (`editedByCommand`), which is what carries a
 bold the caret holds to what is typed and keeps typed white space visible; a
-`plaintext-only` host's inserts stay `edit`'s, since the specification knows
-nothing of one, and its deletes are the commands'. And **anything new that
+`plaintext-only` host's typed inserts stay `edit`'s, since the specification
+knows nothing of one, and its deletes, and the paragraph and the line break a
+page's `execCommand` inserts, are the commands', as Chromium and Gecko make
+them. And **anything new that
 edits a host goes through `recorded`**, which is what undo is: the records of
 an observer of the facade's own, through the ops, put back newest first, so the
 nodes a page holds stay the nodes it held. Where the engines differ the
@@ -8035,6 +8037,17 @@ layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
 
+**A custom property a transition runs on is a field named for it**
+(`isCustom`, `fieldOf`), read from the style's `custom` and run as its
+registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
+a syntax that does not mix, goes over at once, or half-way under
+`allow-discrete`. What it comes to is no field anything draws, so the
+cascade computes the style again with each such value at the animation
+origin (`transitionedCustom`), and lays the other fields in transition over
+that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
+notes by a style is carried to that second style in
+`transferTransitioned`**, or it is noted of a style nothing keeps.
+
 **A starting style stands for the style an element had where the
 document drew none of it** (CSS Transitions 2, 3.1; `_startingStyle`,
 `UNRENDERED`). `Cascade.previous` answers `UNRENDERED` for the first
@@ -8517,6 +8530,16 @@ and half of each frame on a Mac. **The key is everything the tile is
 shaded from** — the gradient, the current colour and the tile's device
 size — and a gradient that came to read anything else would have to join
 it.
+
+**The canvas is in the root element group** (CSS Compositing 1, 9.1.1;
+`paintDocument`, `paintFadedCanvas`). The root element's opacity fades
+the canvas's background with the rest of it, on a surface of the canvas's
+size, and where something blends at the root (`blendsAtRoot`) the canvas
+and the root are painted on one surface and that drawn over the ground,
+so a blend meets a body's background and never the window's or a frame's
+ground under the document. **Anything new that paints the canvas goes
+through `paintRoot`**, inside that group, and anything that asks whether
+the canvas is opaque asks `rootOpacity` too, since a faded canvas is not.
 
 **A group goes only to a context where it pays** (`groupsOnSurfaces`):
 ntk's, and a native one that says a faded surface is cheap
