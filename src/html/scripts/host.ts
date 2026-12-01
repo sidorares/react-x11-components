@@ -174,7 +174,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
-  takeQuirks,
+  setQuirksDocument,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -336,6 +336,7 @@ import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
   agentHeaders,
+  corpBlocked,
   corsCheck,
   forbiddenMethod,
   headerOf,
@@ -4648,6 +4649,8 @@ export class DomHost {
   }
   /** Whether the frames the markup has have been asked to load. */
   private _framesLoaded = false;
+  /** The `<object>`s and `<embed>`s with no URL held to `object-src`. */
+  private readonly _pluginsAsked = new WeakSet<Element>();
 
   private readonly _natives = new Map<number, NativeCanvas>();
   private readonly _byElement = new WeakMap<Element, NativeCanvas>();
@@ -8996,6 +8999,9 @@ export class DomHost {
         return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
         this._openParsers.delete(this._node(a) as Document);
+        // in no-quirks mode until what is written says otherwise (HTML
+        // 8.4.2, step 14)
+        setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -13376,6 +13382,9 @@ export class DomHost {
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    // in quirks mode, as a new browsing context's first document is (HTML
+    // 7.3.1.2)
+    setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
@@ -14322,8 +14331,8 @@ export class DomHost {
   private _frameParsed(doc: Document, parser: FrameParser): void {
     const made = parser.source.takeMade();
     const root = parser.source.document;
-    // and the mode its parser read it in (`takeQuirks`)
-    takeQuirks(root, doc);
+    // its mode is its parser's, once a doctype or the lack of one said it
+    setQuirksDocument(doc, isQuirksDocument(root));
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -14531,7 +14540,10 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
-    if (this._treeRead) takeQuirks(this._treeRead, doc);
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
   }
 
   /** Whether a frame's document a script writes takes a realm of its own
@@ -14561,7 +14573,10 @@ export class DomHost {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
-    if (this._treeRead) takeQuirks(this._treeRead, doc);
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14618,8 +14633,8 @@ export class DomHost {
     source.setScripting(declarative);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
-    // the document it was read into, which `setDocument` made, whose mode
-    // the document it goes to takes (`takeQuirks`, `keepQuirks`)
+    // the document it was read into, which the source made again as it
+    // was told what it reads
     this._treeRead = source.document;
     const kids = source.document.children.slice();
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14654,6 +14669,19 @@ export class DomHost {
      *  it. */
     inserted = false,
   ): void {
+    // one with no URL is held to `object-src` a priori, once (CSP 3, 4.2.5)
+    if (
+      !isForeign(frame) &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !(
+        frame.name === 'object' ? frame.attribs.data : frame.attribs.src
+      )?.trim() &&
+      !this._pluginsAsked.has(frame)
+    ) {
+      this._pluginsAsked.add(frame);
+      this.cspScan(frame);
+      this.csp.plugin(frame);
+    }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
@@ -17695,6 +17723,20 @@ export class DomHost {
       if (response.redirected && request.redirect === 'error') {
         release(response);
         throw new TypeError('Failed to fetch');
+      }
+      // a `no-cors` response another origin keeps from this one, at any
+      // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      if (
+        request.mode === 'no-cors' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+        )
+      ) {
+        release(response);
+        throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
       }
       const location = redirectOf(response.status, response.headers);
       // one that asks to see a redirect, or to be refused one, is so whether
