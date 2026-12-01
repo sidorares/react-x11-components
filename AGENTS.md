@@ -7650,12 +7650,20 @@ fill box, stroke box or viewport (`drawingMask`, through the clock's
 `referenceBox`), each gradient layer's tiles placed and repeated as a
 background's, and the copy makes a `<mask>` of `mask-type: alpha` of
 them, a luminance layer's stops made white at their luminance. A single
-`url(#id)` layer is the `mask` property itself. Three things are
+`url(#id)` layer is the `mask` property itself. Four things are
 load-bearing. **A gradient's stops are written as hex**: a stop colour
 `SvgView` reads `rgb()` of draws no gradient, and the mask came out whole.
-**A fetched image is no layer yet**: a `<mask>` can hold no image here, so
-such a layer is transparent, as one that cannot be had is (CSS Masking 1,
-7.2). And **layers are added whatever `mask-composite` says**.
+**A fetched image is the document's to draw**: a `<mask>` can hold no image
+here, and its size is the store's, not the cascade's, so the copy stands a
+`<foreignObject>` for the layer in its `<mask>` (`MASK_IMAGES`) and
+`SvgView` hands it to `maskImagePainter`, which lays the tiles down from
+the image's own size and asks for an image not in yet (`askImage`, a late
+request, or its arrival is told to nobody). Such a drawing keeps no raster
+(`shapesMaskImage`): the image lands after the paint that asked for it.
+**The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
+`rect { width: 100px }` sizes has no size by its attributes, and its fill
+box was the viewport, so every tile was placed in the wrong area. And
+**layers are added whatever `mask-composite` says**.
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
