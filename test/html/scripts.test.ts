@@ -3541,7 +3541,7 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
         'q=1',
         // a page sets no cookie of its own; a string's type is implied
         [
-          ['x-test', 'yes'],
+          ['X-Test', 'yes'],
           ['content-type', 'text/plain;charset=UTF-8'],
         ],
       ],
@@ -4243,7 +4243,7 @@ test('XMLHttpRequest is fetch with its states, its events and its headers', asyn
         'POST',
         'q=1',
         [
-          ['x-test', 'yes'],
+          ['X-Test', 'yes'],
           ['content-type', 'text/plain;charset=UTF-8'],
         ],
       ],
