@@ -33840,6 +33840,19 @@ export function installDom(
       }
       return map;
     }
+    /** The list as it goes on the wire: a name's values combined under
+     *  the case it was first given in, which a server that reads raw
+     *  headers sees (HTTP/1.1 keeps it, and a browser sends it so). */
+    get _asSent(): [string, string][] {
+      const map = new Map<string, [string, string]>();
+      for (const [name, value] of this._list) {
+        const key = name.toLowerCase();
+        const had = map.get(key);
+        if (had) had[1] = `${had[1]}, ${value}`;
+        else map.set(key, [name, value]);
+      }
+      return [...map.values()];
+    }
     /** A name and a value as Fetch's `append` and `set` take them: the
      *  value's white space trimmed and both checked, or null where the
      *  guard drops the header without a word. */
@@ -34095,6 +34108,16 @@ export function installDom(
     }
     const pairs: [string, string][] = [];
     const method = init[Symbol.iterator];
+    // another `Headers` of this realm, whose iterator is the page's to
+    // replace and lowercases its names, gives its list as it was written,
+    // so a name keeps the case the page gave it on the wire
+    if (
+      HEADERS.has(init) &&
+      method === (Headers.prototype as Any)[Symbol.iterator]
+    ) {
+      for (const [name, value] of init._list) headers.append(name, value);
+      return;
+    }
     if (method !== undefined && method !== null) {
       if (typeof method !== 'function') {
         throw new TypeError(
@@ -35167,7 +35190,7 @@ export function installDom(
           JSON.stringify({
             url: str(url),
             method,
-            headers: Array.from(headers._map.entries()),
+            headers: headers._asSent,
             ...(bytes === null
               ? { body: null }
               : textOf(bytes) !== null
@@ -36210,7 +36233,7 @@ export function installDom(
                 JSON.stringify({
                   url,
                   method: this._method,
-                  headers: Array.from(headers._map.entries()),
+                  headers: headers._asSent,
                   ...(extracted?.bytes
                     ? { body: '', base64: base64OfBytes(extracted.bytes) }
                     : { body: null }),
