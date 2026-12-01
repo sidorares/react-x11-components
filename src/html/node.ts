@@ -3254,6 +3254,9 @@ export class HtmlViewNode extends Node {
     const given = url && hash >= 0 ? url.slice(0, hash) : url;
     const href = this._source.facts().base;
     let base = href ? resolveUrl(href, given) : given;
+    // a `data:` or `javascript:` base is none, and the fallback stands
+    // (HTML 2.4.1, "set the frozen base URL")
+    if (href && base && /^(?:data|javascript):/i.test(base)) base = given;
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
     if (this._urls.setBase(base)) this._invalidate(Stale.Style);

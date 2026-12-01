@@ -4407,7 +4407,10 @@ export class DomHost {
       return fallback;
     }
     try {
-      return new URL(base.attribs.href.trim(), fallback).href;
+      const href = new URL(base.attribs.href.trim(), fallback).href;
+      // a `data:` or `javascript:` base is none (HTML 2.4.1, "set the
+      // frozen base URL")
+      return /^(?:data|javascript):/i.test(href) ? fallback : href;
     } catch {
       return fallback;
     }
