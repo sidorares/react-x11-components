@@ -37067,8 +37067,16 @@ export function installDom(
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
+      // defined, as StructuredDeserialize's CreateDataProperty does, never
+      // set: a setter a page put on Object.prototype is not called, and the
+      // copy has the property as its own
       for (const key of Object.keys(value)) {
-        out[key] = structuredCopy(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: structuredCopy(value[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     return out;
