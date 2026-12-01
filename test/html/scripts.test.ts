@@ -25545,3 +25545,20 @@ test("an element's client box in a vertical writing mode is read in the page's a
   // its borders where the page has them: 1px on top, 4px on the left
   assert.equal(log, '50 100 1 4 56 104 done');
 });
+
+test("a head's script lays the root out with no body's margins around it, before the parser has made the body", async () => {
+  // An `<html>` with no `<body>` yet stood in a synthetic body's box, 8px
+  // in from each side, so `margin-left: auto` on a 100px root read 284
+  // where it is 300 (WPT's css/CSS2/normal-flow/auto-margins-root-element)
+  const log = await rootLog(
+    await hosted(
+      '<!doctype html><html id="root"><style>html{width:100px;' +
+        `margin-left:auto}</style><script>${ROOT_NOTE}` +
+        'var h = document.documentElement;' +
+        'note(h.offsetLeft + " " + getComputedStyle(h).marginLeft + " done");' +
+        '</script><body></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  assert.equal(log, '300 300px done');
+});

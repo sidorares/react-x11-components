@@ -11399,7 +11399,11 @@ export class Cascade {
   ): { style: ComputedStyle; html: ComputedStyle | null } {
     const style = copyStyle(this.initial);
     style.display = 'block';
-    if (hasBody && hasHtml) return { style, html: null };
+    // an `<html>` with no `<body>` yet — a head whose script runs before
+    // the parser has made one — has no body's margins around it: the root
+    // is the initial containing block alone, as it is with one (HTML's
+    // body is the parser's to make, and nothing stands in for it)
+    if (hasHtml) return { style, html: null };
     const synthetic = new DomElement('body', {}, []);
     let parent = style;
     let html: ComputedStyle | null = null;
