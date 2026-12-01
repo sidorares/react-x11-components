@@ -2807,6 +2807,8 @@ export class HtmlNetwork {
     source: string;
     headers: [string, string][];
     redirects: HtmlDocumentHop[];
+    /** It came from a prefetch (`HtmlScripts.prefetched`). */
+    prefetched: boolean;
   }> {
     const signal = options.signal ?? new AbortController().signal;
     const from = options.source;
@@ -2837,6 +2839,7 @@ export class HtmlNetwork {
       source: decodeText(bytes, charset),
       headers: response.headers ?? [],
       redirects: response.redirects ?? [],
+      prefetched: response.prefetched === true,
     };
   }
 
