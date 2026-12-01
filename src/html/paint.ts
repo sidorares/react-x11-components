@@ -49,7 +49,7 @@ import {
   NO_DECORATION_INSET,
 } from './css/decoration-inset.js';
 import type { TextRun } from '../richtext/index.js';
-import { gaugeOf } from './controls.js';
+import { gaugeFlow, gaugeOf } from './controls.js';
 import { controlValue } from './form.js';
 import {
   AUTO,
@@ -2726,11 +2726,27 @@ function blendOf(ctx: PaintContext, box: Box): string | null {
   return takes ? op : null;
 }
 
-/** Whether a box isolates a child that blends with what is under it. */
+/**
+ * Whether a box isolates a box that blends with what is under it: every
+ * stacking context is an isolated group (CSS Compositing 1, 3.2), so what
+ * blends in it meets what it has drawn and never what is behind it. A box
+ * that blends is a stacking context itself, so it is one of its context's
+ * layers (`layered`), and the lists are all that is asked. The root box's
+ * group is the root element group, which holds the canvas, and is no group
+ * made here.
+ */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
-  if (box.style.isolation !== 'isolate') return false;
-  for (const child of box.children) {
-    if (blendOf(ctx, child) !== null) return true;
+  if (!box.parent) return false;
+  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+}
+
+/** Whether a stacking context's list holds a box that blends. */
+function blendsIn(ctx: PaintContext, layers: Box[] | undefined): boolean {
+  if (!layers) return false;
+  for (const layer of layers) {
+    if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
+      return true;
+    }
   }
   return false;
 }
@@ -2741,14 +2757,7 @@ function isolatesBlending(ctx: PaintContext, box: Box): boolean {
  * where nothing nearer stacks it (`layered`).
  */
 function blendsAtRoot(ctx: PaintContext, root: Box): boolean {
-  for (const layers of [STACKED.get(root), NEGATIVE.get(root)]) {
-    for (const layer of layers ?? []) {
-      if (layer.style.mixBlendMode !== 'normal' && blendOf(ctx, layer)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return blendsIn(ctx, STACKED.get(root)) || blendsIn(ctx, NEGATIVE.get(root));
 }
 
 /** A box painted with what it holds, each thing faded on its own where it
@@ -3110,9 +3119,19 @@ function paintThroughInside(
     return;
   }
   const blend = TRANSITION_IMAGES.has(box) ? null : blendOf(ctx, box);
+  const isolates = isolatesBlending(ctx, box);
   if (
-    (opacity < 1 || blend !== null) &&
-    paintGroupThrough(ctx, box, options, inside, through, opacity, blend)
+    (opacity < 1 || blend !== null || isolates) &&
+    paintGroupThrough(
+      ctx,
+      box,
+      options,
+      inside,
+      through,
+      opacity,
+      blend,
+      isolates,
+    )
   ) {
     return;
   }
@@ -4534,13 +4553,12 @@ function paintGroupThrough(
   through: Matrix,
   opacity: number,
   blend: string | null = null,
+  isolates = false,
 ): boolean {
-  // one that blends is a group wherever a surface is drawn, and made at
-  // every paint, as `paintGroup` has it
-  if (
-    !options.surface ||
-    !(blend !== null ? ctx.drawImage : groupsOnSurfaces(ctx))
-  ) {
+  // one that blends, or that what blends in it meets, is a group wherever
+  // a surface is drawn, and made at every paint, as `paintGroup` has it
+  const blends = blend !== null || isolates;
+  if (!options.surface || !(blends ? ctx.drawImage : groupsOnSurfaces(ctx))) {
     return false;
   }
   // A box that does not draw over itself is faded a thing at a time, and
@@ -4548,17 +4566,14 @@ function paintGroupThrough(
   // level or two of 255 apart: drawn from a group kept for it, not one made
   // at every paint. Not one with text in it, which CoreGraphics sets
   // otherwise on a surface with nothing under it.
-  const over = blend !== null || drawsOverItself(ctx, box, options);
+  const over = blends || drawsOverItself(ctx, box, options);
   if (!over && box.subtreeTextEnd > box.subtreeTextStart) return false;
   // a box that turns has its own ink bounds where it is drawn
   let x0 = Math.floor(box.boundsX + options.originX);
   let y0 = Math.floor(box.boundsY + options.originY);
   let x1 = Math.ceil(box.boundsX + box.boundsWidth + options.originX);
   let y1 = Math.ceil(box.boundsY + box.boundsHeight + options.originY);
-  if (
-    blend === null &&
-    groupKept(ctx, box, options, inside, through, opacity)
-  ) {
+  if (!blends && groupKept(ctx, box, options, inside, through, opacity)) {
     return true;
   }
   if (!over) return false;
@@ -6609,10 +6624,7 @@ function paintContent(
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
   // image, a drawing, a canvas and a video undrawn
-  if (
-    box.style.contentVisibility === 'hidden' &&
-    contained(box, CONTAIN_SIZE)
-  ) {
+  if (box.style.skipsContents && contained(box, CONTAIN_SIZE)) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
     return;
   }
@@ -17522,20 +17534,37 @@ function paintGauge(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const h = box.contentHeight;
   if (w <= 0 || h <= 0) return;
   const meter = gauge.region !== undefined;
-  const fill = (x: number, width: number, stops: readonly string[]) => {
-    if (width <= 0) return;
+  // along its inline axis, from its start: down the box where its own
+  // writing mode is vertical and no frame's turn takes it there already
+  // (`gaugeFlow`), and from the far end in `rtl` and up `sideways-lr`
+  const style = box.style;
+  const flow =
+    framed.any && quarterTurnsOf(box) % 2
+      ? style.direction === 'rtl'
+        ? 'row-reverse'
+        : 'row'
+      : gaugeFlow(style.writingMode, style.direction);
+  const down = flow === 'column' || flow === 'column-reverse';
+  const length = down ? h : w;
+  const fill = (from: number, span: number, stops: readonly string[]) => {
+    if (span <= 0) return;
     if (stops.length > 1 && ctx.createLinearGradient) {
-      const g = ctx.createLinearGradient(0, top, 0, top + h);
+      // the gradient runs across the bar, top to bottom on a level one
+      const g = down
+        ? ctx.createLinearGradient(left, 0, left + w, 0)
+        : ctx.createLinearGradient(0, top, 0, top + h);
       METER_STOPS.forEach((at, i) => g.addColorStop(at, stops[i]));
       ctx.fillStyle = g as unknown as string;
     } else ctx.fillStyle = stops[0];
-    ctx.fillRect(x, top, width, h);
+    if (down) ctx.fillRect(left, from, w, span);
+    else ctx.fillRect(from, top, span, h);
   };
-  fill(left, w, meter ? METER_BAR : ['#808080']);
+  fill(down ? top : left, length, meter ? METER_BAR : ['#808080']);
   if (gauge.share === null) return;
-  const value = w * gauge.share;
-  const x = box.style.direction === 'rtl' ? left + w - value : left;
-  fill(x, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
+  const value = length * gauge.share;
+  const start = down ? top : left;
+  const from = flow.endsWith('reverse') ? start + length - value : start;
+  fill(from, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
 }
 
 /**

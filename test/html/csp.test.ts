@@ -66,6 +66,11 @@ test('a source list matches by the standard’s rules', () => {
     [['https://a.test/file'], 'https://a.test/file', true],
     [['https://a.test/file'], 'https://a.test/file/more', false],
     [["'unsafe-inline'", "'nonce-x'"], 'https://a.test/', false],
+    // a name with its root's dot is the same name, on either side
+    [['https://a.test.'], 'https://a.test./x', true],
+    [['https://a.test.'], 'https://a.test/x', true],
+    [['https://a.test'], 'https://a.test./x', true],
+    [['*.a.test.'], 'https://b.a.test./x', true],
   ];
   for (const [list, url, want] of cases) {
     assert.equal(
