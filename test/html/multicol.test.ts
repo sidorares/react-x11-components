@@ -1844,6 +1844,32 @@ test('the items of a grid row are each broken on their own account, and the row 
   assert.deepStrictEqual(pieces('c'), [[50, 60, 50, 40]]);
 });
 
+test('a row of items side by side that starts past a column’s foot starts the next column, the gap before it dropped', async () => {
+  // Chromium's: four rows of 90px, 20px apart, in columns 100px tall, each
+  // at the top of a column of its own
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+      '<div style="width:320px;height:100px;columns:3;column-fill:auto;column-gap:10px">' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,90px);row-gap:20px">' +
+      '<div></div><div></div><div id="a"></div><div id="b"></div>' +
+      '<div id="c"></div><div></div></div></div></body></html>',
+    400,
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y];
+  };
+  assert.deepStrictEqual(
+    [at('a'), at('b'), at('c')],
+    [
+      [110, 0],
+      [160, 0],
+      [220, 0],
+    ],
+  );
+});
+
 test('a grid breaks between its rows', async () => {
   // grid-item-fragmentation: the second row does not fit after the first
   const { node } = await render(

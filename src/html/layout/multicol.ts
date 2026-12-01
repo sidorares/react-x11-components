@@ -1477,7 +1477,19 @@ function fill(
           continue;
         }
         if (unit.sliced) {
-          // cut at the foot of each column it reaches
+          // cut at the foot of each column it reaches; where the whole row
+          // starts past the foot, the next column starts where the row
+          // does, and the row gap before it is dropped at the break, as a
+          // whole row's is (WPT's css-gaps/grid/fragmentation/
+          // grid-gap-decorations-fragmentation-009)
+          if (
+            column === k &&
+            !has &&
+            set.top >= top + tall(column) - EPS &&
+            unit.top >= set.top - EPS
+          ) {
+            on(set.top);
+          }
           while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
           const first = column;
           while (unit.bottom - top > tall(column) + EPS) {
