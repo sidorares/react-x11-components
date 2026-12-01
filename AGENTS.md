@@ -10576,6 +10576,14 @@ things are load-bearing.
   `paintColumnPieces` does for a shadow, and never which piece is first;
   and **anything that paints a piece names its box as the frame's
   `level`**, or an image in it is drawn through the frame's turn.
+  **What is on a line keeps its margins as the page has them**
+  (`reflectsMargins`): an inline-block, an inline table, an image is moved
+  with its line, never put back across, so its left margin stays at its
+  left. Handed them reflected, an inline-block with a 12px left margin and
+  a 6px right one stood 6px left of where it goes, and every reference page
+  that lines inline-blocks up in a `vertical-lr` block was drawn so.
+  Anything new that reads a framed box's margins back goes through
+  `pageMargins` with the box's style.
 - **A frame is laid out with what holds it, or moved whole with it.** All a
   frame holds is a blocker (`noteBlockers`), so no block in one is kept
   alone: its heights run across the page, and in `vertical-lr` its lines are
