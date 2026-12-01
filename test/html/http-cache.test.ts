@@ -226,11 +226,21 @@ test('a stale response inside its stale-while-revalidate answers at once, and is
   const site = await cacheSite(t);
   const network = new HtmlNetwork({ httpCache: new MemoryStore() });
   const url = `${site.origin}/swr.css`;
+  // asked behind it, and that revalidation over: while one is on its way
+  // no other is made, so a request straight after the server saw it would
+  // be answered from what is kept with nothing asked, as fast as the runner
+  // got there
+  const behind = network as unknown as { _revalidating: Set<string> };
   const until = async (n: number) => {
-    for (let i = 0; i < 200 && site.count('/swr.css') < n; i++) {
+    for (
+      let i = 0;
+      i < 400 && (site.count('/swr.css') < n || behind._revalidating.size > 0);
+      i++
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal(site.count('/swr.css'), n, 'asked behind it');
+    assert.equal(behind._revalidating.size, 0, 'and done with');
   };
   assert.equal(await css(network, url, site.page), '/swr.css v1');
   site.change('/swr.css');
