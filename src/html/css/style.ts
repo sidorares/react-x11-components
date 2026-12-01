@@ -2112,6 +2112,7 @@ export const INHERITED = [
   'direction',
   'writingMode',
   'textOrientation',
+  'textCombineUpright',
   'visibility',
   'listStyleType',
   'listStylePosition',
@@ -2764,6 +2765,7 @@ export function inherit(
   out.direction = parent.direction;
   out.writingMode = parent.writingMode;
   out.textOrientation = parent.textOrientation;
+  out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
   out.listStylePosition = parent.listStylePosition;
