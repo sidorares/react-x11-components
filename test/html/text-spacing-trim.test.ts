@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { drawnText, linesOf, render, view } from './harness.js';
+import { drawnText, findById, linesOf, render, view } from './harness.js';
 import {
   TrimClass,
   trimClass,
@@ -103,10 +103,35 @@ test('space-all, and a run that asks for its own spacing, trim nothing', async (
 });
 
 test('an opening punctuation a line starts at is not trimmed for what ends the line before', async () => {
-  const lines = await marked(
-    PAGE + '<p id="p" style="width:4em">国国国）（国国）（国</p>',
+  // the box is as wide as the first line's text in whatever face sets
+  // it, so the lines break after each closing punctuation on any machine
+  const probe = await render(PAGE + '<p><span id="m">国国国）</span></p>', 400);
+  const el = view(probe.node);
+  const width = el.elementRect(findById(el.document, 'm')!)!.width + 0.5;
+  cleanup();
+  const { node } = await render(
+    PAGE + `<p id="p" style="width:${width}px">国国国）（国国）（国</p>`,
+    400,
   );
-  assert.deepEqual(lines, ['国国国）', '（国国）', '（国']);
+  const page = view(node);
+  const all = drawnText(page);
+  let starts = 0;
+  for (const line of linesOf(page, 'p')) {
+    const at = line as unknown as { textStart: number };
+    if (all[at.textStart] !== '（') continue;
+    starts += 1;
+    // the run the line starts with, in its first text
+    const text = line.texts[0];
+    const natural = text.layout.lines[text.layoutLine] as unknown as {
+      runs: { span?: Run; start: number }[];
+    };
+    const first = [...natural.runs]
+      .filter((run) => run.span)
+      .sort((a, b) => a.start - b.start)[0];
+    assert.ok(first, 'a run');
+    assert.equal(first.span!.features?.halt, undefined, 'set whole');
+  }
+  assert.ok(starts > 0, 'a line starts at an opening punctuation');
 });
 
 test("down a vertical line a cell set upright asks the engine for no alternate spacing, its own or the trim's", async () => {
