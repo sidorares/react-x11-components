@@ -873,9 +873,12 @@ export class PageWorkers implements PageWorkersLike {
             .split(';')[0]
             .trim(),
         );
+      // and are UTF-8, whatever their response's charset says: "UTF-8
+      // decode" (HTML 8.1.3.2, "create a classic script" from a worker's
+      // fetch), which takes a UTF-8 BOM off and reads any other as text
       const source =
         typed && response.status >= 200 && response.status < 300
-          ? response.body
+          ? new TextDecoder().decode(await wholeBytes(response))
           : null;
       return own
         ? {

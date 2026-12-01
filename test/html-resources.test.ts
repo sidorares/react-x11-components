@@ -38,7 +38,7 @@ import { PngDecoder } from 'image-in-browser/lib/src/formats/png-decoder.js';
 import { gifBytes } from './gif-fixture.js';
 import { fontAxes } from '../src/html/layout/axes.js';
 import type { FontsLike } from '../src/html/layout/inline.js';
-import { isWoff2, woff2ToSfnt } from '../src/html/woff2.js';
+import { isWoff2, readWoff2, woff2ToSfnt } from '../src/html/woff2.js';
 import { resolveUrl } from '../src/html/url.js';
 
 const h = React.createElement;
@@ -2342,9 +2342,14 @@ test('a face is asked for the instance a layout will ask it for', () => {
   );
   assert.strictEqual(refusal(ntk, face({}), 'serif'), null, 'a static face');
   assert.strictEqual(
-    refusal(ntk, face({ slnt: axis(-10, 0, 0) }), 'serif'),
+    refusal(ntk, face({ GRAD: axis(-10, 0, 0) }), 'serif'),
     null,
     'an axis no style moves is never cut',
+  );
+  assert.strictEqual(
+    refusal(ntk, face({ slnt: axis(-10, 0, 0) }), 'serif'),
+    'no instance',
+    "and the slant is one a style moves, as an oblique's angle sets it",
   );
   assert.strictEqual(
     refusal(ntk, face({ wdth: axis(75, 100, 125) }), 'serif'),
@@ -2479,6 +2484,40 @@ test('bytes that are not a WOFF2 this reads are no font', () => {
   }
 });
 
+test("a WOFF2 that breaks the format's rules is no font", async () => {
+  // WOFF 2.0's conformance requirements, which a browser holds a file to
+  // and fontkit does not (WPT's css/WOFF2/)
+  const woff2 = bytesOf(PIECES_WOFF2);
+  assert.deepStrictEqual(
+    { invalid: (await readWoff2(woff2)).invalid },
+    { invalid: false },
+    'the file as it was made',
+  );
+  const lengthIs = (bytes: Uint8Array, n: number): Uint8Array => {
+    new DataView(bytes.buffer, bytes.byteOffset).setUint32(8, n);
+    return bytes;
+  };
+  const longer = woff2.slice();
+  lengthIs(longer, longer.length + 4);
+  const padded = new Uint8Array(woff2.length + 4);
+  padded.set(woff2);
+  const cases: Array<[string, Uint8Array]> = [
+    ['a length short of the file', lengthIs(woff2.slice(), woff2.length - 4)],
+    ['a length past the file', longer],
+    ['bytes after the last block', lengthIs(padded, padded.length)],
+  ];
+  for (const [name, bytes] of cases) {
+    assert.strictEqual((await readWoff2(bytes)).invalid, true, name);
+  }
+  // and one that only cannot be rebuilt is no failure of the file
+  const collection = woff2.slice();
+  collection.set([0x74, 0x74, 0x63, 0x66], 4); // 'ttcf'
+  assert.deepStrictEqual(await readWoff2(collection), {
+    sfnt: null,
+    invalid: false,
+  });
+});
+
 withFonts(
   'a WOFF2 the font manager does not read is registered as the font inside it',
   async (t) => {
@@ -2534,8 +2573,8 @@ withFonts(
     assert.strictEqual(familyOf(result.app as never, p.style), 'KaTeX_Main');
     assert.deepStrictEqual(
       loaded,
-      ['woff2', 'sfnt 0,1'],
-      'offered as served, then as the TrueType inside it',
+      ['sfnt 0,1'],
+      'offered as the TrueType inside it, which is what checked the file',
     );
     assert.deepStrictEqual(asked, ['r.woff2'], 'and no other source asked for');
     assert.deepStrictEqual(said.warned, []);

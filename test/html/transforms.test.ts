@@ -315,6 +315,35 @@ test('a transform moves nothing but its box, by the translation it comes to', as
   assert.deepStrictEqual(at('f'), [0, 100]);
 });
 
+test('transform-box: content-box and fill-box resolve against the content box', async () => {
+  // a percentage translation and the origin are of the content box (CSS
+  // Transforms 1, 4), fill-box being content-box for a CSS box; the border
+  // box for border-box, stroke-box and view-box
+  const { node } = await render(
+    '<style>body{margin:0}div{width:40px;height:20px;padding:0 10px;' +
+      'border-left:20px solid}</style>' +
+      '<div id="a" style="transform:translate(50%, 0)"></div>' +
+      '<div id="b" style="transform:translate(50%, 0);' +
+      'transform-box:content-box"></div>' +
+      '<div id="c" style="transform:translate(50%, 0);' +
+      'transform-box:fill-box"></div>' +
+      '<div id="d" style="transform:translate(50%, 0);' +
+      'transform-box:view-box"></div>' +
+      '<div id="e" style="transform:rotate(90deg);transform-origin:0 0;' +
+      'transform-box:content-box"></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => boxOf(el, id).x;
+  assert.strictEqual(x('a'), 40, 'half the border box');
+  assert.strictEqual(x('b'), 20, 'half the content box');
+  assert.strictEqual(x('c'), 20, 'fill-box is content-box');
+  assert.strictEqual(x('d'), 40, 'view-box is border-box');
+  // turned about the content box's corner, 30 in from the border box's:
+  // the border box's corner goes 30 right of it and 30 up
+  const r = el.elementRect(findById(el.document, 'e')!)!;
+  assert.deepStrictEqual([r.x, r.y, r.width, r.height], [10, 50, 20, 80]);
+});
+
 metric(
   'a box turned a quarter is painted on its side, about its centre',
   async () => {
@@ -1549,5 +1578,70 @@ metric(
     await drawn(50, WHITE, 'scale: 1 1 0');
     await drawn(70, WHITE, 'scaleZ(0)');
     await drawn(90, RED, 'not yet flat');
+  },
+);
+
+test('what preserve-3d holds is turned through its parent in space, not flattened into its plane', async () => {
+  // two quarter-eighth turns about the top add to a quarter of a turn about
+  // x where the parent preserves 3D: the child is 100 / √2 tall, where
+  // flattened into a plane already shortened it would be cos² of one
+  const page = (style: string) =>
+    '<style>body{margin:0}div{transform:rotateX(22.5deg);' +
+    'transform-origin:top}</style>' +
+    `<div style="${style}"><div id="c" ` +
+    'style="height:141.421356px;width:100px"></div></div>';
+  const height = async (style: string) => {
+    const { node } = await render(page(style));
+    const el = view(node);
+    return el.elementRect(findById(el.document, 'c')!)!.height;
+  };
+  assert.ok(
+    Math.abs((await height('transform-style:preserve-3d')) - 100) < 0.01,
+    'turned by 45 degrees',
+  );
+  const flat = Math.cos(Math.PI / 8) ** 2 * 141.421356;
+  assert.ok(Math.abs((await height('')) - flat) < 0.01, 'flattened');
+  // and a grouping property flattens it all the same (CSS Transforms 2, 4)
+  assert.ok(
+    Math.abs((await height('transform-style:preserve-3d;opacity:0.9')) - flat) <
+      0.01,
+    'opacity flattens',
+  );
+});
+
+metric(
+  'a 3D rendering context paints what it holds furthest first',
+  async () => {
+    // the red box is later in the document and further from the viewer, and
+    // a parent turned over is behind a child moved toward it in its own
+    // space; a box in the parent's plane hides its back where the parent is
+    // seen from behind
+    const { result, node } = await render(
+      PAGE +
+        '<style>.s{width:40px;height:40px}</style>' +
+        '<div style="transform-style:preserve-3d">' +
+        '<div class="s" style="background:#0000ff;transform:translateZ(10px)">' +
+        '</div><div class="s" style="background:#ff0000;' +
+        'transform:translateZ(-10px) translateY(-40px)"></div></div>' +
+        '<div class="s" style="transform-style:preserve-3d;' +
+        'transform:rotateX(180deg);background:#0000ff">' +
+        '<div class="s" style="background:#ff0000;transform:translateZ(10px)">' +
+        '</div></div>' +
+        '<div class="s" style="transform-style:preserve-3d;' +
+        'transform:rotateX(180deg);background:#0000ff">' +
+        '<div class="s" style="background:#ff0000;' +
+        'backface-visibility:hidden"></div></div>',
+    );
+    await act();
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    await expectPixel(result.ctx, abs.x + 20, abs.y + 20, BLUE, {
+      message: 'nearer, though earlier',
+    });
+    await expectPixel(result.ctx, abs.x + 20, abs.y + 100, BLUE, {
+      message: 'the parent, over a child turned behind it',
+    });
+    await expectPixel(result.ctx, abs.x + 20, abs.y + 140, BLUE, {
+      message: 'a back that is hidden',
+    });
   },
 );
