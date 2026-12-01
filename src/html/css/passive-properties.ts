@@ -11,6 +11,7 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
+import { readString } from './grammars.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { parseAngle } from './transform.js';
@@ -471,11 +472,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     hyphens: inherited('manual', keyword('none', 'manual', 'auto')),
     // what a line shows where it wraps at a soft hyphen: the engine's own
     // pick, or the string said, which a run hands on (`DocumentRun.hyphen`)
+    // a string with its escapes read: `"\2022"` is a bullet
     'hyphenate-character': inherited('auto', (v) => {
       const t = v.trim();
       if (t.toLowerCase() === 'auto') return 'auto';
-      const quoted = /^(["'])(.*)\1$/s.exec(t);
-      return quoted ? JSON.stringify(quoted[2]) : null;
+      const read = readString(t);
+      return read && read.end === t.length ? JSON.stringify(read.value) : null;
     }),
     // read where an image is sized and drawn (`storedAsWritten`): `none`
     // is the image as its file stores it, with no EXIF turn (CSS Images
