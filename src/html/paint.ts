@@ -555,6 +555,9 @@ export interface PaintOptions {
    *  for `box`, which its arrival paints again. Never from inside the paint:
    *  the ask is made a microtask later. */
   askImage?(url: string, box: Box): void;
+  /** Whether an image a paint asked for came to nothing: a drawing's mask
+   *  layer of it is left out (`MaskImagePainter.failed`). */
+  imageFailed?(url: string): boolean;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -18142,7 +18145,7 @@ const NO_CUT: DrawingCut = { x: false, y: false };
  * the drawing's box again.
  */
 function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
-  return (layer, on) => {
+  const painter: MaskImagePainter = (layer, on) => {
     const ctx = on as unknown as PaintContext;
     const loaded = options.backgroundImageFor?.(layer.image, box);
     if (!loaded) {
@@ -18176,6 +18179,9 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
     }
     ctx.restore();
   };
+  const failed = options.imageFailed;
+  if (failed) painter.failed = (url) => failed(url);
+  return painter;
 }
 
 /**

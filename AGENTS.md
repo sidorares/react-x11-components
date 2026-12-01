@@ -7852,6 +7852,10 @@ here, and its size is the store's, not the cascade's, so the copy stands a
 the image's own size and asks for an image not in yet (`askImage`, a late
 request, or its arrival is told to nobody). Such a drawing keeps no raster
 (`shapesMaskImage`): the image lands after the paint that asked for it.
+An image that comes to nothing is told as an arrival is (`_fail`'s `told`,
+for what a paint asked for), and the copy leaves its layer out
+(`MaskImagePainter.failed`), a mask of that one layer being none: every
+engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
 box was the viewport, so every tile was placed in the wrong area. And

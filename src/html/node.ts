@@ -20975,6 +20975,7 @@ export class HtmlViewNode extends Node {
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
       },
+      imageFailed: (url) => this._resources.state(url) === 'failed',
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(
