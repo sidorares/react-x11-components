@@ -25,9 +25,11 @@ import {
 } from '../../src/html/scripts/script-origin.js';
 import {
   agentHeaders,
+  corpBlocked,
   nextHop,
   redirectTainted,
 } from '../../src/html/scripts/fetch-hops.js';
+import { registrableSite } from '../../src/html/scripts/agent-cluster.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -285,6 +287,97 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
   );
 });
 
+test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
+  // Fetch 3.7: no header, a value it does not know and `cross-origin` keep
+  // nothing; `same-origin` keeps it from every other origin; `same-site`
+  // from another site, and from an insecure origin over https
+  const corp = (value: string | null, from: string, url: string) =>
+    corpBlocked(
+      from,
+      url,
+      value === null ? [] : [['cross-origin-resource-policy', value]],
+      registrableSite,
+    );
+  const page = 'http://a.example.test';
+  assert.equal(corp(null, page, 'http://b.other.test/x'), false);
+  assert.equal(corp('cross-origin', page, 'http://b.other.test/x'), false);
+  assert.equal(corp('Same-Origin', page, 'http://b.other.test/x'), false);
+  assert.equal(corp('same-origin', page, `${page}/x`), false);
+  assert.equal(corp('same-origin', page, 'http://b.example.test/x'), true);
+  assert.equal(corp('same-site', page, 'http://b.example.test/x'), false);
+  assert.equal(corp('same-site', page, 'http://b.other.test/x'), true);
+  assert.equal(corp('same-site', page, 'https://b.example.test/x'), true);
+  assert.equal(
+    corp('same-site', 'https://a.example.test', 'http://b.example.test/x'),
+    false,
+  );
+  assert.equal(corp('same-origin', 'null', 'http://b.other.test/x'), true);
+
+  // and a page's no-cors fetch fails where it keeps the response, and a
+  // cors one is CORS's to decide
+  const { logs } = await scene(
+    `
+    (async () => {
+      for (const [name, mode] of [['no-cors', 'no-cors'], ['cors', 'cors']]) {
+        await fetch('${OTHER}kept', { mode }).then(
+          (r) => console.log(name, 'answered', r.type),
+          (e) => console.log(name, e.name),
+        );
+      }
+      console.log('done');
+    })();
+    `,
+    {
+      pages: {
+        [`${OTHER}kept`]: {
+          headers: [
+            ['cross-origin-resource-policy', 'same-origin'],
+            ['access-control-allow-origin', '*'],
+          ],
+          body: 'x',
+        },
+      },
+    },
+  );
+  await seen(logs, 'done');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (no-cors|cors)/.test(l)),
+    ['log: no-cors TypeError', 'log: cors answered cors'],
+  );
+});
+
+test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
+  // Fetch 4.1, step 22, and 4.2's blob scheme: WPT's scheme-data and
+  // scheme-blob read a body from a HEAD and a blob from a POST
+  const { logs } = await scene(
+    `
+    (async () => {
+      const head = await fetch('data:,abc', { method: 'HEAD' });
+      console.log('head', head.status, JSON.stringify(await head.text()));
+      const url = URL.createObjectURL(new Blob(['x']));
+      for (const method of ['POST', 'DELETE']) {
+        await fetch(url, { method }).then(
+          () => console.log('blob', method, 'answered'),
+          (e) => console.log('blob', method, e.name),
+        );
+      }
+      const got = await fetch(url);
+      console.log('done', await got.text());
+    })();
+    `,
+    {},
+  );
+  assert.equal(await seen(logs, 'done'), 'x');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (head|blob)/.test(l)),
+    [
+      'log: head 200 ""',
+      'log: blob POST TypeError',
+      'log: blob DELETE TypeError',
+    ],
+  );
+});
+
 /** A page that hears every name it can, then points a script at a word. */
 const LISTEN = `
   const heard = [];
@@ -508,6 +601,44 @@ test("a preflight's body is let go unread, so one that never ends holds nothing 
   assert.equal(asked[0].method, 'OPTIONS');
   assert.ok(asked[0].stream, 'asked for as it arrives');
   assert.ok(released, 'and let go');
+});
+
+test('a preflight whose allowed methods or headers are no list of tokens lets nothing through', async () => {
+  // Fetch 4.8, steps 7.3 and 7.4: extracting either list fails, and the
+  // preflight is a network error, whatever else it allows. WPT's
+  // cors-preflight-response-validation sends "x-force-preflight,Bad value"
+  for (const [name, value] of [
+    ['access-control-allow-headers', 'x-token,Bad value'],
+    ['access-control-allow-methods', 'Bad value'],
+  ]) {
+    const allow: [string, string][] = [
+      ['access-control-allow-origin', 'https://app.test'],
+      ['access-control-allow-methods', 'GET'],
+      ['access-control-allow-headers', 'x-token'],
+    ];
+    const { logs, asked } = await scene(
+      `
+      fetch('${OTHER}go', { headers: { 'x-token': '1' } }).then(
+        (r) => console.log('answered', r.status),
+        (e) => console.log('failed', e.message),
+      );
+      `,
+      {
+        pages: {
+          [`OPTIONS ${OTHER}go`]: {
+            headers: [...allow.filter(([n]) => n !== name), [name, value]],
+          },
+          [`${OTHER}go`]: { headers: allow, body: 'x' },
+        },
+      },
+    );
+    assert.equal(await seen(logs, 'failed'), 'Failed to fetch', name);
+    assert.deepEqual(
+      asked.map((r) => r.method),
+      ['OPTIONS'],
+      'and the request is never sent',
+    );
+  }
 });
 
 test('a redirect of another origin is its own to let a page know of', async () => {

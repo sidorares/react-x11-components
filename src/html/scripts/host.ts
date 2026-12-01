@@ -46,6 +46,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
+import { inEncoding } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
@@ -172,6 +173,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
+  setQuirksDocument,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -333,6 +335,7 @@ import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
   agentHeaders,
+  corpBlocked,
   corsCheck,
   forbiddenMethod,
   headerOf,
@@ -2062,6 +2065,18 @@ function unsafeRequestHeaders(headers: [string, string][]): string[] {
 }
 
 /** A comma-separated list of tokens, lower-cased unless `fold` is false. */
+/** A list of tokens a preflight's `Access-Control-Allow-Methods` or
+ *  `-Headers` holds, or null where an element is no token: "extract header
+ *  list values" failing, which makes the preflight a network error (Fetch
+ *  4.8, steps 7.3 and 7.4). */
+function tokenListOf(value: string | null, fold = true): Set<string> | null {
+  for (const part of (value ?? '').split(',')) {
+    const token = part.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (token && !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(token)) return null;
+  }
+  return listOf(value, fold);
+}
+
 function listOf(value: string | null, fold = true): Set<string> {
   const out = new Set<string>();
   for (const part of (value ?? '').split(',')) {
@@ -3190,7 +3205,10 @@ export class DomHost {
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
    *  freeze takes off the clock (`pauseTimers`). */
-  private _due = new Map<number, { at: number; fire: () => void }>();
+  private _due = new Map<
+    number,
+    { at: number; fire: () => void; seq: number }
+  >();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
@@ -3923,7 +3941,13 @@ export class DomHost {
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
   navigationSource(): HtmlNavigationSource {
-    const source = { origin: this._origin(), user: this._transientlyActive() };
+    // the document refers the navigation, under its own policy
+    const source = {
+      origin: this._origin(),
+      user: this._transientlyActive(),
+      referrer: this.url,
+      referrerPolicy: this.documentReferrerPolicy(),
+    };
     return this._prefetches.size
       ? { ...source, prefetched: [...this._prefetches.values()] }
       : source;
@@ -4407,7 +4431,12 @@ export class DomHost {
       return fallback;
     }
     try {
-      return new URL(base.attribs.href.trim(), fallback).href;
+      const href = base.attribs.href.trim();
+      // its query in the document's encoding (HTML's "encoding-parse a URL")
+      return (
+        inEncoding(href, fallback, this._encodingOf(doc)) ??
+        new URL(href, fallback).href
+      );
     } catch {
       return fallback;
     }
@@ -4619,6 +4648,8 @@ export class DomHost {
   }
   /** Whether the frames the markup has have been asked to load. */
   private _framesLoaded = false;
+  /** The `<object>`s and `<embed>`s with no URL held to `object-src`. */
+  private readonly _pluginsAsked = new WeakSet<Element>();
 
   private readonly _natives = new Map<number, NativeCanvas>();
   private readonly _byElement = new WeakMap<Element, NativeCanvas>();
@@ -5564,11 +5595,43 @@ export class DomHost {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq });
       return;
     }
-    this._timers.set(id, timerClock.arm(fire, ms));
-    this._due.set(id, { at: timerClock.now() + ms, fire });
+    this._timers.set(
+      id,
+      timerClock.arm(() => this._runDue(id), ms),
+    );
+    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
+  }
+
+  /** The order timers were armed in, which breaks a tie in when they are
+   *  due. */
+  private _dueSeq = 0;
+
+  /**
+   * A timer's time came: it and every other timer due by then run, in the
+   * order they are due, then armed (HTML 8.6, "run steps after a timeout":
+   * one with a shorter wait set later runs first). The runtime makes a 0ms
+   * timer a 1ms one, and runs timers that came due in one turn in the
+   * order they were armed, so `setTimeout(f, 1)` then `setTimeout(g, 0)`
+   * ran `f` first.
+   */
+  private _runDue(id: number): void {
+    const own = this._due.get(id);
+    if (!own) return;
+    const ready = [...this._due]
+      .filter(([, due]) => due.at <= own.at)
+      .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
+    for (const [other, due] of ready) {
+      // what an earlier one cleared, or re-armed, is not this one any more
+      if (this._due.get(other) !== due) continue;
+      if (other !== id) {
+        const handle = this._timers.get(other);
+        if (handle !== undefined) timerClock.disarm(handle);
+      }
+      due.fire();
+    }
   }
 
   /**
@@ -8930,6 +8993,9 @@ export class DomHost {
         return this._frameClose(this._node(a) as Document);
       case 'openDocument': {
         this._openParsers.delete(this._node(a) as Document);
+        // in no-quirks mode until what is written says otherwise (HTML
+        // 8.4.2, step 14)
+        setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
         if (frame) {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
@@ -10436,6 +10502,27 @@ export class DomHost {
         if (this._ruleSets.size) this._speculateSoon();
         return null;
       }
+      case 'encodingParse':
+        // HTML's "encoding-parse a URL" of a page's `input` against a base it
+        // names, in the encoding of the document `c` is, the page's where it
+        // is 0, `''` where it makes no URL: the facade asks only for a URL
+        // with something past ASCII in it, in a document whose encoding may
+        // write a query otherwise than UTF-8 does
+        try {
+          return (
+            inEncoding(
+              text(a),
+              text(b),
+              this._encodingOf(
+                typeof c === 'number' && c
+                  ? (this._node(c) as Document)
+                  : this.document,
+              ),
+            ) ?? new URL(text(a), text(b)).href
+          );
+        } catch {
+          return '';
+        }
       case 'resolve':
         return this._resolve(
           text(a),
@@ -10821,12 +10908,17 @@ export class DomHost {
       case 'timer': {
         const id = Number(a);
         const repeat = !!c;
-        const ms = Math.max(repeat ? 4 : 0, Number(b) || 0);
+        // what the page's realm clamped already, by the timer's nesting
+        // level (HTML 8.6), and an interval's repeats past five levels
+        const ms = Math.max(0, Number(b) || 0);
+        let repeats = 0;
         const fire = () => {
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
-          if (repeat) this._arm(id, fire, ms);
-          else {
+          if (repeat) {
+            repeats += 1;
+            this._arm(id, fire, repeats >= 5 ? Math.max(4, ms) : ms);
+          } else {
             this._timers.delete(id);
             this._due.delete(id);
           }
@@ -13284,6 +13376,9 @@ export class DomHost {
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    // in quirks mode, as a new browsing context's first document is (HTML
+    // 7.3.1.2)
+    setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
@@ -14230,6 +14325,8 @@ export class DomHost {
   private _frameParsed(doc: Document, parser: FrameParser): void {
     const made = parser.source.takeMade();
     const root = parser.source.document;
+    // its mode is its parser's, once a doctype or the lack of one said it
+    setQuirksDocument(doc, isQuirksDocument(root));
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -14437,6 +14534,10 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
   }
 
   /** Whether a frame's document a script writes takes a realm of its own
@@ -14466,6 +14567,10 @@ export class DomHost {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
+    setQuirksDocument(
+      doc,
+      !!this._treeRead && isQuirksDocument(this._treeRead),
+    );
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14517,12 +14622,14 @@ export class DomHost {
     declarative = true,
   ): ChildNode[] {
     const source = new HtmlSource();
-    this._treeRead = source.document;
     // a document scripts run in reads a `<noscript>`'s content as text, and
     // `DOMParser`'s, the one that attaches no shadow root, runs none
     source.setScripting(declarative);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
+    // the document it was read into, which the source made again as it
+    // was told what it reads
+    this._treeRead = source.document;
     const kids = source.document.children.slice();
     for (const kid of kids) DomUtils.removeElement(kid);
     // a frame's document the browser runs keeps its scripts, which its own
@@ -14556,6 +14663,19 @@ export class DomHost {
      *  it. */
     inserted = false,
   ): void {
+    // one with no URL is held to `object-src` a priori, once (CSP 3, 4.2.5)
+    if (
+      !isForeign(frame) &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !(
+        frame.name === 'object' ? frame.attribs.data : frame.attribs.src
+      )?.trim() &&
+      !this._pluginsAsked.has(frame)
+    ) {
+      this._pluginsAsked.add(frame);
+      this.cspScan(frame);
+      this.csp.plugin(frame);
+    }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
     if (
@@ -16924,7 +17044,13 @@ export class DomHost {
   /** A request as the facade sends it. */
   private _pageRequest(json: string): PageRequest {
     const raw = JSON.parse(json) as Partial<PageRequest>;
-    const method = String(raw.method ?? 'GET').toUpperCase();
+    // the six standard names upper case, as Fetch 2.2.1 normalizes them,
+    // and any other in the case the page wrote it: a server reads a
+    // method case-sensitively (`xUNIcorn` is no `XUNICORN`)
+    const given = String(raw.method ?? 'GET');
+    const method = /^(?:delete|get|head|options|post|put)$/i.test(given)
+      ? given.toUpperCase()
+      : given;
     // what a page may not set, which a browser drops (Fetch 2.2.2)
     const headers = Array.isArray(raw.headers)
       ? raw.headers
@@ -17592,6 +17718,20 @@ export class DomHost {
         release(response);
         throw new TypeError('Failed to fetch');
       }
+      // a `no-cors` response another origin keeps from this one, at any
+      // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      if (
+        request.mode === 'no-cors' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+        )
+      ) {
+        release(response);
+        throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
+      }
       const location = redirectOf(response.status, response.headers);
       // one that asks to see a redirect, or to be refused one, is so whether
       // or not it says where it goes (Fetch 4.4, "HTTP fetch", step 8)
@@ -18159,13 +18299,16 @@ export class DomHost {
     if (response.status < 200 || response.status > 299) {
       throw failed('It does not have HTTP ok status.');
     }
-    const methods = listOf(
+    const methods = tokenListOf(
       headerOf(response.headers, 'access-control-allow-methods'),
       false,
     );
-    const allowed = listOf(
+    const allowed = tokenListOf(
       headerOf(response.headers, 'access-control-allow-headers'),
     );
+    if (!methods || !allowed) {
+      throw failed('Its allowed methods or headers are no list of tokens.');
+    }
     const age = Number(
       headerOf(response.headers, 'access-control-max-age') ?? 5,
     );
