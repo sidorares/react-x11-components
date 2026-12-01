@@ -1410,8 +1410,12 @@ function fill(
           continue;
         }
         if (unit.sliced) {
-          // cut at the foot of each column it reaches
-          while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
+          // cut at the foot of each column it reaches; one that starts past
+          // the foot starts the next column itself, and what is between —
+          // a row gap — is dropped at the break, as a whole row's is
+          // (WPT's css-gaps/grid/fragmentation/
+          // grid-gap-decorations-fragmentation-009)
+          if (unit.top >= top + tall(column) - EPS) on(unit.top);
           const first = column;
           while (unit.bottom - top > tall(column) + EPS) {
             on(top + tall(column));
