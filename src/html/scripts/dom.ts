@@ -11549,6 +11549,7 @@ export function installDom(
 
   class Element extends ParentNode {
     _classList: Any;
+    _partList: Any;
     _dataset: Any;
     _style: Any;
     /** The namespace the element was made in, where one was named: none
@@ -11586,6 +11587,14 @@ export function installDom(
     // `[PutForwards=value]`: the list's value, which is the attribute
     set classList(v: Any) {
       this._setAttr('class', str(v));
+    }
+    /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
+     *  4.1), which `::part()` matches. */
+    get part(): Any {
+      return (this._partList ??= tokenList(this, 'part'));
+    }
+    set part(v: Any) {
+      this._setAttr('part', str(v));
     }
     get attributes(): Any {
       return namedNodeMapOf(this);

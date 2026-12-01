@@ -33,6 +33,21 @@ async function inPage(code: string): Promise<unknown> {
 const name = (f: string): string =>
   `(function () { try { ${f}; return 'none'; } catch (e) { return e.name; } })()`;
 
+test('an element’s part names are a token list over its part attribute', async () => {
+  // CSS Shadow 1, 4.1; WPT css-shadow/part/part-name-idl and
+  // invalidation-change-part-name-idl-*
+  const out = await inPage(
+    `var el = document.createElement('span');
+     var empty = [el.part.length, el.part === el.part];
+     el.part.add('a', 'b');
+     var added = el.getAttribute('part');
+     el.part = 'c d';
+     return [empty, added, el.getAttribute('part'), Array.from(el.part),
+       'part' in Element.prototype];`,
+  );
+  assert.deepEqual(out, [[0, true], 'a b', 'c d', ['c', 'd'], true]);
+});
+
 test('a class list is an ordered set of the attribute’s tokens', async () => {
   const out = await inPage(
     `var el = document.createElement('p');
