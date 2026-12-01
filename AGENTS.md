@@ -4436,8 +4436,10 @@ was handed, and a step that makes the selection a new one, as collapsing it
 does, left the selection behind the range it went on moving. **A key's edit in
 a rich host is the command's** (`editedByCommand`), which is what carries a
 bold the caret holds to what is typed and keeps typed white space visible; a
-`plaintext-only` host's inserts stay `edit`'s, since the specification knows
-nothing of one, and its deletes are the commands'. And **anything new that
+`plaintext-only` host's typed inserts stay `edit`'s, since the specification
+knows nothing of one, and its deletes, and the paragraph and the line break a
+page's `execCommand` inserts, are the commands', as Chromium and Gecko make
+them. And **anything new that
 edits a host goes through `recorded`**, which is what undo is: the records of
 an observer of the facade's own, through the ops, put back newest first, so the
 nodes a page holds stay the nodes it held. Where the engines differ the
