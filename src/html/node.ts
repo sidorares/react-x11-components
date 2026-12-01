@@ -17572,21 +17572,33 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
+    const top = box.y + box.captionTop;
+    const border = {
+      x: box.x,
+      y: top,
+      width: box.width,
+      height: box.height - box.captionTop - box.captionBottom,
+    };
+    const padding = {
+      x: border.x + box.borderLeft,
+      y: border.y + box.borderTop,
+      width: Math.max(0, border.width - box.borderLeft - box.borderRight),
+      height: Math.max(0, border.height - box.borderTop - box.borderBottom),
+    };
+    // in the page's axes where a frame of a vertical writing mode turns
+    // the box's own, as `getBoundingClientRect` reads it: its borders on
+    // the page's top and left, and its width the page's
+    const framed = !!this._tree?.vertical;
+    const turned = framed && turnedOnPage(box);
+    const pageBorder = framed ? onPage(box, border) : border;
+    const pagePadding = framed ? onPage(box, padding) : padding;
     return {
-      scrollWidth: reach.width / s,
-      scrollHeight: reach.height / s,
-      width: Math.max(0, box.width - box.borderLeft - box.borderRight) / s,
-      height:
-        Math.max(
-          0,
-          box.height -
-            box.captionTop -
-            box.captionBottom -
-            box.borderTop -
-            box.borderBottom,
-        ) / s,
-      top: box.borderTop / s,
-      left: box.borderLeft / s,
+      scrollWidth: (turned ? reach.height : reach.width) / s,
+      scrollHeight: (turned ? reach.width : reach.height) / s,
+      width: pagePadding.width / s,
+      height: pagePadding.height / s,
+      top: (pagePadding.y - pageBorder.y) / s,
+      left: (pagePadding.x - pageBorder.x) / s,
     };
   }
 

@@ -25485,3 +25485,26 @@ test('an on<type> attribute\'s name binds nothing in its body: <body onload="onl
   );
   assert.equal(log, 'true true page done');
 });
+
+test("an element's client box in a vertical writing mode is read in the page's axes", async () => {
+  // A box in a vertical flow's frame is laid out turned, and its width
+  // there is the page's height; `clientWidth` and its kin read it as it is
+  // laid out, so a block 50px across and 100px down read 100 by 50 (WPT's
+  // css-sizing/contain-intrinsic-size/auto-015 to -018). The frame's own
+  // root was already right.
+  const log = await rootLog(
+    await hosted(
+      '<!doctype html><html id="root"><style>#p{writing-mode:vertical-rl}' +
+        '#c{inline-size:100px;block-size:50px;border-style:solid;' +
+        'border-width:1px 2px 3px 4px}</style><body><div id="p"><div id="c">' +
+        `</div></div><script>${ROOT_NOTE}` +
+        'requestAnimationFrame(function () { note([c.clientWidth,' +
+        ' c.clientHeight, c.clientTop, c.clientLeft, p.clientWidth,' +
+        ' p.clientHeight].join(" ") + " done"); });' +
+        '</script></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  // its borders where the page has them: 1px on top, 4px on the left
+  assert.equal(log, '50 100 1 4 56 104 done');
+});
