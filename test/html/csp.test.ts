@@ -341,6 +341,38 @@ const LISTEN = `<script nonce="n">
 </script>`;
 
 scripted(
+  "an object and an embed with no URL are refused a priori where object-src is 'none', and allowed where it names a source",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="object-src 'none'; script-src 'nonce-n'">${LISTEN}`,
+      `<object type="application/x-test"></object><embed type="text/html">
+     <object type="application/x-test" data="x"></object>
+     <script nonce="n">setTimeout(function () {
+       console.log('seen ' + JSON.stringify(seen.map(function (v) { return [v[0], v[1], v[4]]; })));
+     }, 50)</script>`,
+    );
+    const seen = JSON.parse(await page.until('seen')) as string[][];
+    assert.deepEqual(
+      seen.filter((v) => v[0] === ''),
+      [
+        ['', 'object-src', 'OBJECT'],
+        ['', 'object-src', 'EMBED'],
+      ],
+    );
+    page.unmount();
+    const open = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="object-src 'self'; script-src 'nonce-n'">${LISTEN}`,
+      `<object type="application/x-test"></object>
+     <script nonce="n">setTimeout(function () {
+       console.log('seen ' + JSON.stringify(seen));
+     }, 50)</script>`,
+    );
+    assert.deepEqual(JSON.parse(await open.until('seen')), []);
+    open.unmount();
+  },
+);
+
+scripted(
   'an inline script without the nonce does not run, and its violation is told at it',
   async () => {
     const page = await policed(

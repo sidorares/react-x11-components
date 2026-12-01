@@ -3455,3 +3455,19 @@ test('a window that goes to a javascript: URL whose script comes to a string is 
   await s.press();
   assert.equal(await s.until('heard'), 'jsdoc');
 });
+
+test('a window a page opened autofocuses what asks, whatever of the application holds the focus beside it', async () => {
+  const s = await scene(
+    pressed(`
+      addEventListener('message', (e) => console.log('focused', e.data));
+      window.open('${APP}one');
+    `),
+    {
+      [`${APP}one`]:
+        '<!doctype html><div contenteditable autofocus>edit</div>' +
+        '<script>setTimeout(() => opener.postMessage(document.activeElement.tagName, "*"), 200);</script>',
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('focused'), 'DIV');
+});

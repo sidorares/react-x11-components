@@ -2760,7 +2760,11 @@ none: so **what decides whether a kept response answers is in
 `Cache-Control` as well), the same for both, and anything new a request
 asks of the cache — a mode, a directive — goes there and not in either
 caller. An unsafe method's answer makes its URLs stale in both
-(`_invalidate`). **A network with a jar follows redirects itself**
+(`_invalidate`). A stale response inside its `stale-while-revalidate`
+answers in both, and is asked about behind it once a key (`revalidatesBehind`,
+`_revalidating`, RFC 5861), what that brings taking the memory's place too:
+**anything new that answers from a kept response asks `revalidatesBehind`**
+where `freshFor` says no. **A network with a jar follows redirects itself**
 (`_exchange`, `redirect: 'manual'`), because a login's session is set on
 the redirect it answers with and the runtime's `fetch` follows it out of
 sight: anything new that sends a request goes through `_exchange` with what
@@ -5114,6 +5118,16 @@ profile, per-host pacing,
 stylesheets and fonts over an insecure connection are blocked and its images
 upgraded, as a browser has it), no cookies.
 
+**A URL HTML encoding-parses has its query in the document's encoding**
+(HTML 2.4.2, "encoding-parse a URL"; `inEncoding` in `url.ts`). Only a query
+an encoding cannot leave as UTF-8 differs, so a URL all ASCII is the
+runtime's parse, and only one with something past it asks the codecs.
+**Anything new that resolves a URL for markup or a page's API goes through
+`resolveUrl` with the document's encoding, the host's `_resolve`, or the
+facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
+windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
+page's own `URL` and `fetch` are UTF-8's whatever the document is in.
+
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
 relative, as WPT writes every one, is resolved against the URL of the
@@ -6290,7 +6304,11 @@ closes a way out a DOM binding opens by accident:
   from anything else without asking it. Anything new on that path keeps to all
   of these. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
-  `_preflight`, whose cache is by the origin asked in.
+  `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
+  `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
+  Fetch 3.7), by the page's origin and never the tainted one a hop asks in.
+  What `<Html>` itself loads, an `<img>` or a `<script>`, is not held to it
+  yet.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
