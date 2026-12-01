@@ -1649,10 +1649,22 @@ export function installDom(
   /** The elements whose `click()` is running: their click in progress
    *  flag. */
   const clicking = new WeakSet<object>();
-  /** Where `on<type>` handlers are compiled from attributes, by text. */
-  const compiled = new Map<string, Any>();
-  /** And a `<body onerror>`'s, which take the window's five arguments. */
-  const compiledGlobalErrors = new Map<string, Any>();
+  /** Where `on<type>` handlers are compiled from attributes, by element
+   *  and text: each closes over its element, its form owner and its
+   *  document. */
+  const compiled = new WeakMap<object, Map<string, Any>>();
+  /** The form-associated elements, whose handler attributes have their
+   *  form owner in scope (HTML 4.10.17). */
+  const FORM_ASSOCIATED = new Set([
+    'button',
+    'fieldset',
+    'img',
+    'input',
+    'object',
+    'output',
+    'select',
+    'textarea',
+  ]);
 
   /** What `EventTarget`'s methods do on a window, by the window: the
    *  page's global keeps its listeners on `windowTarget`, and a frame's
@@ -1892,16 +1904,31 @@ export function installDom(
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
     if (!el) return null;
-    return attributeHandler(el, type, el !== target && type === 'error');
+    const fn = attributeHandler(
+      el,
+      type,
+      el !== target && type === 'error',
+      el !== target,
+    );
+    if (fn !== NOT_COMPILED) return fn;
+    // a body that does not compile was reported once, and the handler is
+    // null from then on, in the place among the listeners the attribute
+    // gave it (HTML 8.1.8.1, "getting the current value of the event
+    // handler", step 3.10)
+    (target._handlers ??= Object.create(null))[type] = null;
+    return null;
   };
-  /** An element's `on<type>` attribute, compiled once for its text: a
-   *  `<body onerror>`, which is the window's, with the five arguments the
-   *  window's `onerror` is handed (HTML 8.1.8.1, "getting the current
-   *  value of the event handler"). */
+  /** What `attributeHandler` answers for a body that does not compile. */
+  const NOT_COMPILED = Symbol('not compiled');
+  /** An element's `on<type>` attribute, compiled once for the element and
+   *  its text: a `<body onerror>`, which is the window's (`windows`), with
+   *  the five arguments the window's `onerror` is handed (HTML 8.1.8.1,
+   *  "getting the current value of the event handler"). */
   const attributeHandler = (
     target: Any,
     type: string,
     globalError = false,
+    windows = false,
   ): Any => {
     const text = target.getAttribute(`on${type.toLowerCase()}`);
     if (text === null) return null;
@@ -1910,7 +1937,6 @@ export function installDom(
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
     const doc = target.ownerDocument;
     if (doc && doc !== document && !windowOfDocument(doc)) return null;
-    const cache = globalError ? compiledGlobalErrors : compiled;
     const name = `on${type.toLowerCase()}`;
     const key = `${name}\u0000${text}`;
     // none where the document's policies refuse the attribute (HTML
@@ -1926,7 +1952,10 @@ export function installDom(
       }
       if (!allowed) return null;
     }
-    let fn = cache.get(key);
+    let cache = compiled.get(target);
+    if (!cache) compiled.set(target, (cache = new Map()));
+    const cacheKey = windows ? `${globalError ? '!' : '*'}${key}` : key;
+    let fn = cache.get(cacheKey);
     if (!fn) {
       const params = globalError
         ? 'event, source, lineno, colno, error'
@@ -1942,16 +1971,39 @@ export function installDom(
         // handler calling itself. A named function expression would bind
         // the name around its body; a declaration a direct eval made in a
         // sloppy wrapper binds it in the wrapper, where it can be deleted
+        //
+        // its scope is the element, then its form owner where it is
+        // form-associated, then its document, then the global, each an
+        // object environment that honours `Symbol.unscopables` (step
+        // 3.10's "scope"), but for a `<body>`'s handler that is the
+        // window's, whose scope is the global alone
+        const none = Object.create(null);
+        const ns = target.namespaceURI;
+        const owner =
+          ns === 'http://www.w3.org/1999/xhtml' &&
+          (FORM_ASSOCIATED.has(target.localName) ||
+            customOf.get(target)?.def?.formAssociated)
+            ? formOf(target)
+            : null;
         fn = new NativeFunction(
           'eval',
-          `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
+          '\u0275document',
+          '\u0275form',
+          '\u0275element',
+          `with (\u0275document) with (\u0275form) with (\u0275element) ` +
+            `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
             `try { return ${name}; } finally { delete ${name}; }`,
-        )(NativeEval);
+        )(
+          NativeEval,
+          windows ? none : (target.ownerDocument ?? none),
+          windows ? none : (owner ?? none),
+          windows ? none : target,
+        );
       } catch (error) {
         report(error);
-        fn = () => {};
+        return NOT_COMPILED;
       }
-      cache.set(key, fn);
+      cache.set(cacheKey, fn);
     }
     return fn;
   };
@@ -31061,6 +31113,31 @@ export function installDom(
     Object.setPrototypeOf(Kind.prototype, Node.prototype);
     Object.setPrototypeOf(Kind, Node);
   }
+  // what a `with` over a node leaves out ([Unscopable], Web IDL 3.7.3):
+  // the mixins' methods newer than the code an event handler attribute
+  // closes over, which would otherwise shadow a global of the same name
+  const unscopable = (Kind: Any, names: string[]): void => {
+    const set = Object.create(null);
+    for (const name of names) set[name] = true;
+    Object.defineProperty(Kind.prototype, Symbol.unscopables, {
+      value: set,
+      configurable: true,
+    });
+  };
+  unscopable(Element, [
+    'after',
+    'append',
+    'before',
+    'prepend',
+    'remove',
+    'replaceChildren',
+    'replaceWith',
+    'slot',
+  ]);
+  unscopable(Document, ['append', 'prepend', 'replaceChildren']);
+  unscopable(DocumentFragment, ['append', 'prepend', 'replaceChildren']);
+  unscopable(CharacterData, ['after', 'before', 'remove', 'replaceWith']);
+  unscopable(DocumentType, ['after', 'before', 'remove', 'replaceWith']);
 
   // --- ranges -------------------------------------------------------------------
   //
@@ -53899,7 +53976,10 @@ export function installDom(
       const n = G.navigator;
       return n?.languages?.length ? [...n.languages] : [n?.language ?? 'en'];
     },
-    attributeHandler: (el: Any, type: string) => attributeHandler(el, type),
+    attributeHandler: (el: Any, type: string) => {
+      const fn = attributeHandler(el, type);
+      return fn === NOT_COMPILED ? null : fn;
+    },
     report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
