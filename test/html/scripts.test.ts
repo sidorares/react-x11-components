@@ -19732,7 +19732,7 @@ test('a re-snap after a layout keeps the area it was snapped to among those that
   );
 });
 
-test("a document with no doctype is in quirks mode, and its scrolling element is its body where the body scrolls nothing of its own", async () => {
+test('a document with no doctype is in quirks mode, and its scrolling element is its body where the body scrolls nothing of its own', async () => {
   // WPT HTMLBody-ScrollArea_quirksmode and scroll-overflow-clip-quirks
   const page = (style: string, doctype: string) =>
     hosted(
