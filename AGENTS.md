@@ -7201,18 +7201,25 @@ on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can.
 
-**A WOFF2 the engine turns down is offered again as the font inside it.**
-The web serves a font as WOFF2 and as little else, and CoreText reads no
-such container: core's `loadFont` throws for one on macOS, so a page's
-fonts were never set there. `src/html/woff2.ts` rebuilds the sfnt — the
-tables out of their Brotli stream, through node's `zlib` reached the way
-`src/embed/host.ts` reaches `child_process`, and `glyf`, `loca` and `hmtx`
-put back from the form the format stores them in — and `_register` offers
-it only after the file as served was refused. Nothing asks which engine it
-is, which is why the same path hands an ntk whose fontkit cuts no instance
-out of a WOFF2 the TrueType it can cut, and Geist is set on X11 too. The
-decoder is held to the TrueType each of KaTeX's WOFF2s ships beside, glyph
-by glyph, and to a fixture with the two transforms theirs do not use.
+**A WOFF2 is offered as the font inside it, and refused where it breaks
+the format's rules.** The web serves a font as WOFF2 and as little else,
+and CoreText reads no such container: core's `loadFont` throws for one on
+macOS, so a page's fonts were never set there. `src/html/woff2.ts` rebuilds
+the sfnt — the tables out of their Brotli stream, through node's `zlib`
+reached the way `src/embed/host.ts` reaches `child_process`, and `glyf`,
+`loca` and `hmtx` put back from the form the format stores them in — and
+`_register` offers that, and the file as served only where no sfnt can be
+rebuilt (a collection, a runtime with no Brotli). Nothing asks which engine
+it is, which is why the same path hands an ntk whose fontkit cuts no
+instance out of a WOFF2 the TrueType it can cut, and Geist is set on X11
+too. The decoder is held to the TrueType each of KaTeX's WOFF2s ships
+beside, glyph by glyph, and to a fixture with the two transforms theirs do
+not use. It is rebuilt first, and not only after a refusal, because the
+rebuild is what checks the file (`readWoff2`): a browser refuses a WOFF2
+that breaks the format's conformance requirements, fontkit reads it, and
+WPT's `css/WOFF2/` has 22 such files. **Anything new the decoder finds wrong
+with a file throws**, and anything it only cannot rebuild returns null, or
+a page's font is refused for a reason no browser has.
 
 How it was found is the part to keep. The report was a regression: "set in
 Geist before #465, in Arial after". It had never been Geist. The list
