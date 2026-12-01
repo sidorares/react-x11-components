@@ -17228,8 +17228,14 @@ export class DomHost {
         url = upgradedUrl(url);
       }
       if (!this.csp.request({ url, destination }, el)) {
-        // never from inside the op that asked
-        setTimeout(() => tell('failed'), 0);
+        // never from inside the op that asked, and not through `tell`: this
+        // fetch is over, and its controller aborted, by the time the timer
+        // runs (a later load is told apart by its number)
+        setTimeout(() => {
+          if (!this._disposed) {
+            this.entries?.call('__media', [id, load, 'failed']);
+          }
+        }, 0);
         return;
       }
       let response: FetchResponse;

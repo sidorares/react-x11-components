@@ -3360,6 +3360,23 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test('a media element whose source media-src refuses errors, after its violation', async () => {
+  const doc = await hosted(
+    '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p><script>' +
+      'var r = []; var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'addEventListener("securitypolicyviolation", function (e) { r.push("spv " + e.violatedDirective + " " + e.blockedURI); out(); });' +
+      'var v = document.createElement("video"); v.src = "data:video/mp4;base64,AAAA";' +
+      'v.onerror = function () { r.push("error " + v.error.code + " " + v.networkState); out(); };' +
+      'document.body.appendChild(v);' +
+      '</script>',
+    { network: true, answer: () => null },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('error'), 4000),
+    'spv media-src data|error 4 3',
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
