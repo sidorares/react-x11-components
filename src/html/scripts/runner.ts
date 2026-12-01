@@ -53,7 +53,7 @@ import { holdAnimationClock, releaseAnimationClock } from '../node.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
-import { DomHost, trustworthy, wholeBytes } from './host.js';
+import { DomHost, registerEntries, trustworthy, wholeBytes } from './host.js';
 import { corsSetting, judgeScript } from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
 import type { CspRequest } from '../csp.js';
@@ -490,6 +490,7 @@ export class ScriptRunner {
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
+    registerEntries(this.engine, this.host, () => ScriptEngine.incumbent);
     this.host.letGo = () => this._letGo();
     // a kept document's timers wait what they had left once it is shown
     this.engine.onThaw = () => this.host.resumeTimers();

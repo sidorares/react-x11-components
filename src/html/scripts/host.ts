@@ -2954,6 +2954,32 @@ function publicSuffixOf(host: string): string {
   return list?.(host) ?? host.slice(host.lastIndexOf('.') + 1);
 }
 
+/** Each realm's host, by its engine (`registerEntries`), and the engine
+ *  whose code is running (`ScriptEngine.incumbent`, which the runner hands
+ *  over, so that this module asks nothing of the engine's). */
+const ENTRY_HOSTS = new WeakMap<object, DomHost>();
+let incumbentEntries: () => object | null = () => null;
+
+/** A realm's engine is its host's: the runner says so as it makes both. */
+export function registerEntries(
+  entries: object,
+  host: DomHost,
+  incumbent: () => object | null,
+): void {
+  ENTRY_HOSTS.set(entries, host);
+  incumbentEntries = incumbent;
+}
+
+/** What a frame's `about:blank` takes of the document that navigated it
+ *  there (`DomShared.blankInitiators`): that document's origin and base URL
+ *  as they were, and the document its origin is had from (`_originRoot`),
+ *  whose `document.domain` it shares. */
+interface BlankInitiator {
+  origin: string;
+  base: string;
+  root: Document;
+}
+
 /** The keys `DomHost.opaqueKey` hands a realm, by the opaque origin. */
 const OPAQUE_KEYS = new WeakMap<object, string>();
 let opaqueKeyCount = 0;
@@ -2998,6 +3024,11 @@ export class DomShared {
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
+  /** A frame's `about:blank` that a navigation went to, with the origin
+   *  and base URL of the document that initiated it, which the blank takes
+   *  (HTML 7.4.2.2, "navigate": the initiator origin snapshot and the about
+   *  base URL), whatever the document around it is. */
+  readonly blankInitiators = new WeakMap<Document, BlankInitiator>();
   /** Each document's ancestor origins list (HTML 7.2.4,
    *  `location.ancestorOrigins`), made the first time it is asked for and
    *  kept: what the attributes of the frames around it say after that
@@ -4348,7 +4379,7 @@ export class DomHost {
       doc === this.document
         ? at
         : !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
-          ? own
+          ? (this._s.blankInitiators.get(doc)?.base ?? own)
           : at;
     if (doc === this.document && !this._handle.base) return own;
     const base = DomUtils.findOne(
@@ -10556,6 +10587,13 @@ export class DomHost {
       }
       case 'documentOrigin':
         return this._origin();
+      // the origin of a document of this realm's a frame shows, which its
+      // window's `origin` reads: its own, or for an `about:blank` the one it
+      // has of what made it (`_originOfDocument`)
+      case 'originOfDocument': {
+        const doc = this._node(a);
+        return doc instanceof Document ? this._originOfDocument(doc) : 'null';
+      }
       // the frames of the document this one's frame is in, which a parent of
       // another origin's still answers by index (HTML 7.2.3.3): how many,
       // and the one at an index — -1 for this document's own frame, else its
@@ -12782,6 +12820,26 @@ export class DomHost {
     else this._frameSources.delete(frame);
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    // an `about:blank` takes the origin and the base URL of the document
+    // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
+    // the initiator origin snapshot and the about base URL): the frame's own
+    // document, else that of the realm whose code is running, which may be
+    // another window's that reached into this one's frames
+    if (/^about:blank(?:[?#]|$)/i.test(url)) {
+      const by =
+        source instanceof Document
+          ? { host: this as DomHost, doc: source }
+          : (() => {
+              const running = incumbentEntries();
+              const host = (running && ENTRY_HOSTS.get(running)) || this;
+              return { host, doc: host.document };
+            })();
+      this._blankInitiators.set(frame, {
+        origin: by.host._originOfDocument(by.doc),
+        base: by.host._documentBase(by.doc),
+        root: by.host._originRoot(by.doc),
+      });
+    } else this._blankInitiators.delete(frame);
     this._loadFrame(frame, true, post);
   }
 
@@ -12832,18 +12890,30 @@ export class DomHost {
    *  its own, and a popup's `about:blank` is its creator's
    *  (`creatorDocument`); any other document's is its own. */
   private _originRoot(doc: Document): Document {
+    return this._originWalk(doc).root;
+  }
+
+  /** `_originRoot`'s walk, with the blank another document navigated to
+   *  that it went by, where it went by one: whose origin is that document's
+   *  as it was (`blankInitiators`), and whose root is that document's. */
+  private _originWalk(doc: Document): {
+    root: Document;
+    initiated: BlankInitiator | null;
+  } {
     let at = doc === this.document ? (this.creatorDocument ?? doc) : doc;
     for (let depth = 0; depth < 64; depth++) {
       const frame = this._frameOf.get(at);
-      if (!frame) return at;
+      if (!frame) break;
       const url = this._frameAt.get(frame) ?? 'about:blank';
-      if (!/^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(url)) return at;
-      if ((this._s.sandboxes.get(at) ?? 0) & SB_ORIGIN) return at;
+      if (!/^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(url)) break;
+      if ((this._s.sandboxes.get(at) ?? 0) & SB_ORIGIN) break;
+      const initiated = this._s.blankInitiators.get(at);
+      if (initiated) return { root: initiated.root, initiated };
       const around = documentHolding(frame);
-      if (!around) return at;
+      if (!around) break;
       at = around;
     }
-    return at;
+    return { root: at, initiated: null };
   }
 
   /** What `document.domain` was set to on a document, or on the one whose
@@ -12860,7 +12930,8 @@ export class DomHost {
   /** The origin of a document of this realm's: its own, or where the frame
    *  that shows it loaded it from, which is its own for one no frame shows. */
   private _originOfDocument(doc: Document): string {
-    const root = this._originRoot(doc);
+    const { root, initiated } = this._originWalk(doc);
+    if (initiated) return initiated.origin;
     if (root === this.document || !this._frameOf.get(root)) {
       return this._origin();
     }
@@ -13052,6 +13123,20 @@ export class DomHost {
   private _reaches(frame: Element): boolean {
     const doc = this._frames.get(frame);
     if (doc && (this._s.sandboxes.get(doc) ?? 0) & SB_ORIGIN) return false;
+    // a blank another document navigated to is of that one's origin and
+    // shares its `document.domain`: reached by the realm whose code asks
+    // where that is of one origin-domain with it
+    const initiated = doc && this._originWalk(doc).initiated;
+    if (doc && initiated) {
+      const running = incumbentEntries();
+      const asker = (running && ENTRY_HOSTS.get(running)) || this;
+      const origin = initiated.origin;
+      return (
+        origin !== 'null' &&
+        origin === asker._originOfDocument(asker.document) &&
+        asker._domainOf(asker.document) === this._domainOf(doc)
+      );
+    }
     return this._sameOrigin(this._frameAt.get(frame) ?? 'about:blank');
   }
 
@@ -13123,14 +13208,36 @@ export class DomHost {
     return out;
   }
 
+  /** A frame that shows another document keeps the focus where it had
+   *  it: the focused navigable is the frame's whatever document it shows,
+   *  so where the focus was in the one it leaves, or in a frame under it,
+   *  it is in the new one, as every engine keeps a focused frame focused
+   *  across its navigations. Left on the document that went, the next
+   *  `contentWindow.focus()` read it as another top-level window's, and
+   *  took nothing (WPT's insertparagraph-in-child-of-html). */
+  private _keepFocusIn(frame: Element, doc: Document): void {
+    const old = this._frames.get(frame);
+    const focused = this._s.focused;
+    if (!old || old === doc || !focused) return;
+    if (focused !== old && !this._isAbove(old, focused)) return;
+    this._s.focused = doc;
+    const top = this._topOf(old);
+    if (this._s.lastIn.get(top) === focused) this._s.lastIn.set(top, doc);
+  }
+
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+
+  /** What a frame sent to `about:blank` takes of the document that sent it
+   *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
+  private _blankInitiators = new WeakMap<Element, BlankInitiator>();
 
   /** A frame given a new `about:blank` document: its first, or where it
    *  is sent to that address. */
   private _blankFrame(frame: Element): Document {
     const doc = this._documentOf('');
+    this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -13479,7 +13586,11 @@ export class DomHost {
           // an `about:blank` sent to is referred as a fetched one is, its
           // opaque URL another origin to the policy (HTML 7.4.2.2)
           const referrer = this._frameReferrer(frame, 'about:blank');
-          this._s.referrers.set(this._blankFrame(frame), referrer ?? '');
+          const blank = this._blankFrame(frame);
+          this._s.referrers.set(blank, referrer ?? '');
+          const initiator = this._blankInitiators.get(frame);
+          this._blankInitiators.delete(frame);
+          if (initiator) this._s.blankInitiators.set(blank, initiator);
           if (blankAt) this._frameAt.set(frame, blankAt);
         }
         // the navigated blank's session, as a fetched document's is: a
@@ -13937,6 +14048,7 @@ export class DomHost {
     // anything hears of the document, so no view can say it is loaded first.
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
+    this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
     this._frameAt.set(frame, address);
