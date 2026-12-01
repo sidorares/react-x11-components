@@ -29185,7 +29185,22 @@ export function installDom(
         this._written += text;
         return;
       }
-      if (call('write', text) === true) return;
+      // opened since its parse ended: what is written is its markup at
+      // `close`, as a frame's document's is
+      if (this._written != null) {
+        this._written += text;
+        return;
+      }
+      const wrote = call('write', text);
+      if (wrote === true) return;
+      // no insertion point, the parse over, and nothing running that holds
+      // the ignore-destructive-writes counter: the write opens the
+      // document, which replaces what it held (HTML 8.4.3)
+      if (wrote === 'open' && this._ready !== 'loading') {
+        this.open();
+        this._written = `${this._written ?? ''}${text}`;
+        return;
+      }
       bridge(
         'log',
         'warn',
@@ -29218,6 +29233,19 @@ export function installDom(
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();
+      } else if (
+        this === document &&
+        this._written == null &&
+        this._ready !== 'loading' &&
+        !WINDOWS?.blank()
+      ) {
+        // the realm's own document, its parse over: emptied and its
+        // listeners erased, its markup what is written until `close`
+        // (HTML 8.4.2). One still being parsed is left to its parser, as
+        // `open` from a script it runs does nothing there.
+        this._written = '';
+        eraseListeners(this);
+        this.replaceChildren();
       }
       return this;
     }
@@ -29227,7 +29255,13 @@ export function installDom(
         WINDOWS.wrote(this);
         return;
       }
-      if (this === document || this._written == null) return;
+      if (this._written == null) return;
+      if (this === document) {
+        const markup = this._written;
+        this._written = null;
+        call('fillOwn', markup);
+        return;
+      }
       const markup = this._written;
       this._written = null;
       const parsing = this._parsing;

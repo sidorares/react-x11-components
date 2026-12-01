@@ -3100,6 +3100,10 @@ export class DomHost {
   /** The script the parser met that is running, whose `document.write`
    *  goes in after it (`write`), and the last node each wrote. */
   writing: Element | null = null;
+  /** HTML's ignore-destructive-writes counter: above 0 while a script
+   *  from a file, or a module's graph, runs, when a `document.write` with
+   *  no insertion point does nothing rather than open the document. */
+  ignoreWrites = 0;
   /** The boxes whose checkedness a script set (HTML's "dirty checkedness"),
    *  each with the `checked` attribute the page has given it since: its
    *  default, which is what a reset puts back and what the page reads as
@@ -6718,7 +6722,9 @@ export class DomHost {
       // as a parser's do. False where no such script is running.
       case 'write': {
         const script = this.writing;
-        if (!script?.parent) return false;
+        // no insertion point: the facade opens the document, where nothing
+        // running holds the counter (HTML 8.4.3, "document write steps")
+        if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // where the parse waits at the script, into the input stream at the
         // insertion point, which the parser reads on from, as HTML's does
         if (
@@ -8044,6 +8050,11 @@ export class DomHost {
         }
         return null;
       }
+      // the realm's own document made again of what it wrote between
+      // `open` and `close`
+      case 'fillOwn':
+        this._fill(this.document, text(a));
+        return null;
       // a page's own document made again of what it wrote between `open`
       // and `close`
       case 'fillDocument': {
