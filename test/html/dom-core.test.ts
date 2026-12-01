@@ -366,6 +366,21 @@ test('a custom element’s internals have ARIA, and its form value is submitted'
   ]);
 });
 
+test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
+  // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend',
+       '<datalist id="dl"></datalist><p id="p"></p><datalist id="p"></datalist>' +
+       '<input id="a" list="dl"><input id="b" list="p"><input id="c" list="nope">' +
+       '<input id="d" type="hidden" list="dl"><input id="e">');
+     return ['a', 'b', 'c', 'd', 'e'].map(function (id) {
+       var l = document.getElementById(id).list;
+       return l ? l.id : l;
+     });`,
+  );
+  assert.deepEqual(out, ['dl', null, null, null, null]);
+});
+
 test('a wheel or touch listener on the page as a whole is passive, and isTrusted is each event’s own accessor', async () => {
   // DOM 2.7, "default passive value": on the window, the document, its root
   // or its body a `wheel`, `mousewheel`, `touchstart` or `touchmove`
