@@ -2814,6 +2814,70 @@ test('a table in columns breaks between its rows and inside its cells', async ()
   );
 });
 
+metric(
+  'a table columns broke has its caption cut where a column ends, and its rows painted in its cells’ pieces',
+  async () => {
+    // Chromium's: the caption, a block like any, goes on into the second
+    // column; the row's background is in each column its cell reaches
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="width:400px;height:100px;columns:4;gap:0;column-fill:auto">' +
+        '<table style="width:100%;border-spacing:0">' +
+        '<caption style="height:140px;background:#0000ff"></caption>' +
+        '<tr style="height:150px;background:#00ff00"><td style="padding:0">' +
+        '</td></tr></table></div>',
+      500,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(50, 50), [0, 0, 255], 'caption');
+    assert.deepStrictEqual(await at(150, 20), [0, 0, 255], 'caption, on');
+    assert.deepStrictEqual(await at(150, 70), [0, 255, 0], 'row');
+    assert.deepStrictEqual(await at(250, 50), [0, 255, 0], 'row, on');
+    assert.deepStrictEqual(await at(350, 50), [255, 255, 255], 'nothing');
+  },
+);
+
+metric(
+  'a table whose grid goes on to the next column takes its border with it, and leaves its caption behind',
+  async () => {
+    // the border is the grid's, under the caption: where the first row goes
+    // on to the next column, so does the border, and the first column ends
+    // with the caption (WPT's css-break/table/table-border-005)
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:150px">' +
+        '<div style="display:table;border-top:30px solid #ff0000;width:100%">' +
+        '<div style="display:table-caption"><div style="height:100px"></div>' +
+        '</div><div style="contain:size;height:70px"></div></div></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(25, 115), [255, 255, 255], 'no border');
+    assert.deepStrictEqual(await at(75, 15), [255, 0, 0], 'border, on');
+  },
+);
+
 test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
   const { node } = await render(
     '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
