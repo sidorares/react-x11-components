@@ -5459,10 +5459,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (!here || !there || here == there) return null;
     // a `<pre>`'s white space is its element's, which a join leaves where it
     // was, as `editing/run` and join-pre-and-other-block have it: only what a
-    // style says goes with the line
-    if (inPreformatted(into) || inPreformatted(from)) return null;
+    // style says goes with the line. The line still moves alone, where the
+    // rest stays in its block (join-pre-and-other-block)
+    if (inPreformatted(into) || inPreformatted(from)) return PREFORMATTED;
     return here;
   }
+
+  /** What `joinedWhiteSpace` answers for a join a `<pre>` is in: the first
+   *  line moves alone, keeping no white space of its own. */
+  var PREFORMATTED = '-rx-preformatted';
 
   /** Whether a node is in a `<pre>`, a `<listing>` or an `<xmp>`, or is
    *  one, inside its editing host, whose white space only the user agent's
@@ -5577,6 +5582,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  join-different-white-space-style tests with a class): a class that
    *  set it may not reach where it goes. */
   function lineKeeping(line: Any, whiteSpace: string): Any {
+    if (whiteSpace == PREFORMATTED) return line;
     if (lineOwns) {
       var i = 0;
       for (var top: Any = line.firstChild; top; top = top.nextSibling) {

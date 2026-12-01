@@ -2,7 +2,8 @@
 // Gecko join them (WPT's `editing/other/join-different-white-space-style-*`):
 // the second block's first line alone moves, in a `<span>` that keeps its
 // white space (or on its element, where it is one), where the editing specification's reference moves all of
-// it. A `<pre>`'s white space stays its element's, as `editing/run` has it.
+// it. A `<pre>`'s white space stays its element's, as `editing/run` has it,
+// and only its first line moves, with no `<span>`.
 // And the selection's boundary checks and `selectAllChildren` (Selection API).
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
@@ -76,14 +77,25 @@ test('a line after a block, in an element of its own white space, moves into the
   ]);
 });
 
-test('blocks of one white space, and a <pre>, join as the reference joins them', async () => {
+test('blocks of one white space join as the reference joins them, and a <pre> gives up its first line alone, keeping no white space', async () => {
+  // WPT's join-pre-and-other-block: the line moves with no <span>, and what
+  // is after it stays in its block
   const out = await inPage(
     `return [
        join('<div>abc</div><div data-at>def<br>ghi</div>'),
        join('<div>abc</div><pre data-at>def</pre>'),
+       join('<div>abc</div><pre data-at>def\\nghi</pre>'),
+       join('<div>abc</div><pre data-at><b>def<br>ghi</b></pre>'),
+       join('<pre>abc</pre><div data-at>def<br>ghi</div>'),
      ];`,
   );
-  assert.deepEqual(out, ['<div>abcdef<br>ghi</div>', '<div>abcdef</div>']);
+  assert.deepEqual(out, [
+    '<div>abcdef<br>ghi</div>',
+    '<div>abcdef</div>',
+    '<div>abcdef</div><pre data-at="">ghi</pre>',
+    '<div>abc<b>def</b></div><pre data-at=""><b>ghi</b></pre>',
+    '<pre>abcdef</pre><div data-at="">ghi</div>',
+  ]);
 });
 
 test('a selection’s offset in a processing instruction counts its data, and selectAllChildren its children', async () => {
