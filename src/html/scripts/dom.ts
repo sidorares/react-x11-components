@@ -16020,25 +16020,6 @@ export function installDom(
   const RealmDate = Date;
 
   const BOX_TYPES = new Set(['checkbox', 'radio']);
-  /**
-   * What the facade keeps of an input that its copy keeps too (HTML
-   * 4.10.5, the input element's cloning steps): a checkedness a script set
-   * on a type no widget shows it for, and with it that it is dirty. The host
-   * copies the rest.
-   */
-  const keepCloned = (from: Any, to: Any, deep: boolean): void => {
-    const pair = (a: Any, b: Any): void => {
-      if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
-        (b as Any)._checkedness = a._checkedness;
-      }
-    };
-    pair(from, to);
-    if (!deep || !from.querySelectorAll || !to?.querySelectorAll) return;
-    const a = from.querySelectorAll('input');
-    if (!a.length) return;
-    const b = to.querySelectorAll('input');
-    for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
-  };
   class HTMLInputElement extends FormControl {
     // its `type` is `REFLECTED`'s, and an enumerated attribute's
     declare type: string;
@@ -50435,6 +50416,25 @@ export function installDom(
       }
     };
     pin(from, to, fallback);
+  };
+  /**
+   * What the facade keeps of an input that its copy keeps too (HTML
+   * 4.10.5, the input element's cloning steps): a checkedness a script set
+   * on a type no widget shows it for, and with it that it is dirty. The host
+   * copies the rest.
+   */
+  const keepCloned = (from: Any, to: Any, deep: boolean): void => {
+    const pair = (a: Any, b: Any): void => {
+      if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
+        (b as Any)._checkedness = a._checkedness;
+      }
+    };
+    pair(from, to);
+    if (!deep || !from.querySelectorAll || !to?.querySelectorAll) return;
+    const a = from.querySelectorAll('input');
+    if (!a.length) return;
+    const b = to.querySelectorAll('input');
+    for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
   };
   /** A copy made by `clone` or `import` with its registries pinned
    *  (`pinCopies`) before the upgrades its elements are due. */
