@@ -2712,6 +2712,40 @@ test('a SharedWorker that names a shared worker with other options connects to n
   );
 });
 
+test("a worker's script is UTF-8 whatever its response's charset says, and one with a UTF-16 BOM does not compile", async () => {
+  const utf8 = new TextEncoder().encode('postMessage("\u00e5");');
+  const utf16 = Uint8Array.from([0xfe, 0xff, 0, 0x70, 0, 0x6f, 0, 0x73]);
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function seen(t) { r.push(t); if (r.length === 2) document.getElementById("out").textContent = r.sort().join("|"); }' +
+      'new Worker("lib/latin.js").onmessage = function (e) { seen("said " + e.data); };' +
+      'var b = new Worker("lib/bom.js"); b.onmessage = function (e) { seen("bom said " + e.data); };' +
+      'b.onerror = function (e) { e.preventDefault(); seen("bom " + e.type); };' +
+      '</script>',
+    {
+      answer: (request) => {
+        const name = request.url.slice(request.url.lastIndexOf('/') + 1);
+        if (name !== 'latin.js' && name !== 'bom.js') return null;
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/javascript; charset=windows-1252']],
+          bytes: name === 'latin.js' ? utf8 : utf16,
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'bom error|said \u00e5',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a module worker hears what was posted to it, and a module shared worker its connection, only once its graph has run', async () => {
   const body: Record<string, string> = {
     // what sets the listeners is a module the worker's script imports
