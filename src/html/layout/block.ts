@@ -209,6 +209,7 @@ import type {
   Marker,
 } from './boxes.js';
 import { FloatContext } from './floats.js';
+import { REMEMBERED, forget, remember } from './remembered.js';
 import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
 import { drawingViewport, foreignRect } from '../svg.js';
@@ -248,7 +249,12 @@ import {
   readsPercentBase,
   replacedMinimum,
 } from './flex.js';
-import { finishCaptions, givenHeight, layoutTable } from './table.js';
+import {
+  COLLAPSED_HEIGHT,
+  finishCaptions,
+  givenHeight,
+  layoutTable,
+} from './table.js';
 import { MATH_ROLES, MATH_WIDTHS, mathml } from './math-boxes.js';
 import { layoutMathAt } from './math.js';
 import { collapseEdges } from './collapse.js';
@@ -4001,7 +4007,7 @@ function bottomIfCut(box: Box, container: Box, bottom: number): number {
     // what it holds overflowing it (CSS Containment 2, 3.2; WPT's
     // `line-clamp-auto-046`)
     const content = contained(at, CONTAIN_SIZE)
-      ? (at.style.containIntrinsicHeight ?? 0)
+      ? (intrinsicContained(at, 'height') ?? 0)
       : Math.max(0, bottom + (edge ? margin : 0) - top);
     const natural = content + at.verticalExtra;
     const set = resolveOrNull(at.style.height, at.percentHeightBase);
@@ -5117,7 +5123,7 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   // what it holds counts for nothing under size containment, down its
   // block as along its lines (`finishHeight`)
   const block = contained(box, CONTAIN_SIZE)
-    ? (box.style.containIntrinsicWidth ?? 0)
+    ? (intrinsicContained(box, 'width') ?? 0)
     : frame.height;
   // an orthogonal flow is as wide as its block size, at its least and its
   // most alike (7.3.2): what its parent sizes it from
@@ -5276,7 +5282,7 @@ function framedWidth(box: Box, frame: Box, ctx: LayoutContext): number {
   // as though it held nothing, under size containment: the width its
   // `contain-intrinsic-width` gives it, which is its block size here
   if (contained(box, CONTAIN_SIZE)) {
-    return (box.style.containIntrinsicWidth ?? 0) + box.horizontalExtra;
+    return (intrinsicContained(box, 'width') ?? 0) + box.horizontalExtra;
   }
   const block = Number.isFinite(frame.height) ? frame.height : 0;
   return block + box.horizontalExtra;
@@ -5430,7 +5436,7 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   // `contain-intrinsic` size that way, which is down the page here, is all
   // its content comes to, at its widest and its narrowest alike
   if (contained(box, CONTAIN_WIDTH)) {
-    const held = box.style.containIntrinsicHeight ?? 0;
+    const held = intrinsicContained(box, 'height') ?? 0;
     return clampHeight(box, held + box.verticalExtra) - box.verticalExtra;
   }
   if (frame.intrinsicMaxContent < 0) {
@@ -6537,13 +6543,12 @@ export function ownIntrinsic(box: Box): Intrinsic | null {
       ? inlineContained(box, turned)
       : turned;
   }
-  const style = box.style;
   // a drop-down's arrow and line are its own and not its content's: what it
   // measures with no options in it (`measureControl`)
   const kept = box.replaced === 'select' ? box.intrinsic : null;
   return {
-    width: style.containIntrinsicWidth ?? kept?.width ?? 0,
-    height: style.containIntrinsicHeight ?? kept?.height ?? 0,
+    width: intrinsicContained(box, 'width') ?? kept?.width ?? 0,
+    height: intrinsicContained(box, 'height') ?? kept?.height ?? 0,
     ratio: 0,
     missing: 0,
   };
@@ -6566,13 +6571,13 @@ function inlineContained(box: Box, own: Intrinsic): Intrinsic {
   return across
     ? {
         ...own,
-        width: style.containIntrinsicWidth ?? 0,
+        width: intrinsicContained(box, 'width') ?? 0,
         ratio: 0,
         missing: own.missing & ~1,
       }
     : {
         ...own,
-        height: style.containIntrinsicHeight ?? 0,
+        height: intrinsicContained(box, 'height') ?? 0,
         ratio: 0,
         missing: own.missing & ~2,
       };
@@ -7008,7 +7013,7 @@ export const CELL_CONTENT = new WeakMap<Box, number>();
 export function finishHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment
   if (contained(box, CONTAIN_SIZE)) {
-    contentHeight = box.style.containIntrinsicHeight ?? 0;
+    contentHeight = intrinsicContained(box, 'height') ?? 0;
   }
   if (box.kind === 'table-cell') {
     CELL_CONTENT.set(box, contentHeight + box.verticalExtra);
@@ -7037,6 +7042,9 @@ export function finishHeight(box: Box, contentHeight: number): void {
         ? specified
         : specified + box.verticalExtra;
     box.height = Math.max(clampHeight(box, outer, content), content);
+    // less what its rows taken out were given of it
+    const gone = COLLAPSED_HEIGHT.get(box);
+    if (gone) box.height = Math.max(content, box.height - gone);
     return;
   }
   if (specified === null && box.style.aspectRatio) {
@@ -8800,7 +8808,7 @@ export function intrinsicWidth(
   // under size containment, as though it held nothing: the size
   // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2)
   if (contained(box, CONTAIN_WIDTH)) {
-    return box.style.containIntrinsicWidth ?? columnsWide(box, 0);
+    return intrinsicContained(box, 'width') ?? columnsWide(box, 0);
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
   // widest: what its layout came to (`layout/math.ts`)
@@ -10654,12 +10662,13 @@ function rectCorners(r: CbRect): [number, number][] {
 function transformProjection(b: Box, at: CbRect) {
   const style = b.style;
   const origin = style.transformOrigin;
-  const ox = at.x + resolve(origin[0], at.width, 0);
-  const oy = at.y + resolve(origin[1], at.height, 0);
+  const f = transformFrame(b, at.width, at.height);
+  const ox = at.x + f.x + resolve(origin[0], f.w, 0);
+  const oy = at.y + f.y + resolve(origin[1], f.h, 0);
   const oz = style.transformOriginZ;
   const m =
-    matrix4Of(style, at.width, at.height, offsetMatrixOf(b)) ??
-    lift(matrixOf(style, at.width, at.height, offsetMatrixOf(b)));
+    matrix4Of(style, f.w, f.h, offsetMatrixOf(b)) ??
+    lift(matrixOf(style, f.w, f.h, offsetMatrixOf(b)));
   let placed = multiply4(
     translate4(ox, oy, oz),
     multiply4(m, translate4(-ox, -oy, -oz)),
@@ -13177,7 +13186,92 @@ const CONTAIN_WIDTH = CONTAIN_SIZE | CONTAIN_INLINE_SIZE;
  *  not contained: what a MathML box is laid out as, whatever it holds. */
 export function containedWidth(box: Box): number | null {
   if (!contained(box, CONTAIN_WIDTH)) return null;
-  return box.style.containIntrinsicWidth ?? 0;
+  return intrinsicContained(box, 'width') ?? 0;
+}
+
+/**
+ * The length a box's `contain-intrinsic-size` gives it along one of its
+ * layout's axes, under size containment: its last remembered size that
+ * way where the style says `auto` there, the box skips its contents and
+ * the element has one, and the length, or null for `none`, where not (CSS
+ * Sizing 4, 5.4; `remembered.ts`). A box under `contain: size` alone is its
+ * length, `auto` or not, as Blink has it (WPT's `auto-012`). An axis the
+ * style says no `auto` for forgets what its element remembered that way,
+ * as it is read: Blink drops it as the style comes to the box, and a page
+ * that takes `auto` off and puts it back in one task finds nothing
+ * remembered.
+ */
+export function intrinsicContained(
+  box: Box,
+  axis: 'width' | 'height',
+): number | null {
+  const style = box.style;
+  const length =
+    axis === 'width'
+      ? style.containIntrinsicWidth
+      : style.containIntrinsicHeight;
+  const el = box.pseudo ? null : box.el;
+  if (!el || !REMEMBERED.has(el)) return length;
+  const auto =
+    axis === 'width'
+      ? style.containIntrinsicAutoWidth
+      : style.containIntrinsicAutoHeight;
+  const logical =
+    (axis === 'width') === widthIsInline(box) ? 'inline' : 'block';
+  if (!auto) {
+    forget(el, logical);
+    return length;
+  }
+  if (!skipsItsContents(box)) return length;
+  return REMEMBERED.get(el)?.[logical] ?? length;
+}
+
+/** Whether `content-visibility` skips what a box holds, which is when its
+ *  last remembered size stands for its `contain-intrinsic-size`. */
+function skipsItsContents(box: Box): boolean {
+  return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
+}
+
+/** Whether a box's layout width is along its element's lines: its writing
+ *  mode against the quarter turns the frames around it lay it out in, so
+ *  that the root of a vertical flow, laid out in the page's axes, has its
+ *  inline size down, and a box inside that flow's frame across. */
+function widthIsInline(box: Box): boolean {
+  const vertical = box.style.writingMode !== 'horizontal-tb';
+  const turned = framed.any && quarterTurnsOf(box) % 2 === 1;
+  return vertical === turned;
+}
+
+/**
+ * Takes the size `box` comes to as its element's last remembered size, in
+ * each axis its style says `contain-intrinsic-size: auto` for, and forgets
+ * it in each it does not: its content box, inline and block, from a box
+ * size containment can apply to. Not while `content-visibility` skips its
+ * contents, whose size is the one remembered; under `contain: size` alone
+ * it is (WPT's `auto-011`). The resize step's
+ * (`HtmlViewNode.rememberSizes`).
+ */
+export function rememberSize(box: Box): void {
+  const el = box.pseudo ? null : box.el;
+  if (!el) return;
+  const style = box.style;
+  const inline = widthIsInline(box);
+  const autoInline = inline
+    ? style.containIntrinsicAutoWidth
+    : style.containIntrinsicAutoHeight;
+  const autoBlock = inline
+    ? style.containIntrinsicAutoHeight
+    : style.containIntrinsicAutoWidth;
+  if (!autoInline) forget(el, 'inline');
+  if (!autoBlock) forget(el, 'block');
+  if (!autoInline && !autoBlock) return;
+  if (!containmentApplies(box, CONTAIN_SIZE) || skipsItsContents(box)) return;
+  const width = Math.max(0, box.width - box.horizontalExtra);
+  const height = Math.max(0, box.height - box.verticalExtra);
+  remember(el, {
+    inline: autoInline ? (inline ? width : height) : undefined,
+    block: autoBlock ? (inline ? height : width) : undefined,
+  });
 }
 
 export { containmentApplies };
@@ -13758,12 +13852,41 @@ export { transformed };
 
 /** How far a box's transform moves it — `translate`, and the translation
  *  its `transform` comes to with its turns and scales: a percentage is of
- *  its own border box (CSS Transforms 1, 7). The rest of the transform is
- *  paint's (`placedMatrix`). */
+ *  its reference box (`transformFrame`; CSS Transforms 1, 7). The rest of
+ *  the transform is paint's (`placedMatrix`). */
 export function translationOf(box: Box, style = box.style): [number, number] {
   if (!transformed(style)) return [0, 0];
-  const m = matrixOf(style, box.width, box.height, offsetMatrixOf(box));
+  const f = transformFrame(box);
+  const m = matrixOf(style, f.w, f.h, offsetMatrixOf(box));
   return [m[4], m[5]];
+}
+
+/**
+ * The reference box of a box's transform, from its border box's corner (CSS
+ * Transforms 1, 4, `transform-box`): its content box for `content-box`, and
+ * for `fill-box`, which is `content-box` for a box with a CSS layout box;
+ * its border box for the rest, `stroke-box` and `view-box` being
+ * `border-box` there. What a transform's percentages, `transform-origin`
+ * among them, are of. `w` and `h` are the border box's, a fragment's where
+ * columns cut the box.
+ */
+export function transformFrame(
+  box: Box,
+  w = box.width,
+  h = box.height,
+): { x: number; y: number; w: number; h: number } {
+  const which = box.style.passive['transform-box'];
+  if (which !== 'content-box' && which !== 'fill-box') {
+    return { x: 0, y: 0, w, h };
+  }
+  const x = box.borderLeft + box.padLeft;
+  const y = box.borderTop + box.padTop;
+  return {
+    x,
+    y,
+    w: Math.max(0, w - x - box.borderRight - box.padRight),
+    h: Math.max(0, h - y - box.borderBottom - box.padBottom),
+  };
 }
 
 /**
@@ -13893,8 +14016,9 @@ export function placedMatrix(box: Box): Placed | null {
   const linear = solid ? null : linearOf(style, offsetMatrixOf(box));
   if (!solid && !linear) return null;
   const origin = style.transformOrigin;
-  const ox = box.x + resolve(origin[0], box.width, 0);
-  const oy = box.y + resolve(origin[1], box.height, 0);
+  const f = transformFrame(box);
+  const ox = box.x + f.x + resolve(origin[0], f.w, 0);
+  const oy = box.y + f.y + resolve(origin[1], f.h, 0);
   return linear ? about(linear, ox, oy) : projectedMatrix(box, ox, oy);
 }
 
@@ -13915,10 +14039,11 @@ export function fragmentMatrix(
   const linear = linearOf(style, offsetMatrixOf(box));
   if (!linear) return null;
   const origin = style.transformOrigin;
+  const f = transformFrame(box, piece.width, piece.height);
   return about(
     linear,
-    piece.x + resolve(origin[0], piece.width, 0),
-    piece.y + resolve(origin[1], piece.height, 0),
+    piece.x + f.x + resolve(origin[0], f.w, 0),
+    piece.y + f.y + resolve(origin[1], f.h, 0),
   );
 }
 
@@ -13944,7 +14069,8 @@ const NOWHERE: Placed = [0, 0, 0, 0, 0, 0];
  */
 function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
   const style = box.style;
-  const m = matrix4Of(style, box.width, box.height, offsetMatrixOf(box))!;
+  const f = transformFrame(box);
+  const m = matrix4Of(style, f.w, f.h, offsetMatrixOf(box))!;
   if (Math.abs(determinant4(m)) < 1e-20) return NOWHERE;
   const [tx, ty] = translation4(m);
   const oz = style.transformOriginZ;

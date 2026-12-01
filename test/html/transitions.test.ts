@@ -1146,3 +1146,96 @@ test('`display` runs with allow-discrete: a box going to `none` is kept to the e
   await doc.at(animationClock.now() + 240);
   assert.strictEqual(shown(), null, 'gone at its end');
 });
+
+test('a registered custom property runs as its syntax, and a property reading it with var() runs with it, on the element and what inherits it', async (t) => {
+  const doc = await holding(
+    t,
+    '<style>@property --w { syntax: "<length>"; inherits: true; initial-value: 40px }' +
+      '@property --c { syntax: "<color>"; inherits: false; initial-value: rgb(0, 0, 0) }' +
+      '@property --i { syntax: "<custom-ident>"; inherits: false; initial-value: a }' +
+      '#a { width: var(--w); height: 10px; transition: --w 160ms linear, --c 160ms linear, --i 160ms linear }' +
+      '#a:hover { --w: 120px; --c: rgb(200, 100, 0); --i: b }' +
+      '#b { width: var(--w); height: 4px }</style>' +
+      '<div id="a"><div id="b"></div></div>',
+  );
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  const a = doc.style('a');
+  assert.strictEqual(a.custom?.get('--w'), '80px');
+  assert.strictEqual(a.custom?.get('--c'), 'rgb(100, 50, 0)');
+  assert.strictEqual(a.width, 80, 'what reads it with var() runs with it');
+  assert.strictEqual(doc.style('b').width, 80, 'and what inherits it');
+  // a syntax that does not interpolate goes over at once
+  assert.strictEqual(a.custom?.get('--i'), 'b');
+  await doc.at(176);
+  assert.strictEqual(doc.style('a').width, 120);
+  assert.strictEqual(doc.clock.pending, false, 'over');
+});
+
+test('an element taken out of the document and put back, and a ::before that comes to generate no box, have no transition left', async (t) => {
+  const doc = await holding(
+    t,
+    '<style>.t { margin-left: 100px; transition: margin-left 160ms linear }' +
+      ' .t.on { margin-left: 200px } #a::before { content: "x";' +
+      ' margin-left: 0; transition: margin-left 160ms linear }' +
+      ' #a.on::before { margin-left: 100px } #a.off::before { content: none }' +
+      '</style><div id="p"><div id="m" class="t">m</div></div><div id="q">' +
+      '</div><div id="a">a</div>',
+  );
+  const m = findById(doc.el.document, 'm')!;
+  m.attribs.class = 't on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: m, attributeName: 'class', oldValue: 't' },
+  ]);
+  await doc.at(80);
+  const midway = doc.style('m').marginLeft;
+  assert.ok(midway !== 200, `running: ${midway}`);
+  // moved to another parent: cancelled, and at its end at once
+  const p = findById(doc.el.document, 'p')!;
+  const q = findById(doc.el.document, 'q')!;
+  p.children.splice(p.children.indexOf(m), 1);
+  q.children.push(m);
+  m.parent = q;
+  doc.el.touchDocument([
+    { type: 'childList', target: p, addedNodes: [], removedNodes: [m] },
+    { type: 'childList', target: q, addedNodes: [m], removedNodes: [] },
+  ]);
+  await act();
+  assert.strictEqual(doc.style('m').marginLeft, 200);
+  const a = findById(doc.el.document, 'a')!;
+  a.attribs.class = 'on';
+  doc.el.touchDocument();
+  await doc.at(160);
+  a.attribs.class = 'on off';
+  doc.el.touchDocument();
+  await doc.at(240);
+  assert.strictEqual(doc.clock.pending, false, 'nothing left to run');
+});
+
+test('a font size in transition is the size an em of the element measures, and a height in transition reaches the children that inherit it', async (t) => {
+  // the transition origin is a cascade origin: `width: 2em` is two of the
+  // font size drawn, not the one it runs to (CSS Transitions 1, 3)
+  const doc = await holding(
+    t,
+    '<style>#a { font-size: 10px; width: 2em; height: 10px;' +
+      ' transition: font-size 160ms linear } #a:hover { font-size: 20px }' +
+      ' #o { height: 40px; transition: height 160ms linear }' +
+      ' #o:hover { height: 0 } #o div { height: inherit }</style>' +
+      '<div id="a">a</div><div id="o"><div><div id="i">x</div></div></div>',
+  );
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  assert.ok(near(doc.style('a').fontSize, 15), `${doc.style('a').fontSize}`);
+  assert.ok(near(doc.style('a').width as number, 30), 'two of the 15px drawn');
+  await doc.at(176);
+  assert.ok(near(doc.style('a').width as number, 40));
+  doc.hover('o');
+  await act();
+  await doc.at(260);
+  const half = doc.style('i').height as number;
+  assert.ok(half > 0 && half < 40, `follows its parent's: ${half}`);
+  await doc.at(400);
+  assert.strictEqual(doc.style('i').height, 0, 'and ends where it ends');
+});

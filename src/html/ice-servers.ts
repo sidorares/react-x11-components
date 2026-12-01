@@ -1,15 +1,16 @@
 // The page's STUN and TURN servers no candidate could reach, found before a
 // stack asks them anything: each server's host looked up, and an address
 // that can never be a packet's destination taken as none. A page hears of
-// each as an `icecandidateerror` of code 701 (WebRTC 1.0, 4.8.6), which
-// werift tells of none of its servers: it skips a server whose name does not
-// resolve, and swallows the error a send to an address with no route comes
-// back with.
+// each as an `icecandidateerror` of code 701 (WebRTC 1.0, 4.8.6), named with
+// a host candidate as Firefox names one.
 //
-// What this cannot see is a server that resolves and never answers, which
-// only the agent's own transactions time out on: that one is werift's to
-// tell, and is filed for it (docs/prd-webrtc.md, "Where werift differs").
-// Nothing here sends a packet.
+// werift reports its own from 0.28.0 (werift#812): a name that does not
+// resolve, and a server that resolves and never answers, which only the
+// agent's own transactions time out on and this cannot see. It names no host
+// candidate for a TURN server, and reports a server only once its gathering
+// gives up on it, so the adapter does not listen for them yet
+// (docs/prd-webrtc.md, "Where werift differs"). Nothing here sends a
+// packet.
 
 import type { RTCIceServerLike } from './rtc.js';
 

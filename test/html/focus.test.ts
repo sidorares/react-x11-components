@@ -19,6 +19,8 @@ import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import {
   elementsIn,
+  flatChildrenOf,
+  matchesFocus,
   parseFragment,
   setPopoverOpen,
 } from '../../src/html/dom.js';
@@ -198,6 +200,34 @@ test("Tab reaches a showing popover's contents straight after what showed it, an
   for (const p of ['loose', 'p0', 'p1', 'p2']) {
     setPopoverOpen(byId.get(p)!, false);
   }
+});
+
+test(':focus matches the hosts of the shadow trees that hold the focused element, and no host a slotted element is in', () => {
+  const [root] = parseFragment(
+    '<div><div id="outer"><span id="slotted">s</span>' +
+      '<template shadowrootmode="open"><slot></slot>' +
+      '<div id="inner"><template shadowrootmode="closed">' +
+      '<input id="deep"></template></div></template></div></div>',
+    true,
+  ) as DocElement[];
+  const byId = new Map<string, DocElement>();
+  const visit = (el: DocElement): void => {
+    if (el.attribs.id) byId.set(el.attribs.id, el);
+    for (const child of flatChildrenOf(el)) {
+      if (child.type === 'tag') visit(child as DocElement);
+    }
+  };
+  visit(root);
+  const at = (id: string) => byId.get(id)!;
+  // the element, its host and the host around that
+  assert.ok(matchesFocus(at('deep'), at('deep')));
+  assert.ok(matchesFocus(at('inner'), at('deep')));
+  assert.ok(matchesFocus(at('outer'), at('deep')));
+  assert.ok(!matchesFocus(root, at('deep')));
+  // a light child slotted into a host is the host's to hold, not its tree's
+  assert.ok(matchesFocus(at('slotted'), at('slotted')));
+  assert.ok(!matchesFocus(at('outer'), at('slotted')));
+  assert.ok(!matchesFocus(at('outer'), null));
 });
 
 test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {

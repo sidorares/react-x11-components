@@ -298,6 +298,51 @@ test('a channel the far side closes in its datachannel handler opens on neither 
   assert.equal(line('opened'), 'opened|none');
 });
 
+test('a header extension has one id in every m-section of an offer, the one OFFERED_EXTENSIONS gives it, where werift numbers each section on', async () => {
+  const logs = await run(`
+    var pc = new RTCPeerConnection();
+    pc.addTransceiver('audio'); pc.addTransceiver('video');
+    var sdp = (await pc.createOffer()).sdp;
+    var sections = sdp.split('\\r\\nm=').slice(1);
+    sections.forEach(function (m) {
+      log(m.slice(0, 5), m.split('\\r\\n').filter(function (l) { return l.indexOf('a=extmap:') === 0 && !/abs-capture|orientation/.test(l); })
+        .map(function (l) { return l.slice(9).split(' ')[0]; }).join(','));
+    });
+    pc.close();
+    log('done');
+  `);
+  const line = (prefix: string) =>
+    logs.find((l) => l.startsWith(`${prefix}|`)) ?? `${prefix}: missing`;
+  // audio's are 1 to 4, and video shares 2 to 4 with it
+  assert.equal(line('audio'), 'audio|1,2,3,4');
+  assert.equal(line('video'), 'video|2,3,4,10,11');
+});
+
+test('an in-band channel has its id once an answer is applied, before its association connects, of the parity its DTLS role gives', async () => {
+  const logs = await run(`
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    var dc1 = pc1.createDataChannel('before', { id: 42 });
+    log('made', String(dc1.id));
+    await pc1.setLocalDescription(); await pc2.setRemoteDescription(pc1.localDescription);
+    await pc2.setLocalDescription();
+    log('offered', String(dc1.id));
+    // pc1 offered actpass and pc2 answers active: pc1 is the DTLS server
+    await pc1.setRemoteDescription(pc2.localDescription);
+    log('answered', typeof dc1.id, dc1.id % 2, pc1.sctp.state);
+    var dc2 = pc1.createDataChannel('after');
+    log('after', typeof dc2.id, dc2.id % 2, dc1.id !== dc2.id);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  const line = (prefix: string) =>
+    logs.find((l) => l.startsWith(`${prefix}|`)) ?? `${prefix}: missing`;
+  // an in-band channel's id is not the page's to choose (WebRTC 1.0, 6.1)
+  assert.equal(line('made'), 'made|null');
+  assert.equal(line('offered'), 'offered|null');
+  assert.equal(line('answered'), 'answered|number|1|connecting');
+  assert.equal(line('after'), 'after|number|1|true');
+});
+
 test('a transport that only hears the peer’s checks finds it peer-reflexive and checks before it connects', async () => {
   const logs = await run(`
     var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
