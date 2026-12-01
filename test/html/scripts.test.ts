@@ -3360,6 +3360,35 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><meta name="referrer" content="no-referrer" id="m"><script>' +
+      'var n = 0; var go = function () { return fetch("r" + (n += 1)); };' +
+      'go().then(function () {' +
+      '  var m = document.createElement("meta"); m.name = "referrer"; m.content = "origin";' +
+      '  document.body.appendChild(m); return go();' +
+      '}).then(function () {' +
+      '  document.getElementById("m").content = "unsafe-url"; return go();' +
+      '}).then(function () { document.getElementById("out").textContent = "done"; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settled(doc, 'out', (t) => t === 'done', 4000);
+  assert.deepEqual(
+    doc.fetched.map((r) => r.referrer ?? null),
+    [null, 'https://example.test/', PAGE],
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal

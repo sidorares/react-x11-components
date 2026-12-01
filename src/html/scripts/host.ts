@@ -11407,6 +11407,15 @@ export class DomHost {
     oldValue: string | null,
   ): void {
     if (type === 'attributes') {
+      // a `<meta name="referrer">` changed says the policy again
+      if (
+        (name === 'content' || name === 'name') &&
+        target instanceof Element &&
+        target.name === 'meta' &&
+        shadowIncludingRoot(target) instanceof Document
+      ) {
+        this._noteReferrer(target, true);
+      }
       // a `nonce` set is the element's nonce (HTML 2.6.3)
       if (name === 'nonce' && target instanceof Element) {
         this._nonceSlot.set(target, target.attribs.nonce ?? '');
@@ -11867,9 +11876,17 @@ export class DomHost {
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)
     if (added.length && parent instanceof Element && parent.name === 'head') {
+      for (const node of added) this._noteCsp(node);
+    }
+    // and a referrer policy one brings wherever it is in the document, the
+    // last one put in or changed saying it (HTML 4.2.5.1, `referrer`)
+    if (added.length && shadowIncludingRoot(parent) instanceof Document) {
       for (const node of added) {
-        this._noteCsp(node);
-        this._noteReferrer(node);
+        for (const meta of node instanceof Element
+          ? DomUtils.findAll((e) => e.name === 'meta', [node])
+          : []) {
+          this._noteReferrer(meta, true);
+        }
       }
     }
     // a modal dialog taken out of the document is no longer modal, nor in
@@ -15999,12 +16016,16 @@ export class DomHost {
    *  is no policy of this document's. */
   private _metaReferrers = new WeakMap<AnyNode, ReferrerPolicy>();
   private _referrerMetas = new WeakSet<AnyNode>();
-  private _noteReferrer(node: AnyNode): void {
+  /** The tree's generation each document was last looked through for its
+   *  `<meta name="referrer">`s at. */
+  private _referrerScanned = new WeakMap<AnyNode, number>();
+  private _noteReferrer(node: AnyNode, again = false): void {
     if (
       !(node instanceof Element) ||
       node.name !== 'meta' ||
+      isForeign(node) ||
       (node.attribs.name ?? '').trim().toLowerCase() !== 'referrer' ||
-      this._referrerMetas.has(node)
+      (!again && this._referrerMetas.has(node))
     ) {
       return;
     }
@@ -16034,8 +16055,17 @@ export class DomHost {
    *  holds, as `documentReferrerPolicy` says it: what a navigation away
    *  from it reads as it leaves (HTML 7.2.6.5, the `url` getter). */
   referrerPolicyOfDocument(doc: Document): ReferrerPolicy {
-    const head = DomUtils.findOne((e) => e.name === 'head', doc.children, true);
-    for (const child of head?.children ?? []) this._noteReferrer(child);
+    // what the parser made, anywhere in the document, in tree order, which
+    // nothing told of as it went in: looked for again where the tree moved
+    if (this._referrerScanned.get(doc) !== treeGeneration()) {
+      this._referrerScanned.set(doc, treeGeneration());
+      for (const meta of DomUtils.findAll(
+        (e) => e.name === 'meta',
+        doc.children,
+      )) {
+        this._noteReferrer(meta);
+      }
+    }
     return (
       this._metaReferrers.get(doc) ||
       (doc === this.document
