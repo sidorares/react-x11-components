@@ -382,6 +382,44 @@ test('a canvas stores its own colour space, and its pixels are read, put and dra
   near(out[5] as number[], [204, 51, 204, 255], 'filled in linear light');
 });
 
+test("a context's url() filter runs the <filter> it names in the canvas's document, and one in a link drawing in currentColor taints the canvas", async () => {
+  // WPT's manual/filters/2d.filter.function-then-svg-reference and its
+  // svg-*-filter-visited-color-taints: a url() ran nothing, so the canvas
+  // drew red and was never tainted
+  const out = await inPage(
+    `var fill = function (filter) {
+       var c = document.createElement('canvas'); c.width = c.height = 50;
+       var y = c.getContext('2d');
+       y.filter = filter; y.fillStyle = 'red'; y.fillRect(0, 0, 50, 50);
+       try { return Array.from(y.getImageData(25, 25, 1, 1).data); }
+       catch (e) { return e.name; }
+     };
+     return [fill('url(#green)'), fill('brightness(1.8) url(#green)'),
+       fill('url(#nothing)'), fill('url(#linked)'), fill('url(#plain)')];`,
+    `<svg width="0" height="0">
+       <filter id="green" color-interpolation-filters="sRGB">
+         <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 1  0 0 0 0 0  0 0 0 0 1"/>
+       </filter>
+       <filter id="plain"><feFlood flood-color="currentColor"/></filter>
+     </svg>
+     <a href=""><svg width="0" height="0">
+       <filter id="linked"><feFlood flood-color="currentColor"/></filter>
+     </svg></a>`,
+  );
+  assert.deepEqual(out.slice(0, 4), [
+    [0, 255, 0, 255],
+    [0, 255, 0, 255],
+    // a url() that names no <filter> has the whole list ignored
+    [255, 0, 0, 255],
+    'SecurityError',
+  ]);
+  // out of a link, currentColor floods in the <filter>'s own colour, and
+  // the canvas is read as any other
+  const plain = (out as number[][])[4];
+  assert.equal(plain[3], 255);
+  assert.notDeepEqual(plain, [255, 0, 0, 255]);
+});
+
 test("roundRect's radii are points or numbers, and a negative side winds it back", async () => {
   const out = await inPage(
     `x.fillStyle = '#f00'; x.fillRect(0, 0, 100, 50);

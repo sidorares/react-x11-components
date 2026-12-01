@@ -5638,6 +5638,16 @@ closes a way out a DOM binding opens by accident:
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
   where there is a filter.
+  A `url()` in the list is compiled by the host for the layer
+  (`_canvasFilterSteps`): the `<filter>` it names in the canvas's node
+  document, connected or not, in the canvas's coordinates with the canvas
+  for its bounding box, and one that names none has the whole list
+  ignored, as an `OffscreenCanvas`'s always does. **A `<filter>` in a link
+  that draws in `currentColor` taints the canvas**: a link's colour is its
+  `:visited` one or its `:link` one, which the UA sheet has apart, so what
+  it drew would tell where the user has been; the run says so with its
+  answer (`'!'`), and anything new a filter can read of a link's state
+  taints the same way.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
