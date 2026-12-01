@@ -744,6 +744,8 @@ export function installDom(
       let handled = false;
       try {
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
+        // the user agent's, as every event it reports an exception with is
+        ev.isTrusted = true;
         handled = !dispatch(windowTarget, ev);
       } catch {
       } finally {
