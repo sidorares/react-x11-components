@@ -612,6 +612,17 @@ export function installDom(
     }
   });
 
+  /** The errors a structured clone keeps the kind of (HTML 2.7.3). */
+  const NATIVE_ERRORS = new Set([
+    'Error',
+    'EvalError',
+    'RangeError',
+    'ReferenceError',
+    'SyntaxError',
+    'TypeError',
+    'URIError',
+  ]);
+
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
   class QuotaExceededError extends DOMException {
@@ -1633,6 +1644,9 @@ export function installDom(
             : 2
           : 0;
 
+  /** The elements whose `click()` is running: their click in progress
+   *  flag. */
+  const clicking = new WeakSet<object>();
   /** Where `on<type>` handlers are compiled from attributes, by text. */
   const compiled = new Map<string, Any>();
   /** And a `<body onerror>`'s, which take the window's five arguments. */
@@ -9676,14 +9690,15 @@ export function installDom(
     const Kind =
       type === 1
         ? ns === undefined
-          ? (ELEMENT_CLASSES[name] ??
+          ? (classOf(ELEMENT_CLASSES, name) ??
             (SVG_TAGS.has(name)
-              ? (SVG_CLASSES[name] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (ELEMENT_CLASSES[name] ?? htmlKind(name))
+            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
             : ns === SVG_NS
-              ? (SVG_CLASSES[name.slice(name.indexOf(':') + 1)] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+                SVGElement)
               : ns === MATHML_NS
                 ? name === 'a'
                   ? MathMLAnchorElement
@@ -10097,6 +10112,31 @@ export function installDom(
   /** A string a node is given: what a page passes, converted here. */
   const str = (v: Any): string => String(v);
 
+  /**
+   * HTML's "encoding-parse a URL": `input` against `base` as `new URL` has
+   * it, but for a query with something past ASCII in it, which is written in
+   * the document's encoding, which the host knows (`encodingParse`). Throws
+   * a `TypeError` where the pair makes no URL, as `new URL` does. What a page
+   * hands `URL` and `fetch` is UTF-8's whatever the document is in, so only
+   * what HTML says encoding-parses comes here. `doc` is the document whose
+   * encoding it is, where that is not the page's.
+   */
+  const encodingParse = (input: string, base?: string, doc?: Any): string => {
+    if (!/[^\x00-\x7f]|[\x0e\x0f\x1b]/.test(input)) {
+      return new URL(input, base).href;
+    }
+    const href = String(
+      call(
+        'encodingParse',
+        input,
+        base ?? '',
+        doc && doc !== document ? doc._id : 0,
+      ),
+    );
+    if (!href) throw new TypeError(`Invalid URL: ${input}`);
+    return href;
+  };
+
   /** A node a page's `new` makes (DOM 4.7, 4.11, 4.14): one of the page's
    *  document, as `new Range()` is, and of the class `new` was called on,
    *  so a page's subclass of `Text` makes one of its own. */
@@ -10193,7 +10233,7 @@ export function installDom(
         const href = doc.querySelector?.('base[href]')?.getAttribute('href');
         if (href != null) {
           try {
-            return new URL(href, doc._ownUrl).href;
+            return encodingParse(str(href), doc._ownUrl, doc);
           } catch {
             // no URL, and the fallback
           }
@@ -13389,16 +13429,24 @@ export function installDom(
     }
     click(): void {
       if (isDisabled(this)) return;
-      activated(
-        this,
-        new PointerEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          view: G,
-          pointerId: -1,
-        }),
-      );
+      // not again from inside its own click: the click in progress flag
+      // (HTML 6.4.1, `click()`, steps 2 to 5)
+      if (clicking.has(this)) return;
+      clicking.add(this);
+      try {
+        activated(
+          this,
+          new PointerEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: G,
+            pointerId: -1,
+          }),
+        );
+      } finally {
+        clicking.delete(this);
+      }
     }
   }
   class SVGElement extends Element {
@@ -28423,6 +28471,11 @@ export function installDom(
       ? HTMLElement
       : HTMLUnknownElement;
 
+  /** An element's interface by its local name, of a table's own names
+   *  alone: `<constructor>` and `<toString>` are elements like any, not
+   *  `Object.prototype`'s (WPT's syntax/parsing/Object-prototype-names). */
+  const classOf = (table: Record<string, Any>, name: string): Any =>
+    hasOwn.call(table, name) ? table[name] : undefined;
   const ELEMENT_CLASSES: Record<string, Any> = {
     a: HTMLAnchorElement,
     area: HTMLAreaElement,
@@ -33533,11 +33586,22 @@ export function installDom(
 
   // timers: the host keeps the clock, this keeps the callbacks
   let timerSeq = 0;
-  const timers = new Map<number, { fn: Any; args: Any[]; repeat: boolean }>();
+  /** The nesting level of the timer task running now, 0 outside one
+   *  (HTML 8.6). */
+  let timerLevel = 0;
+  const timers = new Map<
+    number,
+    { fn: Any; args: Any[]; repeat: boolean; level: number }
+  >();
   const setTimer = (fn: Any, ms: Any, args: Any[], repeat: boolean): number => {
     const id = ++timerSeq;
-    timers.set(id, { fn, args, repeat });
-    call('timer', id, Math.max(0, Number(ms) || 0), repeat);
+    // HTML 8.6, the timer initialization steps: a timer set from a timer's
+    // task is one level deeper, and past five levels waits 4ms at least
+    const level = timerLevel + 1;
+    let timeout = Math.max(0, Number(ms) || 0);
+    if (level > 5 && timeout < 4) timeout = 4;
+    timers.set(id, { fn, args, repeat, level });
+    call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
@@ -35099,6 +35163,15 @@ export function installDom(
    *  to more than `KEEPALIVE_QUOTA` (Fetch 4.1). */
   let keepaliveInFlight = 0;
   const KEEPALIVE_QUOTA = 65536;
+  /** What gives back a keepalive request's quota whose body is still
+   *  arriving, by its fetch: its fetch is not done until the body is in
+   *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
+  const keepaliveEnds = new Map<number, () => void>();
+  const keepaliveDone = (id: number): void => {
+    const release = keepaliveEnds.get(id);
+    keepaliveEnds.delete(id);
+    release?.();
+  };
   const fetches = new Map<
     number,
     { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
@@ -35243,7 +35316,7 @@ export function installDom(
   /** A data: URL's response (Fetch 4.2, its scheme fetch, over the data:
    *  URL processor): its bytes and its type, or null where its base64 is
    *  none. */
-  const dataResponse = (url: string): Any => {
+  const dataResponse = (url: string, head = false): Any => {
     const comma = url.indexOf(',');
     if (comma < 0) return null;
     let type = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
@@ -35277,7 +35350,8 @@ export function installDom(
           })
           .join('')
       : 'text/plain;charset=US-ASCII';
-    return new Response(body, {
+    // a HEAD's response has no body (Fetch 4.1, "main fetch", step 22)
+    return new Response(head ? null : body, {
       [RESPONSE_MADE]: true,
       status: 200,
       statusText: 'OK',
@@ -35358,13 +35432,18 @@ export function installDom(
         new DOMException('The operation was aborted.', 'AbortError');
       // a data: URL is answered here, whatever its Range (Fetch 4.2)
       if (/^data:/i.test(url)) {
-        const response = dataResponse(url);
+        const response = dataResponse(url, probe._method === 'HEAD');
         if (response) resolve(response);
         else reject(new TypeError('Failed to fetch'));
         return;
       }
-      // a blob URL is this realm's, read here
+      // a blob URL is this realm's, read here, and read by GET alone: any
+      // other method is a network error (Fetch 4.2, "scheme fetch")
       if (url.startsWith('blob:')) {
+        if (probe._method !== 'GET') {
+          reject(new TypeError('Failed to fetch'));
+          return;
+        }
         const blob = blobUrls.get(url.replace(/#.*$/, ''));
         const response = blob ? blobResponse(blob, url, headers) : null;
         if (response) resolve(response);
@@ -35418,7 +35497,7 @@ export function installDom(
       }
       // a keepalive request's body counts against a quota of 64 KiB in
       // flight (Fetch 4.1, "fetch", the keepalive step), given back as its
-      // promise settles
+      // promise settles, or as its body is in where that is still arriving
       if (probe._keepalive && extracted?.bytes) {
         const size = extracted.bytes.length;
         if (keepaliveInFlight + size > KEEPALIVE_QUOTA) {
@@ -35438,7 +35517,8 @@ export function installDom(
         const settled = resolve;
         const failed = reject;
         resolve = (value: Any) => {
-          release();
+          if (keepaliveEnds.has(id)) keepaliveEnds.set(id, release);
+          else release();
           settled(value);
         };
         reject = (error: Any) => {
@@ -35469,6 +35549,7 @@ export function installDom(
         if (body) {
           fetchBodies.delete(id);
           call('abortFetch', id);
+          keepaliveDone(id);
           body.failed(aborted());
           return;
         }
@@ -36529,9 +36610,13 @@ export function installDom(
       try {
         const href = String(call('resolve', url));
         // what a `fetch` answers here without a network
-        if (/^data:/i.test(href)) response = dataResponse(href);
-        else if (href.startsWith('blob:')) {
-          const blob = blobUrls.get(href.replace(/#.*$/, ''));
+        if (/^data:/i.test(href)) {
+          response = dataResponse(href, this._method === 'HEAD');
+        } else if (href.startsWith('blob:')) {
+          const blob =
+            this._method === 'GET'
+              ? blobUrls.get(href.replace(/#.*$/, ''))
+              : null;
           response = blob ? blobResponse(blob, href, headers) : null;
         } else {
           const answer = JSON.parse(
@@ -37798,10 +37883,18 @@ export function installDom(
         processingEnd: one.processingEnd,
         cancelable: one.cancelable,
         paintTime: one.paintTime,
-        target: () =>
-          target?.isConnected && target.getRootNode?.() === target.ownerDocument
-            ? target
-            : null,
+        // the target retargeted against the document (Event Timing 1, 4.3):
+        // a node in a shadow tree reads as the host outside it
+        target: () => {
+          let at = target;
+          for (let root = at?.getRootNode?.(); root?.host;) {
+            at = root.host;
+            root = at.getRootNode?.();
+          }
+          return at?.isConnected && at.getRootNode?.() === at.ownerDocument
+            ? at
+            : null;
+        },
         interactionId: () => one.interactionId,
       });
     if (
@@ -38453,7 +38546,44 @@ export function installDom(
    * `DataCloneError` — an `InvalidStateError` for the canvas — before
    * anything is posted. A buffer is `giveUp`'s.
    */
-  const transfersOf = (list: Any[]): Any[] => {
+  const transfersOf = (list: Any[], detachedLater = false): Any[] => {
+    // what is no transferable at all, a `SharedArrayBuffer` and anything
+    // twice, before anything is serialized (HTML 2.7.6, step 4)
+    const listed = new Set<Any>();
+    list.forEach((item, i) => {
+      const tag = Object.prototype.toString.call(item);
+      if (
+        item === null ||
+        (typeof item !== 'object' && typeof item !== 'function') ||
+        item instanceof Node ||
+        item instanceof Blob ||
+        item === G ||
+        item === windowTarget ||
+        tag === '[object Window]' ||
+        tag === '[object SharedArrayBuffer]' ||
+        Array.isArray(item) ||
+        Object.getPrototypeOf(item) === Object.prototype
+      ) {
+        throw new DOMException(
+          `Value at index ${i} does not have a transferable type.`,
+          'DataCloneError',
+        );
+      }
+      if (listed.has(item)) {
+        throw new DOMException(
+          `Value at index ${i} is a duplicate of an earlier value.`,
+          'DataCloneError',
+        );
+      }
+      listed.add(item);
+      // a buffer given up already, where nothing serializes first
+      if (!detachedLater && item instanceof ArrayBuffer && isDetached(item)) {
+        throw new DOMException(
+          `ArrayBuffer at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
     const moving: Any[] = [];
     list.forEach((item, i) => {
       const name =
@@ -38467,23 +38597,9 @@ export function installDom(
                 ? 'MediaStreamTrack'
                 : null;
       if (!name) return;
-      if (
-        item instanceof MessagePort
-          ? item._detached
-          : item instanceof OffscreenCanvas
-            ? item._detached
-            : isTrack(item)
-              ? mediaTransfer.detached(item)
-              : !item._data
-      ) {
+      if (!detachedLater && isDetached(item)) {
         throw new DOMException(
           `${name} at index ${i} is already detached.`,
-          'DataCloneError',
-        );
-      }
-      if (moving.includes(item)) {
-        throw new DOMException(
-          `${name} at index ${i} is a duplicate of an earlier ${name === 'Port' ? 'port' : name}.`,
           'DataCloneError',
         );
       }
@@ -38496,6 +38612,32 @@ export function installDom(
       moving.push(item);
     });
     return moving;
+  };
+  /** Whether a transferable was given up already: a buffer detached, a
+   *  port, a canvas or a track moved, a bitmap closed. */
+  const isDetached = (item: Any): boolean =>
+    item instanceof ArrayBuffer
+      ? (item as Any).detached === true
+      : item instanceof MessagePort
+        ? !!item._detached
+        : item instanceof OffscreenCanvas
+          ? !!item._detached
+          : isTrack(item)
+            ? !!mediaTransfer.detached(item)
+            : item instanceof ImageBitmap
+              ? !item._data
+              : false;
+  /** What a list transfers given up while the message was serialized, or
+   *  before, found once it is (HTML 2.7.6, step 7). */
+  const stillAttached = (list: Any[]): void => {
+    list.forEach((item, i) => {
+      if (isDetached(item)) {
+        throw new DOMException(
+          `Value at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
   };
   /**
    * A port's place taken by `to` (HTML 9.4.4, the transfer steps): `to`
@@ -38522,7 +38664,7 @@ export function installDom(
     message: Any,
     list: Any[],
   ): { data: Any; ports: Any[]; moved: Any[] } => {
-    const moving = transfersOf(list);
+    const moving = transfersOf(list, true);
     // a track is made again here over a port back to where it was, which
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
@@ -38534,7 +38676,10 @@ export function installDom(
         tracks.set(item, out);
         return mediaTransfer.adopt(out.data, out.port);
       }
-      return makeBitmap(item._width, item._height, item._data);
+      // one closed already is refused once the message is serialized
+      return item._data
+        ? makeBitmap(item._width, item._height, item._data)
+        : null;
     });
     let data: Any;
     try {
@@ -38542,6 +38687,7 @@ export function installDom(
         message,
         new Map(moving.map((item, i) => [item, moved[i]])),
       );
+      stillAttached(list);
     } catch (error) {
       for (const out of tracks.values()) out.abort();
       throw error;
@@ -38989,13 +39135,36 @@ export function installDom(
       if (tag === 'Set') {
         return { i: index, t: 'S', e: [...v].map((x) => walk(x)) };
       }
+      if (v instanceof DOMException) {
+        return {
+          i: index,
+          t: 'DE',
+          en: str(v.name),
+          m: str(v.message),
+          qq: v instanceof QuotaExceededError ? v.quota : null,
+          qr: v instanceof QuotaExceededError ? v.requested : null,
+        };
+      }
+      // one of the native errors by its name, else an `Error`, with its own
+      // message, its cause and its stack (HTML 2.7.3, StructuredSerialize).
+      // Its name is `en`: `n` is a number's to `make`
       if (tag === 'Error') {
+        const own = (key: string): Any => {
+          const d = Object.getOwnPropertyDescriptor(v, key);
+          return d && 'value' in d ? d : undefined;
+        };
+        const name = v.name;
+        const message = own('message');
+        const stack = own('stack');
+        const cause = own('cause');
         return {
           i: index,
           t: 'E',
-          n: str(v.name),
-          m: str(v.message),
-          k: v.stack === undefined ? undefined : str(v.stack),
+          en: NATIVE_ERRORS.has(name) ? name : 'Error',
+          m: message ? str(message.value) : undefined,
+          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          c: cause ? walk(cause.value) : undefined,
+          hc: !!cause,
         };
       }
       if (
@@ -39288,14 +39457,31 @@ export function installDom(
           for (const x of v.e) out.add(make(x));
           return out;
         case 'E': {
-          const Kind = (G as Any)[v.n];
-          out =
-            typeof Kind === 'function' && Kind.prototype instanceof Error
-              ? new Kind(v.m)
-              : new Error(v.m);
-          if (v.k !== undefined) out.stack = v.k;
-          break;
+          const Kind = NATIVE_ERRORS.has(v.en) ? (G as Any)[v.en] : Error;
+          out = v.m === undefined ? new Kind() : new Kind(str(v.m));
+          made[v.i] = out;
+          const hidden = (key: string, value: Any): void =>
+            void Object.defineProperty(out, key, {
+              value,
+              writable: true,
+              configurable: true,
+              enumerable: false,
+            });
+          if (typeof v.k === 'string') hidden('stack', v.k);
+          if (v.hc) hidden('cause', make(v.c));
+          return out;
         }
+        case 'DE':
+          // a `DOMException`, by its name and message (Web IDL 3.14.1), and
+          // a `QuotaExceededError` with its quota and what was requested
+          out =
+            v.en === 'QuotaExceededError'
+              ? new QuotaExceededError(str(v.m), {
+                  ...(v.qq !== null && { quota: v.qq }),
+                  ...(v.qr !== null && { requested: v.qr }),
+                })
+              : new DOMException(str(v.m), str(v.en));
+          break;
         case 'P':
           out = Object(make(v.v));
           break;
@@ -39927,7 +40113,7 @@ export function installDom(
     // as the worker's `error` (10.2.4, "run a worker"), which the host does
     let resolved: string;
     try {
-      resolved = new URL(href, location.href).href;
+      resolved = encodingParse(href, location.href);
     } catch {
       throw new DOMException(
         `Failed to construct '${made}': The URL '${href}' is invalid.`,
@@ -41256,20 +41442,33 @@ export function installDom(
             .every((part) => /^[A-Za-z_$\u0080-￿][\w$\u0080-￿]*$/.test(part)));
 
   class IDBKeyRange {
-    readonly lower: Any;
-    readonly upper: Any;
-    readonly lowerOpen: boolean;
-    readonly upperOpen: boolean;
+    // attributes, on the prototype (IndexedDB 3, 4.7)
+    readonly _lower: Any;
+    readonly _upper: Any;
+    readonly _lowerOpen: boolean;
+    readonly _upperOpen: boolean;
     constructor(
       lower: Any,
       upper: Any,
       lowerOpen: boolean,
       upperOpen: boolean,
     ) {
-      this.lower = lower;
-      this.upper = upper;
-      this.lowerOpen = lowerOpen;
-      this.upperOpen = upperOpen;
+      this._lower = lower;
+      this._upper = upper;
+      this._lowerOpen = lowerOpen;
+      this._upperOpen = upperOpen;
+    }
+    get lower(): Any {
+      return this._lower;
+    }
+    get upper(): Any {
+      return this._upper;
+    }
+    get lowerOpen(): boolean {
+      return this._lowerOpen;
+    }
+    get upperOpen(): boolean {
+      return this._upperOpen;
     }
     static only(key: Any): Any {
       const k = checkKey(key);
@@ -41354,17 +41553,24 @@ export function installDom(
     listMade(DOMStringList, [...names].sort(), null, false, null);
 
   class IDBVersionChangeEvent extends Event {
-    readonly oldVersion: number;
-    readonly newVersion: number | null;
+    readonly _oldVersion: number;
+    readonly _newVersion: number | null;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.oldVersion = Number(init.oldVersion ?? 0);
-      this.newVersion =
+      this._oldVersion = Number(init.oldVersion ?? 0);
+      this._newVersion =
         init.newVersion === undefined || init.newVersion === null
           ? null
           : Number(init.newVersion);
     }
+    get oldVersion(): number {
+      return this._oldVersion;
+    }
+    get newVersion(): number | null {
+      return this._newVersion;
+    }
   }
+  idlAttributes(IDBVersionChangeEvent);
 
   /** An event fired at a request and on, as IndexedDB fires one: at its
    *  transaction and its database after it, where it bubbles. Whether
@@ -41846,15 +42052,24 @@ export function installDom(
   /** `then` once every connection in `others` is closed; told again as a
    *  connection closes and as a transaction finishes. */
   const idbWhenClosed = (data: IdbData, others: Any[], then: () => void) => {
+    let done = false;
     const check = (): void => {
-      if (!others.every(idbFullyClosed)) return;
+      if (done || !others.every(idbFullyClosed)) return;
+      done = true;
       IDB_AWAITING.delete(data);
       then();
     };
     IDB_AWAITING.set(data, check);
     check();
   };
-  const idbClosing = (data: IdbData): void => IDB_AWAITING.get(data)?.();
+  /** A connection closing lets a request waiting for it go on in a task
+   *  of its own (IndexedDB 3, 5.1: the open goes on in parallel, and its
+   *  events are queued), never inside `close()`: a page that closes the
+   *  last connection and then waits for `upgradeneeded` hears it. */
+  const idbClosing = (data: IdbData): void => {
+    const check = IDB_AWAITING.get(data);
+    if (check) setTimer(check, 0, [], false);
+  };
   /** Tells the other open connections a version is changing, then — in
    *  the task after, once their listeners' microtasks have run — the
    *  request that it is `blocked`, where one of them is still open
@@ -42120,7 +42335,15 @@ export function installDom(
       return store;
     }
     abort(): void {
-      if (this._finished || this._committing) {
+      // a transaction that has no request left and is no longer active is
+      // committing, as it auto-commits (IndexedDB 3, 5.4): `_settling` is
+      // that round's, and `_active` goes at the end of the task that
+      // answered the last request
+      if (
+        this._finished ||
+        this._committing ||
+        (this._settling && !this._active && !this._queue.length)
+      ) {
         throw new DOMException(
           'The transaction has finished.',
           'InvalidStateError',
@@ -42557,14 +42780,17 @@ export function installDom(
               );
             }
             k = data.current;
-            data.current += 1;
+            data.current = k >= 2 ** 53 ? 2 ** 53 + 2 : k + 1;
             if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
           } else if (
             data.autoIncrement &&
             typeof k === 'number' &&
             k >= data.current
           ) {
-            data.current = Math.floor(k) + 1;
+            // capped at 2^53 (IndexedDB 3, 2.11): one past it is spent,
+            // and 2^53 + 1 is no double, so it is kept as 2^53 + 2
+            const value = Math.floor(Math.min(k, 2 ** 53));
+            data.current = value >= 2 ** 53 ? 2 ** 53 + 2 : value + 1;
           }
           const at = findKey(data, k);
           if (at.found && add) {
@@ -43236,6 +43462,22 @@ export function installDom(
     return request;
   };
 
+  /** Whether this realm's document has an opaque origin, and so no
+   *  storage key: IndexedDB 3, 4.1 throws a `SecurityError` for it, since
+   *  every sandbox's databases would otherwise be the one `null`'s. A realm
+   *  whose host keeps no storage answers nothing, and is let be. */
+  const idbOpaque = (): boolean => {
+    try {
+      return call('storage', 'local', 'allowed') === false;
+    } catch {
+      return false;
+    }
+  };
+  const idbRefused = (): Any =>
+    new DOMException(
+      'Access to the IndexedDB API is denied in this context.',
+      'SecurityError',
+    );
   class IDBFactory {
     open(name: Any, version?: Any): Any {
       const dbName = str(name);
@@ -43246,6 +43488,7 @@ export function installDom(
           throw new TypeError('The version is not a whole number from 1.');
         }
       }
+      if (idbOpaque()) throw idbRefused();
       const request = new IDBOpenDBRequest();
       idbEnqueue(dbName, (next) => {
         let data = idbCurrent(dbName);
@@ -43335,6 +43578,7 @@ export function installDom(
     }
     deleteDatabase(name: Any): Any {
       const dbName = str(name);
+      if (idbOpaque()) throw idbRefused();
       const request = new IDBOpenDBRequest();
       idbEnqueue(dbName, (next) => {
         const data = idbDatabases.get(dbName);
@@ -43365,6 +43609,7 @@ export function installDom(
       return request;
     }
     databases(): Promise<Any[]> {
+      if (idbOpaque()) return Promise.reject(idbRefused());
       const all = new Map<string, number>();
       if (idbPersists()) {
         try {
@@ -45798,7 +46043,7 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(str(url), str(document.baseURI));
+        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -47118,7 +47363,7 @@ export function installDom(
       const s = this._session;
       let to: string;
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${str(url)}'.`,
@@ -48212,7 +48457,7 @@ export function installDom(
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
-        ? new URL((anchor as Any).href.baseVal, str(document.baseURI)).href
+        ? encodingParse((anchor as Any).href.baseVal, str(document.baseURI))
         : anchor.href;
     // a download fires `navigate` with `downloadRequest` first (HTML,
     // "download the hyperlink"); only then, where the page did not keep
@@ -48302,7 +48547,7 @@ export function installDom(
     for (const token of ping.split(/[\t\n\f\r ]+/)) {
       if (!token) continue;
       try {
-        urls.push(new URL(token, str(doc.baseURI)).href);
+        urls.push(encodingParse(token, str(doc.baseURI), doc));
       } catch {
         // a token that is no URL is skipped
       }
@@ -48795,7 +49040,7 @@ export function installDom(
     // and not one parsed against the base (whatwg/html#9343)
     if (url !== undefined && url !== null && str(url) !== '') {
       try {
-        to = new URL(str(url), s.ctx.base()).href;
+        to = encodingParse(str(url), s.ctx.base());
       } catch {
         throw new DOMException(
           `Failed to execute '${method}' on 'History': A history state object with URL '${str(url)}' cannot be created.`,
@@ -48866,7 +49111,7 @@ export function installDom(
       const s = this._s;
       let href: string;
       try {
-        href = new URL(str(url), s.ctx.base()).href;
+        href = encodingParse(str(url), s.ctx.base());
       } catch {
         return earlyError(
           new DOMException(
@@ -53599,7 +53844,7 @@ export function installDom(
   // `href` is the animated string an `href` is in a drawing
   const svgLinkAddress = (a: Any): string | null => {
     try {
-      return new URL(a.href.baseVal, str(document.baseURI)).href;
+      return encodingParse(a.href.baseVal, str(document.baseURI));
     } catch {
       return null;
     }
@@ -54294,22 +54539,22 @@ export function installDom(
         const d = Object.getOwnPropertyDescriptor(proto, key)!;
         if (d.get || d.set) {
           const { get, set } = d;
+          // an attribute's getter is named `get name`, and its setter
+          // `set name` (Web IDL 3.7.6)
+          const named = <T extends Function>(fn: T, prefix: string): T =>
+            Object.defineProperty(fn, 'name', { value: `${prefix} ${key}` });
           Object.defineProperty(proto, key, {
             get: get
-              ? {
-                  [key](this: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    return reflectApply(get, this, []);
-                  },
-                }[key]
+              ? named(function (this: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  return reflectApply(get, this, []);
+                }, 'get')
               : undefined,
             set: set
-              ? {
-                  [key](this: Any, v: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    reflectApply(set, this, [v]);
-                  },
-                }[key]
+              ? named(function (this: Any, v: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  reflectApply(set, this, [v]);
+                }, 'set')
               : undefined,
             enumerable: true,
             configurable: true,
@@ -56595,6 +56840,19 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    // the task's nesting level, which a timer it sets is one deeper than;
+    // an interval's goes one deeper at each repeat
+    const outer = timerLevel;
+    timerLevel = timer.level;
+    if (timer.repeat) timer.level += 1;
+    try {
+      runTimer(timer);
+    } finally {
+      timerLevel = outer;
+    }
+    return true;
+  });
+  const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
@@ -56609,8 +56867,7 @@ export function installDom(
         report(error, true);
       }
     }
-    return true;
-  });
+  };
 
   /** A dedicated worker's: runs its waiting animation frame now, where one
    *  waits (`requestAnimationFrame` below). */
@@ -57227,8 +57484,11 @@ export function installDom(
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
+            keepaliveDone(id);
           },
         );
+        // a keepalive request's quota is held until the body is in
+        keepaliveEnds.set(id, () => {});
         fetchBodies.set(id, fetchedBody(fed));
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
@@ -57260,6 +57520,7 @@ export function installDom(
   });
   entry('__fetchEnd', () => {
     const [id, failed] = input();
+    keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
     if (failed) {
@@ -57911,6 +58172,7 @@ export function installDom(
     setWindowName(name) {
       windowName = name;
     },
+    encodingParse,
     setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that

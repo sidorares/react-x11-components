@@ -3363,6 +3363,53 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var big = new Uint8Array(65535);' +
+      'var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'fetch("slow", { method: "POST", keepalive: true, body: big }).then(function (res) {' +
+      '  r.push("headers");' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" })["catch"](function (e) { return e.name; })' +
+      '    .then(function (x) { r.push(x); out(); return res.text(); });' +
+      '}).then(function () {' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" }).then(function () { r.push("after"); out(); });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        ...(request.url.endsWith('/slow')
+          ? {
+              chunks: (async function* () {
+                await held;
+                yield new TextEncoder().encode('x');
+              })(),
+            }
+          : {}),
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'headers|TypeError',
+    doc.logs.join('\n'),
+  );
+  release();
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('after'), 15000),
+    'headers|TypeError|after',
+    doc.logs.join('\n'),
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
@@ -3582,6 +3629,31 @@ test('a document that came from a prefetch says so in its navigation entry', asy
   };
   assert.equal(await entry(true), '[navigational-prefetch]');
   assert.equal(await entry(), '[]');
+});
+
+test('a request is sent with its method in the case the page wrote it, but for the six standard ones', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      "Promise.all(['xUNIcorn', 'post', 'Patch'].map(function (m) { return fetch('m', { method: m }); }))" +
+      ".then(function () { document.getElementById('out').textContent = 'done'; });" +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settle(60);
+  assert.equal(doc.text('out'), 'done');
+  assert.deepEqual(
+    doc.fetched.map((r) => r.method),
+    ['xUNIcorn', 'POST', 'Patch'],
+  );
 });
 
 test('another origin answers a page where CORS lets it: simple requests, preflights, credentials and the modes', async () => {
@@ -13989,6 +14061,41 @@ metric(
     assert.equal(
       await settled(doc, 'out', (t) => t.length > 0),
       '1 1 0 1 true true true pointerdown true true true true true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'an event timing entry’s target is the shadow host the event is retargeted to',
+  async () => {
+    // Event Timing 1, 4.3: the target retargeted against the document, so a
+    // press on a button in a shadow tree reads as its host, not null
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>';" +
+        'var done = false;' +
+        'function report() {' +
+        '  var fi = performance.getEntriesByType("first-input")[0];' +
+        '  if (done || !fi) return;' +
+        '  done = true;' +
+        "  document.getElementById('out').textContent = fi.name + ' ' + (fi.target === h);" +
+        '}' +
+        'new PerformanceObserver(report).observe({ type: "first-input" });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    await act(async () => {
+      const dx = rect.x + 5 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'pointerdown true',
       doc.logs.join('\n'),
     );
   },
