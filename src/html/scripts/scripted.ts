@@ -91,13 +91,13 @@ declare const performance: { now(): number };
 function initiatorOf(request: ResourceRequest): string {
   const tag = request.element ? tagOf(request.element) : '';
   if (tag === 'link') {
-    // a sheet's own `<link>`, and not an `@import` in what it holds
+    // what a `<link>` names itself, and not what the sheet it names
+    // imports or draws with, an `@import`, a font, an image
     const href = (request.element.attribs.href ?? '').trim();
     const own =
-      request.kind !== 'stylesheet' ||
-      (!!href &&
-        (request.url === href ||
-          request.url.split('#')[0].endsWith(href.replace(/^\.?\//, ''))));
+      !!href &&
+      (request.url === href ||
+        request.url.split('#')[0].endsWith(href.replace(/^\.?\//, '')));
     return own ? 'link' : 'css';
   }
   switch (request.kind) {
