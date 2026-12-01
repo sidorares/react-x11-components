@@ -28,6 +28,35 @@ export function originOf(url: string): string {
   }
 }
 
+/**
+ * Whether a `no-cors` response's `Cross-Origin-Resource-Policy` keeps it
+ * from `origin` (Fetch 3.7, "cross-origin resource policy internal check"):
+ * `same-origin` from any other origin, and `same-site` from another site,
+ * or from an insecure origin over https. Any other value, or none, keeps it
+ * from nothing; a response of the request's own origin is never kept.
+ * `site` is a host's registrable domain (`registrableSite`), passed in so
+ * this stays pure.
+ */
+export function corpBlocked(
+  origin: string,
+  url: string,
+  headers: [string, string][],
+  site: (host: string) => string,
+): boolean {
+  const field = headerOf(headers, 'cross-origin-resource-policy');
+  if (field === null) return false;
+  const policy = field.replace(/^[ \t]+|[ \t]+$/g, '');
+  if (policy !== 'same-origin' && policy !== 'same-site') return false;
+  const target = originOf(url);
+  if (origin !== 'null' && origin === target) return false;
+  if (policy === 'same-origin') return true;
+  if (origin === 'null' || target === 'null') return true;
+  const hostOf = (o: string) =>
+    o.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/:\d+$/, '');
+  if (site(hostOf(origin)) !== site(hostOf(target))) return true;
+  return !origin.startsWith('https:') && target.startsWith('https:');
+}
+
 /** A request CORS refused, which the page sees as a failed fetch and the
  *  console tells why. */
 export class CorsError extends Error {}
