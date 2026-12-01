@@ -1646,15 +1646,6 @@ export function installDom(
             : 2
           : 0;
 
-  /** A focus event the user agent fires at an element (HTML 6.6.4, "fire
-   *  a focus event"): composed, its view the window of the element's
-   *  document. */
-  const focusEvent = (type: string, at: Any, init: Any = {}): Any =>
-    new FocusEvent(type, {
-      composed: true,
-      view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
-      ...init,
-    });
   /** The elements whose `click()` is running: their click in progress
    *  flag. */
   const clicking = new WeakSet<object>();
@@ -53655,6 +53646,16 @@ export function installDom(
     ev.isTrusted = true;
     return ev;
   };
+
+  /** A focus event the user agent fires at an element (HTML 6.6.4, "fire
+   *  a focus event"): composed, its view the window of the element's
+   *  document. */
+  const focusEvent = (type: string, at: Any, init: Any = {}): Any =>
+    new FocusEvent(type, {
+      composed: true,
+      view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
+      ...init,
+    });
 
   /** What `screen.orientation.lock()` takes (Screen Orientation, 6). */
   const ORIENTATION_LOCKS = [

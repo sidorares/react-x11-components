@@ -422,6 +422,28 @@ test('an event’s own enumerable key is isTrusted alone, so one at the window c
   ]);
 });
 
+test('a focus event the user agent fires is composed, and its view is the window', async () => {
+  // HTML 6.6.4, "fire a focus event"; WPT interaction/focus/composed and
+  // focus-management/focus-event-view
+  const out = await inPage(
+    `var i = document.createElement('input'), seen = [];
+     document.body.appendChild(i);
+     ['focus', 'focusin', 'blur', 'focusout'].forEach(function (t) {
+       i.addEventListener(t, function (e) {
+         seen.push([e.type, e.composed, e.view === window]);
+       });
+     });
+     i.focus(); i.blur();
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    ['focus', true, true],
+    ['focusin', true, true],
+    ['blur', true, true],
+    ['focusout', true, true],
+  ]);
+});
+
 test('the pageshow event a page hears comes to JSON as a browser’s does', async () => {
   const page = await scriptedPage(
     `<script>
@@ -487,28 +509,6 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
     ['moved true', 'plain out', 'plain in'],
     false,
-  ]);
-});
-
-test('a focus event the user agent fires is composed, and its view is the window', async () => {
-  // HTML 6.6.4, "fire a focus event"; WPT interaction/focus/composed and
-  // focus-management/focus-event-view
-  const out = await inPage(
-    `var i = document.createElement('input'), seen = [];
-     document.body.appendChild(i);
-     ['focus', 'focusin', 'blur', 'focusout'].forEach(function (t) {
-       i.addEventListener(t, function (e) {
-         seen.push([e.type, e.composed, e.view === window]);
-       });
-     });
-     i.focus(); i.blur();
-     return seen;`,
-  );
-  assert.deepEqual(out, [
-    ['focus', true, true],
-    ['focusin', true, true],
-    ['blur', true, true],
-    ['focusout', true, true],
   ]);
 });
 
