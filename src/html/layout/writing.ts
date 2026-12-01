@@ -864,13 +864,18 @@ export function reflectFrame(
         }
       }
       // an out-of-flow box is laid out after, from where it would have
-      // been in this flow, which is put back across by its own size then
-      for (const child of box.children) {
-        const at = child.outOfFlow ? child.staticPosition : null;
-        if (at && at.from === box && !at.inside) {
-          at.mirror = top + bottom - 2 * box.y;
+      // been in this flow, which is put back across by its own size then:
+      // one in an inline box among the lines too, whose static position is
+      // the block's (`staticPositions`)
+      const mirror = top + bottom - 2 * box.y;
+      const statics = (holder: Box): void => {
+        for (const child of holder.children) {
+          if (child.kind === 'inline') statics(child);
+          const at = child.outOfFlow ? child.staticPosition : null;
+          if (at && at.from === box && !at.inside) at.mirror = mirror;
         }
-      }
+      };
+      statics(box);
     }
     for (const child of box.children) {
       if (
