@@ -1075,6 +1075,15 @@ const GRAMMAR_ERROR = ' grammar-error';
 /** And the one `highlightPseudoStyle` asks for `::selection`'s, whose
  *  rules are indexed with the other pseudo-elements'. */
 const SELECTION = ' selection';
+/**
+ * The name `::highlight(*)`'s rules are kept under: the universal
+ * highlight, whose rules every custom highlight takes beneath its own
+ * (CSS Pseudo 4, 3.4). Filed at one type less than the rule as written,
+ * since it counts no specificity: a `::highlight(foo)` wins over it
+ * wherever it stands in the sheet. `::highlight(\*)` is the highlight
+ * named `*`, which no space starts.
+ */
+const UNIVERSAL_HIGHLIGHT = ' *';
 
 /**
  * The key a highlight pseudo-element's rules are kept under, from its name
@@ -1316,6 +1325,13 @@ function splitPseudoElement(rule: StyleRule): {
   // a custom highlight's, by its name, which is case-sensitive and may be
   // written with escapes: `::highlight(multi\ word)` is `multi word`'s
   if (m[3] !== undefined) {
+    if (m[3] === '*') {
+      return {
+        which: 'highlight',
+        rule: { ...rule, selector, specificity: rule.specificity - 1 },
+        name: UNIVERSAL_HIGHLIGHT,
+      };
+    }
     const ident = startsIdent(m[3], 0) ? readIdent(m[3], 0) : null;
     if (!ident || ident.end !== m[3].length) return null;
     return {
@@ -9365,10 +9381,8 @@ export class Cascade {
     name: string,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
-    const index = this._highlights.get(name);
-    if (!index || !index.size || !index.reaches(el)) return parent;
     let candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
+    if (!this._matchHighlight(name, el, candidates)) return parent;
     // the UA sheet's look, `::target-text`'s, is where the chain starts and
     // no more (CSS Pseudo 4, 3.5): matched on every element, it took the
     // place of what an author's `p::target-text` hands a `<span>` in it
@@ -9407,6 +9421,30 @@ export class Cascade {
   }
 
   /**
+   * The rules for a highlight that reach an element, into `out`: its own
+   * index's, and for a custom highlight the universal highlight's beneath
+   * them (`UNIVERSAL_HIGHLIGHT`). False where neither has a rule for it.
+   */
+  private _matchHighlight(key: string, el: Element, out: Candidate[]): boolean {
+    const index =
+      key === SELECTION ? this._pseudo.selection : this._highlights.get(key);
+    let reached = false;
+    if (index?.size && index.reaches(el)) {
+      this._matchInto(index, el, out);
+      reached = true;
+    }
+    // a custom highlight's, which `::highlight(*)` names: none of the
+    // user agent's, whose names start with a space
+    if (key.startsWith(' ')) return reached;
+    const universal = this._highlights.get(UNIVERSAL_HIGHLIGHT);
+    if (universal?.size && universal.reaches(el)) {
+      this._matchInto(universal, el, out);
+      reached = true;
+    }
+    return reached;
+  }
+
+  /**
    * A highlight pseudo-element's computed style, as `getComputedStyle`
    * reads it (CSS Pseudo 4, 7.3), over its originating element's parent's
    * (`parent`, null at the root): `key` is `highlightKey`'s. Only the
@@ -9428,14 +9466,11 @@ export class Cascade {
     key: string,
     parent: HighlightPseudoStyle | null,
   ): HighlightPseudoStyle {
-    const index =
-      key === SELECTION ? this._pseudo.selection : this._highlights.get(key);
     // the value each field is last given, in cascade order
     const given = new Map<HighlightField, string>();
     let own: ComputedStyle | null = null;
-    if (index?.size && index.reaches(el)) {
-      const matched: Candidate[] = [];
-      this._matchInto(index, el, matched);
+    const matched: Candidate[] = [];
+    if (this._matchHighlight(key, el, matched)) {
       const candidates: Candidate[] = [];
       for (const c of matched) {
         // the user agent's look — `::target-text`'s marks — is a paired
