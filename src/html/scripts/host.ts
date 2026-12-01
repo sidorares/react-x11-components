@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import type { ModuleType } from './script-origin.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -797,6 +798,33 @@ interface PageRequest extends FetchRequest {
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
 }
+
+/** The module types a `<link rel=modulepreload>`'s `as` names. */
+const MODULE_PRELOAD_TYPES: Record<string, ModuleType> = {
+  json: 'json',
+  style: 'css',
+  text: 'text',
+};
+
+/** The destinations a `<link rel=modulepreload>`'s `as` may name that are
+ *  no module's: a script-like one, a module type's, or none is one. */
+const NOT_MODULE_DESTINATIONS = new Set([
+  'audio',
+  'document',
+  'embed',
+  'fetch',
+  'font',
+  'frame',
+  'iframe',
+  'image',
+  'manifest',
+  'object',
+  'report',
+  'track',
+  'video',
+  'webidentity',
+  'xslt',
+]);
 
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
@@ -2943,6 +2971,9 @@ export interface Entries {
   readonly running?: boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
+  /** A module preload's module, fetched into the realm's module map
+   *  (`ScriptEngine.preloadModule`): whether it came. */
+  preloadModule?(url: string, type?: ModuleType): Promise<boolean>;
 }
 
 /**
@@ -14989,19 +15020,16 @@ export class DomHost {
       } catch {
         return;
       }
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: 'no-cors',
-          credentials: 'include',
-          destination: '',
-          initiator: 'link',
-        },
-        new AbortController().signal,
-      ).then(
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'no-cors',
+        credentials: 'include',
+        destination: '',
+        initiator: 'link',
+      }).then(
         (response) => {
           release(response);
           const { status } = response;
@@ -15054,30 +15082,48 @@ export class DomHost {
       );
       return;
     }
-    // a module, in CORS, timed as Resource Timing has it for one: `other`
+    // a module of a destination no module is for is an error and no
+    // request (HTML 4.6.7.13); an `as` no destination is, `script`
+    const as = (el.attribs.as ?? '').trim().toLowerCase();
+    if (NOT_MODULE_DESTINATIONS.has(as)) {
+      void Promise.resolve().then(() => tell('error'));
+      return;
+    }
     let url: string;
     try {
       url = this._resolve(href);
     } catch {
       return;
     }
+    // into the realm's module map, where an `import()` of it finds it, and
+    // the two are one fetch
+    const preload = this.entries?.preloadModule;
+    if (preload) {
+      // of the module type its `as` names: `json`, `style` and `text` are
+      // a JSON, a CSS and a text module's, and any other a script's
+      const type = MODULE_PRELOAD_TYPES[as] ?? 'javascript';
+      preload.call(this.entries, url, type).then(
+        (came) => tell(came ? 'load' : 'error'),
+        () => tell('error'),
+      );
+      return;
+    }
+    // else a module, in CORS, timed as Resource Timing has it for one:
+    // `other`
     const cors = el.attribs.crossorigin;
-    this._fetchFor(
-      {
-        url,
-        method: 'GET',
-        headers: [],
-        body: null,
-        mode: 'cors',
-        credentials:
-          cors !== undefined && cors.toLowerCase() === 'use-credentials'
-            ? 'include'
-            : 'same-origin',
-        destination: 'script',
-        initiator: 'other',
-      },
-      new AbortController().signal,
-    ).then(
+    this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        cors !== undefined && cors.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: 'script',
+      initiator: 'other',
+    }).then(
       (response) => {
         release(response);
         tell(
@@ -15085,6 +15131,26 @@ export class DomHost {
         );
       },
       () => tell('error'),
+    );
+  }
+
+  /** A request the document makes for a link, timed as a page's `fetch`
+   *  is, so the page reads its resource timing entry (`_markTiming`). */
+  private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    const clock: ResourceClock = { start: performance.now(), hops: [] };
+    return this._fetchFor(request, new AbortController().signal, clock).then(
+      (response) => {
+        clock.end = performance.now();
+        clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
+        this._markTiming(clock, timingOf(request));
+        return response;
+      },
+      (error: unknown) => {
+        clock.failed = true;
+        clock.end = performance.now();
+        this._markTiming(clock, timingOf(request));
+        throw error;
+      },
     );
   }
 
