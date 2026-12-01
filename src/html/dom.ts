@@ -239,6 +239,14 @@ export function keepQuirks(from: Document, to: Document): void {
   if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
 }
 
+/** A document a script wrote whole takes the mode its markup was read in
+ *  (HTML 8.4.1, "document open steps" leave it to the parser): quirks
+ *  where it had no doctype, and no quirks where it had one. */
+export function takeQuirks(from: Document, to: Document): void {
+  if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
+  else QUIRKS_DOCUMENTS.delete(to);
+}
+
 /** The document whose parser made a script, while it is that parser's. */
 export function parserDocumentOf(el: Element): Document | null {
   return PARSER_SCRIPTS.get(el) ?? null;

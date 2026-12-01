@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { quirkyLength } from '../css/quirks.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -172,6 +173,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
+  takeQuirks,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -7104,10 +7106,15 @@ export class DomHost {
         const el = this._element(a);
         const oldValue = el.attribs.style ?? null;
         // a block a policy kept from being parsed holds nothing to add to
+        // in a document in quirks mode a bare number is a length where the
+        // quirk takes one (`el.style.height = 100`)
+        const value = isQuirksDocument(this._ownerOf(el))
+          ? quirkyLength(text(b), text(c))
+          : text(c);
         const written = withDeclaration(
           this._inlineStyle(el) ?? null,
           text(b),
-          text(c),
+          value,
           d,
         );
         if (written === null) return null;
@@ -14230,6 +14237,8 @@ export class DomHost {
   private _frameParsed(doc: Document, parser: FrameParser): void {
     const made = parser.source.takeMade();
     const root = parser.source.document;
+    // and the mode its parser read it in (`takeQuirks`)
+    takeQuirks(root, doc);
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -14437,6 +14446,7 @@ export class DomHost {
    *  `write` and `close`'s. */
   private _fill(doc: Document, markup: string): void {
     this._replaceAll(doc, this._htmlTree(markup));
+    if (this._treeRead) takeQuirks(this._treeRead, doc);
   }
 
   /** Whether a frame's document a script writes takes a realm of its own
@@ -14466,6 +14476,7 @@ export class DomHost {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
     const kids = this._htmlTree(markup, true);
+    if (this._treeRead) takeQuirks(this._treeRead, doc);
     const probe = new Document(kids);
     const scripted = hasScripts(probe);
     for (const kid of kids) DomUtils.removeElement(kid);
@@ -14517,12 +14528,14 @@ export class DomHost {
     declarative = true,
   ): ChildNode[] {
     const source = new HtmlSource();
-    this._treeRead = source.document;
     // a document scripts run in reads a `<noscript>`'s content as text, and
     // `DOMParser`'s, the one that attaches no shadow root, runs none
     source.setScripting(declarative);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
+    // the document it was read into, which `setDocument` made, whose mode
+    // the document it goes to takes (`takeQuirks`, `keepQuirks`)
+    this._treeRead = source.document;
     const kids = source.document.children.slice();
     for (const kid of kids) DomUtils.removeElement(kid);
     // a frame's document the browser runs keeps its scripts, which its own
