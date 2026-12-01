@@ -607,6 +607,7 @@ import {
 } from './speculate.js';
 import type { Speculated, SpeculativeDestination } from './speculate.js';
 import { documentReferrerPolicy } from './referrer.js';
+import type { ReferrerPolicy } from './referrer.js';
 import { ImageSources } from './srcset.js';
 import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
@@ -1891,32 +1892,57 @@ export class HtmlViewNode extends Node {
   private _widgets: ReadonlySet<Element> = new Set();
   private _widgetsOf: ControlRect[] | null = null;
   private _reportedDomRevision = -1;
-  /** What a stylesheet of another origin than the document's names — its
-   *  imports, its fonts, its images — which a page sees nothing of having
-   *  been fetched (`ResourceRequest.opaqueSheet`). */
-  private _opaqueSheetUrls = new Set<string>();
+  /** What a stylesheet the document fetched names — its imports, its
+   *  fonts, its images — by the sheet: its URL and referrer policy, which
+   *  a request it makes is referred by (CSS Values 4, 4.5.5, "fetch a style
+   *  resource": the sheet's URL, under the sheet's policy), and whether it
+   *  is of another origin than the document's, which a page sees nothing of
+   *  having been fetched (`ResourceRequest.opaqueSheet`). */
+  private _sheetNamed = new Map<
+    string,
+    { sheet: string; policy: ReferrerPolicy; opaque: boolean }
+  >();
 
-  /** A sheet read from `base`: where that is another origin than the
-   *  document's, the URLs its rules name are noted as an opaque sheet's. */
-  private _noteSheetOrigin(text: string, base: string | null): void {
+  /** A sheet read from `base`, fetched as `url`: the URLs its rules name
+   *  are noted as named by it. */
+  private _noteSheet(text: string, base: string | null, url: string): void {
+    if (!base) return;
     const own = this._urls.base;
-    if (!base || !own || originOf(base) === originOf(own)) return;
+    const named = {
+      sheet: base,
+      policy: this._resources.sheetReferrerPolicy(url),
+      opaque: !!own && originOf(base) !== originOf(own),
+    };
     for (const m of text.matchAll(
       /(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))|@import\s+(?:"([^"]*)"|'([^']*)'))/gi,
     )) {
-      const named = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
-      if (named) this._opaqueSheetUrls.add(resolveUrl(named, base));
+      const written = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
+      if (written && !written.startsWith('#')) {
+        this._sheetNamed.set(resolveUrl(written, base), named);
+      }
     }
   }
 
   constructor(props: Record<string, unknown>, app: NtkApp) {
     super(ELEMENT, props, app);
-    const ask = (request: ResourceRequest) =>
-      this._props().onResource?.(
-        this._opaqueSheetUrls.has(request.url)
-          ? { ...request, opaqueSheet: true }
-          : request,
-      ) ?? null;
+    const ask = (request: ResourceRequest) => {
+      const named = this._sheetNamed.get(request.url);
+      return (
+        this._props().onResource?.(
+          named
+            ? {
+                ...request,
+                referrer: named.sheet,
+                // a sheet that says no policy is the default's, whatever
+                // its document's says
+                referrerPolicy:
+                  named.policy || 'strict-origin-when-cross-origin',
+                ...(named.opaque && { opaqueSheet: true }),
+              }
+            : request,
+        ) ?? null
+      );
+    };
     this._resources = new ResourceStore(
       ask,
       (what, layout, lazily) => {
@@ -4162,7 +4188,7 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheetOrigin(text, base ?? ref.href);
+        this._noteSheet(text, base, ref.href);
       }
       read.push({
         text,
@@ -4473,7 +4499,7 @@ export class HtmlViewNode extends Node {
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheetOrigin(fetched.text, base ?? url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
