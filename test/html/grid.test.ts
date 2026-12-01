@@ -352,6 +352,23 @@ test('vertical items aligned by their baselines across a column meet at their ce
   );
 });
 
+test("a repetition's count may pass a thousand, and the explicit grid is cut at its limit", async () => {
+  // CSS Grid 2, 7.10: a UA clamps an overlarge grid rather than refusing
+  // it. A count over 1000 was no track list, and a list of ten thousand
+  // `repeat(1000, …)` made ten million tracks (WPT's grid-limits-001 and
+  // grid-template-columns-crash, which ran out of heap)
+  const huge = Array.from({ length: 10000 }, (_, i) => `repeat(1000, ${i}px)`);
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="a" style="display:grid;position:absolute;' +
+      'grid-template-columns:repeat(9999,1px)"></div>' +
+      `<div id="b" style="display:grid;grid-template-columns:${huge.join(' ')}"></div>`,
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 9999);
+  assert.ok(boxOf(el, 'b'), 'laid out');
+});
+
 test('an auto repetition with no size to count against fills the least size, its own or through its ratio', async () => {
   // CSS Grid 1, 7.2.3.2: as few as reach the grid's least size; and a
   // `min-height` reaches the columns through `aspect-ratio`. A float of

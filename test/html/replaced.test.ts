@@ -3063,6 +3063,30 @@ metric(
 );
 
 metric(
+  'an SVG image with a size of 0 is no image to stretch: its viewport is its box',
+  async () => {
+    // A `width="0"` makes no ratio, and Blink gives such an image no
+    // `viewBox` of its own size: a percentage in it is of the box. Stretched
+    // down from its 20px height, a circle of `r="50%"` was a bar down the
+    // whole box (WPT's grid-item-no-aspect-ratio-stretch-4 and 5)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} img{display:block;width:100px;height:100px}' +
+        '</style><img src="c.svg">',
+      {
+        'c.svg': svgBytes(
+          `<svg ${SVG_NS} width="0" height="20">` +
+            '<circle cx="50%" cy="50%" r="20%" fill="#0000ff"/></svg>',
+        ),
+      },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 50, 50, '#0000ff', { message: 'its middle' });
+    await expectPixel(ctx, 50, 5, '#ffffff', { message: 'and not its top' });
+    await expectPixel(ctx, 50, 95, '#ffffff', { message: 'nor its bottom' });
+  },
+);
+
+metric(
   'a drawing finds a marker or a gradient its url(#…) names in another <svg>, styled where it stands',
   async () => {
     // A `url(#…)` names an element of the document, wherever it is (SVG 2,

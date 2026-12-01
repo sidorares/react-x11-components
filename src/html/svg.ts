@@ -1121,10 +1121,14 @@ export class SvgDrawing {
     // raster image is: Blink gives it a `viewBox` of its own size that
     // `preserveAspectRatio: none` fits. Drawn at its own size, an icon of
     // `width="24" height="24"` shown 48 wide was a quarter of its box.
+    // Not where a size of its own is 0, which makes no ratio: its viewport
+    // is the rectangle, which a percentage is of — stretched from its 20px
+    // height, a circle of `r="50%"` in one `width="0"` was a bar down its
+    // box (WPT's grid-item-no-aspect-ratio-stretch-4 and 5)
     let kx = 1;
     let ky = 1;
-    if (!box && this._standalone) {
-      const own = this.intrinsics;
+    const own = this.intrinsics;
+    if (!box && this._standalone && own.width !== 0 && own.height !== 0) {
       if (own.width !== null && own.width > 0) {
         kx = vw / own.width;
         vw = own.width;
