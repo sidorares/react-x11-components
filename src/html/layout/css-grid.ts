@@ -87,6 +87,7 @@ import {
   firstAlignedBaselineIn,
   firstBaselineIn,
   itemBaselineOf,
+  mirroredBaselineIn,
 } from './inline.js';
 import {
   FRAMES,
@@ -290,10 +291,16 @@ function alignBaselines(
       else ends.set(row, [{ item, offset }]);
       continue;
     }
-    const found = firstAlignedBaselineIn(child, fonts);
+    // An item put back across moves its lines with it, each whole
+    // (`mirroredBaselineIn`); one with no baseline of its own is taken as
+    // mirrored whole
+    const found = across
+      ? mirroredBaselineIn(child, fonts)
+      : firstAlignedBaselineIn(child, fonts);
     const at = found === null ? child.y + child.height : found;
     const offset =
-      (across ? child.y + child.height - at : at - child.y) + child.marginTop;
+      (across && found === null ? child.y + child.height - at : at - child.y) +
+      child.marginTop;
     const list = rows.get(item.row);
     if (list) list.push({ item, offset });
     else rows.set(item.row, [{ item, offset }]);

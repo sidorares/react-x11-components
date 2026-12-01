@@ -5881,8 +5881,45 @@ let dominantFonts: FontsLike | null = null;
  *  whose first line is in a smaller font than its own has its central
  *  baseline that much nearer its alphabetic one. */
 function lineBaseline(block: Box, line: LineBox): number {
-  const at = line.y + line.baseline;
-  return dominantFonts ? at - dominantLift(dominantFonts, block.style) : at;
+  const base = line.y + line.baseline;
+  const at = dominantFonts
+    ? base - dominantLift(dominantFonts, block.style)
+    : base;
+  if (!mirroredLines) return at;
+  // where it is once the line is put back across, whole, in its block's
+  // content box (`reflectFrame`): as far from the line's other edge as it
+  // is from this one, and as far from the block's bottom as the line is
+  // from its content's top, past the block's own edges there
+  // (`mirroredBaselineIn`)
+  const above = block.contentY - block.y;
+  const below = block.y + block.height - block.contentY - block.contentHeight;
+  return 2 * line.y + line.height - at + below - above;
+}
+
+/** Whether `lineBaseline` reads a line as it is put back across
+ *  (`mirroredBaselineIn`). */
+let mirroredLines = false;
+
+/**
+ * `firstAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
+ * after its layout (`reflectFrame`), which moves each line whole to the
+ * other side of the box it is in: where the baseline will be as far from
+ * the box's bottom as the answer is from its top here. A line is not
+ * mirrored, so a baseline that is not its middle — an image's alphabetic
+ * one on a line of its own — is not where reading the box as mirrored
+ * whole would put it.
+ */
+export function mirroredBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  const was = mirroredLines;
+  mirroredLines = true;
+  try {
+    return firstAlignedBaselineIn(box, fonts);
+  } finally {
+    mirroredLines = was;
+  }
 }
 
 /** A flex item's baseline as a vertical flex box's line lines it up by (CSS
