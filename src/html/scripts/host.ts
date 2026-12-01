@@ -220,6 +220,7 @@ import {
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
 import {
+  absoluteUrls,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -7538,13 +7539,25 @@ export class DomHost {
         // upgrade insecure requests (Upgrade Insecure Requests, 4.1)
         this.cspScan();
         init.url = this.csp.upgrade(String(init.url));
-        // the facade asks first, for the error a page should see, and what
-        // it hands over is a page's to change
+        // a script of another origin is a fetch that fails (HTML 10.2.4,
+        // "run a worker"): the worker's plain `error`, a task later, and no
+        // thread. Asked here and not of the facade, whose answer is a
+        // page's to change
         if (!this._workerAllowed(String(init.url), typeof b === 'string')) {
-          throw new DomError(
-            'SecurityError',
-            "A worker's script is its own origin's.",
-          );
+          // a script handed over with its source is a blob URL's, which only
+          // a page that forged what it reads of itself gets here with
+          if (typeof b === 'string') {
+            throw new DomError(
+              'SecurityError',
+              "A worker's script is its own origin's.",
+            );
+          }
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
         }
         // its script is the document's to fetch, so its policies' to allow
         // (`worker-src`, CSP 3, 6.1.?): a worker refused is its `error`, a
@@ -8092,6 +8105,9 @@ export class DomHost {
       }
       // a sheet's text as rules, for a sheet of the page's own and what a
       // grouping rule holds
+      // a sheet's text with its `url()`s resolved against a base of its own
+      case 'cssAbsolute':
+        return absoluteUrls(text(a), text(b));
       case 'cssRules': {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };

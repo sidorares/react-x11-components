@@ -161,3 +161,64 @@ test("a mask's boxes are read by their names, and the mask shorthand as Chrome w
     'url("https://example.com/") 0% 0% / contain',
   ]);
 });
+
+test('aspect-ratio computes to both its numbers, a lone one over 1', async () => {
+  // CSS Sizing 4, 7.1: a ratio of nothing is kept as written, though it
+  // lays out as none; a calculation is its number
+  const values = [
+    'auto',
+    '1.3',
+    '16/9',
+    '0 / 9',
+    'auto 1',
+    '0 auto',
+    'sign(1rem - 1px) / sign(1rem - 1px)',
+    'inherit',
+  ];
+  const page = await scriptedPage(
+    `<div id="p" style="aspect-ratio: 2 / 3">${values
+      .map((v, i) => `<div id="e${i}" style="aspect-ratio: ${v}"></div>`)
+      .join('')}</div><script>
+      var out = [];
+      for (var i = 0; i < ${values.length}; i++)
+        out.push(getComputedStyle(document.getElementById('e' + i)).aspectRatio);
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'auto',
+    '1.3 / 1',
+    '16 / 9',
+    '0 / 9',
+    'auto 1 / 1',
+    'auto 0 / 1',
+    '1 / 1',
+    '2 / 3',
+  ]);
+});
+
+test('aspect-ratio is kept by el.style as both its numbers, auto first', async () => {
+  const values = ['16', '16 /9', '16 auto', 'calc(1) / 2', '-1', 'auto auto'];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+      var e = document.getElementById('e');
+      console.log('out ' + JSON.stringify(${JSON.stringify(values)}.map(function (v) {
+        e.style.aspectRatio = '';
+        e.style.aspectRatio = v;
+        return e.style.aspectRatio;
+      })));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    '16 / 1',
+    '16 / 9',
+    'auto 16 / 1',
+    'calc(1) / 2',
+    '',
+    '',
+  ]);
+});

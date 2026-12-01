@@ -152,6 +152,16 @@ function float6(n: number): string {
   return `${digits.replace(/\.?0+$/, '')}e${sign}${size}`;
 }
 
+/** `aspect-ratio`'s computed value (CSS Sizing 4, 7.1): `auto`, a ratio
+ *  of both its numbers, a lone one over 1, or both, `auto` first. */
+function aspectRatioText(
+  ratio: { auto: boolean; width: number; height: number } | null,
+): string {
+  if (!ratio) return 'auto';
+  const text = `${float6(ratio.width)} / ${float6(ratio.height)}`;
+  return ratio.auto ? `auto ${text}` : text;
+}
+
 /** CSS pixels from device ones. */
 /** `letter-spacing` or `word-spacing` as its computed value keeps it (CSS
  *  Text 4, 7.2 and 7.3): a length, a percentage of the font's size, or
@@ -1464,6 +1474,7 @@ function cssomAt(
     'list-style-position': style.listStylePosition,
     'word-break': style.wordBreak,
     'object-fit': style.objectFit,
+    'aspect-ratio': aspectRatioText(style.aspectRatioWritten),
     'object-position': `${len(style.objectPositionX, scale)} ${len(style.objectPositionY, scale)}`,
     'text-align-last': style.textAlignLast,
     'text-indent':
@@ -2412,20 +2423,16 @@ function backgroundSizeText(
     : `${len(size[0], scale)} ${len(size[1], scale)}`;
 }
 
-/** A background longhand's values, one for each layer an image has, each
- *  list taken in turn and over again as a layer's image does. */
+/** A background longhand's values, as many as it was given: its computed
+ *  value is its own list, however many layers `background-image` makes
+ *  (CSS Backgrounds 3, 2.2), as Firefox and Safari read it. */
 function eachLayer<T>(
-  all: Record<string, string>,
+  _all: Record<string, string>,
   list: readonly T[] | null,
   one: T,
   text: (value: T) => string = String,
 ): string {
-  const layers = splitCommas(all['background-image']).length;
-  const out: string[] = [];
-  for (let i = 0; i < layers; i += 1) {
-    out.push(text(list ? list[i % list.length] : one));
-  }
-  return out.join(', ');
+  return (list ?? [one]).map(text).join(', ');
 }
 
 /** The first layer's position, which a style keeps apart from the list. */
@@ -2633,10 +2640,11 @@ const SHORTHANDS: Record<string, Composer> = {
     eachLayer(all, style.backgroundOrigins, style.backgroundOrigin),
   'background-repeat': (all, style) =>
     eachLayer(all, style.backgroundRepeats, style.backgroundRepeat, repeatText),
-  // a height of `auto` is left out, which the shorthand writes
+  // a width with no height reads with its `auto`, as the property's own
+  // grammar keeps both (CSS Backgrounds 3, 3.9)
   'background-size': (all, style, scale) =>
     eachLayer(all, style.backgroundSizes, style.backgroundSize, (size) =>
-      backgroundSizeText(size, scale).replace(/^(?!auto)(\S+) auto$/, '$1'),
+      backgroundSizeText(size, scale),
     ),
   'background-position': (all, style, scale) =>
     eachLayer(

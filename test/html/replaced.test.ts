@@ -210,6 +210,34 @@ const blinking = (loops?: number) =>
   });
 
 metric(
+  'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
+  async () => {
+    // The sheet's `overflow: clip` at the content box cuts it, as Blink's
+    // and WebKit's do, and a page's `overflow: visible` lets it show, round
+    // corners and all (CSS Overflow 4, 3.1; css-overflow/overflow-img.html)
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block;width:10px;height:10px;' +
+        'object-fit:none;object-position:0 0;margin-bottom:30px}</style>' +
+        '<img src="a.png" style="overflow:visible;border-radius:50%">' +
+        '<img src="a.png">',
+      { 'a.png': solidPng(30, 20, [255, 0, 0]) },
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    await act();
+    await expectPixel(ctx, abs.x + 25, abs.y + 15, '#ff0000', {
+      message: 'past the box where its overflow is visible',
+    });
+    await expectPixel(ctx, abs.x + 1, abs.y + 1, '#ff0000', {
+      message: 'and in a corner its radius would cut',
+    });
+    await expectPixel(ctx, abs.x + 25, abs.y + 55, '#ffffff', {
+      message: 'cut to its box by the sheet',
+    });
+  },
+);
+
+metric(
   'an animated GIF plays, in an <img> and in a background, repainting only where it is drawn',
   async (t) => {
     const clock = holdClock(t, animationClock);
@@ -574,6 +602,23 @@ test('an image its own size lays out lays the document out again where it arrive
   );
   assert.strictEqual(treeOf(doc.el()), tree, 'the same boxes');
   assert.strictEqual(boxOf(doc.el(), 'p').y, before + 20 - 10, 'what follows');
+});
+
+test('an image held by a limit that is its content lays out again where it arrives, sized or not', async () => {
+  // a width and a height of its own, and a `min-width: min-content` its
+  // ratio makes of the height (CSS Sizing 3, 5.1), which there was none of
+  // before the image came
+  const doc = await choosing(
+    '<img id="a" style="width:30px;height:40px;min-width:min-content" ' +
+      'src="small.png"><img id="b" style="width:80px;height:10px;' +
+      'max-width:min-content" src="small.png">',
+    { 'small.png': SMALL },
+    { later: true },
+  );
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [30, 40]));
+  await doc.release();
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [80, 40]));
+  assert.deepStrictEqual(doc.size('b'), [20, 10], 'a maximum alike');
 });
 
 /** Hold every decode `resources.ts` hands core's ladder, for the rest of
