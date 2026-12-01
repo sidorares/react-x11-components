@@ -355,6 +355,7 @@ export type {
   HtmlNetworkActivity,
   HtmlNetworkOptions,
   HtmlNetworkSeams,
+  HtmlPrefetchRequest,
   HtmlRequestKind,
   HtmlTransport,
   Loaded,

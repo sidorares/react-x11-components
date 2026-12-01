@@ -39,6 +39,7 @@ import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import {
   determineReferrer,
+  linkReferrerPolicy,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
   referrerPolicyOfMeta,
@@ -119,6 +120,7 @@ import {
   setModal,
   setPopoverOpen,
   shadowRootAround,
+  flatChildrenOf,
   flatParentOf,
   topLayerIn,
   topLayerOf,
@@ -243,7 +245,17 @@ import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { RenderBlocking } from './render-blocking.js';
-import { agentClusterOf, originSite } from './agent-cluster.js';
+import {
+  agentClusterOf,
+  originSite,
+  registrableSite,
+} from './agent-cluster.js';
+import {
+  matchesPredicate,
+  parseRuleSet,
+  speculationTags,
+} from './speculation-rules.js';
+import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
@@ -374,7 +386,7 @@ import {
   formEncoding,
   urlencoded,
 } from '../form.js';
-import type { HtmlSyncNetwork } from '../network.js';
+import type { HtmlPrefetchRequest, HtmlSyncNetwork } from '../network.js';
 import { fetchSync } from './sync-fetch.js';
 import { dispositionOf, type HtmlDownloadRequest } from '../download.js';
 import type { HtmlFile } from '../files.js';
@@ -1223,6 +1235,9 @@ export interface HostSeams {
     /** The document that sent it (`HtmlNavigationSource`). */
     source?: HtmlNavigationSource,
   ): void;
+  /** Prefetch a document a page's speculation rules ask for
+   *  (`HtmlScripts.prefetch`): the number a navigation names it by. */
+  prefetch?(request: HtmlPrefetchRequest): number | null | void;
   /** What a page's `window.open` reaches (`HtmlPopups`). */
   popups?: HtmlPopups;
   /** The window this document is shown in, where a page opened it. */
@@ -3702,7 +3717,336 @@ export class DomHost {
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
   navigationSource(): HtmlNavigationSource {
-    return { origin: this._origin(), user: this._transientlyActive() };
+    const source = { origin: this._origin(), user: this._transientlyActive() };
+    return this._prefetches.size
+      ? { ...source, prefetched: [...this._prefetches.values()] }
+      : source;
+  }
+
+  /** The rule sets of the document's `<script type="speculationrules">`, by
+   *  the element, in the order they came in. */
+  private _ruleSets = new Map<
+    Element | object,
+    { set: SpeculationRuleSet; text: string | null; base: string }
+  >();
+  /** What this document had prefetched, by URL: the number the host's
+   *  network keeps it by, which its navigations name
+   *  (`HtmlNavigationSource.prefetched`). */
+  private _prefetches = new Map<string, number>();
+  /** URLs a rule asked for that were not prefetched, and will not be. */
+  private _notPrefetched = new Set<string>();
+  private _speculationDue = false;
+
+  /**
+   * An inline `<script type="speculationrules">`'s text, read and registered
+   * for the document (nav-speculation, "register a speculation rule set"):
+   * its rules are run against the document after the task, and again after
+   * every change while one of them is a document rule. Answers the error a
+   * text that is no rule set is, for the runner to report.
+   */
+  addSpeculationRules(el: Element, text: string): string | null {
+    const base = this.documentBaseUrl();
+    const read = parseRuleSet(text, this._ruleContext(base));
+    if ('error' in read) return read.error;
+    this._ruleSets.set(el, { set: read, text, base });
+    this._speculateSoon();
+    return null;
+  }
+
+  /**
+   * The rule sets a top-level document's `Speculation-Rules` header names
+   * (nav-speculation, "process the Speculation-Rules header"): a Structured
+   * Field List of strings, all of it ignored where it is anything else, each
+   * URL fetched with CORS as `speculationrules`, and what answers 2xx as
+   * `application/speculationrules+json` read as UTF-8, whatever it says,
+   * against where it came from.
+   */
+  speculationRulesHeader(headers: readonly [string, string][]): void {
+    const values = headers
+      .filter(([k]) => k.toLowerCase() === 'speculation-rules')
+      .map(([, v]) => v);
+    if (!values.length) return;
+    const urls: string[] = [];
+    for (const item of values.join(',').split(',')) {
+      const m = /^\s*"((?:[^"\\]|\\[\\"])*)"(?:;[^,]*)?\s*$/.exec(item);
+      if (!m) return;
+      urls.push(m[1].replace(/\\(.)/g, '$1'));
+    }
+    // once the document's policies are in, which the fetches are held to
+    void Promise.resolve().then(() => {
+      if (!this._disposed) this._fetchRuleSets(urls);
+    });
+  }
+
+  private _fetchRuleSets(urls: string[]): void {
+    for (const given of urls) {
+      let url: string;
+      try {
+        url = new URL(given, this.url).href;
+      } catch {
+        continue;
+      }
+      if (!/^https?:/i.test(url)) continue;
+      void this._fetchFor(
+        {
+          url,
+          method: 'GET',
+          headers: [],
+          body: null,
+          mode: 'cors',
+          // another origin's answers with no credentials asked of it
+          credentials: 'same-origin',
+          redirect: 'follow',
+          destination: 'speculationrules',
+        },
+        new AbortController().signal,
+      ).then(
+        (response) => {
+          if (this._disposed) return;
+          if (response.status < 200 || response.status > 299) return;
+          const type = (
+            response.headers.find(
+              ([k]) => k.toLowerCase() === 'content-type',
+            )?.[1] ?? ''
+          )
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+          if (type !== 'application/speculationrules+json') return;
+          const bytes =
+            response.bytes ?? new TextEncoder().encode(response.body ?? '');
+          const text = new TextDecoder().decode(bytes);
+          const read = parseRuleSet(text, this._ruleContext(response.url));
+          if ('error' in read) return;
+          this._ruleSets.set({}, { set: read, text: null, base: response.url });
+          this._speculateSoon();
+        },
+        () => {},
+      );
+    }
+  }
+
+  /** What reading a rule set asks of the document. */
+  private _ruleContext(base: string) {
+    return {
+      base,
+      documentBase: () => this.documentBaseUrl(),
+      validSelector: (selector: string): boolean => {
+        try {
+          this._query(selector, this.document);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      pattern: (input: string | Record<string, string>, against: string) => {
+        const Pattern = (
+          globalThis as {
+            URLPattern?: new (
+              input: unknown,
+              base?: string,
+            ) => { test(url: string): boolean };
+          }
+        ).URLPattern;
+        if (!Pattern) return null;
+        try {
+          return typeof input === 'string'
+            ? new Pattern(input, against)
+            : new Pattern(input);
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
+  /** Run the rules after the task that changed what they read. */
+  private _speculateSoon(): void {
+    if (this._speculationDue || !this._ruleSets.size) return;
+    this._speculationDue = true;
+    setTimeout(() => {
+      this._speculationDue = false;
+      if (!this._disposed) this._speculate();
+    }, 0);
+  }
+
+  /**
+   * The URLs the document's prefetch rules ask for now (nav-speculation,
+   * "consider speculative loads"), each prefetched once through the host's
+   * network (`HostSeams.prefetch`): a list rule's URLs, and the links of the
+   * document — and of its shadow trees — a document rule's predicate
+   * matches, where its eagerness says to at once. A rule set whose element
+   * left the document asks for nothing. Only an `https:` URL with no
+   * credentials in it is prefetched, a cross-site one only under a policy
+   * that sends no more than an origin across sites, and none at all where
+   * the host has no network to prefetch with.
+   */
+  private _speculate(): void {
+    const wanted = new Map<
+      string,
+      {
+        tags: (string | null)[];
+        rule: SpeculationRuleSet['prefetch'][0];
+        policy: ReferrerPolicy;
+      }
+    >();
+    const want = (
+      url: string,
+      rule: SpeculationRuleSet['prefetch'][0],
+      policy: ReferrerPolicy,
+    ) => {
+      const at = url.split('#')[0];
+      const seen = wanted.get(at);
+      if (seen) seen.tags.push(rule.tag);
+      else wanted.set(at, { tags: [rule.tag], rule, policy });
+    };
+    let links: { el: Element; href: string }[] | null = null;
+    const linksNow = (): { el: Element; href: string }[] => {
+      if (links) return links;
+      const found: { el: Element; href: string }[] = (links = []);
+      // the flat tree's: a link a shadow tree's slot does not take is no
+      // link of the document's
+      const walk = (nodes: readonly AnyNode[]): void => {
+        for (const node of nodes) {
+          if (!(node instanceof Element)) continue;
+          if (
+            (node.name === 'a' || node.name === 'area') &&
+            node.attribs.href !== undefined &&
+            namespaceOf(node) === XHTML_NS
+          ) {
+            const href = this._resolve(node.attribs.href, node, true);
+            if (/^https?:/i.test(href)) found.push({ el: node, href });
+          }
+          walk(flatChildrenOf(node));
+        }
+      };
+      walk(flatChildrenOf(this.document));
+      return links;
+    };
+    const self = this.url.split('#')[0];
+    const root = this.document.children.find(
+      (n): n is Element => n instanceof Element,
+    );
+    const base = this.documentBaseUrl();
+    for (const [el, kept] of [...this._ruleSets]) {
+      if (el instanceof Element && documentHolding(el) !== this.document) {
+        this._ruleSets.delete(el);
+        continue;
+      }
+      // an inline set's URLs are the document's base's, read again where
+      // that moved (a `<base>`, `history.pushState`)
+      if (kept.text !== null && kept.base !== base) {
+        const read = parseRuleSet(kept.text, this._ruleContext(base));
+        kept.base = base;
+        if (!('error' in read)) kept.set = read;
+      }
+      for (const rule of kept.set.prefetch) {
+        if (rule.eagerness !== 'immediate' && rule.eagerness !== 'eager') {
+          continue;
+        }
+        if (rule.source === 'list') {
+          for (const url of rule.urls) {
+            if (url.split('#')[0] === self && url.includes('#')) continue;
+            want(url, rule, rule.referrerPolicy);
+          }
+          continue;
+        }
+        for (const { el: link, href } of linksNow()) {
+          // a link to this document's own fragment is no navigation
+          if (href.split('#')[0] === self && href.includes('#')) continue;
+          if (
+            rule.where &&
+            !matchesPredicate(rule.where, href, (selector) => {
+              // `:scope` is the document's root
+              try {
+                return this._query(selector, root ?? link)(link);
+              } catch {
+                return false;
+              }
+            })
+          ) {
+            continue;
+          }
+          // the rule's policy, else the link's own (nav-speculation, "compute
+          // a speculative load referrer policy")
+          want(href, rule, rule.referrerPolicy || linkReferrerPolicy(link));
+        }
+      }
+    }
+    // what no rule asks for now is no prefetch of the document's: a removed
+    // rule set's, a link gone
+    for (const url of [...this._prefetches.keys()]) {
+      if (!wanted.has(url)) this._prefetches.delete(url);
+    }
+    const prefetch = this._seams.prefetch;
+    if (!prefetch) return;
+    for (const [url, { tags, rule, policy }] of wanted) {
+      if (this._prefetches.has(url) || this._notPrefetched.has(url)) continue;
+      const answer = this._prefetchOf(url, rule, policy, tags, prefetch);
+      if (typeof answer === 'number') this._prefetches.set(url, answer);
+      else this._notPrefetched.add(url);
+    }
+  }
+
+  /** One URL prefetched, where the document may: the number its host keeps
+   *  it by, or null. */
+  private _prefetchOf(
+    url: string,
+    rule: SpeculationRuleSet['prefetch'][0],
+    own: ReferrerPolicy,
+    tags: (string | null)[],
+    prefetch: NonNullable<HostSeams['prefetch']>,
+  ): number | null {
+    let target: InstanceType<typeof URL>;
+    try {
+      target = new URL(url);
+    } catch {
+      return null;
+    }
+    if (target.protocol !== 'https:' || target.username || target.password) {
+      return null;
+    }
+    const from = this.url;
+    let crossSite = false;
+    try {
+      const here = new URL(from);
+      crossSite =
+        here.protocol !== target.protocol ||
+        registrableSite(here.hostname) !== registrableSite(target.hostname);
+    } catch {
+      crossSite = true;
+    }
+    if (crossSite && rule.anonymous) return null;
+    const policy = own || this.documentReferrerPolicy();
+    // across sites only what sends no more than an origin there (Chrome's
+    // "sufficiently strict" policies)
+    if (
+      crossSite &&
+      policy &&
+      policy !== 'strict-origin-when-cross-origin' &&
+      policy !== 'strict-origin' &&
+      policy !== 'same-origin' &&
+      policy !== 'no-referrer'
+    ) {
+      return null;
+    }
+    const source = this._referrerSource(undefined);
+    const referrer =
+      source === null
+        ? null
+        : determineReferrer(
+            source,
+            url,
+            policy || 'strict-origin-when-cross-origin',
+          );
+    const answer = prefetch({
+      url,
+      referrer,
+      initiator: from,
+      noVarySearchHint: rule.noVarySearchHint,
+      tags: speculationTags(tags),
+    });
+    return typeof answer === 'number' ? answer : null;
   }
 
   /** Whether this document may send the window at the top of it somewhere
@@ -9475,6 +9819,8 @@ export class DomHost {
           );
         }
         this.url = to;
+        // what the document's rules resolve against may have moved
+        if (this._ruleSets.size) this._speculateSoon();
         return null;
       }
       case 'resolve':
@@ -11498,6 +11844,8 @@ export class DomHost {
 
   private _tell(node: AnyNode, change: HtmlChange): void {
     this._slotsMoved(node, change);
+    // what a document rule matches may have moved
+    if (this._ruleSets.size) this._speculateSoon();
     // a query after it asks of the tree as it is now, ahead of the flush
     controlsMoved();
     // and so does the page's base URL, which a `<base>` may have changed
@@ -13619,7 +13967,7 @@ export class DomHost {
     // an import map a page's script puts in is registered as it goes in
     // (HTML 4.12.1.1: an inline one "immediately executes"), so a
     // resolution on the next line reads it
-    if (type === 'importmap') {
+    if (type === 'importmap' || type === 'speculationrules') {
       let text = '';
       for (const kid of el.children) if (kid instanceof Text) text += kid.data;
       this.scriptConnected?.({
