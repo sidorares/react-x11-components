@@ -650,3 +650,27 @@ metric('an empty box measures in logical pixels on a 2x display', async () => {
   assert.ok(Math.abs(x.height - r.height) < 0.5, `as tall: ${x.height}`);
   assert.ok(r.y > 120, `three paragraphs down: ${r.y}`);
 });
+
+test('a <br> in a vertical flow is turned onto the page once, at its line in either direction', async () => {
+  // WPT getClientRects-br-{vlr,vrl}-{ltr,rtl}: its band was taken through
+  // every matrix from the root, and then through the frame's turn again
+  for (const [wm, dir, left, top] of [
+    ['vertical-lr', 'ltr', [0, 50], 0],
+    ['vertical-lr', 'rtl', [0, 50], 100],
+    ['vertical-rl', 'ltr', [150, 200], 0],
+    ['vertical-rl', 'rtl', [150, 200], 100],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><body style="margin:0"><div style="position:absolute;' +
+        ` top:0; left:0; width:200px; height:100px; writing-mode:${wm};` +
+        ` direction:${dir}"><br id="b"></div>`,
+      400,
+    );
+    const el = view(node);
+    const r = el.elementRects(findById(el.document, 'b') as never)![0];
+    const at = `${wm} ${dir}: ${JSON.stringify(r)}`;
+    assert.ok(r.x >= left[0] && r.x < left[1], at);
+    assert.strictEqual(Math.round(r.y), top, at);
+    cleanup();
+  }
+});

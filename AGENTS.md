@@ -8244,7 +8244,12 @@ coordinates it was laid out in, and only the box's own `boundsX`… are where
 it is drawn. **A rectangle taken out of such a box goes through
 `throughTransforms`, and a point taken into one through the inverse**
 (`deepestAt`, `nearestText`): without the first, a link hovered in a turned
-box was repainted where it was laid out. It is the 1x-display trap with a
+box was repainted where it was laid out. Once, and from where layout put
+it: `collectBands` from the root has every matrix in it already, so **an
+element's fragments come from its block's own lines** (`inlineBands`, a
+`<br>`'s and a text's as much as an inline box's), or `throughTransforms`
+turns them a second time, as it did a `<br>` in every vertical flow. It is
+the 1x-display trap with a
 matrix for the scale, and has the same answer: a test of a transformed box
 that reads geometry back turns the box, and does not only move it. What a
 matrix reaches is the context's: ntk draws a glyph as it was shaped, where
