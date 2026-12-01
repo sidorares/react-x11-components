@@ -5938,6 +5938,22 @@ export class DomHost {
       case 'insert':
         this._insert(this._parent(a), this._node(b), c ? this._node(c) : null);
         return null;
+      // DOM 4.2.3, "move" (`moveBefore`): the node put where it goes with
+      // none of the removing and insertion steps run for it, so what it is
+      // in the top layer, its scripts, its nonce and its render-blocking
+      // stay as they were, and a custom element in it hears a move
+      case 'move':
+        this._moving += 1;
+        try {
+          this._insert(
+            this._parent(a),
+            this._node(b),
+            c ? this._node(c) : null,
+          );
+        } finally {
+          this._moving -= 1;
+        }
+        return null;
       case 'replace':
         this._replace(this._parent(a), this._node(b), this._node(c));
         return null;
@@ -10712,6 +10728,10 @@ export class DomHost {
   /** While above 0, a change queues no observer's record: one that is
    *  part of a record of its own (DOM 4.2.3's "suppress observers flag"). */
   private _unobserved = 0;
+  /** While above 0, what is taken out and put in is moved (DOM 4.2.3,
+   *  "move"): no removing or insertion steps run for it, only the moving
+   *  steps, and a custom element in it is told `connectedMoveCallback`. */
+  private _moving = 0;
   private _quietly(fn: () => void): void {
     this._unobserved += 1;
     try {
@@ -10858,9 +10878,9 @@ export class DomHost {
     });
     if (removed.length) {
       this._pointerLost(parent, removed);
-      this._renderBlocking.removed();
+      if (!this._moving) this._renderBlocking.removed();
     }
-    if (added.length) this._hideNonces(added);
+    if (added.length && !this._moving) this._hideNonces(added);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)
@@ -10872,7 +10892,7 @@ export class DomHost {
     }
     // a modal dialog taken out of the document is no longer modal, nor in
     // the top layer (HTML 4.11.4, the dialog's removing steps)
-    if (removed.length) {
+    if (removed.length && !this._moving) {
       const layer = topLayerOf(parent);
       if (layer.length) {
         for (const node of removed) {
@@ -10897,7 +10917,9 @@ export class DomHost {
     if (this._custom || this._scoped) {
       const root = shadowIncludingRoot(parent);
       if (this._isDocument(root)) {
-        if (this._custom) {
+        if (this._custom && this._moving) {
+          for (const node of added) this._customLog('m', node);
+        } else if (this._custom) {
           for (const node of removed) this._customLog('d', node);
           for (const node of added) this._customLog('c', node);
         }
@@ -10972,7 +10994,7 @@ export class DomHost {
   /** What happened to each element in `node` that may be a custom
    *  element, noted for the facade, as `kind` and its id and `more`. */
   private _customLog(
-    kind: 'c' | 'd' | 'a' | 'u',
+    kind: 'c' | 'd' | 'a' | 'u' | 'm',
     node: AnyNode,
     more: Primitive[] = [],
   ): void {
@@ -13457,6 +13479,9 @@ export class DomHost {
     parent: ParentNode | null = null,
   ): void {
     this._noteAutofocus(nodes, true);
+    // a move runs no insertion steps: a script is not prepared, a frame
+    // keeps its document, and what blocked rendering still does
+    if (this._moving) return;
     const found = DomUtils.findAll(
       (el) =>
         el.name === 'script' ||
