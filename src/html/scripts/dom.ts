@@ -35146,6 +35146,15 @@ export function installDom(
    *  to more than `KEEPALIVE_QUOTA` (Fetch 4.1). */
   let keepaliveInFlight = 0;
   const KEEPALIVE_QUOTA = 65536;
+  /** What gives back a keepalive request's quota whose body is still
+   *  arriving, by its fetch: its fetch is not done until the body is in
+   *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
+  const keepaliveEnds = new Map<number, () => void>();
+  const keepaliveDone = (id: number): void => {
+    const release = keepaliveEnds.get(id);
+    keepaliveEnds.delete(id);
+    release?.();
+  };
   const fetches = new Map<
     number,
     { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
@@ -35471,7 +35480,7 @@ export function installDom(
       }
       // a keepalive request's body counts against a quota of 64 KiB in
       // flight (Fetch 4.1, "fetch", the keepalive step), given back as its
-      // promise settles
+      // promise settles, or as its body is in where that is still arriving
       if (probe._keepalive && extracted?.bytes) {
         const size = extracted.bytes.length;
         if (keepaliveInFlight + size > KEEPALIVE_QUOTA) {
@@ -35491,7 +35500,8 @@ export function installDom(
         const settled = resolve;
         const failed = reject;
         resolve = (value: Any) => {
-          release();
+          if (keepaliveEnds.has(id)) keepaliveEnds.set(id, release);
+          else release();
           settled(value);
         };
         reject = (error: Any) => {
@@ -35522,6 +35532,7 @@ export function installDom(
         if (body) {
           fetchBodies.delete(id);
           call('abortFetch', id);
+          keepaliveDone(id);
           body.failed(aborted());
           return;
         }
@@ -57448,8 +57459,11 @@ export function installDom(
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
+            keepaliveDone(id);
           },
         );
+        // a keepalive request's quota is held until the body is in
+        keepaliveEnds.set(id, () => {});
         fetchBodies.set(id, fetchedBody(fed));
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
@@ -57481,6 +57495,7 @@ export function installDom(
   });
   entry('__fetchEnd', () => {
     const [id, failed] = input();
+    keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
     if (failed) {
