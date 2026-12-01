@@ -2000,6 +2000,7 @@ function layoutDocumentPass(
   const marks = layerMarks.moved;
   // whether any box's layout asks whether it holds a frame
   framed.any = tree.vertical;
+  quirkHeights.any = tree.quirks === true;
   // and whether the layers gathered after it ask for a broken block's
   // inline box (`brokenZIndex`)
   brokenZIndex.any = tree.positionedInline;
@@ -2416,6 +2417,7 @@ export function layoutApart(
   }
   const marks = layerMarks.moved;
   framed.any = false;
+  quirkHeights.any = tree.quirks === true;
   brokenZIndex.any = tree.positionedInline;
   const ctx: LayoutContext = {
     fonts,
@@ -6352,6 +6354,39 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
  * browser; the document is as tall as what overflows it, so a message
  * longer than the window is not cut off (`layoutDocument`).
  */
+/** Whether the tree laid out is a quirks-mode document's (`BoxTree.quirks`). */
+export const quirkHeights = { any: false };
+
+/**
+ * The percentage height calculation quirk (Quirks Mode Standard 3.5): in a
+ * quirks-mode document a percentage height whose containing block's height
+ * is `auto` resolves against that block's own containing block, through
+ * every such block container that is not absolutely positioned nor a table
+ * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
+ * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ */
+function quirkBase(box: Box): number {
+  const style = box.style;
+  if (
+    box.kind !== 'block' ||
+    style.height !== AUTO ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'table-cell'
+  ) {
+    return NaN;
+  }
+  return QUIRK_BASE.get(box) ?? box.percentHeightBase;
+}
+
+/** What the quirk would hand a box whose `height` is a percentage, where
+ *  its containing block's height is `auto` (`quirkBase`): kept apart from
+ *  `percentHeightBase`, since only such a box takes it — its children
+ *  through it, and its `min-height` through it — and a box whose height is
+ *  no percentage has no containing block of the quirk's (WPT's
+ *  quirks/percentage-height-quirk-min-height-002). */
+const QUIRK_BASE = new WeakMap<Box, number>();
+
 export function percentBaseInside(box: Box): number {
   const flexed = FLEXED_HEIGHT.get(box);
   if (flexed !== undefined) return flexed;
@@ -6577,10 +6612,30 @@ export const STRETCHED_ACROSS = new WeakSet<Box>();
  * pass cost more than laying out a table.
  */
 function givePercentBase(box: Box, base: number): void {
+  if (quirkHeights.any) {
+    const quirk = Number.isNaN(base) ? quirkBase(box) : base;
+    if (!Number.isNaN(quirk) || box.gavePercentBase) {
+      box.gavePercentBase = !Number.isNaN(quirk);
+      handQuirkBase(box, base, quirk);
+      return;
+    }
+  }
   const given = !Number.isNaN(base);
   if (!given && !box.gavePercentBase) return;
   box.gavePercentBase = given;
   handPercentBase(box, base);
+}
+
+/** `handPercentBase` in a quirks-mode document: the quirk's base for each
+ *  child, and its percentage base too where its height is a percentage
+ *  and its containing block gave none (`quirkBase`). */
+function handQuirkBase(box: Box, base: number, quirk: number): void {
+  for (const child of box.children) {
+    QUIRK_BASE.set(child, quirk);
+    child.percentHeightBase =
+      Number.isNaN(base) && isPct(child.style.height) ? quirk : base;
+    if (child.kind === 'inline') handQuirkBase(child, base, quirk);
+  }
 }
 
 function handPercentBase(box: Box, base: number): void {

@@ -25579,3 +25579,28 @@ test("a head's script lays the root out with no body's margins around it, before
   );
   assert.equal(log, '300 300px done');
 });
+
+test("a quirks document's percentage height resolves through the auto blocks around it, and only a percentage height does", async () => {
+  // The percentage height calculation quirk (Quirks Mode Standard 3.5): in
+  // a document with no doctype, `height: 50%` in an `auto` block under a
+  // 200px box is 100px, and a `min-height` percentage is that box's only
+  // where the `height` is a percentage too (WPT's
+  // quirks/percentage-height-quirk-min-height-001 and -002,
+  // css-sizing/intrinsic-percent-replaced-002)
+  for (const [doctype, want] of [
+    ['', '100 0 done'],
+    ['<!doctype html>', '0 0 done'],
+  ] as const) {
+    const log = await rootLog(
+      await hosted(
+        `${doctype}<html id="root"><body style="margin:0">` +
+          '<div style="height:200px"><div><div id="p" style="height:50%"></div>' +
+          '<div id="m" style="height:0;min-height:50%"></div></div></div>' +
+          `<script>${ROOT_NOTE}note(p.offsetHeight + " " + m.offsetHeight + " done");` +
+          '</script></body></html>',
+      ),
+      (t) => t.includes('done'),
+    );
+    assert.equal(log, want, doctype || 'quirks');
+  }
+});

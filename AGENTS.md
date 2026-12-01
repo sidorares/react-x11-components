@@ -5661,9 +5661,16 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle` answers too (`computedOverflowOf`): the style holds
   `visible` once the value went to the viewport (`propagateOverflow`), so
   **anything that answers a page a root's or a body's `overflow` reads
-  `computedOverflowOf`**, never the field. Nothing lays a quirks
-  document out otherwise yet: its tables, its body's height and its line
-  heights are a standards document's.
+  `computedOverflowOf`**, never the field. A quirks document's tree says
+  so (`BoxTree.quirks`), and its percentage heights take the percentage
+  height calculation quirk (Quirks Mode Standard 3.5, `quirkBase`): a box
+  whose `height` is a percentage, in an `auto` block container, resolves
+  it against the first containing block up with a height, kept beside
+  `percentHeightBase` (`QUIRK_BASE`) since only such a box takes it.
+  **Anything new that hands a box its percentage base in a quirks document
+  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
+  otherwise yet: its tables, its body's height and its line heights are a
+  standards document's.
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
