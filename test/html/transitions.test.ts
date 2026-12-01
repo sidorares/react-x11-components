@@ -1146,3 +1146,29 @@ test('`display` runs with allow-discrete: a box going to `none` is kept to the e
   await doc.at(animationClock.now() + 240);
   assert.strictEqual(shown(), null, 'gone at its end');
 });
+
+test('a registered custom property runs as its syntax, and a property reading it with var() runs with it, on the element and what inherits it', async (t) => {
+  const doc = await holding(
+    t,
+    '<style>@property --w { syntax: "<length>"; inherits: true; initial-value: 40px }' +
+      '@property --c { syntax: "<color>"; inherits: false; initial-value: rgb(0, 0, 0) }' +
+      '@property --i { syntax: "<custom-ident>"; inherits: false; initial-value: a }' +
+      '#a { width: var(--w); height: 10px; transition: --w 160ms linear, --c 160ms linear, --i 160ms linear }' +
+      '#a:hover { --w: 120px; --c: rgb(200, 100, 0); --i: b }' +
+      '#b { width: var(--w); height: 4px }</style>' +
+      '<div id="a"><div id="b"></div></div>',
+  );
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  const a = doc.style('a');
+  assert.strictEqual(a.custom?.get('--w'), '80px');
+  assert.strictEqual(a.custom?.get('--c'), 'rgb(100, 50, 0)');
+  assert.strictEqual(a.width, 80, 'what reads it with var() runs with it');
+  assert.strictEqual(doc.style('b').width, 80, 'and what inherits it');
+  // a syntax that does not interpolate goes over at once
+  assert.strictEqual(a.custom?.get('--i'), 'b');
+  await doc.at(176);
+  assert.strictEqual(doc.style('a').width, 120);
+  assert.strictEqual(doc.clock.pending, false, 'over');
+});
