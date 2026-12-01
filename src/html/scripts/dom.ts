@@ -41076,50 +41076,59 @@ export function installDom(
         }
       } else theKey = checkKey(key);
       return this._tx._request(this, () => {
-        let k = theKey;
-        if (k === undefined) {
-          if (data.current > 2 ** 53) {
-            throw new DOMException(
-              'The key generator is spent.',
-              'ConstraintError',
-            );
-          }
-          k = data.current;
-          data.current += 1;
-          if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
-        } else if (
-          data.autoIncrement &&
-          typeof k === 'number' &&
-          k >= data.current
-        ) {
-          data.current = Math.floor(k) + 1;
-        }
-        const at = findKey(data, k);
-        if (at.found && add) {
-          throw new DOMException(
-            'A record with that key is in the store already.',
-            'ConstraintError',
-          );
-        }
-        for (const index of data.indexes.values()) {
-          if (!index.unique) continue;
-          for (const ik of indexKeys(index, clone)) {
-            const taken = data.records.some(
-              (r) =>
-                cmpKey(r.key, k) !== 0 &&
-                indexKeys(index, r.value).some((x) => cmpKey(x, ik) === 0),
-            );
-            if (taken) {
+        // a store that fails leaves the key generator where it was, as
+        // every browser has it: a put a unique index refuses takes no
+        // number from the add after it
+        const current = data.current;
+        try {
+          let k = theKey;
+          if (k === undefined) {
+            if (data.current > 2 ** 53) {
               throw new DOMException(
-                `Index '${index.name}' takes each key once.`,
+                'The key generator is spent.',
                 'ConstraintError',
               );
             }
+            k = data.current;
+            data.current += 1;
+            if (data.keyPath !== null) atKeyPathSet(clone, data.keyPath, k);
+          } else if (
+            data.autoIncrement &&
+            typeof k === 'number' &&
+            k >= data.current
+          ) {
+            data.current = Math.floor(k) + 1;
           }
+          const at = findKey(data, k);
+          if (at.found && add) {
+            throw new DOMException(
+              'A record with that key is in the store already.',
+              'ConstraintError',
+            );
+          }
+          for (const index of data.indexes.values()) {
+            if (!index.unique) continue;
+            for (const ik of indexKeys(index, clone)) {
+              const taken = data.records.some(
+                (r) =>
+                  cmpKey(r.key, k) !== 0 &&
+                  indexKeys(index, r.value).some((x) => cmpKey(x, ik) === 0),
+              );
+              if (taken) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          }
+          if (at.found) data.records[at.i] = { key: k, value: clone };
+          else data.records.splice(at.i, 0, { key: k, value: clone });
+          return copyKey(k);
+        } catch (error) {
+          data.current = current;
+          throw error;
         }
-        if (at.found) data.records[at.i] = { key: k, value: clone };
-        else data.records.splice(at.i, 0, { key: k, value: clone });
-        return copyKey(k);
       });
     }
     get(query: Any): Any {
