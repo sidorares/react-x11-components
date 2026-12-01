@@ -3257,11 +3257,18 @@ function layoutChildren(
       // it would have been with `clear: none`, its margin collapsed up
       // through this box's top, is above the floats, so its border edge
       // goes under them, and its own margin, held apart there, may not
-      // take it lower. The clearance is negative then.
+      // take it lower. The clearance is negative then. Not under a box
+      // that cleared floats itself, whose top is fixed under them and no
+      // margin moves: where that top is below this child's floats already,
+      // it would be there with `clear: none`, and has no clearance. A child
+      // that cleared a left float shorter than the right one its parent
+      // cleared went up out of the parent, to the left one's foot.
       if (
         (openFloats !== Infinity &&
           floats.clearanceSince(clear, openFloats) > -Infinity) ||
-        (child.topAbsorbed === 0 && (open ?? topOpen(box)))
+        (child.topAbsorbed === 0 &&
+          (open ?? topOpen(box)) &&
+          !(box.style.clear !== 'none' && y >= clearance))
       ) {
         childY = clearance;
       } else if (clearance > childY) childY = clearance;
