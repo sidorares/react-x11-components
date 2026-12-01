@@ -1841,11 +1841,12 @@ interface OpenedFace {
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
  *  weight and `opsz` from the size (its `docs/fonts.md`), the document sets
- *  `wdth` from the width (`setting`). A face with none of them is set as
+ *  `wdth` from the width and `slnt` and `ital` from the slant (`setting`).
+ *  A face with none of them is set as
  *  its file has it, whatever else varies in it but for what a page's
  *  `font-variation-settings` names, which a run hands over itself
  *  (`runFor`, `axes.ts`). */
-const DRIVEN_AXES = ['wght', 'wdth', 'opsz'];
+const DRIVEN_AXES = ['wght', 'wdth', 'opsz', 'slnt', 'ital'];
 
 /**
  * Why the text engine cannot set text in an opened face, or null when it
