@@ -799,7 +799,56 @@ export function preloadKind(el: Element): PreloadKind | null {
   if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
   if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
   const as = (attr(el, 'as') ?? '').trim().toLowerCase();
-  return Object.hasOwn(PRELOAD_KINDS, as) ? PRELOAD_KINDS[as] : null;
+  if (!Object.hasOwn(PRELOAD_KINDS, as)) return null;
+  return preloadTypeSupported(as, attr(el, 'type')) ? PRELOAD_KINDS[as] : null;
+}
+
+/** The MIME types a preload's `type` may name for each destination, by
+ *  essence: one it does not name is no preload (HTML 4.6.7.12, "If
+ *  el has a type attribute … not a supported MIME type, return"). */
+const PRELOAD_TYPES: Record<string, (essence: string) => boolean> = {
+  style: (t) => t === 'text/css',
+  script: (t) => CLASSIC_TYPES.has(t),
+  font: (t) =>
+    /^(?:font\/(?:ttf|otf|woff|woff2|sfnt|collection)|application\/(?:font-(?:woff|woff2|sfnt|otf|ttf)|x-font-(?:ttf|otf|woff)|vnd\.ms-fontobject))$/.test(
+      t,
+    ),
+  image: (t) =>
+    /^image\/(?:png|jpeg|jpg|pjpeg|gif|webp|avif|bmp|x-bmp|x-ms-bmp|svg\+xml|x-icon|vnd\.microsoft\.icon|apng)$/.test(
+      t,
+    ),
+  track: (t) => t === 'text/vtt',
+  fetch: () => true,
+};
+
+/** Whether a preload's `type`, where it has one, names a type its
+ *  destination takes. */
+export function preloadTypeSupported(
+  as: string,
+  type: string | undefined,
+): boolean {
+  if (type === undefined) return true;
+  const essence = type.split(';')[0].trim().toLowerCase();
+  if (!essence) return true;
+  return PRELOAD_TYPES[as]?.(essence) ?? false;
+}
+
+/**
+ * What a `<link rel=preload>` the host fetches is asked for as: `fetch`
+ * or `track`, which no element of `<Html>`'s asks for, its `type` one the
+ * destination takes. Null for any other, one `<Html>` asks for
+ * (`preloadKind`), or one that is no preload at all: an `as` no preload
+ * is for — `video`, `audio`, `json`, `iframe` — fetches nothing and is
+ * told nothing, as Blink, Gecko and WebKit refuse it.
+ */
+export function hostPreload(el: Element): 'fetch' | 'track' | null {
+  if (tagOf(el) !== 'link' || !attr(el, 'href')) return null;
+  const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+  if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
+  if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
+  const as = (attr(el, 'as') ?? '').trim().toLowerCase();
+  if (as !== 'fetch' && as !== 'track') return null;
+  return preloadTypeSupported(as, attr(el, 'type')) ? as : null;
 }
 
 /** The CORS mode a `<link rel=preload>` asks in, by its `crossorigin`
