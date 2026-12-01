@@ -1352,7 +1352,12 @@ function cssomAt(
   const out: Record<string, string> = {
     display: display(style),
     position: style.position,
-    float: style.float,
+    // `none` on a box positioned out of the flow (CSS 2.1 9.7), with a box
+    // or without one
+    float:
+      style.position === 'absolute' || style.position === 'fixed'
+        ? 'none'
+        : style.float,
     clear: style.clear,
     visibility: style.visibility,
     opacity: float6(style.opacity),
