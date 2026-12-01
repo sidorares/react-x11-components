@@ -850,7 +850,15 @@ function laneSets(
       const v = rules[side];
       if (v !== undefined && v !== 'auto') return;
     }
-    items.push({ box, units: into.units.slice(from, to) });
+    // and so does one that avoids a break inside it, or holds a forced or
+    // avoided break, which is the row's to take (CSS Fragmentation 3, 3.1:
+    // a forced break at an item's start goes out to the row; WPT's
+    // css-break/table/break-before-table-cell-child, grid/
+    // grid-item-fragmentation-028)
+    if (box.style.breakInside !== 'auto') return;
+    const units = into.units.slice(from, to);
+    if (units.some((u) => u.forced !== undefined || u.avoid)) return;
+    items.push({ box, units });
   }
   if (lines) {
     const byLine = new Map<number, { box: Box; units: Unit[] }[]>();
