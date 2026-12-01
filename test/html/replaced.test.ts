@@ -210,6 +210,34 @@ const blinking = (loops?: number) =>
   });
 
 metric(
+  'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
+  async () => {
+    // The sheet's `overflow: clip` at the content box cuts it, as Blink's
+    // and WebKit's do, and a page's `overflow: visible` lets it show, round
+    // corners and all (CSS Overflow 4, 3.1; css-overflow/overflow-img.html)
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block;width:10px;height:10px;' +
+        'object-fit:none;object-position:0 0;margin-bottom:30px}</style>' +
+        '<img src="a.png" style="overflow:visible;border-radius:50%">' +
+        '<img src="a.png">',
+      { 'a.png': solidPng(30, 20, [255, 0, 0]) },
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    await act();
+    await expectPixel(ctx, abs.x + 25, abs.y + 15, '#ff0000', {
+      message: 'past the box where its overflow is visible',
+    });
+    await expectPixel(ctx, abs.x + 1, abs.y + 1, '#ff0000', {
+      message: 'and in a corner its radius would cut',
+    });
+    await expectPixel(ctx, abs.x + 25, abs.y + 55, '#ffffff', {
+      message: 'cut to its box by the sheet',
+    });
+  },
+);
+
+metric(
   'an animated GIF plays, in an <img> and in a background, repainting only where it is drawn',
   async (t) => {
     const clock = holdClock(t, animationClock);
