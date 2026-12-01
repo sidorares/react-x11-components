@@ -5128,7 +5128,14 @@ export function contentAlignment(
 ): { along: number; unsafe: boolean } | null {
   const text = box.style.alignContentText;
   if (text === 'normal' || !text) return null;
-  if (box.kind !== 'block' || box.style.grid) return null;
+  // a caption is a block container too; a cell is the table's to align
+  // (`cellAlign`)
+  if (
+    (box.kind !== 'block' && box.kind !== 'table-caption') ||
+    box.style.grid
+  ) {
+    return null;
+  }
   if (box.style.writingMode !== 'horizontal-tb') return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
   const unsafe = text.startsWith('unsafe ');
