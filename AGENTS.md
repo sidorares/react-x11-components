@@ -8094,7 +8094,7 @@ edge on and draw nothing. The root paints itself and each such box, the
 furthest at its centre first (`depth3d`), and each leaves the others out
 where they stand (`PaintOptions.hoisted`), so **anything new that paints a
 stacking context's layers honours `hoisted`**. A box of the context with no
-transform of its own and a back it shows is in its parent's plane, and is
+transform out of the plane and a back it shows is in its parent's plane, and is
 painted where it stands, in its parent's order (`sortsApart`), while what it
 holds is sorted still. A back hidden is hidden by the paint alone: bounds and
 hit tests take the box as drawn, its back or not, as a browser's hit test

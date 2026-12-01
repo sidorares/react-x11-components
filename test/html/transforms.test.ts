@@ -1637,10 +1637,10 @@ metric(
     await expectPixel(result.ctx, abs.x + 20, abs.y + 20, BLUE, {
       message: 'nearer, though earlier',
     });
-    await expectPixel(result.ctx, abs.x + 20, abs.y + 60, BLUE, {
+    await expectPixel(result.ctx, abs.x + 20, abs.y + 100, BLUE, {
       message: 'the parent, over a child turned behind it',
     });
-    await expectPixel(result.ctx, abs.x + 20, abs.y + 100, BLUE, {
+    await expectPixel(result.ctx, abs.x + 20, abs.y + 140, BLUE, {
       message: 'a back that is hidden',
     });
   },

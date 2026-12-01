@@ -123,6 +123,7 @@ import {
   invert,
   mapRect,
   multiply,
+  outOfPlane,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -9777,13 +9778,14 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
 }
 
 /** Whether a box of a 3D rendering context is out of the plane of the box
- *  it is in, which a sort has to place: one drawn through a transform, or
- *  one that hides its back, which its accumulated transform may turn away.
- *  One with neither is in its parent's plane, as far as it is, and is
- *  painted in its parent's order (WPT's preserve3d-and-flattening-z-order-
- *  003, a preserve-3d sibling under a flattened box after it). */
+ *  it is in, which a sort has to place: one whose transform takes it out of
+ *  the plane, or one that hides its back, which its accumulated transform
+ *  may turn away. One with neither — no transform, or one in the plane — is
+ *  in its parent's plane, as far as it is, and is painted in its parent's
+ *  order through its own matrix (WPT's preserve3d-and-flattening-z-order-
+ *  002 and -003, a box after a flattened one and under it). */
 function sortsApart(box: Box): boolean {
-  return turns(box) || box.style.backfaceVisibility === 'hidden';
+  return outOfPlane(box.style) || box.style.backfaceVisibility === 'hidden';
 }
 
 /**
