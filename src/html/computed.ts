@@ -457,7 +457,7 @@ function animationRangeText(
 /** What a name that is a string serializes as a string for: what would
  *  otherwise read as `none` or a keyword every property takes. */
 const NAME_KEYWORDS =
-  /^(?:none|initial|inherit|unset|revert|revert-layer|default)$/i;
+  /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 function animationProperties(
   out: Record<string, string>,

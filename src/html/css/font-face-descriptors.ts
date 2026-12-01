@@ -340,7 +340,9 @@ function localName(inner: string): string | null {
   }
   if (
     words.length === 1 &&
-    /^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(words[0])
+    /^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+      words[0],
+    )
   ) {
     return null;
   }

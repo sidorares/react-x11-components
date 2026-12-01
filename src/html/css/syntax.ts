@@ -53,7 +53,8 @@ const TYPES = new Set([
 /** An ident in a syntax, or a value a `<custom-ident>` may be. */
 const IDENT = /^-?(?:[_a-zA-Z]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f])*$/;
 
-const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|default)$/i;
+const CSS_WIDE =
+  /^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i;
 
 /** Whether `syntax` is one. */
 export function validSyntax(syntax: string): boolean {

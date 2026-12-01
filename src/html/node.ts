@@ -10333,7 +10333,7 @@ export class HtmlViewNode extends Node {
         const word = v.toLowerCase();
         if (
           !attribute &&
-          /^(inherit|initial|unset|revert|revert-layer)$/.test(word)
+          /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
           won[name] = `\u0000${word}`;
           return;

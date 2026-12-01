@@ -117,7 +117,7 @@ import type { UnitContext } from './values.js';
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 
 /** What every property takes. */
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/;
 
 const GEOMETRY_BOXES =
   /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
@@ -130,7 +130,7 @@ const GEOMETRY_BOXES =
 /** What an animation's name is written as a string for: what would
  *  otherwise read as `none` or a keyword every property takes. */
 const NAME_AS_STRING =
-  /^(?:none|initial|inherit|unset|revert|revert-layer|default)$/i;
+  /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 /** Properties whose every value is one of a few keywords. */
 const KEYWORD_ONLY: Record<string, ReadonlySet<string>> = {
@@ -807,7 +807,9 @@ const CUSTOM_IDENT =
 function customIdent(word: string): boolean {
   return (
     CUSTOM_IDENT.test(word) &&
-    !/^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(word)
+    !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+      word,
+    )
   );
 }
 
@@ -896,7 +898,9 @@ function transitionArgument(text: string): boolean {
 function customIdentOrEscape(word: string): boolean {
   return (
     SELECTOR_IDENT.test(word) &&
-    !/^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(word)
+    !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+      word,
+    )
   );
 }
 

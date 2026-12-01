@@ -3367,7 +3367,11 @@ export function applyDeclaration(
   if (name === 'text-emphasis') {
     const bare = value.replace(/\s*!\s*important$/i, '');
     const keyword = bare.toLowerCase();
-    if (/^(?:inherit|initial|unset|revert|revert-layer)$/.test(keyword)) {
+    if (
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(
+        keyword,
+      )
+    ) {
       applyDeclaration(style, parent, 'text-emphasis-style', bare, ctx);
       applyDeclaration(style, parent, 'text-emphasis-color', bare, ctx);
       return;
@@ -3393,9 +3397,10 @@ export function applyDeclaration(
   if (name === 'font-synthesis') {
     const bare = value.replace(/\s*!\s*important$/i, '').trim();
     const keyword = bare.toLowerCase();
-    const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/.test(
-      keyword,
-    );
+    const wide =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(
+        keyword,
+      );
     const words = keyword === 'none' || wide ? [] : splitValue(keyword);
     const kinds = new Set(words);
     if (
@@ -3454,11 +3459,21 @@ export function applyDeclaration(
       return;
     }
   }
+  // and its `revert-rule` as the rules before its own in cascade order
+  // have it
+  if (lower === 'revert-rule' && ctx.revertedRule) {
+    const back = ctx.revertedRule();
+    if (back) {
+      inheritOne(style, back, name);
+      return;
+    }
+  }
   if (
     lower === 'initial' ||
     lower === 'unset' ||
     lower === 'revert' ||
-    lower === 'revert-layer'
+    lower === 'revert-layer' ||
+    lower === 'revert-rule'
   ) {
     // `unset` is `inherit` for an inherited property and `initial` otherwise.
     // `initial` is the value the property starts at, which an inherited one
@@ -7035,6 +7050,7 @@ const NOT_PROPERTIES = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
 ]);
 
 /** A `will-change` value as its bits: `auto` is none of them, and a list
@@ -10241,7 +10257,11 @@ const QUERY_UNITS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
  * keyword, which the page is answered with a `SyntaxError`.
  */
 export function fontQuery(value: string): FontQuery | null {
-  if (/^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)) {
+  if (
+    /^\s*(inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i.test(
+      value,
+    )
+  ) {
     return null;
   }
   const font = readFontShorthand(value, 16, QUERY_UNITS);
@@ -11828,6 +11848,7 @@ const CSS_WIDE = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
 ]);
 
 function camel(name: string): string {
@@ -12054,6 +12075,10 @@ function applyAll(
     from = back;
   } else if (keyword === 'revert-layer' && ctx.revertedLayer) {
     const back = ctx.revertedLayer();
+    if (!back) return;
+    from = back;
+  } else if (keyword === 'revert-rule' && ctx.revertedRule) {
+    const back = ctx.revertedRule();
     if (!back) return;
     from = back;
   } else return;

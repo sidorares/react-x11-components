@@ -4032,7 +4032,7 @@ export function installDom(
     if (
       !v ||
       v.startsWith('--') ||
-      /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
     ) {
       return fail();
     }
@@ -4649,7 +4649,9 @@ export function installDom(
     const v = text.trim();
     if (name.startsWith('--')) return [unparsedOf(v)];
     // a CSS-wide keyword is one whatever the property, a shorthand's too
-    if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)) {
+    if (
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
+    ) {
       return [new CSSKeywordValue(v.toLowerCase())];
     }
     // what Typed OM 1 has no class for, every value a base CSSStyleValue
@@ -4847,7 +4849,8 @@ export function installDom(
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
-      const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+      const wide =
+        /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
       for (const v of values) {
         if (
           v instanceof CSSUnparsedValue ||
@@ -26224,7 +26227,7 @@ export function installDom(
     if (!/^(?:--|-?[A-Za-z_\u0080-\uffff])[\w\u0080-\uffff-]*$/.test(v)) {
       return false;
     }
-    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
       v,
     );
   };
@@ -27028,7 +27031,7 @@ export function installDom(
     if (out.length === 1 && /^none$/i.test(out[0])) return [];
     for (const ident of out) {
       if (
-        /^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+        /^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
           ident,
         ) ||
         ident.startsWith('-ua-')
