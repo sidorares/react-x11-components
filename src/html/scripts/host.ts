@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
@@ -34,6 +35,8 @@ import {
   parseFilter,
   runSteps,
 } from '../css/filter.js';
+import type { FilterStep } from '../css/filter.js';
+import { compileFilter } from '../css/svg-filter.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
@@ -1087,6 +1090,15 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** The rendering update's decision of which `content-visibility: auto`
+   *  elements are relevant to the user
+   *  (`HtmlViewNode.updateContentVisibility`). */
+  updateContentVisibility?(): void;
+  /** Make what skips an element relevant at once, as a focus does
+   *  (`HtmlViewNode.revealSkipped`). */
+  revealSkipped?(element: Element): boolean;
+  /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
+  rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
    *  1 something paintable, 2 something contentful, null with no document
    *  (`HtmlViewNode.paintTiming`). */
@@ -2866,6 +2878,10 @@ export class DomShared {
   /** Each document's encoding where its bytes came through here, by its
    *  name. One a host handed over is the host's to say (`charset`). */
   readonly encodings = new WeakMap<Document, string>();
+  /** The type of a document a frame shows for what is no HTML or XML: an
+   *  image, a media file or text, which `document.contentType` reads (HTML
+   *  7.5.5, 7.5.6) where the tree is the HTML that shows it. */
+  readonly mediaTypes = new WeakMap<Document, string>();
   /** The `<script>`s a page's script made, and whether each still has its
    *  `async` forced on (HTML 4.12.1, "force async"): true until a script
    *  sets `async` or adds the attribute. A script the parser made has
@@ -6516,6 +6532,10 @@ export class DomHost {
           return this._handle.scrollableRegion?.(el) ? 1 : 0;
         }
         this.flush();
+        // what a `content-visibility: auto` element skips is focusable, and
+        // focusing it makes the element relevant to the user (CSS
+        // Containment 2, 4.1.1): it skips nothing from here
+        this._handle.revealSkipped?.(el);
         const shown =
           this._handle.checkVisibility?.(el, {
             opacity: false,
@@ -7407,6 +7427,10 @@ export class DomHost {
           scale: 1,
         });
         if (!colourFilter(list ?? null)) return '';
+        // a `<filter>`'s region may reach anywhere on the canvas
+        if (list?.some((f) => f.fn === 'url')) {
+          return JSON.stringify([1e7, 1e7, 1e7, 1e7]);
+        }
         const out = filterOutsets(list ?? null);
         return JSON.stringify(
           out ? [out.left, out.top, out.right, out.bottom] : [0, 0, 0, 0],
@@ -7418,7 +7442,9 @@ export class DomHost {
       // its straight RGBA pixels as base64. Null for a list that does
       // nothing, which leaves the layer as it is
       case 'canvasFilterRun': {
-        const [width, height, em] = text(b).split(',').map(Number);
+        const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
+          .split(',')
+          .map(Number);
         const list = parseFilter(text(a), {
           em,
           rem: 16,
@@ -7435,11 +7461,35 @@ export class DomHost {
           bytes.length,
         );
         if (data.length !== width * height * 4) return null;
-        if (filter.steps) {
+        let tainted = false;
+        let given = filter.steps;
+        if (given?.some((step) => step.kind === 'svg')) {
+          // each `url()` the `<filter>` it names in the canvas's document,
+          // whose user space is the canvas's and whose bounding box is the
+          // canvas (HTML 4.12.5.1.21); one that names none has the whole
+          // list ignored, as an `OffscreenCanvas`'s always does
+          const compiled = this._canvasFilterSteps(
+            given,
+            canvasId ? (this._node(canvasId) as Element) : null,
+            { x: lx, y: ly, width: cw, height: ch, em },
+          );
+          if (!compiled) return null;
+          if (compiled === 'none') {
+            data.fill(0);
+            return Buffer.from(
+              data.buffer,
+              data.byteOffset,
+              data.length,
+            ).toString('base64');
+          }
+          tainted = compiled.tainted;
+          given = compiled.steps;
+        }
+        if (given) {
           // a shadow's colour as the context reads one, a system colour
           // among them; its `currentColor` is the canvas's colour, which
           // the context's own colours never are: black where none is known
-          const steps = filter.steps.map((step) =>
+          const steps = given.map((step) =>
             step.kind !== 'shadow'
               ? step
               : {
@@ -7459,8 +7509,12 @@ export class DomHost {
         if (filter.alpha < 1) {
           for (let i = 3; i < data.length; i += 4) data[i] *= filter.alpha;
         }
-        return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
-          'base64',
+        // marked where what the filter drew may tell what no page may know
+        return (
+          (tainted ? '!' : '') +
+          Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+            'base64',
+          )
         );
       }
       case 'canvasColor': {
@@ -8252,6 +8306,28 @@ export class DomHost {
       // — and, where `a` says so, whether the page's `ResizeObserver`s
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
+      // what skips an element made relevant to the user, as a focus or a
+      // scroll into view does
+      case 'revealSkipped': {
+        this.flush();
+        this._handle.revealSkipped?.(this._element(a));
+        return '';
+      }
+      // which `content-visibility: auto` elements are relevant to the user,
+      // at the rendering update's intersection steps
+      case 'contentVisibility': {
+        this.flush();
+        this._handle.updateContentVisibility?.();
+        return '';
+      }
+      // the rendering update's last remembered sizes, before its resize
+      // observers (CSS Sizing 4, 5.4)
+      case 'rememberSizes': {
+        if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
+        this.flush();
+        this._handle.rememberSizes?.();
+        return '';
+      }
       case 'geometry': {
         if (a !== undefined) this._resizeWatched = a === true;
         if (this._looked && this._viewportHeld()) return this._looked;
@@ -9497,6 +9573,8 @@ export class DomHost {
           typeof b === 'number' && b ? this._node(b) : null,
           c === true,
         );
+      case 'mediaType':
+        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
       case 'characterSet':
         return this._encodingOf(
           a ? (this._node(a) as Document) : this.document,
@@ -12585,6 +12663,8 @@ export class DomHost {
         }
         let doc: Document;
         let scripts = true;
+        /** The type a document made to show what is no HTML says it is. */
+        let shownAs = '';
         // a media file's bytes are no text of any encoding
         const media = MEDIA_DOCUMENT.test(type);
         const { text, encoding } = media
@@ -12596,6 +12676,7 @@ export class DomHost {
             mediaDocument(response.url || src!, type),
             true,
           );
+          shownAs = type;
           scripts = false;
         } else if (type === 'text/html') {
           doc = this._documentOf(text, true, !!this._seams.drawsFrames);
@@ -12618,9 +12699,11 @@ export class DomHost {
               : `<pre>${escapeText(text)}</pre>`,
             true,
           );
+          shownAs = type;
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
+        if (shownAs) this._s.mediaTypes.set(doc, shownAs);
         this._s.referrers.set(doc, referrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
@@ -15788,6 +15871,65 @@ export class DomHost {
    * arrived, the duration and the size, that there is data past the
    * head, that there is enough, or that it failed.
    */
+  /**
+   * A canvas context's `filter` steps with each `url()` compiled for the
+   * layer a draw is painted on, which starts at (`x`, `y`) of a canvas
+   * `width` by `height` (HTML 4.12.5.1.21): the `<filter>` it names in the
+   * canvas's document, in the canvas's coordinates, with the canvas for its
+   * bounding box. Null where one names no `<filter>`, which has the whole
+   * list ignored, as it is for an `OffscreenCanvas`, which is in no
+   * document; `'none'` where one draws nothing.
+   *
+   * `tainted` where a `<filter>` inside a link draws in `currentColor`:
+   * a link's colour is its `:visited` one or its `:link` one, which the
+   * UA sheet has apart, so what it drew would tell a page where its user
+   * has been (CSS Selectors 4, 9.2), and the canvas is no longer
+   * origin-clean, as Chromium has it.
+   */
+  private _canvasFilterSteps(
+    steps: readonly FilterStep[],
+    canvas: Element | null,
+    at: { x: number; y: number; width: number; height: number; em: number },
+  ): { steps: FilterStep[]; tainted: boolean } | 'none' | null {
+    if (!canvas) return null;
+    // its node document's, connected or not
+    const root = this._ownerOf(canvas);
+    const byId = (id: string): Element | null =>
+      elementsIn(root as ParentNode, (el) => el.attribs.id === id, true)[0] ??
+      null;
+    const out: FilterStep[] = [];
+    let tainted = false;
+    for (const step of steps) {
+      if (step.kind !== 'svg') {
+        out.push(step);
+        continue;
+      }
+      const hash = step.url.indexOf('#');
+      const el = hash < 0 ? null : byId(step.url.slice(hash + 1));
+      if (!el || tagOf(el) !== 'filter') return null;
+      const color =
+        String(this._handle.computedStyle(el, null)?.color ?? '') || 'black';
+      const made = compileFilter(
+        el,
+        {
+          matrix: [1, 0, 0, 1, -at.x, -at.y],
+          bbox: { x: 0, y: 0, width: at.width, height: at.height },
+          viewport: [at.width, at.height],
+          color,
+          em: at.em,
+        },
+        byId,
+      );
+      if (made === null) return null;
+      if (made === 'none') return 'none';
+      out.push({ kind: 'graph', filter: made, key: step.url });
+      if (!tainted && insideLink(el) && drawsInCurrentColor(el)) {
+        tainted = true;
+      }
+    }
+    return { steps: out, tainted };
+  }
+
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
     const controller = new AbortController();
@@ -16820,6 +16962,38 @@ interface FrameParser {
   waiting: boolean;
   /** Whether `_frameDrive` is under way, which a write inside it leaves. */
   driving: boolean;
+}
+
+/** Whether an element is in a link: an `<a>` or an `<area>` with an
+ *  address, HTML's or SVG's, around it. */
+function insideLink(el: Element): boolean {
+  for (let at: AnyNode | null = el; at; at = (at.parent as AnyNode) ?? null) {
+    const node = at as Element;
+    if (!node.attribs) continue;
+    const tag = tagOf(node);
+    if (
+      (tag === 'a' || tag === 'area') &&
+      ('href' in node.attribs || 'xlink:href' in node.attribs)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a `<filter>`'s primitives name `currentColor` in a colour they
+ *  draw with, as an attribute or in their `style`. */
+function drawsInCurrentColor(filter: Element): boolean {
+  const stack: AnyNode[] = [...(filter.children as AnyNode[])];
+  while (stack.length) {
+    const node = stack.pop() as Element;
+    if (!node.attribs) continue;
+    for (const name of ['flood-color', 'lighting-color', 'style']) {
+      if (/currentcolor/i.test(node.attribs[name] ?? '')) return true;
+    }
+    stack.push(...(node.children as AnyNode[]));
+  }
+  return false;
 }
 
 /** A reporting endpoint as a response's header named it, resolved against

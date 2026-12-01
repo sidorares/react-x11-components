@@ -1964,6 +1964,17 @@ whatever its parent's style came to, so everything under it is styled again
 (`sameContainer`, `_newContainers`). Anything new a query finds a container by
 joins `sameContainer`.
 
+**A page's read of a style answers for an animation it sought around the
+element** (`_settleSoughtAround`). A seek, and a script's animation, is
+worked out at once for the element itself (`_styledNow`), and the frame it
+asks for comes later; a query of a container around the element reads the
+container's laid-out size and its custom properties, so a container sought
+since its last style whose style now lays out otherwise, or holds other
+custom properties, is styled and laid out again before the read.
+**Anything new a page reads of an element's style asks it first**, as
+`computedStyle` and `customProperty` do, or a query under a container whose
+animation the page moved answers for where the animation was.
+
 **Form controls are real widgets, mounted beside the element.** `<Flow>`'s
 escape hatch, and the same reason: a drawn control takes no focus, says
 nothing to an assistive technology, blinks no caret and opens no menu. The
@@ -2247,6 +2258,26 @@ box over one, and keeps the others' last answers while they have not moved
 (`_covered`): asked of all of them, a page of three hundred fields in
 cards under a fixed header paid a millisecond more at every frame of a
 scroll.
+
+**A last remembered size is the element's, and only the resize step takes
+it** (`layout/remembered.ts`, CSS Sizing 4, 5.4). `contain-intrinsic-size:
+auto` keeps a flag beside each length (`containIntrinsicAutoWidth`), and a
+layout reads the length through `intrinsicContained`, which answers the size
+the element remembers that way, logical by its writing mode against the
+frames' turns, and only while `content-visibility` skips the box's contents:
+under `contain: size` alone the length stands (WPT's `auto-012`). The size is
+taken at the page's resize step (the `rememberSizes` op, before the observers),
+or after a paint in a document whose scripts do not run, from a box laid out
+with its contents, under `contain: size` too (`auto-011`), but never while
+they are skipped, which would remember the placeholder. A document whose
+scripts run takes nothing at a paint: one before its first animation frame
+callbacks is too early (`auto-008`). Three things are load-bearing. **Anything new that reads
+`containIntrinsicWidth` or `-Height` for a layout reads it through
+`intrinsicContained`**, or a box skipped off screen collapses to its
+placeholder. **A box whose style has no `auto` forgets as it is read**: Blink
+drops it as the style comes to the box, which WPT's `auto-006` holds. And
+**what is kept is a `WeakMap` beside a `Set` the step prunes** of elements
+that left their document, which is all that keeps it from growing.
 
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
@@ -2952,6 +2983,17 @@ taking a document over does (`adopt`: nobody was told while no view drew
 it) and a script cut in the middle of an op (`interrupted`). A list that
 leaves a change to a drawing out draws it as it was: that is `refresh`'s
 contract, which says the list has every change.
+
+**What a box names by a `url(#id)` is drawn for the box, and a change in it
+reaches no box** (`inReferencedResource`, in `touchDocument`). A
+`<clipPath>`, a `<mask>` or a `<filter>` is in a drawing of its own, often
+of no size, and a refresh told of a change in one restyled, built and
+repainted that drawing alone: the box that names it kept what it was clipped
+or masked to before. So a change in or at one of them repaints what is drawn
+of every such reference (`_imagePainted`). **Anything new a box draws for
+itself from an element elsewhere in the document joins
+`REFERENCED_RESOURCES`**, or a script's change to that element shows only
+at the next paint something else asks for.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
@@ -4449,8 +4491,10 @@ was handed, and a step that makes the selection a new one, as collapsing it
 does, left the selection behind the range it went on moving. **A key's edit in
 a rich host is the command's** (`editedByCommand`), which is what carries a
 bold the caret holds to what is typed and keeps typed white space visible; a
-`plaintext-only` host's inserts stay `edit`'s, since the specification knows
-nothing of one, and its deletes are the commands'. And **anything new that
+`plaintext-only` host's typed inserts stay `edit`'s, since the specification
+knows nothing of one, and its deletes, and the paragraph and the line break a
+page's `execCommand` inserts, are the commands', as Chromium and Gecko make
+them. And **anything new that
 edits a host goes through `recorded`**, which is what undo is: the records of
 an observer of the facade's own, through the ops, put back newest first, so the
 nodes a page holds stay the nodes it held. Where the engines differ the
@@ -4846,6 +4890,17 @@ upgradeable only as an `<img>`'s: an `<object>`'s or an `<embed>`'s is
 blockable, since its destination is no image's. **Anything new that sends a
 secure document's request holds each hop to Mixed Content, and says which
 element asked.**
+
+**What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
+"fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or
+an import a `<link>`'s or an `@import`'s sheet names is asked for with the
+sheet's URL as its `referrer`, under the policy the sheet's own response
+said in `Referrer-Policy` (`sheetReferrerPolicy`), else the default policy,
+never its document's. A `<style>`'s, and a `style` attribute's, are the
+document's. So **a host that answers a stylesheet hands back its `headers`**,
+or every sheet is of the default policy, and **anything new that asks for
+what a sheet names goes through the node's `ask`**, which is the one place
+that looks the URL up.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -5658,6 +5713,22 @@ closes a way out a DOM binding opens by accident:
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
   where there is a filter.
+  A `url()` in the list is compiled by the host for the layer
+  (`_canvasFilterSteps`): the `<filter>` it names in the canvas's node
+  document, connected or not, in the canvas's coordinates with the canvas
+  for its bounding box, and one that names none has the whole list
+  ignored, as an `OffscreenCanvas`'s always does. **A `<filter>` in a link
+  that draws in `currentColor` taints the canvas**: a link's colour is its
+  `:visited` one or its `:link` one, which the UA sheet has apart, so what
+  it drew would tell where the user has been; the run says so with its
+  answer (`'!'`), and anything new a filter can read of a link's state
+  taints the same way.
+  **A `float16` canvas keeps what `putImageData` put past its gamut**
+  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
+  floats beside it are what `getImageData` reads back there, unclamped and
+  at half-float precision, until anything else draws. `markCanvas` drops
+  them, so **anything new that writes a canvas's bytes goes through
+  `markCanvas`**, or a page reads back what it put before the draw.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -8055,6 +8126,17 @@ layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
 
+**A custom property a transition runs on is a field named for it**
+(`isCustom`, `fieldOf`), read from the style's `custom` and run as its
+registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
+a syntax that does not mix, goes over at once, or half-way under
+`allow-discrete`. What it comes to is no field anything draws, so the
+cascade computes the style again with each such value at the animation
+origin (`transitionedCustom`), and lays the other fields in transition over
+that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
+notes by a style is carried to that second style in
+`transferTransitioned`**, or it is noted of a style nothing keeps.
+
 **A starting style stands for the style an element had where the
 document drew none of it** (CSS Transitions 2, 3.1; `_startingStyle`,
 `UNRENDERED`). `Cascade.previous` answers `UNRENDERED` for the first
@@ -8538,6 +8620,16 @@ shaded from** — the gradient, the current colour and the tile's device
 size — and a gradient that came to read anything else would have to join
 it.
 
+**The canvas is in the root element group** (CSS Compositing 1, 9.1.1;
+`paintDocument`, `paintFadedCanvas`). The root element's opacity fades
+the canvas's background with the rest of it, on a surface of the canvas's
+size, and where something blends at the root (`blendsAtRoot`) the canvas
+and the root are painted on one surface and that drawn over the ground,
+so a blend meets a body's background and never the window's or a frame's
+ground under the document. **Anything new that paints the canvas goes
+through `paintRoot`**, inside that group, and anything that asks whether
+the canvas is opaque asks `rootOpacity` too, since a faded canvas is not.
+
 **A group goes only to a context where it pays** (`groupsOnSurfaces`):
 ntk's, and a native one that says a faded surface is cheap
 (`fadesSurfacesCheaply`). CoreGraphics draws an image under an alpha below
@@ -8681,6 +8773,18 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 (`inBorderBox`, `castOutside`'s rule): through its rounded outline alone,
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
+
+**What blends meets the stacking context it is in, and nothing behind it**
+(`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
+isolated group, not only one with `isolation: isolate`, so one that holds a
+box that blends is painted on a surface of its own and drawn over what is
+behind it, whichever way it is painted: `paintGroup`, and
+`paintGroupThrough` for one drawn through a matrix. A box that blends is a
+stacking context itself, so it is in its context's layer lists, and those
+are all the check reads. **Anything new that paints a stacking context
+other than through those two asks `isolatesBlending` too**, or what blends
+in it reaches through to the page. The root box is left out: its group is
+the root element group, which holds the canvas's background.
 
 **A gradient's stops are handed over as CSS mixes them** (`addStops`):
 premultiplied, where canvas — and CoreGraphics — mixes them straight, and
