@@ -16219,7 +16219,7 @@ test("a page reads an element's font, and draws on a canvas in it, as it would i
     property: 'italic 700 16px / 20px Inter, serif',
     none: '',
     kept: '',
-    unkept: '13px "Helvetica Neue"',
+    unkept: '13px Helvetica Neue',
     listed: -1,
     family: true,
   });
@@ -16257,8 +16257,10 @@ metric(
       </script>`,
       { fonts: { 'a.ttf': sans } },
     );
-    const written = '"Web Face", "Not Here"';
-    const read = `${written} | ${written} | ${written} | "Web Face"`;
+    // a name of identifiers none of which is a keyword reads bare (CSSOM, as
+    // WPT's css-fonts/parsing/ and the engines have it)
+    const written = 'Web Face, Not Here';
+    const read = `${written} | ${written} | ${written} | Web Face`;
     assert.equal(
       await settled(doc, 'out', (t) => t !== ''),
       `${read} -> ${read}`,
