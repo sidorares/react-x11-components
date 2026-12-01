@@ -663,14 +663,59 @@ export function installDom(
     try {
       stack = typeof error?.stack === 'string' ? error.stack : '';
     } catch {}
-    const at = /\n\s+at (?:[^\n]*?\()?([^\s()]+?):(\d+):(\d+)\)?/.exec(stack);
+    const own = frameOf(stack);
+    const at = own && own[1] !== '<anonymous>' ? own : (frameNow() ?? own);
     return {
       message: `${prefix}${message}`,
       error,
-      filename: at ? at[1] : '',
+      filename: at && at[1] !== '<anonymous>' ? at[1] : whereNow(),
       lineno: at ? Number(at[2]) : 0,
       colno: at ? Number(at[3]) : 0,
     };
+  };
+  /**
+   * A stack's first frame: its file, line and column, as `[, file, line,
+   * column]`. Read from the line's end, since a file may be a `data:` URL
+   * with parentheses in it: `at f (file:1:2)`, `at file:1:2`, and an
+   * `eval`'s `at eval (eval at …, <anonymous>:1:2)`, whose file is the last
+   * after a comma.
+   */
+  const frameOf = (stack: string): string[] | null => {
+    const line = /\n\s+at ([^\n]*)/.exec(stack)?.[1];
+    if (!line) return null;
+    const named = line.endsWith(')') && line.includes(' (');
+    const place = named ? line.slice(line.indexOf(' (') + 2, -1) : line;
+    const end = /:(\d+):(\d+)$/.exec(place);
+    if (!end) return null;
+    let file = place.slice(0, end.index);
+    const comma = file.lastIndexOf(', ');
+    if (named && comma >= 0) file = file.slice(comma + 2);
+    return [line, file, end[1], end[2]];
+  };
+  /**
+   * Where an exception whose stack names no file was: the script running
+   * now, as `reportError(1)` is reported at the script that called it, and
+   * where none is, the document's address, which a script made of a string
+   * is at — a timer's, an event handler attribute's — as HTML has its base
+   * URL be (8.1.3.2, "create a classic script"), and as every browser
+   * reports it.
+   */
+  const whereNow = (): string => {
+    try {
+      return str(G.location?.href ?? '');
+    } catch {
+      return '';
+    }
+  };
+  /** The frame of the script running now, of a file of its own, where one
+   *  is: the facade's frames are no page's (`stacks.ts`). */
+  const frameNow = (): string[] | null => {
+    try {
+      const here = frameOf(String(new Error().stack ?? ''));
+      return here && here[1] !== '<anonymous>' ? here : null;
+    } catch {
+      return null;
+    }
   };
   // HTML's "report an exception": the event first, and the console only
   // where no handler cancelled it. Google's pages install an `onerror` that
@@ -54856,7 +54901,14 @@ export function installDom(
     giveUp(options);
     return data;
   });
-  define('reportError', report);
+  define('reportError', function reportError(error: Any) {
+    if (arguments.length < 1) {
+      throw new TypeError(
+        `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
+      );
+    }
+    report(error);
+  });
   define('alert', (message?: Any) =>
     bridge(
       'log',
