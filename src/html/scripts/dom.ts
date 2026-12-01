@@ -37394,13 +37394,61 @@ export function installDom(
       : arrived === 'traverse'
         ? 'back_forward'
         : 'navigate';
-  /** HTML's legacy `performance.navigation`, its type as a number. */
-  const legacyNavigation = (arrived: string | null): Any => ({
-    type: { navigate: 0, reload: 1, back_forward: 2 }[
-      navigationTypeOf(arrived)
-    ],
-    redirectCount: 0,
+  /** Navigation Timing's legacy `PerformanceNavigation` (Navigation
+   *  Timing 2, 6.2): its type as a number, beside the constants that name
+   *  them, and its redirects. */
+  const LEGACY_NAVIGATION = Symbol('legacy navigation');
+  class PerformanceNavigation {
+    static readonly TYPE_NAVIGATE = 0;
+    static readonly TYPE_RELOAD = 1;
+    static readonly TYPE_BACK_FORWARD = 2;
+    static readonly TYPE_RESERVED = 255;
+    _type: number;
+    constructor(token?: Any, type = 0) {
+      if (token !== LEGACY_NAVIGATION) {
+        throw new TypeError('Illegal constructor');
+      }
+      this._type = type;
+      Object.defineProperty(this, '_type', { enumerable: false });
+    }
+    get type(): number {
+      return this._type;
+    }
+    get redirectCount(): number {
+      return 0;
+    }
+    toJSON(): Any {
+      return { type: this.type, redirectCount: this.redirectCount };
+    }
+  }
+  for (const [name, value] of [
+    ['TYPE_NAVIGATE', 0],
+    ['TYPE_RELOAD', 1],
+    ['TYPE_BACK_FORWARD', 2],
+    ['TYPE_RESERVED', 255],
+  ] as const) {
+    for (const target of [
+      PerformanceNavigation,
+      PerformanceNavigation.prototype,
+    ]) {
+      Object.defineProperty(target, name, { value, enumerable: true });
+    }
+  }
+  for (const name of ['type', 'redirectCount', 'toJSON']) {
+    Object.defineProperty(PerformanceNavigation.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceNavigation.prototype, Symbol.toStringTag, {
+    value: 'PerformanceNavigation',
+    configurable: true,
   });
+  /** HTML's legacy `performance.navigation`, its type as a number. */
+  const legacyNavigation = (arrived: string | null): Any =>
+    new PerformanceNavigation(
+      LEGACY_NAVIGATION,
+      { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
+    );
   /** Navigation Timing 2: a document's `navigation` entry, which says how
    *  it came to be shown (`type`) and when its parse and its load got
    *  where. What no network here says — the hops, the bytes — is 0. */
@@ -37484,11 +37532,19 @@ export function installDom(
       entry.domContentLoadedEventStart = at;
       entry.domContentLoadedEventEnd = at;
     } else {
+      // and its `load` handlers have yet to run: their end is told after
+      // them (`loadEnded`)
       entry.domComplete = at;
       entry.loadEventStart = at;
-      entry.loadEventEnd = at;
-      entry.duration = at;
     }
+  };
+  /** A document's `load` was told at `at`, its handlers all run: its
+   *  navigation entry is complete, and queued to the observers that hear
+   *  it (Navigation Timing 2, 5.3, after "the end"'s load event). */
+  const loadEnded = (entry: Any, at: number): void => {
+    entry.loadEventEnd = at;
+    entry.duration = at;
+    queueEntry(entry);
   };
   /** A frame's `performance` where its document has no realm of its own:
    *  the page's, but for the navigation entry, which is its document's. */
@@ -37534,6 +37590,7 @@ export function installDom(
       'largest-contentful-paint',
       'mark',
       'measure',
+      'navigation',
       'paint',
       'resource',
     ];
@@ -37561,6 +37618,13 @@ export function installDom(
       observers.add(this);
       if (options.buffered) {
         for (const entry of [
+          // a document's navigation entry once it is loaded, as it is
+          // queued then (`loadEnded`), which a worker has none of
+          ...(workerGlobal
+            ? []
+            : pageEntries()
+                .slice(0, 1)
+                .filter((entry: Any) => entry.loadEventEnd > 0)),
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
@@ -54129,6 +54193,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    PerformanceNavigation,
     MessageEvent,
     MessageChannel,
     MessagePort,
@@ -57373,6 +57438,10 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      loadEnded(
+        navigationTimingOf(document, String(call('location')), pageArrival()),
+        now(),
+      );
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
