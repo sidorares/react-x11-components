@@ -489,3 +489,21 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     false,
   ]);
 });
+
+test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
+  // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
+  const out = await inPage(
+    `var seen = [], before = document.styleSheets.length;
+     ['', 'TEXT/CsS', ' text/css ', 'text/css; charset=utf-8', 'text/less'].forEach(
+       function (type) {
+         var s = document.createElement('style');
+         s.type = type; s.textContent = '#box { color: rgb(0, 128, 0) }';
+         document.head.append(s);
+         seen.push(getComputedStyle(box).color === 'rgb(0, 128, 0)',
+           document.styleSheets.length - before);
+         s.remove();
+       });
+     return seen;`,
+  );
+  assert.deepEqual(out, [true, 1, true, 1, false, 0, false, 0, false, 0]);
+});

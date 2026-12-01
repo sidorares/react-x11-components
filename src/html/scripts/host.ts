@@ -173,6 +173,7 @@ import {
   setScriptText,
   isQuirksDocument,
   keepQuirks,
+  styleIsCss,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -8544,6 +8545,8 @@ export class DomHost {
             (el) =>
               (tagOf(el) === 'style' &&
                 isStyleOrScript(el) &&
+                // nor one of a type that is no CSS
+                styleIsCss(el) &&
                 // one a policy refuses makes no sheet (HTML 4.2.6,
                 // "update a style block")
                 this._styleSheetAllowed(el)) ||
