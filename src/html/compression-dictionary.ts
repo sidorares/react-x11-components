@@ -352,7 +352,8 @@ export class DictionaryStore {
     sent: Readonly<Record<string, string>>,
   ): DictionaryOptions | null {
     if (!/^https:/i.test(url) || status < 200 || status > 299) return null;
-    const field = headers.get('use-as-dictionary');
+    // a host's transport may answer `undefined` for a field it has not
+    const field = headers.get('use-as-dictionary') ?? null;
     if (field === null) return null;
     const mode = sent['sec-fetch-mode'];
     const site = sent['sec-fetch-site'];
@@ -360,7 +361,7 @@ export class DictionaryStore {
       if (mode === 'no-cors') return null;
       if (
         mode === 'cors' &&
-        headers.get('access-control-allow-origin') === null
+        (headers.get('access-control-allow-origin') ?? null) === null
       ) {
         return null;
       }
@@ -417,7 +418,7 @@ export class DictionaryStore {
     // fresh, or stale within its `stale-while-revalidate` (RFC 5861) where
     // `must-revalidate` does not forbid that (RFC 9111, 5.2.2.2); one that
     // may not be kept is not one
-    const directives = cacheControl(headers.get('cache-control'));
+    const directives = cacheControl(headers.get('cache-control') ?? null);
     if (directives.has('no-store')) return;
     const revalidate = Number(directives.get('stale-while-revalidate') ?? 0);
     const left =
@@ -643,7 +644,7 @@ export function dictionaryResponse<T extends DictionaryResponse>(
   dictionary: Dictionary | null,
   requestTime: number,
 ): T {
-  if (clearsDictionaries(response.headers.get('clear-site-data'))) {
+  if (clearsDictionaries(response.headers.get('clear-site-data') ?? null)) {
     try {
       store.clear(new URL(response.url || url).origin);
     } catch {
