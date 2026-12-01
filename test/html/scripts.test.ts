@@ -12120,6 +12120,35 @@ test('a srcdoc frame’s view asks for what it draws under its parent’s referr
   assert.equal(found()?.client, PAGE);
 });
 
+test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><meta name="referrer" content="no-referrer" id="m"><script>' +
+      'var n = 0; var go = function () { return fetch("r" + (n += 1)); };' +
+      'go().then(function () {' +
+      '  var m = document.createElement("meta"); m.name = "referrer"; m.content = "origin";' +
+      '  document.body.appendChild(m); return go();' +
+      '}).then(function () {' +
+      '  document.getElementById("m").content = "unsafe-url"; return go();' +
+      '}).then(function () { document.getElementById("out").textContent = "done"; });' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  await settled(doc, 'out', (t) => t === 'done', 4000);
+  assert.deepEqual(
+    doc.fetched.map((r) => r.referrer ?? null),
+    [null, 'https://example.test/', PAGE],
+  );
+});
+
 test('a frame taken out aborts its navigation as it goes, rejects the traversals on their way, and its destination says nothing after', async () => {
   // HTML, "inform the navigation API about child navigable destruction"
   const { text } = await hostedFrames(
