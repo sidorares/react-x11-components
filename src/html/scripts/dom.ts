@@ -30838,8 +30838,11 @@ export function installDom(
           (el) => {
             const v = (attrValue(el, 'type') ?? '').trim().toLowerCase();
             if (v === 'submit' || v === 'reset' || v === 'button') return v;
+            // and a select's own button, which opens its picker
+            // (customizable select, HTML 4.10.7)
             return attrValue(el, 'command') !== null ||
-              attrValue(el, 'commandfor') !== null
+              attrValue(el, 'commandfor') !== null ||
+              el.parentNode instanceof HTMLSelectElement
               ? 'button'
               : 'submit';
           },
