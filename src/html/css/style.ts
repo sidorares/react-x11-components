@@ -1227,6 +1227,11 @@ export interface ComputedStyle {
    *  else set (`settleContentVisibility`): what a transition of it, which
    *  runs after the cascade has settled them, takes back. */
   containFromVisibility: number;
+  /** Whether `content-visibility` skips what the box holds: `hidden`
+   *  always, and `auto` while the element is not relevant to the user
+   *  (CSS Containment 2, 4.1; `HtmlViewNode._autoSkipped`). What skips is
+   *  laid out as though it held nothing, under size containment. */
+  skipsContents: boolean;
   /** `container-type` (CSS Conditional 5, 3.1): whether the element is a
    *  query container for size queries, and in which axes — which applies
    *  the size containment of those axes and style containment to it, and
@@ -2348,6 +2353,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     contain: 0,
     contentVisibility: 'visible',
     containFromVisibility: 0,
+    skipsContents: false,
     containerType: 'normal',
     scrollStateContainer: false,
     anchoredContainer: false,
@@ -6891,20 +6897,35 @@ function parseWillChange(value: string): number | null {
  * where the box is not on screen, which a document laid out whole never
  * tells — and `hidden` all four.
  */
-export function settleContentVisibility(style: ComputedStyle): void {
+export function settleContentVisibility(
+  style: ComputedStyle,
+  /** Whether an `auto` element is not relevant to the user, and so skips
+   *  what it holds as `hidden` does. */
+  autoSkipped = false,
+): void {
   // what an earlier settling added is taken back first: a transition of
   // `content-visibility` settles it again (`Cascade._computeStyle`)
   style.contain &= ~style.containFromVisibility;
+  const skips =
+    style.contentVisibility === 'hidden' ||
+    (style.contentVisibility === 'auto' && autoSkipped);
   let bits = 0;
-  if (style.contentVisibility === 'auto') {
+  if (style.contentVisibility !== 'visible') {
     bits = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
-  } else if (style.contentVisibility === 'hidden') {
-    bits = CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
   }
+  if (skips) bits |= CONTAIN_SIZE;
   style.containFromVisibility = bits & ~style.contain;
   style.contain |= bits;
-  if (style.contentVisibility === 'hidden')
-    style.contain &= ~CONTAIN_INLINE_SIZE;
+  style.skipsContents = skips;
+  // and `auto` keeps the size it was last laid out at, as though its
+  // `contain-intrinsic-size` said `auto` both ways (CSS Containment 2, 4.1;
+  // csswg-drafts#8407): what it skips off screen keeps its size
+  if (style.contentVisibility === 'auto') {
+    style.containIntrinsicAutoWidth = true;
+    style.containIntrinsicAutoHeight = true;
+    INTRINSIC_AUTO.seen = true;
+  }
+  if (skips) style.contain &= ~CONTAIN_INLINE_SIZE;
 }
 
 /**

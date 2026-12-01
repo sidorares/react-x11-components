@@ -6609,10 +6609,7 @@ function paintContent(
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
   // image, a drawing, a canvas and a video undrawn
-  if (
-    box.style.contentVisibility === 'hidden' &&
-    contained(box, CONTAIN_SIZE)
-  ) {
+  if (box.style.skipsContents && contained(box, CONTAIN_SIZE)) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
     return;
   }

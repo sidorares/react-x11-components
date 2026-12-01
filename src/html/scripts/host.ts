@@ -1088,6 +1088,13 @@ export interface HandleInternals {
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
+  /** The rendering update's decision of which `content-visibility: auto`
+   *  elements are relevant to the user
+   *  (`HtmlViewNode.updateContentVisibility`). */
+  updateContentVisibility?(): void;
+  /** Make what skips an element relevant at once, as a focus does
+   *  (`HtmlViewNode.revealSkipped`). */
+  revealSkipped?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -6520,6 +6527,10 @@ export class DomHost {
           return this._handle.scrollableRegion?.(el) ? 1 : 0;
         }
         this.flush();
+        // what a `content-visibility: auto` element skips is focusable, and
+        // focusing it makes the element relevant to the user (CSS
+        // Containment 2, 4.1.1): it skips nothing from here
+        this._handle.revealSkipped?.(el);
         const shown =
           this._handle.checkVisibility?.(el, {
             opacity: false,
@@ -8245,6 +8256,20 @@ export class DomHost {
       // — and, where `a` says so, whether the page's `ResizeObserver`s
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
+      // what skips an element made relevant to the user, as a focus or a
+      // scroll into view does
+      case 'revealSkipped': {
+        this.flush();
+        this._handle.revealSkipped?.(this._element(a));
+        return '';
+      }
+      // which `content-visibility: auto` elements are relevant to the user,
+      // at the rendering update's intersection steps
+      case 'contentVisibility': {
+        this.flush();
+        this._handle.updateContentVisibility?.();
+        return '';
+      }
       // the rendering update's last remembered sizes, before its resize
       // observers (CSS Sizing 4, 5.4)
       case 'rememberSizes': {
