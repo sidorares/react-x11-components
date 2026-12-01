@@ -9848,7 +9848,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut.
+before cut. A block a spanner breaks that has a height of its own takes in each
+row only as much of it as what it holds there needs, and in its last row
+what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
+broken box's height: **anything that lays a box a spanner breaks out a row
+at a time keeps `consumed` up to date**, or each row's columns are as tall
+as all of it.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
