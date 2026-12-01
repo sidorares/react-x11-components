@@ -95,6 +95,8 @@ import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
+import { sanitizeNodes } from '../sanitize.js';
+import type { SanitizerConfigData } from '../sanitize.js';
 import {
   HtmlSource,
   ShadowRoot,
@@ -300,6 +302,7 @@ import {
   constraintErrors,
   copySelectedness,
   optionElements,
+  radioGroup,
   selectOf,
   selectedDefault,
   setSelectedAttribute,
@@ -629,7 +632,8 @@ export interface WorkerInit {
   referrer?: string | null;
   /** Its owner's Content Security Policies, as the headers that would say
    *  them, which a worker whose script is a blob's or a `data:` URL's has
-   *  (CSP 3, 4.2.1). */
+   *  (CSP 3, 4.2.1); a service worker's, its main script's response's,
+   *  which its registry kept. */
   csp?: [string, string][];
   /** Whether its owner upgrades its insecure requests, which a worker's own
    *  are then too, whatever its policies say (Upgrade Insecure Requests,
@@ -5776,6 +5780,21 @@ export class DomHost {
     for (const change of changes) this._tell(change.target, change);
   }
 
+  /** A radio whose group changed: where it is checked, the other radios
+   *  of the group it is in now are unchecked, as a script's `checked =
+   *  false` would leave them, dirty. */
+  private _radioRegrouped(el: Element): void {
+    if (!/^radio$/i.test((el.attribs.type ?? '').trim())) return;
+    if (this._handle.controlValue(el) !== true) return;
+    for (const other of radioGroup(el)) {
+      if (this._handle.controlValue(other) !== true) continue;
+      if (!this._checkedDefaults.has(other)) {
+        this._checkedDefaults.set(other, other.attribs.checked ?? null);
+      }
+      this._handle.setControlValue(other, false);
+    }
+  }
+
   /** What a select's selectedness came to, shown in its selectedcontent
    *  elements: the `value` and `selectedIndex` setters, an option's
    *  `selected`, a reset (HTML 4.10.7). */
@@ -7377,7 +7396,10 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        const kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true);
+        // sanitized before any of it is in the document, where a sanitizer
+        // was named (HTML 8.6, "sanitize")
+        if (typeof d === 'string') kids = this._sanitized(kids, d);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -8685,8 +8707,19 @@ export class DomHost {
           ),
         );
       }
-      case 'parseDocument':
-        return this.idOf(this._documentOf(text(a)));
+      case 'parseDocument': {
+        const doc = this._documentOf(text(a));
+        if (typeof b === 'string') {
+          const kept = this._sanitized(doc.children, b);
+          doc.children.splice(0, doc.children.length, ...kept);
+          kept.forEach((kid, i) => {
+            kid.parent = doc;
+            kid.prev = kept[i - 1] ?? null;
+            kid.next = kept[i + 1] ?? null;
+          });
+        }
+        return this.idOf(doc);
+      }
       // a frame's document opened for writing: what the frame was loading
       // goes no further, and holds no `load` of the page's
       // what a script writes into a frame's document it opened, and its
@@ -11197,6 +11230,17 @@ export class DomHost {
         namespaceOf(target) === XHTML_NS
       ) {
         this._detailsChanged(target, name, oldValue);
+      }
+      // a radio button's group changed under it (HTML 4.10.5.1.18): its
+      // name, its form owner or its type, which made it a radio. Checked
+      // still, it unchecks the others of the group it is in now
+      if (
+        (name === 'type' || name === 'name' || name === 'form') &&
+        target instanceof Element &&
+        target.name === 'input' &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._radioRegrouped(target);
       }
       // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
       // `size` or `multiple`, an option's or a group's `disabled`. Where
@@ -14990,6 +15034,22 @@ export class DomHost {
       declarative,
       context instanceof Element ? context : null,
     );
+  }
+
+  /** What a parse made, sanitized by a configuration the page's realm made
+   *  canonical and checked (`sanitizer.ts`, `../sanitize.ts`): a template's
+   *  contents and a declarative shadow root among it. */
+  private _sanitized(nodes: ChildNode[], json: string): ChildNode[] {
+    let config: SanitizerConfigData;
+    try {
+      config = JSON.parse(json) as SanitizerConfigData;
+    } catch {
+      return nodes;
+    }
+    // a template's contents are its children here, which the walk takes
+    return sanitizeNodes(nodes, config, {
+      shadowRootOf: (el) => shadowRootOf(el),
+    });
   }
 
   /**

@@ -67,6 +67,22 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       url: string;
       element: () => unknown;
     }): unknown;
+    /** An Event Timing entry, `event` or `first-input`: `target` answers
+     *  the event's target while it is connected in its document, outside
+     *  any shadow tree, and null after; `interactionId` reads what it holds
+     *  then, which a pointerdown has only once its pointerup comes. */
+    eventTiming(record: {
+      entryType: string;
+      name: string;
+      startTime: number;
+      duration: number;
+      processingStart: number;
+      processingEnd: number;
+      cancelable: boolean;
+      paintTime: number;
+      target: () => unknown;
+      interactionId: () => number;
+    }): unknown;
     /** A response's `Server-Timing` metrics as an entry hands them out. */
     serverTimings(records: unknown[] | null | undefined): unknown;
   };
@@ -428,6 +444,49 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   tag(LargestContentfulPaint.prototype, 'LargestContentfulPaint');
   Object.defineProperty(LargestContentfulPaint, 'length', { value: 0 });
 
+  /** Event Timing 1, 4.1: how long a user's event took, from its time stamp
+   *  to the rendering update after its listeners ran. Its `paintTime` is
+   *  that update's, and its `presentationTime` null, as a paint timing
+   *  entry's is. */
+  class PerformanceEventTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get target(): Any {
+      return slotOf(this, 'target').target();
+    }
+    get interactionId(): number {
+      return slotOf(this, 'interactionId').interactionId();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      for (const name of EVENT_FIELDS) {
+        if (name !== 'target') json[name] = this[name];
+      }
+      return json;
+    }
+  }
+  const EVENT_FIELDS = [
+    'processingStart',
+    'processingEnd',
+    'cancelable',
+    'target',
+    'interactionId',
+    'paintTime',
+    'presentationTime',
+  ];
+  reader(
+    PerformanceEventTiming.prototype,
+    EVENT_FIELDS.filter((n) => n !== 'target' && n !== 'interactionId'),
+  );
+  for (const name of ['target', 'interactionId', 'toJSON']) {
+    Object.defineProperty(PerformanceEventTiming.prototype, name, {
+      enumerable: true,
+    });
+  }
+  tag(PerformanceEventTiming.prototype, 'PerformanceEventTiming');
+  Object.defineProperty(PerformanceEventTiming, 'length', { value: 0 });
+
   /** User Timing 3, 3.1.3, "convert a mark to a timestamp". */
   const markTime = (mark: Any): number => {
     if (typeof mark === 'number') {
@@ -643,6 +702,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceMeasure,
       PerformancePaintTiming,
       LargestContentfulPaint,
+      PerformanceEventTiming,
       PerformanceResourceTiming,
       PerformanceServerTiming,
     },
@@ -678,6 +738,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           paintTime,
           presentationTime: null,
         });
+        return entry;
+      },
+      eventTiming(record) {
+        const entry = new PerformanceEventTiming(KEY);
+        slots.set(entry, { ...record, presentationTime: null });
         return entry;
       },
       largestPaint(record) {

@@ -2204,7 +2204,13 @@ A group is its buttons of one name in one form, or in no form in one tree,
 as `radioGroup` has it, and checkedness is the `checked` attribute where the
 document draws it, as `:checked` reads it. So **anything new that keeps a
 radio's checkedness anywhere else tells `radiosPassed`**, or Tab stops at a
-button the user left unchecked.
+button the user left unchecked. **The arrow keys step through the whole
+group** (`radioKey` in the root's capture phase, `radioStep`): each radio is a
+one-member core `RadioGroup`, whose own arrows would check the radio they are
+on, so the root takes the key, after the page's `keydown`, and stops it. And
+a radio whose group changes under it — its `name`, its `form`, a `type` that
+makes it a radio — unchecks the others of its new group where it is checked
+(`_radioRegrouped`), as setting `checked` does.
 
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the
@@ -4726,6 +4732,21 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A user's event is timed where it is dispatched, and ended by the next
+rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
+Event Timing 1). `dispatch` hands a trusted event of a kind it times
+(`TIMED_EVENTS`) to `timedDispatch`, which counts it
+(`performance.eventCounts`), notes when its listeners started and ended,
+works out its interaction and asks for a frame; the frame's start is its
+end. Three things are load-bearing. **Every user's event goes through
+`dispatch`**: one dispatched another way is neither counted nor timed, and
+anything new that dispatches a user's event of one of those kinds calls it.
+**A pointerdown is held until its pointerup**, which says its interaction
+(`releasePointer`), so its entry, and the first input it may be, is told
+then, with the duration its own update gave it. And **`event` entries are
+no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
+where `first-input` is.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the
@@ -5099,6 +5120,19 @@ per-tab value goes in the props. And **the preload neither awaits nor
 listens for a message**: an `--import` still running holds back core's pane
 entry, and a listener starts reading the IPC channel and takes the hello
 the entry waits for. `BROWSER_SPARE_PANE=0` turns it off.
+
+**A restored session starts the tab shown first** (`tab-start.ts`). Every
+tab mounted its pane in one render, so six restored tabs forked six
+processes at once and the tab shown asked for its page behind the five
+nobody could see, two seconds later than alone. A restored tab that is not
+shown is held, its pane not mounted, and the held tabs start one at a time,
+nearest the shown one first, each once the tabs starting before it have
+had their first `finish` or `stop` and a second more, or ten seconds
+whatever they have done. Two things are load-bearing. **The tab shown is
+never held**: the reducer starts it after every action (`shown`), so
+anything new that changes which tab shows goes through the reducer. And
+**a held tab has no page to tell it its title**, so the session keeps each
+tab's (`SavedTab.title`) and the strip shows it until the page says one.
 
 **`<Html scripts>` runs a page's scripts in a context of their own, and
 what keeps them there is a few rules** (`src/html/scripts/`,
@@ -5934,6 +5968,17 @@ closes a way out a DOM binding opens by accident:
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
   (`imageCount`).
+- **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
+  and a page's listener may end it between any two events** (`send`,
+  `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
+  `send()` it belongs to is still the one under way (`_attempt`), since an
+  `abort()` or an `open()` in a handler starts another; one that goes on
+  after it tells a second `DONE`. The body goes to the network in one
+  write, so the upload's `progress`, `load` and `loadend` are told as the
+  answer comes, with the totals the body had, and only where the upload was
+  listened to as `send()` began. **Anything new an asynchronous request
+  tells checks `_attempt` after it**, and anything new that ends one goes
+  through `_fail`, which is the request error steps.
 - **What an `XMLHttpRequest`'s body is made into is made once**
   (`_responseObject`, XHR 3.6.9's response object): `response` and
   `responseXML` answer the same object, a failure's `null` as much as a
@@ -6245,6 +6290,18 @@ closes a way out a DOM binding opens by accident:
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
   document's later look at its scripts would run it otherwise.
+- **The Sanitizer API is two halves, and the configuration crosses as
+  data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
+  `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
+  checks it, removes what is unsafe for `setHTML` and `parseHTML`, and hands
+  the host JSON; the host sanitizes what it parsed before any of it is in the
+  document (`_sanitized`, from `setHtml` and `parseDocument`), so nothing the
+  markup held connects, loads, upgrades or runs first. **Anything new that
+  parses markup with a sanitizer takes its JSON to the host and sanitizes
+  there**, never by walking the facade's nodes after they are in the tree.
+  The sanitize is a walk of the tree the parser made, where the HTML
+  standard now sanitizes as it parses; the two differ only where the
+  adoption agency or foster parenting would have moved what was removed.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -6510,6 +6567,12 @@ closes a way out a DOM binding opens by accident:
   page or a 404's JSON, since its `navigator` has to answer for it and a claim
   reaches it, and `fetch` from its window has to be its own. `DomShared.realms`
   was HTML with scripts alone, and a frame's `controller` read the page's.
+- **A worker's policies are its main script's response's, kept with the
+  script** (`Version.csp`, `WorkerInit.csp`): a service worker is started
+  from what the registry kept, not from a response, so a policy that is not
+  kept beside the script is none, and `'wasm-unsafe-eval'` and `script-src`
+  held nothing in a service worker. Anything new a worker's realm takes from
+  its own script's response is kept the same way.
 - **`_held` is a field a page can write**, so the host never believes what came
   with it: a body held by number goes on under `OPAQUE_HEAD` whatever head the
   realm sent (`_serviceSaid`, `_cacheOp`), and a forged number can draw an image

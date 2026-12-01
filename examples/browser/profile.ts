@@ -115,13 +115,15 @@ export function openProfile(): Promise<HtmlProfile | null> {
 }
 
 /** A tab as the session keeps it: its key, which its `sessionStorage` is
- *  kept by, its history as its page told it (`History`, as JSON), and the
- *  address it was loading where it had no history yet. */
+ *  kept by, its history as its page told it (`History`, as JSON), the
+ *  address it was loading where it had no history yet, and the title of
+ *  what it showed, which the strip shows until its page starts. */
 export interface SavedTab {
   key: string;
   history: string;
   url: string;
   zoom: number;
+  title?: string;
 }
 
 /** The tabs open as the browser last saw them, and which was shown. */

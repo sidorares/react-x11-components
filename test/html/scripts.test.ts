@@ -26,6 +26,7 @@ import {
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
+  XK_RIGHT,
   XK_TAB,
 } from 'react-x11/keysyms';
 import type { DrawnNode } from 'react-x11';
@@ -1655,7 +1656,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
       '      add("e", "ABCDEFGHIJ");' +
       '      frames(3, function () {' +
       '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
-      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '          PerformanceObserver.supportedEntryTypes.includes(' +
       '            "largest-contentful-paint") + "|" +' +
       '          performance.getEntries().filter(function (e) {' +
       '            return e.entryType === "largest-contentful-paint" }).length);' +
@@ -1667,7 +1668,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
   );
   assert.equal(
     await rootLog(doc, (l) => l.includes('|')),
-    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
+    'function|b:true::0:true:true:b e:true::0:true:true:e|true|0',
     doc.logs.join('\n'),
   );
 });
@@ -4521,7 +4522,12 @@ test('an XMLHttpRequest aborted while its body arrives fires abort, one whose bo
     },
   );
   const text = await settled(doc, 'out', (t) => t !== '');
-  assert.equal(text, 'a2|a4|a:abort|a:loadend|a:0:0|b2|b4|b:error|b:loadend');
+  // the chunk that came first is told as LOADING, before the abort and the
+  // loss (XHR 3.6.6, "process response body chunk")
+  assert.equal(
+    text,
+    'a2|a3|a4|a:abort|a:loadend|a:0:0|b2|b3|b4|b:error|b:loadend',
+  );
   assert.deepEqual(
     doc.logs.filter((l) => l.includes('Uncaught')),
     [],
@@ -10520,6 +10526,49 @@ test("an option is a select's however deep it stands, in a wrapper as much as in
   assert.equal(doc.text('out'), '1 1 0 2 1 2', doc.logs.join('\n'));
 });
 
+test('an arrow key moves through a radio group in tree order, checking what it lands on, and a radio that changes group unchecks the others', async () => {
+  // HTML 4.10.5.1.18: arrows are the platform's, and every engine steps
+  // through the group, wrapping, past a disabled one, with a click
+  const doc = await hosted(
+    `<form id="f"><input type="radio" name="g" id="a">
+       <input type="radio" name="g" id="b" disabled>
+       <input type="radio" name="g" id="c"></form>
+     <input type="radio" name="h" id="x" checked><input name="h" id="y" checked>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('f').addEventListener('change', (e) => r.push(e.target.id));
+       document.getElementById('y').type = 'radio';
+       const n = document.createElement('input');
+       n.id = 'n';
+       n.type = 'radio';
+       n.setAttribute('form', 'f');
+       n.name = 'g';
+       document.getElementById('a').after(n);
+       r.push(document.getElementById('x').checked, [...document.forms.f.elements].map((e) => e.id).join(''));
+       document.forms.f.elements[0].focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat(document.activeElement.id).join('|');
+       };
+       show();
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|anbc|a', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|n', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|c', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
@@ -13831,6 +13880,59 @@ metric(
     await settle();
     assert.equal(doc.text('out'), 'click a true true');
     assert.deepEqual(doc.links, [], 'the link was not followed');
+  },
+);
+
+metric(
+  'a slow click is timed to the next rendering update, one interaction from press to click',
+  async () => {
+    // Event Timing 1: a user's event is counted, and one of 16 ms or more
+    // is an entry, its pointerdown held until its pointerup says which
+    // interaction it is, and the first input is an entry whatever it took
+    const doc = await hosted(
+      '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
+        'var seen = [];' +
+        'new PerformanceObserver(function (list) {' +
+        '  list.getEntries().forEach(function (e) {' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '  });' +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        "document.getElementById('b').addEventListener('pointerdown', function () {" +
+        '  var end = performance.now() + 30; while (performance.now() < end);' +
+        '});' +
+        "document.getElementById('b').addEventListener('click', function () {" +
+        '  setTimeout(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+        '    var ids = {};' +
+        '    seen.forEach(function (s) { var p = s.split(":"); ids[p[1]] = +p[2]; });' +
+        '    var fi = performance.getEntriesByType("first-input")[0];' +
+        "    document.getElementById('out').textContent = [" +
+        '      performance.eventCounts.get("click"),' +
+        '      performance.eventCounts.get("pointerdown"),' +
+        '      performance.eventCounts.get("keydown"),' +
+        '      performance.interactionCount,' +
+        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        '      fi.name, fi.target === document.getElementById("b"),' +
+        '      fi.duration >= 24,' +
+        '      fi.processingEnd - fi.processingStart >= 29,' +
+        '      fi.interactionId === ids.pointerdown,' +
+        '      PerformanceObserver.supportedEntryTypes.indexOf("event") >= 0' +
+        "    ].join(' ');" +
+        '  }, 50) }) }, 0);' +
+        '});</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('b'))!;
+    await act(async () => {
+      const dx = rect.x + rect.width / 2 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      '1 1 0 1 true pointerdown true true true true true',
+      doc.logs.join('\n'),
+    );
   },
 );
 
