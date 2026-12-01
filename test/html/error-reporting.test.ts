@@ -119,3 +119,22 @@ test('a handler attribute that does not compile is reported once, when it is nee
     'set,click 1,click 3,null,null,click 1,click 2,click 3',
   );
 });
+
+test('a handler attribute’s scope is its element, its form owner and its document, less what they leave unscopable', async () => {
+  const logs = await errors(
+    '<form id="f"><button id="b" onclick="' +
+      'console.log([typeof autofocus, typeof elements, typeof domain, ' +
+      'typeof append, typeof remove, typeof print].join())"></button></form>' +
+      '<div id="d" onclick="console.log(typeof elements)"></div>' +
+      '<script>' +
+      'window.append = 1; window.remove = 2; window.elements = 3;' +
+      'document.getElementById("b").click();' +
+      'document.getElementById("d").click();' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, [
+    'boolean,object,string,number,number,function',
+    'number',
+  ]);
+});

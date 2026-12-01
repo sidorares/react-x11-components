@@ -25531,8 +25531,8 @@ test('an on<type> attribute\'s name binds nothing in its body: <body onload="onl
     await hosted(
       `<!doctype html><html id="root"><head><script>${ROOT_NOTE}` +
         'function onload() { note("page"); setTimeout(function () { note("done"); }); }' +
-        '</script></head><body onload="onload()" onclick="note(onclick === window.onclick)">' +
-        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === window.onclick)\\n}");' +
+        '</script></head><body onload="onload()" onclick="note(onclick === document.body.onclick)">' +
+        '<script>note(document.body.getAttribute("onload") && String(document.body.onclick) === "function onclick(event) {\\nnote(onclick === document.body.onclick)\\n}");' +
         'document.body.click();</script></body></html>',
     ),
     (t) => t.includes('done'),
