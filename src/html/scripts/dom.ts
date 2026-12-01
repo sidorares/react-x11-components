@@ -35321,6 +35321,10 @@ export function installDom(
   /** What made a request, which its resource timing entry says
    *  (`initiatorType`): `fetch` where nothing says other. No page has it. */
   const INITIATOR = Symbol('initiator');
+  /** The destination of a request the user agent makes for an element, a
+   *  `<track>`'s, which its policies hold it to (`media-src`) and its
+   *  `Sec-Fetch-Dest` says. No page has the key. */
+  const DESTINATION = Symbol('destination');
   /** The errors of requests CORS turned down, which say so to no page but
    *  tell an `EventSource` that asking again would come to the same. */
   const CORS_REFUSED = new WeakSet<object>();
@@ -35522,7 +35526,7 @@ export function installDom(
             // policy, as the `Request` it would be has them (Fetch 2.2.5)
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
-            destination: str(request?.destination ?? ''),
+            destination: str(init[DESTINATION] ?? request?.destination ?? ''),
           }),
         );
       };
@@ -55627,7 +55631,9 @@ export function installDom(
         dispatch(target, event);
       },
       later: (fn: () => void, ms: number) => setTimer(fn, ms, [], false),
-      fetch: (url: string, init: Any) => fetch(url, init),
+      // a `<track>`'s, which is no page's `fetch`
+      fetch: (url: string, init: Any) =>
+        fetch(url, { ...init, [DESTINATION]: 'track', [INITIATOR]: 'track' }),
       document: () => document,
       isMedia: (node: Any) => node instanceof HTMLMediaElement,
       isTrack: (node: Any) => node instanceof HTMLTrackElement,

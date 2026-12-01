@@ -3360,6 +3360,37 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a <track>'s file is the track's request, held to media-src", async () => {
+  const doc = await hosted(
+    '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p>' +
+      '<video><track id="far" default kind="subtitles" src="https://other.test/a.vtt"><track id="near" kind="metadata" default src="b.vtt"></video>' +
+      '<script>' +
+      'var r = []; var out = function () { document.getElementById("out").textContent = r.sort().join("|"); };' +
+      'addEventListener("securitypolicyviolation", function (e) { r.push("spv " + e.effectiveDirective + " " + e.blockedURI); out(); });' +
+      'document.getElementById("far").onerror = function () { r.push("far error"); out(); };' +
+      'document.getElementById("near").onload = function () { r.push("near load"); out(); };' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/vtt']],
+        body: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhi\n',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t.split('|').length === 3, 4000),
+    'far error|near load|spv media-src https://other.test/a.vtt',
+  );
+  assert.deepEqual(
+    doc.fetched.map((r) => [r.url.slice(-5), r.destination]),
+    [['b.vtt', 'track']],
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
