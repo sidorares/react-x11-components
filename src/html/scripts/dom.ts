@@ -41302,20 +41302,33 @@ export function installDom(
             .every((part) => /^[A-Za-z_$\u0080-￿][\w$\u0080-￿]*$/.test(part)));
 
   class IDBKeyRange {
-    readonly lower: Any;
-    readonly upper: Any;
-    readonly lowerOpen: boolean;
-    readonly upperOpen: boolean;
+    // attributes, on the prototype (IndexedDB 3, 4.7)
+    readonly _lower: Any;
+    readonly _upper: Any;
+    readonly _lowerOpen: boolean;
+    readonly _upperOpen: boolean;
     constructor(
       lower: Any,
       upper: Any,
       lowerOpen: boolean,
       upperOpen: boolean,
     ) {
-      this.lower = lower;
-      this.upper = upper;
-      this.lowerOpen = lowerOpen;
-      this.upperOpen = upperOpen;
+      this._lower = lower;
+      this._upper = upper;
+      this._lowerOpen = lowerOpen;
+      this._upperOpen = upperOpen;
+    }
+    get lower(): Any {
+      return this._lower;
+    }
+    get upper(): Any {
+      return this._upper;
+    }
+    get lowerOpen(): boolean {
+      return this._lowerOpen;
+    }
+    get upperOpen(): boolean {
+      return this._upperOpen;
     }
     static only(key: Any): Any {
       const k = checkKey(key);
@@ -41400,17 +41413,24 @@ export function installDom(
     listMade(DOMStringList, [...names].sort(), null, false, null);
 
   class IDBVersionChangeEvent extends Event {
-    readonly oldVersion: number;
-    readonly newVersion: number | null;
+    readonly _oldVersion: number;
+    readonly _newVersion: number | null;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.oldVersion = Number(init.oldVersion ?? 0);
-      this.newVersion =
+      this._oldVersion = Number(init.oldVersion ?? 0);
+      this._newVersion =
         init.newVersion === undefined || init.newVersion === null
           ? null
           : Number(init.newVersion);
     }
+    get oldVersion(): number {
+      return this._oldVersion;
+    }
+    get newVersion(): number | null {
+      return this._newVersion;
+    }
   }
+  idlAttributes(IDBVersionChangeEvent);
 
   /** An event fired at a request and on, as IndexedDB fires one: at its
    *  transaction and its database after it, where it bubbles. Whether
@@ -54348,22 +54368,22 @@ export function installDom(
         const d = Object.getOwnPropertyDescriptor(proto, key)!;
         if (d.get || d.set) {
           const { get, set } = d;
+          // an attribute's getter is named `get name`, and its setter
+          // `set name` (Web IDL 3.7.6)
+          const named = <T extends Function>(fn: T, prefix: string): T =>
+            Object.defineProperty(fn, 'name', { value: `${prefix} ${key}` });
           Object.defineProperty(proto, key, {
             get: get
-              ? {
-                  [key](this: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    return reflectApply(get, this, []);
-                  },
-                }[key]
+              ? named(function (this: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  return reflectApply(get, this, []);
+                }, 'get')
               : undefined,
             set: set
-              ? {
-                  [key](this: Any, v: Any) {
-                    if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
-                    reflectApply(set, this, [v]);
-                  },
-                }[key]
+              ? named(function (this: Any, v: Any) {
+                  if (!reflectApply(isPrototypeOf, proto, [this])) illegal();
+                  reflectApply(set, this, [v]);
+                }, 'set')
               : undefined,
             enumerable: true,
             configurable: true,
