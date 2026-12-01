@@ -660,14 +660,10 @@ export function layoutGrid(
   };
   handOnRows();
 
-  // the rows sized and placed, in the grid's height or its own
-  const placeRows = (): {
-    heights: number[];
-    tops: number[];
-    height: number;
-  } => {
-    // the items aligned by their baselines in each row, as they were laid
-    // out last, each moved down to meet the others
+  // the items aligned by their baselines in each row, whoever sized the
+  // rows: a subgrid's own, where its parent sized them (`givenRows`)
+  const alignRows = (): void => {
+    // as they were laid out last, each moved down to meet the others
     alignBaselines(
       items,
       style,
@@ -695,6 +691,14 @@ export function layoutGrid(
         : !putBackAcross(box),
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
     );
+  };
+  // the rows sized and placed, in the grid's height or its own
+  const placeRows = (): {
+    heights: number[];
+    tops: number[];
+    height: number;
+  } => {
+    alignRows();
     // the rows against a height: percentages of it, or `auto` without one
     // — and those from the cut on the sizes they were, their items left
     // out
@@ -775,7 +779,9 @@ export function layoutGrid(
   let height: number;
   const givenRows = sub?.rows ? fromParent(sub.rows, rowGap, box, 'y') : null;
   if (givenRows) {
-    // a subgrid's rows are its parent's, sized with everything in it
+    // a subgrid's rows are its parent's, sized with everything in it, and
+    // its items still line up by their baselines in them
+    alignRows();
     heights = givenRows.sizes;
     tops = givenRows.at;
     height = givenRows.size;
