@@ -28501,6 +28501,8 @@ export function installDom(
     /** What `document.write` has written since `open`, where a page
      *  opened a document of its own: parsed at `close`. */
     _written: string | null = null;
+    /** `window.stop()` aborted its parser (HTML 8.4.2). */
+    declare _parserAborted: boolean | undefined;
     /** Whether what is written since `open` goes to the host's parser of
      *  the document (`frameWrite`): undefined until the first write asks. */
     declare _parsing: boolean | undefined;
@@ -29198,7 +29200,11 @@ export function installDom(
       // document, which replaces what it held (HTML 8.4.3)
       if (wrote === 'open' && this._ready !== 'loading') {
         this.open();
-        this._written = `${this._written ?? ''}${text}`;
+        // `open` did nothing where `window.stop()` aborted the parser
+        // (`open` set it, which the narrowing above does not see)
+        const opened: Any = this;
+        if (opened._written == null) return;
+        opened._written += text;
         return;
       }
       bridge(
@@ -29237,6 +29243,7 @@ export function installDom(
         this === document &&
         this._written == null &&
         this._ready !== 'loading' &&
+        !this._parserAborted &&
         !WINDOWS?.blank()
       ) {
         // the realm's own document, its parse over: emptied and its
@@ -53159,6 +53166,9 @@ export function installDom(
   // `defaultPrevented` — and after dispatch only the navigation is aborted,
   // so `defaultPrevented` stays as the listeners left it.
   define('stop', () => {
+    // a stop while the document is parsed aborts its parser, after which
+    // `open` does nothing to it (HTML 8.4.2, "active parser was aborted")
+    if (document._ready === 'loading') document._parserAborted = true;
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
