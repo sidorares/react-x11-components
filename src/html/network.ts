@@ -2356,7 +2356,7 @@ export class HtmlNetwork {
       );
     }
     const headers: Record<string, string> = {};
-    const given = new Map<string, string>();
+    const caseGiven = new Map<string, string>();
     for (const [name, value] of request.headers) {
       // what a browser sets itself, and a page may not (Fetch 2.2.2); a
       // `User-Agent` is the page's to set
@@ -2366,9 +2366,11 @@ export class HtmlNetwork {
         continue;
       }
       headers[name.toLowerCase()] = value;
-      if (!given.has(name.toLowerCase())) given.set(name.toLowerCase(), name);
+      if (!caseGiven.has(name.toLowerCase())) {
+        caseGiven.set(name.toLowerCase(), name);
+      }
     }
-    (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] = given;
+    (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] = caseGiven;
     headers['user-agent'] ??= this._userAgent;
     headers['accept-language'] ??= this._language;
     headers.accept ??= '*/*';
