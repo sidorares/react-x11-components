@@ -462,6 +462,44 @@ test('a request a preflight let through asks wherever a redirect sends it, and g
   );
 });
 
+test('a preflight whose allowed methods or headers are no list of tokens lets nothing through', async () => {
+  // Fetch 4.8, steps 7.3 and 7.4: extracting either list fails, and the
+  // preflight is a network error, whatever else it allows. WPT's
+  // cors-preflight-response-validation sends "x-force-preflight,Bad value"
+  for (const [name, value] of [
+    ['access-control-allow-headers', 'x-token,Bad value'],
+    ['access-control-allow-methods', 'Bad value'],
+  ]) {
+    const allow: [string, string][] = [
+      ['access-control-allow-origin', 'https://app.test'],
+      ['access-control-allow-methods', 'GET'],
+      ['access-control-allow-headers', 'x-token'],
+    ];
+    const { logs, asked } = await scene(
+      `
+      fetch('${OTHER}go', { headers: { 'x-token': '1' } }).then(
+        (r) => console.log('answered', r.status),
+        (e) => console.log('failed', e.message),
+      );
+      `,
+      {
+        pages: {
+          [`OPTIONS ${OTHER}go`]: {
+            headers: [...allow.filter(([n]) => n !== name), [name, value]],
+          },
+          [`${OTHER}go`]: { headers: allow, body: 'x' },
+        },
+      },
+    );
+    assert.equal(await seen(logs, 'failed'), 'Failed to fetch', name);
+    assert.deepEqual(
+      asked.map((r) => r.method),
+      ['OPTIONS'],
+      'and the request is never sent',
+    );
+  }
+});
+
 test('a redirect of another origin is its own to let a page know of', async () => {
   const { logs, asked } = await scene(
     `
