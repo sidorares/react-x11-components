@@ -7542,6 +7542,18 @@ export function transferredHeight(
   return out;
 }
 
+/** What an absolutely positioned box's insets leave of its containing
+ *  block's width, or its static position where it has neither, which its
+ *  `stretch` limits fill (`positionedIn`). */
+const STRETCH_ROOM = new WeakMap<Box, number>();
+
+function positionedRoom(box: Box): number | undefined {
+  const position = box.style.position;
+  return position === 'absolute' || position === 'fixed'
+    ? STRETCH_ROOM.get(box)
+    : undefined;
+}
+
 /** A width within `min-width` and `max-width` — the minimum winning — the
  *  intrinsic ones among them where `ctx` is there to measure them. */
 export function clampWidth(
@@ -7611,7 +7623,12 @@ function keywordWidth(
   containingWidth: number,
   stretchRoom = containingWidth,
 ): number {
-  const of = keyword === 'stretch' ? stretchRoom : containingWidth;
+  // an absolutely positioned box's is what its insets leave of its
+  // containing block (`STRETCH_ROOM`)
+  const of =
+    keyword === 'stretch'
+      ? (positionedRoom(box) ?? stretchRoom)
+      : containingWidth;
   const room = Math.max(0, of - box.marginLeft - box.marginRight);
   const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
   if (!sized) return width;
@@ -11649,6 +11666,13 @@ function positionedIn(
       Math.max(0, clampHeight(box, fill) - box.verticalExtra),
     );
   } else INSET_HEIGHT.delete(box);
+  // the room a `stretch` width or limit fills: what its insets leave of
+  // its containing block, an `auto` one none — or from its static
+  // position, where it has neither (CSS Position 3, 4.1)
+  STRETCH_ROOM.set(
+    box,
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
+  );
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -11712,7 +11736,8 @@ function positionedIn(
   // it has neither
   if (
     style.heightKeyword === 'stretch' ||
-    style.minHeightKeyword === 'stretch'
+    style.minHeightKeyword === 'stretch' ||
+    style.maxHeightKeyword === 'stretch'
   ) {
     STRETCH_TOP.set(
       box,
