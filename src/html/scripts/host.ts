@@ -349,7 +349,7 @@ import {
   runningScriptAt,
 } from './csp-host.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches } from '../csp.js';
+import { directiveFor, evalMatches, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -15929,6 +15929,15 @@ export class DomHost {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
       this.cspScan(el);
+      // sent securely where the document's policies upgrade insecure
+      // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
+      // content, which a media element's request is upgradeable as (Mixed
+      // Content 2, 3.1): asked for over `https:`, as Chrome does, from a
+      // secure page or a frame in one
+      url = this.csp.upgrade(url);
+      if (this.prohibitsMixedContent() && insecureUrl(url)) {
+        url = upgradedUrl(url);
+      }
       if (!this.csp.request({ url, destination }, el)) {
         // never from inside the op that asked
         setTimeout(() => tell('failed'), 0);
