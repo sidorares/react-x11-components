@@ -457,10 +457,21 @@ export class PageCsp<T = unknown> {
   compile(source: string | null, where: CspWhere = {}): boolean {
     if (!this.policies.length) return true;
     const wasm = source === null;
+    // `'trusted-types-eval'` lets a string be compiled where an enforced
+    // policy requires Trusted Types of script, since the string has passed
+    // their check by then (CSP 3, "EnsureCSPDoesNotBlockStringCompilation")
+    const trustedOnly = this.policies.some(
+      (p) =>
+        p.disposition === 'enforce' &&
+        !!p.directives.get('require-trusted-types-for')?.includes("'script'"),
+    );
     let allowed = true;
     for (const policy of this.policies) {
       const list = directiveFor(policy.directives, 'script-src');
       if (!list || evalMatches(list, wasm, source ?? undefined, digest)) {
+        continue;
+      }
+      if (!wasm && trustedOnly && list.includes("'trusted-types-eval'")) {
         continue;
       }
       const sample =
