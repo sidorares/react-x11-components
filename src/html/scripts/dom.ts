@@ -20775,13 +20775,22 @@ export function installDom(
       const raw = call(
         'canvasFilterRun',
         this._state.filter,
-        `${w},${h},${this._state[FONT_SIZE]}`,
+        // and where the layer is on which canvas, for a `url()`'s
+        // `<filter>`: an `OffscreenCanvas` is in no document to have one
+        `${w},${h},${this._state[FONT_SIZE]},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${x0},${y0},${width},${height}`,
         base64OfBytes(new Uint8Array(part.buffer)),
       );
+      // what it drew tells what no page may read, so the canvas is no
+      // longer origin-clean (`_canvasFilterSteps`)
+      if (typeof raw === 'string' && raw.startsWith('!')) {
+        state.tainted = true;
+      }
       const filtered =
         typeof raw === 'string'
           ? (() => {
-              const b = bytesOfBase64(raw);
+              const b = bytesOfBase64(raw.replace(/^!/, ''));
               return new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
             })()
           : part;
