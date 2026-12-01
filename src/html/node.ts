@@ -36,6 +36,9 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
+import { rememberSize } from './layout/block.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
@@ -604,6 +607,7 @@ import {
 } from './speculate.js';
 import type { Speculated, SpeculativeDestination } from './speculate.js';
 import { documentReferrerPolicy } from './referrer.js';
+import type { ReferrerPolicy } from './referrer.js';
 import { ImageSources } from './srcset.js';
 import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
@@ -1888,32 +1892,57 @@ export class HtmlViewNode extends Node {
   private _widgets: ReadonlySet<Element> = new Set();
   private _widgetsOf: ControlRect[] | null = null;
   private _reportedDomRevision = -1;
-  /** What a stylesheet of another origin than the document's names — its
-   *  imports, its fonts, its images — which a page sees nothing of having
-   *  been fetched (`ResourceRequest.opaqueSheet`). */
-  private _opaqueSheetUrls = new Set<string>();
+  /** What a stylesheet the document fetched names — its imports, its
+   *  fonts, its images — by the sheet: its URL and referrer policy, which
+   *  a request it makes is referred by (CSS Values 4, 4.5.5, "fetch a style
+   *  resource": the sheet's URL, under the sheet's policy), and whether it
+   *  is of another origin than the document's, which a page sees nothing of
+   *  having been fetched (`ResourceRequest.opaqueSheet`). */
+  private _sheetNamed = new Map<
+    string,
+    { sheet: string; policy: ReferrerPolicy; opaque: boolean }
+  >();
 
-  /** A sheet read from `base`: where that is another origin than the
-   *  document's, the URLs its rules name are noted as an opaque sheet's. */
-  private _noteSheetOrigin(text: string, base: string | null): void {
+  /** A sheet read from `base`, fetched as `url`: the URLs its rules name
+   *  are noted as named by it. */
+  private _noteSheet(text: string, base: string | null, url: string): void {
+    if (!base) return;
     const own = this._urls.base;
-    if (!base || !own || originOf(base) === originOf(own)) return;
+    const named = {
+      sheet: base,
+      policy: this._resources.sheetReferrerPolicy(url),
+      opaque: !!own && originOf(base) !== originOf(own),
+    };
     for (const m of text.matchAll(
       /(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))|@import\s+(?:"([^"]*)"|'([^']*)'))/gi,
     )) {
-      const named = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
-      if (named) this._opaqueSheetUrls.add(resolveUrl(named, base));
+      const written = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
+      if (written && !written.startsWith('#')) {
+        this._sheetNamed.set(resolveUrl(written, base), named);
+      }
     }
   }
 
   constructor(props: Record<string, unknown>, app: NtkApp) {
     super(ELEMENT, props, app);
-    const ask = (request: ResourceRequest) =>
-      this._props().onResource?.(
-        this._opaqueSheetUrls.has(request.url)
-          ? { ...request, opaqueSheet: true }
-          : request,
-      ) ?? null;
+    const ask = (request: ResourceRequest) => {
+      const named = this._sheetNamed.get(request.url);
+      return (
+        this._props().onResource?.(
+          named
+            ? {
+                ...request,
+                referrer: named.sheet,
+                // a sheet that says no policy is the default's, whatever
+                // its document's says
+                referrerPolicy:
+                  named.policy || 'strict-origin-when-cross-origin',
+                ...(named.opaque && { opaqueSheet: true }),
+              }
+            : request,
+        ) ?? null
+      );
+    };
     this._resources = new ResourceStore(
       ask,
       (what, layout, lazily) => {
@@ -4159,7 +4188,7 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheetOrigin(text, base ?? ref.href);
+        this._noteSheet(text, base, ref.href);
       }
       read.push({
         text,
@@ -4470,7 +4499,7 @@ export class HtmlViewNode extends Node {
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheetOrigin(fetched.text, base ?? url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
@@ -16494,6 +16523,36 @@ export class HtmlViewNode extends Node {
     return `${this._geometry - this._scrollBumps} ${this.abs.width}x${this.abs.height} ${this._viewportHeight()}`;
   }
 
+  /**
+   * The resize step's last remembered sizes (CSS Sizing 4, 5.4;
+   * `layout/remembered.ts`): each element whose style says
+   * `contain-intrinsic-size: auto` and whose box is laid out with its
+   * content remembers that box's content size; one remembering whose box
+   * says no `auto` forgets, and so does one no longer in a document.
+   * One without a box keeps what it had, through a `display: none`. Asked
+   * at each frame of a page's rendering update, before its resize
+   * observers, and after each paint, for a document that runs no frames.
+   */
+  rememberSizes(settle = true): void {
+    if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
+    for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
+    if (!this._tree) return;
+    if (settle) this._settle();
+    else if (this._stale !== Stale.Nothing) return;
+    const tree = this._tree;
+    if (!tree) return;
+    for (const [el, box] of this._firstBoxesOf(tree)) {
+      const style = box.style;
+      if (
+        style.containIntrinsicAutoWidth ||
+        style.containIntrinsicAutoHeight ||
+        REMEMBERING.has(el)
+      ) {
+        rememberSize(box);
+      }
+    }
+  }
+
   /** An element's effective zoom (CSS Viewport 1, 5.3), as its style was
    *  worked out: its own and its ancestors' zooms multiplied, 1 where it
    *  has no style. */
@@ -19210,6 +19269,11 @@ export class HtmlViewNode extends Node {
           : undefined,
       );
     }
+    // and the sizes it showed are the last remembered ones, for a document
+    // that runs no frame to take them (`rememberSizes`): one whose scripts
+    // run takes them at its resize step, after its animation frame
+    // callbacks and never before (WPT's `auto-008`)
+    if (!this._props().onCssEventsOwed) this.rememberSizes(false);
     this._noteFrame();
     this._notePaneScroll();
     if (this._owed.size) this._followOwed();
