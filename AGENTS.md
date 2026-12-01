@@ -7882,6 +7882,29 @@ whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
 
+**A 3D rendering context is painted by its root, sorted by depth**
+(`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
+preserves 3D as used (`preserves3d`: no grouping property flattens it) and
+that is transformed, preserves 3D itself or hides its back is sorted by
+the context
+(`threeDParent`): it is drawn through its accumulated transform, every box
+of the context's own about its origin with each one's `perspective` between
+(`accumulated4`, `placed3d`), not through the box it is in, which may be
+edge on and draw nothing. The root paints itself and each such box, the
+furthest at its centre first (`depth3d`), and each leaves the others out
+where they stand (`PaintOptions.hoisted`), so **anything new that paints a
+stacking context's layers honours `hoisted`**. A box of the context with no
+transform of its own and a back it shows is in its parent's plane, and is
+painted where it stands, in its parent's order (`sortsApart`), while what it
+holds is sorted still. A back hidden is hidden by the paint alone: bounds and
+hit tests take the box as drawn, its back or not, as a browser's hit test
+does. `placedMatrix` answers such a
+box relative to its parent through where both are drawn (`placedIn3d`), so
+bounds, hit tests and `elementRect` that walk up through the boxes find it
+where it is drawn; where the parent is edge on that has no inverse, and they
+fall back to the box's own flattened transform. Two planes that cross are
+drawn one over the other, where a browser splits them.
+
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
 element, so a document built again finds them — and the cascade asks it

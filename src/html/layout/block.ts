@@ -64,6 +64,7 @@ import type {
   SizeOf,
 } from '../css/style.js';
 import {
+  masked,
   ANCHOR_SIZE_UNSET,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
@@ -13162,8 +13163,19 @@ export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
     (!fixed && box.style.position !== 'static') ||
     transformed(box.style) ||
     contained(box, CONTAIN_LAYOUT | CONTAIN_PAINT) ||
-    holdsOutOfFlow(box, fixed)
+    holdsOutOfFlow(box, fixed) ||
+    holds3d(box)
   );
+}
+
+/** Whether a box holds what is out of the flow in it for a 3D rendering
+ *  context: `transform-style: preserve-3d` (CSS Transforms 2, 4), and a box
+ *  that hides its back in a context, which the context sorts (2, 7). */
+function holds3d(box: Box): boolean {
+  const style = box.style;
+  if (box.kind === 'inline') return false;
+  if (style.passive['transform-style'] === 'preserve-3d') return true;
+  return style.backfaceVisibility === 'hidden' && threeDParent(box) !== null;
 }
 
 /** The size containments that hold a box's width: `size` and
@@ -13912,6 +13924,10 @@ function placeOnPath(
  */
 export function placedMatrix(box: Box): Placed | null {
   const style = box.style;
+  if (threeDParent(box)) {
+    const within = placedIn3d(box);
+    if (within !== undefined) return within;
+  }
   if (!drawnThrough(style)) return null;
   if (box.kind === 'inline' || box.kind === 'text' || box.kind === 'break') {
     return null;
@@ -13972,19 +13988,36 @@ const NOWHERE: Placed = [0, 0, 0, 0, 0, 0];
  * (`scale3d(2, 2, 0)`; CSS Transforms 1, 2).
  */
 function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
+  const local = localMatrix4(box, ox, oy);
+  if (!local) return NOWHERE;
+  const seen = perspectiveAround(box);
+  return placedThrough(box, seen ? multiply4(seen, local) : local);
+}
+
+/** A box's transform as a 4×4 in the document's coordinates, about its
+ *  origin where layout put it, less the translation layout moved it by
+ *  (`projectedMatrix`); null where it has no inverse, which draws nothing. */
+function localMatrix4(box: Box, ox: number, oy: number): Mat4 | null {
   const style = box.style;
   const f = transformFrame(box);
-  const m = matrix4Of(style, f.w, f.h, offsetMatrixOf(box))!;
-  if (Math.abs(determinant4(m)) < 1e-20) return NOWHERE;
+  // a transform of the plane has no 4×4 of its own, and is lifted into one
+  const m =
+    matrix4Of(style, f.w, f.h, offsetMatrixOf(box)) ??
+    lift(matrixOf(style, f.w, f.h, offsetMatrixOf(box)));
+  if (Math.abs(determinant4(m)) < 1e-20) return null;
   const [tx, ty] = translation4(m);
   const oz = style.transformOriginZ;
-  let placed = multiply4(
+  return multiply4(
     translate4(ox, oy, oz),
     multiply4(multiply4(translate4(-tx, -ty, 0), m), translate4(-ox, -oy, -oz)),
   );
-  const seen = perspectiveAround(box);
-  if (seen) placed = multiply4(seen, placed);
-  if (style.backfaceVisibility === 'hidden' && facesAway(placed)) {
+}
+
+/** What a box's plane comes to through `placed`, a 4×4 in the document's
+ *  coordinates that it is seen through, as `placedMatrix` answers it. */
+function placedThrough(box: Box, placed: Mat4, backface = true): Placed | null {
+  const style = box.style;
+  if (backface && style.backfaceVisibility === 'hidden' && facesAway(placed)) {
     return NOWHERE;
   }
   const p = projectionOf(placed);
@@ -14013,6 +14046,225 @@ function projectedMatrix(box: Box, ox: number, oy: number): Placed | null {
     near(a[5], 0)
     ? null
     : a;
+}
+
+// --- 3D rendering contexts (CSS Transforms 2, 4 and 5) -----------------------
+
+/**
+ * Whether a box's `transform-style: preserve-3d` holds as used, which makes
+ * what it holds share its 3D rendering context rather than be flattened
+ * into its plane (CSS Transforms 2, 4): not where a grouping property needs
+ * it drawn as a group — an opacity, a filter, a clip, a mask, an isolation,
+ * a blend mode, an overflow that clips — which flattens it, and not on an
+ * inline box, which no transform applies to.
+ */
+export function preserves3d(box: Box): boolean {
+  const style = box.style;
+  if (style.passive['transform-style'] !== 'preserve-3d') return false;
+  if (box.kind === 'inline' || box.kind === 'text' || box.kind === 'break') {
+    return false;
+  }
+  return !(
+    style.opacity < 1 ||
+    style.filter !== null ||
+    style.clipPath !== null ||
+    style.clip !== null ||
+    masked(style) ||
+    style.isolation === 'isolate' ||
+    style.mixBlendMode !== 'normal' ||
+    (style.overflowX !== 'visible' && style.overflowX !== 'clip') ||
+    (style.overflowY !== 'visible' && style.overflowY !== 'clip')
+  );
+}
+
+/**
+ * The box a box shares a 3D rendering context through: its parent in the
+ * flat tree where that preserves 3D (`preserves3d`), and the box is one
+ * that context sorts on its own — one drawn through a transform, one
+ * that preserves 3D itself and hands the context on, or one that hides its
+ * back, which its accumulated transform may turn away (CSS Transforms 2, 7). Null for the rest,
+ * which are drawn in their parent's plane. What the context's root paints
+ * apart from where it stands and sorts by depth (`threeDItems` in
+ * `paint.ts`).
+ */
+export function threeDParent(box: Box): Box | null {
+  if (box.topLayer) return null;
+  if (box.kind === 'inline' || box.kind === 'text' || box.kind === 'break') {
+    return null;
+  }
+  const style = box.style;
+  if (
+    !drawnThrough(style) &&
+    style.passive['transform-style'] !== 'preserve-3d' &&
+    style.backfaceVisibility !== 'hidden'
+  ) {
+    return null;
+  }
+  const parent = parentBox(box);
+  return parent && preserves3d(parent) ? parent : null;
+}
+
+/** Whether a box is the root of a 3D rendering context: one that preserves
+ *  3D and is in no other's. */
+export function threeDRoot(box: Box): boolean {
+  return preserves3d(box) && !threeDParent(box);
+}
+
+/**
+ * A box's transform accumulated through its 3D rendering context (CSS
+ * Transforms 2, 5, "accumulated 3D transformation matrix"), a 4×4 in the
+ * document's coordinates as the root's parent draws them, without the
+ * perspective the root is seen in: each box's own about its origin, and
+ * between each and the box it is in, that box's `perspective`.
+ */
+export function accumulated4(box: Box): Mat4 {
+  const own = ownMatrix4(box);
+  const parent = threeDParent(box);
+  if (!parent) return own;
+  const above = accumulated4(parent);
+  const pers = parent.style.perspective !== null ? perspectiveOf(parent) : null;
+  return multiply4(pers ? multiply4(above, pers) : above, own);
+}
+
+/** A box's own transform about its origin (`localMatrix4`), the identity
+ *  where it has none, and one that flattens everything where it has no
+ *  inverse. */
+function ownMatrix4(box: Box): Mat4 {
+  if (!drawnThrough(box.style)) return IDENTITY_4;
+  const origin = box.style.transformOrigin;
+  const f = transformFrame(box);
+  const ox = box.x + f.x + resolve(origin[0], f.w, 0);
+  const oy = box.y + f.y + resolve(origin[1], f.h, 0);
+  return localMatrix4(box, ox, oy) ?? FLAT_4;
+}
+
+const IDENTITY_4: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const FLAT_4: Mat4 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+/** A box's `perspective` about its `perspective-origin`, as a 4×4. */
+function perspectiveOf(holder: Box): Mat4 {
+  const at = holder.style.perspectiveOrigin;
+  const px = holder.x + resolve(at[0], holder.width, 0);
+  const py = holder.y + resolve(at[1], holder.height, 0);
+  return multiply4(
+    multiply4(translate4(px, py, 0), perspective4(holder.style.perspective!)),
+    translate4(-px, -py, 0),
+  );
+}
+
+/** The root of the 3D rendering context a box is in, sorted by. */
+export function threeDRootOf(box: Box): Box {
+  let at = box;
+  for (let up = threeDParent(at); up; up = threeDParent(at)) at = up;
+  return at;
+}
+
+/**
+ * The matrix a box of a 3D rendering context is painted through as its
+ * root's parent draws: its accumulated transform, seen in the perspective
+ * the root is seen in (`placedThrough`). What the root's sorted pass draws
+ * it with, rather than through the box it is in.
+ */
+export function placed3d(box: Box, backface = true): Placed | null {
+  const root = threeDRootOf(box);
+  const seen = perspectiveAround(root);
+  const acc = accumulated4(box);
+  if (Math.abs(determinant4(acc)) < 1e-20 && acc !== IDENTITY_4) {
+    return NOWHERE;
+  }
+  return placedThrough(box, seen ? multiply4(seen, acc) : acc, backface);
+}
+
+/** How far a box of a 3D rendering context is toward the viewer, at its
+ *  centre, through its accumulated transform: what the context's root sorts
+ *  what it holds by, the furthest painted first. */
+export function depth3d(box: Box): number {
+  const m = accumulated4(box);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const z = m[2] * x + m[6] * y + m[14];
+  const w = m[3] * x + m[7] * y + m[15];
+  return w ? z / w : z;
+}
+
+/** A 3×3 projection, or a matrix of the plane, as the 3×3 it is. */
+function asProjection(m: Placed): Projection {
+  return m.length === 9
+    ? (m as Projection)
+    : [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+}
+
+/**
+ * `placedMatrix` for a box a 3D rendering context sorts (`threeDParent`):
+ * what takes it from its own plane into the plane of the box it is in,
+ * through where both are drawn — the inverse of where the parent is drawn
+ * after where the box is (`placed3d`) — so that what walks up through the
+ * boxes it is in, its bounds and a hit test, finds it where the context
+ * draws it. Where the parent is drawn edge on and has no inverse, its own
+ * flattened transform.
+ */
+function placedIn3d(box: Box): Placed | null | undefined {
+  const parent = threeDParent(box)!;
+  // with backs that are hidden, whose hiding is the paint's (`paint3d`)
+  const mine = placed3d(box, false);
+  const theirs = placed3d(parent, false);
+  const a = asProjection(mine ?? [1, 0, 0, 1, 0, 0]);
+  const b = asProjection(theirs ?? [1, 0, 0, 1, 0, 0]);
+  const back = invert3(b);
+  if (!back) return undefined;
+  const r = multiply3(back, a);
+  if (Math.abs(r[6]) < 1e-12 && Math.abs(r[7]) < 1e-12 && r[8] !== 0) {
+    const w = r[8];
+    const out: Matrix = [
+      r[0] / w,
+      r[3] / w,
+      r[1] / w,
+      r[4] / w,
+      r[2] / w,
+      r[5] / w,
+    ];
+    const near = (u: number, v: number) => Math.abs(u - v) < 1e-9;
+    return near(out[0], 1) &&
+      near(out[1], 0) &&
+      near(out[2], 0) &&
+      near(out[3], 1) &&
+      near(out[4], 0) &&
+      near(out[5], 0)
+      ? null
+      : out;
+  }
+  return r;
+}
+
+function multiply3(a: Projection, b: Projection): Projection {
+  const out = new Array<number>(9);
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      out[r * 3 + c] =
+        a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+    }
+  }
+  return out as unknown as Projection;
+}
+
+function invert3(m: Projection): Projection | null {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (!(Math.abs(det) > 1e-12)) return null;
+  return [
+    A / det,
+    -(b * i - c * h) / det,
+    (b * f - c * e) / det,
+    B / det,
+    (a * i - c * g) / det,
+    -(a * f - c * d) / det,
+    C / det,
+    -(a * h - b * g) / det,
+    (a * e - b * d) / det,
+  ] as unknown as Projection;
 }
 
 /**
