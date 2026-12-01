@@ -37828,14 +37828,19 @@ export function installDom(
     entries(): Any {
       return eventCounts.entries();
     }
-    forEach(fn: Any, thisArg?: Any): void {
+    // a maplike's `forEach` takes one argument (Web IDL 3.7.11)
+    forEach(fn: Any): void {
+      const thisArg = arguments[1];
       for (const [key, value] of eventCounts)
         fn.call(thisArg, value, key, this);
     }
-    [Symbol.iterator](): Any {
-      return eventCounts.entries();
-    }
   }
+  // a maplike's @@iterator is its `entries` (Web IDL 3.7.11)
+  Object.defineProperty(EventCounts.prototype, Symbol.iterator, {
+    value: EventCounts.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
   for (const name of [
     'size',
     'get',
@@ -37851,6 +37856,7 @@ export function installDom(
     value: 'EventCounts',
     configurable: true,
   });
+  Object.defineProperty(EventCounts, 'length', { value: 0 });
   const eventCountsObject = new EventCounts(eventCounts);
   /** The interactions so far (`interactionCount`), and the next one's id:
    *  some number from 100, and 7 more each time, as Chromium counts. */
@@ -37981,6 +37987,23 @@ export function installDom(
       if (!one.held) tellEventTiming(one);
     }
   };
+  /** Event Timing 1, 4.3, "get an element selector" of the target as
+   *  retargeted to the document: its name and id, else its name and its
+   *  `src`, else its name; '' for no element. */
+  const targetSelectorOf = (target: Any): string => {
+    let at = target;
+    for (let root = at?.getRootNode?.(); root?.host;) {
+      at = root.host;
+      root = at.getRootNode?.();
+    }
+    if (!(at instanceof Element)) return '';
+    const name = at.localName;
+    const id = at.getAttribute('id');
+    if (id) return `${name}#${id}`;
+    const src = at.getAttribute('src');
+    if (src !== null) return `${name}[src="${src}"]`;
+    return name;
+  };
   const tellEventTiming = (one: EventTimed): void => {
     const target = one.target;
     const make = (entryType: string): Any =>
@@ -38005,6 +38028,7 @@ export function installDom(
             ? at
             : null;
         },
+        targetSelector: targetSelectorOf(target),
         interactionId: () => one.interactionId,
       });
     if (
@@ -55186,14 +55210,21 @@ export function installDom(
     ['eventCounts', () => eventCountsObject],
     ['interactionCount', () => interactions],
   ] as const) {
+    const proto = (resourceTiming.interfaces.Performance as Any).prototype;
+    const getter = function (this: Any) {
+      // an attribute read off anything but a Performance throws
+      if (!proto.isPrototypeOf.call(proto, this)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (workerGlobal) return undefined;
+      return get();
+    };
+    Object.defineProperty(getter, 'name', { value: `get ${name}` });
     Object.defineProperty(
       (resourceTiming.interfaces.Performance as Any).prototype,
       name,
       {
-        get(this: Any) {
-          if (workerGlobal) return undefined;
-          return get();
-        },
+        get: getter,
         enumerable: true,
         configurable: true,
       },
