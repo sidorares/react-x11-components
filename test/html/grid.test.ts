@@ -2847,3 +2847,50 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
 });
+
+test("a row's automatic minimum is no less than an item's padding and borders, whatever a fixed maximum leaves", async () => {
+  // CSS Grid 1, 6.6: the automatic minimum is the item's content box's,
+  // which `minmax(auto, 0px)` cuts to nothing, and its edges are past it,
+  // as a column's are (WPT's css-grid/layout-algorithm/
+  // grid-minimum-size-grid-items-023 and -025, and grid-lanes'
+  // row-minimum-size-grid-items-002 and -003)
+  const grid = (id: string, item: string) =>
+    '<div style="display:grid;width:50px;height:50px;' +
+    'grid-template-columns:25px 25px;grid-template-rows:minmax(auto,0px)">' +
+    `<div style="${item}"></div><div id="${id}"></div></div>`;
+  const { node } = await render(
+    grid('padding', 'padding:5px 0') +
+      grid('border', 'border:solid 5px') +
+      grid('vertical', 'writing-mode:vertical-lr;padding:5px 0') +
+      grid('margin', 'margin:5px 0'),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['padding', 'border', 'vertical', 'margin'].map(
+      (id) => boxOf(el, id).height,
+    ),
+    [10, 10, 10, 10],
+  );
+});
+
+test('a subgrid lines its items up by their baselines in the rows its parent sizes', async () => {
+  // a subgrid's rows are its parent's, which it takes as they are, and its
+  // items aligned by their baselines are still moved down to meet each
+  // other's (WPT's css-grid/subgrid/subgrid-baseline-010, -016 to -018)
+  const { node } = await render(
+    '<style>body{margin:0;font:15px/1 monospace}' +
+      '.g{display:grid;grid-template:30px / 60px;align-items:baseline}' +
+      '.s{display:grid;grid-template:subgrid / repeat(2,30px);' +
+      'align-items:baseline}</style>' +
+      '<div class="g"><div class="s"><div id="small">X</div>' +
+      '<div id="big" style="font-size:30px">X</div></div></div>' +
+      '<div class="g"><div class="s" style="grid-template-rows:30px">' +
+      '<div id="small2">X</div><div id="big2" style="font-size:30px">X</div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  // as a subgrid with rows of its own lines them up
+  const own = boxOf(el, 'small2').y - boxOf(el, 'big2').y;
+  assert.ok(own > 0, `the small one is moved down: ${own}`);
+  assert.strictEqual(boxOf(el, 'small').y - boxOf(el, 'big').y, own);
+});

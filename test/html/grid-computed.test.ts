@@ -202,6 +202,26 @@ metric(
       await animated('repeat(2, 10px)', 'repeat(3, 20px)', 0.4),
       'repeat(2, 10px)',
     );
+    // and so does a `repeat(auto-fill)` with a track in it that only goes
+    // over, whose count turns on its tracks' sizes (WPT's css-grid/
+    // animation/grid-template-columns-interpolation), where one whose
+    // tracks all run runs
+    assert.strictEqual(
+      await animated(
+        '10px repeat(auto-fill, minmax(25px, 1fr)) 10px',
+        '20px repeat(auto-fill, minmax(35px, auto)) 20px',
+        0.3,
+      ),
+      '10px repeat(auto-fill, minmax(25px, 1fr)) 10px',
+    );
+    assert.strictEqual(
+      await animated(
+        'repeat(auto-fill, minmax(10px, 1fr))',
+        'repeat(auto-fill, minmax(20px, 2fr))',
+        0.5,
+      ),
+      'repeat(auto-fill, minmax(15px, 1.5fr))',
+    );
   },
 );
 

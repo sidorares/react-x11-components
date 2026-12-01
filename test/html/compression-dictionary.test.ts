@@ -90,8 +90,13 @@ test(
       new TextDecoder().decode(response.bytes);
 
     assert.equal(text(await get('https://a.test/dictionary')), DICTIONARY);
-    // the dictionary's hash is worked out once its body is in
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // the dictionary's hash is worked out once its body is in, which a
+    // runner that is slow may take a while over: asked until it is said
+    for (let i = 0; i < 200; i++) {
+      await get('https://a.test/data/probe');
+      if (sent.at(-1)!.headers['available-dictionary']) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
 
     assert.equal(
       text(await get('https://a.test/data/x')),
