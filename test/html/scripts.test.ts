@@ -3360,6 +3360,51 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a secure page's module worker imports nothing insecure, and a redirect out of https is refused", async () => {
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<p id="http"></p><p id="https"></p><script>' +
+      'var run = function (url, id) {' +
+      '  var src = "import \\"" + url + "\\"; postMessage(\\"ran\\");";' +
+      '  var w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" });' +
+      '  w.onmessage = function () { document.getElementById(id).textContent = "ran"; };' +
+      '  w.onerror = function () { document.getElementById(id).textContent = "error"; };' +
+      '};' +
+      'run("http://other.test/m.js", "http");' +
+      'run("https://other.test/m.js", "https");' +
+      '</script>',
+    {
+      answer: (request) => {
+        asked.push(request);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', '*'],
+          ],
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'https', (t) => t !== '', 15000),
+    'ran',
+    doc.logs.join('\n'),
+  );
+  assert.equal(
+    await settled(doc, 'http', (t) => t !== '', 15000),
+    'error',
+    doc.logs.join('\n'),
+  );
+  assert.ok(!asked.some((r) => r.url.startsWith('http:')), 'never asked for');
+  const secure = asked.find((r) => r.url === 'https://other.test/m.js');
+  assert.equal(secure?.nextHop?.('http://other.test/n.js'), null);
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal

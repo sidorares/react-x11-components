@@ -578,6 +578,10 @@ export interface FetchRequest {
    * after it landed, held to every URL on its way.
    */
   nextHop?: (url: string) => string | null;
+  /** Whether a redirect to an insecure URL is refused, as Mixed Content
+   *  holds a blockable request from a secure context at each hop: what a
+   *  worker's thread says where no `nextHop` can cross to the page. */
+  blockInsecureHops?: boolean;
   /** Whether its `Origin` is `null`, whatever its client's is: a sandboxed
    *  document's, whose address says nothing of who it is, or one a redirect
    *  through another origin tainted (`redirectTainted`). */
