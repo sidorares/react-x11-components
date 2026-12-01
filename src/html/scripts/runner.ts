@@ -367,6 +367,13 @@ export class ScriptRunner {
       this.host.creator = popup.creator;
       this.host.creatorOrigin = popup.creatorOrigin;
       this.host.creatorDocument = popup.creatorDocument;
+    } else if (_link?.frame && ABOUT_BLANK.test(url)) {
+      // a frame's `about:blank` is of the document its frame is in (HTML
+      // 7.1.1): written into, it takes a realm of its own, whose origin is
+      // still that document's, and not the `null` its address says
+      const parent = _link.parent.host;
+      this.host.creator = parent.creator ?? parent.url;
+      this.host.creatorOrigin = parent.opaqueOrigin;
     }
     // a window's flags are every document's it shows, and a host says what a
     // document's own response said of itself
