@@ -41912,15 +41912,24 @@ export function installDom(
   /** `then` once every connection in `others` is closed; told again as a
    *  connection closes and as a transaction finishes. */
   const idbWhenClosed = (data: IdbData, others: Any[], then: () => void) => {
+    let done = false;
     const check = (): void => {
-      if (!others.every(idbFullyClosed)) return;
+      if (done || !others.every(idbFullyClosed)) return;
+      done = true;
       IDB_AWAITING.delete(data);
       then();
     };
     IDB_AWAITING.set(data, check);
     check();
   };
-  const idbClosing = (data: IdbData): void => IDB_AWAITING.get(data)?.();
+  /** A connection closing lets a request waiting for it go on in a task
+   *  of its own (IndexedDB 3, 5.1: the open goes on in parallel, and its
+   *  events are queued), never inside `close()`: a page that closes the
+   *  last connection and then waits for `upgradeneeded` hears it. */
+  const idbClosing = (data: IdbData): void => {
+    const check = IDB_AWAITING.get(data);
+    if (check) setTimer(check, 0, [], false);
+  };
   /** Tells the other open connections a version is changing, then — in
    *  the task after, once their listeners' microtasks have run — the
    *  request that it is `blocked`, where one of them is still open
