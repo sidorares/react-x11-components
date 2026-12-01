@@ -53,10 +53,13 @@
 // `loadFont` throws for a WOFF2 on macOS, and the fontkit ntk cuts a
 // variable face with cut nothing out of one. Either way the page was set in
 // its fallback — nextjs.org in Arial, the family its `local()` names, where
-// a browser sets it in Geist. So a file is offered as it was served, and
-// where that is refused the sfnt it wraps is rebuilt (`woff2.ts`) and
-// offered in its place (`_register`); only a font refused both ways is a
-// source that did not load. Nothing asks which engine it is.
+// a browser sets it in Geist. So the sfnt a WOFF2 wraps is rebuilt
+// (`woff2.ts`) and offered in its place (`_register`), and the file as it
+// was served only where none can be rebuilt — a collection, a runtime with
+// no Brotli. Nothing asks which engine it is. And **a WOFF2 that breaks the
+// format's rules is a source that did not load**, before any engine sees
+// it: a browser refuses one, and fontkit, which reads the container on
+// X11, reads every such file it can make sense of.
 //
 // **A variable face is set at the weight and the width its rule has for a
 // style's.** The weight a style asks for is a place on the face's `wght`
@@ -115,7 +118,7 @@ import { faceMatching } from './css/parse.js';
 import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
-import { isWoff2, sfntFromWoff2 } from './woff2.js';
+import { isWoff2, readWoff2 } from './woff2.js';
 
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
@@ -1099,10 +1102,11 @@ export class WebFonts implements FontFamilies {
         return false;
       }
     };
-    if (opens(bytes)) return bytes;
-    if (!isWoff2(bytes)) return null;
-    const sfnt = await sfntFromWoff2(bytes);
-    return sfnt && opens(sfnt) ? sfnt : null;
+    if (!isWoff2(bytes)) return opens(bytes) ? bytes : null;
+    const { sfnt, invalid } = await readWoff2(bytes);
+    if (invalid) return null;
+    const font = sfnt ?? bytes;
+    return opens(font) ? font : null;
   }
 
   /**
@@ -1447,12 +1451,12 @@ export class WebFonts implements FontFamilies {
    * a font — or read them and cannot set text in them (`refusal`), and the
    * next source is tried.
    *
-   * A WOFF2 the engine does not take as served is handed over again as the
-   * font inside it (`woff2.ts`), and the answer is then a promise: CoreText
-   * reads no such container, so react-x11's `loadFont` refuses every one on
-   * macOS, and an ntk whose fontkit cuts no instance out of one cuts it out
-   * of the sfnt. Nothing here asks which engine it is: the file is offered
-   * as the web served it, and rebuilt only for an engine that said no.
+   * A WOFF2 is handed over as the font inside it (`woff2.ts`), and the
+   * answer is then a promise: CoreText reads no such container, so
+   * react-x11's `loadFont` refuses every one on macOS, and an ntk whose
+   * fontkit cuts no instance out of one cuts it out of the sfnt. One that
+   * breaks the format's rules is refused here, as a browser refuses it, and
+   * one this rebuilds no sfnt for is offered as the web served it.
    */
   private _register(
     face: Face,
@@ -1460,13 +1464,18 @@ export class WebFonts implements FontFamilies {
     url: string,
   ): boolean | Promise<boolean> {
     if (this._destroyed || !this._app || result?.kind !== 'font') return false;
-    const refused = this._set(face, result.bytes);
-    if (refused === null) return true;
-    if (!isWoff2(result.bytes)) return this._declined(url, refused);
-    return sfntFromWoff2(result.bytes).then((sfnt) => {
+    if (!isWoff2(result.bytes)) {
+      const refused = this._set(face, result.bytes);
+      return refused === null || this._declined(url, refused);
+    }
+    const bytes = result.bytes;
+    return readWoff2(bytes).then(({ sfnt, invalid }) => {
       if (this._destroyed || !this._app) return false;
-      const still = sfnt ? this._set(face, sfnt) : refused;
-      return still === null || this._declined(url, still);
+      if (invalid) {
+        return this._declined(url, 'the file breaks WOFF 2.0 rules');
+      }
+      const refused = this._set(face, sfnt ?? bytes);
+      return refused === null || this._declined(url, refused);
     });
   }
 

@@ -11573,6 +11573,7 @@ export function installDom(
 
   class Element extends ParentNode {
     _classList: Any;
+    _partList: Any;
     _dataset: Any;
     _style: Any;
     /** The namespace the element was made in, where one was named: none
@@ -11610,6 +11611,14 @@ export function installDom(
     // `[PutForwards=value]`: the list's value, which is the attribute
     set classList(v: Any) {
       this._setAttr('class', str(v));
+    }
+    /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
+     *  4.1), which `::part()` matches. */
+    get part(): Any {
+      return (this._partList ??= tokenList(this, 'part'));
+    }
+    set part(v: Any) {
+      this._setAttr('part', str(v));
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -27241,6 +27250,9 @@ export function installDom(
     _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
+    /** The base URL its `url()`s resolve against, where its constructor was
+     *  given one, and else the document's. */
+    _base = '';
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
@@ -27266,6 +27278,19 @@ export function installDom(
           ? ''
           : String(media.mediaText ?? media);
       this._disabled = !!options?.disabled;
+      // its base URL, resolved against the document's: one that does not
+      // parse is no sheet (CSSOM 6.1.2, the constructor's steps)
+      const base = options?.baseURL;
+      if (base !== undefined && base !== null) {
+        try {
+          this._base = new URL(str(base), document.baseURI).href;
+        } catch {
+          throw new DOMException(
+            "Failed to construct 'CSSStyleSheet': The base URL is not valid.",
+            'NotAllowedError',
+          );
+        }
+      }
     }
     get disabled(): boolean {
       return this._disabled;
@@ -27819,6 +27844,14 @@ export function installDom(
     changed();
   };
 
+  /** A constructed sheet's rules as the cascade reads them: with every
+   *  `url()` made absolute against the sheet's base URL where it was given
+   *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
+   *  the rules a page reads back as it wrote them. */
+  const hostSheetText = (sheet: Any): string => {
+    const text = (sheet._rules as string[]).join('\n');
+    return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
+  };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
    *  edits them in, which tells the host as it changes. */
   const adoptedSheets: Any[] = [];
@@ -27826,9 +27859,7 @@ export function installDom(
     call(
       'adopt',
       JSON.stringify(
-        adoptedSheets
-          .filter((sheet) => !sheet.disabled)
-          .map((sheet) => (sheet._rules as string[]).join('\n')),
+        adoptedSheets.filter((sheet) => !sheet.disabled).map(hostSheetText),
       ),
     );
   };
@@ -27844,7 +27875,7 @@ export function installDom(
     call(
       'adoptedSheet',
       sheet._adopted,
-      sheet.disabled ? '' : (sheet._rules as string[]).join('\n'),
+      sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
   /** Each shadow root's adopted sheets, from the first time it is asked:
