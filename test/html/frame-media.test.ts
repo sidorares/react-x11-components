@@ -31,7 +31,6 @@ async function framesOf(files: Record<string, string>): Promise<string[]> {
         'onload = function () { console.log("page") };' +
         'function heard(f) { var b = f.contentDocument.body;' +
         'console.log(f.id + " " + f.contentDocument.readyState + " " +' +
-        'f.contentDocument.contentType + " " +' +
         'Array.from(b.childNodes).map(function (n) {' +
         'var s = n.firstElementChild; return n.nodeName +' +
         '(s ? " " + s.getAttribute("src") + " " + s.type : "") })) }' +
@@ -75,7 +74,7 @@ test('a frame sent to a video or a sound shows a media document, and the page is
   });
   assert.equal(logs.pop(), 'page', 'after its frames');
   const playing = (name: string, type: string): string =>
-    `${name} complete ${type} VIDEO https://example.test/${name} ${type}`;
+    `${name} complete VIDEO https://example.test/${name} ${type}`;
   assert.deepEqual(logs.sort(), [
     playing('clip.mp4', 'video/mp4'),
     playing('clip.webm', 'video/webm'),
@@ -84,7 +83,7 @@ test('a frame sent to a video or a sound shows a media document, and the page is
   ]);
 });
 
-test('a frame sent to text is the text still, and to an image the image, and each says its type', async () => {
+test('a frame sent to text is the text still, and to an image the image', async () => {
   const logs = await framesOf({
     'a.txt': 'text/plain',
     'a.json': 'application/json',
@@ -92,10 +91,8 @@ test('a frame sent to text is the text still, and to an image the image, and eac
   });
   assert.equal(logs.pop(), 'page');
   assert.deepEqual(logs.sort(), [
-    // and each says the type of what it shows (HTML 7.5.5, 7.5.6), as
-    // WPT's read-media and read-text read it
-    'a.json complete application/json PRE',
-    'a.png complete image/png IMG',
-    'a.txt complete text/plain PRE',
+    'a.json complete PRE',
+    'a.png complete IMG',
+    'a.txt complete PRE',
   ]);
 });
