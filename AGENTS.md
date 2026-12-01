@@ -2252,6 +2252,17 @@ updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
 of a customizable select shows the option before. None of it runs before a
 `<selectedcontent>` is made in the process (`anySelectedContent`).
 
+**A pseudo-class that is a function and a name both is two to css-select**
+(`HEADING_PSEUDOS`, `headingBare`). css-select checks a function's arity
+against whether the selector gave it an argument, so no one function takes
+`:heading` and `:heading(2)`: `compileHoisted` writes a bare `:heading` as
+`:-rx-heading` before anything compiles it. **Anything new that is both goes
+the same way**, and anything that compiles a selector goes through
+`compileHoisted`, or a bare one is an unknown pseudo-class and drops its rule.
+A heading's level reads `headingoffset` and `headingreset` up its parents and
+through a shadow root to its host, never through a slot (`headingLevel`), so
+`:heading()` reaches what is in the element that changed, as `:lang()` does.
+
 **A control's state has one answer, which a rule and a page both ask for**
 (`CONTROL_PSEUDOS`, `control-state.ts`, over `form.ts`). `:valid`, `:invalid`,
 `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`,

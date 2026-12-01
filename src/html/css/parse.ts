@@ -2127,6 +2127,12 @@ function argumentFits(name: string, argument: string): boolean {
     const t = argument.trim();
     return startsIdent(t, 0) && identEnd(t, 0) === t.length;
   }
+  // levels, each an integer (Selectors 5, 14.3): `:heading(2n)` is none
+  if (name === 'heading') {
+    return splitTopLevelCommas(argument).every((level) =>
+      /^[+-]?\d+$/.test(level.trim()),
+    );
+  }
   // ranges of languages, each an identifier or a string (Selectors 4, 7.2)
   if (name === 'lang') {
     return splitTopLevelCommas(argument).every((range) => {
@@ -2258,6 +2264,7 @@ const PSEUDO_CLASSES = new Set([
   'future',
   'has',
   'has-slotted',
+  'heading',
   'host',
   'host-context',
   'hover',

@@ -196,6 +196,7 @@ import { NO_MODIFIERS } from '../dom-events.js';
 import {
   Cascade,
   NAMESPACE_PSEUDOS,
+  HEADING_PSEUDOS,
   compileHoisted,
   highlightKey,
   matchesLang,
@@ -2870,8 +2871,9 @@ interface Observer {
  *  everything rather than what they reach. */
 const CHANGES_TOLD = 4000;
 
-/** The pseudo-classes that take an identifier, or a list of them. */
-const TAKES_AN_IDENT = /:(?:state|dir|lang)\(/i;
+/** The pseudo-classes that take an identifier, or a list of them, or a
+ *  list of integers (`:heading()`): what css-select takes as any text. */
+const TAKES_AN_IDENT = /:(?:state|dir|lang|heading)\(/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -7681,7 +7683,9 @@ export class DomHost {
           dropped.any ||
           (prelude !== null &&
             (transitionSelectorValid(prelude) === false ||
-              highlights === false))
+              highlights === false ||
+              // an argument css-select takes as any text, as a query's
+              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude))))
         ) {
           throw new DomError(
             'SyntaxError',
@@ -11887,6 +11891,7 @@ export class DomHost {
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
       ...NAMESPACE_PSEUDOS,
+      ...HEADING_PSEUDOS,
       defined: (el) => isDefinedElement(el),
       // a form-associated custom element, a form's listed element (HTML
       // 4.10.2), which the facade asks a form's controls for by this
