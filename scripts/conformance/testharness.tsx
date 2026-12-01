@@ -454,6 +454,7 @@ interface Loaded {
   contentType: string;
   headers?: [string, string][];
   redirects?: HtmlDocumentHop[];
+  prefetched?: boolean;
 }
 
 /**
@@ -755,6 +756,7 @@ function Tab(props: {
       charset: 'utf-8',
       headers: [],
       redirects: [],
+      prefetched: false,
     };
     void (
       url === 'about:blank'
@@ -788,6 +790,7 @@ function Tab(props: {
                 contentType: doc.type,
                 headers: doc.headers,
                 redirects: doc.redirects,
+                prefetched: doc.prefetched,
               },
               number,
             },
@@ -852,6 +855,7 @@ function Tab(props: {
     const scripts: HtmlScripts = {
       headers: doc.headers,
       redirects: doc.redirects,
+      prefetched: doc.prefetched,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
       serviceWorkers: network.serviceWorkers ?? false,
       session,
@@ -1548,6 +1552,7 @@ async function render(
         contentType: doc.type,
         headers: doc.headers,
         redirects: doc.redirects,
+        prefetched: doc.prefetched,
       },
       network,
       page,
@@ -1803,6 +1808,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
         contentType: doc.type,
         headers: doc.headers,
         redirects: doc.redirects,
+        prefetched: doc.prefetched,
       },
       network,
       page,

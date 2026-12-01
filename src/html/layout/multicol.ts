@@ -2027,6 +2027,33 @@ export function layoutColumns(
       spare,
     });
   }
+  // a flex item with a height of its own: a break inside it uses up what
+  // is left of its column, so it ends where that height does, and what a
+  // break pushed of its content on overflows it rather than pushing what
+  // follows it down, as Blink counts a fragment against the box's block
+  // size (WPT's css-break/flexbox/multi-line-row-flex-fragmentation-011
+  // and single-line-column-flex-fragmentation-011)
+  for (const [item, span] of gathered.spans) {
+    if (
+      item.parent?.kind !== 'flex' ||
+      item.style.columns ||
+      (item.style.height === AUTO && !item.style.heightSize) ||
+      (laned && LANE_BOXES.has(item))
+    ) {
+      continue;
+    }
+    const bottom = item.y + item.height;
+    if (span[1].bottom < bottom - EPS) continue;
+    const next = groups.find((g) => g.top >= bottom - EPS);
+    if (!next) continue;
+    (next.rooms ??= []).push({
+      box: item,
+      top: item.y,
+      bottom,
+      from: bottom,
+      spare: Infinity,
+    });
+  }
   const clones = clonesOf(
     gathered,
     groups,

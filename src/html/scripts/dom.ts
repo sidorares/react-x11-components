@@ -612,6 +612,17 @@ export function installDom(
     }
   });
 
+  /** The errors a structured clone keeps the kind of (HTML 2.7.3). */
+  const NATIVE_ERRORS = new Set([
+    'Error',
+    'EvalError',
+    'RangeError',
+    'ReferenceError',
+    'SyntaxError',
+    'TypeError',
+    'URIError',
+  ]);
+
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
   class QuotaExceededError extends DOMException {
@@ -733,6 +744,8 @@ export function installDom(
       let handled = false;
       try {
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
+        // the user agent's, as every event it reports an exception with is
+        ev.isTrusted = true;
         handled = !dispatch(windowTarget, ev);
       } catch {
       } finally {
@@ -1633,10 +1646,25 @@ export function installDom(
             : 2
           : 0;
 
-  /** Where `on<type>` handlers are compiled from attributes, by text. */
-  const compiled = new Map<string, Any>();
-  /** And a `<body onerror>`'s, which take the window's five arguments. */
-  const compiledGlobalErrors = new Map<string, Any>();
+  /** The elements whose `click()` is running: their click in progress
+   *  flag. */
+  const clicking = new WeakSet<object>();
+  /** Where `on<type>` handlers are compiled from attributes, by element
+   *  and text: each closes over its element, its form owner and its
+   *  document. */
+  const compiled = new WeakMap<object, Map<string, Any>>();
+  /** The form-associated elements, whose handler attributes have their
+   *  form owner in scope (HTML 4.10.17). */
+  const FORM_ASSOCIATED = new Set([
+    'button',
+    'fieldset',
+    'img',
+    'input',
+    'object',
+    'output',
+    'select',
+    'textarea',
+  ]);
 
   /** What `EventTarget`'s methods do on a window, by the window: the
    *  page's global keeps its listeners on `windowTarget`, and a frame's
@@ -1876,16 +1904,31 @@ export function installDom(
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
     if (!el) return null;
-    return attributeHandler(el, type, el !== target && type === 'error');
+    const fn = attributeHandler(
+      el,
+      type,
+      el !== target && type === 'error',
+      el !== target,
+    );
+    if (fn !== NOT_COMPILED) return fn;
+    // a body that does not compile was reported once, and the handler is
+    // null from then on, in the place among the listeners the attribute
+    // gave it (HTML 8.1.8.1, "getting the current value of the event
+    // handler", step 3.10)
+    (target._handlers ??= Object.create(null))[type] = null;
+    return null;
   };
-  /** An element's `on<type>` attribute, compiled once for its text: a
-   *  `<body onerror>`, which is the window's, with the five arguments the
-   *  window's `onerror` is handed (HTML 8.1.8.1, "getting the current
-   *  value of the event handler"). */
+  /** What `attributeHandler` answers for a body that does not compile. */
+  const NOT_COMPILED = Symbol('not compiled');
+  /** An element's `on<type>` attribute, compiled once for the element and
+   *  its text: a `<body onerror>`, which is the window's (`windows`), with
+   *  the five arguments the window's `onerror` is handed (HTML 8.1.8.1,
+   *  "getting the current value of the event handler"). */
   const attributeHandler = (
     target: Any,
     type: string,
     globalError = false,
+    windows = false,
   ): Any => {
     const text = target.getAttribute(`on${type.toLowerCase()}`);
     if (text === null) return null;
@@ -1894,7 +1937,6 @@ export function installDom(
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
     const doc = target.ownerDocument;
     if (doc && doc !== document && !windowOfDocument(doc)) return null;
-    const cache = globalError ? compiledGlobalErrors : compiled;
     const name = `on${type.toLowerCase()}`;
     const key = `${name}\u0000${text}`;
     // none where the document's policies refuse the attribute (HTML
@@ -1910,7 +1952,10 @@ export function installDom(
       }
       if (!allowed) return null;
     }
-    let fn = cache.get(key);
+    let cache = compiled.get(target);
+    if (!cache) compiled.set(target, (cache = new Map()));
+    const cacheKey = windows ? `${globalError ? '!' : '*'}${key}` : key;
+    let fn = cache.get(cacheKey);
     if (!fn) {
       const params = globalError
         ? 'event, source, lineno, colno, error'
@@ -1926,16 +1971,39 @@ export function installDom(
         // handler calling itself. A named function expression would bind
         // the name around its body; a declaration a direct eval made in a
         // sloppy wrapper binds it in the wrapper, where it can be deleted
+        //
+        // its scope is the element, then its form owner where it is
+        // form-associated, then its document, then the global, each an
+        // object environment that honours `Symbol.unscopables` (step
+        // 3.10's "scope"), but for a `<body>`'s handler that is the
+        // window's, whose scope is the global alone
+        const none = Object.create(null);
+        const ns = target.namespaceURI;
+        const owner =
+          ns === 'http://www.w3.org/1999/xhtml' &&
+          (FORM_ASSOCIATED.has(target.localName) ||
+            customOf.get(target)?.def?.formAssociated)
+            ? formOf(target)
+            : null;
         fn = new NativeFunction(
           'eval',
-          `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
+          '\u0275document',
+          '\u0275form',
+          '\u0275element',
+          `with (\u0275document) with (\u0275form) with (\u0275element) ` +
+            `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
             `try { return ${name}; } finally { delete ${name}; }`,
-        )(NativeEval);
+        )(
+          NativeEval,
+          windows ? none : (target.ownerDocument ?? none),
+          windows ? none : (owner ?? none),
+          windows ? none : target,
+        );
       } catch (error) {
         report(error);
-        fn = () => {};
+        return NOT_COMPILED;
       }
-      cache.set(key, fn);
+      cache.set(cacheKey, fn);
     }
     return fn;
   };
@@ -9676,14 +9744,15 @@ export function installDom(
     const Kind =
       type === 1
         ? ns === undefined
-          ? (ELEMENT_CLASSES[name] ??
+          ? (classOf(ELEMENT_CLASSES, name) ??
             (SVG_TAGS.has(name)
-              ? (SVG_CLASSES[name] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (ELEMENT_CLASSES[name] ?? htmlKind(name))
+            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
             : ns === SVG_NS
-              ? (SVG_CLASSES[name.slice(name.indexOf(':') + 1)] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+                SVGElement)
               : ns === MATHML_NS
                 ? name === 'a'
                   ? MathMLAnchorElement
@@ -10212,18 +10281,20 @@ export function installDom(
     // page's (HTML 2.4.1)
     get baseURI(): string {
       const doc = this.ownerDocument ?? this;
-      // a document at a URL of its own, `parseHTMLUnsafe`'s: its `<base>`
+      // a document at a URL of its own, `parseHTMLUnsafe`'s, or a synthetic
+      // one's `about:blank`, which has no about base URL: its `<base>`
       // against it, or it (HTML 2.4.1, "document base URL")
-      if (doc._ownUrl !== undefined) {
+      const own = doc._ownUrl ?? (doc._blank ? 'about:blank' : undefined);
+      if (own !== undefined) {
         const href = doc.querySelector?.('base[href]')?.getAttribute('href');
         if (href != null) {
           try {
-            return encodingParse(str(href), doc._ownUrl, doc);
+            return encodingParse(str(href), own, doc);
           } catch {
             // no URL, and the fallback
           }
         }
-        return doc._ownUrl;
+        return own;
       }
       return String(call('base', doc === document ? 0 : doc._id));
     }
@@ -10280,10 +10351,12 @@ export function installDom(
       return old;
     }
     cloneNode(deep = false): Any {
-      if (this.nodeType === 9 || !registriesMatterNow()) {
-        return wrap(call('clone', this._id, !!deep));
-      }
-      return copyOf('clone', this, !!deep, null, this.ownerDocument);
+      const copy =
+        this.nodeType === 9 || !registriesMatterNow()
+          ? wrap(call('clone', this._id, !!deep))
+          : copyOf('clone', this, !!deep, null, this.ownerDocument);
+      keepCloned(this, copy, !!deep);
+      return copy;
     }
     /** Adjacent texts made one, and empty ones taken out (DOM 4.4). */
     normalize(): void {
@@ -13303,8 +13376,9 @@ export function installDom(
       return String(call('text', this._id, 'rendered'));
     }
     set innerText(v: Any) {
-      // HTML's rendered text fragment: a line break of any kind a `<br>`
-      const fragment = renderedTextFragment(this, str(v));
+      // HTML's rendered text fragment: a line break of any kind a `<br>`;
+      // null is '' (`[LegacyNullToEmptyString]`)
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       // emptied as `Node`'s `textContent` empties it, which a script's own
       // setter, a sink of Trusted Types, would not be
       call('setText', this._id, '');
@@ -13323,7 +13397,7 @@ export function installDom(
       }
       const next = this.nextSibling;
       const previous = this.previousSibling;
-      const fragment = renderedTextFragment(this, str(v));
+      const fragment = renderedTextFragment(this, v === null ? '' : str(v));
       if (!fragment.firstChild) {
         fragment.appendChild(
           (this.ownerDocument ?? document).createTextNode(''),
@@ -13414,16 +13488,24 @@ export function installDom(
     }
     click(): void {
       if (isDisabled(this)) return;
-      activated(
-        this,
-        new PointerEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          view: G,
-          pointerId: -1,
-        }),
-      );
+      // not again from inside its own click: the click in progress flag
+      // (HTML 6.4.1, `click()`, steps 2 to 5)
+      if (clicking.has(this)) return;
+      clicking.add(this);
+      try {
+        activated(
+          this,
+          new PointerEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: G,
+            pointerId: -1,
+          }),
+        );
+      } finally {
+        clicking.delete(this);
+      }
     }
   }
   class SVGElement extends Element {
@@ -17502,7 +17584,21 @@ export function installDom(
       firingSubmission.add(this);
       let go: boolean;
       try {
-        if (!call('validate', this._id, id, true)) return;
+        // each control that is not valid is told so first, in tree order
+        // (HTML 4.10.21.3, "interactively validate the constraints"), and
+        // the host then shows the user what is wrong
+        const validating =
+          !this.hasAttribute('novalidate') &&
+          !submitter?.hasAttribute?.('formnovalidate');
+        let wrong = false;
+        if (validating) {
+          for (const el of Array.from(this.elements as Any[])) {
+            if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
+              wrong = true;
+            }
+          }
+        }
+        if (!call('validate', this._id, id, true) || wrong) return;
         const ev = new SubmitEvent('submit', {
           bubbles: true,
           cancelable: true,
@@ -28355,7 +28451,9 @@ export function installDom(
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
       return this.isConnected &&
-        /(?:^|\s)stylesheet(?:\s|$)/i.test(this.getAttribute('rel') ?? '')
+        /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+          this.getAttribute('rel') ?? '',
+        )
         ? sheetOf(this)
         : null;
     },
@@ -28448,6 +28546,11 @@ export function installDom(
       ? HTMLElement
       : HTMLUnknownElement;
 
+  /** An element's interface by its local name, of a table's own names
+   *  alone: `<constructor>` and `<toString>` are elements like any, not
+   *  `Object.prototype`'s (WPT's syntax/parsing/Object-prototype-names). */
+  const classOf = (table: Record<string, Any>, name: string): Any =>
+    hasOwn.call(table, name) ? table[name] : undefined;
   const ELEMENT_CLASSES: Record<string, Any> = {
     a: HTMLAnchorElement,
     area: HTMLAreaElement,
@@ -30141,7 +30244,23 @@ export function installDom(
     writeln(...parts: Any[]): void {
       this.write(...parts, '\n');
     }
-    open(): Any {
+    open(...args: Any[]): Any {
+      // with three arguments, its window's `open` (HTML 8.4.2, the
+      // `open(url, name, features)` overload), where it has a window
+      if (args.length >= 3) {
+        // the window's own method, whatever a page named `open`
+        if (this === document && WINDOWS) {
+          return WINDOWS.open(args[0], args[1], args[2]);
+        }
+        const win = windowOfDocument(this);
+        if (!win) {
+          throw new DOMException(
+            "Failed to execute 'open' on 'Document': The document has no window associated.",
+            'InvalidAccessError',
+          );
+        }
+        return win.open(args[0], args[1], args[2]);
+      }
       notXml(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
@@ -30170,6 +30289,8 @@ export function installDom(
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
         eraseListeners(this);
+        // loading again, which no listener is left to hear (step 15)
+        this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
         this.replaceChildren();
@@ -31012,6 +31133,31 @@ export function installDom(
     Object.setPrototypeOf(Kind.prototype, Node.prototype);
     Object.setPrototypeOf(Kind, Node);
   }
+  // what a `with` over a node leaves out ([Unscopable], Web IDL 3.7.3):
+  // the mixins' methods newer than the code an event handler attribute
+  // closes over, which would otherwise shadow a global of the same name
+  const unscopable = (Kind: Any, names: string[]): void => {
+    const set = Object.create(null);
+    for (const name of names) set[name] = true;
+    Object.defineProperty(Kind.prototype, Symbol.unscopables, {
+      value: set,
+      configurable: true,
+    });
+  };
+  unscopable(Element, [
+    'after',
+    'append',
+    'before',
+    'prepend',
+    'remove',
+    'replaceChildren',
+    'replaceWith',
+    'slot',
+  ]);
+  unscopable(Document, ['append', 'prepend', 'replaceChildren']);
+  unscopable(DocumentFragment, ['append', 'prepend', 'replaceChildren']);
+  unscopable(CharacterData, ['after', 'before', 'remove', 'replaceWith']);
+  unscopable(DocumentType, ['after', 'before', 'remove', 'replaceWith']);
 
   // --- ranges -------------------------------------------------------------------
   //
@@ -35135,6 +35281,15 @@ export function installDom(
    *  to more than `KEEPALIVE_QUOTA` (Fetch 4.1). */
   let keepaliveInFlight = 0;
   const KEEPALIVE_QUOTA = 65536;
+  /** What gives back a keepalive request's quota whose body is still
+   *  arriving, by its fetch: its fetch is not done until the body is in
+   *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
+  const keepaliveEnds = new Map<number, () => void>();
+  const keepaliveDone = (id: number): void => {
+    const release = keepaliveEnds.get(id);
+    keepaliveEnds.delete(id);
+    release?.();
+  };
   const fetches = new Map<
     number,
     { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
@@ -35381,8 +35536,9 @@ export function installDom(
       }
       const id = ++fetchSeq;
       const request = requestIn(input);
-      const url =
-        typeof input === 'string' ? input : (input?.url ?? str(input));
+      // as the `Request` parsed it, in UTF-8 whatever the document's
+      // encoding (Fetch 5.4, the Request constructor, step 5.1)
+      const url = str(probe.url);
       const mode = str(init.mode ?? request?.mode ?? 'cors');
       const headers = guardedHeaders(
         init.headers ?? input?.headers ?? {},
@@ -35460,7 +35616,7 @@ export function installDom(
       }
       // a keepalive request's body counts against a quota of 64 KiB in
       // flight (Fetch 4.1, "fetch", the keepalive step), given back as its
-      // promise settles
+      // promise settles, or as its body is in where that is still arriving
       if (probe._keepalive && extracted?.bytes) {
         const size = extracted.bytes.length;
         if (keepaliveInFlight + size > KEEPALIVE_QUOTA) {
@@ -35480,7 +35636,8 @@ export function installDom(
         const settled = resolve;
         const failed = reject;
         resolve = (value: Any) => {
-          release();
+          if (keepaliveEnds.has(id)) keepaliveEnds.set(id, release);
+          else release();
           settled(value);
         };
         reject = (error: Any) => {
@@ -35511,6 +35668,7 @@ export function installDom(
         if (body) {
           fetchBodies.delete(id);
           call('abortFetch', id);
+          keepaliveDone(id);
           body.failed(aborted());
           return;
         }
@@ -35846,7 +36004,16 @@ export function installDom(
       } else if (from && fromHas) {
         this._raw = from._raw;
         this._text = from._text;
-        this._stream = from._stream;
+        // the new request's body is a new stream over the same bytes (Fetch
+        // 6.3, "creating a proxy"): where there are bytes, one is made as it
+        // is asked for, and the old one stays the old request's
+        this._stream =
+          from._stream !== null &&
+          (from._raw !== null || from._text !== null) &&
+          !init[REQUEST_PROBE] &&
+          !init[REQUEST_CLONE]
+            ? null
+            : from._stream;
         // the body moves to the new request, and the one it came from is
         // used (Fetch 6.3, "creating a proxy" of its body)
         if (!init[REQUEST_PROBE] && !init[REQUEST_CLONE]) {
@@ -37421,17 +37588,42 @@ export function installDom(
       .map((entry, i) => [entry, i])
       .sort((a: Any, b: Any) => a[0].startTime - b[0].startTime || a[1] - b[1])
       .map((pair: Any) => pair[0]);
-  const entryList = (list: Any[]) => ({
-    getEntries: () => list.slice(),
-    getEntriesByType: (type: Any) =>
-      list.filter((e) => e.entryType === str(type)),
-    getEntriesByName: (name: Any, type?: Any) =>
-      list.filter(
+  /** Performance Timeline 2's `PerformanceObserverEntryList` (5.3): what
+   *  an observer's callback is handed, its entries by their start times. */
+  const ENTRY_LIST = Symbol('entry list');
+  class PerformanceObserverEntryList {
+    _list: Any[];
+    constructor(token?: Any, list: Any[] = []) {
+      if (token !== ENTRY_LIST) throw new TypeError('Illegal constructor');
+      this._list = list;
+      Object.defineProperty(this, '_list', { enumerable: false });
+    }
+    getEntries(): Any[] {
+      return this._list.slice();
+    }
+    getEntriesByType(type: Any): Any[] {
+      return this._list.filter((e) => e.entryType === str(type));
+    }
+    getEntriesByName(name: Any, type?: Any): Any[] {
+      return this._list.filter(
         (e) =>
           e.name === str(name) &&
           (type === undefined || e.entryType === str(type)),
-      ),
-  });
+      );
+    }
+  }
+  for (const name of ['getEntries', 'getEntriesByType', 'getEntriesByName']) {
+    Object.defineProperty(PerformanceObserverEntryList.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(
+    PerformanceObserverEntryList.prototype,
+    Symbol.toStringTag,
+    { value: 'PerformanceObserverEntryList', configurable: true },
+  );
+  const entryList = (unsorted: Any[]): Any =>
+    new PerformanceObserverEntryList(ENTRY_LIST, byStartTime(unsorted));
   /** Navigation Timing 2's type for how a document came to be shown: a
    *  reload, a step through the history, or anything else, a navigation. */
   const navigationTypeOf = (arrived: string | null): string =>
@@ -37440,13 +37632,61 @@ export function installDom(
       : arrived === 'traverse'
         ? 'back_forward'
         : 'navigate';
-  /** HTML's legacy `performance.navigation`, its type as a number. */
-  const legacyNavigation = (arrived: string | null): Any => ({
-    type: { navigate: 0, reload: 1, back_forward: 2 }[
-      navigationTypeOf(arrived)
-    ],
-    redirectCount: 0,
+  /** Navigation Timing's legacy `PerformanceNavigation` (Navigation
+   *  Timing 2, 6.2): its type as a number, beside the constants that name
+   *  them, and its redirects. */
+  const LEGACY_NAVIGATION = Symbol('legacy navigation');
+  class PerformanceNavigation {
+    static readonly TYPE_NAVIGATE = 0;
+    static readonly TYPE_RELOAD = 1;
+    static readonly TYPE_BACK_FORWARD = 2;
+    static readonly TYPE_RESERVED = 255;
+    _type: number;
+    constructor(token?: Any, type = 0) {
+      if (token !== LEGACY_NAVIGATION) {
+        throw new TypeError('Illegal constructor');
+      }
+      this._type = type;
+      Object.defineProperty(this, '_type', { enumerable: false });
+    }
+    get type(): number {
+      return this._type;
+    }
+    get redirectCount(): number {
+      return 0;
+    }
+    toJSON(): Any {
+      return { type: this.type, redirectCount: this.redirectCount };
+    }
+  }
+  for (const [name, value] of [
+    ['TYPE_NAVIGATE', 0],
+    ['TYPE_RELOAD', 1],
+    ['TYPE_BACK_FORWARD', 2],
+    ['TYPE_RESERVED', 255],
+  ] as const) {
+    for (const target of [
+      PerformanceNavigation,
+      PerformanceNavigation.prototype,
+    ]) {
+      Object.defineProperty(target, name, { value, enumerable: true });
+    }
+  }
+  for (const name of ['type', 'redirectCount', 'toJSON']) {
+    Object.defineProperty(PerformanceNavigation.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceNavigation.prototype, Symbol.toStringTag, {
+    value: 'PerformanceNavigation',
+    configurable: true,
   });
+  /** HTML's legacy `performance.navigation`, its type as a number. */
+  const legacyNavigation = (arrived: string | null): Any =>
+    new PerformanceNavigation(
+      LEGACY_NAVIGATION,
+      { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
+    );
   /** Navigation Timing 2: a document's `navigation` entry, which says how
    *  it came to be shown (`type`) and when its parse and its load got
    *  where. What no network here says — the hops, the bytes — is 0. */
@@ -37479,7 +37719,7 @@ export function installDom(
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
-        deliveryType: '',
+        deliveryType: String(call('deliveryType', doc._id) ?? ''),
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
@@ -37530,11 +37770,19 @@ export function installDom(
       entry.domContentLoadedEventStart = at;
       entry.domContentLoadedEventEnd = at;
     } else {
+      // and its `load` handlers have yet to run: their end is told after
+      // them (`loadEnded`)
       entry.domComplete = at;
       entry.loadEventStart = at;
-      entry.loadEventEnd = at;
-      entry.duration = at;
     }
+  };
+  /** A document's `load` was told at `at`, its handlers all run: its
+   *  navigation entry is complete, and queued to the observers that hear
+   *  it (Navigation Timing 2, 5.3, after "the end"'s load event). */
+  const loadEnded = (entry: Any, at: number): void => {
+    entry.loadEventEnd = at;
+    entry.duration = at;
+    queueEntry(entry);
   };
   /** A frame's `performance` where its document has no realm of its own:
    *  the page's, but for the navigation entry, which is its document's. */
@@ -37580,11 +37828,15 @@ export function installDom(
       'largest-contentful-paint',
       'mark',
       'measure',
+      'navigation',
       'paint',
       'resource',
     ];
     _fn: Any;
     _types = new Set<string>();
+    /** Whether it was first told `entryTypes`, `'multiple'`, or `type`,
+     *  `'single'`, which it keeps to (Performance Timeline 2, 5.2). */
+    _mode: 'multiple' | 'single' | null = null;
     /** The least duration of an `event` entry this observer hears (Event
      *  Timing 1, 3.3: 104 unless it said, and never under 16). */
     _threshold = 104;
@@ -37597,33 +37849,93 @@ export function installDom(
       }
       this._fn = fn;
     }
+    /** Performance Timeline 2's `observe()` (5.2): `entryTypes` names the
+     *  types it hears from then on, whatever it heard before, and `type`
+     *  adds one, with `buffered` the entries of it there are already. An
+     *  observer told one way is not told the other, and names no type it
+     *  does not know. */
     observe(options: Any = {}): void {
-      for (const type of options.entryTypes ?? [options.type]) {
-        if (type !== undefined) this._types.add(str(type));
+      const fail = (what: string): never => {
+        throw new TypeError(
+          `Failed to execute 'observe' on 'PerformanceObserver': ${what}`,
+        );
+      };
+      if (options === null || typeof options !== 'object') options = {};
+      const many = options.entryTypes;
+      const one = options.type;
+      if (many === undefined && one === undefined) {
+        fail("either an 'entryTypes' or 'type' member must be present.");
       }
-      if (options.type === 'event' && options.durationThreshold !== undefined) {
+      if (many !== undefined && one !== undefined) {
+        fail(
+          'An observe() call must not include both entryTypes and type arguments.',
+        );
+      }
+      const mode = many !== undefined ? 'multiple' : 'single';
+      if (this._mode !== null && this._mode !== mode) {
+        throw new DOMException(
+          "Failed to execute 'observe' on 'PerformanceObserver': This observer has already been registered with " +
+            (this._mode === 'multiple' ? 'entryTypes' : 'type') +
+            '.',
+          'InvalidModificationError',
+        );
+      }
+      const supported = PerformanceObserver.supportedEntryTypes;
+      if (mode === 'multiple') {
+        if (
+          many === null ||
+          typeof many !== 'object' ||
+          typeof many[Symbol.iterator] !== 'function'
+        ) {
+          fail('The provided value cannot be converted to a sequence.');
+        }
+        const types = [...many].map(str).filter((t) => supported.includes(t));
+        // none it knows: told nothing, and registered for nothing
+        if (!types.length) return;
+        this._mode = mode;
+        this._types = new Set(types);
+        observers.add(this);
+        return;
+      }
+      const type = str(one);
+      if (!supported.includes(type)) return;
+      this._mode = mode;
+      this._types.add(type);
+      if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
       observers.add(this);
       if (options.buffered) {
-        for (const entry of [
+        const kept = [
+          // a document's navigation entry once it is loaded, as it is
+          // queued then (`loadEnded`), which a worker has none of
+          ...(workerGlobal
+            ? []
+            : pageEntries()
+                .slice(0, 1)
+                .filter((entry: Any) => entry.loadEventEnd > 0)),
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
           ...resourceTiming.internals.buffer(),
-        ]) {
-          if (!this._types.has(entry.entryType)) continue;
+        ];
+        let any = false;
+        for (const entry of byStartTime(kept)) {
+          if (entry.entryType !== type) continue;
           if (entry.entryType === 'event' && entry.duration < this._threshold) {
             continue;
           }
           this._queue.push(entry);
+          any = true;
         }
-        if (this._queue.length) Promise.resolve().then(() => this._deliver());
+        if (any) Promise.resolve().then(() => this._deliver());
       }
     }
     disconnect(): void {
       observers.delete(this);
       this._queue = [];
+      // and forgets the types it heard, though not which way it was told
+      this._types = new Set();
     }
     takeRecords(): Any[] {
       const taken = this._queue;
@@ -37679,14 +37991,19 @@ export function installDom(
     entries(): Any {
       return eventCounts.entries();
     }
-    forEach(fn: Any, thisArg?: Any): void {
+    // a maplike's `forEach` takes one argument (Web IDL 3.7.11)
+    forEach(fn: Any): void {
+      const thisArg = arguments[1];
       for (const [key, value] of eventCounts)
         fn.call(thisArg, value, key, this);
     }
-    [Symbol.iterator](): Any {
-      return eventCounts.entries();
-    }
   }
+  // a maplike's @@iterator is its `entries` (Web IDL 3.7.11)
+  Object.defineProperty(EventCounts.prototype, Symbol.iterator, {
+    value: EventCounts.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
   for (const name of [
     'size',
     'get',
@@ -37702,6 +38019,7 @@ export function installDom(
     value: 'EventCounts',
     configurable: true,
   });
+  Object.defineProperty(EventCounts, 'length', { value: 0 });
   const eventCountsObject = new EventCounts(eventCounts);
   /** The interactions so far (`interactionCount`), and the next one's id:
    *  some number from 100, and 7 more each time, as Chromium counts. */
@@ -37832,6 +38150,23 @@ export function installDom(
       if (!one.held) tellEventTiming(one);
     }
   };
+  /** Event Timing 1, 4.3, "get an element selector" of the target as
+   *  retargeted to the document: its name and id, else its name and its
+   *  `src`, else its name; '' for no element. */
+  const targetSelectorOf = (target: Any): string => {
+    let at = target;
+    for (let root = at?.getRootNode?.(); root?.host;) {
+      at = root.host;
+      root = at.getRootNode?.();
+    }
+    if (!(at instanceof Element)) return '';
+    const name = at.localName;
+    const id = at.getAttribute('id');
+    if (id) return `${name}#${id}`;
+    const src = at.getAttribute('src');
+    if (src !== null) return `${name}[src="${src}"]`;
+    return name;
+  };
   const tellEventTiming = (one: EventTimed): void => {
     const target = one.target;
     const make = (entryType: string): Any =>
@@ -37844,10 +38179,19 @@ export function installDom(
         processingEnd: one.processingEnd,
         cancelable: one.cancelable,
         paintTime: one.paintTime,
-        target: () =>
-          target?.isConnected && target.getRootNode?.() === target.ownerDocument
-            ? target
-            : null,
+        // the target retargeted against the document (Event Timing 1, 4.3):
+        // a node in a shadow tree reads as the host outside it
+        target: () => {
+          let at = target;
+          for (let root = at?.getRootNode?.(); root?.host;) {
+            at = root.host;
+            root = at.getRootNode?.();
+          }
+          return at?.isConnected && at.getRootNode?.() === at.ownerDocument
+            ? at
+            : null;
+        },
+        targetSelector: targetSelectorOf(target),
         interactionId: () => one.interactionId,
       });
     if (
@@ -38499,7 +38843,44 @@ export function installDom(
    * `DataCloneError` — an `InvalidStateError` for the canvas — before
    * anything is posted. A buffer is `giveUp`'s.
    */
-  const transfersOf = (list: Any[]): Any[] => {
+  const transfersOf = (list: Any[], detachedLater = false): Any[] => {
+    // what is no transferable at all, a `SharedArrayBuffer` and anything
+    // twice, before anything is serialized (HTML 2.7.6, step 4)
+    const listed = new Set<Any>();
+    list.forEach((item, i) => {
+      const tag = Object.prototype.toString.call(item);
+      if (
+        item === null ||
+        (typeof item !== 'object' && typeof item !== 'function') ||
+        item instanceof Node ||
+        item instanceof Blob ||
+        item === G ||
+        item === windowTarget ||
+        tag === '[object Window]' ||
+        tag === '[object SharedArrayBuffer]' ||
+        Array.isArray(item) ||
+        Object.getPrototypeOf(item) === Object.prototype
+      ) {
+        throw new DOMException(
+          `Value at index ${i} does not have a transferable type.`,
+          'DataCloneError',
+        );
+      }
+      if (listed.has(item)) {
+        throw new DOMException(
+          `Value at index ${i} is a duplicate of an earlier value.`,
+          'DataCloneError',
+        );
+      }
+      listed.add(item);
+      // a buffer given up already, where nothing serializes first
+      if (!detachedLater && item instanceof ArrayBuffer && isDetached(item)) {
+        throw new DOMException(
+          `ArrayBuffer at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
     const moving: Any[] = [];
     list.forEach((item, i) => {
       const name =
@@ -38513,23 +38894,9 @@ export function installDom(
                 ? 'MediaStreamTrack'
                 : null;
       if (!name) return;
-      if (
-        item instanceof MessagePort
-          ? item._detached
-          : item instanceof OffscreenCanvas
-            ? item._detached
-            : isTrack(item)
-              ? mediaTransfer.detached(item)
-              : !item._data
-      ) {
+      if (!detachedLater && isDetached(item)) {
         throw new DOMException(
           `${name} at index ${i} is already detached.`,
-          'DataCloneError',
-        );
-      }
-      if (moving.includes(item)) {
-        throw new DOMException(
-          `${name} at index ${i} is a duplicate of an earlier ${name === 'Port' ? 'port' : name}.`,
           'DataCloneError',
         );
       }
@@ -38542,6 +38909,32 @@ export function installDom(
       moving.push(item);
     });
     return moving;
+  };
+  /** Whether a transferable was given up already: a buffer detached, a
+   *  port, a canvas or a track moved, a bitmap closed. */
+  const isDetached = (item: Any): boolean =>
+    item instanceof ArrayBuffer
+      ? (item as Any).detached === true
+      : item instanceof MessagePort
+        ? !!item._detached
+        : item instanceof OffscreenCanvas
+          ? !!item._detached
+          : isTrack(item)
+            ? !!mediaTransfer.detached(item)
+            : item instanceof ImageBitmap
+              ? !item._data
+              : false;
+  /** What a list transfers given up while the message was serialized, or
+   *  before, found once it is (HTML 2.7.6, step 7). */
+  const stillAttached = (list: Any[]): void => {
+    list.forEach((item, i) => {
+      if (isDetached(item)) {
+        throw new DOMException(
+          `Value at index ${i} is already detached.`,
+          'DataCloneError',
+        );
+      }
+    });
   };
   /**
    * A port's place taken by `to` (HTML 9.4.4, the transfer steps): `to`
@@ -38568,7 +38961,7 @@ export function installDom(
     message: Any,
     list: Any[],
   ): { data: Any; ports: Any[]; moved: Any[] } => {
-    const moving = transfersOf(list);
+    const moving = transfersOf(list, true);
     // a track is made again here over a port back to where it was, which
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
@@ -38580,7 +38973,10 @@ export function installDom(
         tracks.set(item, out);
         return mediaTransfer.adopt(out.data, out.port);
       }
-      return makeBitmap(item._width, item._height, item._data);
+      // one closed already is refused once the message is serialized
+      return item._data
+        ? makeBitmap(item._width, item._height, item._data)
+        : null;
     });
     let data: Any;
     try {
@@ -38588,6 +38984,7 @@ export function installDom(
         message,
         new Map(moving.map((item, i) => [item, moved[i]])),
       );
+      stillAttached(list);
     } catch (error) {
       for (const out of tracks.values()) out.abort();
       throw error;
@@ -39035,13 +39432,36 @@ export function installDom(
       if (tag === 'Set') {
         return { i: index, t: 'S', e: [...v].map((x) => walk(x)) };
       }
+      if (v instanceof DOMException) {
+        return {
+          i: index,
+          t: 'DE',
+          en: str(v.name),
+          m: str(v.message),
+          qq: v instanceof QuotaExceededError ? v.quota : null,
+          qr: v instanceof QuotaExceededError ? v.requested : null,
+        };
+      }
+      // one of the native errors by its name, else an `Error`, with its own
+      // message, its cause and its stack (HTML 2.7.3, StructuredSerialize).
+      // Its name is `en`: `n` is a number's to `make`
       if (tag === 'Error') {
+        const own = (key: string): Any => {
+          const d = Object.getOwnPropertyDescriptor(v, key);
+          return d && 'value' in d ? d : undefined;
+        };
+        const name = v.name;
+        const message = own('message');
+        const stack = own('stack');
+        const cause = own('cause');
         return {
           i: index,
           t: 'E',
-          n: str(v.name),
-          m: str(v.message),
-          k: v.stack === undefined ? undefined : str(v.stack),
+          en: NATIVE_ERRORS.has(name) ? name : 'Error',
+          m: message ? str(message.value) : undefined,
+          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          c: cause ? walk(cause.value) : undefined,
+          hc: !!cause,
         };
       }
       if (
@@ -39334,14 +39754,31 @@ export function installDom(
           for (const x of v.e) out.add(make(x));
           return out;
         case 'E': {
-          const Kind = (G as Any)[v.n];
-          out =
-            typeof Kind === 'function' && Kind.prototype instanceof Error
-              ? new Kind(v.m)
-              : new Error(v.m);
-          if (v.k !== undefined) out.stack = v.k;
-          break;
+          const Kind = NATIVE_ERRORS.has(v.en) ? (G as Any)[v.en] : Error;
+          out = v.m === undefined ? new Kind() : new Kind(str(v.m));
+          made[v.i] = out;
+          const hidden = (key: string, value: Any): void =>
+            void Object.defineProperty(out, key, {
+              value,
+              writable: true,
+              configurable: true,
+              enumerable: false,
+            });
+          if (typeof v.k === 'string') hidden('stack', v.k);
+          if (v.hc) hidden('cause', make(v.c));
+          return out;
         }
+        case 'DE':
+          // a `DOMException`, by its name and message (Web IDL 3.14.1), and
+          // a `QuotaExceededError` with its quota and what was requested
+          out =
+            v.en === 'QuotaExceededError'
+              ? new QuotaExceededError(str(v.m), {
+                  ...(v.qq !== null && { quota: v.qq }),
+                  ...(v.qr !== null && { requested: v.qr }),
+                })
+              : new DOMException(str(v.m), str(v.en));
+          break;
         case 'P':
           out = Object(make(v.v));
           break;
@@ -41181,7 +41618,13 @@ export function installDom(
     if (Array.isArray(key)) {
       if (seen.has(key)) return 0;
       seen.add(key);
-      return key.every((k) => keyType(k, seen) > 0) ? 5 : 0;
+      // each index its own property: a hole is no key (IndexedDB 3, 7.1,
+      // "convert a value to a key", step 4.4.3)
+      for (let i = 0; i < key.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(key, i)) return 0;
+        if (keyType(key[i], seen) === 0) return 0;
+      }
+      return 5;
     }
     return 0;
   };
@@ -42052,7 +42495,20 @@ export function installDom(
         );
       }
     }
-    transaction(names: Any, mode: Any = 'readonly'): Any {
+    transaction(names: Any, mode: Any = 'readonly', options?: Any): Any {
+      // the options dictionary is converted first, as Web IDL converts an
+      // argument (IndexedDB 3, 4.4: `IDBTransactionOptions`)
+      const durability =
+        options === undefined || options === null
+          ? 'default'
+          : options.durability === undefined
+            ? 'default'
+            : str(options.durability);
+      if (!['default', 'strict', 'relaxed'].includes(durability)) {
+        throw new TypeError(
+          `'${durability}' is not a valid transaction durability.`,
+        );
+      }
       if (this._closed) {
         throw new DOMException(
           'The database connection is closed.',
@@ -42087,7 +42543,9 @@ export function installDom(
       // what another document committed since, where nothing of this
       // realm's is under way
       idbRefresh(this._data);
-      return new IDBTransaction(this, [...new Set(list)], mode);
+      const tx = new IDBTransaction(this, [...new Set(list)], mode);
+      tx._durability = durability;
+      return tx;
     }
     close(): void {
       this._closed = true;
@@ -42101,7 +42559,12 @@ export function installDom(
     _db: Any;
     _names: string[];
     readonly mode: string;
-    readonly durability = 'default';
+    /** The durability it was asked for, which it reports and nothing here
+     *  acts on: a commit is written as soon as it is made. */
+    _durability = 'default';
+    get durability(): string {
+      return this._durability;
+    }
     error: Any = null;
     /** Its requests in order, and the steps of its own between them — a
      *  new index filled — which have no request, and abort it where they
@@ -42522,6 +42985,18 @@ export function installDom(
     KEY_PATHS_OUT.set(handle, [path, out]);
     return out;
   };
+  /** A value cloned for a store, the transaction inactive while it is
+   *  (IndexedDB 3, 4.5 "add or put", 4.8 "update"): a getter the clone runs
+   *  that asks the store anything is told the transaction is not active. */
+  const idbClone = (tx: Any, value: Any): Any => {
+    const was = tx._active;
+    tx._active = false;
+    try {
+      return structuredCopy(value, new Map());
+    } finally {
+      tx._active = was;
+    }
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -42602,10 +43077,11 @@ export function installDom(
     add(value: Any, key?: Any): Any {
       return this._write(value, key, true);
     }
-    _write(value: Any, key: Any, add: boolean): Any {
+    /** `cloned` is a value a cursor's `update()` cloned already. */
+    _write(value: Any, key: Any, add: boolean, cloned = false): Any {
       this._tx._check(this, true);
       const data = this._data;
-      const clone = structuredCopy(value, new Map());
+      const clone = cloned ? value : idbClone(this._tx, value);
       let theKey: Any = undefined;
       if (data.keyPath !== null) {
         if (key !== undefined) {
@@ -43275,16 +43751,16 @@ export function installDom(
       const store = this._store();
       const primaryKey = this._position.primaryKey;
       let request: Any;
+      // cloned once, and the key path read off the clone, which is what
+      // the store keeps (IndexedDB 3, 4.8: "update")
+      const clone = idbClone(store._tx, value);
       if (store._data.keyPath !== null) {
-        const k = atKeyPath(
-          structuredCopy(value, new Map()),
-          store._data.keyPath,
-        );
+        const k = atKeyPath(clone, store._data.keyPath);
         if (k === undefined || cmpKey(k, primaryKey) !== 0) {
           throw dataError('The value names another key than the record has.');
         }
-        request = store.put(value);
-      } else request = store.put(value, primaryKey);
+        request = store._write(clone, undefined, false, true);
+      } else request = store._write(clone, primaryKey, false, true);
       // its request's source is the cursor (IndexedDB 3, 4.8)
       request._source = this;
       return request;
@@ -43343,7 +43819,10 @@ export function installDom(
       const dbName = str(name);
       let wanted: number | undefined;
       if (version !== undefined) {
+        // `[EnforceRange] unsigned long long` (Web IDL 3.2.4.9): a finite
+        // number, its fraction dropped, in range; then no `0`
         wanted = Number(version);
+        if (Number.isFinite(wanted)) wanted = Math.trunc(wanted);
         if (!Number.isInteger(wanted) || wanted < 1 || wanted > 2 ** 53 - 1) {
           throw new TypeError('The version is not a whole number from 1.');
         }
@@ -50174,6 +50653,25 @@ export function installDom(
     };
     pin(from, to, fallback);
   };
+  /**
+   * What the facade keeps of an input that its copy keeps too (HTML
+   * 4.10.5, the input element's cloning steps): a checkedness a script set
+   * on a type no widget shows it for, and with it that it is dirty. The host
+   * copies the rest.
+   */
+  const keepCloned = (from: Any, to: Any, deep: boolean): void => {
+    const pair = (a: Any, b: Any): void => {
+      if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
+        (b as Any)._checkedness = a._checkedness;
+      }
+    };
+    pair(from, to);
+    if (!deep || !from.querySelectorAll || !to?.querySelectorAll) return;
+    const a = from.querySelectorAll('input');
+    if (!a.length) return;
+    const b = to.querySelectorAll('input');
+    for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
+  };
   /** A copy made by `clone` or `import` with its registries pinned
    *  (`pinCopies`) before the upgrades its elements are due. */
   const copyOf = (
@@ -53406,6 +53904,16 @@ export function installDom(
     return ev;
   };
 
+  /** A focus event the user agent fires at an element (HTML 6.6.4, "fire
+   *  a focus event"): composed, its view the window of the element's
+   *  document. */
+  const focusEvent = (type: string, at: Any, init: Any = {}): Any =>
+    new FocusEvent(type, {
+      composed: true,
+      view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
+      ...init,
+    });
+
   /** What `screen.orientation.lock()` takes (Screen Orientation, 6). */
   const ORIENTATION_LOCKS = [
     'any',
@@ -53598,7 +54106,10 @@ export function installDom(
       const n = G.navigator;
       return n?.languages?.length ? [...n.languages] : [n?.language ?? 'en'];
     },
-    attributeHandler: (el: Any, type: string) => attributeHandler(el, type),
+    attributeHandler: (el: Any, type: string) => {
+      const fn = attributeHandler(el, type);
+      return fn === NOT_COMPILED ? null : fn;
+    },
     report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
@@ -54234,6 +54745,8 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    PerformanceNavigation,
+    PerformanceObserverEntryList,
     MessageEvent,
     MessageChannel,
     MessagePort,
@@ -54909,14 +55422,21 @@ export function installDom(
     ['eventCounts', () => eventCountsObject],
     ['interactionCount', () => interactions],
   ] as const) {
+    const proto = (resourceTiming.interfaces.Performance as Any).prototype;
+    const getter = function (this: Any) {
+      // an attribute read off anything but a Performance throws
+      if (!proto.isPrototypeOf.call(proto, this)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (workerGlobal) return undefined;
+      return get();
+    };
+    Object.defineProperty(getter, 'name', { value: `get ${name}` });
     Object.defineProperty(
       (resourceTiming.interfaces.Performance as Any).prototype,
       name,
       {
-        get(this: Any) {
-          if (workerGlobal) return undefined;
-          return get();
-        },
+        get: getter,
         enumerable: true,
         configurable: true,
       },
@@ -56619,12 +57139,12 @@ export function installDom(
         }
         dispatch(
           target,
-          trusted(new FocusEvent('focus', { relatedTarget: related })),
+          trusted(focusEvent('focus', target, { relatedTarget: related })),
         );
         const go = dispatch(
           target,
           trusted(
-            new FocusEvent('focusin', {
+            focusEvent('focusin', target, {
               bubbles: true,
               relatedTarget: related,
             }),
@@ -56645,12 +57165,12 @@ export function installDom(
       case 'focusout':
         dispatch(
           target,
-          trusted(new FocusEvent('blur', { relatedTarget: related })),
+          trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
         return dispatch(
           target,
           trusted(
-            new FocusEvent('focusout', {
+            focusEvent('focusout', target, {
               bubbles: true,
               relatedTarget: related,
             }),
@@ -57344,8 +57864,11 @@ export function installDom(
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
+            keepaliveDone(id);
           },
         );
+        // a keepalive request's quota is held until the body is in
+        keepaliveEnds.set(id, () => {});
         fetchBodies.set(id, fetchedBody(fed));
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
@@ -57377,6 +57900,7 @@ export function installDom(
   });
   entry('__fetchEnd', () => {
     const [id, failed] = input();
+    keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
     if (failed) {
@@ -57490,6 +58014,10 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      loadEnded(
+        navigationTimingOf(document, String(call('location')), pageArrival()),
+        now(),
+      );
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
@@ -57638,13 +58166,19 @@ export function installDom(
     const target = doc === document ? windowTarget : frameTargets.get(doc);
     const element = elementId ? wrap(elementId) : null;
     if (element && !focused) {
-      dispatch(element, trusted(new FocusEvent('blur')));
+      dispatch(element, trusted(focusEvent('blur', element)));
     }
     if (target) {
-      dispatch(target, trusted(new FocusEvent(focused ? 'focus' : 'blur')));
+      const view = doc === document ? G : windowOfDocument(doc);
+      dispatch(
+        target,
+        trusted(
+          new FocusEvent(focused ? 'focus' : 'blur', { composed: true, view }),
+        ),
+      );
     }
     if (element && focused) {
-      dispatch(element, trusted(new FocusEvent('focus')));
+      dispatch(element, trusted(focusEvent('focus', element)));
     }
     return true;
   });

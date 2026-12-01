@@ -238,6 +238,45 @@ export function freshFor(
 }
 
 /**
+ * How long past its freshness a kept response may still answer while it
+ * is asked about in the background (RFC 5861, 3: `stale-while-revalidate`),
+ * in milliseconds: none where it has to be asked about first, as one that
+ * says `no-cache` or `must-revalidate` does.
+ */
+export function staleWhileRevalidate(head: HtmlCachedHead): number {
+  const said = cacheControl(headerOf(head.headers, 'cache-control'));
+  if (said.has('no-cache') || said.has('must-revalidate')) return 0;
+  return seconds(said.get('stale-while-revalidate')) ?? 0;
+}
+
+/**
+ * Whether a kept response that is not fresh for a request may answer it
+ * all the same while a revalidation goes on behind it (RFC 5861, 3): stale
+ * by no more than its `stale-while-revalidate`, and asked for by a request
+ * that puts no bound of its own on what it takes.
+ */
+export function revalidatesBehind(
+  head: HtmlCachedHead,
+  now: number,
+  request: Readonly<Record<string, string>>,
+): boolean {
+  const window = staleWhileRevalidate(head);
+  if (window <= 0) return false;
+  const asked = cacheControl(request['cache-control'] ?? null);
+  if (
+    asked.has('no-cache') ||
+    asked.has('no-store') ||
+    asked.has('max-age') ||
+    asked.has('min-fresh') ||
+    /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.pragma ?? '')
+  ) {
+    return false;
+  }
+  const stale = currentAge(head, now) - freshnessLifetime(head);
+  return stale >= 0 && stale <= window;
+}
+
+/**
  * An `HtmlHttpCacheStore` in the process's memory, of `limit` bytes of
  * bodies at most, the least recently used going first: what a network
  * handed no store keeps a page's own requests in.
@@ -343,7 +382,13 @@ export function cachedResponse(
     headers: keptHeaders(answer.headers),
     vary: names.map((n) => [n, n in request ? normal(request[n]) : null]),
   };
-  if (freshnessLifetime(head) <= 0 && !validates(head)) return null;
+  if (
+    freshnessLifetime(head) <= 0 &&
+    !validates(head) &&
+    staleWhileRevalidate(head) <= 0
+  ) {
+    return null;
+  }
   return { ...head, bytes: answer.bytes };
 }
 
