@@ -219,6 +219,8 @@ import {
   parseColor,
   parseLength,
   waitsForColor,
+  colorEnd,
+  colorFieldsOf,
 } from './values.js';
 import {
   CustomProps,
@@ -10594,7 +10596,12 @@ export class Cascade {
             computed[key] = q < 0.5 ? a[key] : b[key];
             continue;
           }
-          let value = interpolateField(key, a[key], b[key], q);
+          let value = interpolateField(
+            key,
+            colorEnd(a, key),
+            colorEnd(b, key),
+            q,
+          );
           if (value === undefined) {
             flips = true;
             break;
@@ -10612,7 +10619,11 @@ export class Cascade {
               value = added;
             }
           }
-          computed[key] = value;
+          // a colour with its source beside it, the `oklab()` a mix with
+          // no legacy colour at either end comes to (`colorFieldsOf`)
+          const colour = colorFieldsOf(key, value);
+          if (colour) Object.assign(computed, colour);
+          else computed[key] = value;
         }
         if (!flips && anchored) Object.assign(computed, anchored.patch);
         if (flips) {

@@ -40,6 +40,7 @@ import {
   splitCommas,
   splitValue,
   trimValue,
+  COLOR_SOURCES,
 } from './values.js';
 import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
@@ -3161,19 +3162,6 @@ const COLOR_PROPS: Record<string, keyof ComputedStyle> = {
   'text-decoration-color': 'textDecorationColor',
   '-webkit-text-fill-color': 'textFillColor',
 };
-
-/** The field each colour field `getComputedStyle` answers for keeps its
- *  source in (`ComputedStyle.colorSource`). */
-const COLOR_SOURCES: Partial<Record<keyof ComputedStyle, keyof ComputedStyle>> =
-  {
-    color: 'colorSource',
-    backgroundColor: 'backgroundColorSource',
-    borderTopColor: 'borderTopColorSource',
-    borderRightColor: 'borderRightColorSource',
-    borderBottomColor: 'borderBottomColorSource',
-    borderLeftColor: 'borderLeftColorSource',
-    outlineColor: 'outlineColorSource',
-  };
 
 /** The source fields `COLOR_SOURCES` names: what draws nothing, and changes
  *  in place with the colour beside it. */

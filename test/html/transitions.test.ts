@@ -15,6 +15,7 @@ import {
 } from '../../src/html/css/timeline.js';
 import { interpolateField } from '../../src/html/css/interpolate.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
+import { parseColor } from '../../src/html/css/values.js';
 import {
   copyStyle,
   initialStyle,
@@ -1238,4 +1239,41 @@ test('a font size in transition is the size an em of the element measures, and a
   assert.ok(half > 0 && half < 40, `follows its parent's: ${half}`);
   await doc.at(400);
   assert.strictEqual(doc.style('i').height, 0, 'and ends where it ends');
+});
+
+test('a transition between colours runs in Oklab where either end is no legacy sRGB colour, and reads as an oklab()', async (t) => {
+  // CSS Color 4, 12.4: a mix keeps a form of its own, so it and an `rgb()`
+  // interpolate in Oklab, premultiplied, and so does a `color()`
+  const doc = await holding(
+    t,
+    '<style>#a { color: black; height: 10px;' +
+      ' background-color: color-mix(in srgb, white 50%, currentcolor);' +
+      ' transition: background-color 160ms linear }' +
+      ' #a:hover { background-color: rgb(0, 255, 0) }' +
+      ' #b { height: 10px; background-color: #000;' +
+      ' transition: background-color 160ms linear }' +
+      ' #b:hover { background-color: #fff }</style>' +
+      '<div id="a">a</div><div id="b">b</div>',
+  );
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  const a = doc.style('a');
+  assert.match(
+    String(a.backgroundColorSource),
+    /^oklab\(0\.73\d+ -0\.11\d+ 0\.08\d+\)$/,
+  );
+  assert.strictEqual(
+    parseColor(String(a.backgroundColorSource)),
+    a.backgroundColor,
+  );
+  await doc.at(400);
+  assert.strictEqual(doc.style('a').backgroundColor, '#00ff00');
+  // two legacy colours stay in sRGB, with no form of their own
+  doc.hover('b');
+  await act();
+  await doc.at(animationClock.now() + 80);
+  const b = doc.style('b');
+  assert.strictEqual(b.backgroundColorSource, null);
+  assert.strictEqual(b.backgroundColor, '#808080');
 });

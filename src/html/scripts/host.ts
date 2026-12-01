@@ -960,8 +960,9 @@ export interface HandleInternals {
     element: Element | null,
     subtree: boolean,
   ): CssTransitionInfo[];
-  /** A page set where a CSS transition is (`HtmlViewNode.seekTransition`). */
-  seekTransition(key: number, currentTime: number): void;
+  /** A page set where a CSS transition is, and whether its effect fills
+   *  forwards (`HtmlViewNode.seekTransition`). */
+  seekTransition(key: number, currentTime: number, holds?: boolean): void;
   /** And a CSS animation, held there where the page paused it
    *  (`HtmlViewNode.seekAnimation`). */
   seekAnimation(
@@ -9826,7 +9827,7 @@ export class DomHost {
         );
       }
       case 'seekTransition':
-        this._handle.seekTransition?.(Number(a), Number(b));
+        this._handle.seekTransition?.(Number(a), Number(b), c === true);
         return null;
       case 'cancelCss':
         this._handle.cancelCss?.(

@@ -13989,11 +13989,11 @@ export class HtmlViewNode extends Node {
 
   /** A page set where a CSS transition's time is (`CSSTransition`'s
    *  `currentTime`, in milliseconds): it runs from there, restyled at the
-   *  next frame. */
-  seekTransition(key: number, currentTime: number): void {
+   *  next frame, and holding its end where its effect fills forwards. */
+  seekTransition(key: number, currentTime: number, holds = false): void {
     if (!this._animating()) return;
     this._timeline.now = animationClock.now();
-    if (!this._timeline.seekTransition(key, currentTime)) return;
+    if (!this._timeline.seekTransition(key, currentTime, holds)) return;
     this._scheduleFrame();
   }
 
