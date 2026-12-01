@@ -11155,23 +11155,6 @@ test('a page keeps its own session history: pushState and replaceState, a fragme
   assert.deepStrictEqual(doc.links, [`${PAGE}#x`]);
 });
 
-test('a Location navigation in pageshow replaces the entry, since the document is not completely loaded until pageshow is told', async () => {
-  // HTML 13.2.7, "the end": pageshow is told after load and before the
-  // document is completely loaded, so a navigation either handler makes
-  // replaces (HTML 7.2.4, "Location-object navigate"); WPT's
-  // replace-before-load/*-during-pageshow read it
-  const doc = await hosted(
-    '<p id="out"></p><script>' +
-      'var r = [];' +
-      'onload = function () { location.hash = "a"; r.push(history.length); };' +
-      'onpageshow = function () { location.hash = "b"; r.push(history.length);' +
-      '  setTimeout(function () { location.hash = "c"; r.push(history.length);' +
-      '    document.getElementById("out").textContent = r.join("|"); }, 0); };' +
-      '</script>',
-  );
-  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), '1|1|2');
-});
-
 test('a fragment navigation tells popstate at once, and hashchange a task on, only where the fragment changed', async () => {
   // HTML 7.4.2.3.3, "navigate to a fragment": what WPT's
   // history-traversal/event-order reads

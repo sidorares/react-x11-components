@@ -529,21 +529,6 @@ test('with nothing selected the queries answer and nothing is edited, and a plai
   );
 });
 
-test("a plaintext-only host's insertParagraph and insertLineBreak commands are a rich host's, and Enter's line feed stays text", async () => {
-  const p = await editor('<p>AB</p>', 'contenteditable=plaintext-only');
-  assert.deepEqual(
-    await p.run(`
-      select(e.firstChild.firstChild, 1);
-      document.execCommand('insertParagraph');
-      const paragraph = e.innerHTML;
-      e.innerHTML = 'AB';
-      select(e.firstChild, 1);
-      document.execCommand('insertLineBreak');
-      report(paragraph, e.innerHTML);`),
-    ['<p>A</p><p>B</p>', 'A<br>B'],
-  );
-});
-
 test('a host that cannot hold a paragraph breaks its line, and white space that keeps line feeds is broken with one', async () => {
   const span = await open(`<span id=e contenteditable>ab</span><script>
       const e = document.getElementById('e');

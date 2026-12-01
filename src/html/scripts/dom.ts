@@ -333,7 +333,6 @@ export function installDom(
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
     'info',
-    'mediaType',
     'typedNumber',
     'longhands',
     'opaqueSrcdoc',
@@ -414,7 +413,6 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
-    'rememberSizes',
     'offset',
     'computed',
     'computedShorthands',
@@ -18671,124 +18669,6 @@ export function installDom(
       data[o + 2] = toLinear ? b * 255 : encoded(b);
     }
   };
-  /** A half float's precision, where the runtime has one, else a float's. */
-  const halfRound: (x: number) => number =
-    typeof (Math as Any).f16round === 'function'
-      ? (Math as Any).f16round
-      : Math.fround;
-  /** An encoded channel, 0 to 1 and past either end, as linear light: the
-   *  transfer function extended to negative values by symmetry, as an
-   *  extended-range canvas has it (CSS Color 4, 10.2). */
-  const linearExtended = (c: number): number => {
-    const a = Math.abs(c);
-    const l = a <= 0.04045 ? a / 12.92 : ((a + 0.055) / 1.055) ** 2.4;
-    return c < 0 ? -l : l;
-  };
-  const encodedExtended = (x: number): number => {
-    const a = Math.abs(x);
-    const e = a <= 0.0031308 ? 12.92 * a : 1.055 * a ** (1 / 2.4) - 0.055;
-    return x < 0 ? -e : e;
-  };
-  /** One colour's three channels, 0 to 1 and unclamped, from one
-   *  predefined colour space into another, in place (`convertPixels`'s
-   *  arithmetic, with nothing clipped). */
-  const convertColour = (rgb: number[], from: string, to: string): void => {
-    if (from === to) return;
-    const p3 = (space: string) => space.startsWith('display-p3');
-    let [r, g, b] = from.endsWith('-linear') ? rgb : rgb.map(linearExtended);
-    const m = p3(from) === p3(to) ? null : p3(from) ? P3_TO_SRGB : SRGB_TO_P3;
-    if (m) {
-      [r, g, b] = [
-        m[0] * r + m[1] * g + m[2] * b,
-        m[3] * r + m[4] * g + m[5] * b,
-        m[6] * r + m[7] * g + m[8] * b,
-      ];
-    }
-    const out = to.endsWith('-linear')
-      ? [r, g, b]
-      : [r, g, b].map(encodedExtended);
-    rgb[0] = out[0];
-    rgb[1] = out[1];
-    rgb[2] = out[2];
-  };
-  /**
-   * What a `float16` context keeps of what is put in it (HTML 4.12.5.1.1:
-   * its bitmap's channels are half floats, unclamped): the image's pixels
-   * in the canvas's space, at that precision, beside the bytes the canvas
-   * is drawn from (`CanvasState.wide`).
-   */
-  const putWide = (
-    state: CanvasState,
-    image: Any,
-    space: string,
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    ox: number,
-    oy: number,
-  ): void => {
-    const n = state.width * state.height * 4;
-    const f = new Float32Array(n);
-    for (let i = 3; i < n; i += 4) f[i] = NaN;
-    const data = image.data;
-    const bytes = data instanceof Uint8ClampedArray;
-    const rgb = [0, 0, 0];
-    for (let row = y0; row < y1; row += 1) {
-      for (let col = x0; col < x1; col += 1) {
-        const from = (row * image.width + col) * 4;
-        const to = ((row + oy) * state.width + col + ox) * 4;
-        for (let k = 0; k < 3; k += 1) {
-          rgb[k] = bytes ? data[from + k] / 255 : Number(data[from + k]);
-        }
-        convertColour(rgb, image.colorSpace, space);
-        f[to] = halfRound(rgb[0]);
-        f[to + 1] = halfRound(rgb[1]);
-        f[to + 2] = halfRound(rgb[2]);
-        f[to + 3] = bytes ? data[from + 3] / 255 : Number(data[from + 3]);
-      }
-    }
-    state.wide = { of: state.data, f };
-  };
-  /** What `putWide` kept, read back into an `ImageData` of bytes in the
-   *  space it asks for, where it is still the canvas's. */
-  const readWide = (
-    state: CanvasState,
-    out: Any,
-    space: string,
-    into: string,
-    x: number,
-    y: number,
-  ): void => {
-    const wide = state.wide;
-    if (
-      !wide ||
-      wide.of !== state.data ||
-      !(out.data instanceof Uint8ClampedArray)
-    ) {
-      return;
-    }
-    const rgb = [0, 0, 0];
-    for (let row = 0; row < out.height; row += 1) {
-      const py = y + row;
-      if (py < 0 || py >= state.height) continue;
-      for (let col = 0; col < out.width; col += 1) {
-        const px = x + col;
-        if (px < 0 || px >= state.width) continue;
-        const from = (py * state.width + px) * 4;
-        if (Number.isNaN(wide.f[from + 3])) continue;
-        rgb[0] = wide.f[from];
-        rgb[1] = wide.f[from + 1];
-        rgb[2] = wide.f[from + 2];
-        convertColour(rgb, space, into);
-        const to = (row * out.width + col) * 4;
-        out.data[to] = Math.round(rgb[0] * 255);
-        out.data[to + 1] = Math.round(rgb[1] * 255);
-        out.data[to + 2] = Math.round(rgb[2] * 255);
-        out.data[to + 3] = Math.round(wide.f[from + 3] * 255);
-      }
-    }
-  };
   /** The colour space a source of pixels is in: a canvas's context's, and
    *  sRGB for an image, a video and an `ImageBitmap`. */
   const spaceOf = (source: Any): string => {
@@ -19015,12 +18895,6 @@ export function installDom(
     /** Whether its 2d context was made with `alpha: false` (HTML
      *  4.12.5.1.1): every pixel is opaque, black where nothing is drawn. */
     opaque?: boolean;
-    /** What a `float16` context's `putImageData` put, as the canvas's
-     *  space has it unclamped and at half-float precision, four floats a
-     *  pixel and a NaN alpha where nothing was put (`putWide`): what
-     *  `getImageData` reads back there, as long as nothing else drew. The
-     *  bitmap itself is bytes; this is the part of it a page can tell. */
-    wide?: { of: Uint8ClampedArray; f: Float32Array } | null;
     /** SPIKE: commands for the host's native context, where there is one. */
     rec?: Any[][] | null;
     nid?: number;
@@ -19350,8 +19224,6 @@ export function installDom(
     x1: number,
     y1: number,
   ): void => {
-    // what was put at float precision is what is there no more
-    state.wide = null;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
@@ -20218,7 +20090,6 @@ export function installDom(
         );
       }
       convertPixels(out.data, space, into);
-      readWide(state, out, space, into, x, y);
       return out;
     }
     putImageData(
@@ -20275,7 +20146,6 @@ export function installDom(
       const x1 = Math.min(x + w, state.width - ox);
       const y1 = Math.min(y + h, state.height - oy);
       if (x1 <= x0 || y1 <= y0) return;
-      const given = image;
       // an image of another colour space is put as the canvas stores it
       if (image.colorSpace !== this._settings.colorSpace) {
         const data = new Uint8ClampedArray(image.data);
@@ -20329,19 +20199,6 @@ export function installDom(
         );
       }
       markCanvas(this._canvas, state, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
-      if (this._settings.colorType === 'float16') {
-        putWide(
-          state,
-          given,
-          this._settings.colorSpace,
-          x0,
-          y0,
-          x1,
-          y1,
-          ox,
-          oy,
-        );
-      }
     }
     drawImage(source: Any, ...args: Any[]): void {
       const where = `Failed to execute 'drawImage' on '${
@@ -28863,9 +28720,7 @@ export function installDom(
       return this.characterSet;
     }
     get contentType(): string {
-      // a frame's document for an image, a media file or text is HTML that
-      // shows it, and says the type of what it shows (HTML 7.5.5, 7.5.6)
-      return this._type ?? (String(call('mediaType', this._id)) || 'text/html');
+      return this._type ?? 'text/html';
     }
     get inputEncoding(): string {
       return this.characterSet;
@@ -40282,6 +40137,10 @@ export function installDom(
       (a, b) => cmpKey(a.key, b.key) || cmpKey(a.primaryKey, b.primaryKey),
     );
   };
+  /** The indexes a step of their transaction has yet to fill
+   *  (`createIndex`): a write asked before the index was made does not
+   *  check it. */
+  const IDB_POPULATING = new WeakSet<IdbIndex>();
   const storeEntries = (store: IdbStore): Any[] =>
     store.records.map((r) => ({
       key: r.key,
@@ -40428,6 +40287,9 @@ export function installDom(
     readonly mode: string;
     readonly durability = 'default';
     error: Any = null;
+    /** Its requests in order, and the steps of its own between them — a
+     *  new index filled — which have no request, and abort it where they
+     *  throw. */
     _queue: { request: Any; op: () => Any }[] = [];
     _finished = false;
     _scheduled = false;
@@ -40663,7 +40525,14 @@ export function installDom(
       while (asked > 0 && this._queue.length && !this._finished) {
         asked -= 1;
         const { request, op } = this._queue.shift()!;
-        this._answer(request, op);
+        if (request) this._answer(request, op);
+        else {
+          try {
+            op();
+          } catch (error) {
+            this._abort(error);
+          }
+        }
       }
       if (this._finished) return;
       if (this._queue.length) {
@@ -40782,6 +40651,7 @@ export function installDom(
       setTimer(
         () => {
           for (const { request } of pending) {
+            if (!request) continue;
             request._done = true;
             request._result = undefined;
             request._error = new DOMException(
@@ -40939,7 +40809,7 @@ export function installDom(
           );
         }
         for (const index of data.indexes.values()) {
-          if (!index.unique) continue;
+          if (!index.unique || IDB_POPULATING.has(index)) continue;
           for (const ik of indexKeys(index, clone)) {
             const taken = data.records.some(
               (r) =>
@@ -41047,6 +40917,33 @@ export function installDom(
         multiEntry: !!options?.multiEntry,
       };
       data.indexes.set(indexName, index);
+      // filled as a step of the transaction after what was asked before
+      // it (IndexedDB 3, 4.5): records those writes store are in it, and
+      // where two of them share a key a unique index aborts the upgrade
+      // with a ConstraintError, after their successes
+      if (index.unique) {
+        IDB_POPULATING.add(index);
+        const tx = this._tx;
+        tx._queue.push({
+          request: null,
+          op: () => {
+            IDB_POPULATING.delete(index);
+            const store = tx._db._data.stores.get(this._name);
+            if (!store || store.indexes.get(index.name) !== index) return;
+            const entries = indexEntries(store, index);
+            for (let i = 1; i < entries.length; i += 1) {
+              if (cmpKey(entries[i - 1].key, entries[i].key) === 0) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          },
+        });
+        tx._settling = false;
+        tx._schedule();
+      }
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
@@ -43487,9 +43384,6 @@ export function installDom(
    * is what moves the boxes.
    */
   const updateResizeObservers = (): void => {
-    // the last remembered sizes are taken at the same step (CSS Sizing 4,
-    // 5.4), and only where a style has asked for one
-    call('rememberSizes');
     if (!resizing.size) {
       if (resizeLooked) {
         resizeLooked = '';
@@ -50473,10 +50367,9 @@ export function installDom(
   };
   /** The editing host the selection is in, where it is `plaintext-only`:
    *  one that edits text alone, which the editing specification knows
-   *  nothing of. Its deletes, and the paragraphs and line breaks a command
-   *  inserts, are the specification's, as a rich host's are; the text and
-   *  the line feeds a key puts in are text; and it has no formatting, as
-   *  Chromium has it. */
+   *  nothing of. Its deletes are the specification's, which join blocks as
+   *  a rich host's do; its inserts are the text and the line feeds a key
+   *  puts in; and it has no formatting, as Chromium has it. */
   const plainHost = (): Any => {
     const node = selection.anchorNode;
     const host = node ? editingHostOf(node) : null;
@@ -50490,13 +50383,8 @@ export function installDom(
   const PLAIN_COMMANDS: Record<string, (host: Any, value: string) => void> = {
     delete: (host, value) => void richCommand('delete', value),
     forwarddelete: (host, value) => void richCommand('forwarddelete', value),
-    // a command's paragraph and line break are a rich host's, as Chromium
-    // and Gecko make them (WPT's plaintext-only/insertParagraph and
-    // insertLineBreak): a key's stay the line feed it types
-    insertlinebreak: (host, value) =>
-      void richCommand('insertlinebreak', value),
-    insertparagraph: (host, value) =>
-      void richCommand('insertparagraph', value),
+    insertlinebreak: (host) => edit(host, 'insertLineBreak', null, null, false),
+    insertparagraph: (host) => edit(host, 'insertParagraph', null, null, false),
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
@@ -55323,11 +55211,10 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatch(windowTarget, ev);
+      completelyLoaded = true;
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
-      // its frame's `load` too, as every browser has it (`__shown`); it is
-      // completely loaded only once `pageshow` was told, so a navigation
-      // a handler of either makes replaces its entry
+      // its frame's `load` too, as every browser has it (`__shown`)
       if (!framed) pageShown();
     }
     return true;
@@ -55339,20 +55226,18 @@ export function installDom(
   });
   /** `pageshow`, not persisted, where the document is not shown yet. */
   const pageShown = (): void => {
-    if (!document._pageShowing && !document._unloaded) {
-      document._pageShowing = true;
-      dispatch(
-        windowTarget,
-        asTrusted(
-          new PageTransitionEvent('pageshow', {
-            persisted: false,
-            bubbles: true,
-            cancelable: true,
-          }),
-        ),
-      );
-    }
-    completelyLoaded = true;
+    if (document._pageShowing || document._unloaded) return;
+    document._pageShowing = true;
+    dispatch(
+      windowTarget,
+      asTrusted(
+        new PageTransitionEvent('pageshow', {
+          persisted: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
   };
 
   // the host is about to leave the document: whether it may
