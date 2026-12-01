@@ -35745,6 +35745,8 @@ export function installDom(
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
             destination: str(request?.destination ?? ''),
+            // what outlives the document that made it (Fetch 2.2.5)
+            ...(probe._keepalive ? { keepalive: true } : {}),
           }),
         );
       };
