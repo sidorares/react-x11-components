@@ -414,6 +414,7 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
+    'contentVisibility',
     'rememberSizes',
     'offset',
     'computed',
@@ -1251,6 +1252,19 @@ export function installDom(
     }
     get persisted(): boolean {
       return this._persisted;
+    }
+  }
+  /** `contentvisibilityautostatechange` (CSS Containment 2, 4.1.2): a
+   *  `content-visibility: auto` element started or stopped skipping what
+   *  it holds. */
+  class ContentVisibilityAutoStateChangeEvent extends Event {
+    declare _skipped: boolean;
+    constructor(type: string, init: Any = {}) {
+      super(type, init);
+      keptBy(this, '_skipped', !!init?.skipped);
+    }
+    get skipped(): boolean {
+      return this._skipped;
     }
   }
   /** `storage` (HTML 12.2.4): what another document of the origin changed
@@ -12204,6 +12218,10 @@ export function installDom(
       quiet: boolean,
       behavior?: Any,
     ): void {
+      // what a `content-visibility: auto` element skips is laid out to be
+      // scrolled to, and the element relevant to the user (CSS Containment
+      // 2, 4.1.1)
+      call('revealSkipped', this._id);
       const place = (
         how: string,
         top: number,
@@ -20757,13 +20775,22 @@ export function installDom(
       const raw = call(
         'canvasFilterRun',
         this._state.filter,
-        `${w},${h},${this._state[FONT_SIZE]}`,
+        // and where the layer is on which canvas, for a `url()`'s
+        // `<filter>`: an `OffscreenCanvas` is in no document to have one
+        `${w},${h},${this._state[FONT_SIZE]},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${x0},${y0},${width},${height}`,
         base64OfBytes(new Uint8Array(part.buffer)),
       );
+      // what it drew tells what no page may read, so the canvas is no
+      // longer origin-clean (`_canvasFilterSteps`)
+      if (typeof raw === 'string' && raw.startsWith('!')) {
+        state.tainted = true;
+      }
       const filtered =
         typeof raw === 'string'
           ? (() => {
-              const b = bytesOfBase64(raw);
+              const b = bytesOfBase64(raw.replace(/^!/, ''));
               return new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
             })()
           : part;
@@ -31985,6 +32012,7 @@ export function installDom(
     'beforeinput',
     'beforetoggle',
     'cancel',
+    'contentvisibilityautostatechange',
     'keydown',
     'keyup',
     'keypress',
@@ -43244,6 +43272,10 @@ export function installDom(
    * the answer moved (`DomHost.renderingMoved`).
    */
   const updateIntersections = (time: number): void => {
+    // which `content-visibility: auto` elements are relevant to the user is
+    // decided at the same step as the intersections (CSS Containment 2,
+    // 4.1.1)
+    call('contentVisibility');
     if (!intersecting.size) {
       if (intersectionsAsked) {
         intersectionsAsked = false;
@@ -51924,6 +51956,7 @@ export function installDom(
     ErrorEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    ContentVisibilityAutoStateChangeEvent,
     StorageEvent,
     CookieStore,
     BeforeUnloadEvent,
@@ -56466,6 +56499,14 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'contentvisibilityautostatechange') {
+        const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
+          skipped: e.name === 'skipped',
+        });
+        change.isTrusted = true;
+        dispatch(target, change);
+        continue;
+      }
       const ev = String(e.type).startsWith('animation')
         ? new AnimationEvent(e.type, {
             bubbles: true,

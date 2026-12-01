@@ -6784,7 +6784,7 @@ function standsUpright(style: ComputedStyle): boolean {
   return (
     (style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr') &&
-    (style.textOrientation === 'upright' || style.textCombineUpright)
+    (style.textOrientation === 'upright' || style.textCombineUpright !== 'none')
   );
 }
 
@@ -7906,11 +7906,15 @@ function uprightItems(
     if (
       mode === 'horizontal-tb' ||
       mode === 'sideways-rl' ||
-      mode === 'sideways-lr' ||
-      style.textOrientation === 'sideways'
+      mode === 'sideways-lr'
     ) {
       continue;
     }
+    if (style.textCombineUpright !== 'none' && item.run.text) {
+      items[i] = combinedItem(item, fonts, fontOf(style));
+      continue;
+    }
+    if (style.textOrientation === 'sideways') continue;
     const pieces = uprightPieces(
       item,
       style.textOrientation === 'upright',
@@ -7922,6 +7926,107 @@ function uprightItems(
     i += pieces.length - 1;
   }
 }
+
+/**
+ * A run `text-combine-upright` combines (CSS Writing Modes 4, 9.1): one
+ * upright cell of an em, as an upright character is, its text laid out
+ * across the page in it, a composition no line breaks inside. Text wider
+ * than an em is compressed first by the face's own narrower forms, half,
+ * third and quarter widths (`hwid`, `twid`, `qwid`), the first that fits,
+ * as Chrome and Firefox compress it (9.1.1); what no form fits is set
+ * smaller, since ntk draws no glyph scaled across. `letter-spacing` does
+ * not apply inside it.
+ */
+function combinedItem(
+  item: Extract<Item, { kind: 'text' }>,
+  fonts: FontsLike,
+  face: Face,
+): Extract<Item, { kind: 'text' }> {
+  const text = item.run.text;
+  const em = item.run.size ?? 16;
+  let units = 0;
+  for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
+  // the cell is an em along the line however wide the text is: spaced
+  // apart, or together, by what is left, and again by what the engine's
+  // spacing came to past an em, which it rounds. Its hair is taken off,
+  // not added as an upright character's is, since a line's part is
+  // rounded up to a 64th of a pixel (`PARAGRAPH_FIT`), and an em and a
+  // hair would come to a 64th more than the em an upright glyph takes
+  const per = Math.max(1, units);
+  const plain: TextRun = { ...item.run, text };
+  const width = (spacing: number) =>
+    fonts.layout([{ ...plain, letterSpacing: spacing }], face, {}).width;
+  let spacing = (em - width(0)) / per;
+  spacing += (em - width(spacing)) / per;
+  const run: TextRun = {
+    ...plain,
+    letterSpacing: spacing - HAIR,
+    nowrap: item.box,
+  };
+  setUpright(run, combinedGlyph(fonts, item.run, text));
+  return { ...item, run };
+}
+
+/** A combined text laid out across the page as it is drawn, in the
+ *  first of the face's width forms it fits an em in. Kept per face and
+ *  text, as an upright character's glyph is. */
+function combinedGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  text: string,
+): TextLayoutLike {
+  let kept = COMBINED.get(fonts);
+  if (!kept) COMBINED.set(fonts, (kept = new Map()));
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${text}`;
+  const cached = kept.get(key);
+  if (cached) return cached;
+  const em = run.size ?? 16;
+  const face = {
+    family: run.family,
+    size: run.size,
+    weight: run.weight,
+    style: run.style,
+    color: run.color,
+  };
+  const set = (
+    features: Record<string, number>,
+    size = run.size,
+    chars = text,
+  ) =>
+    fonts.layout(
+      [
+        {
+          ...face,
+          size,
+          text: chars,
+          features: { ...run.features, ...features },
+        },
+      ],
+      { ...face, size },
+      {},
+    );
+  const fits = (layout: TextLayoutLike) => layout.width <= em + 0.5;
+  const compress = (chars: string): TextLayoutLike | null => {
+    for (const form of [null, 'hwid', 'twid', 'qwid']) {
+      const tried = set(form ? { [form]: 1 } : {}, run.size, chars);
+      if (fits(tried)) return tried;
+    }
+    return null;
+  };
+  // and full-width forms as the half-width ones they stand for, whose
+  // narrower forms a face has (9.1.1's "full-width" glyphs)
+  const half = text.replace(/[\uff01-\uff5e]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) - 0xfee0),
+  );
+  const glyph =
+    compress(text) ??
+    (half !== text ? compress(half) : null) ??
+    set({}, (em * em) / set({}).width);
+  kept.set(key, glyph);
+  return glyph;
+}
+
+const COMBINED = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
 
 /** Whether a code point goes with the character before it: a combining
  *  mark, a variation selector, a joiner or what it joins, a skin tone. */

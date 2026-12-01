@@ -13217,10 +13217,7 @@ export function intrinsicContained(
 /** Whether `content-visibility` skips what a box holds, which is when its
  *  last remembered size stands for its `contain-intrinsic-size`. */
 function skipsItsContents(box: Box): boolean {
-  return (
-    box.style.contentVisibility === 'hidden' &&
-    containmentApplies(box, CONTAIN_SIZE)
-  );
+  return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 
 /** Whether a box's layout width is along its element's lines: its writing
