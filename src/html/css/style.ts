@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
@@ -5694,22 +5695,19 @@ export function applyDeclaration(
       return;
     }
     case 'white-space': {
-      const v = value.trim().toLowerCase();
-      if (
-        v === 'normal' ||
-        v === 'nowrap' ||
-        v === 'pre' ||
-        v === 'pre-wrap' ||
-        v === 'pre-line'
-      ) {
-        style.whiteSpace = v;
-        style.breakSpaces = false;
-      } else if (v === 'break-spaces') {
-        // `pre-wrap` whose spaces take room at a line's end rather than
-        // hanging past it (`breakSpaces`)
-        style.whiteSpace = 'pre-wrap';
-        style.breakSpaces = true;
-      }
+      // its three longhands' keywords (`white-space.ts`); `white-space-trim`
+      // lays nothing out, and `preserve-spaces` keeps the spaces as
+      // `preserve` does
+      const parts = parseWhiteSpace(value);
+      if (!parts) return;
+      const collapse =
+        parts.collapse === 'collapse' || parts.collapse === 'preserve-breaks'
+          ? parts.collapse
+          : 'preserve';
+      style.whiteSpace = whiteSpaceOf(collapse, parts.wrap);
+      // `pre-wrap` whose spaces take room at a line's end rather than
+      // hanging past it (`breakSpaces`)
+      style.breakSpaces = parts.collapse === 'break-spaces';
       return;
     }
     // a word is cut inside itself only where the style says it may be:
