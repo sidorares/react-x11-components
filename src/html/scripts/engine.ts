@@ -78,6 +78,7 @@ import { installResourceTiming } from './resource-timing.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
+import { installSanitizer } from './sanitizer.js';
 import { installClipboard } from './clipboard.js';
 import { installNotifications } from './notifications.js';
 import { installWindows } from './windows.js';
@@ -427,6 +428,7 @@ const INSTALL = `(function () {
   const pathData = (${installPathData.toString()});
   const worklets = (${installWorklets.toString()});
   const trustedTypes = (${installTrustedTypes.toString()});
+  const sanitizer = (${installSanitizer.toString()});
   const resourceTiming = (${installResourceTiming.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
@@ -434,7 +436,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, resourceTiming, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, named, worker, stackNatives);
 })()`;
 
 /**

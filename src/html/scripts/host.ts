@@ -85,6 +85,8 @@ import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
 import type { AdoptedSheet } from '../dom.js';
+import { sanitizeNodes } from '../sanitize.js';
+import type { SanitizerConfigData } from '../sanitize.js';
 import {
   HtmlSource,
   ShadowRoot,
@@ -6782,7 +6784,10 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        const kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true);
+        // sanitized before any of it is in the document, where a sanitizer
+        // was named (HTML 8.6, "sanitize")
+        if (typeof d === 'string') kids = this._sanitized(kids, d);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -8025,8 +8030,19 @@ export class DomHost {
           ),
         );
       }
-      case 'parseDocument':
-        return this.idOf(this._documentOf(text(a)));
+      case 'parseDocument': {
+        const doc = this._documentOf(text(a));
+        if (typeof b === 'string') {
+          const kept = this._sanitized(doc.children, b);
+          doc.children.splice(0, doc.children.length, ...kept);
+          kept.forEach((kid, i) => {
+            kid.parent = doc;
+            kid.prev = kept[i - 1] ?? null;
+            kid.next = kept[i + 1] ?? null;
+          });
+        }
+        return this.idOf(doc);
+      }
       // a frame's document opened for writing: what the frame was loading
       // goes no further, and holds no `load` of the page's
       // what a script writes into a frame's document it opened, and its
@@ -14067,6 +14083,22 @@ export class DomHost {
       declarative,
       context instanceof Element ? context : null,
     );
+  }
+
+  /** What a parse made, sanitized by a configuration the page's realm made
+   *  canonical and checked (`sanitizer.ts`, `../sanitize.ts`): a template's
+   *  contents and a declarative shadow root among it. */
+  private _sanitized(nodes: ChildNode[], json: string): ChildNode[] {
+    let config: SanitizerConfigData;
+    try {
+      config = JSON.parse(json) as SanitizerConfigData;
+    } catch {
+      return nodes;
+    }
+    // a template's contents are its children here, which the walk takes
+    return sanitizeNodes(nodes, config, {
+      shadowRootOf: (el) => shadowRootOf(el),
+    });
   }
 
   /**
