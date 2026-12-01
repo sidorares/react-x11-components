@@ -10202,6 +10202,7 @@ export class HtmlViewNode extends Node {
       const own = this._highlightPseudo(element, key);
       return own ? cssomStyle(own, this._scale, null) : null;
     }
+    if (pseudo === 'marker') return this._markerComputed(tree, element, style);
     // a file input's button, which the widget is handed, and of anything
     // else with none the element's own, as before
     const button =
@@ -10669,7 +10670,9 @@ export class HtmlViewNode extends Node {
           : pseudo === 'before' || pseudo === 'after'
             ? (this._cascade?.pseudoComputedStyle(element, pseudo, style) ??
               style)
-            : null;
+            : pseudo === 'marker' && this._cascade
+              ? this._cascade.markerComputedStyle(element, style)
+              : null;
     return own ? (own.custom?.get(name) ?? '') : null;
   }
 
@@ -13545,6 +13548,40 @@ export class HtmlViewNode extends Node {
     translate(stand, box.x - stand.x, box.y - stand.y);
     stand.parent = box.parent;
     return side;
+  }
+
+  /**
+   * A `::marker`'s style as a page reads it (CSS Pseudo 4, 3): its rules'
+   * over its element's (`Cascade.markerComputedStyle`), an inside one
+   * `inline` and an outside one `block`, as Chrome answers, and an outside
+   * one's size its box's — its text and the gap after it, or its image —
+   * `auto` where it has none.
+   */
+  private _markerComputed(
+    tree: BoxTree,
+    element: Element,
+    style: ComputedStyle,
+  ): Record<string, string> {
+    const own = this._cascade!.markerComputedStyle(element, style);
+    const read = cssomStyle(own, this._scale, null);
+    const inside = style.listStylePosition === 'inside';
+    read.display = inside ? 'inline' : 'block';
+    const marker = inside ? null : this._boxOf(tree, element)?.marker;
+    let size: [number, number] | null = null;
+    if (marker?.image) size = [marker.image.width, marker.image.height];
+    else if (marker?.layout && marker.text) {
+      // its x is off the item's edge by the gap after it, which is its box's
+      const box = this._boxOf(tree, element)!;
+      const width =
+        style.direction === 'rtl'
+          ? marker.x + marker.layout.width - (box.x + box.width)
+          : box.x - marker.x;
+      size = [width, marker.layout.height];
+    }
+    const px = (n: number) => `${Math.round((n / this._scale) * 100) / 100}px`;
+    read.width = size ? px(size[0]) : 'auto';
+    read.height = size ? px(size[1]) : 'auto';
+    return read;
   }
 
   private _boxOf(tree: BoxTree, element: Element): Box | null {

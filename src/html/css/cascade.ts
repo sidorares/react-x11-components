@@ -9347,6 +9347,29 @@ export class Cascade {
       c.declarations.some((d) => SETS_NUMERIC.has(d.prop)),
     );
     if (!figures) out.fontVariantNumeric = MARKER_NUMERIC;
+    // and it is set in from nowhere: the same sheet's `text-indent: 0`
+    const indented = candidates.some((c) =>
+      c.declarations.some((d) => d.prop === 'text-indent'),
+    );
+    if (!indented) out.textIndent = 0;
+    return out;
+  }
+
+  /**
+   * A `::marker`'s computed style as `getComputedStyle` reads it: its rules'
+   * (`markerStyle`), or where none reaches it the style it would be made
+   * with all the same — its element's inherited, under the HTML style
+   * sheet's `::marker` rule, whose `unicode-bidi`, `text-transform` and
+   * `font-variant-numeric` `markerStyle` stands in for.
+   */
+  markerComputedStyle(el: Element, style: ComputedStyle): ComputedStyle {
+    const own = this.markerStyle(el, style);
+    if (own) return own;
+    const out = this._computeStyle(el, style, false, []);
+    out.unicodeBidi = 'isolate';
+    out.textTransform = 'none';
+    out.fontVariantNumeric = MARKER_NUMERIC;
+    out.textIndent = 0;
     return out;
   }
 

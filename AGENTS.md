@@ -4196,6 +4196,15 @@ answer for no box asks the same. That is asked only of an element with a
 transform: a page reads the styles of a closed dialog's contents by the
 thousand, and each read would walk the ancestors.
 
+**A `::marker` reads as its own style, not its item's** (`_markerComputed`,
+`Cascade.markerComputedStyle`): its rules', or with none the style it would
+be made with, under the HTML sheet's `::marker` rule, whose `unicode-bidi`,
+`text-transform`, `font-variant-numeric` and `text-indent` `markerStyle`
+stands in for. Its `display` is `inline` inside and `block` outside, as
+Chrome answers, and an outside one's size is its box's, `auto` where it has
+none. **A pseudo-element a page may name to `getComputedStyle` joins
+`computedPseudo`**, or the host hands the element's own style back for it.
+
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
 `settleAlign`, `settleClamp` and a position option write over; the words a
@@ -9507,6 +9516,11 @@ specificity than it is written with, since it counts none: a
 asks for a custom highlight's rules goes through `_matchHighlight`**, or a
 highlight no rule names is drawn as text with no look, where the universal
 rule gives it one. `::highlight(\*)` is the highlight named `*`.
+A highlight's band, the selection's as much as a custom one's, has each of
+its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
+inline box's background has: a width rounded up from a rounded left ran a
+column past the same text's background in a span, and every reftest that
+draws a highlight's reference as one failed by that column.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
