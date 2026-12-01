@@ -71,6 +71,7 @@ import {
   cachedResponse,
   conditionalHeaders,
   freshFor,
+  revalidatesBehind,
   freshened,
   headerOf,
   isFresh,
@@ -740,6 +741,8 @@ export class HtmlNetwork {
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
   private _clearedAt = -Infinity;
+  /** The keys a `stale-while-revalidate` revalidation is under way for. */
+  private readonly _revalidating = new Set<string>();
   private _sizes = new Map<string, number>();
   private _bytes = 0;
   private _limit: number;
@@ -1879,13 +1882,57 @@ export class HtmlNetwork {
     nextHop?: (url: string) => string | null,
     /** What it is timed on (`ResourceRequest.timing`). */
     clock?: ResourceClock,
+    /** The revalidation a `stale-while-revalidate` set going behind a
+     *  stale response: the server is asked, whatever is kept. */
+    background = false,
   ): Promise<Obtained> {
     const had = candidate ?? (await this._stored(key));
     // asked for before a hard reload: neither used nor asked about, and
     // the request goes past every cache on its way too
     const reload = !!had && had.requestTime < this._clearedAt;
     const stored = had && !reload && varyMatches(had, headers) ? had : null;
-    if (stored && isFresh(stored, Date.now())) {
+    const behind =
+      !!stored &&
+      !background &&
+      !isFresh(stored, Date.now()) &&
+      revalidatesBehind(stored, Date.now(), headers);
+    if (behind && !this._revalidating.has(key)) {
+      // stale, inside its `stale-while-revalidate`: it answers, and the
+      // server is asked about it behind it, once at a time (RFC 5861, 3)
+      this._revalidating.add(key);
+      void this._http(
+        key,
+        url,
+        page,
+        headers,
+        undefined,
+        stored,
+        0,
+        cors,
+        opaque,
+        metadata,
+        nextHop,
+        undefined,
+        true,
+      )
+        .then(({ fetched, response }) => {
+          // what it brought answers next from the memory too, in place of
+          // the stale one there; one asked for again since is its own
+          const there = this._cache.get(key);
+          if (!fetched || !response || !there || there.response === undefined) {
+            return;
+          }
+          this._forget(key, there);
+          this._cache.set(key, {
+            loaded: Promise.resolve({ fetched }),
+            response,
+          });
+          this._remember(key, fetched.bytes.length);
+        })
+        .catch(() => {})
+        .finally(() => this._revalidating.delete(key));
+    }
+    if (stored && (behind || isFresh(stored, Date.now()))) {
       this._dictionaries.registerKept(url, stored, headers);
       const fetched = fetchedOf(url, stored);
       if (clock) {
@@ -2012,6 +2059,10 @@ export class HtmlNetwork {
        *  sent, an address typed — which a server hears as
        *  `Sec-Fetch-User`. */
       user?: boolean;
+      /** Where its `Referer` is worked out from, and under what policy
+       *  (`HtmlNavigationSource.referrer`): absent, none is sent. */
+      referrer?: string | null;
+      referrerPolicy?: ReferrerPolicy;
       /** The prefetches the document that started it holds
        *  (`HtmlNavigationSource.prefetched`), one of which may answer it. */
       prefetched?: readonly number[];
@@ -2146,6 +2197,12 @@ export class HtmlNetwork {
           // the browser's own navigation is no site's
           origin: initiator === null ? null : originOf(initiator),
           user: options.user ?? initiator === null,
+          // the document that started it refers it, at each hop
+          ...(options.referrer !== undefined &&
+            !posting && {
+              referrer: options.referrer,
+              referrerPolicy: options.referrerPolicy,
+            }),
         },
       );
     } catch (error) {
@@ -2403,6 +2460,9 @@ export class HtmlNetwork {
       referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
       nextHop?: (url: string) => string | null;
+      /** The revalidation a stale response's `stale-while-revalidate` set
+       *  going behind it: the server is asked, whatever is kept. */
+      revalidating?: boolean;
     },
     page: string,
     signal: AbortSignalLike,
@@ -2523,6 +2583,27 @@ export class HtmlNetwork {
         cache === 'only-if-cached' ||
         (cache === 'default' && freshFor(kept, now, headers)))
     ) {
+      this._dictionaries.registerKept(request.url, kept, headers);
+      return this._fromCache(id, request, kept, 'disk');
+    }
+    if (
+      kept &&
+      cache === 'default' &&
+      !request.revalidating &&
+      revalidatesBehind(kept, now, headers)
+    ) {
+      // stale, inside its `stale-while-revalidate`: it answers, and the
+      // server is asked about it behind it, once at a time (RFC 5861, 3)
+      if (!this._revalidating.has(key)) {
+        this._revalidating.add(key);
+        void this.request(
+          { ...request, revalidating: true, stream: false },
+          page,
+          new AbortController().signal,
+        )
+          .catch(() => {})
+          .finally(() => this._revalidating.delete(key));
+      }
       this._dictionaries.registerKept(request.url, kept, headers);
       return this._fromCache(id, request, kept, 'disk');
     }
@@ -2819,6 +2900,8 @@ export class HtmlNetwork {
             initiator: from.origin,
             user: from.user,
             prefetched: from.prefetched,
+            referrer: from.referrer,
+            referrerPolicy: from.referrerPolicy,
           }
         : {},
     );
