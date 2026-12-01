@@ -2506,6 +2506,31 @@ function useDocumentEvents(
       if (!go) ev.preventDefault();
     };
   const keyDown = key('keydown');
+  /** An arrow key on a radio button, the page having let it be: the next
+   *  radio of its group, or the one before, focused and checked, and the
+   *  key kept from the widget, whose group holds the one radio. */
+  const radioKey = (ev: X11KeyboardEvent<DrawnNode>) => {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const forward =
+      ev.keysym === XK_RIGHT || ev.keysym === XK_DOWN
+        ? true
+        : ev.keysym === XK_LEFT || ev.keysym === XK_UP
+          ? false
+          : null;
+    if (forward === null) return;
+    // what has the focus, as Space finds it: a focus a script's `focus()`
+    // owes reaches the radio through the stand-in until its widget is in
+    const el =
+      forms.owed() ??
+      view.current?.focusedElement ??
+      forms.controlOf(ev.target as DrawnNode) ??
+      keyedAt(ev.target as DrawnNode);
+    if (!el || tagOf(el) !== 'input') return;
+    if ((attr(el, 'type') ?? '').trim().toLowerCase() !== 'radio') return;
+    forms.radioStep(el, forward);
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
   const keyUp = key('keyup');
   /** Whether what is `:active` is so by a held Space, which a release of
    *  the pointer leaves alone. */
@@ -2718,6 +2743,7 @@ function useDocumentEvents(
       }
       keyDown(ev);
       clipboardKey(ev);
+      radioKey(ev);
     },
     onKeyUpCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       if (!embedded.contains(ev.target as DrawnNode)) spaceActive(ev, false);

@@ -2204,7 +2204,13 @@ A group is its buttons of one name in one form, or in no form in one tree,
 as `radioGroup` has it, and checkedness is the `checked` attribute where the
 document draws it, as `:checked` reads it. So **anything new that keeps a
 radio's checkedness anywhere else tells `radiosPassed`**, or Tab stops at a
-button the user left unchecked.
+button the user left unchecked. **The arrow keys step through the whole
+group** (`radioKey` in the root's capture phase, `radioStep`): each radio is a
+one-member core `RadioGroup`, whose own arrows would check the radio they are
+on, so the root takes the key, after the page's `keydown`, and stops it. And
+a radio whose group changes under it — its `name`, its `form`, a `type` that
+makes it a radio — unchecks the others of its new group where it is checked
+(`_radioRegrouped`), as setting `checked` does.
 
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the
@@ -6250,6 +6256,18 @@ closes a way out a DOM binding opens by accident:
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
   document's later look at its scripts would run it otherwise.
+- **The Sanitizer API is two halves, and the configuration crosses as
+  data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
+  `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
+  checks it, removes what is unsafe for `setHTML` and `parseHTML`, and hands
+  the host JSON; the host sanitizes what it parsed before any of it is in the
+  document (`_sanitized`, from `setHtml` and `parseDocument`), so nothing the
+  markup held connects, loads, upgrades or runs first. **Anything new that
+  parses markup with a sanitizer takes its JSON to the host and sanitizes
+  there**, never by walking the facade's nodes after they are in the tree.
+  The sanitize is a walk of the tree the parser made, where the HTML
+  standard now sanitizes as it parses; the two differ only where the
+  adoption agency or foster parenting would have moved what was removed.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -6515,6 +6533,12 @@ closes a way out a DOM binding opens by accident:
   page or a 404's JSON, since its `navigator` has to answer for it and a claim
   reaches it, and `fetch` from its window has to be its own. `DomShared.realms`
   was HTML with scripts alone, and a frame's `controller` read the page's.
+- **A worker's policies are its main script's response's, kept with the
+  script** (`Version.csp`, `WorkerInit.csp`): a service worker is started
+  from what the registry kept, not from a response, so a policy that is not
+  kept beside the script is none, and `'wasm-unsafe-eval'` and `script-src`
+  held nothing in a service worker. Anything new a worker's realm takes from
+  its own script's response is kept the same way.
 - **`_held` is a field a page can write**, so the host never believes what came
   with it: a body held by number goes on under `OPAQUE_HEAD` whatever head the
   realm sent (`_serviceSaid`, `_cacheOp`), and a forged number can draw an image
