@@ -52,6 +52,7 @@ export interface FaceSettings {
     weight: number,
     italic: boolean | Slant,
     stretch: number,
+    angle?: number | null,
   ): FaceSetting | null;
   /** A family list from its first available font on, which is the one a
    *  face asked for by the list is measured by (`WebFonts.primary`). */
@@ -76,6 +77,18 @@ function slantOfRun(
     run.slant ?? (run.style === undefined ? style.slant : undefined);
   if (slant) return slant;
   return (run.style ?? style.style) === 'italic' ? 'italic' : 'normal';
+}
+
+/** The angle of the oblique a run asks a face at, where it says one: its
+ *  own, else, where it has no `style` of its own, the paragraph's. */
+function angleOfRun(
+  run: Partial<DocumentRun>,
+  style: Partial<DocumentRun>,
+): number | null {
+  if (run.slant !== undefined || run.style !== undefined) {
+    return run.angle ?? null;
+  }
+  return style.angle ?? null;
 }
 
 /** `engine`, laying each run out in the family list, at the axis values
@@ -124,6 +137,7 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
                 numeric(weight),
                 slantOfRun(run, style),
                 typeof stretch === 'number' ? stretch : 100,
+                angleOfRun(run, style),
               )
             : null;
         const metrics = setting?.metrics ?? null;
@@ -179,6 +193,7 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
           numeric(style.weight ?? 400),
           slantOfRun(style, style),
           100,
+          angleOfRun(style, style),
         )
       : null;
     const face = engine.match(setting?.family ?? family, style);
