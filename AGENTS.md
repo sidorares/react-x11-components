@@ -2099,6 +2099,13 @@ dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`).
 
+**The cascade has a focus before the page hears of it** (`Forms.focused`):
+the document's `:focus` and `:focus-visible` are set before `focusin` and
+`focus` are told, so a listener that reads its element's computed style
+finds the ring, as WPT's focus-visible tests read it. Told first, the
+listener read the style of before the focus. **Anything new that tells a
+page of a focus sets the document's first.**
+
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
 key typed in that gap reached no page: `dialog-closedby-corner-cases.html`

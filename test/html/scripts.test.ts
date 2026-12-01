@@ -10298,6 +10298,38 @@ test('a focus owed holds the keys with nothing moved: the page stays scrolled wh
   assert.equal(doc.pane?.scrollY, 900);
 });
 
+test('a focus listener reads :focus and :focus-visible in the computed style of what it is told has the focus', async () => {
+  // WPT's focus-visible tests read the ring from inside the listener
+  const doc = await hosted(
+    `<style>:focus-visible{outline:4px solid rgb(0, 128, 0)} :focus{background-color:rgb(255, 0, 0)}</style>
+     <div id="d" tabindex="0">d</div><input id="i"><p id="out"></p>
+     <script>
+       const r = [];
+       function on(el) {
+         el.addEventListener('focus', () => {
+           const s = getComputedStyle(el);
+           r.push(el.id, s.outlineColor, s.backgroundColor, el.matches(':focus-visible'));
+         });
+       }
+       on(d); on(i);
+       d.focus();
+       i.focus();
+       out.textContent = JSON.stringify(r);
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    'd',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+    'i',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    true,
+  ]);
+});
+
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
   // HTML 4.10.7, the list of options. Held in a list made before it moved,
   // an option in a `<div>` read as one until the list came to be live
