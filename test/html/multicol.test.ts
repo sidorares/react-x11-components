@@ -3440,3 +3440,37 @@ test('a box broken across columns goes on past the foot of a column as far as wh
     [50, 0, 50, 100],
   ]);
 });
+
+metric(
+  'a table columns broke has its caption cut where a column ends, and its rows painted in its cells’ pieces',
+  async () => {
+    // Chromium's: the caption, a block like any, goes on into the second
+    // column; the row's background is in each column its cell reaches
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="width:400px;height:100px;columns:4;gap:0;column-fill:auto">' +
+        '<table style="width:100%;border-spacing:0">' +
+        '<caption style="height:140px;background:#0000ff"></caption>' +
+        '<tr style="height:150px;background:#00ff00"><td style="padding:0">' +
+        '</td></tr></table></div>',
+      500,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(50, 50), [0, 0, 255], 'caption');
+    assert.deepStrictEqual(await at(150, 20), [0, 0, 255], 'caption, on');
+    assert.deepStrictEqual(await at(150, 70), [0, 255, 0], 'row');
+    assert.deepStrictEqual(await at(250, 50), [0, 255, 0], 'row, on');
+    assert.deepStrictEqual(await at(350, 50), [255, 255, 255], 'nothing');
+  },
+);

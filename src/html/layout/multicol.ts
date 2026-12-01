@@ -338,7 +338,11 @@ function sliceable(box: Box, avoiding = true): boolean {
     (box.kind !== 'block' &&
       box.kind !== 'flex' &&
       box.kind !== 'table' &&
-      box.kind !== 'table-cell') ||
+      box.kind !== 'table-cell' &&
+      // a caption is a block container like any (CSS 2.1 17.4), cut where
+      // it holds nothing as a block is (WPT's css-break/table/
+      // table-grid-paint-htb-ltr)
+      box.kind !== 'table-caption') ||
     box.marker
   ) {
     return false;

@@ -9578,6 +9578,14 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+A table is broken so too, and a caption with nothing in it is cut as a
+block is (`sliceable`). Its background and borders are its grid's in each
+piece, inside the whole box's captions (`captionTop`), and its parts'
+backgrounds are painted in each of its cells' pieces, the part placed as
+its own piece in that column stands (`paintPartBackgrounds`): **anything
+that paints a table part in a cell paints it a cell's piece at a time**,
+or a row's background spans the columns between, and a broken table
+returned before its parts were painted at all.
 
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):

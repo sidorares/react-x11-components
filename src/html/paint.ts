@@ -6934,6 +6934,8 @@ function paintBackgroundOf(
     const pieces = COLUMN_PIECES.get(box);
     if (pieces) {
       paintColumnPieces(ctx, box, pieces, options);
+      // and its rows' and columns' backgrounds, in its cells' pieces
+      if (box.kind === 'table') paintPartBackgrounds(ctx, box, options);
       return;
     }
   }
@@ -7582,8 +7584,10 @@ function paintColumnPieces(
       y: piece.wholeY,
       width: piece.width,
       height: piece.wholeHeight,
-      captionTop: 0,
-      captionBottom: 0,
+      // a table's background and borders are its grid's, inside the
+      // captions of the whole box (CSS 2.1 17.4), which a piece is part of
+      captionTop: box.captionTop,
+      captionBottom: box.captionBottom,
       borderTop: box.borderTop,
       borderRight: box.borderRight,
       borderBottom: box.borderBottom,
@@ -14906,30 +14910,39 @@ function paintPartBackgrounds(
         }
         areas.set(part, at);
       }
-      const placed = at;
-      const frame: Frame = {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        captionTop: 0,
-        captionBottom: 0,
-        borderTop: 0,
-        borderRight: 0,
-        borderBottom: 0,
-        borderLeft: 0,
-        style: part.style,
-        // and drawn level with the page where a vertical writing mode
-        // turns the table, as the cell's own is (`levelOf`)
-        level: box,
-        // a gradient is placed in the part's box as an image is, and seen
-        // through the cell (`originBox`): placed in each cell, a row's
-        // `no-repeat` gradient was drawn once a cell
-        strip: {
-          x: placed.x - options.originX,
-          y: placed.y - options.originY,
-          width: placed.width,
-          height: placed.height,
+      // a cell columns broke is painted a piece at a time, the part placed
+      // in each as its own piece in that column stands, or as the whole
+      // part where it has none there
+      const cellPieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+      for (const cp of cellPieces ?? [null]) {
+        const rect = cp ?? box;
+        let placed = at;
+        if (cp) {
+          const own = COLUMN_PIECES.get(part)?.find(
+            (pp) =>
+              cp.x + 0.5 >= pp.x &&
+              cp.x < pp.x + pp.width &&
+              cp.y + 0.5 >= pp.y &&
+              cp.y < pp.y + pp.height,
+          );
+          placed = own
+            ? {
+                x: at.x + own.x - part.x,
+                y: own.wholeY + options.originY,
+                width: at.width,
+                height: own.wholeHeight,
+              }
+            : {
+                ...at,
+                x: at.x + cp.x - box.x,
+                y: at.y + cp.wholeY - box.y,
+              };
+        }
+        const frame: Frame = {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
           captionTop: 0,
           captionBottom: 0,
           borderTop: 0,
@@ -14937,20 +14950,39 @@ function paintPartBackgrounds(
           borderBottom: 0,
           borderLeft: 0,
           style: part.style,
-        },
-      };
-      paintLayers(ctx, frame, options, (style) => {
-        const left = box.x + options.originX;
-        const top = box.y + options.originY;
-        const area = clampRect(
-          options,
-          Math.round(left),
-          Math.round(top),
-          Math.round(left + box.width) - Math.round(left),
-          Math.round(top + box.height) - Math.round(top),
-        );
-        if (area) paintBackgroundImage(ctx, style, area, placed, options);
-      });
+          // and drawn level with the page where a vertical writing mode
+          // turns the table, as the cell's own is (`levelOf`)
+          level: box,
+          // a gradient is placed in the part's box as an image is, and seen
+          // through the cell (`originBox`): placed in each cell, a row's
+          // `no-repeat` gradient was drawn once a cell
+          strip: {
+            x: placed.x - options.originX,
+            y: placed.y - options.originY,
+            width: placed.width,
+            height: placed.height,
+            captionTop: 0,
+            captionBottom: 0,
+            borderTop: 0,
+            borderRight: 0,
+            borderBottom: 0,
+            borderLeft: 0,
+            style: part.style,
+          },
+        };
+        paintLayers(ctx, frame, options, (style) => {
+          const left = rect.x + options.originX;
+          const top = rect.y + options.originY;
+          const area = clampRect(
+            options,
+            Math.round(left),
+            Math.round(top),
+            Math.round(left + rect.width) - Math.round(left),
+            Math.round(top + rect.height) - Math.round(top),
+          );
+          if (area) paintBackgroundImage(ctx, style, area, placed, options);
+        });
+      }
     }
   }
   if (shadowed) paintShadows(ctx, shadowed, options, true);
