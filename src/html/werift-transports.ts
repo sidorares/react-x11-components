@@ -391,6 +391,25 @@ const ESTABLISHED = 4;
  * A connection's transports, numbered as each is first seen and watched,
  * and what they and its candidates and the peer's data channels tell.
  */
+/** What a transport's peer last proved itself with, kept by the transport:
+ *  werift 0.29 throws for `remoteCertificate` once the association has
+ *  ended, and a closed transport still answers `getRemoteCertificates()`
+ *  with the certificates it had. */
+const REMOTE_CERTIFICATES = new WeakMap<WDtls, Uint8Array[]>();
+
+function remoteCertificatesOf(dtls: WDtls): Uint8Array[] {
+  let der: Uint8Array | undefined;
+  try {
+    der = dtls.dtls?.remoteCertificate;
+  } catch {
+    return REMOTE_CERTIFICATES.get(dtls) ?? [];
+  }
+  if (!der) return REMOTE_CERTIFICATES.get(dtls) ?? [];
+  const certificates = [new Uint8Array(der)];
+  REMOTE_CERTIFICATES.set(dtls, certificates);
+  return certificates;
+}
+
 export class WeriftTransports {
   private readonly _transports = new Map<WDtls, number>();
   private readonly _told = new Map<number, string>();
@@ -610,11 +629,10 @@ export class WeriftTransports {
     if (association.associationState === ESTABLISHED) this._connected();
   }
 
-  /** The association is up: each channel made before it is told the id
-   *  werift gave it as it connected, before the transport is told
-   *  connected (WebRTC 1.0, 6.1.1.2). Told with the channel's next state
-   *  instead, the far side heard of a channel whose opener's id was still
-   *  null. */
+  /** The association is up: each channel made before it that has not been
+   *  told its id yet is told it, before the transport is told connected
+   *  (WebRTC 1.0, 6.1.1.2). Told with the channel's next state instead, the
+   *  far side heard of a channel whose opener's id was still null. */
   private _connected(): void {
     for (const channel of this._made) channel.tellId();
     this._made.clear();
@@ -680,9 +698,7 @@ export class WeriftTransports {
         ice.gatheringState as RTCTransportStateLike['gatheringState'],
       role: ice.role as RTCTransportStateLike['role'],
       dtlsState: dtls.state as RTCTransportStateLike['dtlsState'],
-      remoteCertificates: dtls.dtls?.remoteCertificate
-        ? [new Uint8Array(dtls.dtls.remoteCertificate)]
-        : [],
+      remoteCertificates: remoteCertificatesOf(dtls),
       selectedPair: pair
         ? { local: candidateOf(pair.local), remote: candidateOf(pair.remote) }
         : null,
@@ -750,6 +766,11 @@ export class WeriftTransports {
 
   /** Tells each transport whose state changed since it was last told. */
   tell(): void {
+    // an answer decides the DTLS role, and werift 0.29 gives each in-band
+    // channel its id from it then (werift#815), before the association is
+    // up: the page reads it as the description is applied (WebRTC 1.0,
+    // 4.4.1.6)
+    for (const channel of this._made) channel.tellId();
     for (const [dtls, id] of this._transports) {
       const state = this._snapshot(dtls);
       this._gathering(id, state);

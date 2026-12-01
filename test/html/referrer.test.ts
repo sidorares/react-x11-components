@@ -360,6 +360,99 @@ test("<Html> asks for what an element loads under its referrerpolicy, else the d
   );
 });
 
+test("what a fetched stylesheet names is asked for with the sheet as its referrer, under the sheet's own policy and not its document's", async () => {
+  const asked = new Map<string, { referrer?: string; policy?: string }>();
+  const sheets: Record<string, [string, [string, string][]]> = {
+    'https://b.example/a.css': [
+      "@import url('i.css');" +
+        '.x { background-image: url(x.png) }' +
+        "@font-face { font-family: F; src: url('f.woff') }" +
+        '.y { fill: url(#local) }',
+      [['Referrer-Policy', 'unsafe-url']],
+    ],
+    // a sheet that says no policy goes under the default, not its importer's
+    'https://b.example/i.css': ['.z { background-image: url(z.png) }', []],
+  };
+  await render(
+    '<html><head><meta name="referrer" content="never">' +
+      '<link rel="stylesheet" href="https://b.example/a.css">' +
+      '<style>.w { background-image: url(https://a.example/w.png) }</style>' +
+      '</head><body><div class="x"></div><div class="z"></div>' +
+      '<div class="w" style="font-family: F">F</div></body></html>',
+    400,
+    {
+      baseUrl: 'https://a.example/',
+      onResource: (r: {
+        url: string;
+        kind: string;
+        referrer?: string;
+        referrerPolicy?: string;
+      }) => {
+        asked.set(r.url, { referrer: r.referrer, policy: r.referrerPolicy });
+        const sheet = sheets[r.url];
+        return sheet && r.kind === 'stylesheet'
+          ? { kind: 'stylesheet', text: sheet[0], headers: sheet[1] }
+          : null;
+      },
+    },
+  );
+  const of = (referrer: string, policy: string) => ({ referrer, policy });
+  // the sheet itself, under its document's
+  assert.deepEqual(asked.get('https://b.example/a.css'), {
+    referrer: undefined,
+    policy: 'no-referrer',
+  });
+  assert.deepEqual(
+    asked.get('https://b.example/i.css'),
+    of('https://b.example/a.css', 'unsafe-url'),
+  );
+  assert.deepEqual(
+    asked.get('https://b.example/x.png'),
+    of('https://b.example/a.css', 'unsafe-url'),
+  );
+  assert.deepEqual(
+    asked.get('https://b.example/f.woff'),
+    of('https://b.example/a.css', 'unsafe-url'),
+  );
+  assert.deepEqual(
+    asked.get('https://b.example/z.png'),
+    of('https://b.example/i.css', 'strict-origin-when-cross-origin'),
+  );
+  // a sheet the document holds is the document's
+  assert.deepEqual(asked.get('https://a.example/w.png'), {
+    referrer: undefined,
+    policy: 'no-referrer',
+  });
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "where a document's scripts run, what it asks for is under the policy its response said to the engine",
+  async () => {
+    const asked = new Map<string, string | undefined>();
+    const result = await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><html><body><img src="https://b.example/i.png">' +
+          '</body></html>',
+        partial: false,
+        baseUrl: 'https://a.example/',
+        onResource: (r: { url: string; referrerPolicy?: string }) => {
+          asked.set(r.url, r.referrerPolicy);
+          return null;
+        },
+        scripts: { headers: [['referrer-policy', 'no-referrer']] },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (!asked.has('https://b.example/i.png') && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.equal(asked.get('https://b.example/i.png'), 'no-referrer');
+    result.unmount();
+  },
+);
+
 (SCRIPTS_CONTAINED ? test : test.skip)(
   "what a page asks for after its script moved its address is asked as the page's address is now, which its Referer says",
   async () => {

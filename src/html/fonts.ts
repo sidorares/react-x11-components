@@ -53,10 +53,13 @@
 // `loadFont` throws for a WOFF2 on macOS, and the fontkit ntk cuts a
 // variable face with cut nothing out of one. Either way the page was set in
 // its fallback — nextjs.org in Arial, the family its `local()` names, where
-// a browser sets it in Geist. So a file is offered as it was served, and
-// where that is refused the sfnt it wraps is rebuilt (`woff2.ts`) and
-// offered in its place (`_register`); only a font refused both ways is a
-// source that did not load. Nothing asks which engine it is.
+// a browser sets it in Geist. So the sfnt a WOFF2 wraps is rebuilt
+// (`woff2.ts`) and offered in its place (`_register`), and the file as it
+// was served only where none can be rebuilt — a collection, a runtime with
+// no Brotli. Nothing asks which engine it is. And **a WOFF2 that breaks the
+// format's rules is a source that did not load**, before any engine sees
+// it: a browser refuses one, and fontkit, which reads the container on
+// X11, reads every such file it can make sense of.
 //
 // **A variable face is set at the weight and the width its rule has for a
 // style's.** The weight a style asks for is a place on the face's `wght`
@@ -115,7 +118,7 @@ import { faceMatching } from './css/parse.js';
 import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
-import { isWoff2, sfntFromWoff2 } from './woff2.js';
+import { isWoff2, readWoff2 } from './woff2.js';
 
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
@@ -165,7 +168,7 @@ const READABLE = new Set([
   'opentype-variations',
 ]);
 
-interface Face {
+export interface Face {
   rule: FontFaceRule;
   element: Element;
   /** The `FontFace` a page's script made it with, by the number it has. */
@@ -187,12 +190,20 @@ interface Face {
   /** The `wdth` axis a `ready` face's file has — its least, default and
    *  greatest — or null for a file with none. */
   wdth: [number, number, number] | null;
+  /** The range of the `slnt` axis a `ready` face's file has, or null:
+   *  where an oblique's angle sets it (`variationsOf`). */
+  slnt?: [number, number] | null;
+  /** Whether a `ready` face's file has an `ital` axis, which an italic
+   *  sets at 1. */
+  ital?: boolean;
 }
 
 /** The axes a registered face's file has that a style moves. */
 interface FileAxes {
   wght: [number, number] | null;
   wdth: [number, number, number] | null;
+  slnt?: [number, number] | null;
+  ital?: boolean;
 }
 
 /** A family's faces for one unicode range, which CSS matches as one face
@@ -617,12 +628,24 @@ export class WebFonts implements FontFamilies {
       for (const group of this._groups.values()) {
         for (const face of group.faces) {
           if (face.state !== 'ready') continue;
-          if (metricsOf(face.rule) || face.rule.features) this._active = true;
+          if (
+            metricsOf(face.rule) ||
+            face.rule.features ||
+            face.rule.variations
+          ) {
+            this._active = true;
+          }
           // a `local()` face of a range is marked in its lists, as one of
           // other metrics is, and the mark is `setting`'s to take out
           if (face.local !== null && group.ranges) this._active = true;
           if (face.local !== null) continue;
-          if (ranged(face) || face.wdth || face.name !== group.name) {
+          if (
+            ranged(face) ||
+            face.wdth ||
+            face.slnt ||
+            face.ital ||
+            face.name !== group.name
+          ) {
             this._active = true;
           }
         }
@@ -859,6 +882,9 @@ export class WebFonts implements FontFamilies {
     weight: number,
     italic: boolean | Slant,
     stretch: number,
+    /** An oblique's angle, in degrees, where the slant is one: what a face
+     *  with a `slnt` axis is set at (`variationsOf`). */
+    angle: number | null = null,
   ): FaceSetting | null {
     if (!this.active) return null;
     let byFace = this._settings.get(list);
@@ -870,7 +896,7 @@ export class WebFonts implements FontFamilies {
         ? -weight
         : italic === false || italic === 'normal'
           ? weight
-          : `${italic}|${weight}`;
+          : `${italic}|${weight}|${angle}`;
     let byWidth = byFace.get(slanted);
     if (!byWidth) byFace.set(slanted, (byWidth = new Map()));
     let setting = byWidth.get(stretch);
@@ -889,7 +915,7 @@ export class WebFonts implements FontFamilies {
       );
       if (face) {
         const family = face.name === first ? list : leading(face.name, list);
-        const variations = variationsOf(face, weight, stretch);
+        const variations = variationsOf(face, weight, stretch, italic, angle);
         const metrics = metricsOf(face.rule);
         const features = face.rule.features ?? null;
         if (family !== list || variations || metrics || features) {
@@ -1076,10 +1102,11 @@ export class WebFonts implements FontFamilies {
         return false;
       }
     };
-    if (opens(bytes)) return bytes;
-    if (!isWoff2(bytes)) return null;
-    const sfnt = await sfntFromWoff2(bytes);
-    return sfnt && opens(sfnt) ? sfnt : null;
+    if (!isWoff2(bytes)) return opens(bytes) ? bytes : null;
+    const { sfnt, invalid } = await readWoff2(bytes);
+    if (invalid) return null;
+    const font = sfnt ?? bytes;
+    return opens(font) ? font : null;
   }
 
   /**
@@ -1424,12 +1451,12 @@ export class WebFonts implements FontFamilies {
    * a font — or read them and cannot set text in them (`refusal`), and the
    * next source is tried.
    *
-   * A WOFF2 the engine does not take as served is handed over again as the
-   * font inside it (`woff2.ts`), and the answer is then a promise: CoreText
-   * reads no such container, so react-x11's `loadFont` refuses every one on
-   * macOS, and an ntk whose fontkit cuts no instance out of one cuts it out
-   * of the sfnt. Nothing here asks which engine it is: the file is offered
-   * as the web served it, and rebuilt only for an engine that said no.
+   * A WOFF2 is handed over as the font inside it (`woff2.ts`), and the
+   * answer is then a promise: CoreText reads no such container, so
+   * react-x11's `loadFont` refuses every one on macOS, and an ntk whose
+   * fontkit cuts no instance out of one cuts it out of the sfnt. One that
+   * breaks the format's rules is refused here, as a browser refuses it, and
+   * one this rebuilds no sfnt for is offered as the web served it.
    */
   private _register(
     face: Face,
@@ -1437,13 +1464,18 @@ export class WebFonts implements FontFamilies {
     url: string,
   ): boolean | Promise<boolean> {
     if (this._destroyed || !this._app || result?.kind !== 'font') return false;
-    const refused = this._set(face, result.bytes);
-    if (refused === null) return true;
-    if (!isWoff2(result.bytes)) return this._declined(url, refused);
-    return sfntFromWoff2(result.bytes).then((sfnt) => {
+    if (!isWoff2(result.bytes)) {
+      const refused = this._set(face, result.bytes);
+      return refused === null || this._declined(url, refused);
+    }
+    const bytes = result.bytes;
+    return readWoff2(bytes).then(({ sfnt, invalid }) => {
       if (this._destroyed || !this._app) return false;
-      const still = sfnt ? this._set(face, sfnt) : refused;
-      return still === null || this._declined(url, still);
+      if (invalid) {
+        return this._declined(url, 'the file breaks WOFF 2.0 rules');
+      }
+      const refused = this._set(face, sfnt ?? bytes);
+      return refused === null || this._declined(url, refused);
     });
   }
 
@@ -1468,14 +1500,18 @@ export class WebFonts implements FontFamilies {
       });
       const wght = opened.variationAxes?.wght;
       const wdth = opened.variationAxes?.wdth;
+      const slnt = opened.variationAxes?.slnt;
+      const ital = opened.variationAxes?.ital;
       const axes: FileAxes = {
         wght: wght && wght.min < wght.max ? [wght.min, wght.max] : null,
         wdth:
           wdth && wdth.min < wdth.max
             ? [wdth.min, wdth.default, wdth.max]
             : null,
+        slnt: slnt && slnt.min < slnt.max ? [slnt.min, slnt.max] : null,
+        ital: !!ital && ital.min < ital.max,
       };
-      if (axes.wght || axes.wdth) {
+      if (axes.wght || axes.wdth || axes.slnt || axes.ital) {
         registryOf(this._app!).axes.set(faceKey(face.name, face.rule), axes);
       }
       return null;
@@ -1577,6 +1613,8 @@ function arrive(face: Face, registry: Registry): void {
   face.local = registry.locals.get(key) ?? null;
   face.wght = axes?.wght ?? null;
   face.wdth = axes?.wdth ?? null;
+  face.slnt = axes?.slnt ?? null;
+  face.ital = axes?.ital ?? false;
 }
 
 /** How text in a family list is set (`WebFonts.setting`): the list it is
@@ -1634,7 +1672,7 @@ export function metricsOf(rule: FontFaceRule): FaceMetrics | null {
 }
 
 /** A point on a face's weight and width axes. */
-export type Variations = Readonly<{ wght?: number; wdth?: number }>;
+export type Variations = Readonly<Record<string, number>>;
 
 /** One object a point: ntk tells two runs' variations apart by identity,
  *  and would set two runs at one weight as two. */
@@ -1642,10 +1680,12 @@ const POINTS = new Map<string, Variations>();
 
 /** Where on its axes a face is set at a weight and a width, or null where
  *  neither axis is the document's to move. */
-function variationsOf(
+export function variationsOf(
   face: Face,
   weight: number,
   stretch: number,
+  italic: boolean | Slant = false,
+  angle: number | null = null,
 ): Variations | null {
   const range = ranged(face);
   const wght =
@@ -1662,19 +1702,98 @@ function variationsOf(
     );
     if (value !== initial) wdth = value;
   }
-  if (wght === undefined && wdth === undefined) return null;
-  const key = `${wght}|${wdth}`;
+  const { slnt, ital } = slantAxes(face, italic, angle);
+  // and over what the style sets, the point the face's rule names (CSS
+  // Fonts 4, 7.2), which a page's own `font-variation-settings` goes over
+  const own = face.rule.variations;
+  if (
+    wght === undefined &&
+    wdth === undefined &&
+    slnt === undefined &&
+    ital === undefined &&
+    !own
+  ) {
+    return null;
+  }
+  const made: Record<string, number> = {};
+  if (wght !== undefined) made.wght = wght;
+  if (wdth !== undefined) made.wdth = wdth;
+  if (slnt !== undefined) made.slnt = slnt;
+  if (ital !== undefined) made.ital = ital;
+  if (own) Object.assign(made, own);
+  const key = Object.keys(made)
+    .sort()
+    .map((tag) => `${tag}=${made[tag]}`)
+    .join(',');
   let point = POINTS.get(key);
   if (!point) {
-    point =
-      wdth === undefined
-        ? { wght }
-        : wght === undefined
-          ? { wdth }
-          : { wght, wdth };
+    point = Object.freeze(made) as Variations;
     POINTS.set(key, point);
   }
   return point;
+}
+
+/** The angle an `oblique` with none says (CSS Fonts 4, 2.4). */
+const OBLIQUE = 14;
+
+/**
+ * Where a face's `slnt` and `ital` axes are set for a slant (CSS Fonts 4,
+ * 7.2): an italic sets `ital` at 1 where the file has the axis, and is
+ * otherwise an oblique of 14deg; an oblique's angle is held to what the
+ * face's rule declares, then to the file's axis, and `slnt` is its
+ * negation, since the axis runs the other way. Nothing for an upright,
+ * which the file's defaults draw.
+ */
+function slantAxes(
+  face: Face,
+  italic: boolean | Slant,
+  angle: number | null,
+): { slnt?: number; ital?: number } {
+  const slanted =
+    italic === true ||
+    italic === 'italic' ||
+    italic === 'italic-only' ||
+    italic === 'oblique';
+  if (!slanted) return {};
+  const oblique = italic === 'oblique';
+  if (!oblique && face.ital) return { ital: 1 };
+  if (!face.slnt) return {};
+  const asked = oblique ? (angle ?? OBLIQUE) : OBLIQUE;
+  const range = obliqueRange(face.rule.written?.style);
+  const held = range ? Math.max(range[0], Math.min(asked, range[1])) : asked;
+  const [least, most] = face.slnt;
+  return { slnt: Math.max(least, Math.min(-held, most)) };
+}
+
+/** The angles a `@font-face`'s `font-style` declares an oblique face for,
+ *  least first, or null for any its file has: `auto`, or none written. */
+function obliqueRange(written: string | undefined): [number, number] | null {
+  const words = (written ?? '').trim().toLowerCase().split(/\s+/);
+  if (words[0] === 'normal') return [0, 0];
+  if (words[0] !== 'oblique') return null;
+  if (words.length === 1) return [OBLIQUE, OBLIQUE];
+  const angles = words.slice(1).map(degrees);
+  if (angles.some((a) => a === null)) return null;
+  const [a, b = a] = angles as number[];
+  return a <= b ? [a, b] : [b, a];
+}
+
+/** An angle in degrees, or null for none. */
+function degrees(word: string): number | null {
+  const m = /^(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)?$/.exec(word);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return null;
+  switch (m[2]) {
+    case 'grad':
+      return (n * 360) / 400;
+    case 'rad':
+      return (n * 180) / Math.PI;
+    case 'turn':
+      return n * 360;
+    default:
+      return n;
+  }
 }
 
 /** A family list with `name` first, and the rest of it as it was. */
@@ -1743,11 +1862,12 @@ interface OpenedFace {
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
  *  weight and `opsz` from the size (its `docs/fonts.md`), the document sets
- *  `wdth` from the width (`setting`). A face with none of them is set as
+ *  `wdth` from the width and `slnt` and `ital` from the slant (`setting`).
+ *  A face with none of them is set as
  *  its file has it, whatever else varies in it but for what a page's
  *  `font-variation-settings` names, which a run hands over itself
  *  (`runFor`, `axes.ts`). */
-const DRIVEN_AXES = ['wght', 'wdth', 'opsz'];
+const DRIVEN_AXES = ['wght', 'wdth', 'opsz', 'slnt', 'ital'];
 
 /**
  * Why the text engine cannot set text in an opened face, or null when it

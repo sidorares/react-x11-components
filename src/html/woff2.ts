@@ -27,6 +27,15 @@
 // (`ttcf`), a file that ends early and anything else that does not read as
 // the format come back as null, a source that did not load — and so does
 // every file on a runtime with no Brotli to read one with.
+//
+// **A file that breaks the format's rules is no font** (`readWoff2`), as a
+// browser refuses one (WOFF 2.0's conformance requirements, which WPT's
+// `css/WOFF2/` holds it to): a length that is not the file's, a block that
+// overlaps another or has bytes between, a `UIntBase128` with a leading
+// zero or past 32 bits, a stream with more in it than its tables, a `loca`
+// whose length is not the one its outlines make, a box where a glyph may
+// have none or none where it must, and a transform the format does not
+// define. fontkit reads all of these, so the check is this module's.
 
 const SIGNATURE = 0x774f4632; // 'wOF2'
 const TTCF = 0x74746366;
@@ -85,6 +94,26 @@ function nodeBrotli(): Promise<Inflate | null> {
     }
   })();
   return brotli;
+}
+
+/** What a WOFF2 file holds: its sfnt, or null where this rebuilds none
+ *  (a collection, a runtime with no Brotli), and whether it breaks the
+ *  format's rules, which makes it no font at all. */
+export interface Woff2Read {
+  sfnt: Uint8Array | null;
+  invalid: boolean;
+}
+
+/** Read a WOFF2 with node's Brotli, telling a file that breaks the
+ *  format's rules from one this only cannot rebuild. */
+export async function readWoff2(bytes: Uint8Array): Promise<Woff2Read> {
+  const inflate = isWoff2(bytes) ? await nodeBrotli() : null;
+  if (!inflate) return { sfnt: null, invalid: false };
+  try {
+    return { sfnt: rebuild(bytes, inflate), invalid: false };
+  } catch {
+    return { sfnt: null, invalid: true };
+  }
 }
 
 /** The sfnt a WOFF2 file holds (`woff2ToSfnt`), read with node's Brotli;
@@ -198,6 +227,8 @@ interface Entry {
   transformed: boolean;
   /** Its length in the stream. */
   length: number;
+  /** Its length as an sfnt table, which a transformed `loca` is held to. */
+  original: number;
   data: Uint8Array;
 }
 
@@ -258,7 +289,11 @@ function outlines(data: Uint8Array): Outlines {
   for (let g = 0; g < numGlyphs; g += 1) {
     offsets[g] = out.length;
     const count = contours.i16();
-    if (count === 0) continue; // no outline, and no record
+    if (count === 0) {
+      // no outline, and no record: and so no box (5.1)
+      if (bit(explicit, g)) throw new RangeError('woff2: a box, no glyph');
+      continue;
+    }
     if (count < 0) {
       // a composite: its components as they are, and a box always written
       if (!bit(explicit, g)) throw new RangeError('woff2: a composite, no box');
@@ -450,6 +485,11 @@ function metrics(
 ): Uint8Array {
   const from = new Reader(data);
   const flags = from.u8();
+  // bits 2 to 7 are reserved, and a transform that leaves both bearings
+  // in is no transform (5.4)
+  if (flags & 0xfc || !(flags & 3)) {
+    throw new RangeError('woff2: an hmtx transform that is none');
+  }
   const advances: number[] = [];
   for (let i = 0; i < numHMetrics; i += 1) advances.push(from.u16());
   const out = new Writer();
@@ -506,18 +546,29 @@ export function woff2ToSfnt(
   }
 }
 
+/** Up to a multiple of four, where a WOFF2's blocks start. */
+const round4 = (n: number): number => (n + 3) & ~3;
+
+/** The sfnt; null for what this does not rebuild; a throw for a file that
+ *  breaks the format's rules (`readWoff2`). */
 function rebuild(bytes: Uint8Array, inflate: Inflate): Uint8Array | null {
   const file = new Reader(bytes);
   if (file.u32() !== SIGNATURE) return null;
   const flavor = file.u32();
   // a collection shares tables between its fonts, and a face is one font
   if (flavor === TTCF) return null;
-  file.u32(); // length
+  const length = file.u32();
+  if (length !== bytes.length) throw new RangeError('woff2: a wrong length');
   const numTables = file.u16();
   file.u16(); // reserved
   file.u32(); // totalSfntSize
   const compressed = file.u32();
-  file.pos = 48;
+  file.u32(); // majorVersion, minorVersion
+  const metaOffset = file.u32();
+  const metaLength = file.u32();
+  file.u32(); // metaOrigLength
+  const privOffset = file.u32();
+  const privLength = file.u32();
 
   const entries: Entry[] = [];
   for (let i = 0; i < numTables; i += 1) {
@@ -531,13 +582,33 @@ function rebuild(bytes: Uint8Array, inflate: Inflate): Uint8Array | null {
     // other table is plain at 0 (4.1, the flags' transformation version)
     const transformed =
       tag === 'glyf' || tag === 'loca' ? version === 0 : version !== 0;
-    const length = transformed ? file.base128() : original;
-    entries.push({ tag, transformed, length, data: bytes });
+    const stored = transformed ? file.base128() : original;
+    entries.push({ tag, transformed, length: stored, original, data: bytes });
   }
-  if (new Set(entries.map((e) => e.tag)).size !== entries.length) return null;
+  if (new Set(entries.map((e) => e.tag)).size !== entries.length) {
+    throw new RangeError('woff2: a table twice');
+  }
 
-  const stream = new Reader(inflate(file.take(compressed)));
+  // the blocks one after another, each from a four-byte boundary, and
+  // nothing between them or after (3, "conform-noextraneous")
+  const start = file.pos;
+  const packed = file.take(compressed);
+  let end = round4(start + compressed);
+  if (metaOffset) {
+    if (metaOffset !== end) throw new RangeError('woff2: a misplaced block');
+    end = round4(metaOffset + metaLength);
+  }
+  if (privOffset) {
+    if (privOffset !== end) throw new RangeError('woff2: a misplaced block');
+    end = round4(privOffset + privLength);
+  }
+  if (end !== round4(length)) throw new RangeError('woff2: bytes after');
+
+  const stream = new Reader(inflate(packed));
   for (const entry of entries) entry.data = stream.take(entry.length);
+  if (stream.pos !== stream.bytes.length) {
+    throw new RangeError('woff2: a stream with more than its tables');
+  }
 
   const tables = new Map<string, Uint8Array>();
   for (const entry of entries) {
@@ -548,24 +619,35 @@ function rebuild(bytes: Uint8Array, inflate: Inflate): Uint8Array | null {
   let made: Outlines | null = null;
   if (glyf?.transformed) {
     // the two are transformed together, and `loca` is then no bytes at all
-    if (!loca?.transformed || loca.length !== 0) return null;
+    if (!loca?.transformed || loca.length !== 0) {
+      throw new RangeError('woff2: a loca that is bytes');
+    }
     made = outlines(glyf.data);
+    if (loca.original !== made.loca.length) {
+      throw new RangeError('woff2: a loca of another length');
+    }
     tables.set('glyf', made.glyf);
     tables.set('loca', made.loca);
-  } else if (loca?.transformed) return null;
+  } else if (loca?.transformed) {
+    throw new RangeError('woff2: a loca transformed alone');
+  }
 
   const hmtx = entries.find((e) => e.tag === 'hmtx');
   if (hmtx?.transformed) {
     const hhea = tables.get('hhea');
     const maxp = tables.get('maxp');
-    if (!made || !hhea || !maxp) return null;
+    if (!made || !hhea || !maxp) {
+      throw new RangeError('woff2: an hmtx transformed alone');
+    }
     const numHMetrics = new Reader(hhea.subarray(34)).u16();
     const numGlyphs = new Reader(maxp.subarray(4)).u16();
     tables.set('hmtx', metrics(hmtx.data, numGlyphs, numHMetrics, made.xMins));
   }
   for (const entry of entries) {
     // any other transform is one this format has not defined
-    if (entry.transformed && !tables.has(entry.tag)) return null;
+    if (entry.transformed && !tables.has(entry.tag)) {
+      throw new RangeError('woff2: a transform the format has not defined');
+    }
   }
 
   const head = tables.get('head');

@@ -19,6 +19,8 @@ import {
   isElement,
   isPopoverOpen,
   modalBlockerOf,
+  shadowRootAround,
+  shadowRootOf,
   tagOf,
   topLayerOf,
 } from './dom.js';
@@ -135,11 +137,12 @@ export function tabindexStays(
 
 /**
  * Whether Tab reaches a focusable element: a negative `tabindex` takes it
- * out of the order and leaves it focusable. A positive one is read as zero
- * — where the element is — as a control's widget reads it (`tabOrder`,
- * widgets.ts): it would order a page's elements ahead of the application's
- * own, and the order between a document and the window around it is not the
- * document's to set.
+ * out of the order and leaves it focusable. A positive one orders it within
+ * the document, where Tab is the document's (`tabOrder`, `stepFrom`), and is
+ * read as zero by the window's order, as a control's widget reads it
+ * (`tabOrder` in widgets.ts): it would order a page's elements ahead of the
+ * application's own, and the order between a document and the window around
+ * it is not the document's to set.
  */
 export function isTabbable(el: Element): boolean {
   const index = tabIndexOf(el);
@@ -208,8 +211,12 @@ export function stepFrom(
   from: Element | null,
   backwards: boolean,
 ): FocusStop | null {
-  const order = popoverOrder(stops);
-  const passed = radiosPassed(stops);
+  const { order, skipped } = tabOrder(stops);
+  let passed = radiosPassed(stops);
+  if (skipped) {
+    if (passed) for (const stop of skipped) passed.add(stop);
+    else passed = skipped;
+  }
   if (!from) {
     return walk(order, backwards ? order.length : -1, backwards, passed);
   }
@@ -248,86 +255,176 @@ function firstAfter(
 }
 
 /**
- * The stops in Tab's order (HTML 6.6.3): the document's, but for what a
- * showing popover with a popover invoker holds, which is a focus navigation
- * scope of its own, the popover first, and comes straight after its invoker
- * and what that holds, wherever the popover is in the document — an open
- * menu is the next stop after the button that opened it. The stops as they
- * are where no popover is so shown.
+ * The stops in Tab's order, and those of them it passes over (HTML 6.6.3,
+ * the flattened tabindex-ordered focus navigation scope).
+ *
+ * A document is a tree of focus navigation scopes: its own, one for each
+ * shadow host, one for each `<slot>` of a shadow tree — what a slot takes,
+ * or its fallback — and one for a showing popover with a popover invoker.
+ * Within a scope, what has a positive `tabindex` comes first, by its value
+ * and then the flat tree's order, and the rest in the flat tree's order; a
+ * scope's owner stands among its parent scope's items by its own `tabindex`,
+ * a host or a slot with none at 0, and what it holds follows straight after
+ * it. A popover is the exception, placed straight after its invoker and what
+ * that holds, wherever the popover is in the document — an open menu is the
+ * next stop after the button that opened it.
+ *
+ * What an owner with a negative `tabindex` holds is in the order, where a
+ * place inside it is found, and Tab passes over all of it; so it does over a
+ * host that delegates its focus, which Tab goes into and not onto.
  */
-function popoverOrder(stops: readonly FocusStop[]): readonly FocusStop[] {
-  if (!stops.length) return stops;
-  const owners = new Map<Element, Element>();
+export function tabOrder(stops: readonly FocusStop[]): {
+  order: readonly FocusStop[];
+  skipped: Set<FocusStop> | null;
+} {
+  if (!stops.length) return { order: stops, skipped: null };
+  // the popovers that are scopes, each by its invoker
+  const popovers = new Map<Element, Element>();
   for (const el of topLayerOf(stops[0].element)) {
     if (!isPopoverOpen(el)) continue;
     const invoker = implicitAnchorOf(el);
     if (!invoker || holds(el, invoker)) continue;
-    owners.set(el, invoker);
+    popovers.set(el, invoker);
   }
-  if (!owners.size) return stops;
-  /** The scope a node is in: the nearest owner around it, or the
-   *  document's, null. */
-  const scopeOf = (el: Element): Element | null => {
-    for (let at: Element | null = el; at; at = flatParentOf(at)) {
-      if (owners.has(at)) return at;
-    }
-    return null;
-  };
-  const own = new Map<Element | null, FocusStop[]>();
-  for (const stop of stops) {
-    const scope = scopeOf(stop.element);
-    const list = own.get(scope);
-    if (list) list.push(stop);
-    else own.set(scope, [stop]);
-  }
-  // each owner is placed in the scope its invoker is in, before the first
-  // stop that comes after the invoker and what it holds
-  const placed = new Map<Element | null, { owner: Element; at: number }[]>();
-  const rank = new Map<FocusStop, number>();
-  stops.forEach((s, i) => rank.set(s, i));
-  for (const [owner, invoker] of owners) {
-    let parent = scopeOf(invoker);
-    // a cycle of popovers that invoke one another has no place to be in
-    for (let up = parent, n = 0; up; up = scopeOf(owners.get(up)!), n += 1) {
-      if (up === owner || n > owners.size) {
-        parent = null;
+  /** Whether an element owns a scope of its own: a host, or a slot of a
+   *  shadow tree. */
+  const ownsScope = (el: Element): boolean =>
+    shadowRootOf(el) !== null ||
+    (el.name === 'slot' && shadowRootAround(el) !== null);
+  // the plain case, kept as cheap as it was: no scope but the document's,
+  // and no positive tabindex
+  let scoped = popovers.size > 0;
+  if (!scoped) {
+    for (const stop of stops) {
+      const el = stop.element;
+      if ((tabIndexOf(el) ?? 0) > 0) {
+        scoped = true;
+        break;
+      }
+      for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+        if (ownsScope(at)) {
+          scoped = true;
+          break;
+        }
+      }
+      if (scoped) break;
+      if (shadowRootOf(el)?.delegatesFocus) {
+        scoped = true;
         break;
       }
     }
-    const at = firstAfter(
-      stops,
-      (el) => el === invoker || precedes(el, invoker) || holds(invoker, el),
-    );
-    const list = placed.get(parent);
-    if (list) list.push({ owner, at });
-    else placed.set(parent, [{ owner, at }]);
   }
-  for (const list of placed.values()) {
-    list.sort((a, b) => a.at - b.at || (precedes(a.owner, b.owner) ? -1 : 1));
+  if (!scoped) return { order: stops, skipped: null };
+
+  /** The scope an element is in: the nearest owner around it in the flat
+   *  tree — a popover being in its own — or the document's, null. */
+  const scopeOf = (el: Element): Element | null => {
+    if (popovers.has(el)) return el;
+    for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+      if (popovers.has(at) || ownsScope(at)) return at;
+    }
+    return null;
+  };
+  const rank = new Map<Element, number>();
+  stops.forEach((s, i) => rank.set(s.element, i));
+  /** Where an element stands among the stops in the flat tree's order:
+   *  its own rank, or just before the first stop after it. */
+  const placeOf = (el: Element): number =>
+    rank.get(el) ?? firstAfter(stops, (s) => precedes(s, el)) - 0.5;
+
+  interface Item {
+    element: Element;
+    stop: FocusStop | null;
+    index: number;
+    place: number;
   }
+  const items = new Map<Element | null, Item[]>();
+  const listed = new Set<Element>();
+  const add = (scope: Element | null, item: Item): void => {
+    const list = items.get(scope);
+    if (list) list.push(item);
+    else items.set(scope, [item]);
+  };
+  /** Lists an owner in the scope it is in, and the owners around it. */
+  const addOwner = (owner: Element): void => {
+    for (let at: Element | null = owner; at && !listed.has(at);) {
+      listed.add(at);
+      const invoker = popovers.get(at);
+      if (invoker) {
+        // after its invoker and what that holds, by the invoker's tabindex
+        const parent = scopeOf(invoker);
+        const after = firstAfter(
+          stops,
+          (s) => s === invoker || precedes(s, invoker) || holds(invoker, s),
+        );
+        add(parent, {
+          element: at,
+          stop: null,
+          index: tabIndexOf(invoker) ?? 0,
+          place: after - 0.25,
+        });
+        at = parent;
+        continue;
+      }
+      const parent = scopeOf(at);
+      if (!rank.has(at)) {
+        add(parent, {
+          element: at,
+          stop: null,
+          index: tabIndexOf(at) ?? 0,
+          place: placeOf(at),
+        });
+      }
+      at = parent;
+    }
+  };
+  for (const stop of stops) {
+    const el = stop.element;
+    // a showing popover leads its own scope; anything else is in the scope
+    // around it
+    const scope = popovers.has(el) ? el : scopeOf(el);
+    add(scope, {
+      element: el,
+      stop,
+      index: tabIndexOf(el) ?? 0,
+      place: popovers.has(el) ? -Infinity : rank.get(el)!,
+    });
+    if (scope) addOwner(scope);
+  }
+  for (const list of items.values()) {
+    list.sort((a, b) => {
+      const ap = a.index > 0;
+      const bp = b.index > 0;
+      if (ap !== bp) return ap ? -1 : 1;
+      if (ap && a.index !== b.index) return a.index - b.index;
+      return a.place - b.place;
+    });
+  }
+
   const out: FocusStop[] = [];
+  let skipped: Set<FocusStop> | null = null;
   const seen = new Set<Element | null>();
-  const emit = (scope: Element | null): void => {
+  const emit = (scope: Element | null, passing: boolean): void => {
     if (seen.has(scope)) return;
     seen.add(scope);
-    const mine = own.get(scope) ?? [];
-    const children = placed.get(scope) ?? [];
-    let c = 0;
-    for (const stop of mine) {
-      while (c < children.length && children[c].at <= rank.get(stop)!) {
-        emit(children[c++].owner);
+    for (const item of items.get(scope) ?? []) {
+      const el = item.element;
+      if (item.stop) {
+        out.push(item.stop);
+        if (passing || shadowRootOf(el)?.delegatesFocus) {
+          (skipped ??= new Set()).add(item.stop);
+        }
       }
-      out.push(stop);
+      if (el !== scope && items.has(el)) emit(el, passing || item.index < 0);
     }
-    while (c < children.length) emit(children[c++].owner);
   };
-  emit(null);
-  // and any scope nothing reached, where it was
+  emit(null, false);
+  // and any stop nothing reached, where it was
   if (out.length < stops.length) {
     const kept = new Set(out);
     for (const stop of stops) if (!kept.has(stop)) out.push(stop);
   }
-  return out;
+  return { order: out, skipped };
 }
 
 /** Whether `outer` is `inner` or holds it in the flat tree. */

@@ -373,6 +373,7 @@ export function useScripts(
     scrollTo: (x, y) => latest.current.scrollTo(x, y),
     navigate: (to, how, post, name, source) =>
       latest.current.navigate(to, how, post, name, source),
+    prefetch: (request) => latest.current.prefetch?.(request),
     reload: () => latest.current.reload(),
     go: (delta) => latest.current.go(delta),
     promptToUnload: () => latest.current.promptToUnload?.() ?? true,

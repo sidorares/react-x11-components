@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
 import {
@@ -8,6 +10,7 @@ import {
 } from '../../src/html/fetch-metadata.js';
 import { HtmlNetwork } from '../../src/html/network.js';
 import type { HtmlTransport } from '../../src/html/network.js';
+import { keepingFetchMode } from '../../src/html/undici.js';
 
 const PAGE = 'https://a.example/page';
 
@@ -259,4 +262,60 @@ test('a request a redirect through another origin tainted is still of its origin
   assert.equal(back.origin, 'null');
   assert.equal(back['sec-fetch-site'], 'same-site');
   assert.equal(back['sec-fetch-mode'], 'no-cors');
+});
+
+test("the runtime's fetch sends the Sec-Fetch-Mode a request says, not the cors it writes over it", async (t) => {
+  const seen = new Map<string, string | undefined>();
+  const server = createServer((req, res) => {
+    const mode = req.headers['sec-fetch-mode'];
+    seen.set(req.url ?? '', Array.isArray(mode) ? mode.join() : mode);
+    res.setHeader('content-type', 'text/html');
+    res.end('<!doctype html>');
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  // a loopback address is potentially trustworthy, so it is told the mode
+  const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const signal = new AbortController().signal;
+  await network.request(
+    {
+      url: `${at}/no-cors`,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'no-cors',
+      origin: at,
+    },
+    `${at}/page`,
+    signal,
+  );
+  await network.document(`${at}/navigate`, signal, null, {});
+  assert.equal(seen.get('/no-cors'), 'no-cors');
+  assert.equal(seen.get('/navigate'), 'navigate');
+});
+
+test('a request that says no Sec-Fetch-Mode leaves with none', () => {
+  const sent: Array<{ headers?: unknown }> = [];
+  const inner = {
+    dispatch(options: { headers?: unknown }) {
+      sent.push(options);
+      return true;
+    },
+  };
+  keepingFetchMode(() => inner, undefined).dispatch(
+    { headers: { 'sec-fetch-mode': 'cors', accept: '*/*' } },
+    {},
+  );
+  keepingFetchMode(() => inner, 'same-origin').dispatch(
+    { headers: ['Sec-Fetch-Mode', 'cors', 'accept', '*/*'] },
+    {},
+  );
+  assert.deepEqual(sent[0].headers, { accept: '*/*' });
+  assert.deepEqual(sent[1].headers, [
+    'accept',
+    '*/*',
+    'sec-fetch-mode',
+    'same-origin',
+  ]);
 });
