@@ -393,3 +393,27 @@ test('overflow is one or two axis keywords, set as its longhands and read back a
   assert.strictEqual(read('hidden', 'scroll'), 'hidden scroll');
   assert.strictEqual(read('hidden', null), '');
 });
+
+test('overflow-clip-margin is kept as its box first and its length, each left out where it says nothing', () => {
+  // CSS Overflow 4, 3.2, as Chromium writes it (WPT's css-overflow/
+  // parsing/overflow-clip-margin): the padding box left out, a length of
+  // nothing beside another box, a math function simplified, and no
+  // percentage
+  const cases: [string, string | null][] = [
+    ['10px content-box', 'content-box 10px'],
+    ['0px content-box', 'content-box'],
+    ['padding-box', '0px'],
+    ['10px padding-box', '10px'],
+    ['border-box 0px', 'border-box'],
+    ['-10px border-box', 'border-box -10px'],
+    ['calc(100px - 150px)', 'calc(-50px)'],
+    ['padding-box calc(100px - 100px)', 'calc(0px)'],
+    ['calc(100% - 50px)', null],
+    ['margin-box', null],
+    ['50px 50px', null],
+  ];
+  assert.deepStrictEqual(
+    cases.map(([v]) => [v, specifiedValue('overflow-clip-margin', v)]),
+    cases,
+  );
+});
