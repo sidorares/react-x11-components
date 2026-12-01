@@ -11407,6 +11407,16 @@ export class DomHost {
     oldValue: string | null,
   ): void {
     if (type === 'attributes') {
+      // and as the attribute is set on one in the document
+      if (
+        name === 'style' &&
+        target instanceof Element &&
+        target.attribs.style !== undefined &&
+        this.csp.policies.length &&
+        this._inDocument(target)
+      ) {
+        this._styleAllowed(target, target.attribs.style, 'style attribute');
+      }
       // a `nonce` set is the element's nonce (HTML 2.6.3)
       if (name === 'nonce' && target instanceof Element) {
         this._nonceSlot.set(target, target.attribs.nonce ?? '');
@@ -11866,6 +11876,20 @@ export class DomHost {
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
     // security policy" state)
+    // a `style` attribute is held to the document's policies as the element
+    // comes in, whether or not anything styles it: one in the head is drawn
+    // by nothing, and is told of all the same (HTML's `style` attribute)
+    if (added.length && this.csp.policies.length && this._inDocument(parent)) {
+      for (const node of added) {
+        if (!(node instanceof Element)) continue;
+        for (const el of DomUtils.findAll(
+          (e) => e.attribs.style !== undefined,
+          [node],
+        )) {
+          this._styleAllowed(el, el.attribs.style, 'style attribute');
+        }
+      }
+    }
     if (added.length && parent instanceof Element && parent.name === 'head') {
       for (const node of added) {
         this._noteCsp(node);

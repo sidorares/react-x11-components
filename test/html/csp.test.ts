@@ -341,6 +341,31 @@ const LISTEN = `<script nonce="n">
 </script>`;
 
 scripted(
+  'a style attribute is held to style-src as its element comes in, where nothing draws it, and as it is set',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-n' 'report-sample'; script-src 'nonce-n'">${LISTEN}`,
+      `<script nonce="n">
+       var p = document.createElement('p');
+       p.setAttribute('style', 'color: red');
+       document.head.append(p);
+       var q = document.createElement('p');
+       document.body.append(q);
+       q.setAttribute('style', 'color: blue');
+       setTimeout(function () {
+         console.log('seen ' + JSON.stringify(seen.map(function (v) { return [v[0], v[1], v[4], v[8]]; })));
+       }, 50);
+     </script>`,
+    );
+    assert.deepEqual(JSON.parse(await page.until('seen')), [
+      ['inline', 'style-src-attr', 'P', 'color: red'],
+      ['inline', 'style-src-attr', 'P', 'color: blue'],
+    ]);
+    page.unmount();
+  },
+);
+
+scripted(
   'an inline script without the nonce does not run, and its violation is told at it',
   async () => {
     const page = await policed(
