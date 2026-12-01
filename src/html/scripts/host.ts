@@ -8596,7 +8596,9 @@ export class DomHost {
                 this._styleSheetAllowed(el)) ||
               (tagOf(el) === 'link' &&
                 !isForeign(el) &&
-                /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel ?? '') &&
+                /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+                  el.attribs.rel ?? '',
+                ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
                 // alternate one has one that styles nothing
                 el.attribs.disabled === undefined),
@@ -17108,7 +17110,9 @@ export class DomHost {
       const href =
         el.name === 'script'
           ? el.attribs.src
-          : /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel ?? '')
+          : /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+                el.attribs.rel ?? '',
+              )
             ? el.attribs.href
             : undefined;
       if (!href || this._resolve(href, el) !== url) continue;

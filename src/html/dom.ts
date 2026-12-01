@@ -795,7 +795,7 @@ const PRELOAD_KINDS: Record<string, PreloadKind> = {
  */
 export function preloadKind(el: Element): PreloadKind | null {
   if (tagOf(el) !== 'link' || !attr(el, 'href')) return null;
-  const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+  const rel = relTokens(attr(el, 'rel'));
   if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
   if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
   const as = (attr(el, 'as') ?? '').trim().toLowerCase();
@@ -2889,6 +2889,16 @@ export function enableLink(el: Element): void {
   ENABLED_LINKS.add(el);
 }
 
+/** A `rel` attribute's keywords, lower-cased: its value split on ASCII
+ *  white space, which a vertical tab is not (HTML 2.3.8, "split a string
+ *  on ASCII whitespace"). */
+export function relTokens(value: string | undefined): string[] {
+  return (value ?? '')
+    .toLowerCase()
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean);
+}
+
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
  *  4.2.4, 4.6.7): not while it is `disabled`, which it is not even asked
  *  for under, and an alternate one with a title only once a script
@@ -2921,7 +2931,7 @@ export function linkApplies(
  *  `media` holds nowhere here, `print`, as Chrome asks for and tells it. */
 export function heldSheet(el: Element): boolean {
   if (tagOf(el) !== 'link' || isForeign(el) || !attr(el, 'href')) return false;
-  const rel = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+  const rel = relTokens(attr(el, 'rel'));
   if (!rel.includes('stylesheet')) return false;
   const applies = linkApplies(el, rel);
   if (applies === 'no') return false;
@@ -2968,7 +2978,7 @@ function scanElements(
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
       const href = attr(el, 'href');
-      const rels = rel.split(/\s+/);
+      const rels = relTokens(rel);
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       if (applies && applies !== 'no') {
