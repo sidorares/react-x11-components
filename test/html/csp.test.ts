@@ -25,6 +25,7 @@ import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { cspNonceOf } from '../../src/html/scripts/csp-host.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -155,6 +156,21 @@ test('a request is held to its destination’s directive, or the first of its fa
   assert.deepEqual(directiveFor(policy, 'script-src-elem'), ['b.test']);
   assert.deepEqual(directiveFor(policy, 'img-src'), ["'none'"]);
   assert.equal(directiveFor(parseCsp('img-src *'), 'font-src'), undefined);
+});
+
+test("an element whose attribute names or holds a script, a style or a link is no nonce's", () => {
+  const nonceOf = (attribs: Record<string, string>) =>
+    cspNonceOf({ attribs: { nonce: 'n', ...attribs } });
+  assert.equal(nonceOf({ title: 'fine' }), 'n');
+  for (const attribs of [
+    { title: '<script' },
+    { title: 'aa<sTylEbb' },
+    { title: 'cc<lInKdd' },
+    { '<link': '' },
+    { '<LinK': '' },
+  ]) {
+    assert.equal(nonceOf(attribs), '', JSON.stringify(attribs));
+  }
 });
 
 test('a script is let through by its nonce, its integrity, or under strict-dynamic by not being the parser’s', () => {
