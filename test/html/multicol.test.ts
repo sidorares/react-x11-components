@@ -1229,6 +1229,25 @@ test('a box its content runs out of is its height across its pieces, the room a 
   assert.deepStrictEqual(heights('g'), [100, 100], 'the grid item');
 });
 
+test('a block with a height of its own that spanners break takes in each row only what it holds there, and what is left in its last', async () => {
+  // Chromium's: the 450px block's 200px before each spanner is balanced
+  // into two columns of 100px, and its last row is the 50px left
+  const { node } = await render(
+    '<style>body{margin:0}.b{height:200px}.s{column-span:all;height:50px}' +
+      '</style><div id="m" style="column-count:2;width:400px">' +
+      '<div style="height:450px"><div class="b"></div>' +
+      '<div class="s" id="s1"></div><div class="b"></div>' +
+      '<div class="s" id="s2"></div><div class="b"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  const top = boxOf(el, 'm').y;
+  assert.deepStrictEqual(
+    [boxOf(el, 's1').y - top, boxOf(el, 's2').y - top],
+    [100, 250],
+  );
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
@@ -1317,6 +1336,45 @@ test('a forced break after an item beside another belongs to the row, and goes o
   );
   assert.strictEqual(COLUMN_PIECES.get(b as never), undefined, 'not cut');
 });
+
+metric(
+  'a multicol container with spanners, in another’s columns, is cut where they end, and so is a spanner a column’s foot falls in',
+  async () => {
+    // as Chromium has it: three spanners, 60, 60 and 80px, fill two columns
+    // 100px tall, the second cut at the first column's foot
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}.s{column-span:all;' +
+        'background:#00ff00}</style>' +
+        '<div style="columns:2;width:100px;height:100px;column-fill:auto;' +
+        'column-gap:0;background:#ff0000"><div style="columns:2;column-gap:0">' +
+        '<div class="s" style="height:60px"></div>' +
+        '<div class="s" id="cut" style="height:60px"></div>' +
+        '<div class="s" style="height:80px"></div></div></div>',
+    );
+    const pieces = (
+      COLUMN_PIECES.get(boxOf(view(node), 'cut') as never) ?? []
+    ).map((p) => [p.width, p.height]);
+    assert.deepStrictEqual(pieces, [
+      [50, 40],
+      [50, 20],
+    ]);
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    for (const [x, y] of [
+      [25, 10],
+      [25, 90],
+      [75, 10],
+      [75, 95],
+    ]) {
+      const [r, g] = await pixelsIn(result.ctx, {
+        x: abs.x + x,
+        y: abs.y + y,
+        width: 1,
+        height: 1,
+      });
+      assert.deepStrictEqual([r, g], [0, 255], `${x}, ${y}`);
+    }
+  },
+);
 
 test('what is positioned in a box that spans the columns, and in nothing in it, is positioned in the container', async () => {
   // CSS Multi-column 1, 6: a spanner's containing block is the multicol
@@ -2790,6 +2848,70 @@ test('a table in columns breaks between its rows and inside its cells', async ()
     ],
   );
 });
+
+metric(
+  'a table columns broke has its caption cut where a column ends, and its rows painted in its cells’ pieces',
+  async () => {
+    // Chromium's: the caption, a block like any, goes on into the second
+    // column; the row's background is in each column its cell reaches
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="width:400px;height:100px;columns:4;gap:0;column-fill:auto">' +
+        '<table style="width:100%;border-spacing:0">' +
+        '<caption style="height:140px;background:#0000ff"></caption>' +
+        '<tr style="height:150px;background:#00ff00"><td style="padding:0">' +
+        '</td></tr></table></div>',
+      500,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(50, 50), [0, 0, 255], 'caption');
+    assert.deepStrictEqual(await at(150, 20), [0, 0, 255], 'caption, on');
+    assert.deepStrictEqual(await at(150, 70), [0, 255, 0], 'row');
+    assert.deepStrictEqual(await at(250, 50), [0, 255, 0], 'row, on');
+    assert.deepStrictEqual(await at(350, 50), [255, 255, 255], 'nothing');
+  },
+);
+
+metric(
+  'a table whose grid goes on to the next column takes its border with it, and leaves its caption behind',
+  async () => {
+    // the border is the grid's, under the caption: where the first row goes
+    // on to the next column, so does the border, and the first column ends
+    // with the caption (WPT's css-break/table/table-border-005)
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:150px">' +
+        '<div style="display:table;border-top:30px solid #ff0000;width:100%">' +
+        '<div style="display:table-caption"><div style="height:100px"></div>' +
+        '</div><div style="contain:size;height:70px"></div></div></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(25, 115), [255, 255, 255], 'no border');
+    assert.deepStrictEqual(await at(75, 15), [255, 0, 0], 'border, on');
+  },
+);
 
 test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
   const { node } = await render(

@@ -1050,6 +1050,47 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('a window hears load and pageshow with the document for their target', async () => {
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>' +
+      'var seen = [];' +
+      'function hear(e) { seen.push(e.type + ":" + (e.target === document) + ":" + (e.currentTarget === window)) }' +
+      'addEventListener("load", hear); addEventListener("pageshow", function (e) { hear(e);' +
+      '  document.getElementById("out").textContent = seen.join(",") });' +
+      '</script>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), 'load:true:true,pageshow:true:true');
+});
+
+test('getElementsByTagName finds an HTML element by its name in lower case and any other by its name as given', async () => {
+  const doc = await hosted(
+    '<!doctype html><font></font><svg><font/><altGlyph/></svg><p id="out"></p><script>' +
+      'function n(t) { return document.getElementsByTagName(t).length }' +
+      'document.getElementById("out").textContent = [n("FONT"), n("font"), n("altGlyph"), n("altglyph")].join(",");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), '1,2,1,0');
+});
+
+test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
+  const doc = await hosted(
+    '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
+      '<p id="out" xlink:href="x"></p><script>' +
+      'function d(a) { return [a.namespaceURI, a.prefix, a.localName, a.name].join("|") }' +
+      'var svg = document.querySelector("svg"), use = document.querySelector("use");' +
+      'document.getElementById("out").textContent = [d(svg.attributes[0]), d(svg.attributes[1]), d(use.attributes[0]),' +
+      '  d(document.getElementById("out").attributes[1])].join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'http://www.w3.org/2000/xmlns/|xmlns|xlink|xmlns:xlink ||xml:base|xml:base ' +
+      'http://www.w3.org/1999/xlink|xlink|href|xlink:href ||xlink:href|xlink:href',
+  );
+});
+
 test('a doctype with no name is named the empty string', async () => {
   const doc = await hosted(
     '<!DOCTYPE><p id="out"></p><script>' +
@@ -1242,6 +1283,39 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   const end = Date.now() + 3000;
   while (color() !== 'rgb(1, 2, 3)' && Date.now() < end) await settle(20);
   assert.equal(color(), 'rgb(1, 2, 3)');
+});
+
+test("a CSS module's url()s resolve against where its response came from, as a sheet given a baseURL does", async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><p id="q">q</p><script type="module">' +
+      "import sheet from './p.css' with { type: 'css' };" +
+      "const made = new CSSStyleSheet({ baseURL: 'other/' });" +
+      "made.replaceSync('#q { background-image: url(q.png) }');" +
+      'document.adoptedStyleSheets = [sheet, made];' +
+      "try { new CSSStyleSheet({ baseURL: 'https://[' }); } catch (e) { note('bad:' + e.name); }" +
+      "note('rule:' + sheet.cssRules[0].style.backgroundImage);" +
+      "note('p:' + getComputedStyle(document.getElementById('p')).backgroundImage);" +
+      "note('q:' + getComputedStyle(document.getElementById('q')).backgroundImage);" +
+      '</script></body></html>',
+    {
+      scripts: {
+        // answered from where a redirect took it
+        'https://example.test/dir/p.css': {
+          text: '#p { background-image: url(p.png) }',
+          url: 'https://example.test/moved/p.css',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('rule'));
+  assert.ok(log.includes('bad:NotAllowedError'), log);
+  // what the page reads of the rule is what it wrote
+  assert.match(log, /rule:url\("?p\.png"?\)/);
+  assert.match(log, /p:url\("?https:\/\/example\.test\/moved\/p\.png"?\)/);
+  assert.match(log, /q:url\("?https:\/\/example\.test\/dir\/other\/q\.png"?\)/);
 });
 
 test('a script is prepared by its type string: its language read, a type matched exactly and a module only as written', async () => {
@@ -2708,6 +2782,47 @@ test('a SharedWorker that names a shared worker with other options connects to n
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     'TypeError|first connected|other error',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a worker's constructor reads its arguments as Web IDL does: none is a TypeError, a URL that does not parse a SyntaxError, another origin's script an error event, and a SharedWorker's name a string", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function seen(t) { r.push(t); if (r.length === 7) document.getElementById("out").textContent = r.join("|"); }' +
+      'try { new Worker(); } catch (e) { seen("worker " + e.name); }' +
+      'try { new SharedWorker(); } catch (e) { seen("shared " + e.name); }' +
+      'try { new SharedWorker("http://foo bar"); } catch (e) { seen("url " + e.name); }' +
+      'var w = new Worker("ftp://example.org/w.js");' +
+      'w.onerror = function (e) { seen("worker " + e.type); };' +
+      'var s = new SharedWorker("ftp://example.org/s.js");' +
+      's.onerror = function (e) { seen("shared " + e.type); };' +
+      'var src = "onconnect = function (e) { e.ports[0].postMessage(name); };";' +
+      'var url = URL.createObjectURL(new Blob([src], { type: "application/javascript" }));' +
+      'var n = new SharedWorker(url, Infinity);' +
+      'var port = n.port; n.port = 1;' +
+      'seen("port " + (n.port === port) + " " + Object.prototype.hasOwnProperty.call(n, "port"));' +
+      'n.port.onmessage = function (e) { seen("name " + e.data); };' +
+      '</script>',
+  );
+  const out = await settled(doc, 'out', (t) => t !== '', 15000);
+  const parts = out.split('|');
+  // the two refused fetches and the name come a task or more later, in any
+  // order between them
+  assert.deepEqual(
+    parts.slice(0, 4),
+    [
+      'worker TypeError',
+      'shared TypeError',
+      'url SyntaxError',
+      'port true false',
+    ],
+    doc.logs.join('\n'),
+  );
+  assert.deepEqual(
+    parts.slice(4).sort(),
+    ['name Infinity', 'shared error', 'worker error'],
     doc.logs.join('\n'),
   );
 });

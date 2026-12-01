@@ -770,21 +770,26 @@ test('what a hop owes is worked out as Fetch has it', () => {
 });
 
 test('a worker runs only from its own origin, whatever the page tells the host', async () => {
-  const { logs } = await scene(`
+  const { logs, asked } = await scene(`
     const real = JSON.stringify;
     JSON.stringify = function (v, ...rest) {
       if (v && v.type === 'classic') v = { ...v, url: '${OTHER}w.js' };
       return real.call(this, v, ...rest);
     };
     try {
-      new Worker('${APP}w.js');
-      console.log('started');
+      const w = new Worker('${APP}w.js');
+      // the host's own check: another origin's script is a fetch that
+      // fails, the worker's \`error\` and no thread
+      w.onerror = () => console.log('refused', 'error');
+      w.onmessage = () => console.log('started');
     } catch (e) {
       console.log('refused', e.name);
     }
     JSON.stringify = real;
   `);
-  assert.equal(await seen(logs, 'refused'), 'SecurityError');
+  assert.equal(await seen(logs, 'refused'), 'error');
+  assert.ok(!logs.some((l) => l.includes('started')), logs.join('\n'));
+  assert.ok(!asked.some((r) => r.url.startsWith(OTHER)));
 });
 
 const IMAGE =

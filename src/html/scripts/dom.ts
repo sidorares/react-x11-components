@@ -2192,6 +2192,15 @@ export function installDom(
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
+  /** An event dispatched at a window with DOM's legacy target override
+   *  flag (DOM 2.9): through the window alone, its target the window's
+   *  document, as HTML fires `load`, `pageshow`, `pagehide` and `unload`. */
+  const dispatchOverridden = (win: Any, doc: Any, event: Any): boolean => {
+    const [path, clear] = pathOf(win, event);
+    for (const step of path) step.target = doc;
+    event._target = doc;
+    return runPath(path, event, clear);
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
     for (let i = path.length - 1; i >= 0; i -= 1) {
@@ -11364,14 +11373,28 @@ export function installDom(
     get name(): string {
       return this._name;
     }
+    /** Its namespace, where it is an element's (DOM 4.9): what the tree
+     *  keeps for its name, and null where none. */
+    _namespace(): string | null {
+      if (!this._el) return this._ns ?? null;
+      const ns = String(call('attrNamespace', this._el._id, this._name));
+      return ns || null;
+    }
+    declare _ns: string | null | undefined;
     get localName(): string {
-      return this._name;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(colon + 1)
+        : this._name;
     }
     get namespaceURI(): Any {
-      return null;
+      return this._namespace();
     }
     get prefix(): Any {
-      return null;
+      const colon = this._name.indexOf(':');
+      return colon >= 0 && this._namespace() !== null
+        ? this._name.slice(0, colon)
+        : null;
     }
     get specified(): boolean {
       return true;
@@ -11422,6 +11445,7 @@ export function installDom(
     const el = attr._el;
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
+    attr._ns = attr._namespace();
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
@@ -11549,6 +11573,7 @@ export function installDom(
 
   class Element extends ParentNode {
     _classList: Any;
+    _partList: Any;
     _dataset: Any;
     _style: Any;
     /** The namespace the element was made in, where one was named: none
@@ -11586,6 +11611,14 @@ export function installDom(
     // `[PutForwards=value]`: the list's value, which is the attribute
     set classList(v: Any) {
       this._setAttr('class', str(v));
+    }
+    /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
+     *  4.1), which `::part()` matches. */
+    get part(): Any {
+      return (this._partList ??= tokenList(this, 'part'));
+    }
+    set part(v: Any) {
+      this._setAttr('part', str(v));
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -25463,7 +25496,7 @@ export function installDom(
     _children(): string[] {
       return (
         JSON.parse(String(call('cssRules', blockOf(this._text)))) as string[]
-      ).filter((text) => !droppedRule(text));
+      ).filter((_, i, texts) => keptRules(texts, true).includes(i));
     }
     /** CSSOM 6.4.2, "insert a CSS rule": a rule parsed from the text, at
      *  the index, into the block, which is written again (`setRules`). */
@@ -25720,15 +25753,33 @@ export function installDom(
   }
   /** An `@namespace` rule (CSSOM 6.4.5): its prefix, '' for the default
    *  namespace's, and its URL. */
+  /** A `@namespace`'s prefix and URL, or null where its prelude is no
+   *  `<namespace-prefix>? [ <string> | <url> ]` (CSS Namespaces 3, 2). */
+  const namespaceParts = (
+    text: string,
+  ): { prefix: string; url: string } | null => {
+    const m =
+      /^@namespace(?:\s+(-?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff-]*))?\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*;?\s*$/i.exec(
+        text,
+      );
+    if (!m) return null;
+    return {
+      prefix: m[1] ?? '',
+      url: m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '',
+    };
+  };
   class CSSNamespaceRule extends CSSRule {
     override _type = 10;
     _parts(): { prefix: string; url: string } {
-      const m =
-        /^@namespace\s+(?:([\w-]+)\s+)?(?:url\(\s*)?["']?([^"')]*)["']?\s*\)?/i.exec(
-          this._text,
-        );
-      return { prefix: m?.[1] ?? '', url: m?.[2] ?? '' };
+      return namespaceParts(this._text) ?? { prefix: '', url: '' };
     }
+    // a prefix, if any, and its URL as a quoted `url()` (CSSOM 6.4.4)
+    override get cssText(): string {
+      const { prefix, url } = this._parts();
+      const quoted = url.replace(/["\\]/g, '\\$&');
+      return `@namespace ${prefix ? `${prefix} ` : ''}url("${quoted}");`;
+    }
+    override set cssText(_v: Any) {}
     get namespaceURI(): string {
       return this._parts().url;
     }
@@ -26959,6 +27010,13 @@ export function installDom(
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
+    // `@charset` is no rule (CSS Syntax 3, 8.3)
+    /^@charset(?![\w-])/i.test(text) ||
+    // an `@import` imports a URL (CSS Cascade 5, 6.4)
+    (/^@import(?![\w-])/i.test(text) &&
+      !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
+    // a `@namespace` is a prefix, if any, and a URL (CSS Namespaces 3, 2)
+    (/^@namespace(?![\w-])/i.test(text) && namespaceParts(text) === null) ||
     // `@starting-style` takes no prelude
     (/^@starting-style(?![\w-])/i.test(text) &&
       (preludeOf(text).slice('@starting-style'.length).trim() !== '' ||
@@ -27058,8 +27116,8 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const text of texts) {
-      if (droppedRule(text)) continue;
+    for (const i of keptRules(texts, !!parent)) {
+      const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
       items.push(rule);
@@ -27077,10 +27135,84 @@ export function installDom(
     const held = rule._childList;
     if (held) for (const child of held[LIST].items) detachRule(child);
   };
+  /** What kind of rule a text is, as where it may stand goes by it. */
+  const ruleKind = (
+    text: string,
+  ): 'import' | 'namespace' | 'layer-statement' | 'other' =>
+    /^\s*@import(?![\w-])/i.test(text)
+      ? 'import'
+      : /^\s*@namespace(?![\w-])/i.test(text)
+        ? 'namespace'
+        : /^\s*@layer(?![\w-])[^{]*;?\s*$/i.test(text)
+          ? 'layer-statement'
+          : 'other';
+  /**
+   * The indexes of the texts that are rules where they stand (CSS Syntax 3
+   * and CSS Cascade 5, 6.4.1, CSS Namespaces 3, 2): an `@import` only
+   * before every rule but `@layer` statements and other imports, a
+   * `@namespace` only before every rule but those and imports, and
+   * neither inside another rule; besides what CSS drops anywhere
+   * (`droppedRule`).
+   */
+  const keptRules = (texts: string[], nested: boolean): number[] => {
+    const out: number[] = [];
+    // what may still come: imports, then namespaces, then the rest
+    let past: 'start' | 'namespace' | 'other' = 'start';
+    texts.forEach((text, i) => {
+      if (droppedRule(text)) return;
+      const kind = ruleKind(text);
+      if (kind === 'import') {
+        if (nested || past !== 'start') return;
+      } else if (kind === 'namespace') {
+        if (nested || past === 'other') return;
+        past = 'namespace';
+      } else if (kind === 'layer-statement') {
+        if (past === 'namespace') past = 'other';
+      } else past = 'other';
+      out.push(i);
+    });
+    return out;
+  };
+  /**
+   * CSSOM 6.4.2, "insert a CSS rule", what CSS's constraints refuse: an
+   * `@import` after anything but imports and `@layer` statements, a
+   * `@namespace` where anything but imports and namespaces is (which is an
+   * InvalidStateError) or where it would stand before an import, and any
+   * other rule before an import or a namespace.
+   */
+  const checkPlacement = (kinds: string[], at: number, text: string): void => {
+    const kind = ruleKind(text);
+    const before = kinds.slice(0, at);
+    const after = kinds.slice(at);
+    const refuse = (name: string): never => {
+      throw new DOMException(
+        `Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert the rule.`,
+        name,
+      );
+    };
+    if (kind === 'import') {
+      if (before.some((k) => k !== 'import' && k !== 'layer-statement')) {
+        refuse('HierarchyRequestError');
+      }
+    } else if (kind === 'namespace') {
+      if (kinds.some((k) => k !== 'import' && k !== 'namespace')) {
+        refuse('InvalidStateError');
+      }
+      if (after.includes('import')) refuse('HierarchyRequestError');
+    } else if (
+      after.some((k) => k === 'import' || k === 'namespace') &&
+      !(
+        kind === 'layer-statement' &&
+        before.every((k) => k === 'layer-statement')
+      )
+    ) {
+      refuse('HierarchyRequestError');
+    }
+  };
   /** The one rule a text is, for `insertRule`. */
   const oneRule = (text: string): string => {
     const rules = JSON.parse(String(call('cssRules', text, true))) as string[];
-    if (rules.length !== 1 || droppedRule(rules[0])) {
+    if (rules.length !== 1 || !keptRules(rules, false).length) {
       throw new DOMException(
         `Failed to parse the rule '${text}'.`,
         'SyntaxError',
@@ -27117,6 +27249,9 @@ export function installDom(
     _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
+    /** The base URL its `url()`s resolve against, where its constructor was
+     *  given one, and else the document's. */
+    _base = '';
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
@@ -27142,6 +27277,19 @@ export function installDom(
           ? ''
           : String(media.mediaText ?? media);
       this._disabled = !!options?.disabled;
+      // its base URL, resolved against the document's: one that does not
+      // parse is no sheet (CSSOM 6.1.2, the constructor's steps)
+      const base = options?.baseURL;
+      if (base !== undefined && base !== null) {
+        try {
+          this._base = new URL(str(base), document.baseURI).href;
+        } catch {
+          throw new DOMException(
+            "Failed to construct 'CSSStyleSheet': The base URL is not valid.",
+            'NotAllowedError',
+          );
+        }
+      }
     }
     get disabled(): boolean {
       return this._disabled;
@@ -27222,10 +27370,7 @@ export function installDom(
         this._version = Number(answer.slice(0, cut));
         const texts = JSON.parse(answer.slice(cut + 1)) as string[];
         this._list = syncRules(this._list, texts, this, null);
-        this._hostAt = [];
-        texts.forEach((text, i) => {
-          if (!droppedRule(text)) this._hostAt.push(i);
-        });
+        this._hostAt = keptRules(texts, false);
         this._hostCount = texts.length;
       }
       return this._list;
@@ -27236,6 +27381,14 @@ export function installDom(
     insertRule(rule: Any, index?: Any): number {
       const at = index === undefined ? 0 : Number(index) >>> 0;
       const text = str(rule);
+      // a constructed sheet imports nothing (CSSOM 6.1.2)
+      if (this._constructed && ruleKind(text) === 'import') {
+        throw new DOMException(
+          "Failed to execute 'insertRule' on 'CSSStyleSheet': Can't insert @import rules into a constructed stylesheet.",
+          'SyntaxError',
+        );
+      }
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
       if (this._rules) {
         const one = oneRule(text);
         if (at > this._rules.length) {
@@ -27244,6 +27397,7 @@ export function installDom(
             'IndexSizeError',
           );
         }
+        checkPlacement(kinds, at, one);
         this._rules = [
           ...this._rules.slice(0, at),
           one,
@@ -27254,7 +27408,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -27267,6 +27421,7 @@ export function installDom(
           'IndexSizeError',
         );
       }
+      checkPlacement(kinds, at, text);
       const hostAt = at < map.length ? map[at] : this._hostCount;
       const answer = String(call('sheetInsert', this._owner._id, text, hostAt));
       for (let i = 0; i < map.length; i += 1) if (map[i] >= hostAt) map[i] += 1;
@@ -27294,6 +27449,18 @@ export function installDom(
     }
     deleteRule(index: Any): void {
       const at = Number(index) >>> 0;
+      // CSSOM 6.4.3, "remove a CSS rule": a namespace goes only from a list
+      // of imports and namespaces
+      const kinds = Array.from(this.cssRules, (r: Any) => ruleKind(r._text));
+      if (
+        kinds[at] === 'namespace' &&
+        kinds.some((k) => k !== 'import' && k !== 'namespace')
+      ) {
+        throw new DOMException(
+          "Failed to execute 'deleteRule' on 'CSSStyleSheet': Failed to delete rule.",
+          'InvalidStateError',
+        );
+      }
       if (this._rules) {
         if (at >= this._rules.length) {
           throw new DOMException(
@@ -27676,6 +27843,14 @@ export function installDom(
     changed();
   };
 
+  /** A constructed sheet's rules as the cascade reads them: with every
+   *  `url()` made absolute against the sheet's base URL where it was given
+   *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
+   *  the rules a page reads back as it wrote them. */
+  const hostSheetText = (sheet: Any): string => {
+    const text = (sheet._rules as string[]).join('\n');
+    return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
+  };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
    *  edits them in, which tells the host as it changes. */
   const adoptedSheets: Any[] = [];
@@ -27683,9 +27858,7 @@ export function installDom(
     call(
       'adopt',
       JSON.stringify(
-        adoptedSheets
-          .filter((sheet) => !sheet.disabled)
-          .map((sheet) => (sheet._rules as string[]).join('\n')),
+        adoptedSheets.filter((sheet) => !sheet.disabled).map(hostSheetText),
       ),
     );
   };
@@ -27701,7 +27874,7 @@ export function installDom(
     call(
       'adoptedSheet',
       sheet._adopted,
-      sheet.disabled ? '' : (sheet._rules as string[]).join('\n'),
+      sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
   /** Each shadow root's adopted sheets, from the first time it is asked:
@@ -37239,8 +37412,16 @@ export function installDom(
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
+      // defined, as StructuredDeserialize's CreateDataProperty does, never
+      // set: a setter a page put on Object.prototype is not called, and the
+      // copy has the property as its own
       for (const key of Object.keys(value)) {
-        out[key] = structuredCopy(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: structuredCopy(value[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     return out;
@@ -38718,7 +38899,18 @@ export function installDom(
         source: new TextDecoder().decode(blob._bytes),
       };
     }
-    const resolved = new URL(href, location.href).href;
+    // a URL that does not parse is the constructor's to throw (HTML
+    // 10.2.6.3, step 6); one of another origin is a fetch that fails, told
+    // as the worker's `error` (10.2.4, "run a worker"), which the host does
+    let resolved: string;
+    try {
+      resolved = new URL(href, location.href).href;
+    } catch {
+      throw new DOMException(
+        `Failed to construct '${made}': The URL '${href}' is invalid.`,
+        'SyntaxError',
+      );
+    }
     // a `data:` script is any document's, and runs at an origin of none
     // (HTML 10.2.5.1, "fetch a classic worker script")
     // and whether it is the document's origin's is the host's to say
@@ -38727,6 +38919,20 @@ export function installDom(
     // `location.origin` is an `about:blank` frame's `null`, and an
     // `http:` URL a page that upgrades names is its own origin's
     return { resolved, source: null };
+  };
+  /** A worker whose script could not be fetched hears a plain `error` a
+   *  task later, and nothing is started for it. */
+  const failWorker = (target: Any): void => {
+    setTimer(
+      () => {
+        const ev = new Event('error');
+        ev.isTrusted = true;
+        dispatch(target, ev);
+      },
+      0,
+      [],
+      false,
+    );
   };
   /**
    * A transform's options posted to its worker (WebRTC Encoded Transform,
@@ -38758,6 +38964,11 @@ export function installDom(
     _id = 0;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Worker': 1 argument required, but only 0 present.",
+        );
+      }
       const { resolved, source } = workerScript(url, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
@@ -38850,14 +39061,24 @@ export function installDom(
     };
     return port;
   };
+  /** Each `SharedWorker`'s port, read through its readonly attribute. */
+  const SHARED_PORTS = new WeakMap<object, Any>();
   class SharedWorker extends EventTarget {
-    readonly port: Any;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.",
+        );
+      }
+      // `(DOMString or WorkerOptions)`: anything but an object, null and
+      // undefined is the name, as a string (Web IDL 3.2.24)
       const named =
-        typeof options === 'string' || options === undefined
-          ? { name: options ?? '' }
-          : (options ?? {});
+        options === undefined || options === null
+          ? { name: '' }
+          : typeof options === 'object' || typeof options === 'function'
+            ? options
+            : { name: str(options) };
       const name = str(named.name ?? '');
       // the dictionary's members, an enum each, read as Web IDL reads them
       const member = (
@@ -38907,17 +39128,8 @@ export function installDom(
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        this.port = new MessagePort();
-        setTimer(
-          () => {
-            const ev = new Event('error');
-            ev.isTrusted = true;
-            dispatch(this, ev);
-          },
-          0,
-          [],
-          false,
-        );
+        SHARED_PORTS.set(this, new MessagePort());
+        failWorker(this);
         return;
       }
       if (id === undefined) {
@@ -38941,12 +39153,17 @@ export function installDom(
       sharedWorkersOf.get(id)!.add(this);
       const c = ++connections;
       const thread = id;
-      this.port = wirePort(
+      const port = wirePort(
         (d) => call('workerPost', thread, JSON.stringify({ c, d })),
         threadAcross(thread),
       );
-      sharedPorts.set(c, this.port);
+      SHARED_PORTS.set(this, port);
+      sharedPorts.set(c, port);
       call('workerPost', thread, JSON.stringify({ c, connect: true }));
+    }
+    /** `[SameObject] readonly attribute MessagePort port`. */
+    get port(): Any {
+      return SHARED_PORTS.get(this);
     }
   }
   Object.defineProperty(SharedWorker.prototype, 'onerror', {
@@ -39914,7 +40131,12 @@ export function installDom(
     return copyKey(key);
   };
 
-  /** What a key path names in a value (IndexedDB 3, 2.5.1), or undefined. */
+  const ownKey = (at: Any, part: string): boolean =>
+    Object.prototype.hasOwnProperty.call(at, part);
+  /** What a key path names in a value (IndexedDB 3, 7.3 "evaluate a key
+   *  path on a value"), or undefined: a string's and an array's length, a
+   *  blob's size and type, a file's name and last modified, and otherwise
+   *  an object's own property alone, never one it inherits. */
   const atKeyPath = (value: Any, path: Any): Any => {
     if (Array.isArray(path)) {
       const keys = path.map((p) => atKeyPath(value, p));
@@ -39923,22 +40145,53 @@ export function installDom(
     if (path === '') return value;
     let at = value;
     for (const part of String(path).split('.')) {
-      if (at === null || at === undefined) return undefined;
       if (typeof at === 'string' && part === 'length') at = at.length;
-      else if (typeof at !== 'object' || !(part in at)) return undefined;
-      else at = at[part];
+      else if (Array.isArray(at) && part === 'length') at = at.length;
+      else if (at instanceof Blob && (part === 'size' || part === 'type')) {
+        at = at[part];
+      } else if (
+        at instanceof File &&
+        (part === 'name' || part === 'lastModified')
+      ) {
+        at = at[part];
+      } else if (at === null || typeof at !== 'object' || !ownKey(at, part)) {
+        return undefined;
+      } else at = at[part];
     }
     return at;
   };
-  /** A generated key put in a value at its key path. */
-  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+  /** Whether a generated key could be put in a value at its key path
+   *  (IndexedDB 3, 7.6): each object on the way is the value's own, and
+   *  what the last name goes on is an object. */
+  const canInjectKey = (value: Any, path: string): boolean => {
     const parts = path.split('.');
     let at = value;
     for (const part of parts.slice(0, -1)) {
-      if (at[part] === undefined) at[part] = {};
+      if (at === null || typeof at !== 'object') return false;
+      if (!ownKey(at, part)) return true;
       at = at[part];
     }
-    at[parts[parts.length - 1]] = key;
+    return at !== null && typeof at === 'object';
+  };
+  /** A generated key put in a value at its key path (IndexedDB 3, 7.7
+   *  "inject a key into a value"): defined, as a page's own data is,
+   *  past any setter or value its prototype chain has. */
+  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+    const define = (at: Any, part: string, v: Any): void => {
+      Object.defineProperty(at, part, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    const parts = path.split('.');
+    let at = value;
+    for (const part of parts.slice(0, -1)) {
+      if (!ownKey(at, part)) define(at, part, {});
+      at = at[part];
+    }
+    define(at, parts[parts.length - 1], key);
   };
   const validKeyPath = (path: Any): boolean =>
     Array.isArray(path)
@@ -40480,6 +40733,10 @@ export function installDom(
       (a, b) => cmpKey(a.key, b.key) || cmpKey(a.primaryKey, b.primaryKey),
     );
   };
+  /** The indexes a step of their transaction has yet to fill
+   *  (`createIndex`): a write asked before the index was made does not
+   *  check it. */
+  const IDB_POPULATING = new WeakSet<IdbIndex>();
   const storeEntries = (store: IdbStore): Any[] =>
     store.records.map((r) => ({
       key: r.key,
@@ -40719,6 +40976,9 @@ export function installDom(
     readonly mode: string;
     readonly durability = 'default';
     error: Any = null;
+    /** Its requests in order, and the steps of its own between them — a
+     *  new index filled — which have no request, and abort it where they
+     *  throw. */
     _queue: { request: Any; op: () => Any }[] = [];
     _finished = false;
     _scheduled = false;
@@ -40957,7 +41217,14 @@ export function installDom(
       while (asked > 0 && this._queue.length && !this._finished) {
         asked -= 1;
         const { request, op } = this._queue.shift()!;
-        this._answer(request, op);
+        if (request) this._answer(request, op);
+        else {
+          try {
+            op();
+          } catch (error) {
+            this._abort(error);
+          }
+        }
       }
       if (this._finished) return;
       if (this._queue.length) {
@@ -41077,6 +41344,7 @@ export function installDom(
       setTimer(
         () => {
           for (const { request } of pending) {
+            if (!request) continue;
             request._done = true;
             request._result = undefined;
             request._error = new DOMException(
@@ -41201,6 +41469,9 @@ export function installDom(
           if (!data.autoIncrement) {
             throw dataError('The key path names nothing in the value.');
           }
+          if (!canInjectKey(clone, data.keyPath)) {
+            throw dataError('No key can be put in the value at its key path.');
+          }
         } else theKey = checkKey(theKey);
       } else if (key === undefined) {
         if (!data.autoIncrement) {
@@ -41239,7 +41510,7 @@ export function installDom(
             );
           }
           for (const index of data.indexes.values()) {
-            if (!index.unique) continue;
+            if (!index.unique || IDB_POPULATING.has(index)) continue;
             for (const ik of indexKeys(index, clone)) {
               const taken = data.records.some(
                 (r) =>
@@ -41363,6 +41634,33 @@ export function installDom(
         multiEntry: !!options?.multiEntry,
       };
       data.indexes.set(indexName, index);
+      // filled as a step of the transaction after what was asked before
+      // it (IndexedDB 3, 4.5): records those writes store are in it, and
+      // where two of them share a key a unique index aborts the upgrade
+      // with a ConstraintError, after their successes
+      if (index.unique) {
+        IDB_POPULATING.add(index);
+        const tx = this._tx;
+        tx._queue.push({
+          request: null,
+          op: () => {
+            IDB_POPULATING.delete(index);
+            const store = tx._db._data.stores.get(this._name);
+            if (!store || store.indexes.get(index.name) !== index) return;
+            const entries = indexEntries(store, index);
+            for (let i = 1; i < entries.length; i += 1) {
+              if (cmpKey(entries[i - 1].key, entries[i].key) === 0) {
+                throw new DOMException(
+                  `Index '${index.name}' takes each key once.`,
+                  'ConstraintError',
+                );
+              }
+            }
+          },
+        });
+        tx._settling = false;
+        tx._schedule();
+      }
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
@@ -47982,8 +48280,9 @@ export function installDom(
     doc._unloadCounter += 1;
     if (doc._pageShowing) {
       doc._pageShowing = false;
-      dispatch(
+      dispatchOverridden(
         target,
+        doc,
         asTrusted(
           new PageTransitionEvent('pagehide', {
             persisted: false,
@@ -48000,7 +48299,7 @@ export function installDom(
         );
       }
     }
-    dispatch(target, asTrusted(new Event('unload')));
+    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -48057,8 +48356,9 @@ export function installDom(
         if (d === doc) beforeItself?.();
         if (d._pageShowing) {
           d._pageShowing = false;
-          dispatch(
+          dispatchOverridden(
             at,
+            d,
             asTrusted(
               new PageTransitionEvent('pagehide', {
                 persisted: true,
@@ -48109,8 +48409,9 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
-        dispatch(
+        dispatchOverridden(
           at,
+          d,
           asTrusted(
             new PageTransitionEvent('pageshow', {
               persisted: true,
@@ -55645,7 +55946,7 @@ export function installDom(
       declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatch(windowTarget, ev);
+      dispatchOverridden(windowTarget, document, ev);
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
@@ -55664,8 +55965,9 @@ export function installDom(
   const pageShown = (): void => {
     if (!document._pageShowing && !document._unloaded) {
       document._pageShowing = true;
-      dispatch(
+      dispatchOverridden(
         windowTarget,
+        document,
         asTrusted(
           new PageTransitionEvent('pageshow', {
             persisted: false,
