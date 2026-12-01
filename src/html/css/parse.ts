@@ -3703,6 +3703,7 @@ const KEYFRAMES_RESERVED = new Set([
   'unset',
   'revert',
   'revert-layer',
+  'revert-rule',
   'default',
 ]);
 
@@ -4088,6 +4089,56 @@ export function joinFamilies(names: FamilyName[]): string {
     .map((family) => family.name)
     .filter((name) => name && !name.includes(','))
     .join(', ');
+}
+
+/** An identifier as Chrome tells one here: at most one hyphen, and no digit
+ *  after it. `--foo` is one to CSS, and Chrome quotes it. */
+const IDENTIFIER = /^-?[a-z_\u0080-\u{10ffff}][-\w\u0080-\u{10ffff}]*$/iu;
+
+/** A family's name: a string where identifiers would not read as it
+ *  (CSSOM 6.7.2, and csswg-drafts#5846 for those that need no quotes).
+ *  Words one space apart are identifiers, as Chrome, Firefox and WebKit
+ *  write `New Century Schoolbook`, but not where the first is a generic
+ *  family in any case, which bare would be the keyword or no name, nor a
+ *  single CSS-wide keyword. */
+export function familyNameText(name: string): string {
+  return bareFamilyName(name)
+    ? name
+    : `"${name
+        .replace(/[\\"]/g, '\\$&')
+        .replace(
+          /[\x01-\x1f\x7f]/g,
+          (c) => `\\${c.charCodeAt(0).toString(16)} `,
+        )}"`;
+}
+
+/** Words that keep a name of several words quoted: what reads as a
+ *  keyword, or may come to, as the generic families still being added
+ *  and anything a vendor named. */
+const KEYWORD_LIKE =
+  /^(?:-.*|emoji|fangsong|math|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i;
+
+/** Whether a family's name reads back as itself written bare (CSSOM, as
+ *  WPT's `css-fonts/parsing/` and every engine read it): an identifier
+ *  that is no keyword in any case, or identifiers a space joins of which
+ *  none reads as one, so `New Century Schoolbook` and not `"Serif"`. */
+function bareFamilyName(name: string): boolean {
+  const words = name.split(' ');
+  if (!words.every((w) => IDENTIFIER.test(w))) return false;
+  const keyword = (w: string): boolean =>
+    NOT_A_NAME.test(w) || GENERIC_KEYWORDS.has(w.toLowerCase());
+  if (words.length === 1) return !keyword(name);
+  return !words.some((w) => keyword(w) || KEYWORD_LIKE.test(w));
+}
+
+/** One name of a `font-family` as it was written, serialized. A host's
+ *  list is no sheet's, and may hold what `readFamilyName` is not handed. */
+export function writtenFamilyText(written: string): string {
+  const family = readFamilyName(written);
+  if (!family) return familyNameText(written.replace(/[ \t\n\r\f]+/g, ' '));
+  return !family.quoted && GENERIC_KEYWORDS.has(family.name)
+    ? family.name
+    : familyNameText(family.name);
 }
 
 /** A `font-family` value as the list a style holds, or null where a name
@@ -4759,7 +4810,7 @@ function supportsDeclaration(
   // a CSS-wide keyword is every property's (CSS Cascade 4, 7.3)
   if (
     Object.hasOwn(SHORTHAND_GRAMMARS, property) &&
-    /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(value)
+    /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(value)
   ) {
     return true;
   }

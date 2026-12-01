@@ -12,6 +12,11 @@ import {
 } from './gap-rule-specified.js';
 import { colorLayersText, colorValid } from './color-syntax.js';
 import { GRAMMARS } from './grammars.js';
+import {
+  fontLonghands,
+  fontShorthandComposed,
+  fontSpecified,
+} from './font-specified.js';
 import { PASSIVE } from './passive-properties.js';
 import { parseTransform } from './transform.js';
 import { parseFilter } from './filter.js';
@@ -112,7 +117,7 @@ import type { UnitContext } from './values.js';
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 
 /** What every property takes. */
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/;
 
 const GEOMETRY_BOXES =
   /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
@@ -125,7 +130,7 @@ const GEOMETRY_BOXES =
 /** What an animation's name is written as a string for: what would
  *  otherwise read as `none` or a keyword every property takes. */
 const NAME_AS_STRING =
-  /^(?:none|initial|inherit|unset|revert|revert-layer|default)$/i;
+  /^(?:none|initial|inherit|unset|revert|revert-layer|revert-rule|default)$/i;
 
 /** Properties whose every value is one of a few keywords. */
 const KEYWORD_ONLY: Record<string, ReadonlySet<string>> = {
@@ -320,6 +325,13 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return svg.specified(word);
+  }
+  // the font properties and their shorthands (`font-specified.ts`)
+  if (name.startsWith('font')) {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const font = fontSpecified(name, word);
+    if (font !== undefined) return font;
   }
   // what is held and read back and nothing here draws yet
   // (`passive-properties.ts`)
@@ -795,7 +807,9 @@ const CUSTOM_IDENT =
 function customIdent(word: string): boolean {
   return (
     CUSTOM_IDENT.test(word) &&
-    !/^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(word)
+    !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+      word,
+    )
   );
 }
 
@@ -884,7 +898,9 @@ function transitionArgument(text: string): boolean {
 function customIdentOrEscape(word: string): boolean {
   return (
     SELECTOR_IDENT.test(word) &&
-    !/^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(word)
+    !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+      word,
+    )
   );
 }
 
@@ -1385,6 +1401,8 @@ export function expandShorthand(
   const name = prop.toLowerCase();
   const snap = snapLonghands(name, value);
   if (snap) return snap;
+  const font = fontLonghands(name, value);
+  if (font) return font;
   const trigger = triggerLonghands(name, value);
   if (trigger) return trigger;
   const grid = gridLonghands(name, value);
@@ -1510,6 +1528,8 @@ export function composeShorthand(
   const name = prop.toLowerCase();
   const snap = snapComposed(name, longhand);
   if (snap !== null) return snap;
+  const font = fontShorthandComposed(name, longhand);
+  if (font !== null) return font;
   const trigger = triggerComposed(name, longhand);
   if (trigger !== null) return trigger;
   const grid = gridShorthand(name, longhand);

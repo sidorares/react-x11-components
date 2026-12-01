@@ -872,6 +872,11 @@ function laneSets(
       const v = rules[side];
       if (v !== undefined && v !== 'auto') return;
     }
+    // and so does one whose content starts with a forced break, which is
+    // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
+    // item's start goes out to the row; WPT's css-break/table/
+    // break-before-table-cell-child). One later in it is its lane's own
+    if (startsWithForcedBreak(box)) return;
     items.push({ box, units: into.units.slice(from, to) });
   }
   if (lines) {
@@ -940,6 +945,24 @@ function laneSets(
     bottom = Math.max(bottom, item.box.y + item.box.height);
   }
   close();
+}
+
+/** Whether a box's content starts with a forced break: a `break-before`
+ *  that forces one on its first box in the flow, or on that box's first,
+ *  and so on down. */
+function startsWithForcedBreak(box: Box): boolean {
+  let at: Box | undefined = box;
+  for (let depth = 0; at && depth < 64; depth += 1) {
+    // a line comes first
+    if (at.lines?.length) return false;
+    const first: Box | undefined = at.children.find(
+      (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
+    );
+    if (!first) return false;
+    if (forces(first.style.passive['break-before'])) return true;
+    at = first;
+  }
+  return false;
 }
 
 /**
@@ -1454,7 +1477,19 @@ function fill(
           continue;
         }
         if (unit.sliced) {
-          // cut at the foot of each column it reaches
+          // cut at the foot of each column it reaches; where the whole row
+          // starts past the foot, the next column starts where the row
+          // does, and the row gap before it is dropped at the break, as a
+          // whole row's is (WPT's css-gaps/grid/fragmentation/
+          // grid-gap-decorations-fragmentation-009)
+          if (
+            column === k &&
+            !has &&
+            set.top >= top + tall(column) - EPS &&
+            unit.top >= set.top - EPS
+          ) {
+            on(set.top);
+          }
           while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
           const first = column;
           while (unit.bottom - top > tall(column) + EPS) {

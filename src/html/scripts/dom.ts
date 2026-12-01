@@ -4045,7 +4045,7 @@ export function installDom(
     if (
       !v ||
       v.startsWith('--') ||
-      /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
     ) {
       return fail();
     }
@@ -4662,7 +4662,9 @@ export function installDom(
     const v = text.trim();
     if (name.startsWith('--')) return [unparsedOf(v)];
     // a CSS-wide keyword is one whatever the property, a shorthand's too
-    if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(v)) {
+    if (
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v)
+    ) {
       return [new CSSKeywordValue(v.toLowerCase())];
     }
     // what Typed OM 1 has no class for, every value a base CSSStyleValue
@@ -4860,7 +4862,8 @@ export function installDom(
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
-      const wide = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+      const wide =
+        /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
       for (const v of values) {
         if (
           v instanceof CSSUnparsedValue ||
@@ -7202,7 +7205,7 @@ export function installDom(
   const markPaint = (name: string, paintTime: number): void => {
     noteEntry(resourceTiming.internals.paint(name, paintTime));
   };
-  const notePaints = (): void => {
+  const notePaints = (paintTime: number): void => {
     if (contentfulPaintMarked) return;
     let state: unknown;
     try {
@@ -7212,7 +7215,6 @@ export function installDom(
       return;
     }
     if (state !== 1 && state !== 2) return;
-    const paintTime = now();
     if (!firstPaintMarked) {
       firstPaintMarked = true;
       markPaint('first-paint', paintTime);
@@ -7226,6 +7228,54 @@ export function installDom(
         // no view
       }
     }
+  };
+  /**
+   * Largest Contentful Paint 1, 3.4, at each rendering opportunity: the
+   * host walks what the document paints (`HtmlViewNode.contentCandidates`)
+   * and answers the largest candidate this frame paints for the first time
+   * where it is larger than every one before, and a paint that brings one
+   * wakes a frame (`DomHost.renderingMoved`). Its entries are kept apart
+   * from the timeline's (`lcpEntries`): they are for an observer's
+   * `buffered` alone (Performance Timeline 2, `availableFromTimeline`).
+   */
+  const lcpEntries: Any[] = [];
+  const lcpUrl = (url: string): string => {
+    try {
+      return new URL(url, document.baseURI).href;
+    } catch {
+      return url;
+    }
+  };
+  const noteLargestPaint = (paintTime: number): void => {
+    let taken: unknown;
+    try {
+      taken = call('lcp');
+    } catch {
+      return;
+    }
+    if (typeof taken !== 'string') return;
+    const [id, size, url, loadTime] = JSON.parse(taken) as [
+      number,
+      number,
+      string,
+      number,
+    ];
+    const el = wrap(id);
+    const entry = resourceTiming.internals.largestPaint({
+      paintTime,
+      // found by the walk this update asked for, a moment after its time
+      loadTime: Math.min(loadTime, paintTime),
+      size,
+      id: el ? String(el.getAttribute?.('id') ?? '') : '',
+      // as the document resolves it
+      url: url ? lcpUrl(url) : '',
+      element: () =>
+        el && el.isConnected && documentFullyActive(el.ownerDocument)
+          ? el
+          : null,
+    });
+    lcpEntries.push(entry);
+    queueEntry(entry);
   };
   /** Whether the document is done with autofocus (HTML 6.6.5, its
    *  "autofocus processed flag"), as the host last said: no frame asks
@@ -7258,7 +7308,11 @@ export function installDom(
       return;
     }
     // the first unblocked frame is the document's first paint
-    notePaints();
+    // one rendering update, one time: a first contentful paint and the
+    // largest painted with it are marked at the same
+    const paintTime = now();
+    notePaints(paintTime);
+    noteLargestPaint(paintTime);
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
     if (revealOwed) reveal();
@@ -12977,7 +13031,9 @@ export function installDom(
     set innerText(v: Any) {
       // HTML's rendered text fragment: a line break of any kind a `<br>`
       const fragment = renderedTextFragment(this, str(v));
-      this.textContent = '';
+      // emptied as `Node`'s `textContent` empties it, which a script's own
+      // setter, a sink of Trusted Types, would not be
+      call('setText', this._id, '');
       this.appendChild(fragment);
     }
     get outerText(): string {
@@ -14156,30 +14212,25 @@ export function installDom(
     // The text goes to the host itself: `Node.prototype.textContent` answers
     // by the node's own kind, this one, so `super.textContent` would call
     // this setter again
+    // and what one sets is the script's `[[ScriptText]]` (Trusted Types,
+    // 4.9.1), which keeps it trusted as it is prepared
     set text(v: Any) {
-      call(
-        'setText',
-        this._id,
-        trustedString(v, 'TrustedScript', 'HTMLScriptElement text'),
-      );
+      const text = trustedString(v, 'TrustedScript', 'HTMLScriptElement text');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get textContent(): Any {
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      call(
-        'setText',
-        this._id,
+      const text =
         v === null
           ? ''
-          : scriptTextChecked
-            ? str(v)
-            : trustedString(
-                v,
-                'TrustedScript',
-                'HTMLScriptElement textContent',
-              ),
-      );
+          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // first, as a connected script is prepared as its text changes
+      call('scriptText', this._id, text);
+      call('setText', this._id, text);
     }
     override get innerText(): Any {
       return super.innerText;
@@ -14189,19 +14240,10 @@ export function installDom(
         v === null
           ? ''
           : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
-      // HTMLElement's setter empties the element through `textContent`
-      // before it puts the fragment in, which is no second sink
-      scriptTextChecked = true;
-      try {
-        super.innerText = text;
-      } finally {
-        scriptTextChecked = false;
-      }
+      call('scriptText', this._id, text);
+      super.innerText = text;
     }
   }
-  /** Whether a script's text being set has been held to Trusted Types
-   *  already, by `innerText`. */
-  let scriptTextChecked = false;
   // true in a script a script made until it is set, as the attribute's
   // absence alone would not say (HTML 4.12.1, "force async"): set false,
   // the script runs in the order it went in, which Google's module loader
@@ -17595,6 +17637,25 @@ export function installDom(
   const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
+  /** Whether a document is fully active as far as this realm can tell: the
+   *  realm's own, or one a connected frame shows, in a document that is in
+   *  turn. A window whose navigable went with its frame has no parent and
+   *  no top, and a frame in a document that has none has no navigable of
+   *  its own (HTML 7.3.3, 7.2.3.3). */
+  const documentShown = (doc: Any): boolean => {
+    for (let depth = 0; depth < 64 && doc; depth += 1) {
+      if (doc === document) return true;
+      const frame = wrap(Number(call('frameElement', doc._id)));
+      if (!frame || !frame.isConnected || frameDocumentOf(frame) !== doc) {
+        return false;
+      }
+      doc = frame.ownerDocument;
+    }
+    return false;
+  };
+  /** Whether a frame holds a navigable: in a document that is shown. */
+  const holdsNavigable = (frame: Any): boolean =>
+    frame.isConnected && documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -17801,8 +17862,11 @@ export function installDom(
       self: () => proxy,
       frames: () => proxy,
       globalThis: () => proxy,
-      parent: () => windowOfDocument(frame.ownerDocument) ?? proxy,
-      top: () => G,
+      parent: () =>
+        documentShown(current)
+          ? (windowOfDocument(frame.ownerDocument) ?? proxy)
+          : null,
+      top: () => (documentShown(current) ? G : null),
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
@@ -18624,10 +18688,10 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get contentDocument(): Any {
-      return this.isConnected ? heldDocumentOf(this) : null;
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
     get contentWindow(): Any {
-      return this.isConnected ? frameProxyOf(this) : null;
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
     }
     /** SVG 1.1's `GetSVGDocument`, which every engine kept: the document
      *  the frame holds. */
@@ -24862,6 +24926,7 @@ export function installDom(
   }
   class HTMLOptGroupElement extends HTMLElement {}
   class HTMLDataListElement extends HTMLElement {}
+  class HTMLSelectedContentElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
     // `value` and `max` are `REFLECTED`'s
     declare value: number;
@@ -26203,7 +26268,7 @@ export function installDom(
     if (!/^(?:--|-?[A-Za-z_\u0080-\uffff])[\w\u0080-\uffff-]*$/.test(v)) {
       return false;
     }
-    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+    return !/^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
       v,
     );
   };
@@ -27007,7 +27072,7 @@ export function installDom(
     if (out.length === 1 && /^none$/i.test(out[0])) return [];
     for (const ident of out) {
       if (
-        /^(?:none|default|initial|inherit|unset|revert|revert-layer)$/i.test(
+        /^(?:none|default|initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(
           ident,
         ) ||
         ident.startsWith('-ua-')
@@ -28115,6 +28180,7 @@ export function installDom(
     legend: HTMLLegendElement,
     optgroup: HTMLOptGroupElement,
     datalist: HTMLDataListElement,
+    selectedcontent: HTMLSelectedContentElement,
     progress: HTMLProgressElement,
     meter: HTMLMeterElement,
     output: HTMLOutputElement,
@@ -36836,6 +36902,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'largest-contentful-paint',
       'mark',
       'measure',
       'paint',
@@ -36860,6 +36927,7 @@ export function installDom(
       if (options.buffered) {
         for (const entry of [
           ...entries,
+          ...lcpEntries,
           ...resourceTiming.internals.buffer(),
         ]) {
           if (this._types.has(entry.entryType)) this._queue.push(entry);
@@ -38770,6 +38838,7 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    'LargestContentfulPaint',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -52784,6 +52853,7 @@ export function installDom(
     HTMLLegendElement,
     HTMLOptGroupElement,
     HTMLDataListElement,
+    HTMLSelectedContentElement,
     HTMLProgressElement,
     HTMLMeterElement,
     HTMLOutputElement,
@@ -57083,6 +57153,23 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // a script's text as it is prepared where it is not its `[[ScriptText]]`
+  // (Trusted Types, 4.9.1): what the default policy makes of it under the
+  // sink its interface names, or null where that is refused
+  entry('__scriptText', () => {
+    const [text, svg] = input();
+    try {
+      return ttOf
+        ? ttOf.comply(
+            str(text),
+            'TrustedScript',
+            svg ? 'SVGScriptElement text' : 'HTMLScriptElement text',
+          )
+        : str(text);
+    } catch {
+      return null;
+    }
   });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {

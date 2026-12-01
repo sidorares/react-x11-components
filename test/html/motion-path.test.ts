@@ -11,6 +11,7 @@ import {
   pointAlong,
 } from '../../src/html/css/motion.js';
 import type { Motion, MotionFrame } from '../../src/html/css/motion.js';
+import { addPassive, mixPassive } from '../../src/html/css/passive-mix.js';
 import { findById, render, render2x, view } from './harness.js';
 
 afterEach(cleanup);
@@ -174,4 +175,58 @@ test('a path is laid down in CSS pixels on a display of two device ones', async 
     width: 20,
     height: 20,
   });
+});
+
+test('the offset properties run an entry of the passive record at a time', () => {
+  // a distance, an angle, and a position each run as their types, in the
+  // computed form the record keeps (CSS Motion Path 1, 3)
+  const mixed = mixPassive(
+    {
+      'offset-distance': '-30px',
+      'offset-rotate': 'auto 10deg',
+      'offset-anchor': '220px 240px',
+      'transform-style': 'flat',
+    },
+    {
+      'offset-distance': 'calc(100% + 50px)',
+      'offset-rotate': 'auto 90deg',
+      'offset-anchor': '300px 400px',
+      'transform-style': 'flat',
+    },
+    -1,
+  );
+  assert.deepStrictEqual(mixed, {
+    'offset-distance': 'calc(-100% - 110px)',
+    'offset-rotate': 'auto -70deg',
+    'offset-anchor': '140px 80px',
+    'transform-style': 'flat',
+  });
+  // an entry missing is its initial value
+  assert.deepStrictEqual(mixPassive({}, { 'offset-distance': '20px' }, 0.3), {
+    'offset-distance': '6px',
+  });
+  // and one that does not run makes the record go over as a whole
+  assert.strictEqual(
+    mixPassive({ 'offset-rotate': 'auto' }, { 'offset-rotate': '90deg' }, 0.5),
+    undefined,
+  );
+  assert.strictEqual(
+    mixPassive(
+      { 'transform-style': 'flat' },
+      {
+        'transform-style': 'preserve-3d',
+      },
+      0.5,
+    ),
+    undefined,
+  );
+  // what adds is the entry the animation runs, the rest as it is
+  assert.deepStrictEqual(
+    addPassive(
+      { 'offset-anchor': '40px 60px', 'offset-distance': '10px' },
+      { 'offset-anchor': '60px 40px', 'offset-distance': '10px' },
+      'offset-anchor',
+    ),
+    { 'offset-anchor': '100px 100px', 'offset-distance': '10px' },
+  );
 });

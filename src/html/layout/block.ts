@@ -3257,11 +3257,18 @@ function layoutChildren(
       // it would have been with `clear: none`, its margin collapsed up
       // through this box's top, is above the floats, so its border edge
       // goes under them, and its own margin, held apart there, may not
-      // take it lower. The clearance is negative then.
+      // take it lower. The clearance is negative then. Not under a box
+      // that cleared floats itself, whose top is fixed under them and no
+      // margin moves: where that top is below this child's floats already,
+      // it would be there with `clear: none`, and has no clearance. A child
+      // that cleared a left float shorter than the right one its parent
+      // cleared went up out of the parent, to the left one's foot.
       if (
         (openFloats !== Infinity &&
           floats.clearanceSince(clear, openFloats) > -Infinity) ||
-        (child.topAbsorbed === 0 && (open ?? topOpen(box)))
+        (child.topAbsorbed === 0 &&
+          (open ?? topOpen(box)) &&
+          !(box.style.clear !== 'none' && y >= clearance))
       ) {
         childY = clearance;
       } else if (clearance > childY) childY = clearance;
@@ -6325,8 +6332,9 @@ export function percentBaseInside(box: Box): number {
  */
 const INSET_HEIGHT = new WeakMap<Box, number>();
 
-/** Whether anything in a box takes a percentage of a height: what a height
- *  a flex or grid layout makes definite changes. Kept for the tree's life. */
+/** Whether anything in a box takes a percentage of a height, or `stretch`s
+ *  to it: what a height a flex or grid layout makes definite changes. Kept
+ *  for the tree's life. */
 export function percentHeightsIn(box: Box): boolean {
   let found = PERCENT_HEIGHTS.get(box);
   if (found === undefined) {
@@ -6342,6 +6350,10 @@ export function percentHeightsIn(box: Box): boolean {
         isPct(style.height) ||
         isPct(style.minHeight) ||
         (style.maxHeight !== 'none' && isPct(style.maxHeight)) ||
+        // `stretch` is what is left of that height (CSS Sizing 4, 6.1)
+        style.heightKeyword === 'stretch' ||
+        style.minHeightKeyword === 'stretch' ||
+        style.maxHeightKeyword === 'stretch' ||
         (column && style.flexBasis !== 'content' && isPct(style.flexBasis)) ||
         percentHeightsIn(child)
       ) {
@@ -6765,7 +6777,8 @@ export function ratioWidth(
   const ratio = boxRatio(box);
   const style = box.style;
   if (!ratio || !noWidth) return null;
-  const set = resolveOrNull(style.height, box.percentHeightBase);
+  // a length, a percentage that resolves, or `stretch`'s
+  const set = specifiedHeight(box);
   if (set === null) return null;
   const outer = clampHeight(
     box,
@@ -9333,9 +9346,15 @@ function sizeReplaced(
         : null) ??
     across(style.minWidth) ??
     0;
+  // `stretch` down is what the margins leave of a definite height, and none
+  // where it is indefinite (CSS Sizing 4, 6.1)
+  const stretchedDown = (): number | null => {
+    const outer = stretchHeight(box);
+    return outer === null ? null : Math.max(0, outer - box.verticalExtra);
+  };
   const minH = style.minHeightKeyword
     ? style.minHeightKeyword === 'stretch'
-      ? 0
+      ? (stretchedDown() ?? 0)
       : least(
           style.minHeightKeyword,
           style.height,
@@ -9357,11 +9376,13 @@ function sizeReplaced(
   );
   const maxH = Math.max(
     minH,
-    style.maxHeightKeyword && style.maxHeightKeyword !== 'stretch'
-      ? contentHeight()
-      : style.maxHeight === 'none'
-        ? Infinity
-        : (down(style.maxHeight) ?? Infinity),
+    style.maxHeightKeyword === 'stretch'
+      ? (stretchedDown() ?? Infinity)
+      : style.maxHeightKeyword
+        ? contentHeight()
+        : style.maxHeight === 'none'
+          ? Infinity
+          : (down(style.maxHeight) ?? Infinity),
   );
   let w: number;
   let h: number;
@@ -14914,13 +14935,18 @@ function movedByTransforms(box: Box, stop: Box | null): [number, number] {
  * it, past the inline boxes between and an anonymous block the fix-up put
  * it in, which no page wrote, as Chrome and WebKit have it. In one, a span
  * beside a block had a line's height to move in. A frame is an anonymous
- * block too, and is where it is laid out: past it is another's axes.
+ * block too, and is where it is laid out: past it is another's axes. A
+ * table's cell, and its row, keep inside the table, past the rows and the
+ * groups between, as all three engines have them: a cell in a row kept to
+ * the row had no room to move in.
  */
 function stickyContainer(box: Box): Box | null {
   let cb = box.parent;
   while (
     cb &&
     (cb.kind === 'inline' ||
+      cb.kind === 'table-row' ||
+      cb.kind === 'table-row-group' ||
       (cb.parent &&
         !cb.el &&
         !cb.pseudo &&

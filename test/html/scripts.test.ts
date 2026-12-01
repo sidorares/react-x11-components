@@ -1624,6 +1624,54 @@ test('first contentful paint waits for something contentful, and an entry has it
   );
 });
 
+test('largest contentful paint reports the largest text a frame paints first, once an element', async () => {
+  // Largest Contentful Paint 1: one entry a frame, for the largest candidate
+  // painted for the first time and larger than every one before; an
+  // element's text grown later is not considered again
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) {' +
+      '    seen.push(e.id + ":" + (e.size > 0) + ":" + e.url + ":" +' +
+      '      e.loadTime + ":" + (e.element === document.getElementById(e.id)) +' +
+      '      ":" + (e.startTime === e.renderTime) + ":" + e.toJSON().id);' +
+      '  });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      'function add(id, text) {' +
+      '  var d = document.createElement("div"); d.id = id;' +
+      '  d.textContent = text; document.body.appendChild(d); return d;' +
+      '}' +
+      'addEventListener("load", function () { frames(2, function () {' +
+      '  add("a", "AB"); add("b", "ABCDEF"); add("c", "A");' +
+      '  frames(3, function () {' +
+      '    document.getElementById("a").textContent = "ABCDEFGHIJKLMNOP";' +
+      '    add("d", "ABC");' +
+      '    frames(3, function () {' +
+      '      add("e", "ABCDEFGHIJ");' +
+      '      frames(3, function () {' +
+      '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
+      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '            "largest-contentful-paint") + "|" +' +
+      '          performance.getEntries().filter(function (e) {' +
+      '            return e.entryType === "largest-contentful-paint" }).length);' +
+      '      });' +
+      '    });' +
+      '  });' +
+      '}) });' +
+      '</script></head><body></body></html>',
+  );
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('|')),
+    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
@@ -10472,6 +10520,42 @@ test("an option is a select's however deep it stands, in a wrapper as much as in
   assert.equal(doc.text('out'), '1 1 0 2 1 2', doc.logs.join('\n'));
 });
 
+test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
+  // HTML 4.10.17: as the parser closes the option, as a script sets the
+  // value, as an option comes in, and a removal's update once the task is
+  // on; nothing of an option's own later changes, nor a script it holds
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
+       <option value="1"><b>one</b></option>
+       <option value="2" id="two">two<script>window.ran = (window.ran || 0) + 1</script></option>
+     </select>
+     <script>
+       const s = document.getElementById('s');
+       const c = document.getElementById('c');
+       const r = [c.innerHTML, c instanceof HTMLSelectedContentElement];
+       s.value = '2';
+       r.push(c.textContent, window.ran, c.querySelector('script') === null);
+       document.getElementById('two').firstChild.data = 'changed';
+       r.push(c.textContent);
+       const three = new Option('three', '3', true, true);
+       s.appendChild(three);
+       r.push(c.textContent);
+       three.remove();
+       Promise.resolve().then(() => {
+         r.push(c.textContent);
+         document.getElementById('out').textContent = r.join('|');
+       });
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '<b>one</b>|true|two|1|true|two|three|changed',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
   // HTMLOrSVGElement: `focus` was HTMLElement's, so a page's generic
   // `el.focus()` threw on every element of a drawing, and `tabIndex` said
@@ -16284,7 +16368,7 @@ test("a page reads an element's font, and draws on a canvas in it, as it would i
     property: 'italic 700 16px / 20px Inter, serif',
     none: '',
     kept: '',
-    unkept: '13px "Helvetica Neue"',
+    unkept: '13px Helvetica Neue',
     listed: -1,
     family: true,
   });
@@ -16322,8 +16406,10 @@ metric(
       </script>`,
       { fonts: { 'a.ttf': sans } },
     );
-    const written = '"Web Face", "Not Here"';
-    const read = `${written} | ${written} | ${written} | "Web Face"`;
+    // a name of identifiers none of which is a keyword reads bare (CSSOM, as
+    // WPT's css-fonts/parsing/ and the engines have it)
+    const written = 'Web Face, Not Here';
+    const read = `${written} | ${written} | ${written} | Web Face`;
     assert.equal(
       await settled(doc, 'out', (t) => t !== ''),
       `${read} -> ${read}`,
