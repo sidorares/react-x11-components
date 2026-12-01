@@ -1727,7 +1727,7 @@ export function matchesFocus(el: Element, focused: Element | null): boolean {
   if (!focused) return false;
   if (el === focused) return true;
   if (!SHADOW_ROOTS.has(el)) return false;
-  for (let root = shadowRootAround(focused); root; ) {
+  for (let root = shadowRootAround(focused); root;) {
     if (root.host === el) return true;
     root = shadowRootAround(root.host);
   }
