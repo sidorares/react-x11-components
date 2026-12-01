@@ -40489,24 +40489,38 @@ export function installDom(
     get objectStoreNames(): Any {
       return stringList(this._data.stores.keys());
     }
-    createObjectStore(name: Any, options: Any = {}): Any {
+    /** The upgrade a change to the schema is made in (IndexedDB 3, 4.4):
+     *  none, an `InvalidStateError`, and one no longer active — aborted,
+     *  or past the task it was active in — a `TransactionInactiveError`,
+     *  checked in that order and before anything the call was handed. */
+    _schema(what: string): Any {
       const tx = this._upgrade;
-      if (!tx || tx._finished) {
+      if (!tx) {
         throw new DOMException(
-          'A store is made only while the database is upgraded.',
+          `A store is ${what} only while the database is upgraded.`,
           'InvalidStateError',
         );
       }
+      if (tx._finished || !tx._active) {
+        throw new DOMException(
+          'The upgrade transaction is not active.',
+          'TransactionInactiveError',
+        );
+      }
+      return tx;
+    }
+    createObjectStore(name: Any, options: Any = {}): Any {
+      const tx = this._schema('made');
       const storeName = str(name);
+      const keyPath = options?.keyPath ?? null;
+      if (keyPath !== null && !validKeyPath(keyPath)) {
+        throw new DOMException('The key path is not valid.', 'SyntaxError');
+      }
       if (this._data.stores.has(storeName)) {
         throw new DOMException(
           `An object store named '${storeName}' already exists.`,
           'ConstraintError',
         );
-      }
-      const keyPath = options?.keyPath ?? null;
-      if (keyPath !== null && !validKeyPath(keyPath)) {
-        throw new DOMException('The key path is not valid.', 'SyntaxError');
       }
       const autoIncrement = !!options?.autoIncrement;
       if (autoIncrement && (keyPath === '' || Array.isArray(keyPath))) {
@@ -40526,12 +40540,7 @@ export function installDom(
       return tx.objectStore(storeName);
     }
     deleteObjectStore(name: Any): void {
-      if (!this._upgrade || this._upgrade._finished) {
-        throw new DOMException(
-          'A store is deleted only while the database is upgraded.',
-          'InvalidStateError',
-        );
-      }
+      this._schema('deleted');
       if (!this._data.stores.delete(str(name))) {
         throw new DOMException(
           `No object store named '${str(name)}'.`,
@@ -41188,14 +41197,26 @@ export function installDom(
     openKeyCursor(query?: Any, direction?: Any): Any {
       return openCursor(this, query, direction, false);
     }
-    createIndex(name: Any, keyPath: Any, options: Any = {}): Any {
+    /** What a change to its indexes checks first (IndexedDB 3, 4.5): an
+     *  upgrade, the store still there, then the transaction active. */
+    _schema(what: string): IdbStore {
       if (this._tx.mode !== 'versionchange') {
         throw new DOMException(
-          'An index is made only while the database is upgraded.',
+          `An index is ${what} only while the database is upgraded.`,
           'InvalidStateError',
         );
       }
       const data = this._data;
+      if (this._tx._finished || !this._tx._active) {
+        throw new DOMException(
+          'The upgrade transaction is not active.',
+          'TransactionInactiveError',
+        );
+      }
+      return data;
+    }
+    createIndex(name: Any, keyPath: Any, options: Any = {}): Any {
+      const data = this._schema('made');
       const indexName = str(name);
       if (data.indexes.has(indexName)) {
         throw new DOMException(
@@ -41222,13 +41243,7 @@ export function installDom(
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
-      if (this._tx.mode !== 'versionchange') {
-        throw new DOMException(
-          'An index is deleted only while the database is upgraded.',
-          'InvalidStateError',
-        );
-      }
-      if (!this._data.indexes.delete(str(name))) {
+      if (!this._schema('deleted').indexes.delete(str(name))) {
         throw new DOMException(
           `No index named '${str(name)}'.`,
           'NotFoundError',
@@ -41237,7 +41252,15 @@ export function installDom(
     }
     index(name: Any): Any {
       const indexName = str(name);
-      if (!this._data.indexes.has(indexName)) {
+      const data = this._data;
+      // a finished transaction hands out no index (IndexedDB 3, 4.5)
+      if (this._tx._finished) {
+        throw new DOMException(
+          'The transaction has finished.',
+          'InvalidStateError',
+        );
+      }
+      if (!data.indexes.has(indexName)) {
         throw new DOMException(
           `No index named '${indexName}'.`,
           'NotFoundError',
