@@ -1041,12 +1041,11 @@ test('a worker a sandbox starts is of no origin either, from a blob or its own a
         const url = URL.createObjectURL(new Blob([${JSON.stringify(worker)}]));
         console.log('blob', url.startsWith('blob:null/'));
         new Worker(url).onmessage = (e) => console.log('worker said', e.data);
-        try {
-          new Worker('${APP}w.js');
-          console.log('address started');
-        } catch (e) {
-          console.log('address', e.name);
-        }
+        // another origin's script is a fetch that fails: the worker's
+        // \`error\`, and no thread
+        const w = new Worker('${APP}w.js');
+        w.onerror = () => console.log('address', 'error');
+        w.onmessage = () => console.log('address started');
       `),
       [`${APP}w.js`]: worker,
       [`${APP}data`]: {
@@ -1056,8 +1055,9 @@ test('a worker a sandbox starts is of no origin either, from a blob or its own a
     },
   );
   assert.equal(await until(s, 'blob'), 'true');
-  assert.equal(await until(s, 'address'), 'SecurityError');
+  assert.equal(await until(s, 'address'), 'error');
   assert.equal(await until(s, 'worker said', 8000), 'refused null');
+  assert.ok(!s.asked.some((r) => r.url === `${APP}w.js`));
   const asked = s.asked.find((r) => r.url === `${APP}data`)!;
   assert.equal(asked.opaqueOrigin, true);
   assert.equal(asked.credentials, 'omit');
@@ -1078,8 +1078,9 @@ test("a sandbox that talks its facade round still starts no worker from an addre
         for (const to of ['file:///etc/hosts', 'https://elsewhere.test/w.js']) {
           window.forged = to;
           try {
-            new Worker('w.js');
-            console.log('started', to);
+            const w = new Worker('w.js');
+            w.onerror = () => console.log('refused', to, 'error');
+            w.onmessage = () => console.log('started', to);
           } catch (e) {
             console.log('refused', to, e.name);
           }
@@ -1093,7 +1094,8 @@ test("a sandbox that talks its facade round still starts no worker from an addre
   assert.equal(await until(s, 'blob said', 8000), 'null');
   for (const to of ['file:///etc/hosts', 'https://elsewhere.test/w.js']) {
     assert.ok(
-      s.logs.some((l) => l.endsWith(`refused ${to} SecurityError`)),
+      // the host's own check, a fetch that fails, whatever the facade said
+      s.logs.some((l) => l.endsWith(`refused ${to} error`)),
       s.logs.join('\n'),
     );
   }

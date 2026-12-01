@@ -2120,15 +2120,23 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
-**Tab's order is not the document's where a popover is showing**
-(`popoverOrder`, HTML 6.6.3). A popover shown with an invoker is a focus
-navigation scope of its own, the popover first, and goes straight after its
-invoker and what that holds, wherever it is in the document, one inside
-another as they nest. The stops stay in the document's order, which the
-binary search for a place that is no stop stands on, and `stepFrom` reorders
-them as it is asked; so **anything new that walks the stops for Tab goes
-through `stepFrom`**, or a menu's items are reached where the menu is in the
-markup and not after its button.
+**Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
+6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
+popover shown with an invoker are focus navigation scopes. In each, what has a
+positive `tabindex` goes first, by its value, then the rest in the flat tree's
+order; an owner stands among its parent scope's items by its own `tabindex`, a
+host or a slot with none at 0, and what it holds follows straight after it. A
+popover goes straight after its invoker and what that holds, wherever it is in
+the document. What a host with a negative `tabindex` holds, and a host that
+delegates its focus, are in the order and passed over. The stops stay in the
+document's order, which the binary search for a place that is no stop stands
+on, and `stepFrom` reorders them as it is asked; so **anything new that walks
+the stops for Tab goes through `stepFrom`**, or a menu's items are reached where
+the menu is in the markup and not after its button, and a slot's `tabindex=1`
+is read as nothing. A positive `tabindex` orders only within the document:
+running off its end, the window's order, which reads it as 0, goes on. A
+document with no positive `tabindex` and no scope but its own takes the stops
+as they are, with no sort (`scoped`).
 
 **`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
 CSS Scoping 1): the focused element, and each shadow host whose shadow tree
@@ -4199,6 +4207,22 @@ line keeps the height it had. A line's over side is the frame's top in both
 vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
 the start trims the under side.
 
+**A multicol container's `text-box-trim` is the columns', and is decided as
+they are filled** (`trimmedColumns`, CSS Inline 3, 5.1). `trimTextBox` leaves
+a multicol container alone, since the strip is laid out before it is cut:
+`fill` takes the trim off the line each column starts with (`trimStart`,
+which lifts the column's top) and off the one it ends with (`trimEnd`, which
+a line is measured less when the fit is asked), so a line that fits only
+trimmed stays. The first column's top is the container's first formatted
+line alone (`firstFormattedLine`). Two things are load-bearing. **The
+innermost box that trims a side decides it at a break**: the container
+trims, a box inside that clones its edges trims, and one that trims the
+side and does not clone keeps the line whole, as Blink and Gecko have it
+(WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
+trimmed already is trimmed no more** (`columnLineTrim` asks
+`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
+yet.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
@@ -4832,10 +4856,12 @@ things are load-bearing:
   and its neighbours — because a box per link is a node core walks on every
   hit test and paint. So Tab inside the document is the root's `onKeyDown`,
   in the markup's order, and only running off the end is left to core.
-- **Widgets and stops are mounted in the document's order**, since core's
-  own cycle, which takes Tab into the document and out of it, goes by tree
-  order. The merge is in `index.ts`; the first test in
-  `test/html/focus.test.ts` fails without it.
+- **Widgets and stops are mounted in Tab's order** (`tabOrder`), since
+  core's own cycle, which takes Tab into the document and out of it, goes by
+  tree order: so it comes in at the document's first, a positive `tabindex`
+  first, and leaves after its last. The merge is in `index.ts`; the first
+  test in `test/html/focus.test.ts` fails without it, and the tabindex test
+  in `test/html/forms.test.ts` without the order.
 - **Nothing it changes may repaint the document.** An unfocused stop is a
   point (a box of no size damages nothing as it mounts), `watchStops` is in
   `selfDamagedProps`, and the root's `tabIndex` is guessed from the source
@@ -8614,6 +8640,15 @@ drag — a hand going back over the widths it came through — was made into a
 raster that nothing copied. Zen Garden 214's photographs were 278 of them
 in a drag of the bench's, and a frame's paint went from 17 ms to 10.
 
+**A replaced element's picture is cut by its `overflow`, which the sheet
+makes `clip` at the content box** (`img, video, canvas, iframe, embed,
+object`, as Blink's and WebKit's sheets have it; CSS Overflow 4, 3.1). A
+page's `overflow: visible` lets `object-fit` and `object-position` draw past
+the box (`showsReplacedOverflow`), border radius and all, and the ink goes
+as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
+replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
+a page's `overflow: visible` is cut all the same.
+
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
 hands `drawImage` both as they are where no transform is on the context, so
@@ -9343,6 +9378,15 @@ every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
 
+**A rule's place is part of whether it is one** (`keptRules`,
+`checkPlacement`). An `@import` stands only before every rule but other
+imports and `@layer` statements, a `@namespace` only before every rule but
+imports and namespaces, and neither inside another rule; one anywhere else
+is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
+6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
+to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
+page edits by lands on another rule.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
@@ -9809,7 +9853,14 @@ a spanner's is the container, and what is positioned in it is not in the
 blocks it was laid out through. And **nothing a row lays out may be kept
 across rows**: a block is laid out once a row with other children, so
 nothing in a multicol container is kept (`inMulticol`), which this stands
-on.
+on. Such a container in another's columns is cut by them as one with no
+spanner is (`cutRowsNested`, `NESTED_ROWS`), and each spanner a column's
+foot falls in is cut there, a piece in each column: what the rows hold
+moves by the column it starts in (`moveNested`). A row of columns a foot
+falls in is not cut yet, and nor is a spanner's overflow carried on into
+the columns after, so **anything that cuts what `layoutRows` laid out
+calls `cutRowsNested` after the last row**, which drops what a layout
+before cut.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
@@ -9867,6 +9918,14 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+A table is broken so too, and a caption with nothing in it is cut as a
+block is (`sliceable`). Its background and borders are its grid's in each
+piece, inside the whole box's captions (`captionTop`), and its parts'
+backgrounds are painted in each of its cells' pieces, the part placed as
+its own piece in that column stands (`paintPartBackgrounds`): **anything
+that paints a table part in a cell paints it a cell's piece at a time**,
+or a row's background spans the columns between, and a broken table
+returned before its parts were painted at all.
 
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):

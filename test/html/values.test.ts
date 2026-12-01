@@ -4973,7 +4973,9 @@ test('a computed style reads each shorthand as Chrome does, from its longhands a
  * corners, as Chrome 156 reads them, as `SHORTHAND_ROWS` are: a page that
  * copies a control's style writes back what it reads of each, and one that
  * read nothing set nothing. Written by asking Chrome, so change a row by
- * asking it again.
+ * asking it again — but for a background's lists and sizes, which are
+ * Firefox's and Safari's, as WPT holds them: a list as long as it was given
+ * whatever the images, and a width with no height read with its `auto`.
  */
 const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-attachment', '', 'scroll'],
@@ -4992,10 +4994,10 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   [
     'background-repeat',
     'background-image: url(https://example.test/a.png), url(https://example.test/b.png); background-repeat: no-repeat',
-    'no-repeat, no-repeat',
+    'no-repeat',
   ],
   ['background-size', '', 'auto'],
-  ['background-size', 'background-size: 10px', '10px'],
+  ['background-size', 'background-size: 10px', '10px auto'],
   ['background-size', 'background-size: auto 10px', 'auto 10px'],
   ['background-size', 'background-size: cover', 'cover'],
   ['background-position', '', '0% 0%'],

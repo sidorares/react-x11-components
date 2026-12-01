@@ -854,6 +854,11 @@ export const ROUND_CORNERS: CornerShapes = Object.freeze([
 /** `background-position`'s initial value, `0% 0%` (CSS Backgrounds 3, 3.6):
  *  it draws as `0 0` does, and reads as itself. */
 const NO_POSITION: [Len, Len] = [{ pct: 0 }, { pct: 0 }];
+/** The initial lists of a background's sizes and positions, of one layer
+ *  each: these two are always lists, so that an animation can repeat two
+ *  of other lengths to the length both divide (CSS Backgrounds 3, 2.2). */
+const NO_POSITIONS: [Len, Len][] = [NO_POSITION];
+const NO_SIZES: ComputedStyle['backgroundSize'][] = ['auto'];
 
 export type BorderStyle =
   | 'none'
@@ -1832,9 +1837,12 @@ export interface ComputedStyle {
    *  `image-set()`, a gradient's direction. Null for `none`. */
   backgroundImageText: string | null;
   backgroundRepeats: ComputedStyle['backgroundRepeat'][] | null;
-  backgroundSizes: ComputedStyle['backgroundSize'][] | null;
+  /** Every layer's size, the first `backgroundSize`: always a list. */
+  backgroundSizes: ComputedStyle['backgroundSize'][];
   backgroundAttachments: ComputedStyle['backgroundAttachment'][] | null;
-  backgroundPositions: [Len, Len][] | null;
+  /** Every layer's position, the first `backgroundPositionX` and `-Y`:
+   *  always a list. */
+  backgroundPositions: [Len, Len][];
   /** `background-clip: text` (CSS Backgrounds 4): the background is
    *  painted through the element's text rather than behind its box. */
   backgroundClipText: boolean;
@@ -2582,9 +2590,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     backgroundImages: null,
     backgroundImageText: null,
     backgroundRepeats: null,
-    backgroundSizes: null,
+    backgroundSizes: NO_SIZES,
     backgroundAttachments: null,
-    backgroundPositions: null,
+    backgroundPositions: NO_POSITIONS,
     backgroundClipText: false,
     backgroundClip: 'border-box',
     backgroundOrigin: 'padding-box',
@@ -4159,7 +4167,7 @@ export function applyDeclaration(
       return;
     }
     case 'object-position': {
-      const pair = positionPair(splitValue(value), ctx);
+      const pair = positionPair(splitValue(value), ctx, true);
       if (!pair) return;
       style.objectPositionX = pair[0];
       style.objectPositionY = pair[1];
@@ -5155,16 +5163,16 @@ export function applyDeclaration(
       );
       if (!sizes) return;
       style.backgroundSize = sizes[0];
-      style.backgroundSizes = sizes.length > 1 ? sizes : null;
+      style.backgroundSizes = sizes;
       return;
     }
     case 'background-position': {
       const pairs = layerValues(value, (part) =>
-        positionPair(splitValue(part), ctx),
+        positionPair(splitValue(part), ctx, true),
       );
       if (!pairs) return;
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
     // One axis of each layer's position (CSS Backgrounds 4, 2.4), the
@@ -5188,7 +5196,7 @@ export function applyDeclaration(
         pairs.push(down ? [x, offset] : [offset, y]);
       }
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
 
@@ -7398,12 +7406,19 @@ const VERTICAL: Record<string, number> = { top: 0, center: 50, bottom: 100 };
  * the second down (CSS 2.1 14.2.1). Three or four are CSS3's edge form:
  * `right 10px center` is ten pixels in from the right, midway down.
  */
-function positionPair(parts: string[], ctx: UnitContext): [Len, Len] | null {
+function positionPair(
+  parts: string[],
+  ctx: UnitContext,
+  /** Whether a side's keyword computes to `0%` rather than `0px`: a
+   *  background's and an object's position, whose computed value keeps
+   *  the percentage (CSS Backgrounds 3, 3.6). */
+  keepPct = false,
+): [Len, Len] | null {
   if (parts.length === 0 || parts.length > 4) return null;
   const words = parts.map((p) => p.toLowerCase());
-  if (parts.length > 2) return edgePosition(words, ctx);
+  if (parts.length > 2) return edgePosition(words, ctx, keepPct);
   const keyword = (w: string) => w in HORIZONTAL || w in VERTICAL;
-  const pct = (n: number): Len => (n === 0 ? 0 : { pct: n });
+  const pct = (n: number): Len => (n === 0 && !keepPct ? 0 : { pct: n });
   if (parts.length === 1) {
     const [w] = words;
     if (w in VERTICAL && !(w in HORIZONTAL)) return [pct(50), pct(VERTICAL[w])];
@@ -7445,14 +7460,14 @@ function axisPosition(
   const sides = down ? ['top', 'bottom'] : ['left', 'right'];
   if (parts.length === 1) {
     if (side === 'center') return { pct: 50 };
-    if (side === sides[0]) return 0;
+    if (side === sides[0]) return { pct: 0 };
     if (side === sides[1]) return { pct: 100 };
     return positionLength(words[0], ctx);
   }
   if (!sides.includes(side)) return null;
   const pair = down
-    ? positionPair(['left', side, words[1]], ctx)
-    : positionPair([side, words[1], 'top'], ctx);
+    ? positionPair(['left', side, words[1]], ctx, true)
+    : positionPair([side, words[1], 'top'], ctx, true);
   return pair === null ? null : pair[down ? 1 : 0];
 }
 
@@ -7464,7 +7479,11 @@ function positionLength(word: string, ctx: UnitContext): Len | null {
 
 /** The edge form: a keyword for each axis, each but `center` with an
  *  offset in from its edge or not. */
-function edgePosition(words: string[], ctx: UnitContext): [Len, Len] | null {
+function edgePosition(
+  words: string[],
+  ctx: UnitContext,
+  keepPct = false,
+): [Len, Len] | null {
   const keyword = (w: string | undefined) =>
     w !== undefined && (w in HORIZONTAL || w in VERTICAL);
   const groups: { word: string; offset: Len | null }[] = [];
@@ -7489,13 +7508,13 @@ function edgePosition(words: string[], ctx: UnitContext): [Len, Len] | null {
     [h, v] = [v, h];
   }
   if (!(h.word in HORIZONTAL) || !(v.word in VERTICAL)) return null;
-  const x = fromEdge(HORIZONTAL[h.word], h.offset);
-  const y = fromEdge(VERTICAL[v.word], v.offset);
+  const x = fromEdge(HORIZONTAL[h.word], h.offset, keepPct);
+  const y = fromEdge(VERTICAL[v.word], v.offset, keepPct);
   return x === null || y === null ? null : [x, y];
 }
 
-function fromEdge(at: number, offset: Len | null): Len | null {
-  if (offset === null) return at === 0 ? 0 : { pct: at };
+function fromEdge(at: number, offset: Len | null, keepPct = false): Len | null {
+  if (offset === null) return at === 0 && !keepPct ? 0 : { pct: at };
   if (at === 0) return offset;
   // in from the right or the bottom: `100% - offset`, which a comparison
   // (`right min(10%, 20px)`) is not the sum for
@@ -8225,13 +8244,11 @@ function applyBackgroundShorthand(
     ? layers.map((l) => l.imageText ?? 'none').join(', ')
     : null;
   style.backgroundRepeats = many ? layers.map((l) => l.repeat) : null;
-  style.backgroundSizes = many ? layers.map((l) => l.size) : null;
+  style.backgroundSizes = layers.map((l) => l.size);
   style.backgroundAttachments = many ? layers.map((l) => l.attachment) : null;
   style.backgroundOrigins = many ? layers.map((l) => l.origin) : null;
   style.backgroundClips = many ? layers.map((l) => l.clip) : null;
-  style.backgroundPositions = many
-    ? layers.map((l) => l.position ?? NO_POSITION)
-    : null;
+  style.backgroundPositions = layers.map((l) => l.position ?? NO_POSITION);
 }
 
 /** One layer's `background-image`: a url, a gradient, what an
@@ -8606,7 +8623,7 @@ function readBackgroundLayer(
       ) {
         end += 1;
       }
-      layer.position = positionPair(parts.slice(i, end), ctx);
+      layer.position = positionPair(parts.slice(i, end), ctx, true);
       if (!layer.position) return null;
       i = end;
       if (parts[i] !== '/') continue;
