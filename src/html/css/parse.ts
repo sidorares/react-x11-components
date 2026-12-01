@@ -4101,12 +4101,7 @@ const IDENTIFIER = /^-?[a-z_\u0080-\u{10ffff}][-\w\u0080-\u{10ffff}]*$/iu;
  *  family in any case, which bare would be the keyword or no name, nor a
  *  single CSS-wide keyword. */
 export function familyNameText(name: string): string {
-  const words = name.split(' ');
-  const first = words[0].toLowerCase();
-  return words.every((w) => IDENTIFIER.test(w)) &&
-    !(words.length === 1 && NOT_A_NAME.test(name)) &&
-    !GENERIC_KEYWORDS.has(first) &&
-    first !== '-webkit-body'
+  return bareFamilyName(name)
     ? name
     : `"${name
         .replace(/[\\"]/g, '\\$&')
@@ -4114,6 +4109,25 @@ export function familyNameText(name: string): string {
           /[\x01-\x1f\x7f]/g,
           (c) => `\\${c.charCodeAt(0).toString(16)} `,
         )}"`;
+}
+
+/** Words that keep a name of several words quoted: what reads as a
+ *  keyword, or may come to, as the generic families still being added
+ *  and anything a vendor named. */
+const KEYWORD_LIKE =
+  /^(?:-.*|emoji|fangsong|math|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i;
+
+/** Whether a family's name reads back as itself written bare (CSSOM, as
+ *  WPT's `css-fonts/parsing/` and every engine read it): an identifier
+ *  that is no keyword in any case, or identifiers a space joins of which
+ *  none reads as one, so `New Century Schoolbook` and not `"Serif"`. */
+function bareFamilyName(name: string): boolean {
+  const words = name.split(' ');
+  if (!words.every((w) => IDENTIFIER.test(w))) return false;
+  const keyword = (w: string): boolean =>
+    NOT_A_NAME.test(w) || GENERIC_KEYWORDS.has(w.toLowerCase());
+  if (words.length === 1) return !keyword(name);
+  return !words.some((w) => keyword(w) || KEYWORD_LIKE.test(w));
 }
 
 /** One name of a `font-family` as it was written, serialized. A host's
