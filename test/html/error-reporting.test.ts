@@ -94,3 +94,28 @@ test('a script from a URL reports its own: a parse error, and what it hands repo
     'Uncaught SyntaxError|https://example.test/broken.js|1|1',
   ]);
 });
+
+test('a handler attribute that does not compile is reported once, when it is needed, and is null in its place', async () => {
+  const logs = await errors(
+    '<script>' +
+      'var events = [];' +
+      'var div = document.createElement("div");' +
+      'div.addEventListener("click", function () { events.push("click 1"); });' +
+      'div.setAttribute("onclick", "}");' +
+      'div.addEventListener("click", function () { events.push("click 3"); });' +
+      'events.push("set");' +
+      'div.dispatchEvent(new Event("click"));' +
+      'events.push(String(div.onclick), String(div.onclick));' +
+      'div.onclick = function () { events.push("click 2"); };' +
+      'div.dispatchEvent(new Event("click"));' +
+      'console.log(events.join(","));' +
+      '</script>',
+    2,
+  );
+  assert.equal(logs.length, 2, logs.join('\n'));
+  assert.match(logs[0]!, /^Uncaught SyntaxError\|/);
+  assert.equal(
+    logs[1],
+    'set,click 1,click 3,null,null,click 1,click 2,click 3',
+  );
+});

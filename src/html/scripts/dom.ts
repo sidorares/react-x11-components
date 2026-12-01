@@ -1876,8 +1876,17 @@ export function installDom(
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
     if (!el) return null;
-    return attributeHandler(el, type, el !== target && type === 'error');
+    const fn = attributeHandler(el, type, el !== target && type === 'error');
+    if (fn !== NOT_COMPILED) return fn;
+    // a body that does not compile was reported once, and the handler is
+    // null from then on, in the place among the listeners the attribute
+    // gave it (HTML 8.1.8.1, "getting the current value of the event
+    // handler", step 3.10)
+    (target._handlers ??= Object.create(null))[type] = null;
+    return null;
   };
+  /** What `attributeHandler` answers for a body that does not compile. */
+  const NOT_COMPILED = Symbol('not compiled');
   /** An element's `on<type>` attribute, compiled once for its text: a
    *  `<body onerror>`, which is the window's, with the five arguments the
    *  window's `onerror` is handed (HTML 8.1.8.1, "getting the current
@@ -1933,7 +1942,7 @@ export function installDom(
         )(NativeEval);
       } catch (error) {
         report(error);
-        fn = () => {};
+        return NOT_COMPILED;
       }
       cache.set(key, fn);
     }
@@ -53493,7 +53502,10 @@ export function installDom(
       const n = G.navigator;
       return n?.languages?.length ? [...n.languages] : [n?.language ?? 'en'];
     },
-    attributeHandler: (el: Any, type: string) => attributeHandler(el, type),
+    attributeHandler: (el: Any, type: string) => {
+      const fn = attributeHandler(el, type);
+      return fn === NOT_COMPILED ? null : fn;
+    },
     report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
