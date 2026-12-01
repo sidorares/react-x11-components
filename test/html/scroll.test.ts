@@ -1457,6 +1457,26 @@ test('overflow: overlay is auto, the legacy name every engine still reads', asyn
   });
 });
 
+test('overflow: clip beside an axis that scrolls clips as hidden does and computes to clip', async () => {
+  // CSS Overflow 3, 3.1, as every engine reads it now (WPT's
+  // css-overflow/parsing/overflow-computed): `auto clip` is `auto clip`,
+  // where it read `auto hidden`; the box is still a scroll container
+  const tall = '<div style="height:200px;width:200px"></div>';
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}div[id]{width:100px;height:50px}</style>' +
+      `<div id="a" style="overflow:auto clip">${tall}</div>` +
+      `<div id="b" style="overflow:clip hidden">${tall}</div>` +
+      `<div id="c" style="overflow:visible clip">${tall}</div>`,
+    300,
+  );
+  const read = (id: string) => node.computedStyle(el(node, id))?.overflow;
+  assert.equal(read('a'), 'auto clip');
+  assert.equal(read('b'), 'clip hidden');
+  assert.equal(read('c'), 'visible clip');
+  const state = node.scrollStateOf(el(node, 'a'));
+  assert.deepEqual([state?.height, state?.clientHeight], [200, 50]);
+});
+
 test('a scroll is told once it is drawn, by the element that scrolled', async () => {
   const told: string[] = [];
   await renderX11(
