@@ -2611,6 +2611,24 @@ the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
 taken costs a fragment split and never an order.
 
+**`text-spacing-trim` asks the face for its own half-width punctuation,
+and a line start takes it back** (`spacingTrimmed`, `layout/spacing-trim.ts`,
+CSS Text 4, 9.3). Fullwidth punctuation beside another is split into a run
+of its own that asks for `halt`, or `vhal` where a vertical line sets it
+upright, as Chromium's `HanKerning` does, so a face with no alternate trims
+nothing. A dot's, a colon's and a quote's class is the one its language's
+fonts put its glyph in, which Chromium reads off the glyph's bounds. Three
+things are load-bearing. **An upright cell's length is its spacing alone**
+(`uprightPieces`): the engine is asked for no `halt` or `vhal` across the
+frame, and a `vhal` run's cell is shortened by what `halt` takes off across
+a line, its glyph moved to the half it keeps (`setUpright`'s shift).
+**Nothing is trimmed for a pair a line breaks between**: an opening
+punctuation trimmed for what is before it that a line starts at is set
+whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
+makes them again. And **anything new that splits a paragraph's text items
+before `uprightItems` keeps the features object a value** (`withFeature`),
+or two runs alike are two layouts.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after

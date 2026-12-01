@@ -3308,7 +3308,8 @@ function paintUpright(
         if (!cells) continue;
         for (const cell of cells) {
           const glyph = cell.glyph;
-          const x = text.drawX + cell.x + cell.width / 2 + options.originX;
+          const x =
+            text.drawX + cell.x + cell.width / 2 + cell.shift + options.originX;
           const y = text.drawY + cell.middle + options.originY;
           const px = a * x + c * y + e - glyph.width / 2;
           const py = b * x + d * y + f - glyph.height / 2;
