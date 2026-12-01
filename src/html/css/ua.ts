@@ -110,8 +110,10 @@ source, track, col, colgroup, datalist, area, rp { display: none; }
 
 /* ruby (HTML 15.3.4, CSS Ruby 1, Appendix A): an annotation is half the
    size of its base, on a line of its own font's height, in the font's
-   ruby glyphs, and marks no emphasis of its own */
-ruby { display: ruby; }
+   ruby glyphs, and marks no emphasis of its own. A ruby takes no indent,
+   which would reach its bases' and annotations' blocks, as Blink's and
+   WebKit's sheets set it */
+ruby { display: ruby; text-indent: 0; }
 rb { display: ruby-base; }
 rtc {
   display: ruby-text-container;
