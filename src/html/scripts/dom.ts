@@ -40389,6 +40389,89 @@ export function installDom(
     return live;
   };
 
+  /** The connection queue of each database name (IndexedDB 3, 2.1.1): an
+   *  open or a delete runs once every one asked before it has finished,
+   *  its upgrade and its `success` or `error` included. A step is handed
+   *  the call that starts the next. */
+  const IDB_QUEUES = new Map<string, (() => void)[]>();
+  const idbEnqueue = (name: string, run: (next: () => void) => void): void => {
+    let queue = IDB_QUEUES.get(name);
+    if (!queue) IDB_QUEUES.set(name, (queue = []));
+    const q = queue;
+    const next = (): void => {
+      q.shift();
+      if (q.length) q[0]();
+      else IDB_QUEUES.delete(name);
+    };
+    q.push(() => setTimer(() => run(next), 0, [], false));
+    if (q.length === 1) q[0]();
+  };
+  /** What waits for a database's other connections to close: the open or
+   *  the delete at the head of its queue, one at a time. */
+  const IDB_AWAITING = new WeakMap<object, () => void>();
+  /** A connection whose `close()` was called and none of whose
+   *  transactions is still under way (IndexedDB 3, "close a database
+   *  connection"). */
+  const idbFullyClosed = (db: Any): boolean =>
+    db._closed && !idbLive(db._data).some((tx: Any) => tx._db === db);
+  /** `then` once every connection in `others` is closed; told again as a
+   *  connection closes and as a transaction finishes. */
+  const idbWhenClosed = (data: IdbData, others: Any[], then: () => void) => {
+    const check = (): void => {
+      if (!others.every(idbFullyClosed)) return;
+      IDB_AWAITING.delete(data);
+      then();
+    };
+    IDB_AWAITING.set(data, check);
+    check();
+  };
+  const idbClosing = (data: IdbData): void => IDB_AWAITING.get(data)?.();
+  /** Tells the other open connections a version is changing, then — in
+   *  the task after, once their listeners' microtasks have run — the
+   *  request that it is `blocked`, where one of them is still open
+   *  (IndexedDB 3, 5.1 and 5.3), and goes on once all of them have
+   *  closed. */
+  const idbVersionChange = (
+    data: IdbData,
+    request: Any,
+    except: Any,
+    oldVersion: number,
+    newVersion: number | null,
+    then: () => void,
+  ): void => {
+    const others = [...data.connections].filter(
+      (c: Any) => c !== except && !c._closed,
+    );
+    if (!others.length) {
+      idbWhenClosed(data, others, then);
+      return;
+    }
+    // the check is queued before the events are fired: a connection a
+    // listener closes in a microtask blocks nothing, and one it closes in
+    // a task of its own still does
+    setTimer(
+      () => {
+        if (others.some((c: Any) => !c._closed)) {
+          fireAt(
+            [request],
+            new IDBVersionChangeEvent('blocked', { oldVersion, newVersion }),
+          );
+        }
+        idbWhenClosed(data, others, then);
+      },
+      0,
+      [],
+      false,
+    );
+    for (const other of others) {
+      if (other._closed) continue;
+      fireAt(
+        [other],
+        new IDBVersionChangeEvent('versionchange', { oldVersion, newVersion }),
+      );
+    }
+  };
+
   class IDBDatabase extends EventTarget {
     _data: IdbData;
     _closed = false;
@@ -40496,6 +40579,7 @@ export function installDom(
     close(): void {
       this._closed = true;
       this._data.connections.delete(this);
+      idbClosing(this._data);
     }
   }
   handlers(IDBDatabase, ['abort', 'close', 'error', 'versionchange']);
@@ -40769,6 +40853,7 @@ export function installDom(
       const live = idbLive(data);
       live.splice(live.indexOf(this), 1);
       for (const waiter of this._waiters.splice(0)) waiter._schedule();
+      idbClosing(data);
     }
     /** What it changed, written to the host where it keeps databases:
      *  each record written or gone, and the stores as they are now. */
@@ -41632,56 +41717,50 @@ export function installDom(
         }
       }
       const request = new IDBOpenDBRequest();
-      setTimer(
-        () => {
-          let data = idbCurrent(dbName);
-          const old = data ? data.version : 0;
-          const target = wanted ?? (data ? data.version : 1);
-          if (target < old) {
-            request._done = true;
-            request._error = new DOMException(
-              `The requested version (${target}) is less than the existing version (${old}).`,
-              'VersionError',
-            );
-            fireAt(
-              [request],
-              new Event('error', { bubbles: true, cancelable: true }),
-            );
-            return;
-          }
-          if (!data) {
-            data = {
-              name: dbName,
-              version: 0,
-              stores: new Map(),
-              connections: new Set(),
-              stamp: 0,
-              active: 0,
-            };
-            idbDatabases.set(dbName, data);
-          }
-          const db = new IDBDatabase(data);
-          data.connections.add(db);
-          if (target === old) {
-            request._done = true;
-            request._result = db;
-            fireAt([request], new Event('success'));
-            return;
-          }
-          // the other connections are told, and this one is upgraded
-          for (const other of data.connections) {
-            if (other !== db && !other._closed) {
-              fireAt(
-                [other],
-                new IDBVersionChangeEvent('versionchange', {
-                  oldVersion: old,
-                  newVersion: target,
-                }),
-              );
-            }
-          }
+      idbEnqueue(dbName, (next) => {
+        let data = idbCurrent(dbName);
+        const old = data ? data.version : 0;
+        const target = wanted ?? (data ? data.version : 1);
+        if (target < old) {
+          request._done = true;
+          request._error = new DOMException(
+            `The requested version (${target}) is less than the existing version (${old}).`,
+            'VersionError',
+          );
+          fireAt(
+            [request],
+            new Event('error', { bubbles: true, cancelable: true }),
+          );
+          next();
+          return;
+        }
+        if (!data) {
+          data = {
+            name: dbName,
+            version: 0,
+            stores: new Map(),
+            connections: new Set(),
+            stamp: 0,
+            active: 0,
+          };
+          idbDatabases.set(dbName, data);
+        }
+        const db = new IDBDatabase(data);
+        data.connections.add(db);
+        if (target === old) {
+          request._done = true;
+          request._result = db;
+          fireAt([request], new Event('success'));
+          next();
+          return;
+        }
+        // the other connections are told, the request is blocked while
+        // one of them stays open, and this one is upgraded once all are
+        // closed
+        const known = data;
+        idbVersionChange(known, request, db, old, target, () => {
           const tx = new IDBTransaction(db, [], 'versionchange');
-          data.version = target;
+          known.version = target;
           db._upgrade = tx;
           request._transaction = tx;
           request._done = true;
@@ -41689,21 +41768,27 @@ export function installDom(
           tx._onDone = (ok: boolean) => {
             db._upgrade = null;
             request._transaction = null;
-            if (ok) {
+            // a connection closed while it was upgraded is no answer
+            // (IndexedDB 3, 4.1 "open a database connection", step 10.6)
+            if (ok && !db._closed) {
               fireAt([request], new Event('success'));
+              next();
               return;
             }
             db.close();
-            if (!old) idbDatabases.delete(dbName);
+            if (!ok && !old) idbDatabases.delete(dbName);
             request._result = undefined;
             request._error = new DOMException(
-              'The upgrade was aborted.',
+              ok
+                ? 'The connection was closed while it was upgraded.'
+                : 'The upgrade was aborted.',
               'AbortError',
             );
             fireAt(
               [request],
               new Event('error', { bubbles: true, cancelable: true }),
             );
+            next();
           };
           tx._activate();
           fireAtRequest(
@@ -41714,31 +41799,17 @@ export function installDom(
               newVersion: target,
             }),
           );
-        },
-        0,
-        [],
-        false,
-      );
+        });
+      });
       return request;
     }
     deleteDatabase(name: Any): Any {
       const dbName = str(name);
       const request = new IDBOpenDBRequest();
-      setTimer(
-        () => {
-          const data = idbDatabases.get(dbName);
-          const old = data ? data.version : 0;
-          for (const other of data?.connections ?? []) {
-            if (!other._closed) {
-              fireAt(
-                [other],
-                new IDBVersionChangeEvent('versionchange', {
-                  oldVersion: old,
-                  newVersion: null,
-                }),
-              );
-            }
-          }
+      idbEnqueue(dbName, (next) => {
+        const data = idbDatabases.get(dbName);
+        const old = data ? data.version : 0;
+        const remove = (): void => {
           idbDatabases.delete(dbName);
           if (idbPersists()) {
             try {
@@ -41756,11 +41827,11 @@ export function installDom(
               newVersion: null,
             }),
           );
-        },
-        0,
-        [],
-        false,
-      );
+          next();
+        };
+        if (data) idbVersionChange(data, request, null, old, null, remove);
+        else remove();
+      });
       return request;
     }
     databases(): Promise<Any[]> {

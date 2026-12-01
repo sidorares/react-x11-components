@@ -6862,6 +6862,17 @@ connection meets that first.
   **Anything new that makes a blob of a blob keeps a `_src` lazy**
   (`sourceOfParts`, `slice`, `stream`): `getAll()` clones every record, and
   a clone that read `_bytes` read every file in the database.
+- **An open or a delete waits its turn in its database's queue**
+  (`idbEnqueue`, IndexedDB 3, 2.1.1): it runs once every one asked before
+  it has fired its `success` or `error`, an upgrade's included, and a
+  version change goes on only once the other connections have closed
+  (`idbVersionChange`, `idbWhenClosed`). The check that fires `blocked` is
+  queued before the `versionchange` events, so a connection a listener
+  closes in a microtask blocks nothing and one it closes in a task of its
+  own does, as every browser has it. So **anything new that ends an open
+  or a delete calls its `next`**, or every request after it on that name
+  waits for good, and **anything new that closes a connection or finishes
+  a transaction calls `idbClosing`**, or the request waiting for it does.
 - **The origin private file system is the process's, and a worker asks for
   it** (`storage-manager.ts` in the realm, `opfs.ts` on the host, the `opfs`
   op). The tree and its locks are by origin at `opfs.ts`'s module scope, so a
