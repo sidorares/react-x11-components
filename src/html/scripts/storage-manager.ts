@@ -810,14 +810,16 @@ export function installStorageManager(D: StorageManagerDeps): {
     return result;
   };
 
+  /** Whether a value is a `SharedArrayBuffer`, by its tag: the constructor
+   *  is not a global where the realm is not cross-origin isolated, and a
+   *  shared WebAssembly memory's buffer is one all the same. */
+  const isShared = (v: Any): boolean =>
+    Object.prototype.toString.call(v) === '[object SharedArrayBuffer]';
   /** A chunk's bytes: a string as UTF-8, a buffer's copied, a blob's read. */
   const chunkBytes = (data: Any): Uint8Array => {
     if (D.isBlob(data)) return D.blobBytes(data).slice();
     if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
-    if (
-      typeof SharedArrayBuffer === 'function' &&
-      data instanceof SharedArrayBuffer
-    ) {
+    if (isShared(data)) {
       return new Uint8Array(data).slice();
     }
     if (isView(data)) {
@@ -832,8 +834,7 @@ export function installStorageManager(D: StorageManagerDeps): {
   const isBufferOrBlob = (data: Any): boolean =>
     D.isBlob(data) ||
     data instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer === 'function' &&
-      data instanceof SharedArrayBuffer) ||
+    isShared(data) ||
     isView(data);
 
   const makeWritable = (token: string, mode: string): Any => {
@@ -942,10 +943,7 @@ export function installStorageManager(D: StorageManagerDeps): {
   /** A buffer's bytes in place, which a read writes into. */
   const viewOf = (buffer: Any, method: string): Uint8Array => {
     if (buffer instanceof ArrayBuffer) return new Uint8Array(buffer);
-    if (
-      typeof SharedArrayBuffer === 'function' &&
-      buffer instanceof SharedArrayBuffer
-    ) {
+    if (isShared(buffer)) {
       return new Uint8Array(buffer);
     }
     if (isView(buffer)) {
