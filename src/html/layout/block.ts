@@ -11633,7 +11633,13 @@ function positionedIn(
           }),
         }
       : flowAt;
-  const rtl = (at?.from ?? containing).style.direction === 'rtl';
+  // one in the top layer is at the start corner of the initial containing
+  // block in its own writing mode (CSS Position 4, 3.1), its block start
+  // and its inline start, where a box in the flow is at its line's start
+  const corner = !at && box.topLayer ? topLayerCorner(box.style) : null;
+  const rtl = corner
+    ? corner.right
+    : (at?.from ?? containing).style.direction === 'rtl';
   // where the box is as a flex box's or a grid's one item, aligned in it —
   // or in its grid area
   const room = inArea
@@ -11952,7 +11958,9 @@ function positionedIn(
               ) + box.marginTop
             : at?.mirror !== undefined
               ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
-              : (at ? at.from.y + at.y : cbY) + box.marginTop;
+              : corner?.bottom
+                ? cbY + cbHeight - box.height - box.marginBottom
+                : (at ? at.from.y + at.y : cbY) + box.marginTop;
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {
@@ -13272,6 +13280,30 @@ export function selfFlips(
   // the page's axis it is, which a vertical container turns
   const pageDown = container.writingMode === 'horizontal-tb' ? down : !down;
   return ownStartSide(own, pageDown) !== ownStartSide(container, pageDown);
+}
+
+/** The physical start corner of a box in the top layer with no insets, in
+ *  its writing mode and direction: its block start across the page in a
+ *  vertical one (the right in `vertical-rl` and `sideways-rl`), its inline
+ *  start down it (the bottom where the inline axis runs up: right to left,
+ *  or `sideways-lr` left to right), and in a horizontal one its inline
+ *  start across and its top. */
+function topLayerCorner(style: ComputedStyle): {
+  right: boolean;
+  bottom: boolean;
+} {
+  const rtl = style.direction === 'rtl';
+  switch (style.writingMode) {
+    case 'vertical-rl':
+    case 'sideways-rl':
+      return { right: true, bottom: rtl };
+    case 'vertical-lr':
+      return { right: false, bottom: rtl };
+    case 'sideways-lr':
+      return { right: false, bottom: !rtl };
+    default:
+      return { right: rtl, bottom: false };
+  }
 }
 
 /** The nearest positioned ancestor, or null for the initial containing
