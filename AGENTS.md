@@ -9991,6 +9991,18 @@ things are load-bearing.
   one's layout to the other. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+- **What `text-combine-upright` combines is one upright cell, drawn as
+  an upright character is** (`combinedItem`, `combinedGlyph`): its text
+  stays one run, spaced to an em along the line and held together
+  (`nowrap`), and the glyph it is drawn from is the text laid out across,
+  in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
+  an em in, full-width forms read as the half-width ones, and smaller where
+  none fits. So the line breaker, the hit test and every offset see the
+  text as it is. Its spacing comes to a hair _under_ an em, where an
+  upright character's is over: each run's part of a line is rounded up to
+  a 64th (`PARAGRAPH_FIT`), and a hair over would make the cell a 64th
+  more than the em it is. **Anything new that reads an upright cell's
+  glyph reads it as possibly wider than it is tall.**
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17
   across and 15 down, so an edge rasterized through the quarter turn comes
