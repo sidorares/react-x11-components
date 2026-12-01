@@ -8531,6 +8531,16 @@ shaded from** — the gradient, the current colour and the tile's device
 size — and a gradient that came to read anything else would have to join
 it.
 
+**The canvas is in the root element group** (CSS Compositing 1, 9.1.1;
+`paintDocument`, `paintFadedCanvas`). The root element's opacity fades
+the canvas's background with the rest of it, on a surface of the canvas's
+size, and where something blends at the root (`blendsAtRoot`) the canvas
+and the root are painted on one surface and that drawn over the ground,
+so a blend meets a body's background and never the window's or a frame's
+ground under the document. **Anything new that paints the canvas goes
+through `paintRoot`**, inside that group, and anything that asks whether
+the canvas is opaque asks `rootOpacity` too, since a faded canvas is not.
+
 **A group goes only to a context where it pays** (`groupsOnSurfaces`):
 ntk's, and a native one that says a faded surface is cheap
 (`fadesSurfacesCheaply`). CoreGraphics draws an image under an alpha below
