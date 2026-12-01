@@ -196,6 +196,7 @@ import { NO_MODIFIERS } from '../dom-events.js';
 import {
   Cascade,
   NAMESPACE_PSEUDOS,
+  HEADING_PSEUDOS,
   compileHoisted,
   highlightKey,
   matchesLang,
@@ -278,6 +279,7 @@ import {
 import { RenderBlocking } from './render-blocking.js';
 import {
   agentClusterOf,
+  isolationModeOf,
   originSite,
   registrableSite,
 } from './agent-cluster.js';
@@ -653,6 +655,10 @@ export interface WorkerInit {
   /** What a module worker's graph is fetched with (`WorkerOptions`): its
    *  owner's cookies by default, none, or any origin's. */
   credentials?: 'omit' | 'same-origin' | 'include';
+  /** Whether its owner's agent cluster has the `logical` cross-origin
+   *  isolation mode, which a dedicated worker's is, being its owner's
+   *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
+  isolated?: boolean;
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -1266,6 +1272,9 @@ export interface HostSeams {
   /** Whether this is a secure context, where it is not for the document's
    *  address to say: a worker's. */
   secureContext?: boolean;
+  /** The cross-origin isolation mode of the realm's agent cluster, where it
+   *  is not the document's group's to say: a worker's (HTML 7.1.2.1). */
+  crossOriginIsolation?: 'none' | 'logical';
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -2862,8 +2871,9 @@ interface Observer {
  *  everything rather than what they reach. */
 const CHANGES_TOLD = 4000;
 
-/** The pseudo-classes that take an identifier, or a list of them. */
-const TAKES_AN_IDENT = /:(?:state|dir|lang)\(/i;
+/** The pseudo-classes that take an identifier, or a list of them, or a
+ *  list of integers (`:heading()`): what css-select takes as any text. */
+const TAKES_AN_IDENT = /:(?:state|dir|lang|heading)\(/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -7673,7 +7683,9 @@ export class DomHost {
           dropped.any ||
           (prelude !== null &&
             (transitionSelectorValid(prelude) === false ||
-              highlights === false))
+              highlights === false ||
+              // an argument css-select takes as any text, as a query's
+              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude))))
         ) {
           throw new DomError(
             'SyntaxError',
@@ -7842,6 +7854,8 @@ export class DomHost {
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
           secure: this._secureContext(),
+          ...(!init.shared &&
+            this._isolationMode() === 'logical' && { isolated: true }),
           keySecrets: keySecrets(this._keySecret()),
           // its script is asked for with this document for its client, as it
           // is now: a shared worker's by the document that made it, whatever
@@ -10500,6 +10514,10 @@ export class DomHost {
         return this._cluster.key;
       case 'originAgentCluster':
         return this._cluster.originKeyed;
+      // and its cross-origin isolation mode (HTML 7.1.2.1), which decides
+      // whether the realm has the `SharedArrayBuffer` constructor
+      case 'isolationMode':
+        return this._isolationMode();
       case 'opaqueKey':
         return this.opaqueKey;
       case 'originSite':
@@ -11873,6 +11891,7 @@ export class DomHost {
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
       ...NAMESPACE_PSEUDOS,
+      ...HEADING_PSEUDOS,
       defined: (el) => isDefinedElement(el),
       // a form-associated custom element, a form's listed element (HTML
       // 4.10.2), which the facade asks a form's controls for by this
@@ -15832,6 +15851,12 @@ export class DomHost {
       if (/^(https|wss):/i.test(host.creator ?? host.url)) return true;
     }
     return /^(https|wss):/i.test(this.top);
+  }
+
+  /** The cross-origin isolation mode of this realm's agent cluster: a
+   *  worker's, as its seams say, or the document's group's. */
+  private _isolationMode(): 'none' | 'logical' {
+    return this._seams.crossOriginIsolation ?? isolationModeOf(this.shared);
   }
 
   private _secureContext(): boolean {
