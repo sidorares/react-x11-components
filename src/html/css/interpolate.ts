@@ -61,6 +61,7 @@ import {
 } from './transform3d.js';
 import type { Mat4 } from './transform3d.js';
 import type { Len, Pct } from './values.js';
+import { addPassive, mixPassive } from './passive-mix.js';
 
 /**
  * The value of the computed style field `key` that is `q` of the way from
@@ -101,6 +102,14 @@ export function interpolateField(
   if (q === 1) return b;
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
+    // the offset properties a passive record keeps, an entry at a time
+    // (`passive-mix.ts`)
+    case 'passive':
+      return mixPassive(
+        a as Record<string, string> | undefined,
+        b as Record<string, string> | undefined,
+        q,
+      );
     // `normal` is an oblique of nought, and runs to an oblique as one, the
     // angle beside it doing the running; `italic` goes over at the half
     // (CSS Fonts 4, 2.4)
@@ -1500,10 +1509,21 @@ export function addField(
   under: unknown,
   value: unknown,
   accumulate: boolean,
+  /** The property being composited, where a field holds more than one:
+   *  the passive record's entry that adds (`addPassive`). */
+  prop?: string,
 ): unknown {
   if (under === undefined) return value;
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
+    case 'passive':
+      return prop
+        ? addPassive(
+            under as Record<string, string>,
+            value as Record<string, string>,
+            prop,
+          )
+        : undefined;
     case 'visibility':
     case 'widthSize':
     case 'heightSize':

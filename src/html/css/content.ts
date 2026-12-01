@@ -398,7 +398,11 @@ export function parseListStyleType(value: string): string | null {
   if (token.kind === 'function') return symbolsFunction(token);
   if (token.kind !== 'ident') return null;
   const lower = token.name.toLowerCase();
-  if (/^(inherit|initial|unset|default|revert|revert-layer)$/.test(lower)) {
+  if (
+    /^(inherit|initial|unset|default|revert|revert-layer|revert-rule)$/.test(
+      lower,
+    )
+  ) {
     return null;
   }
   return lower === 'none' ? 'none' : counterStyleName(token.name);

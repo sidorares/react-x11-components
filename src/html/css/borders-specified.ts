@@ -12,7 +12,7 @@ import type { UnitContext } from './values.js';
 
 /** What a value is read against where it is only checked. */
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
-const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];

@@ -551,7 +551,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       const w = v.trim();
       if (/^auto$/i.test(w)) return 'auto';
       return /^-?[a-z_][\w-]*$/i.test(w) &&
-        !/^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(w)
+        !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i.test(
+          w,
+        )
         ? w
         : null;
     }),

@@ -845,7 +845,8 @@ function symbolOf(token: Token | undefined): string | null {
   return null;
 }
 
-const CSS_WIDE = /^(inherit|initial|unset|default|revert|revert-layer)$/i;
+const CSS_WIDE =
+  /^(inherit|initial|unset|default|revert|revert-layer|revert-rule)$/i;
 
 /** `additive-symbols`: weights and symbols, in strictly falling weight. */
 function additiveTuples(value: string): [number, string][] | null {

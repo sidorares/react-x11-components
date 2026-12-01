@@ -167,7 +167,8 @@ export function customProperties(
     } else if (
       keyword === 'unset' ||
       keyword === 'revert' ||
-      keyword === 'revert-layer'
+      keyword === 'revert-layer' ||
+      keyword === 'revert-rule'
     ) {
       // an unregistered custom property inherits, so each of these is its
       // parent's

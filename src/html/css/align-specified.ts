@@ -60,7 +60,7 @@ const LONGHANDS_OF: Record<string, string[]> = Object.assign(
 );
 Object.assign(ALIGN_SHORTHANDS, LONGHANDS_OF);
 
-const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 
 const SELF_POSITION = new Set([
   'center',
