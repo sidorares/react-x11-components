@@ -2982,7 +2982,11 @@ attribute and what an element holds (`MutationRules`, `scanChanges`): its
 subject, before a descendant or a child combinator, before a sibling
 combinator, or in a `:has()` (`CHANGES_*`); and the element finds the
 elements those reach from each change (`_changeScope`, `spreadChange`).
-What only inks is restyled in place, as a hover is; a box out of the flow
+What only inks is restyled in place, as a hover is — but for a border of a
+table whose borders collapse, which the grid chose once for the table
+(`collapseTable`) and a build chooses again (`bordersDiffer`): anything new
+a table caches of its parts' styles is taken out of the in-place path the
+same way. A box out of the flow
 that moved goes through a frame's build (`_rebuildFrame`); anything else
 is a build keeping every other element's style with `follow`, so what is
 under a restyled element is styled again only where its parent's style

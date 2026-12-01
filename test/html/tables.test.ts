@@ -1,7 +1,7 @@
 // <Html> — tables.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { cleanup, expectPixel, pixelAt } from 'react-x11/test';
+import { act, cleanup, expectPixel, pixelAt } from 'react-x11/test';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -367,6 +367,32 @@ test('a collapsed border on a line between two pixels starts on one', async () =
       [0, 25],
       [75, 25],
     ],
+  );
+});
+
+test('a collapsed border takes the colour a cell is restyled to', async () => {
+  // The grid's borders are chosen once for the table, from all that meets
+  // on each line (`collapseTable`), and a colour is a restyle in place,
+  // which kept the old choice: the cell's border stayed green
+  // (CSS2/tables/border-collapse-dynamic-cell-002)
+  const { node } = await render(
+    '<table style="border-collapse:collapse"><tr>' +
+      '<td style="border:10px solid #00ff00">a</td>' +
+      '<td id="c" style="border:11px solid #00ff00">b</td></tr></table>',
+  );
+  const el = view(node);
+  const c = findById(el.document, 'c')!;
+  await act(async () => {
+    c.attribs.style = 'border:11px solid #00ff00;border-color:#ffff00';
+    el.touchDocument([
+      { type: 'attributes', target: c, attributeName: 'style' },
+    ]);
+  });
+  await act();
+  const fills = await fillsOf(el);
+  assert.ok(
+    fills.some((f) => f.style === parseColor('#ffff00')),
+    'the new colour drawn',
   );
 });
 
