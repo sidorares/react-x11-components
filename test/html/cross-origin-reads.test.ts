@@ -266,6 +266,38 @@ test("the page's own script tells it everything, a data: URL's too", async () =>
   );
 });
 
+test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
+  // Fetch 4.1, step 22, and 4.2's blob scheme: WPT's scheme-data and
+  // scheme-blob read a body from a HEAD and a blob from a POST
+  const { logs } = await scene(
+    `
+    (async () => {
+      const head = await fetch('data:,abc', { method: 'HEAD' });
+      console.log('head', head.status, JSON.stringify(await head.text()));
+      const url = URL.createObjectURL(new Blob(['x']));
+      for (const method of ['POST', 'DELETE']) {
+        await fetch(url, { method }).then(
+          () => console.log('blob', method, 'answered'),
+          (e) => console.log('blob', method, e.name),
+        );
+      }
+      const got = await fetch(url);
+      console.log('done', await got.text());
+    })();
+    `,
+    {},
+  );
+  assert.equal(await seen(logs, 'done'), 'x');
+  assert.deepEqual(
+    logs.filter((l) => /^log: (head|blob)/.test(l)),
+    [
+      'log: head 200 ""',
+      'log: blob POST TypeError',
+      'log: blob DELETE TypeError',
+    ],
+  );
+});
+
 /** A page that hears every name it can, then points a script at a word. */
 const LISTEN = `
   const heard = [];

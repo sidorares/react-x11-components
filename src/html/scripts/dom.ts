@@ -35144,7 +35144,7 @@ export function installDom(
   /** A data: URL's response (Fetch 4.2, its scheme fetch, over the data:
    *  URL processor): its bytes and its type, or null where its base64 is
    *  none. */
-  const dataResponse = (url: string): Any => {
+  const dataResponse = (url: string, head = false): Any => {
     const comma = url.indexOf(',');
     if (comma < 0) return null;
     let type = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
@@ -35178,7 +35178,8 @@ export function installDom(
           })
           .join('')
       : 'text/plain;charset=US-ASCII';
-    return new Response(body, {
+    // a HEAD's response has no body (Fetch 4.1, "main fetch", step 22)
+    return new Response(head ? null : body, {
       [RESPONSE_MADE]: true,
       status: 200,
       statusText: 'OK',
@@ -35259,13 +35260,18 @@ export function installDom(
         new DOMException('The operation was aborted.', 'AbortError');
       // a data: URL is answered here, whatever its Range (Fetch 4.2)
       if (/^data:/i.test(url)) {
-        const response = dataResponse(url);
+        const response = dataResponse(url, probe._method === 'HEAD');
         if (response) resolve(response);
         else reject(new TypeError('Failed to fetch'));
         return;
       }
-      // a blob URL is this realm's, read here
+      // a blob URL is this realm's, read here, and read by GET alone: any
+      // other method is a network error (Fetch 4.2, "scheme fetch")
       if (url.startsWith('blob:')) {
+        if (probe._method !== 'GET') {
+          reject(new TypeError('Failed to fetch'));
+          return;
+        }
         const blob = blobUrls.get(url.replace(/#.*$/, ''));
         const response = blob ? blobResponse(blob, url, headers) : null;
         if (response) resolve(response);
@@ -36430,9 +36436,13 @@ export function installDom(
       try {
         const href = String(call('resolve', url));
         // what a `fetch` answers here without a network
-        if (/^data:/i.test(href)) response = dataResponse(href);
-        else if (href.startsWith('blob:')) {
-          const blob = blobUrls.get(href.replace(/#.*$/, ''));
+        if (/^data:/i.test(href)) {
+          response = dataResponse(href, this._method === 'HEAD');
+        } else if (href.startsWith('blob:')) {
+          const blob =
+            this._method === 'GET'
+              ? blobUrls.get(href.replace(/#.*$/, ''))
+              : null;
           response = blob ? blobResponse(blob, href, headers) : null;
         } else {
           const answer = JSON.parse(
