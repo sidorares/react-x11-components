@@ -570,6 +570,8 @@ host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 if (/^(blob|data):/i.test(init.url)) host.csp.addHeaders(init.csp ?? []);
 // and its owner's insecure requests policy, whatever its own says
 host.csp.upgradeInherited = !!init.upgrades;
+// and Mixed Content where its owner is held to it, whatever its address
+host.ownerProhibitsMixed = !!init.mixed;
 /** What the worker's own script is to Fetch (HTML 10.2.5.1). */
 const OWN_SCRIPT = {
   destination: init.service
@@ -591,6 +593,10 @@ const importScript = (
   type?: ValueModule,
   own = false,
 ): string | null => {
+  // sent securely where the worker upgrades insecure requests, its owner's
+  // policy or its own (Fetch 4.1, main fetch, step 4): its own script its
+  // owner upgraded as it asked for it
+  if (!own) url = host.csp.upgrade(url);
   importedFrom = url;
   // an import is held to the worker's own policies (CSP 3, 4.1.2): its own
   // script was held to its owner's as it was asked for
@@ -669,11 +675,14 @@ const engine = new ScriptEngine(host.bridge, {
         : dynamic
           ? 'script'
           : OWN_SCRIPT.destination;
-    if (dynamic && !host.csp.request({ url, destination })) return null;
+    // sent securely where the worker upgrades insecure requests (Fetch 4.1,
+    // main fetch, step 4)
+    const asked = host.csp.upgrade(url);
+    if (dynamic && !host.csp.request({ url: asked, destination })) return null;
     try {
       const response = await fetchThrough(
         {
-          url,
+          url: asked,
           method: 'GET',
           headers:
             type === 'javascript' ? [] : [['accept', MODULE_ACCEPT[type]]],
@@ -696,10 +705,10 @@ const engine = new ScriptEngine(host.bridge, {
             type !== 'javascript' && response.bytes
               ? new TextDecoder().decode(response.bytes)
               : response.body,
-          url: response.url || url,
+          url: response.url || asked,
           headers: response.headers,
         },
-        url,
+        asked,
         host.origin,
         'anonymous',
         true,

@@ -355,6 +355,7 @@ export type {
   HtmlNetworkActivity,
   HtmlNetworkOptions,
   HtmlNetworkSeams,
+  HtmlPrefetchRequest,
   HtmlRequestKind,
   HtmlTransport,
   Loaded,
@@ -1313,9 +1314,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     return (resource: ResourceRequest) => {
-      // under its element's referrer policy, or its document's — which a
+      // under the policy of the sheet that named it, where one did; else
+      // its element's referrer policy, or its document's — which a
       // speculative parse says itself, its element standing in no document
       const policy =
+        (resource.referrer !== undefined && resource.referrerPolicy) ||
         referrerPolicyOf(
           REFERRING.has(tagOf(resource.element))
             ? attr(resource.element, 'referrerpolicy')
@@ -1666,23 +1669,29 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         ]
       : []),
   ];
-  // The widgets and the stops in the document's order, which is the order
-  // core's Tab goes through a subtree in where the document hands it on:
-  // into the document at its first, and out of it after its last.
+  // The widgets and the stops in Tab's order (`tabOrder`), which is the
+  // order core's Tab goes through a subtree in where the document hands it
+  // on: into the document at its first, and out of it after its last. A
+  // widget that is no stop keeps its place after the one before it.
   const { widgets, message } = forms.render(controls, look);
   const boxes = stops.render();
-  let next = 0;
+  const placed: { order: number; at: number; node: ReactNode }[] = [];
+  let last = -1;
   controls.forEach((rect, i) => {
-    const order = stops.orderOf(rect.element) ?? -1;
-    while (
-      next < boxes.length &&
-      (stops.orderOf(boxes[next].element) ?? 0) < order
-    ) {
-      children.push(boxes[next++].node);
-    }
-    children.push(widgets[i]);
+    const own = stops.orderOf(rect.element);
+    if (own !== undefined) last = own;
+    placed.push({
+      order: own ?? last + 0.5,
+      at: placed.length,
+      node: widgets[i],
+    });
   });
-  while (next < boxes.length) children.push(boxes[next++].node);
+  for (const box of boxes) {
+    const order = stops.orderOf(box.element) ?? -1;
+    placed.push({ order, at: placed.length, node: box.node });
+  }
+  placed.sort((a, b) => a.order - b.order || a.at - b.at);
+  for (const { node } of placed) children.push(node);
   children.push(message);
   if (props._frames)
     children.push(h(React.Fragment, { key: 'frames' }, props._frames));
@@ -1895,6 +1904,10 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
+    updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
+    revealSkipped: (element: Element) =>
+      nodeRef.current?.revealSkipped(element) ?? false,
+    rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
