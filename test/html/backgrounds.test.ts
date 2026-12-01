@@ -73,8 +73,8 @@ test('a background-position keyword says which axis it is on', async () => {
     return [s.backgroundPositionX, s.backgroundPositionY];
   };
   assert.deepStrictEqual(at('a'), [{ pct: 50 }, { pct: 100 }], 'alone');
-  assert.deepStrictEqual(at('b'), [{ pct: 100 }, 0], 'either order');
-  assert.deepStrictEqual(at('c'), [0, 10], 'in the shorthand');
+  assert.deepStrictEqual(at('b'), [{ pct: 100 }, { pct: 0 }], 'either order');
+  assert.deepStrictEqual(at('c'), [{ pct: 0 }, 10], 'in the shorthand');
 });
 
 test('background-attachment is read, in its longhand and the shorthand', async () => {
@@ -239,15 +239,15 @@ metric("the root's background covers the whole canvas", async () => {
 test('a background-size calculation out of the range is held to it', async () => {
   // CSS Values 4, 10.12; WPT calc-background-size-1: a negative one was no
   // value, and the image was its own size. Each is Chrome's, over a `7px`,
-  // which writes the second `auto`
+  // but for the second `auto`, which Firefox and Safari write too
   const cases: [string, string][] = [
     ['calc(50px + 50%) calc(10px - 50%)', 'calc(50% + 50px) calc(-50% + 10px)'],
     ['calc(-10px) 5px', '0px 5px'],
-    ['-10px 5px', '7px'],
-    ['calc(-10%) auto', '0%'],
-    ['-10% auto', '7px'],
+    ['-10px 5px', '7px auto'],
+    ['calc(-10%) auto', '0% auto'],
+    ['-10% auto', '7px auto'],
     ['calc(10px - 50%)', 'calc(-50% + 10px) auto'],
-    ['min(1px, -3px)', '0px'],
+    ['min(1px, -3px)', '0px auto'],
   ];
   const { node } = await render(
     '<style>body{margin:0}</style>' +
@@ -2248,7 +2248,7 @@ test('background layers are read, top first, from the shorthand and the longhand
   const b = style('b');
   assert.deepStrictEqual(b.backgroundImages, ['a.png', 'b.png']);
   assert.deepStrictEqual(b.backgroundPositions, [
-    [0, 0],
+    [{ pct: 0 }, { pct: 0 }],
     [{ pct: 100 }, { pct: 100 }],
   ]);
   assert.strictEqual(b.backgroundRepeats, null, 'one value, for every layer');
@@ -3477,3 +3477,24 @@ metric(
     assert.notStrictEqual(await at(50, 325), lime, 'cover of no area');
   },
 );
+
+test('a background longhand reads as many values as it was given, and a side as a percentage', async () => {
+  // CSS Backgrounds 3, 2.2 and 3.6; WPT background-computed and
+  // background-position-x-computed, as Firefox and Safari read them
+  const { node } = await render(
+    '<div id="a" style="background-image:url(a.png),url(b.png),url(c.png);' +
+      'background-attachment:local"></div>' +
+      '<div id="b" style="background-attachment:scroll, fixed, local"></div>' +
+      '<div id="c" style="background-position-x:center, left, right;' +
+      'background-position-y:top"></div>' +
+      '<div id="d" style="background-position:5% top;object-position:40px top"></div>',
+  );
+  const el = view(node);
+  const read = (id: string, name: string) =>
+    el.computedStyle(findById(el.document, id)!)![name];
+  assert.strictEqual(read('a', 'background-attachment'), 'local');
+  assert.strictEqual(read('b', 'background-attachment'), 'scroll, fixed, local');
+  assert.strictEqual(read('c', 'background-position-x'), '50%, 0%, 100%');
+  assert.strictEqual(read('d', 'background-position'), '5% 0%');
+  assert.strictEqual(read('d', 'object-position'), '40px 0%');
+});
