@@ -2204,7 +2204,13 @@ A group is its buttons of one name in one form, or in no form in one tree,
 as `radioGroup` has it, and checkedness is the `checked` attribute where the
 document draws it, as `:checked` reads it. So **anything new that keeps a
 radio's checkedness anywhere else tells `radiosPassed`**, or Tab stops at a
-button the user left unchecked.
+button the user left unchecked. **The arrow keys step through the whole
+group** (`radioKey` in the root's capture phase, `radioStep`): each radio is a
+one-member core `RadioGroup`, whose own arrows would check the radio they are
+on, so the root takes the key, after the page's `keydown`, and stops it. And
+a radio whose group changes under it — its `name`, its `form`, a `type` that
+makes it a radio — unchecks the others of its new group where it is checked
+(`_radioRegrouped`), as setting `checked` does.
 
 **A press on what has the focus leaves it there** (`pressLanded`, from
 `defaultMouseDown`). Core's press goes to the nearest node that takes the

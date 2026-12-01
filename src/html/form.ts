@@ -1899,6 +1899,24 @@ export function radioGroup(radio: Element): Element[] {
   return out;
 }
 
+/** A radio's whole group, itself among them, in tree order: what arrow
+ *  keys move through. */
+export function radioGroupInOrder(radio: Element): Element[] {
+  const name = attr(radio, 'name');
+  if (!name) return [radio];
+  const root = rootOf(radio);
+  const form = formOwner(radio, root);
+  const candidates = form ? controlsOf(form) : elementsIn(root, NON_RENDERED);
+  return [...candidates].filter(
+    (el) =>
+      el === radio ||
+      (tagOf(el) === 'input' &&
+        inputType(el) === 'radio' &&
+        attr(el, 'name') === name &&
+        (form || formOwner(el, root) === null)),
+  );
+}
+
 // --- what a selector asks of a control --------------------------------------------
 
 /** The `<input>` types with a placeholder to show, and those a `readonly`

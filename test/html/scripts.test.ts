@@ -26,6 +26,7 @@ import {
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
+  XK_RIGHT,
   XK_TAB,
 } from 'react-x11/keysyms';
 import type { DrawnNode } from 'react-x11';
@@ -10518,6 +10519,49 @@ test("an option is a select's however deep it stands, in a wrapper as much as in
   );
   await settle();
   assert.equal(doc.text('out'), '1 1 0 2 1 2', doc.logs.join('\n'));
+});
+
+test('an arrow key moves through a radio group in tree order, checking what it lands on, and a radio that changes group unchecks the others', async () => {
+  // HTML 4.10.5.1.18: arrows are the platform's, and every engine steps
+  // through the group, wrapping, past a disabled one, with a click
+  const doc = await hosted(
+    `<form id="f"><input type="radio" name="g" id="a">
+       <input type="radio" name="g" id="b" disabled>
+       <input type="radio" name="g" id="c"></form>
+     <input type="radio" name="h" id="x" checked><input name="h" id="y" checked>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('f').addEventListener('change', (e) => r.push(e.target.id));
+       document.getElementById('y').type = 'radio';
+       const n = document.createElement('input');
+       n.id = 'n';
+       n.type = 'radio';
+       n.setAttribute('form', 'f');
+       n.name = 'g';
+       document.getElementById('a').after(n);
+       r.push(document.getElementById('x').checked, [...document.forms.f.elements].map((e) => e.id).join(''));
+       document.forms.f.elements[0].focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat(document.activeElement.id).join('|');
+       };
+       show();
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|anbc|a', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|n', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|c', doc.logs.join('\n'));
+  await userEvent.key(XK_RIGHT);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
