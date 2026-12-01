@@ -1,0 +1,70 @@
+// A page's timers (HTML 8.6): a 0ms timeout is no 1ms one, and a timer set
+// from timers nested past five levels waits 4ms at least. WPT's
+// html/webappapis/timers is the check.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { timerClock } from '../../src/html/scripts/host.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+test('a 0ms timeout runs before a 1ms one set ahead of it, and a nesting past five levels is clamped to 4ms', async (t) => {
+  // what each timer is armed to wait, as the host asks the clock for it:
+  // the clamp is a delay asked for, which no wall clock need measure, and
+  // which a busy runner's late timers cannot hide
+  const armed: number[] = [];
+  const arm = timerClock.arm.bind(timerClock);
+  t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
+    armed.push(ms);
+    return arm(step, ms);
+  });
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var order = [];' +
+        'setTimeout(function () { order.push(2); }, 2);' +
+        'setTimeout(function () { order.push(1); }, 1);' +
+        'setTimeout(function () { order.push(0); }, 0);' +
+        'var depth = 0;' +
+        'function nest() {' +
+        '  if (++depth < 10) setTimeout(nest, 0);' +
+        '  else console.log(order.join());' +
+        '}' +
+        'setTimeout(nest, 20);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['0,1,2']);
+  // the nesting's: the five set from timers nested five levels deep or
+  // less at the 0ms asked for, and from the sixth level on, 4ms
+  // (a frame the page's rendering asks for, 16ms, comes among them)
+  const nested = armed
+    .slice(armed.lastIndexOf(20) + 1)
+    .filter((ms) => ms !== 16);
+  assert.deepEqual(nested.slice(0, 5), [0, 0, 0, 0, 0], armed.join());
+  assert.ok(
+    nested.length > 5 && nested.slice(5).every((ms) => ms >= 4),
+    armed.join(),
+  );
+});

@@ -22,6 +22,7 @@ import {
 } from '../referrer.js';
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
+import { trustworthy } from '../fetch-metadata.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -1239,7 +1240,16 @@ export class PageWorkers implements PageWorkersLike {
           running.fetches.delete(m.id);
           running.thread.postMessage(message);
         };
-        this._seams.fetch(m.request, controller.signal, id).then(
+        // what the thread asked of each hop, made a function here, where
+        // the request is sent
+        const request: FetchRequest = m.request.blockInsecureHops
+          ? {
+              ...m.request,
+              nextHop: (to: string) =>
+                /^(http|ws):/i.test(to) && !trustworthy(to) ? null : to,
+            }
+          : m.request;
+        this._seams.fetch(request, controller.signal, id).then(
           (response) => {
             const { chunks, ...rest } = response;
             if (!chunks) {
