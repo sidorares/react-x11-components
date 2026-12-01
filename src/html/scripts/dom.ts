@@ -9690,14 +9690,15 @@ export function installDom(
     const Kind =
       type === 1
         ? ns === undefined
-          ? (ELEMENT_CLASSES[name] ??
+          ? (classOf(ELEMENT_CLASSES, name) ??
             (SVG_TAGS.has(name)
-              ? (SVG_CLASSES[name] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (ELEMENT_CLASSES[name] ?? htmlKind(name))
+            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
             : ns === SVG_NS
-              ? (SVG_CLASSES[name.slice(name.indexOf(':') + 1)] ?? SVGElement)
+              ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+                SVGElement)
               : ns === MATHML_NS
                 ? name === 'a'
                   ? MathMLAnchorElement
@@ -28470,6 +28471,11 @@ export function installDom(
       ? HTMLElement
       : HTMLUnknownElement;
 
+  /** An element's interface by its local name, of a table's own names
+   *  alone: `<constructor>` and `<toString>` are elements like any, not
+   *  `Object.prototype`'s (WPT's syntax/parsing/Object-prototype-names). */
+  const classOf = (table: Record<string, Any>, name: string): Any =>
+    hasOwn.call(table, name) ? table[name] : undefined;
   const ELEMENT_CLASSES: Record<string, Any> = {
     a: HTMLAnchorElement,
     area: HTMLAreaElement,
