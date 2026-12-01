@@ -137,6 +137,8 @@ import {
 } from './profile.js';
 import type { Preferences, SavedSession } from './profile.js';
 import { sparePanes } from './spare-pane.js';
+import { shown, started, wakeAfter, wakeNext } from './tab-start.js';
+import type { PageStart } from './tab-start.js';
 
 /** What another application may drop on a page. */
 const TAKES_FROM_OUTSIDE = ['files', 'uris', 'text'];
@@ -263,6 +265,12 @@ interface Tab {
   /** Put the caret in the address bar when the tab first shows. */
   focusAddress: boolean;
   devtools: Devtools;
+  /** Whether its page has started: a restored tab not shown waits for the
+   *  one shown to load first (`tab-start.ts`). */
+  page: PageStart;
+  /** The title a restored tab's page had at `url`, the session's, shown
+   *  for it until its page says one: a tab held has no page to say it. */
+  kept: { url: string; title: string } | null;
 }
 
 /** A tab's developer tools, which its page draws under itself. */
@@ -302,6 +310,8 @@ type Action =
     }
   | { type: 'finish'; id: string; seq: number }
   | { type: 'stop'; id: string }
+  /** The next held tab, started (`tab-start.ts`). */
+  | { type: 'wake' }
   | { type: 'history'; id: string; history: string }
   | { type: 'step'; id: string; step: Step }
   | {
@@ -353,6 +363,8 @@ function emptyTab(
     zoom: 1,
     focusAddress,
     devtools: DEVTOOLS_CLOSED,
+    page: 'starting',
+    kept: null,
   };
 }
 
@@ -364,10 +376,11 @@ function newTab(url: string, focusAddress = false): Tab {
  * The tabs a session kept, open again: each with its key and its history,
  * which its page's process starts from and loads the entry it shows from
  * (`Page`'s "the entry shown has no document here"), or the address it was
- * loading where it had no history yet.
+ * loading where it had no history yet. Every tab but the one shown is held,
+ * its page started once the shown one's has loaded (`tab-start.ts`).
  */
 function restoredState(saved: SavedSession, start: string | null): State {
-  const tabs = saved.tabs.map((kept) => {
+  const tabs = saved.tabs.map((kept): Tab => {
     let history: History | null = null;
     try {
       history = kept.history ? (JSON.parse(kept.history) as History) : null;
@@ -379,16 +392,22 @@ function restoredState(saved: SavedSession, start: string | null): State {
       history?.entries.length ? null : navigation(kept.url || HOME),
       false,
     );
+    const url = history?.entries[history.index]?.url ?? kept.url;
+    const restored: Tab = {
+      ...tab,
+      key: kept.key,
+      zoom: kept.zoom,
+      page: 'held',
+      kept: kept.title && url ? { url, title: kept.title } : null,
+    };
     return history?.entries.length
       ? {
-          ...tab,
-          key: kept.key,
+          ...restored,
           entries: history.entries,
           index: history.index,
           history: kept.history,
-          zoom: kept.zoom,
         }
-      : { ...tab, key: kept.key, zoom: kept.zoom };
+      : restored;
   });
   let active = tabs[Math.min(Math.max(saved.active, 0), tabs.length - 1)].id;
   // an address on the command line opens in a tab of its own, shown
@@ -397,19 +416,23 @@ function restoredState(saved: SavedSession, start: string | null): State {
     tabs.push(tab);
     active = tab.id;
   }
-  return { tabs, active };
+  return { tabs: shown(tabs, active), active };
 }
 
 /** The tabs as a session keeps them. */
 function savedOf(state: State): SavedSession {
   return {
     version: 1,
-    tabs: state.tabs.map((tab) => ({
-      key: tab.key,
-      history: tab.history,
-      url: tab.loading?.url ?? tab.entries[tab.index]?.url ?? '',
-      zoom: tab.zoom,
-    })),
+    tabs: state.tabs.map((tab) => {
+      const title = titleOf(tab);
+      return {
+        key: tab.key,
+        history: tab.history,
+        url: tab.loading?.url ?? tab.entries[tab.index]?.url ?? '',
+        zoom: tab.zoom,
+        ...(title && { title }),
+      };
+    }),
     active: Math.max(
       0,
       state.tabs.findIndex((tab) => tab.id === state.active),
@@ -420,6 +443,16 @@ function savedOf(state: State): SavedSession {
 /** What is kept of the document an entry is of. */
 function infoOf(tab: Tab, entry: Entry | undefined): DocInfo | undefined {
   return entry && tab.docs.get(entry.doc);
+}
+
+/** The title of what the tab shows: its document's, or the session's where
+ *  its page has said none yet and shows what the session kept it for. */
+function titleOf(tab: Tab): string | null {
+  const entry = tab.entries[tab.index];
+  const info = infoOf(tab, entry);
+  if (info) return info.title;
+  const url = entry?.url ?? tab.loading?.url;
+  return tab.kept && tab.kept.url === url ? tab.kept.title : null;
 }
 
 /** The entry shown, loaded again: a reload, sending the POST that loaded
@@ -442,7 +475,14 @@ function update(state: State, id: string, change: (tab: Tab) => Tab): State {
   };
 }
 
+/** The browser's state after `action`, and never with the tab shown held. */
 function reducer(state: State, action: Action): State {
+  const next = apply(state, action);
+  const tabs = shown(next.tabs, next.active);
+  return tabs === next.tabs ? next : { ...next, tabs };
+}
+
+function apply(state: State, action: Action): State {
   switch (action.type) {
     case 'open': {
       const tab = emptyTab(
@@ -501,10 +541,16 @@ function reducer(state: State, action: Action): State {
       });
     case 'finish':
       return update(state, action.id, (tab) =>
-        tab.loading?.seq === action.seq ? { ...tab, loading: null } : tab,
+        tab.loading?.seq === action.seq
+          ? started({ ...tab, loading: null })
+          : tab,
       );
     case 'stop':
-      return update(state, action.id, (tab) => ({ ...tab, loading: null }));
+      return update(state, action.id, (tab) =>
+        started({ ...tab, loading: null }),
+      );
+    case 'wake':
+      return { ...state, tabs: wakeNext(state.tabs, state.active) };
     case 'step':
       // Back or Forward stops what is loading, and goes from where the
       // history is
@@ -752,10 +798,13 @@ function TabLabel({
   const entry = tab.entries[tab.index];
   const info = infoOf(tab, entry);
   const [hover, setHover] = useState(false);
+  // a tab held is loading nothing yet, and shows what it will load
+  const held = tab.page === 'held';
+  const url = entry?.url ?? (held ? tab.loading?.url : undefined);
   const title =
-    tab.loading && !entry
+    tab.loading && !entry && !held
       ? 'Loading…'
-      : (info?.title ?? (entry ? fileName(entry.url) : 'New Tab'));
+      : (titleOf(tab) ?? (url ? fileName(url) : 'New Tab'));
   return (
     <box
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: 188 }}
@@ -764,7 +813,7 @@ function TabLabel({
         if (ev.button === 2) onClose();
       }}
     >
-      <TabGlyph icon={info?.icon ?? null} loading={!!tab.loading} />
+      <TabGlyph icon={info?.icon ?? null} loading={!!tab.loading && !held} />
       <text
         style={{
           flexGrow: 1,
@@ -1476,6 +1525,21 @@ export function Browser({
   const active = state.tabs.find((t) => t.id === state.active) ?? state.tabs[0];
   const entry = active.entries[active.index];
   const [settled, onAreaLayout] = useSettledSize();
+  // The tabs a session left held start one at a time, once those starting
+  // before them have loaded, the shown one first (`tab-start.ts`): the time
+  // is counted from the last change to which tabs are starting.
+  const wake = wakeAfter(state.tabs);
+  const starting = state.tabs
+    .filter((tab) => tab.page === 'starting')
+    .map((tab) => tab.id)
+    .join(' ');
+  useEffect(() => {
+    if (wake === null) return;
+    const timer = setTimeout(() => dispatch({ type: 'wake' }), wake);
+    return () => clearTimeout(timer);
+  }, [wake, starting]);
+  // and a held tab has no page yet: its process starts as it does
+  const pages = state.tabs.filter((tab) => tab.page !== 'held');
 
   const windowRef = useRef<NtkWindow | null>(null);
   const { fullscreen } = useWindowState(windowRef);
@@ -1745,8 +1809,7 @@ export function Browser({
     [],
   );
 
-  const title =
-    infoOf(active, entry)?.title ?? (entry ? fileName(entry.url) : 'New Tab');
+  const title = titleOf(active) ?? (entry ? fileName(entry.url) : 'New Tab');
 
   // The Develop menu. Its items' chords are bound by the bar — and on macOS
   // answered by the system's menu bar — so the window's `onKeyDown` above
@@ -1939,7 +2002,7 @@ export function Browser({
           }}
           onLayout={onAreaLayout}
         >
-          {state.tabs.map((tab) => (
+          {pages.map((tab) => (
             <box
               key={tab.id}
               style={{
