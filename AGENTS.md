@@ -10126,7 +10126,16 @@ column's: **anything that moves a unit of a lane by its column asks
 edges or repeats a header, and in rows of columns of their own heights,
 a row goes as its units do (`laned`): each would need its lanes to know
 the clones and the rows. `GRID_ROW_CONTEXTS_RECTS` holds all of it to
-Chromium. **What overflows a flex item takes no
+Chromium.
+**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+an item is cut where its area ends, so what it reaches past its row is
+overflow, cut into the columns its own height reaches, and neither makes
+the row below one with it nor follows that row to a later column.
+**Anything new that reads where a grid item ends for the breaks asks its
+area.**
+And a forced break at the top of any lane is the row's (`groupsOf`), so an
+item too tall to keep whole takes the items beside it to the next column.
+**What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
 grouped with what follows would push it a column on. A flex container's
