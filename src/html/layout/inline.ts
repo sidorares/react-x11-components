@@ -288,6 +288,20 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .metrics(size) as FaceMetrics;
     height = faceLineHeight(small);
     baseline = ascentOnLine(small.ascent, small.descent, height);
+    // and the face that sets the mark, where it is another: an annotation's
+    // line of `line-height: normal` is as tall as the glyphs on it, and a
+    // face with no ● falls back to one that has it (WPT's
+    // text-emphasis-position-*, whose references are rubies in Ahem)
+    const mark = emphasisMark(run);
+    const first = mark ? markLayout(fonts, run, mark, size).lines[0] : null;
+    // (only where it is taller: the same face's line shares its leading
+    // otherwise than the strut does, and moves nothing)
+    if (first && first.height > height + 0.01) {
+      const above = Math.max(baseline, first.baseline);
+      const below = Math.max(height - baseline, first.height - first.baseline);
+      height = above + below;
+      baseline = above;
+    }
   } catch {
     // a face nothing answers for keeps the guesses
   }
