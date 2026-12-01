@@ -224,6 +224,21 @@ export function scriptForOther(el: Element): boolean {
   return name !== 'onload' && name !== 'onload()';
 }
 
+/** The documents a parser put in quirks mode (HTML 13.2.6.4.1), which a
+ *  page reads as `compatMode` and `scrollingElement`. A document no parser
+ *  made, a fragment among them, is in no-quirks mode. */
+const QUIRKS_DOCUMENTS = new WeakSet<Document>();
+
+/** Whether a parser put a document in quirks mode. */
+export function isQuirksDocument(doc: Document): boolean {
+  return QUIRKS_DOCUMENTS.has(doc);
+}
+
+/** A document made of what a parser read into another takes its mode. */
+export function keepQuirks(from: Document, to: Document): void {
+  if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
+}
+
 /** The document whose parser made a script, while it is that parser's. */
 export function parserDocumentOf(el: Element): Document | null {
   return PARSER_SCRIPTS.get(el) ?? null;
@@ -4688,7 +4703,7 @@ class DocumentParser extends Parser {
     this._pending = [];
     this._head = null;
     this._body = null;
-    this._quirks = false;
+    this._setQuirks(false);
     this._carriage = false;
     this._plaintext = false;
     this._lineStarts = [0];
@@ -4936,7 +4951,7 @@ class DocumentParser extends Parser {
       self.startIndex = endIndex + 1;
       return;
     }
-    this._quirks = quirksDoctype('!' + self.getSlice(start, endIndex));
+    this._setQuirks(quirksDoctype('!' + self.getSlice(start, endIndex)));
     super.ondeclaration(start, endIndex);
     this._mode = BEFORE_HTML;
   }
@@ -5830,10 +5845,19 @@ class DocumentParser extends Parser {
     return true;
   }
 
+  /** The document's mode, kept where a page's `compatMode` reads it. */
+  private _setQuirks(quirks: boolean): void {
+    this._quirks = quirks;
+    const root = (this as unknown as ParserInternals).cbs?.root;
+    if (!root) return;
+    if (quirks) QUIRKS_DOCUMENTS.add(root);
+    else QUIRKS_DOCUMENTS.delete(root);
+  }
+
   /** "Anything else" in "initial": a document with no doctype is in quirks
    *  mode. */
   private _initialElse(): void {
-    this._quirks = true;
+    this._setQuirks(true);
     this._mode = BEFORE_HTML;
   }
 

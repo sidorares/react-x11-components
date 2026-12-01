@@ -188,6 +188,7 @@ import {
   initialStyle,
   sameStyle,
   drawingClipOf,
+  keepComputedOverflow,
 } from './style.js';
 import type {
   FeatureValues,
@@ -14596,6 +14597,7 @@ function propagateOverflow(
       x: viewportValue(style.overflowX),
       y: viewportValue(style.overflowY),
     });
+    keepComputedOverflow(style, style.overflowX, style.overflowY);
   }
   style.overflowX = 'visible';
   style.overflowY = 'visible';

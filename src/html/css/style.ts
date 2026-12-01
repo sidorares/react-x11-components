@@ -14196,3 +14196,30 @@ function sideInParent<T extends string>(
   if (value === 'end') return rtl ? 'left' : 'right';
   return value;
 }
+
+/** The `overflow` an element computed to, by its style, where it went to
+ *  the viewport and its style holds `visible` for the box's sake
+ *  (`propagateOverflow`): what `getComputedStyle` answers, as the three
+ *  engines answer the value the cascade gave (CSS Overflow 3, 3.3). */
+const OVERFLOW_AS_COMPUTED = new WeakMap<
+  ComputedStyle,
+  [ComputedStyle['overflowX'], ComputedStyle['overflowY']]
+>();
+
+/** Keep what a style's `overflow` computed to before it went to the
+ *  viewport. */
+export function keepComputedOverflow(
+  style: ComputedStyle,
+  x: ComputedStyle['overflowX'],
+  y: ComputedStyle['overflowY'],
+): void {
+  OVERFLOW_AS_COMPUTED.set(style, [x, y]);
+}
+
+/** A style's `overflow` as it computed, before any of it went to the
+ *  viewport. */
+export function computedOverflowOf(
+  style: ComputedStyle,
+): [ComputedStyle['overflowX'], ComputedStyle['overflowY']] {
+  return OVERFLOW_AS_COMPUTED.get(style) ?? [style.overflowX, style.overflowY];
+}
