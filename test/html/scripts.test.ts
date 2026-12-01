@@ -13894,7 +13894,7 @@ metric(
         'var seen = [];' +
         'new PerformanceObserver(function (list) {' +
         '  list.getEntries().forEach(function (e) {' +
-        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId + ":" + e.duration);' +
         '  });' +
         '}).observe({ type: "event", durationThreshold: 16 });' +
         "document.getElementById('b').addEventListener('pointerdown', function () {" +
@@ -13910,7 +13910,13 @@ metric(
         '      performance.eventCounts.get("pointerdown"),' +
         '      performance.eventCounts.get("keydown"),' +
         '      performance.interactionCount,' +
-        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        // the interaction is pointerdown's, mousedown has none, and nothing
+        // under the threshold is told. Which events are over it is the
+        // clock's: a duration runs to the rendering update, which a loaded
+        // runner puts 16 ms away for every pointerover and mouseenter of the
+        // press, so what is told is held to the threshold, not named
+        '      ids.pointerdown > 0 && !(ids.mousedown > 0) &&' +
+        '      seen.every(function (s) { return +s.split(":")[3] >= 16; }),' +
         '      fi.name, fi.target === document.getElementById("b"),' +
         '      fi.duration >= 24,' +
         '      fi.processingEnd - fi.processingStart >= 29,' +
