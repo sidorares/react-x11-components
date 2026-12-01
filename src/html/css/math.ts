@@ -731,6 +731,8 @@ interface Expected {
   pct: Base | null;
   /** A number is taken where `type` is not one, as `scale` takes one. */
   number?: boolean;
+  /** A percentage is a type of its own, of no base (`font-width`). */
+  percent?: boolean;
 }
 
 const LENGTH_PCT: Expected = { type: { length: 1 }, pct: 'length' };
@@ -872,7 +874,7 @@ function mathAs(
     type = typeOf(
       node,
       expected ? expected.pct : 'length',
-      !!expected && !expected.pct && !expected.number,
+      !!expected && !expected.pct && !expected.number && !expected.percent,
     );
   } catch (e) {
     if (e instanceof Unknown) return undefined;
@@ -1011,4 +1013,17 @@ function specifiedTransform(value: string): string | null | undefined {
  *  where it is no math function or this cannot say. */
 export function mathNumber(value: string): string | null | undefined {
   return mathAs(NUMBER_ONLY, value);
+}
+
+/** A value that is one math function coming to an angle, simplified as
+ *  `el.style` keeps it (`font-style`'s slant); null where it comes to
+ *  anything else, undefined where it is no math function or this cannot
+ *  say. */
+export function mathAngle(value: string): string | null | undefined {
+  return mathAs(ANGLE, value);
+}
+
+/** The same of a percentage, which is no length's (`font-width`). */
+export function mathPercentage(value: string): string | null | undefined {
+  return mathAs({ type: { percent: 1 }, pct: null, percent: true }, value);
 }

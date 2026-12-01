@@ -3869,6 +3869,42 @@ export function joinFamilies(names: FamilyName[]): string {
     .join(', ');
 }
 
+/** An identifier as Chrome tells one here: at most one hyphen, and no digit
+ *  after it. `--foo` is one to CSS, and Chrome quotes it. */
+const IDENTIFIER = /^-?[a-z_\u0080-\u{10ffff}][-\w\u0080-\u{10ffff}]*$/iu;
+
+/** A family's name: a string where identifiers would not read as it
+ *  (CSSOM 6.7.2, and csswg-drafts#5846 for those that need no quotes).
+ *  Words one space apart are identifiers, as Chrome, Firefox and WebKit
+ *  write `New Century Schoolbook`, but not where the first is a generic
+ *  family in any case, which bare would be the keyword or no name, nor a
+ *  single CSS-wide keyword. */
+export function familyNameText(name: string): string {
+  const words = name.split(' ');
+  const first = words[0].toLowerCase();
+  return words.every((w) => IDENTIFIER.test(w)) &&
+    !(words.length === 1 && NOT_A_NAME.test(name)) &&
+    !GENERIC_KEYWORDS.has(first) &&
+    first !== '-webkit-body'
+    ? name
+    : `"${name
+        .replace(/[\\"]/g, '\\$&')
+        .replace(
+          /[\x01-\x1f\x7f]/g,
+          (c) => `\\${c.charCodeAt(0).toString(16)} `,
+        )}"`;
+}
+
+/** One name of a `font-family` as it was written, serialized. A host's
+ *  list is no sheet's, and may hold what `readFamilyName` is not handed. */
+export function writtenFamilyText(written: string): string {
+  const family = readFamilyName(written);
+  if (!family) return familyNameText(written.replace(/[ \t\n\r\f]+/g, ' '));
+  return !family.quoted && GENERIC_KEYWORDS.has(family.name)
+    ? family.name
+    : familyNameText(family.name);
+}
+
 /** A `font-family` value as the list a style holds, or null where a name
  *  in it is none. */
 export function familyList(value: string): string | null {
