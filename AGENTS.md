@@ -4248,6 +4248,18 @@ percentage and an `em` is pixels there. A `<position>` is one value, two,
 or four, and its parts are split at the top level (`topLevel`), since a
 `calc()` holds spaces.
 
+**The offset properties that run, run in the passive record, an entry at a
+time** (`passive-mix.ts`). `offset-distance`, `offset-rotate`,
+`offset-anchor` and `offset-position` are animated through the field
+`passive` (`animatedFields`), which `interpolateField` mixes entry by entry
+in the computed form the record keeps, and which goes over as a whole where
+an entry that differs does not run. `addField` adds only the entry of the
+property being composited, which the cascade hands it (`prop`): the record
+holds every entry the element has, and adding all of them adds what the
+animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
+its computed form in `passive-mix.ts`**, and anything that sets the record
+from an animation re-reads the motion path (`motionAgain`).
+
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
 and the field holds that, whatever it was written in. Where its computed
