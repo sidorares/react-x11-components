@@ -340,6 +340,34 @@ interface CookieRequest {
 
 /** The header fields that make a request conditional: a page that sends
  *  one asks the server itself, and the cache keeps out of it (Fetch 4.6). */
+/**
+ * The case a page gave each of its request's header names in, which the
+ * request's record — keyed by the lower-case name, as everything here reads
+ * it — carries to the wire under this key, where a spread copies it and no
+ * walk of the names sees it. A name the page did not give goes as HTTP
+ * writes it, `User-Agent` and `Referer`. HTTP/1.1 keeps the case it is sent
+ * in, and a server that reads raw headers sees it, as WPT's do.
+ */
+const HEADER_CASE = Symbol('headerCase');
+/** A header's name as it is sent: the case its page gave it, else each word
+ *  capitalized. */
+const sentName = (name: string, given: Map<string, string> | undefined) =>
+  given?.get(name) ??
+  name.replace(/(^|-)([a-z])/g, (_, dash: string, c: string) =>
+    dash + c.toUpperCase(),
+  );
+/** A request's record as the runtime's `fetch` is handed it, its names in
+ *  the case they go in. */
+const casedHeaders = (headers: Record<string, string>): [string, string][] => {
+  const given = (headers as { [HEADER_CASE]?: Map<string, string> })[
+    HEADER_CASE
+  ];
+  return Object.entries(headers).map(([name, value]) => [
+    sentName(name.toLowerCase(), given),
+    value,
+  ]);
+};
+
 const CONDITIONAL = [
   'if-modified-since',
   'if-none-match',
@@ -924,8 +952,11 @@ export class HtmlNetwork {
     const rest = CONDITIONAL.some((name) => name in sent.headers)
       ? { ...sent, cache: 'force-cache' as const }
       : sent;
+    // HTTP/2 has its names in lower case; HTTP/1.1 sends them as written
+    const written = (headers: Record<string, string>) =>
+      http2 ? headers : casedHeaders(headers);
     if (!streamedBody || rest.body === undefined) {
-      return runtimeFetch(url, rest);
+      return runtimeFetch(url, { ...rest, headers: written(rest.headers) });
     }
     // a page's stream goes as a stream, a body with no source to the
     // runtime as to the page: Node's fetch sends bytes again on a new
@@ -938,7 +969,10 @@ export class HtmlNetwork {
         : rest.body;
     return runtimeFetch(url, {
       ...rest,
-      headers: { ...rest.headers, 'content-length': String(bytes.length) },
+      headers: written({
+        ...rest.headers,
+        'content-length': String(bytes.length),
+      }),
       body: new ReadableStream({
         start(controller) {
           if (bytes.length) controller.enqueue(bytes);
@@ -2131,6 +2165,7 @@ export class HtmlNetwork {
       );
     }
     const headers: Record<string, string> = {};
+    const given = new Map<string, string>();
     for (const [name, value] of request.headers) {
       // what a browser sets itself, and a page may not (Fetch 2.2.2); a
       // `User-Agent` is the page's to set
@@ -2140,7 +2175,9 @@ export class HtmlNetwork {
         continue;
       }
       headers[name.toLowerCase()] = value;
+      if (!given.has(name.toLowerCase())) given.set(name.toLowerCase(), name);
     }
+    (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] = given;
     headers['user-agent'] ??= this._userAgent;
     headers['accept-language'] ??= this._language;
     headers.accept ??= '*/*';
