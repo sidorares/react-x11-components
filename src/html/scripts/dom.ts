@@ -9232,8 +9232,7 @@ export function installDom(
           time,
           fill === 'forwards' || fill === 'both',
         );
-      }
-      else if (this.playState === 'idle') {
+      } else if (this.playState === 'idle') {
         call('cancelCss', 'transition', this._key);
       }
     }

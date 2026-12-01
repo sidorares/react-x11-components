@@ -610,10 +610,7 @@ export const COLOR_SOURCES: Partial<
  * so that an interpolation with it runs in Oklab; the field otherwise.
  * `colorFieldsOf` puts what comes of it back in the two fields.
  */
-export function colorEnd(
-  style: Record<string, unknown>,
-  key: string,
-): unknown {
+export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   const value = style[key];
   const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
   if (!sourceKey || typeof value !== 'string') return value;
