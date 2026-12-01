@@ -581,7 +581,7 @@ test('the root element group holds the canvas and not the ground it is drawn on'
           partial: false,
         }),
       ),
-      { width: 240, height: 100, fonts: FONTS },
+      { width: 240, height: 100, fonts: FONTS! },
     );
   const grey = await render('background:#808080');
   await expectPixel(grey.ctx, 10, 10, '#7f7f80', {
@@ -750,7 +750,7 @@ test('a block in the flow with a blend mode is a stacking context, painted after
   // opacity is, after the backgrounds of the blocks that follow it; and as
   // one, so that its group, not each thing in it, is what is blended
   const { node } = await render(
-    '<style>body{margin:0}</style>' +
+    '<style>body{margin:0;background:#fff}</style>' +
       '<div style="mix-blend-mode:screen;height:20px;margin-bottom:-10px;' +
       'background:#ff0000"></div>' +
       '<div style="height:20px;background:#0000ff"></div>',

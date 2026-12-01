@@ -1734,9 +1734,13 @@ export function paintDocument(
   // and never with the ground the document is drawn on, so where anything
   // does, the canvas and the root are painted on a surface and the surface
   // over the ground. A page that sets no background on its root or body
-  // blends with nothing there, as in a browser.
+  // blends with nothing there, as in a browser. Under a canvas of an opaque
+  // colour, which covers the ground, the group would draw what drawing on
+  // the window draws, and none is made.
   const area =
-    !held && blendsAtRoot(ctx, tree.root)
+    !held &&
+    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
+    blendsAtRoot(ctx, tree.root)
       ? canvasArea(tree, options)
       : null;
   if (!area || !onAreaSurface(ctx, area, painted, 1, paintRoot)) {
