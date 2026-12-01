@@ -17940,6 +17940,30 @@ metric(
   },
 );
 
+metric(
+  "a custom highlight's background in currentColor, with no colour up its chain, is the colour of the text it lights",
+  async () => {
+    // CSS Pseudo 4, 3.6.3 (WPT highlight-currentcolor-root-explicit-default
+    // and its kin): handed to the context as written, `currentColor` threw,
+    // and the rest of the document was drawn blank
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/30px sans-serif }' +
+        ' p { margin: 0; color: #00ff00 } ::highlight(cc) { background-color: currentcolor }' +
+        ' #ref span { background: #00ff00 }</style>' +
+        '<p id="t"><span>one</span> two</p>' +
+        '<p id="ref"><span>one</span> two</p>' +
+        '<p id="out"></p><script>' +
+        'var r = new Range(); r.selectNodeContents(document.getElementById("t").firstChild);' +
+        'CSS.highlights.set("cc", new Highlight(r));' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'ref'), 0, 'lit as the span');
+  },
+);
+
 test('a fragment directive is no part of the URL a page reads, and document.fragmentDirective says it is taken', async () => {
   const read =
     '<p id="sec">sec</p><p id="out"></p><script>' +

@@ -22387,7 +22387,7 @@ function selectionPieces(
   let hidden = false;
   for (const run of runs) {
     const box = boxAt?.call(text.spans, run.start) ?? null;
-    styles.push(box ? (styler?.(box) ?? null) : undefined);
+    styles.push(box ? withCurrentColor(styler?.(box) ?? null, box) : undefined);
     const fade = box ? textFade(box) : undefined;
     if (fade !== undefined && fade < 1) faded = true;
     fades.push(fade);
@@ -22428,6 +22428,40 @@ function selectionPieces(
   });
   return out;
 }
+
+/**
+ * A highlight's style with a background still in `currentColor` worked out
+ * to the colour of the text it lights (CSS Pseudo 4, 3.6.3): a custom
+ * highlight with no colour up its chain keeps it as it computed
+ * (`highlightBackground`), since a context takes no `currentColor` — as a
+ * fill it threw, and the document was drawn blank. One object a style and
+ * a colour, so pieces lit alike stay one band.
+ */
+function withCurrentColor(
+  style: SelectionStyle | null,
+  box: Box,
+): SelectionStyle | null {
+  if (
+    !style?.background ||
+    style.backgroundWaits === undefined ||
+    style.background !== style.backgroundWaits
+  ) {
+    return style;
+  }
+  const color = style.color ?? box.style.color;
+  let byColor = CURRENT_COLORED.get(style);
+  if (!byColor) CURRENT_COLORED.set(style, (byColor = new Map()));
+  let out = byColor.get(color);
+  if (!out) {
+    out = { ...style, background: inkColor(style.background, color) };
+    byColor.set(color, out);
+  }
+  return out;
+}
+const CURRENT_COLORED = new WeakMap<
+  SelectionStyle,
+  Map<string, SelectionStyle>
+>();
 
 /**
  * The layouts whose selected text a `::selection` gives a colour of its
