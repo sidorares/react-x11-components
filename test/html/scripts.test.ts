@@ -25471,3 +25471,40 @@ test('a press on what takes no focus takes the focus out of a frame, to the docu
     logs.join('\n'),
   );
 });
+
+test("a box in the top layer with no insets is at the initial containing block's start corner in its writing mode", async () => {
+  // CSS Position 4, 3.1: the static-position rectangle of a box in the top
+  // layer is the initial containing block, whose start corner is where a
+  // first block of the flow is. It had been the top-left or the top-right
+  // by its direction alone, whatever the writing mode (WPT's
+  // css-position/static-position/top-layer-box-uses-icb-*)
+  // A vertical page whose lines run up starts scrolled to its bottom
+  // (`viewportStartsBottom`), which this harness reads the in-flow box
+  // before: those are left to the WPT reftests, but for `sideways-lr`,
+  // whose start corner is the bottom left in `ltr`
+  for (const [mode, dirs] of [
+    ['horizontal-tb', ['ltr', 'rtl']],
+    ['vertical-rl', ['ltr']],
+    ['vertical-lr', ['ltr']],
+    ['sideways-rl', ['ltr']],
+    ['sideways-lr', ['ltr', 'rtl']],
+  ] as const) {
+    for (const dir of dirs) {
+      const log = await rootLog(
+        await hosted(
+          `<!doctype html><html id="root" style="writing-mode:${mode};direction:${dir}">` +
+            '<style>body{margin:0}div{width:100px;height:100px}' +
+            '#p{border:none;padding:0;inset:auto}</style><body>' +
+            `<div id="r"></div><div id="p" popover></div><script>${ROOT_NOTE}` +
+            'p.showPopover(); requestAnimationFrame(function () {' +
+            ' var a = p.getBoundingClientRect(), b = r.getBoundingClientRect();' +
+            ' note(a.left === b.left && a.top === b.top ? "same" :' +
+            ' a.left + "," + a.top + " not " + b.left + "," + b.top); });' +
+            '</script></body></html>',
+        ),
+        (t) => / /.test(t) || t.includes('same'),
+      );
+      assert.equal(log, 'same', `${mode} ${dir}`);
+    }
+  }
+});
