@@ -355,6 +355,7 @@ export type {
   HtmlNetworkActivity,
   HtmlNetworkOptions,
   HtmlNetworkSeams,
+  HtmlPrefetchRequest,
   HtmlRequestKind,
   HtmlTransport,
   Loaded,
@@ -1897,6 +1898,9 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
+    updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
+    revealSkipped: (element: Element) =>
+      nodeRef.current?.revealSkipped(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     effectiveZoom: (element: Element) =>

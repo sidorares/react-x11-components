@@ -569,3 +569,57 @@ test('an @import and a @namespace are rules only where CSS lets them stand, and 
     'SyntaxError',
   ]);
 });
+
+test("a rule list is the same object across edits, and a rule taken out is no sheet's", async () => {
+  // CSSOM 6.4.2 (`[SameObject]`) and 6.4.3, "remove a CSS rule": WPT's
+  // CSSGroupingRule-cssRules, CSSStyleSheet-replace-detach-old-rules and
+  // cssimportrule-parent
+  const out = await inPage(
+    '<style id="s">@import "data:text/css,b{}" screen; @media all { a {} }</style>',
+    `var r = [];
+     var c = new CSSStyleSheet();
+     var list = c.cssRules;
+     c.replaceSync('@media all { p { color: red } }');
+     var media = c.cssRules[0], inner = media.cssRules[0];
+     r.push(list === c.cssRules, media.cssRules === media.cssRules);
+     media.cssRules.mark = 'm';
+     media.insertRule('.x {}', 0);
+     r.push(media.cssRules.mark, media.cssRules.length, c.cssRules[0] === media);
+     c.replaceSync('div {}');
+     r.push(list === c.cssRules, media.parentStyleSheet, inner.parentStyleSheet);
+     var d = new CSSStyleSheet();
+     d.replaceSync('a {} b {}');
+     var b = d.cssRules[1];
+     d.deleteRule(1);
+     r.push(b.parentStyleSheet, d.cssRules.length);
+     var s = document.getElementById('s').sheet;
+     var imp = s.cssRules[0], first = s.cssRules[1], child = imp.styleSheet;
+     r.push(imp.media === child.media, child.cssRules.length);
+     r.push(child.parentStyleSheet === s);
+     s.insertRule('i {}', 1);
+     r.push(s.cssRules[2] === first);
+     s.deleteRule(2);
+     r.push(first.parentStyleSheet);
+     s.deleteRule(0);
+     r.push(child.parentStyleSheet);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    'm',
+    2,
+    true,
+    true,
+    null,
+    null,
+    null,
+    1,
+    true,
+    1,
+    true,
+    true,
+    null,
+    null,
+  ]);
+});
