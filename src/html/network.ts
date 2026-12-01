@@ -3145,6 +3145,8 @@ export function resourceResult(
       bytes: fetched.bytes,
       charset: fetched.charset ?? undefined,
       url: fetched.url,
+      // its `Referrer-Policy`, which what its rules ask for goes under
+      headers: fetched.headers,
     };
   }
   // what says where a font or a script came from, for what CORS lets
