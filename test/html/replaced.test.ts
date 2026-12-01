@@ -210,6 +210,34 @@ const blinking = (loops?: number) =>
   });
 
 metric(
+  'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
+  async () => {
+    // The sheet's `overflow: clip` at the content box cuts it, as Blink's
+    // and WebKit's do, and a page's `overflow: visible` lets it show, round
+    // corners and all (CSS Overflow 4, 3.1; css-overflow/overflow-img.html)
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block;width:10px;height:10px;' +
+        'object-fit:none;object-position:0 0;margin-bottom:30px}</style>' +
+        '<img src="a.png" style="overflow:visible;border-radius:50%">' +
+        '<img src="a.png">',
+      { 'a.png': solidPng(30, 20, [255, 0, 0]) },
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    await act();
+    await expectPixel(ctx, abs.x + 25, abs.y + 15, '#ff0000', {
+      message: 'past the box where its overflow is visible',
+    });
+    await expectPixel(ctx, abs.x + 1, abs.y + 1, '#ff0000', {
+      message: 'and in a corner its radius would cut',
+    });
+    await expectPixel(ctx, abs.x + 25, abs.y + 55, '#ffffff', {
+      message: 'cut to its box by the sheet',
+    });
+  },
+);
+
+metric(
   'an animated GIF plays, in an <img> and in a background, repainting only where it is drawn',
   async (t) => {
     const clock = holdClock(t, animationClock);
@@ -574,6 +602,23 @@ test('an image its own size lays out lays the document out again where it arrive
   );
   assert.strictEqual(treeOf(doc.el()), tree, 'the same boxes');
   assert.strictEqual(boxOf(doc.el(), 'p').y, before + 20 - 10, 'what follows');
+});
+
+test('an image held by a limit that is its content lays out again where it arrives, sized or not', async () => {
+  // a width and a height of its own, and a `min-width: min-content` its
+  // ratio makes of the height (CSS Sizing 3, 5.1), which there was none of
+  // before the image came
+  const doc = await choosing(
+    '<img id="a" style="width:30px;height:40px;min-width:min-content" ' +
+      'src="small.png"><img id="b" style="width:80px;height:10px;' +
+      'max-width:min-content" src="small.png">',
+    { 'small.png': SMALL },
+    { later: true },
+  );
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [30, 40]));
+  await doc.release();
+  await waitFor(() => assert.deepStrictEqual(doc.size('a'), [80, 40]));
+  assert.deepStrictEqual(doc.size('b'), [20, 10], 'a maximum alike');
 });
 
 /** Hold every decode `resources.ts` hands core's ladder, for the rest of
@@ -1909,6 +1954,53 @@ metric(
     await expectPixel(ctx, 95, 5, '#ffffff', { message: 'not at the left' });
     await expectPixel(ctx, 115, 5, '#00ff00', {
       message: 'at the right of the box a rule sizes',
+    });
+  },
+);
+
+metric(
+  "a drawing's element masked by an image that comes to nothing is drawn whole",
+  async () => {
+    // CSS Masking 1, 7.1: a layer whose image fails to load is ignored, and
+    // a mask of that layer alone is none, as every engine draws it; the
+    // element was masked by a transparent layer and drew nothing (WPT
+    // bad-mask-image-svg-2, mask-image-svg-loading-error). Two such layers
+    // mask it all (bad-mask-image-svg)
+    const square = svgBytes(
+      `<svg ${SVG_NS} width="10" height="10">` +
+        '<rect width="10" height="10" fill="#0000ff"/></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.m{mask-image:url(missing.png)}.t{mask-image:url(bad.png)}' +
+        '.b{mask:url(missing.png),url(square.svg) no-repeat}' +
+        '.two{mask-image:url(missing.png),url(bad.png)}</style>' +
+        '<svg width="120" height="20">' +
+        '<rect class="m" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="t" x="30" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="b" x="60" width="30" height="20" fill="#00ff00"/>' +
+        '<rect class="two" x="90" width="30" height="20" fill="#00ff00"/>' +
+        '</svg>',
+      // a file cut short, which decodes to nothing
+      { 'square.svg': square, 'bad.png': new Uint8Array([0x50, 0x4e, 0x47]) },
+      130,
+    );
+    await act();
+    await act();
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 25, 15, '#00ff00', { message: 'no image' });
+    await expectPixel(ctx, 55, 15, '#00ff00', {
+      message: 'an image cut short',
+    });
+    await expectPixel(ctx, 65, 5, '#00ff00', {
+      message: 'the layer whose image came',
+    });
+    await expectPixel(ctx, 85, 15, '#ffffff', {
+      message: 'and only it, beside the one that did not',
+    });
+    await expectPixel(ctx, 105, 10, '#ffffff', {
+      message: 'two layers of nothing mask it all',
     });
   },
 );

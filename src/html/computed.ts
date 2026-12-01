@@ -80,13 +80,7 @@ import {
   stretchKeyword,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
-import {
-  GENERIC_KEYWORDS,
-  NOT_A_NAME,
-  parseUrl,
-  readFamilyName,
-  resolutionOf,
-} from './css/parse.js';
+import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
 import { closingParen } from './css/vars.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -150,6 +144,16 @@ function float6(n: number): string {
   const sign = power < 0 ? '-' : '+';
   const size = String(Math.abs(power)).padStart(2, '0');
   return `${digits.replace(/\.?0+$/, '')}e${sign}${size}`;
+}
+
+/** `aspect-ratio`'s computed value (CSS Sizing 4, 7.1): `auto`, a ratio
+ *  of both its numbers, a lone one over 1, or both, `auto` first. */
+function aspectRatioText(
+  ratio: { auto: boolean; width: number; height: number } | null,
+): string {
+  if (!ratio) return 'auto';
+  const text = `${float6(ratio.width)} / ${float6(ratio.height)}`;
+  return ratio.auto ? `auto ${text}` : text;
 }
 
 /** CSS pixels from device ones. */
@@ -797,35 +801,6 @@ function urlText(url: string): string {
   return `url("${escaped}")`;
 }
 
-/** An identifier as Chrome tells one here: at most one hyphen, and no digit
- *  after it. `--foo` is one to CSS, and Chrome quotes it. */
-const IDENTIFIER = /^-?[a-z_\u0080-\u{10ffff}][-\w\u0080-\u{10ffff}]*$/iu;
-
-/** A family's name: a string where an identifier would not read as it
- *  (CSSOM 6.7.2, and csswg-drafts#5846 for those that need no quotes). */
-function familyNameText(name: string): string {
-  return IDENTIFIER.test(name) &&
-    !NOT_A_NAME.test(name) &&
-    !GENERIC_KEYWORDS.has(name)
-    ? name
-    : `"${name
-        .replace(/[\\"]/g, '\\$&')
-        .replace(
-          /[\x01-\x1f\x7f]/g,
-          (c) => `\\${c.charCodeAt(0).toString(16)} `,
-        )}"`;
-}
-
-/** One name of a `font-family` as it was written. A host's list is no
- *  sheet's, and may hold what `readFamilyName` is not handed. */
-function writtenFamilyText(written: string): string {
-  const family = readFamilyName(written);
-  if (!family) return familyNameText(written.replace(/[ \t\n\r\f]+/g, ' '));
-  return !family.quoted && GENERIC_KEYWORDS.has(family.name)
-    ? family.name
-    : familyNameText(family.name);
-}
-
 /** The lists read so far, by what was written: a document has few, and an
  *  element of a page read in a loop is rarely in a list of its own.
  *  Tailwind's stack of seven was a third of a whole style's read. */
@@ -1469,6 +1444,7 @@ function cssomAt(
     'list-style-position': style.listStylePosition,
     'word-break': style.wordBreak,
     'object-fit': style.objectFit,
+    'aspect-ratio': aspectRatioText(style.aspectRatioWritten),
     'object-position': `${len(style.objectPositionX, scale)} ${len(style.objectPositionY, scale)}`,
     'text-align-last': style.textAlignLast,
     'text-indent':
@@ -2417,20 +2393,16 @@ function backgroundSizeText(
     : `${len(size[0], scale)} ${len(size[1], scale)}`;
 }
 
-/** A background longhand's values, one for each layer an image has, each
- *  list taken in turn and over again as a layer's image does. */
+/** A background longhand's values, as many as it was given: its computed
+ *  value is its own list, however many layers `background-image` makes
+ *  (CSS Backgrounds 3, 2.2), as Firefox and Safari read it. */
 function eachLayer<T>(
-  all: Record<string, string>,
+  _all: Record<string, string>,
   list: readonly T[] | null,
   one: T,
   text: (value: T) => string = String,
 ): string {
-  const layers = splitCommas(all['background-image']).length;
-  const out: string[] = [];
-  for (let i = 0; i < layers; i += 1) {
-    out.push(text(list ? list[i % list.length] : one));
-  }
-  return out.join(', ');
+  return (list ?? [one]).map(text).join(', ');
 }
 
 /** The first layer's position, which a style keeps apart from the list. */
@@ -2638,10 +2610,11 @@ const SHORTHANDS: Record<string, Composer> = {
     eachLayer(all, style.backgroundOrigins, style.backgroundOrigin),
   'background-repeat': (all, style) =>
     eachLayer(all, style.backgroundRepeats, style.backgroundRepeat, repeatText),
-  // a height of `auto` is left out, which the shorthand writes
+  // a width with no height reads with its `auto`, as the property's own
+  // grammar keeps both (CSS Backgrounds 3, 3.9)
   'background-size': (all, style, scale) =>
     eachLayer(all, style.backgroundSizes, style.backgroundSize, (size) =>
-      backgroundSizeText(size, scale).replace(/^(?!auto)(\S+) auto$/, '$1'),
+      backgroundSizeText(size, scale),
     ),
   'background-position': (all, style, scale) =>
     eachLayer(

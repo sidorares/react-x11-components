@@ -2099,6 +2099,13 @@ dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`).
 
+**The cascade has a focus before the page hears of it** (`Forms.focused`):
+the document's `:focus` and `:focus-visible` are set before `focusin` and
+`focus` are told, so a listener that reads its element's computed style
+finds the ring, as WPT's focus-visible tests read it. Told first, the
+listener read the style of before the focus. **Anything new that tells a
+page of a focus sets the document's first.**
+
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
 key typed in that gap reached no page: `dialog-closedby-corner-cases.html`
@@ -2120,15 +2127,23 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
-**Tab's order is not the document's where a popover is showing**
-(`popoverOrder`, HTML 6.6.3). A popover shown with an invoker is a focus
-navigation scope of its own, the popover first, and goes straight after its
-invoker and what that holds, wherever it is in the document, one inside
-another as they nest. The stops stay in the document's order, which the
-binary search for a place that is no stop stands on, and `stepFrom` reorders
-them as it is asked; so **anything new that walks the stops for Tab goes
-through `stepFrom`**, or a menu's items are reached where the menu is in the
-markup and not after its button.
+**Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
+6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
+popover shown with an invoker are focus navigation scopes. In each, what has a
+positive `tabindex` goes first, by its value, then the rest in the flat tree's
+order; an owner stands among its parent scope's items by its own `tabindex`, a
+host or a slot with none at 0, and what it holds follows straight after it. A
+popover goes straight after its invoker and what that holds, wherever it is in
+the document. What a host with a negative `tabindex` holds, and a host that
+delegates its focus, are in the order and passed over. The stops stay in the
+document's order, which the binary search for a place that is no stop stands
+on, and `stepFrom` reorders them as it is asked; so **anything new that walks
+the stops for Tab goes through `stepFrom`**, or a menu's items are reached where
+the menu is in the markup and not after its button, and a slot's `tabindex=1`
+is read as nothing. A positive `tabindex` orders only within the document:
+running off its end, the window's order, which reads it as 0, goes on. A
+document with no positive `tabindex` and no scope but its own takes the stops
+as they are, with no sort (`scoped`).
 
 **`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
 CSS Scoping 1): the focused element, and each shadow host whose shadow tree
@@ -4199,6 +4214,22 @@ line keeps the height it had. A line's over side is the frame's top in both
 vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
 the start trims the under side.
 
+**A multicol container's `text-box-trim` is the columns', and is decided as
+they are filled** (`trimmedColumns`, CSS Inline 3, 5.1). `trimTextBox` leaves
+a multicol container alone, since the strip is laid out before it is cut:
+`fill` takes the trim off the line each column starts with (`trimStart`,
+which lifts the column's top) and off the one it ends with (`trimEnd`, which
+a line is measured less when the fit is asked), so a line that fits only
+trimmed stays. The first column's top is the container's first formatted
+line alone (`firstFormattedLine`). Two things are load-bearing. **The
+innermost box that trims a side decides it at a break**: the container
+trims, a box inside that clones its edges trims, and one that trims the
+side and does not clone keeps the line whole, as Blink and Gecko have it
+(WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
+trimmed already is trimmed no more** (`columnLineTrim` asks
+`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
+yet.
+
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
@@ -4832,10 +4863,12 @@ things are load-bearing:
   and its neighbours — because a box per link is a node core walks on every
   hit test and paint. So Tab inside the document is the root's `onKeyDown`,
   in the markup's order, and only running off the end is left to core.
-- **Widgets and stops are mounted in the document's order**, since core's
-  own cycle, which takes Tab into the document and out of it, goes by tree
-  order. The merge is in `index.ts`; the first test in
-  `test/html/focus.test.ts` fails without it.
+- **Widgets and stops are mounted in Tab's order** (`tabOrder`), since
+  core's own cycle, which takes Tab into the document and out of it, goes by
+  tree order: so it comes in at the document's first, a positive `tabindex`
+  first, and leaves after its last. The merge is in `index.ts`; the first
+  test in `test/html/focus.test.ts` fails without it, and the tabindex test
+  in `test/html/forms.test.ts` without the order.
 - **Nothing it changes may repaint the document.** An unfocused stop is a
   point (a box of no size damages nothing as it mounts), `watchStops` is in
   `selfDamagedProps`, and the root's `tabIndex` is guessed from the source
@@ -6129,6 +6162,17 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
@@ -7047,6 +7091,15 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A frame put back in the document is a new navigable** (`_frameIn`,
+  `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
+  showed is let go and its attributes are loaded again, a move by
+  `appendChild` as much as a removal and an insertion. `_frames` keeps a
+  frame taken out until then, so **anything new that asks a frame's document
+  of a frame that may be out of the document asks `holdsNavigable` in the
+  realm**, which is also what a window's `parent` and `top` go by. The
+  realm's window proxies are by frame and not by navigable, so a window held
+  across a move is the new document's: the engines hand out a new one.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
@@ -7113,6 +7166,18 @@ escape's character**, as `splitCommas`, `splitValue` and `trimValue` do:
 an escape that starts an identifier as no character could**, so `\31 996` is
 still a name when it gets here; written out it is a number.
 
+**What `el.style` keeps of a font is `font-specified.ts`'s, and the cascade
+reads the shorthand on its own** (`fontSpecified`, `fontLonghands`,
+`collapseFonts`). A page reads each longhand in its canonical form, `font`
+and `font-variant` as their longhands composed back, '' where a longhand says
+what the shorthand cannot, and `font-stretch` as the `font-width` it is an
+alias of (`FONT_LEGACY_NAMES`, through `blockName` in the host). A system
+font sets every longhand to a marker that reads back as ''. The cascade's
+`readFontShorthand` is lenient and is no reader of this grammar, so
+**anything new `font` takes is read in both**, or a page reads back a value
+the text is not set in. A family is written unquoted where its words read
+back as it (`familyNameText`), which `getComputedStyle` reads too.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
@@ -7175,18 +7240,25 @@ on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can.
 
-**A WOFF2 the engine turns down is offered again as the font inside it.**
-The web serves a font as WOFF2 and as little else, and CoreText reads no
-such container: core's `loadFont` throws for one on macOS, so a page's
-fonts were never set there. `src/html/woff2.ts` rebuilds the sfnt — the
-tables out of their Brotli stream, through node's `zlib` reached the way
-`src/embed/host.ts` reaches `child_process`, and `glyf`, `loca` and `hmtx`
-put back from the form the format stores them in — and `_register` offers
-it only after the file as served was refused. Nothing asks which engine it
-is, which is why the same path hands an ntk whose fontkit cuts no instance
-out of a WOFF2 the TrueType it can cut, and Geist is set on X11 too. The
-decoder is held to the TrueType each of KaTeX's WOFF2s ships beside, glyph
-by glyph, and to a fixture with the two transforms theirs do not use.
+**A WOFF2 is offered as the font inside it, and refused where it breaks
+the format's rules.** The web serves a font as WOFF2 and as little else,
+and CoreText reads no such container: core's `loadFont` throws for one on
+macOS, so a page's fonts were never set there. `src/html/woff2.ts` rebuilds
+the sfnt — the tables out of their Brotli stream, through node's `zlib`
+reached the way `src/embed/host.ts` reaches `child_process`, and `glyf`,
+`loca` and `hmtx` put back from the form the format stores them in — and
+`_register` offers that, and the file as served only where no sfnt can be
+rebuilt (a collection, a runtime with no Brotli). Nothing asks which engine
+it is, which is why the same path hands an ntk whose fontkit cuts no
+instance out of a WOFF2 the TrueType it can cut, and Geist is set on X11
+too. The decoder is held to the TrueType each of KaTeX's WOFF2s ships
+beside, glyph by glyph, and to a fixture with the two transforms theirs do
+not use. It is rebuilt first, and not only after a refusal, because the
+rebuild is what checks the file (`readWoff2`): a browser refuses a WOFF2
+that breaks the format's conformance requirements, fontkit reads it, and
+WPT's `css/WOFF2/` has 22 such files. **Anything new the decoder finds wrong
+with a file throws**, and anything it only cannot rebuild returns null, or
+a page's font is refused for a reason no browser has.
 
 How it was found is the part to keep. The report was a regression: "set in
 Geist before #465, in Arial after". It had never been Geist. The list
@@ -7852,6 +7924,10 @@ here, and its size is the store's, not the cascade's, so the copy stands a
 the image's own size and asks for an image not in yet (`askImage`, a late
 request, or its arrival is told to nobody). Such a drawing keeps no raster
 (`shapesMaskImage`): the image lands after the paint that asked for it.
+An image that comes to nothing is told as an arrival is (`_fail`'s `told`,
+for what a paint asked for), and the copy leaves its layer out
+(`MaskImagePainter.failed`), a mask of that one layer being none: every
+engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
 box was the viewport, so every tile was placed in the wrong area. And
@@ -8081,6 +8157,29 @@ macOS the box goes on a layer instead where it can, whose matrix is the
 whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
+
+**A 3D rendering context is painted by its root, sorted by depth**
+(`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
+preserves 3D as used (`preserves3d`: no grouping property flattens it) and
+that is transformed, preserves 3D itself or hides its back is sorted by
+the context
+(`threeDParent`): it is drawn through its accumulated transform, every box
+of the context's own about its origin with each one's `perspective` between
+(`accumulated4`, `placed3d`), not through the box it is in, which may be
+edge on and draw nothing. The root paints itself and each such box, the
+furthest at its centre first (`depth3d`), and each leaves the others out
+where they stand (`PaintOptions.hoisted`), so **anything new that paints a
+stacking context's layers honours `hoisted`**. A box of the context with no
+transform out of the plane and a back it shows is in its parent's plane, and is
+painted where it stands, in its parent's order (`sortsApart`), while what it
+holds is sorted still. A back hidden is hidden by the paint alone: bounds and
+hit tests take the box as drawn, its back or not, as a browser's hit test
+does. `placedMatrix` answers such a
+box relative to its parent through where both are drawn (`placedIn3d`), so
+bounds, hit tests and `elementRect` that walk up through the boxes find it
+where it is drawn; where the parent is edge on that has no inverse, and they
+fall back to the box's own flattened transform. Two planes that cross are
+drawn one over the other, where a browser splits them.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
@@ -8459,6 +8558,37 @@ end where the window says one is under way (`liveResizing`, which a
 is still dragging, and a long document laid out whole at each pause held
 the next frame 60 to 100 ms.
 
+**A layout a change asks for keeps each scroll anchor where it is in its
+scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
+the start of a layout the viewport and each scroll container scrolled away
+from its start select an anchor node from where the last layout placed the
+boxes (2.2): the first in tree order wholly in the scrollport less its
+`scroll-padding`, looked in where it is partly there, a scroll container's
+own content left to it, passing over `overflow-anchor: none`, fixed and
+sticky boxes, and an absolute box placed against something outside the
+scroller, and looking in a box that clips but in none a user scrolls. Only
+the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+anchor moved — a scroll container through `_scrollBox`, the viewport
+through the pane's `anchorScrollBy` inside core's pass and as a held scroll
+outside one, which is where a page's script reads it straight after its
+change. Five things are load-bearing. **The anchors are taken as a change
+is told** (`touchDocument`), before a restyle in place puts the new styles
+on the boxes and before a build, whose boxes have no place yet, and taken
+again at the layout where anything scrolled since (`_anchorsAt`): a text
+anchor is found again as its element's nth text box, anything else by its
+element. **A snap container, and a scroll container only a layout scrolled
+— to its `scroll-initial-target` — take no anchor**: the layout puts them
+where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
+undo it. **What moves the
+anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
+position, offsets, margins, padding, size or transform of a box from the
+anchor up to its scroller, or to how many of the elements beside one are out
+of the flow, keeps the scroll where it is. **A block's place is its border
+box, and its overflow only says whether it is seen** (`_anchorCorner`,
+`_anchorRect`). And **the width-drag path stays the viewport's while it
+runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
+answers a question about size takes no anchors.
+
 **A drag the document cannot keep up with is drawn cheaper while it
 moves, and as at rest when it does not.** Where the window says its edge is
 being dragged (`liveResizing`), the element times its own work between
@@ -8601,6 +8731,15 @@ from it at a size of its own, and one drawn a second time later in the
 drag — a hand going back over the widths it came through — was made into a
 raster that nothing copied. Zen Garden 214's photographs were 278 of them
 in a drag of the bench's, and a frame's paint went from 17 ms to 10.
+
+**A replaced element's picture is cut by its `overflow`, which the sheet
+makes `clip` at the content box** (`img, video, canvas, iframe, embed,
+object`, as Blink's and WebKit's sheets have it; CSS Overflow 4, 3.1). A
+page's `overflow: visible` lets `object-fit` and `object-position` draw past
+the box (`showsReplacedOverflow`), border radius and all, and the ink goes
+as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
+replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
+a page's `overflow: visible` is cut all the same.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
@@ -9363,6 +9502,14 @@ that counted would count no more (`counterStyleDescriptorsWork`). **Anything
 new a descriptor takes goes in both**, or a page reads back what nothing
 draws by, or the other way round.
 
+**A constructed sheet's `url()`s resolve against its own base URL**
+(`CSSStyleSheet`'s `baseURL`, `_base`, `hostSheetText`): a CSS module's is its
+response's URL after any redirect (`LoadedModule.url`), and the rules a page
+reads back are as written, with only the text the cascade is handed resolved
+(the `cssAbsolute` op). So **anything new that hands the host a constructed
+sheet's rules goes through `hostSheetText`**, or its images are looked for
+beside the page.
+
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
 `setAdopted`), but where the document's reaches `<Html>` as the `stylesheet`
@@ -9806,7 +9953,19 @@ a spanner's is the container, and what is positioned in it is not in the
 blocks it was laid out through. And **nothing a row lays out may be kept
 across rows**: a block is laid out once a row with other children, so
 nothing in a multicol container is kept (`inMulticol`), which this stands
-on.
+on. Such a container in another's columns is cut by them as one with no
+spanner is (`cutRowsNested`, `NESTED_ROWS`), and each spanner a column's
+foot falls in is cut there, a piece in each column: what the rows hold
+moves by the column it starts in (`moveNested`). A row of columns a foot
+falls in is not cut yet, and nor is a spanner's overflow carried on into
+the columns after, so **anything that cuts what `layoutRows` laid out
+calls `cutRowsNested` after the last row**, which drops what a layout
+before cut. A block a spanner breaks that has a height of its own takes in each
+row only as much of it as what it holds there needs, and in its last row
+what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
+broken box's height: **anything that lays a box a spanner breaks out a row
+at a time keeps `consumed` up to date**, or each row's columns are as tall
+as all of it.
 
 **A flex box and a grid in columns break between their lines and rows,
 and inside their items, by being gathered into as a block is**
@@ -9864,6 +10023,14 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+A table is broken so too, and a caption with nothing in it is cut as a
+block is (`sliceable`). Its background and borders are its grid's in each
+piece, inside the whole box's captions (`captionTop`), and its parts'
+backgrounds are painted in each of its cells' pieces, the part placed as
+its own piece in that column stands (`paintPartBackgrounds`): **anything
+that paints a table part in a cell paints it a cell's piece at a time**,
+or a row's background spans the columns between, and a broken table
+returned before its parts were painted at all.
 
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):

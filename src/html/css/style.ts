@@ -854,6 +854,11 @@ export const ROUND_CORNERS: CornerShapes = Object.freeze([
 /** `background-position`'s initial value, `0% 0%` (CSS Backgrounds 3, 3.6):
  *  it draws as `0 0` does, and reads as itself. */
 const NO_POSITION: [Len, Len] = [{ pct: 0 }, { pct: 0 }];
+/** The initial lists of a background's sizes and positions, of one layer
+ *  each: these two are always lists, so that an animation can repeat two
+ *  of other lengths to the length both divide (CSS Backgrounds 3, 2.2). */
+const NO_POSITIONS: [Len, Len][] = [NO_POSITION];
+const NO_SIZES: ComputedStyle['backgroundSize'][] = ['auto'];
 
 export type BorderStyle =
   | 'none'
@@ -1415,6 +1420,11 @@ export interface ComputedStyle {
    *  `auto`; `auto` beside it, as `auto 16 / 9`, gives a replaced element
    *  its own where it has one. Null for `auto` alone. */
   aspectRatio: { ratio: number; auto: boolean } | null;
+  /** `aspect-ratio` as it computes, for a page to read: the two numbers
+   *  it was written with, a lone one over 1, a ratio of nothing among
+   *  them (CSS Sizing 4, 7.1), which `aspectRatio` has as none. Null for
+   *  `auto` alone. Layout never reads it. */
+  aspectRatioWritten: { auto: boolean; width: number; height: number } | null;
   /** How an image fills its content box, and where in it. */
   objectFit: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
   /** `image-rendering` (CSS Images 3, 6.1), in lower case: how an image
@@ -1832,9 +1842,12 @@ export interface ComputedStyle {
    *  `image-set()`, a gradient's direction. Null for `none`. */
   backgroundImageText: string | null;
   backgroundRepeats: ComputedStyle['backgroundRepeat'][] | null;
-  backgroundSizes: ComputedStyle['backgroundSize'][] | null;
+  /** Every layer's size, the first `backgroundSize`: always a list. */
+  backgroundSizes: ComputedStyle['backgroundSize'][];
   backgroundAttachments: ComputedStyle['backgroundAttachment'][] | null;
-  backgroundPositions: [Len, Len][] | null;
+  /** Every layer's position, the first `backgroundPositionX` and `-Y`:
+   *  always a list. */
+  backgroundPositions: [Len, Len][];
   /** `background-clip: text` (CSS Backgrounds 4): the background is
    *  painted through the element's text rather than behind its box. */
   backgroundClipText: boolean;
@@ -2415,6 +2428,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     textOverflow: 'clip',
     textOverflowMark: '\u2026',
     aspectRatio: null,
+    aspectRatioWritten: null,
     objectFit: 'fill',
     imageRendering: 'auto',
     objectViewBox: null,
@@ -2582,9 +2596,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     backgroundImages: null,
     backgroundImageText: null,
     backgroundRepeats: null,
-    backgroundSizes: null,
+    backgroundSizes: NO_SIZES,
     backgroundAttachments: null,
-    backgroundPositions: null,
+    backgroundPositions: NO_POSITIONS,
     backgroundClipText: false,
     backgroundClip: 'border-box',
     backgroundOrigin: 'padding-box',
@@ -3902,8 +3916,14 @@ export function applyDeclaration(
       return;
     }
     case 'aspect-ratio': {
-      const parsed = parseAspectRatio(value);
-      if (parsed !== undefined) style.aspectRatio = parsed;
+      const parsed = parseAspectRatio(value, ctx);
+      if (parsed !== undefined) {
+        style.aspectRatioWritten = parsed;
+        style.aspectRatio =
+          parsed && parsed.width > 0 && parsed.height > 0
+            ? { ratio: parsed.width / parsed.height, auto: parsed.auto }
+            : null;
+      }
       return;
     }
     case 'object-fit': {
@@ -4159,7 +4179,7 @@ export function applyDeclaration(
       return;
     }
     case 'object-position': {
-      const pair = positionPair(splitValue(value), ctx);
+      const pair = positionPair(splitValue(value), ctx, true);
       if (!pair) return;
       style.objectPositionX = pair[0];
       style.objectPositionY = pair[1];
@@ -5155,16 +5175,16 @@ export function applyDeclaration(
       );
       if (!sizes) return;
       style.backgroundSize = sizes[0];
-      style.backgroundSizes = sizes.length > 1 ? sizes : null;
+      style.backgroundSizes = sizes;
       return;
     }
     case 'background-position': {
       const pairs = layerValues(value, (part) =>
-        positionPair(splitValue(part), ctx),
+        positionPair(splitValue(part), ctx, true),
       );
       if (!pairs) return;
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
     // One axis of each layer's position (CSS Backgrounds 4, 2.4), the
@@ -5188,7 +5208,7 @@ export function applyDeclaration(
         pairs.push(down ? [x, offset] : [offset, y]);
       }
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
-      style.backgroundPositions = pairs.length > 1 ? pairs : null;
+      style.backgroundPositions = pairs;
       return;
     }
 
@@ -7398,12 +7418,19 @@ const VERTICAL: Record<string, number> = { top: 0, center: 50, bottom: 100 };
  * the second down (CSS 2.1 14.2.1). Three or four are CSS3's edge form:
  * `right 10px center` is ten pixels in from the right, midway down.
  */
-function positionPair(parts: string[], ctx: UnitContext): [Len, Len] | null {
+function positionPair(
+  parts: string[],
+  ctx: UnitContext,
+  /** Whether a side's keyword computes to `0%` rather than `0px`: a
+   *  background's and an object's position, whose computed value keeps
+   *  the percentage (CSS Backgrounds 3, 3.6). */
+  keepPct = false,
+): [Len, Len] | null {
   if (parts.length === 0 || parts.length > 4) return null;
   const words = parts.map((p) => p.toLowerCase());
-  if (parts.length > 2) return edgePosition(words, ctx);
+  if (parts.length > 2) return edgePosition(words, ctx, keepPct);
   const keyword = (w: string) => w in HORIZONTAL || w in VERTICAL;
-  const pct = (n: number): Len => (n === 0 ? 0 : { pct: n });
+  const pct = (n: number): Len => (n === 0 && !keepPct ? 0 : { pct: n });
   if (parts.length === 1) {
     const [w] = words;
     if (w in VERTICAL && !(w in HORIZONTAL)) return [pct(50), pct(VERTICAL[w])];
@@ -7445,14 +7472,14 @@ function axisPosition(
   const sides = down ? ['top', 'bottom'] : ['left', 'right'];
   if (parts.length === 1) {
     if (side === 'center') return { pct: 50 };
-    if (side === sides[0]) return 0;
+    if (side === sides[0]) return { pct: 0 };
     if (side === sides[1]) return { pct: 100 };
     return positionLength(words[0], ctx);
   }
   if (!sides.includes(side)) return null;
   const pair = down
-    ? positionPair(['left', side, words[1]], ctx)
-    : positionPair([side, words[1], 'top'], ctx);
+    ? positionPair(['left', side, words[1]], ctx, true)
+    : positionPair([side, words[1], 'top'], ctx, true);
   return pair === null ? null : pair[down ? 1 : 0];
 }
 
@@ -7464,7 +7491,11 @@ function positionLength(word: string, ctx: UnitContext): Len | null {
 
 /** The edge form: a keyword for each axis, each but `center` with an
  *  offset in from its edge or not. */
-function edgePosition(words: string[], ctx: UnitContext): [Len, Len] | null {
+function edgePosition(
+  words: string[],
+  ctx: UnitContext,
+  keepPct = false,
+): [Len, Len] | null {
   const keyword = (w: string | undefined) =>
     w !== undefined && (w in HORIZONTAL || w in VERTICAL);
   const groups: { word: string; offset: Len | null }[] = [];
@@ -7489,13 +7520,13 @@ function edgePosition(words: string[], ctx: UnitContext): [Len, Len] | null {
     [h, v] = [v, h];
   }
   if (!(h.word in HORIZONTAL) || !(v.word in VERTICAL)) return null;
-  const x = fromEdge(HORIZONTAL[h.word], h.offset);
-  const y = fromEdge(VERTICAL[v.word], v.offset);
+  const x = fromEdge(HORIZONTAL[h.word], h.offset, keepPct);
+  const y = fromEdge(VERTICAL[v.word], v.offset, keepPct);
   return x === null || y === null ? null : [x, y];
 }
 
-function fromEdge(at: number, offset: Len | null): Len | null {
-  if (offset === null) return at === 0 ? 0 : { pct: at };
+function fromEdge(at: number, offset: Len | null, keepPct = false): Len | null {
+  if (offset === null) return at === 0 && !keepPct ? 0 : { pct: at };
   if (at === 0) return offset;
   // in from the right or the bottom: `100% - offset`, which a comparison
   // (`right min(10%, 20px)`) is not the sum for
@@ -8225,13 +8256,11 @@ function applyBackgroundShorthand(
     ? layers.map((l) => l.imageText ?? 'none').join(', ')
     : null;
   style.backgroundRepeats = many ? layers.map((l) => l.repeat) : null;
-  style.backgroundSizes = many ? layers.map((l) => l.size) : null;
+  style.backgroundSizes = layers.map((l) => l.size);
   style.backgroundAttachments = many ? layers.map((l) => l.attachment) : null;
   style.backgroundOrigins = many ? layers.map((l) => l.origin) : null;
   style.backgroundClips = many ? layers.map((l) => l.clip) : null;
-  style.backgroundPositions = many
-    ? layers.map((l) => l.position ?? NO_POSITION)
-    : null;
+  style.backgroundPositions = layers.map((l) => l.position ?? NO_POSITION);
 }
 
 /** One layer's `background-image`: a url, a gradient, what an
@@ -8606,7 +8635,7 @@ function readBackgroundLayer(
       ) {
         end += 1;
       }
-      layer.position = positionPair(parts.slice(i, end), ctx);
+      layer.position = positionPair(parts.slice(i, end), ctx, true);
       if (!layer.position) return null;
       i = end;
       if (parts[i] !== '/') continue;
@@ -10034,9 +10063,24 @@ export function settleAlternates(
   style.fontAlternateFeatures = out.join(',');
 }
 
+/** A weight a `font` shorthand says as a number: one from 1 to 1000, or a
+ *  calculation coming to a number, held to that range (CSS Fonts 4, 2.2).
+ *  Null for anything else, a keyword among them. */
+function shorthandWeight(word: string, ctx: UnitContext): number | null {
+  if (isMathFunction(word)) {
+    const n = mathNumberIn(word, ctx);
+    return n === null ? null : Math.max(1, Math.min(1000, n));
+  }
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(word)) return null;
+  const n = Number(word);
+  return n >= 1 && n <= 1000 ? n : null;
+}
+
 /** A `font` shorthand's parts, as written (CSS Fonts 4, 2.8). */
 interface FontShorthand {
   style: ComputedStyle['fontStyle'];
+  /** The slant of an `oblique` with an angle, null for one without. */
+  angle: number | null;
   weight: string | null;
   smallCaps: boolean;
   stretch: number;
@@ -10063,18 +10107,30 @@ function readFontShorthand(
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
+  let angle: number | null = null;
   let weight: string | null = null;
   let smallCaps = false;
   let stretch = 100;
   let i = 0;
   for (; i < parts.length; i += 1) {
     const v = parts[i].toLowerCase();
-    if (v === 'italic' || v === 'oblique') fontStyle = v;
-    else if (
+    if (v === 'italic' || v === 'oblique') {
+      fontStyle = v;
+      // `oblique` takes an angle after it (CSS Fonts 4, 2.4)
+      const slant =
+        v === 'oblique' && parts[i + 1]
+          ? obliqueAngle(`oblique ${parts[i + 1]}`, ctx)
+          : null;
+      if (slant !== null) {
+        angle = slant;
+        fontStyle = slant === 0 ? 'normal' : 'oblique';
+        i += 1;
+      }
+    } else if (
       v === 'bold' ||
       v === 'bolder' ||
       v === 'lighter' ||
-      /^\d{3}$/.test(v)
+      shorthandWeight(v, ctx) !== null
     ) {
       weight = v;
     } else if (v === 'small-caps') smallCaps = true;
@@ -10107,6 +10163,7 @@ function readFontShorthand(
   if (!names) return null;
   return {
     style: fontStyle,
+    angle,
     weight,
     smallCaps,
     stretch,
@@ -10129,9 +10186,10 @@ function applyFontShorthand(
   // than keeping the parent's (CSS 2.1 15.8): `p { font: 12pt serif }`
   // inside a document set at `20px/1em` has lines of normal height, not 20px.
   style.fontStyle = font.style;
-  style.fontStyleAngle = font.style === 'oblique' ? null : 0;
+  style.fontStyleAngle = font.angle ?? (font.style === 'oblique' ? null : 0);
   style.fontWeight = font.weight
-    ? parseWeight(font.weight, parent.fontWeight)
+    ? (shorthandWeight(font.weight, ctx) ??
+      parseWeight(font.weight, parent.fontWeight))
     : 400;
   style.fontStretch = font.stretch;
   // the variants too, save the small capitals it may name, and the features
@@ -10193,7 +10251,10 @@ export function fontQuery(value: string): FontQuery | null {
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
       .map((n) => n.name)
       .filter(Boolean),
-    weight: font.weight ? parseWeight(font.weight, 400) : 400,
+    weight: font.weight
+      ? (shorthandWeight(font.weight, QUERY_UNITS) ??
+        parseWeight(font.weight, 400))
+      : 400,
     italic: font.style !== 'normal',
     stretch: font.stretch,
   };
@@ -11080,24 +11141,38 @@ export const SVG_INHERITED: Readonly<
  */
 function parseAspectRatio(
   value: string,
-): ComputedStyle['aspectRatio'] | undefined {
+  ctx: UnitContext,
+): ComputedStyle['aspectRatioWritten'] | undefined {
+  // `auto`, a `<ratio>`, or both in either order (CSS Sizing 4, 7.1); a
+  // ratio is a number or two about a slash, each of which may be a
+  // calculation, `sign(1rem - 1px)` among them
+  const words = splitValue(value.trim());
   let auto = false;
-  let rest = value.trim().toLowerCase();
-  const word = /(?:^auto\s+|\s+auto$|^auto$)/.exec(rest);
-  if (word) {
-    auto = true;
-    rest = rest.replace(word[0], '').trim();
-    if (!rest) return null;
+  const rest: string[] = [];
+  for (const w of words) {
+    if (/^auto$/i.test(w)) {
+      if (auto) return undefined;
+      auto = true;
+    } else rest.push(w);
   }
-  const m =
-    /^(\d*\.?\d+(?:e[+-]?\d+)?)(?:\s*\/\s*(\d*\.?\d+(?:e[+-]?\d+)?))?$/.exec(
-      rest,
-    );
-  if (!m) return undefined;
-  const w = Number(m[1]);
-  const h = m[2] === undefined ? 1 : Number(m[2]);
-  if (!(w > 0 && h > 0)) return null;
-  return { ratio: w / h, auto };
+  if (!rest.length) return auto ? null : undefined;
+  // the ratio's words are together, with `auto` before them or after
+  if (auto && !/^auto$/i.test(words[0]) && !/^auto$/i.test(words.at(-1)!))
+    return undefined;
+  const text = rest.join(' ');
+  const slash = text.split('/');
+  if (slash.length > 2) return undefined;
+  const number = (part: string): number | null => {
+    const v = part.trim();
+    if (/^(\d*\.?\d+(?:e[+-]?\d+)?)$/i.test(v)) return Number(v);
+    if (isMathFunction(v)) return mathNumberIn(v, ctx);
+    return null;
+  };
+  const width = number(slash[0]);
+  const height = slash.length === 2 ? number(slash[1]) : 1;
+  if (width === null || height === null || width < 0 || height < 0)
+    return undefined;
+  return { auto, width, height };
 }
 
 /**
@@ -12990,7 +13065,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'backgroundPositionY',
     'backgroundPositions',
   ],
-  'aspect-ratio': ['aspectRatio'],
+  'aspect-ratio': ['aspectRatio', 'aspectRatioWritten'],
   'object-fit': ['objectFit'],
   'image-rendering': ['imageRendering'],
   'object-view-box': ['objectViewBox'],

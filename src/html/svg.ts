@@ -411,10 +411,13 @@ export type FilterPainter = (
  * layer may paint. The copy stands a `<foreignObject>` for the layer in the
  * `<mask>`, which `SvgView` hands over as it reaches it (`MASK_IMAGES`).
  */
-export type MaskImagePainter = (
-  layer: ShapeMaskImage,
-  ctx: ClipContext,
-) => void;
+export interface MaskImagePainter {
+  (layer: ShapeMaskImage, ctx: ClipContext): void;
+  /** Whether an image came to nothing, where it is known: such a layer is
+   *  left out of the copy's `<mask>`, and a mask of such a layer alone is
+   *  none (CSS Masking 1, 7.1, as every engine has it). */
+  failed?(url: string): boolean;
+}
 
 /** The objects `copyTree` stood in for a mask's image layers, by the
  *  object. */
@@ -422,22 +425,36 @@ const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage>();
 
 /** Whether the rules give an element of a drawing a CSS mask with an image
  *  layer in it, which only the document can draw (`MaskImagePainter`). */
-const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, boolean>();
+const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, readonly string[]>();
 
 export function shapesMaskImage(shapes: ShapeStyles | null): boolean {
-  if (!shapes) return false;
+  return maskImageUrls(shapes).length > 0;
+}
+
+/** The images the image layers of a drawing's elements' CSS masks are of
+ *  (`shapesMaskImage`), none where nothing can draw them. */
+function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
+  if (!shapes) return [];
   let known = SHAPES_MASK_IMAGE.get(shapes);
   if (known === undefined) {
+    const urls = new Set<string>();
     const images = (of: ReadonlyMap<Element, ShapeStyle>) => {
       for (const style of of.values()) {
         const m = style.mask;
-        if (m?.startsWith(MASK_LAYERS) && m.includes('"image":')) return true;
+        if (!m?.startsWith(MASK_LAYERS) || !m.includes('"image":')) continue;
+        try {
+          const spec = JSON.parse(m.slice(MASK_LAYERS.length)) as ShapeMask;
+          for (const layer of spec.layers) {
+            if (layer.image) urls.add(layer.image);
+          }
+        } catch {
+          // a mask the copy makes none of
+        }
       }
-      return false;
     };
-    known = images(shapes.of);
-    for (const of of shapes.used?.values() ?? []) known ||= images(of);
-    known &&= drawsForeignObjects();
+    images(shapes.of);
+    for (const of of shapes.used?.values() ?? []) images(of);
+    known = urls.size && drawsForeignObjects() ? [...urls] : [];
     SHAPES_MASK_IMAGE.set(shapes, known);
   }
   return known;
@@ -1130,8 +1147,8 @@ export class SvgDrawing {
       vh: units?.vh ?? h / scale,
     };
     const view = box
-      ? this._viewFor(box[2], box[3], paint, shapes, inherited, lengths)
-      : this._viewFor(vw, vh, paint, shapes, inherited, lengths);
+      ? this._viewFor(box[2], box[3], paint, shapes, inherited, lengths, images)
+      : this._viewFor(vw, vh, paint, shapes, inherited, lengths, images);
     if (!view) return;
     ctx.save();
     // the view draws on the context lent, which counts its saves and keeps
@@ -1575,8 +1592,14 @@ export class SvgDrawing {
     /** What else the root inherits, as declarations (`draw`). */
     inherited = '',
     lengths: Lengths = DEFAULT_LENGTHS,
+    /** What says which of its masks' images came to nothing. */
+    images: MaskImagePainter | null = null,
   ): SvgViewLike | null {
     const root = this._root;
+    const isFailed = images?.failed;
+    const failed = isFailed
+      ? maskImageUrls(shapes).filter((url) => isFailed(url))
+      : [];
     const count = root.children.length;
     // more of the document has arrived since a `<use>` found nothing, or
     // more of what the tree was read from: the drawing, a group in it, or
@@ -1606,7 +1629,7 @@ export class SvgDrawing {
         ? `${width}x${height}|${lengths.em}|${lengths.rem}|${lengths.vw}x${lengths.vh}`
         : `${width}x${height}`;
     const scheme = this._colours ? this._scheme : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}`;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}`;
     if (
       this._view &&
       !grown &&
@@ -1637,6 +1660,7 @@ export class SvgDrawing {
               shapes,
               lengths,
               scheme,
+              failed.length ? new Set(failed) : null,
             )
           : root;
       noteNamed(root, named);
@@ -2756,6 +2780,9 @@ function copyTree(
   /** The scheme its colours are worked out in, where any has to be
    *  (`coloursToWorkOut`). */
   scheme: 'light' | 'dark' | null = null,
+  /** The images of its masks' layers that came to nothing
+   *  (`MaskImagePainter.failed`), which `maskCopied` leaves out. */
+  failedImages: ReadonlySet<string> | null = null,
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -2904,6 +2931,19 @@ function copyTree(
       spec = JSON.parse(value.slice(MASK_LAYERS.length)) as ShapeMask;
     } catch {
       return { ...own, mask: 'none' };
+    }
+    // a layer whose image came to nothing is transparent black, and a mask
+    // of that one layer alone is none: every engine draws the element
+    // whole, and an element of two such layers not at all (WPT
+    // bad-mask-image-svg, bad-mask-image-svg-2)
+    if (failedImages) {
+      const layers = spec.layers.filter(
+        (layer) => !layer.image || !failedImages.has(layer.image),
+      );
+      if (!layers.length && spec.layers.length === 1) {
+        return { ...own, mask: 'none' };
+      }
+      spec = { ...spec, layers };
     }
     const id = (): string => `${MASK_COPY_ID}${maskIds++}`;
     const n = (v: number): string => String(+v.toFixed(4));

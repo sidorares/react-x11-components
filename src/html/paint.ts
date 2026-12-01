@@ -123,6 +123,7 @@ import {
   invert,
   mapRect,
   multiply,
+  outOfPlane,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -139,6 +140,10 @@ import {
   contained,
   containmentApplies,
   placedMatrix,
+  placed3d,
+  depth3d,
+  threeDParent,
+  threeDRoot,
   fragmentMatrix,
   containsOutOfFlow,
   viewBoxOf,
@@ -555,6 +560,9 @@ export interface PaintOptions {
    *  for `box`, which its arrival paints again. Never from inside the paint:
    *  the ask is made a microtask later. */
   askImage?(url: string, box: Box): void;
+  /** Whether an image a paint asked for came to nothing: a drawing's mask
+   *  layer of it is left out (`MaskImagePainter.failed`). */
+  imageFailed?(url: string): boolean;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -637,6 +645,10 @@ export interface PaintOptions {
    *  tree, it and all it holds, and is a hole where it is laid out — a
    *  layer in it that a context outside it paints too. */
   captured?: ReadonlySet<Box> | null;
+  /** @internal The boxes of the 3D rendering context being painted that
+   *  its root paints sorted by depth (`paint3d`), and the boxes they are in
+   *  leave out where they stand. */
+  hoisted?: ReadonlySet<Box> | null;
   /** @internal The box a capture paints (`paintCapture`), which the
    *  boxes around it do not leave out of it. */
   captureTop?: Box | null;
@@ -927,6 +939,16 @@ function boundsOf(
       y1 = Math.min(y1, drawn.y);
       x2 = Math.max(x2, drawn.x + drawn.width);
       y2 = Math.max(y2, drawn.y + drawn.height);
+    }
+  }
+  // and so is a picture that shows what it draws past its box
+  if (own && (box.replaced === 'image' || box.replaced === 'frame')) {
+    const drawn = replacedOverflow(box);
+    if (drawn) {
+      x1 = Math.min(x1, drawn.x);
+      y1 = Math.min(y1, drawn.y);
+      x2 = Math.max(x2, drawn.x + drawn.w);
+      y2 = Math.max(y2, drawn.y + drawn.h);
     }
   }
   // and so is an outline
@@ -7168,6 +7190,8 @@ function paintBackgroundOf(
     const pieces = COLUMN_PIECES.get(box);
     if (pieces) {
       paintColumnPieces(ctx, box, pieces, options);
+      // and its rows' and columns' backgrounds, in its cells' pieces
+      if (box.kind === 'table') paintPartBackgrounds(ctx, box, options);
       return;
     }
   }
@@ -7816,8 +7840,10 @@ function paintColumnPieces(
       y: piece.wholeY,
       width: piece.width,
       height: piece.wholeHeight,
-      captionTop: 0,
-      captionBottom: 0,
+      // a table's background and borders are its grid's, inside the
+      // captions of the whole box (CSS 2.1 17.4), which a piece is part of
+      captionTop: box.captionTop,
+      captionBottom: box.captionBottom,
       borderTop: box.borderTop,
       borderRight: box.borderRight,
       borderBottom: box.borderBottom,
@@ -9696,9 +9722,87 @@ function paintPositioned(
       return;
     }
   }
+  // the root of a 3D rendering context, and what it holds sorted by depth
+  if (!options.hoisted?.has(box) && threeDRoot(box)) {
+    paint3d(ctx, box, atViewport(box, options));
+    return;
+  }
   // through its matrix, where it turns, scales or skews
   if (turns(box)) paintTransformed(ctx, box, atViewport(box, options));
   else paintBox(ctx, box, atViewport(box, options));
+}
+
+/**
+ * A 3D rendering context (CSS Transforms 2, 4 and 5): its root, and every
+ * box in it its root sorts (`threeDParent`), each painted through its
+ * accumulated transform (`placed3d`) rather than flattened into the plane
+ * of the box it is in, and the furthest from the viewer first
+ * (`depth3d`), the paint order where two are as far. Each paints what it
+ * holds but the boxes the context sorts, which it leaves out where they
+ * stand (`PaintOptions.hoisted`). The depth is of each box's centre, where
+ * a browser splits planes that cross each other: two that cross are drawn
+ * one over the other.
+ */
+function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
+  const items: Box[] = [root];
+  const hoisted = new Set<Box>();
+  const gather = (context: Box) => {
+    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
+      if (!list) continue;
+      for (const child of list) {
+        if (hoisted.has(child) || !threeDParent(child)) continue;
+        // one in the plane of the box it is in is painted where it stands,
+        // in that box's paint order, and what it holds is still sorted
+        if (sortsApart(child)) {
+          hoisted.add(child);
+          items.push(child);
+        }
+        gather(child);
+      }
+    }
+  };
+  gather(root);
+  if (!hoisted.size) {
+    if (turns(root)) paintTransformed(ctx, root, options);
+    else paintBox(ctx, root, options);
+    return;
+  }
+  const depth = new Map<Box, number>();
+  for (const box of items) depth.set(box, depth3d(box));
+  const order = items
+    .map((box, i) => ({ box, i }))
+    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i);
+  const within: PaintOptions = { ...options, hoisted };
+  for (const { box } of order) {
+    if (box === root) {
+      if (turns(root)) paintTransformed(ctx, root, within);
+      else paintBox(ctx, root, within);
+      continue;
+    }
+    if (
+      within.lifted?.has(box) ||
+      within.captured?.has(box) ||
+      COLLAPSED_CELLS.has(box) ||
+      CLAMPED.has(box)
+    ) {
+      continue;
+    }
+    const matrix = placed3d(box);
+    if (!matrix) paintBox(ctx, box, within);
+    else if (typeof ctx.transform !== 'function') continue;
+    else paintThrough(ctx, box, within, matrix, null);
+  }
+}
+
+/** Whether a box of a 3D rendering context is out of the plane of the box
+ *  it is in, which a sort has to place: one whose transform takes it out of
+ *  the plane, or one that hides its back, which its accumulated transform
+ *  may turn away. One with neither — no transform, or one in the plane — is
+ *  in its parent's plane, as far as it is, and is painted in its parent's
+ *  order through its own matrix (WPT's preserve3d-and-flattening-z-order-
+ *  002 and -003, a box after a flattened one and under it). */
+function sortsApart(box: Box): boolean {
+  return outOfPlane(box.style) || box.style.backfaceVisibility === 'hidden';
 }
 
 /**
@@ -13173,6 +13277,17 @@ export function stacksLayers(box: Box): boolean {
   // holds is painted with it, through its matrix, and not by a context
   // outside it
   if (transformed(style) && box.kind !== 'inline') return true;
+  // and `transform-style: preserve-3d`, whose 3D rendering context its
+  // root sorts and paints as one (CSS Transforms 2, 4)
+  if (
+    style.passive['transform-style'] === 'preserve-3d' &&
+    box.kind !== 'inline'
+  ) {
+    return true;
+  }
+  // and a box that hides its back in a 3D rendering context, which the
+  // context sorts and draws through its accumulated transform (`paint3d`)
+  if (style.backfaceVisibility === 'hidden' && threeDParent(box)) return true;
   if (
     typeof style.zIndex === 'number' &&
     (style.position !== 'static' || flexItem(box))
@@ -13310,10 +13425,16 @@ function paintStackedBox(
   box: Box,
   options: PaintOptions,
 ): void {
+  // a box a 3D rendering context sorts is painted by its root (`paint3d`)
+  if (options.hoisted?.has(box)) return;
   options = atViewport(box, options);
   // a box past a clamp point has no ink of its own, and the group of what
-  // escapes it says itself what it meets (`escapeGroup`)
-  if (!intersects(box, options) && !escapeGroup(box)) return;
+  // escapes it says itself what it meets (`escapeGroup`); and the root of
+  // a 3D rendering context draws what it holds through matrices of their
+  // own, which its bounds, taken through its own plane, need not hold
+  if (!intersects(box, options) && !escapeGroup(box) && !threeDRoot(box)) {
+    return;
+  }
   const between = CLIPS_BETWEEN.get(box);
   if (!between) {
     paintPositioned(ctx, box, options);
@@ -15147,30 +15268,39 @@ function paintPartBackgrounds(
         }
         areas.set(part, at);
       }
-      const placed = at;
-      const frame: Frame = {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        captionTop: 0,
-        captionBottom: 0,
-        borderTop: 0,
-        borderRight: 0,
-        borderBottom: 0,
-        borderLeft: 0,
-        style: part.style,
-        // and drawn level with the page where a vertical writing mode
-        // turns the table, as the cell's own is (`levelOf`)
-        level: box,
-        // a gradient is placed in the part's box as an image is, and seen
-        // through the cell (`originBox`): placed in each cell, a row's
-        // `no-repeat` gradient was drawn once a cell
-        strip: {
-          x: placed.x - options.originX,
-          y: placed.y - options.originY,
-          width: placed.width,
-          height: placed.height,
+      // a cell columns broke is painted a piece at a time, the part placed
+      // in each as its own piece in that column stands, or as the whole
+      // part where it has none there
+      const cellPieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+      for (const cp of cellPieces ?? [null]) {
+        const rect = cp ?? box;
+        let placed = at;
+        if (cp) {
+          const own = COLUMN_PIECES.get(part)?.find(
+            (pp) =>
+              cp.x + 0.5 >= pp.x &&
+              cp.x < pp.x + pp.width &&
+              cp.y + 0.5 >= pp.y &&
+              cp.y < pp.y + pp.height,
+          );
+          placed = own
+            ? {
+                x: at.x + own.x - part.x,
+                y: own.wholeY + options.originY,
+                width: at.width,
+                height: own.wholeHeight,
+              }
+            : {
+                ...at,
+                x: at.x + cp.x - box.x,
+                y: at.y + cp.wholeY - box.y,
+              };
+        }
+        const frame: Frame = {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
           captionTop: 0,
           captionBottom: 0,
           borderTop: 0,
@@ -15178,20 +15308,39 @@ function paintPartBackgrounds(
           borderBottom: 0,
           borderLeft: 0,
           style: part.style,
-        },
-      };
-      paintLayers(ctx, frame, options, (style) => {
-        const left = box.x + options.originX;
-        const top = box.y + options.originY;
-        const area = clampRect(
-          options,
-          Math.round(left),
-          Math.round(top),
-          Math.round(left + box.width) - Math.round(left),
-          Math.round(top + box.height) - Math.round(top),
-        );
-        if (area) paintBackgroundImage(ctx, style, area, placed, options);
-      });
+          // and drawn level with the page where a vertical writing mode
+          // turns the table, as the cell's own is (`levelOf`)
+          level: box,
+          // a gradient is placed in the part's box as an image is, and seen
+          // through the cell (`originBox`): placed in each cell, a row's
+          // `no-repeat` gradient was drawn once a cell
+          strip: {
+            x: placed.x - options.originX,
+            y: placed.y - options.originY,
+            width: placed.width,
+            height: placed.height,
+            captionTop: 0,
+            captionBottom: 0,
+            borderTop: 0,
+            borderRight: 0,
+            borderBottom: 0,
+            borderLeft: 0,
+            style: part.style,
+          },
+        };
+        paintLayers(ctx, frame, options, (style) => {
+          const left = rect.x + options.originX;
+          const top = rect.y + options.originY;
+          const area = clampRect(
+            options,
+            Math.round(left),
+            Math.round(top),
+            Math.round(left + rect.width) - Math.round(left),
+            Math.round(top + rect.height) - Math.round(top),
+          );
+          if (area) paintBackgroundImage(ctx, style, area, placed, options);
+        });
+      }
     }
   }
   if (shadowed) paintShadows(ctx, shadowed, options, true);
@@ -17710,6 +17859,33 @@ const METER_VALUES = {
   'even-less-good': ['#ff7777', '#ffcccc', '#dd4444', '#dd4444'],
 };
 
+/** Whether a replaced box shows what its picture draws past its content
+ *  box: `overflow: visible` both ways, over the sheet's `overflow: clip`
+ *  for the replaced elements, as Blink's and WebKit's sheets have it. */
+function showsReplacedOverflow(box: Box): boolean {
+  return box.style.overflowX === 'visible' && box.style.overflowY === 'visible';
+}
+
+/** Where a picture that shows its overflow draws past its box
+ *  (`showsReplacedOverflow`), in the document's coordinates; null where it
+ *  draws within it, or is cut to it. */
+function replacedOverflow(
+  box: Box,
+): { x: number; y: number; w: number; h: number } | null {
+  if (box.replaced !== 'image' && box.replaced !== 'frame') return null;
+  if (!box.intrinsic) return null;
+  if (!showsReplacedOverflow(box)) return null;
+  const x = box.contentX;
+  const y = box.contentY;
+  const w = box.contentWidth;
+  const h = box.contentHeight;
+  if (w <= 0 || h <= 0) return null;
+  const at = fitted(box, x, y, w, h);
+  return at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h
+    ? at
+    : null;
+}
+
 function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (TRANSITION_IMAGES.has(box)) {
     const draw = options.transitionImage?.(box);
@@ -17739,10 +17915,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     at.x = Math.round(at.x);
     at.y = Math.round(at.y);
     const past =
-      at.x < s.x ||
-      at.y < s.y ||
-      at.x + at.w > s.x + s.w ||
-      at.y + at.h > s.y + s.h;
+      !showsReplacedOverflow(box) &&
+      (at.x < s.x ||
+        at.y < s.y ||
+        at.x + at.w > s.x + s.w ||
+        at.y + at.h > s.y + s.h);
     if (past && ctx.beginPath && ctx.rect && ctx.clip) {
       ctx.beginPath();
       ctx.rect(s.x, s.y, s.w, s.h);
@@ -17777,9 +17954,14 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     // an avatar is a round photograph. A rounded clip is a mask the size
     // of the window on X11, so only a box that has corners pays for one;
     // an image `object-fit` puts past its box is cut by a rectangle
-    const corners = contentCorners(box);
+    // and by nothing where the page shows what overflows it: the sheet's
+    // `overflow: clip` at the content box is all that cuts it (CSS
+    // Overflow 4, 3.1; css-overflow/overflow-img.html)
+    const shows = showsReplacedOverflow(box);
+    const corners = shows ? null : contentCorners(box);
     const past =
-      at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h;
+      !shows &&
+      (at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h);
     const clipped =
       (!!corners || past) && pushClip(ctx, { x, y, w, h }, corners);
     if (image instanceof SvgDrawing) {
@@ -18142,7 +18324,7 @@ const NO_CUT: DrawingCut = { x: false, y: false };
  * the drawing's box again.
  */
 function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
-  return (layer, on) => {
+  const painter: MaskImagePainter = (layer, on) => {
     const ctx = on as unknown as PaintContext;
     const loaded = options.backgroundImageFor?.(layer.image, box);
     if (!loaded) {
@@ -18176,6 +18358,9 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
     }
     ctx.restore();
   };
+  const failed = options.imageFailed;
+  if (failed) painter.failed = (url) => failed(url);
+  return painter;
 }
 
 /**

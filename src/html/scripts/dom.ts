@@ -2192,6 +2192,15 @@ export function installDom(
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
+  /** An event dispatched at a window with DOM's legacy target override
+   *  flag (DOM 2.9): through the window alone, its target the window's
+   *  document, as HTML fires `load`, `pageshow`, `pagehide` and `unload`. */
+  const dispatchOverridden = (win: Any, doc: Any, event: Any): boolean => {
+    const [path, clear] = pathOf(win, event);
+    for (const step of path) step.target = doc;
+    event._target = doc;
+    return runPath(path, event, clear);
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
     for (let i = path.length - 1; i >= 0; i -= 1) {
@@ -11564,6 +11573,7 @@ export function installDom(
 
   class Element extends ParentNode {
     _classList: Any;
+    _partList: Any;
     _dataset: Any;
     _style: Any;
     /** The namespace the element was made in, where one was named: none
@@ -11601,6 +11611,14 @@ export function installDom(
     // `[PutForwards=value]`: the list's value, which is the attribute
     set classList(v: Any) {
       this._setAttr('class', str(v));
+    }
+    /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
+     *  4.1), which `::part()` matches. */
+    get part(): Any {
+      return (this._partList ??= tokenList(this, 'part'));
+    }
+    set part(v: Any) {
+      this._setAttr('part', str(v));
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -17536,6 +17554,25 @@ export function installDom(
   const windowProxies = new WeakSet<object>();
   /** The window a document is the document of: the page's, a frame's
    *  where it is the frame's document now, and none for any other. */
+  /** Whether a document is fully active as far as this realm can tell: the
+   *  realm's own, or one a connected frame shows, in a document that is in
+   *  turn. A window whose navigable went with its frame has no parent and
+   *  no top, and a frame in a document that has none has no navigable of
+   *  its own (HTML 7.3.3, 7.2.3.3). */
+  const documentShown = (doc: Any): boolean => {
+    for (let depth = 0; depth < 64 && doc; depth += 1) {
+      if (doc === document) return true;
+      const frame = wrap(Number(call('frameElement', doc._id)));
+      if (!frame || !frame.isConnected || frameDocumentOf(frame) !== doc) {
+        return false;
+      }
+      doc = frame.ownerDocument;
+    }
+    return false;
+  };
+  /** Whether a frame holds a navigable: in a document that is shown. */
+  const holdsNavigable = (frame: Any): boolean =>
+    frame.isConnected && documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -17742,8 +17779,11 @@ export function installDom(
       self: () => proxy,
       frames: () => proxy,
       globalThis: () => proxy,
-      parent: () => windowOfDocument(frame.ownerDocument) ?? proxy,
-      top: () => G,
+      parent: () =>
+        documentShown(current)
+          ? (windowOfDocument(frame.ownerDocument) ?? proxy)
+          : null,
+      top: () => (documentShown(current) ? G : null),
       frameElement: () => frame,
       document: () => current,
       closed: () => !frame.isConnected,
@@ -18565,10 +18605,10 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get contentDocument(): Any {
-      return this.isConnected ? heldDocumentOf(this) : null;
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
     get contentWindow(): Any {
-      return this.isConnected ? frameProxyOf(this) : null;
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
     }
     /** SVG 1.1's `GetSVGDocument`, which every engine kept: the document
      *  the frame holds. */
@@ -27231,6 +27271,9 @@ export function installDom(
     _listOf: string[] | null = null;
     _media = '';
     _disabled = false;
+    /** The base URL its `url()`s resolve against, where its constructor was
+     *  given one, and else the document's. */
+    _base = '';
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
@@ -27256,6 +27299,19 @@ export function installDom(
           ? ''
           : String(media.mediaText ?? media);
       this._disabled = !!options?.disabled;
+      // its base URL, resolved against the document's: one that does not
+      // parse is no sheet (CSSOM 6.1.2, the constructor's steps)
+      const base = options?.baseURL;
+      if (base !== undefined && base !== null) {
+        try {
+          this._base = new URL(str(base), document.baseURI).href;
+        } catch {
+          throw new DOMException(
+            "Failed to construct 'CSSStyleSheet': The base URL is not valid.",
+            'NotAllowedError',
+          );
+        }
+      }
     }
     get disabled(): boolean {
       return this._disabled;
@@ -27809,6 +27865,14 @@ export function installDom(
     changed();
   };
 
+  /** A constructed sheet's rules as the cascade reads them: with every
+   *  `url()` made absolute against the sheet's base URL where it was given
+   *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
+   *  the rules a page reads back as it wrote them. */
+  const hostSheetText = (sheet: Any): string => {
+    const text = (sheet._rules as string[]).join('\n');
+    return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
+  };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
    *  edits them in, which tells the host as it changes. */
   const adoptedSheets: Any[] = [];
@@ -27816,9 +27880,7 @@ export function installDom(
     call(
       'adopt',
       JSON.stringify(
-        adoptedSheets
-          .filter((sheet) => !sheet.disabled)
-          .map((sheet) => (sheet._rules as string[]).join('\n')),
+        adoptedSheets.filter((sheet) => !sheet.disabled).map(hostSheetText),
       ),
     );
   };
@@ -27834,7 +27896,7 @@ export function installDom(
     call(
       'adoptedSheet',
       sheet._adopted,
-      sheet.disabled ? '' : (sheet._rules as string[]).join('\n'),
+      sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
   /** Each shadow root's adopted sheets, from the first time it is asked:
@@ -37372,8 +37434,16 @@ export function installDom(
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
+      // defined, as StructuredDeserialize's CreateDataProperty does, never
+      // set: a setter a page put on Object.prototype is not called, and the
+      // copy has the property as its own
       for (const key of Object.keys(value)) {
-        out[key] = structuredCopy(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: structuredCopy(value[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     return out;
@@ -38837,7 +38907,7 @@ export function installDom(
     url: Any,
     made: string,
   ): { resolved: string; source: string | null } => {
-    const href = str(url);
+    const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobUrls.get(href);
       if (!blob) {
@@ -38851,7 +38921,18 @@ export function installDom(
         source: new TextDecoder().decode(blob._bytes),
       };
     }
-    const resolved = new URL(href, location.href).href;
+    // a URL that does not parse is the constructor's to throw (HTML
+    // 10.2.6.3, step 6); one of another origin is a fetch that fails, told
+    // as the worker's `error` (10.2.4, "run a worker"), which the host does
+    let resolved: string;
+    try {
+      resolved = new URL(href, location.href).href;
+    } catch {
+      throw new DOMException(
+        `Failed to construct '${made}': The URL '${href}' is invalid.`,
+        'SyntaxError',
+      );
+    }
     // a `data:` script is any document's, and runs at an origin of none
     // (HTML 10.2.5.1, "fetch a classic worker script")
     // and whether it is the document's origin's is the host's to say
@@ -38860,6 +38941,20 @@ export function installDom(
     // `location.origin` is an `about:blank` frame's `null`, and an
     // `http:` URL a page that upgrades names is its own origin's
     return { resolved, source: null };
+  };
+  /** A worker whose script could not be fetched hears a plain `error` a
+   *  task later, and nothing is started for it. */
+  const failWorker = (target: Any): void => {
+    setTimer(
+      () => {
+        const ev = new Event('error');
+        ev.isTrusted = true;
+        dispatch(target, ev);
+      },
+      0,
+      [],
+      false,
+    );
   };
   /**
    * A transform's options posted to its worker (WebRTC Encoded Transform,
@@ -38891,6 +38986,11 @@ export function installDom(
     _id = 0;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Worker': 1 argument required, but only 0 present.",
+        );
+      }
       const { resolved, source } = workerScript(url, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
@@ -38983,14 +39083,24 @@ export function installDom(
     };
     return port;
   };
+  /** Each `SharedWorker`'s port, read through its readonly attribute. */
+  const SHARED_PORTS = new WeakMap<object, Any>();
   class SharedWorker extends EventTarget {
-    readonly port: Any;
     constructor(url: Any, options: Any = {}) {
       super();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.",
+        );
+      }
+      // `(DOMString or WorkerOptions)`: anything but an object, null and
+      // undefined is the name, as a string (Web IDL 3.2.24)
       const named =
-        typeof options === 'string' || options === undefined
-          ? { name: options ?? '' }
-          : (options ?? {});
+        options === undefined || options === null
+          ? { name: '' }
+          : typeof options === 'object' || typeof options === 'function'
+            ? options
+            : { name: str(options) };
       const name = str(named.name ?? '');
       // the dictionary's members, an enum each, read as Web IDL reads them
       const member = (
@@ -39040,17 +39150,8 @@ export function installDom(
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        this.port = new MessagePort();
-        setTimer(
-          () => {
-            const ev = new Event('error');
-            ev.isTrusted = true;
-            dispatch(this, ev);
-          },
-          0,
-          [],
-          false,
-        );
+        SHARED_PORTS.set(this, new MessagePort());
+        failWorker(this);
         return;
       }
       if (id === undefined) {
@@ -39074,12 +39175,17 @@ export function installDom(
       sharedWorkersOf.get(id)!.add(this);
       const c = ++connections;
       const thread = id;
-      this.port = wirePort(
+      const port = wirePort(
         (d) => call('workerPost', thread, JSON.stringify({ c, d })),
         threadAcross(thread),
       );
-      sharedPorts.set(c, this.port);
+      SHARED_PORTS.set(this, port);
+      sharedPorts.set(c, port);
       call('workerPost', thread, JSON.stringify({ c, connect: true }));
+    }
+    /** `[SameObject] readonly attribute MessagePort port`. */
+    get port(): Any {
+      return SHARED_PORTS.get(this);
     }
   }
   Object.defineProperty(SharedWorker.prototype, 'onerror', {
@@ -39227,6 +39333,8 @@ export function installDom(
     define: (name: string, value: Any) => define(name, value),
     base: () =>
       workerLocation ? str(workerLocation.href) : str(document.baseURI),
+    trustedScriptURL: (value: Any, sink: string) =>
+      trustedString(value, 'TrustedScriptURL', sink),
     origin: () => str(workerLocation?.origin ?? location.origin),
     bytesOfBase64,
     base64OfBytes,
@@ -40047,7 +40155,12 @@ export function installDom(
     return copyKey(key);
   };
 
-  /** What a key path names in a value (IndexedDB 3, 2.5.1), or undefined. */
+  const ownKey = (at: Any, part: string): boolean =>
+    Object.prototype.hasOwnProperty.call(at, part);
+  /** What a key path names in a value (IndexedDB 3, 7.3 "evaluate a key
+   *  path on a value"), or undefined: a string's and an array's length, a
+   *  blob's size and type, a file's name and last modified, and otherwise
+   *  an object's own property alone, never one it inherits. */
   const atKeyPath = (value: Any, path: Any): Any => {
     if (Array.isArray(path)) {
       const keys = path.map((p) => atKeyPath(value, p));
@@ -40056,22 +40169,53 @@ export function installDom(
     if (path === '') return value;
     let at = value;
     for (const part of String(path).split('.')) {
-      if (at === null || at === undefined) return undefined;
       if (typeof at === 'string' && part === 'length') at = at.length;
-      else if (typeof at !== 'object' || !(part in at)) return undefined;
-      else at = at[part];
+      else if (Array.isArray(at) && part === 'length') at = at.length;
+      else if (at instanceof Blob && (part === 'size' || part === 'type')) {
+        at = at[part];
+      } else if (
+        at instanceof File &&
+        (part === 'name' || part === 'lastModified')
+      ) {
+        at = at[part];
+      } else if (at === null || typeof at !== 'object' || !ownKey(at, part)) {
+        return undefined;
+      } else at = at[part];
     }
     return at;
   };
-  /** A generated key put in a value at its key path. */
-  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+  /** Whether a generated key could be put in a value at its key path
+   *  (IndexedDB 3, 7.6): each object on the way is the value's own, and
+   *  what the last name goes on is an object. */
+  const canInjectKey = (value: Any, path: string): boolean => {
     const parts = path.split('.');
     let at = value;
     for (const part of parts.slice(0, -1)) {
-      if (at[part] === undefined) at[part] = {};
+      if (at === null || typeof at !== 'object') return false;
+      if (!ownKey(at, part)) return true;
       at = at[part];
     }
-    at[parts[parts.length - 1]] = key;
+    return at !== null && typeof at === 'object';
+  };
+  /** A generated key put in a value at its key path (IndexedDB 3, 7.7
+   *  "inject a key into a value"): defined, as a page's own data is,
+   *  past any setter or value its prototype chain has. */
+  const atKeyPathSet = (value: Any, path: string, key: Any): void => {
+    const define = (at: Any, part: string, v: Any): void => {
+      Object.defineProperty(at, part, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    const parts = path.split('.');
+    let at = value;
+    for (const part of parts.slice(0, -1)) {
+      if (!ownKey(at, part)) define(at, part, {});
+      at = at[part];
+    }
+    define(at, parts[parts.length - 1], key);
   };
   const validKeyPath = (path: Any): boolean =>
     Array.isArray(path)
@@ -41348,6 +41492,9 @@ export function installDom(
         if (theKey === undefined) {
           if (!data.autoIncrement) {
             throw dataError('The key path names nothing in the value.');
+          }
+          if (!canInjectKey(clone, data.keyPath)) {
+            throw dataError('No key can be put in the value at its key path.');
           }
         } else theKey = checkKey(theKey);
       } else if (key === undefined) {
@@ -46700,6 +46847,13 @@ export function installDom(
     if (call('javascriptAllowed', owner._id, initiator?._id ?? 0) !== true) {
       return;
     }
+    // nor where Trusted Types refuse its script, which the default policy
+    // may rewrite (Trusted Types, its pre-navigation check)
+    if (!held && ttOf?.required) {
+      const allowed = ttOf.javascriptUrl(url);
+      if (allowed === null) return;
+      url = allowed;
+    }
     // nor where the policies of the document that asked refuse it, as
     // inline script whose text is the URL (CSP 3, 4.2.4, "Should navigation
     // request of type be blocked by Content Security Policy?")
@@ -48157,8 +48311,9 @@ export function installDom(
     doc._unloadCounter += 1;
     if (doc._pageShowing) {
       doc._pageShowing = false;
-      dispatch(
+      dispatchOverridden(
         target,
+        doc,
         asTrusted(
           new PageTransitionEvent('pagehide', {
             persisted: false,
@@ -48175,7 +48330,7 @@ export function installDom(
         );
       }
     }
-    dispatch(target, asTrusted(new Event('unload')));
+    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -48232,8 +48387,9 @@ export function installDom(
         if (d === doc) beforeItself?.();
         if (d._pageShowing) {
           d._pageShowing = false;
-          dispatch(
+          dispatchOverridden(
             at,
+            d,
             asTrusted(
               new PageTransitionEvent('pagehide', {
                 persisted: true,
@@ -48284,8 +48440,9 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
-        dispatch(
+        dispatchOverridden(
           at,
+          d,
           asTrusted(
             new PageTransitionEvent('pageshow', {
               persisted: true,
@@ -53651,14 +53808,30 @@ export function installDom(
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer
   // initialization steps; WPT's `eval-scripts-setTimeout-setInterval-*`)
+  // and a string is first what Trusted Types makes of it (HTML 8.6, step 9:
+  // "Get Trusted Type compliant string" under the sink "Window setTimeout"
+  // or "WorkerGlobalScope setTimeout"), which throws where it is refused,
+  // and is then held to the policy as what the default policy made of it
   const stringRefused = (fn: Any): boolean =>
-    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(str(fn));
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, false),
-  );
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) =>
-    stringRefused(fn) ? 0 : setTimer(fn, ms, args, true),
-  );
+    typeof fn !== 'function' && !!cspOf && !cspOf.compiles(fn);
+  const timerHandler = (fn: Any, name: string): Any =>
+    typeof fn === 'function'
+      ? fn
+      : ttOf
+        ? ttOf.comply(
+            fn,
+            'TrustedScript',
+            `${inWorker ? 'WorkerGlobalScope' : 'Window'} ${name}`,
+          )
+        : str(fn);
+  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setTimeout');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+  });
+  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
+    const handler = timerHandler(fn, 'setInterval');
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+  });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
@@ -55531,8 +55704,14 @@ export function installDom(
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
     define('importScripts', function importScripts(...urls: Any[]): void {
-      for (const u of urls) {
-        const href = new URL(str(u), workerLocation!.href).href;
+      // each URL is first what Trusted Types make of it, all of them before
+      // any is fetched (HTML 10.3.4, "import scripts into worker global
+      // scope", step 2)
+      const texts = urls.map((u: Any) =>
+        trustedString(u, 'TrustedScriptURL', 'WorkerGlobalScope importScripts'),
+      );
+      for (const text of texts) {
+        const href = new URL(text, workerLocation!.href).href;
         // run by the host as a script of its own; what it threw is left at
         // `__thrown`, and thrown on to the caller here
         const ran = call('importScript', href);
@@ -55820,7 +55999,7 @@ export function installDom(
       declarativeRefresh(document, pageSession.session, navigation);
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatch(windowTarget, ev);
+      dispatchOverridden(windowTarget, document, ev);
       declarativeRefresh(document, pageSession.session, navigation);
       // and shown, after its `load` (HTML 8.4, "the end"): a frame's after
       // its frame's `load` too, as every browser has it (`__shown`); it is
@@ -55839,8 +56018,9 @@ export function installDom(
   const pageShown = (): void => {
     if (!document._pageShowing && !document._unloaded) {
       document._pageShowing = true;
-      dispatch(
+      dispatchOverridden(
         windowTarget,
+        document,
         asTrusted(
           new PageTransitionEvent('pageshow', {
             persisted: false,
