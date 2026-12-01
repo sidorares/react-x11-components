@@ -2956,6 +2956,13 @@ export function enableLink(el: Element): void {
   ENABLED_LINKS.add(el);
 }
 
+/** Whether a `<style>`'s `type` says CSS: none, the empty string, or
+ *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
+export function styleIsCss(el: Element): boolean {
+  const type = attr(el, 'type');
+  return type === undefined || type === '' || type.toLowerCase() === 'text/css';
+}
+
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
  *  4.2.4, 4.6.7): not while it is `disabled`, which it is not even asked
  *  for under, and an alternate one with a title only once a script
@@ -3021,7 +3028,7 @@ function scanElements(
       trees.push(tree);
     }
     const tag = tagOf(el);
-    if (tag === 'style' && isStyleOrScript(el)) {
+    if (tag === 'style' && isStyleOrScript(el) && styleIsCss(el)) {
       // A sheet whose `media` can hold nowhere here, `print`, is left
       // out; any other is under it, as though an `@media` block of it
       // were around all of it (HTML 4.2.6, 4.2.4).
