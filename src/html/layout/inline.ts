@@ -8047,9 +8047,9 @@ function combinedItem(
   // the cell is an em along the line however wide the text is: spaced
   // apart, or together, by what is left, and again by what the engine's
   // spacing came to past an em, which it rounds. Its hair is taken off,
-  // not added as an upright character's is, since a line's part is
-  // rounded up to a 64th of a pixel (`PARAGRAPH_FIT`), and an em and a
-  // hair would come to a 64th more than the em an upright glyph takes
+  // as an upright character's is, since a line's part is rounded up to a
+  // 64th of a pixel (`PARAGRAPH_FIT`), and an em and a hair would come to
+  // a 64th more than the em an upright glyph takes
   const per = Math.max(1, units);
   const plain: TextRun = { ...item.run, text };
   const width = (spacing: number) =>
@@ -8164,7 +8164,10 @@ function uprightPieces(
     let run: TextRun = { ...item.run, text: chars };
     if (upright) {
       const advance = advanceOf(fonts, face, chars);
-      run = { ...run, letterSpacing: own + em - advance + HAIR };
+      // a hair under an em, which the line's rounding of each run's part
+      // up to a 64th (`PARAGRAPH_FIT`) brings to the em: a hair over came
+      // to a 64th more, and a line as long as four ems held three
+      run = { ...run, letterSpacing: own + em - advance - HAIR };
       setUpright(run, uprightGlyph(fonts, item.run, chars));
     }
     pieces.push({ ...item, run, start: item.start + from, length: to - from });
