@@ -1182,6 +1182,9 @@ export function useScriptedHtml(
 
   return {
     ...props,
+    // the response the document came in, as the engine has it: what its
+    // referrer policy, its language and its speculation are read from too
+    headers: config.headers ?? props.headers,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
     scripting: scripts.scripting,

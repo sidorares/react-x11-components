@@ -137,6 +137,7 @@ import {
   scriptUrlOf,
   namespaceFor,
   namespaceOf,
+  attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   MADE_AS_HTML,
@@ -219,6 +220,7 @@ import {
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
 import {
+  absoluteUrls,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -6640,6 +6642,9 @@ export class DomHost {
         }
         return null;
       }
+      // the namespace of an attribute, as its `Attr` answers it
+      case 'attrNamespace':
+        return attributeNamespaceOf(this._element(a), text(b)) ?? '';
       case 'attrSpace': {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);
@@ -7298,8 +7303,20 @@ export class DomHost {
       case 'byTag': {
         const root = this._node(a) as ParentNode;
         const xml = this._xml.has(this._ownerOf(root) as Document);
-        const tag = xml ? text(b) : text(b).toLowerCase();
-        return elementsIn(root, (el) => tag === '*' || el.name === tag)
+        // in an HTML document, an HTML element by the name in ASCII lower
+        // case and any other by the name as given (DOM 4.2.6.2), so
+        // `FONT` finds no SVG `<font>` and `altGlyph` finds SVG's
+        const raw = text(b);
+        const lower = xml
+          ? raw
+          : raw.replace(/[A-Z]+/g, (c) => c.toLowerCase());
+        const matches = (el: Element): boolean => {
+          if (raw === '*') return true;
+          if (raw === lower) return el.name === raw;
+          if (el.name === lower) return namespaceOf(el) === HTML_NAMESPACE;
+          return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
+        };
+        return elementsIn(root, matches)
           .map((el) => this.idOf(el))
           .join(',');
       }
@@ -7522,13 +7539,25 @@ export class DomHost {
         // upgrade insecure requests (Upgrade Insecure Requests, 4.1)
         this.cspScan();
         init.url = this.csp.upgrade(String(init.url));
-        // the facade asks first, for the error a page should see, and what
-        // it hands over is a page's to change
+        // a script of another origin is a fetch that fails (HTML 10.2.4,
+        // "run a worker"): the worker's plain `error`, a task later, and no
+        // thread. Asked here and not of the facade, whose answer is a
+        // page's to change
         if (!this._workerAllowed(String(init.url), typeof b === 'string')) {
-          throw new DomError(
-            'SecurityError',
-            "A worker's script is its own origin's.",
-          );
+          // a script handed over with its source is a blob URL's, which only
+          // a page that forged what it reads of itself gets here with
+          if (typeof b === 'string') {
+            throw new DomError(
+              'SecurityError',
+              "A worker's script is its own origin's.",
+            );
+          }
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
         }
         // its script is the document's to fetch, so its policies' to allow
         // (`worker-src`, CSP 3, 6.1.?): a worker refused is its `error`, a
@@ -8076,6 +8105,9 @@ export class DomHost {
       }
       // a sheet's text as rules, for a sheet of the page's own and what a
       // grouping rule holds
+      // a sheet's text with its `url()`s resolved against a base of its own
+      case 'cssAbsolute':
+        return absoluteUrls(text(a), text(b));
       case 'cssRules': {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };
