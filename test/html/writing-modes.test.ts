@@ -947,6 +947,32 @@ metric(
 );
 
 metric(
+  'a vertical line as long as four ems holds four ideographs set upright',
+  async () => {
+    // each cell a hair over an em came to a 64th over it once the line's
+    // part of each run was rounded, so the fourth did not fit
+    const { node } = await render(
+      PAGE +
+        '<div id="v" style="writing-mode:vertical-rl;font-size:20px;' +
+        'inline-size:4em;line-height:1">国国国国国国国国国</div>',
+    );
+    const el = view(node);
+    const lines = linesOf(el, 'v') as unknown as {
+      textStart: number;
+      textEnd: number;
+      width: number;
+    }[];
+    assert.deepStrictEqual(
+      lines.map((line) => line.textEnd - line.textStart),
+      [4, 4, 1],
+    );
+    for (const line of lines.slice(0, 2)) {
+      assert.ok(line.width <= 80, `${line.width}`);
+    }
+  },
+);
+
+metric(
   'text-combine-upright sets its text in one upright cell of an em, laid out across the page, and breaks no line inside it',
   async () => {
     const { node } = await render(
@@ -2109,4 +2135,45 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
       [100, 0],
     ],
   );
+});
+
+test("a vertical flex box, grid and table line their items up by their lines' central baselines", async () => {
+  // A vertical line's dominant baseline is its central one, which its
+  // frame lays it out above the alphabetic one by its font's own lift; read
+  // off the frame, items in two sizes of font were lined up that far apart
+  // (WPT's css-flexbox/alignment/flex-align-baseline-*-002 and -003). An
+  // empty inline-block sits by its middle on the central baseline, so the
+  // squares' middles meet.
+  const item = (id: string, size: number) =>
+    `<div style="font-size:${size}px"><span id="${id}"></span></div>`;
+  for (const [layout, wrap] of [
+    ['display:flex;align-items:baseline', (s: string) => s],
+    [
+      'display:grid;grid-auto-flow:column;align-items:baseline',
+      (s: string) => s,
+    ],
+    [
+      'display:block',
+      (s: string) =>
+        `<table style="border-spacing:0"><tr style="vertical-align:baseline">${s
+          .replace(/<div/g, '<td')
+          .replace(/<\/div>/g, '</td>')}</tr></table>`,
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}span{display:inline-block;width:1em;height:1em}' +
+        `#t{${layout};writing-mode:vertical-rl;line-height:0;` +
+        'font-family:sans-serif}td{padding:0}</style>' +
+        `<div id="t">${wrap(item('a', 10) + item('b', 30))}</div>`,
+    );
+    const el = view(node);
+    const a = rectOf(el, 'a');
+    const b = rectOf(el, 'b');
+    const middle = (r: Region) => r.x + r.width / 2;
+    assert.ok(
+      Math.abs(middle(a) - middle(b)) < 0.5,
+      `${layout}: ${middle(a)} and ${middle(b)}`,
+    );
+    cleanup();
+  }
 });

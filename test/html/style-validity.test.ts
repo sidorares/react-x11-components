@@ -90,6 +90,18 @@ const INVALID: [string, string][] = [
   ['color', 'rgb(sign(0% - 0px), 0, 0)'],
   ['color', 'alpha(from red / calc(r * 0.5))'],
   ['color', 'color-layers(calc(12px + 100%), red, blue)'],
+  // a logical property, by the physical one it stands for, and an axis's
+  // shorthand, by two of its longhand's values at most
+  ['block-size', 'none'],
+  ['inline-size', '-10px'],
+  ['min-block-size', 'none'],
+  ['max-inline-size', 'auto'],
+  ['border-block-start-style', 'auto'],
+  ['border-inline-style', 'hidden inset dashed'],
+  ['border-block-width', '-20px'],
+  ['border-inline-end-color', 'rgb(1,2,3,4,5)'],
+  ['inset-block-start', 'red'],
+  ['margin-inline', '1px 2px 3px'],
 ];
 
 const VALID: [string, string][] = [
@@ -144,6 +156,13 @@ const VALID: [string, string][] = [
   ['height', 'stretch'],
   ['color', 'var(--x)'],
   ['box-shadow', 'inherit'],
+  ['block-size', 'fit-content(10px)'],
+  ['max-inline-size', 'none'],
+  ['border-block-style', 'dotted dashed'],
+  ['border-inline-width', 'thin 2px'],
+  ['border-block-end-color', 'currentcolor'],
+  ['inset-inline', 'auto 10%'],
+  ['margin-block', 'auto'],
 ];
 
 test('a value its property does not take is refused alike by the setter, setProperty, cssText and CSS.supports()', async () => {
@@ -200,6 +219,44 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['object-position', 'bottom 10% right 20%', 'right 20% bottom 10%'],
     ['object-position', 'center left 1px', ''],
     ['object-position', 'auto', ''],
+    // a list item's marker: its position, image and type, each once and
+    // written back where not initial, and one `none` for both
+    ['list-style', 'disc outside none', 'outside'],
+    ['list-style', 'none inside', 'inside none'],
+    ['list-style', 'none url("a.png")', 'url("a.png") none'],
+    ['list-style', 'square url("a.png") inside', 'inside url("a.png") square'],
+    ['list-style', 'outside outside', 'outside outside'],
+    ['list-style', 'inside disc outside', ''],
+    ['list-style', 'square circle', ''],
+    ['list-style-image', 'auto', ''],
+    ['list-style-image', 'url("a.png") none', ''],
+    // quotes: a keyword, or strings in pairs
+    ['quotes', 'NONE', 'none'],
+    ['quotes', 'Match-Parent', 'match-parent'],
+    ['quotes', '\'\u00bb\' ""', '"\u00bb" ""'],
+    ['quotes', 'normal', ''],
+    ['quotes', 'auto auto', ''],
+    ['quotes', '"a" "b" "c"', ''],
+    // a counter's name, with the number it stands for where none is
+    // written: 0, or 1 for an increment, and none for a reversed() reset
+    ['counter-reset', 'chapter', 'chapter 0'],
+    [
+      'counter-increment',
+      'first -1 second third 99',
+      'first -1 second 1 third 99',
+    ],
+    ['counter-set', 'section calc(1)', 'section calc(1)'],
+    [
+      'counter-reset',
+      'reversed(first) -1 reversed(second) third',
+      'reversed(first) -1 reversed(second) third 0',
+    ],
+    ['counter-reset', 'a\\ 8 9', 'a\\ 8 9'],
+    ['counter-increment', 'reversed(chapter)', ''],
+    ['counter-reset', 'none chapter', ''],
+    ['counter-set', 'section 3.14', ''],
+    ['counter-reset', 'section -1, imagenum 99', ''],
+    ['counter-increment', 'inherit 1', ''],
     // an if() is substituted before a property's grammar reads it
     [
       'background-image',
@@ -449,4 +506,19 @@ test("a face's FontFace attributes serialize its descriptors as the rule wrote t
     ['o', 'normal', '400', 'normal'],
     ['p', 'oblique 0deg 10deg', '400', 'normal'],
   ]);
+});
+
+test('list-style sets its three longhands, and reads back from them', async () => {
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    e.style.listStyle = 'none inside';
+    var out = [e.style.listStylePosition, e.style.listStyleImage, e.style.listStyleType];
+    e.style.listStyleType = 'square';
+    out.push(e.style.listStyle);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const got = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(got, ['inside', 'none', 'none', 'inside square']);
 });
