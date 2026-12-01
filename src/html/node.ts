@@ -3259,6 +3259,9 @@ export class HtmlViewNode extends Node {
     const encoding = (charset && encodingOf(charset)) || null;
     const moved = this._urls.setEncoding(encoding);
     let base = href ? resolveUrl(href, given, encoding) : given;
+    // a `data:` or `javascript:` base is none, and the fallback stands
+    // (HTML 2.4.1, "set the frozen base URL")
+    if (href && base && /^(?:data|javascript):/i.test(base)) base = given;
     if (base && !ABSOLUTE_URL.test(base)) base = null;
     if (base) base = base.split('#')[0];
     if (this._urls.setBase(base) || moved) this._invalidate(Stale.Style);
