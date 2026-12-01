@@ -4596,6 +4596,9 @@ export function measureIntrinsicWidth(
   ctx: LayoutContext,
   available: number,
   content = false,
+  /** What its own padding and borders are a percentage of, where that is
+   *  not nothing (`edgesOfContent`). */
+  edges?: number,
 ): number {
   // not through `ctx.layoutSubtree`, which is this and one frame more on
   // the stack for every level of a document that measures what it holds
@@ -4610,7 +4613,7 @@ export function measureIntrinsicWidth(
   probesOpen += 1;
   try {
     try {
-      layoutSubtree(box, ctx, available, undefined, true);
+      layoutSubtree(box, ctx, available, edges, true);
     } finally {
       ctx.until = until;
       ctx.reach = reach;
@@ -7784,22 +7787,40 @@ export function contentSizedWidth(
   }
   // and one it is given is its content's alone (`widestOf`)
   const given = handsHeightOn(box) && heightGiven(box) !== null;
+  // A height of its own less a percentage of its padding is the room its
+  // content's percentage heights are of, so that padding is of what it is
+  // of while the content is measured, and what it adds across is taken
+  // off after: measured against nothing, `height: 100%; padding-top:
+  // 100%` around a canvas `height: 100%` gave the canvas the whole height,
+  // and the box its ratio's width of it. Not kept on the box, since it is
+  // of `percentBase`.
+  const edges = edgesOfContent(box, percentBase);
+  const measure = (at: number): number => {
+    const measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    if (edges === undefined) return measured;
+    const across = box.horizontalExtra;
+    resolveEdges(box, 0);
+    return measured - across + box.horizontalExtra;
+  };
   // the content's sizes, whatever width the box has of its own: a
   // `min-width: max-content` beside a `width` is its content's widest,
   // and a probe of the box at no width answered the probe's width
   const widest = given
     ? widestOf(box, ctx)
-    : box.intrinsicMaxContent >= 0
-      ? box.intrinsicMaxContent
-      : (box.intrinsicMaxContent = measureIntrinsicWidth(
-          box,
-          ctx,
-          Infinity,
-          true,
-        ));
+    : edges !== undefined
+      ? measure(Infinity)
+      : box.intrinsicMaxContent >= 0
+        ? box.intrinsicMaxContent
+        : (box.intrinsicMaxContent = measureIntrinsicWidth(
+            box,
+            ctx,
+            Infinity,
+            true,
+          ));
   let narrowest = box.intrinsicMinContent;
   if (size !== 'max-content') {
     if (given) narrowest = narrowestOf(box, ctx);
+    else if (edges !== undefined) narrowest = measure(MIN_CONTENT_PROBE);
     else if (narrowest < 0) {
       narrowest = box.intrinsicMinContent = measureIntrinsicWidth(
         box,
@@ -7826,6 +7847,18 @@ export function contentSizedWidth(
     max,
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
+}
+
+/** What a box's padding and borders are a percentage of while its content
+ *  is measured, where its content's percentage heights read them: a height
+ *  of its own, and a percentage of padding or border down it. Undefined
+ *  for every other box, whose edges are of nothing as it is measured. */
+function edgesOfContent(box: Box, percentBase: number): number | undefined {
+  const style = box.style;
+  if (!Number.isFinite(percentBase) || style.height === AUTO) return undefined;
+  return isPct(style.paddingTop) || isPct(style.paddingBottom)
+    ? percentBase
+    : undefined;
 }
 
 /** The room `fit-content` fits a box's content in: what its margins leave,
