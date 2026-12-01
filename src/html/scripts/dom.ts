@@ -38552,13 +38552,11 @@ export function installDom(
     const resolved = new URL(href, location.href).href;
     // a `data:` script is any document's, and runs at an origin of none
     // (HTML 10.2.5.1, "fetch a classic worker script")
-    if (/^data:/i.test(resolved)) return { resolved, source: null };
-    if (new URL(resolved).origin !== location.origin) {
-      throw new DOMException(
-        `Failed to construct '${made}': Script at '${resolved}' cannot be accessed from origin '${location.origin}'.`,
-        'SecurityError',
-      );
-    }
+    // and whether it is the document's origin's is the host's to say
+    // (`workerStart`), after Upgrade Insecure Requests has made an insecure
+    // URL a secure one (Fetch 4.1, main fetch, before its mode is checked):
+    // `location.origin` is an `about:blank` frame's `null`, and an
+    // `http:` URL a page that upgrades names is its own origin's
     return { resolved, source: null };
   };
   /**
