@@ -2104,6 +2104,15 @@ them as it is asked; so **anything new that walks the stops for Tab goes
 through `stepFrom`**, or a menu's items are reached where the menu is in the
 markup and not after its button.
 
+**`:focus` holds of the hosts of the tree the focus is in** (`matchesFocus`,
+CSS Scoping 1): the focused element, and each shadow host whose shadow tree
+holds it, up through hosts alone, so a light child slotted into a host gives
+the host nothing. `:focus-visible` is the element's alone. The cascade's
+`:focus`, a page's `matches(':focus')` and the sharing key all ask
+`matchesFocus`, and a restyle reaches the hosts through the focus's flat
+chain (`within`), which holds them. **Anything new that answers `:focus`
+asks `matchesFocus`**, never `=== focused`.
+
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
 is kept where every realm of the page reads it: set by a script's `focus()` (a

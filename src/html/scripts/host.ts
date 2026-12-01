@@ -121,6 +121,7 @@ import {
   setAutofocusProcessed,
   setModal,
   setPopoverOpen,
+  matchesFocus,
   shadowRootAround,
   flatParentOf,
   topLayerIn,
@@ -11035,7 +11036,10 @@ export class DomHost {
   private _selectOptions(): { pseudos: Pseudos } {
     if (this._pseudos) return this._pseudos;
     const handle = () => this._seams.handle;
-    const focused = (el: Element): boolean => handle().activeElement === el;
+    const focused = (el: Element): boolean =>
+      matchesFocus(el, handle().activeElement as Element | null);
+    // `:focus-visible` is the focused element's alone, not its hosts'
+    const visible = (el: Element): boolean => handle().activeElement === el;
     const nothing = (_el: Element): boolean => false;
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
@@ -11055,7 +11059,7 @@ export class DomHost {
         return indicatedElement(doc, fragment) === el;
       },
       focus: focused,
-      'focus-visible': focused,
+      'focus-visible': visible,
       'focus-within': (el) => {
         let at: AnyNode | null = handle().activeElement as AnyNode | null;
         while (at) {
