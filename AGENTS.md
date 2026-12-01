@@ -4732,6 +4732,21 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A user's event is timed where it is dispatched, and ended by the next
+rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
+Event Timing 1). `dispatch` hands a trusted event of a kind it times
+(`TIMED_EVENTS`) to `timedDispatch`, which counts it
+(`performance.eventCounts`), notes when its listeners started and ended,
+works out its interaction and asks for a frame; the frame's start is its
+end. Three things are load-bearing. **Every user's event goes through
+`dispatch`**: one dispatched another way is neither counted nor timed, and
+anything new that dispatches a user's event of one of those kinds calls it.
+**A pointerdown is held until its pointerup**, which says its interaction
+(`releasePointer`), so its entry, and the first input it may be, is told
+then, with the duration its own update gave it. And **`event` entries are
+no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
+where `first-input` is.
+
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
 "style sheet that is blocking scripts". The host's runner waits on the
@@ -5105,6 +5120,19 @@ per-tab value goes in the props. And **the preload neither awaits nor
 listens for a message**: an `--import` still running holds back core's pane
 entry, and a listener starts reading the IPC channel and takes the hello
 the entry waits for. `BROWSER_SPARE_PANE=0` turns it off.
+
+**A restored session starts the tab shown first** (`tab-start.ts`). Every
+tab mounted its pane in one render, so six restored tabs forked six
+processes at once and the tab shown asked for its page behind the five
+nobody could see, two seconds later than alone. A restored tab that is not
+shown is held, its pane not mounted, and the held tabs start one at a time,
+nearest the shown one first, each once the tabs starting before it have
+had their first `finish` or `stop` and a second more, or ten seconds
+whatever they have done. Two things are load-bearing. **The tab shown is
+never held**: the reducer starts it after every action (`shown`), so
+anything new that changes which tab shows goes through the reducer. And
+**a held tab has no page to tell it its title**, so the session keeps each
+tab's (`SavedTab.title`) and the strip shows it until the page says one.
 
 **`<Html scripts>` runs a page's scripts in a context of their own, and
 what keeps them there is a few rules** (`src/html/scripts/`,
@@ -5940,6 +5968,17 @@ closes a way out a DOM binding opens by accident:
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
   (`imageCount`).
+- **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
+  and a page's listener may end it between any two events** (`send`,
+  `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
+  `send()` it belongs to is still the one under way (`_attempt`), since an
+  `abort()` or an `open()` in a handler starts another; one that goes on
+  after it tells a second `DONE`. The body goes to the network in one
+  write, so the upload's `progress`, `load` and `loadend` are told as the
+  answer comes, with the totals the body had, and only where the upload was
+  listened to as `send()` began. **Anything new an asynchronous request
+  tells checks `_attempt` after it**, and anything new that ends one goes
+  through `_fail`, which is the request error steps.
 - **A request's header names go on the wire in the case the page gave
   them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
   facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server

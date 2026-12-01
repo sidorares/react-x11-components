@@ -1656,7 +1656,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
       '      add("e", "ABCDEFGHIJ");' +
       '      frames(3, function () {' +
       '        note(typeof LargestContentfulPaint + "|" + seen.join(" ") + "|" +' +
-      '          PerformanceObserver.supportedEntryTypes.indexOf(' +
+      '          PerformanceObserver.supportedEntryTypes.includes(' +
       '            "largest-contentful-paint") + "|" +' +
       '          performance.getEntries().filter(function (e) {' +
       '            return e.entryType === "largest-contentful-paint" }).length);' +
@@ -1668,7 +1668,7 @@ test('largest contentful paint reports the largest text a frame paints first, on
   );
   assert.equal(
     await rootLog(doc, (l) => l.includes('|')),
-    'function|b:true::0:true:true:b e:true::0:true:true:e|0|0',
+    'function|b:true::0:true:true:b e:true::0:true:true:e|true|0',
     doc.logs.join('\n'),
   );
 });
@@ -4522,7 +4522,12 @@ test('an XMLHttpRequest aborted while its body arrives fires abort, one whose bo
     },
   );
   const text = await settled(doc, 'out', (t) => t !== '');
-  assert.equal(text, 'a2|a4|a:abort|a:loadend|a:0:0|b2|b4|b:error|b:loadend');
+  // the chunk that came first is told as LOADING, before the abort and the
+  // loss (XHR 3.6.6, "process response body chunk")
+  assert.equal(
+    text,
+    'a2|a3|a4|a:abort|a:loadend|a:0:0|b2|b3|b4|b:error|b:loadend',
+  );
   assert.deepEqual(
     doc.logs.filter((l) => l.includes('Uncaught')),
     [],
@@ -13875,6 +13880,59 @@ metric(
     await settle();
     assert.equal(doc.text('out'), 'click a true true');
     assert.deepEqual(doc.links, [], 'the link was not followed');
+  },
+);
+
+metric(
+  'a slow click is timed to the next rendering update, one interaction from press to click',
+  async () => {
+    // Event Timing 1: a user's event is counted, and one of 16 ms or more
+    // is an entry, its pointerdown held until its pointerup says which
+    // interaction it is, and the first input is an entry whatever it took
+    const doc = await hosted(
+      '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
+        'var seen = [];' +
+        'new PerformanceObserver(function (list) {' +
+        '  list.getEntries().forEach(function (e) {' +
+        '    seen.push(e.entryType + ":" + e.name + ":" + e.interactionId);' +
+        '  });' +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        "document.getElementById('b').addEventListener('pointerdown', function () {" +
+        '  var end = performance.now() + 30; while (performance.now() < end);' +
+        '});' +
+        "document.getElementById('b').addEventListener('click', function () {" +
+        '  setTimeout(function () { requestAnimationFrame(function () { setTimeout(function () {' +
+        '    var ids = {};' +
+        '    seen.forEach(function (s) { var p = s.split(":"); ids[p[1]] = +p[2]; });' +
+        '    var fi = performance.getEntriesByType("first-input")[0];' +
+        "    document.getElementById('out').textContent = [" +
+        '      performance.eventCounts.get("click"),' +
+        '      performance.eventCounts.get("pointerdown"),' +
+        '      performance.eventCounts.get("keydown"),' +
+        '      performance.interactionCount,' +
+        '      ids.pointerdown > 0 && !("mousedown" in ids),' +
+        '      fi.name, fi.target === document.getElementById("b"),' +
+        '      fi.duration >= 24,' +
+        '      fi.processingEnd - fi.processingStart >= 29,' +
+        '      fi.interactionId === ids.pointerdown,' +
+        '      PerformanceObserver.supportedEntryTypes.indexOf("event") >= 0' +
+        "    ].join(' ');" +
+        '  }, 50) }) }, 0);' +
+        '});</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('b'))!;
+    await act(async () => {
+      const dx = rect.x + rect.width / 2 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      '1 1 0 1 true pointerdown true true true true true',
+      doc.logs.join('\n'),
+    );
   },
 );
 

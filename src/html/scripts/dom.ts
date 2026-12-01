@@ -2201,6 +2201,53 @@ export function installDom(
    *  listeners before the rest, as AT_TARGET. Whether it was not
    *  cancelled. */
   const dispatch = (target: Any, event: Any): boolean => {
+    // a user's event of a kind Event Timing times is timed as it runs
+    if (event._trusted && TIMED_EVENTS.has(event._type)) {
+      return timedDispatch(target, event);
+    }
+    return dispatchNow(target, event);
+  };
+  /** Event Timing 1's event types: what `performance.eventCounts` counts
+   *  and what an `event` entry may be of. */
+  const TIMED_EVENTS = new Set([
+    'auxclick',
+    'beforeinput',
+    'click',
+    'compositionend',
+    'compositionstart',
+    'compositionupdate',
+    'contextmenu',
+    'dblclick',
+    'dragend',
+    'dragenter',
+    'dragleave',
+    'dragover',
+    'dragstart',
+    'drop',
+    'gotpointercapture',
+    'input',
+    'keydown',
+    'keypress',
+    'keyup',
+    'lostpointercapture',
+    'mousedown',
+    'mouseenter',
+    'mouseleave',
+    'mouseout',
+    'mouseover',
+    'mouseup',
+    'pointercancel',
+    'pointerdown',
+    'pointerenter',
+    'pointerleave',
+    'pointerout',
+    'pointerover',
+    'pointerup',
+    'touchcancel',
+    'touchend',
+    'touchstart',
+  ]);
+  const dispatchNow = (target: Any, event: Any): boolean => {
     const [path, clear] = pathOf(target, event);
     event._target = listenedAs(target);
     return runPath(path, event, clear);
@@ -7313,6 +7360,8 @@ export function installDom(
     const paintTime = now();
     notePaints(paintTime);
     noteLargestPaint(paintTime);
+    // and the user's events timed since the last one end at this update
+    finishEventTimings();
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
     if (revealOwed) reveal();
@@ -35707,6 +35756,8 @@ export function installDom(
       if (!makingUpload) throw new TypeError('Illegal constructor');
     }
   }
+  /** The asynchronous requests under way, which `window.stop()` ends. */
+  const xhrsUnderWay = new Set<Any>();
   const madeUpload = (): Any => {
     makingUpload = true;
     try {
@@ -35756,6 +35807,7 @@ export function installDom(
     set timeout(value: Any) {
       this._refuseSync('timeout');
       this._timeout = Number(value) || 0;
+      this._armTimeout();
     }
     get responseType(): string {
       return this._responseType;
@@ -35866,10 +35918,17 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      xhrsUnderWay.delete(this);
+      this._uploadHeard = false;
+      this._uploadDone = true;
+      clearTimer(this._timer);
+      this._timer = 0;
       this._status = 0;
       this._statusText = '';
       this._responseURL = '';
-      this._state(1);
+      // a second `open()` changes no state, and says nothing (XHR 3.6.1,
+      // step 15)
+      if (this._readyState !== 1) this._state(1);
     }
     setRequestHeader(name: Any, value: Any): void {
       if (this.readyState !== 1 || this._sent) {
@@ -35900,80 +35959,228 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      this._sent = true;
       if (this._sync) {
+        this._sent = true;
         this._sendNow(body);
         return;
       }
+      const bodyless = this._method === 'GET' || this._method === 'HEAD';
+      // the body is extracted here, once, so its length is what the upload's
+      // events count and the bytes are what goes (XHR 3.6.6, steps 4 and 5)
+      let sending: Any = null;
+      let length = 0;
+      // copied by its list, in the order it was set: the iterator sorts
+      const headers = new Headers();
+      for (const [name, value] of this._headers._list) {
+        headers.append(name, value);
+      }
+      if (!bodyless && body !== null && body !== undefined) {
+        if (body instanceof ReadableStream) sending = body;
+        else {
+          const extracted = extractBody(body, "Failed to execute 'send'");
+          sending = extracted.bytes ?? new Uint8Array(0);
+          length = sending.length;
+          if (extracted.type && !headers.has('content-type')) {
+            headers.set('content-type', extracted.type);
+          }
+        }
+      }
+      // whether the upload object is listened to is decided as the request
+      // is sent, and a listener added later hears nothing of it (XHR 3.6.6,
+      // step 6)
+      const upload = this._upload;
+      this._uploadHeard = Object.keys(upload._listeners).some(
+        (type) => upload._listeners[type].length > 0,
+      );
+      this._uploadDone = sending === null;
+      this._timedOut = false;
+      this._toldLoaded = -1;
+      this._sent = true;
+      this._attempt += 1;
       const attempt = this._attempt;
       const controller = new AbortController();
       this._controller = controller;
-      const bodyless = this._method === 'GET' || this._method === 'HEAD';
-      this._progress('loadstart');
-      let timer = 0;
-      if (this.timeout > 0) {
-        timer = setTimer(
-          () => {
-            if (attempt !== this._attempt || this.readyState === 4) return;
-            this._attempt += 1;
-            controller.abort();
-            this._fail('timeout');
-          },
-          this.timeout,
-          [],
-          false,
-        );
+      this._sentAt = now();
+      this._progress('loadstart', { loaded: 0, total: 0 });
+      if (!this._uploadDone && this._uploadHeard) {
+        this._uploadProgress('loadstart', 0, length);
       }
+      // a listener may have aborted or opened again (step 11.3)
+      if (attempt !== this._attempt || this.readyState !== 1 || !this._sent) {
+        return;
+      }
+      this._armTimeout();
+      xhrsUnderWay.add(this);
       fetch(this._url, {
         method: this._method,
-        headers: this._headers,
-        body: bodyless ? null : body,
+        // as pairs, which `fetch` copies in order, where a `Headers` it
+        // copies through its iterator, which sorts
+        headers: headers._list.map(([n, v]: [string, string]) => [n, v]),
+        body: sending,
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
       }).then(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
+          // the request's body went in one write, so it is all sent by the
+          // time an answer comes: "process request end-of-body" (step 11.5)
+          if (!this._uploadDone) {
+            this._uploadDone = true;
+            if (this._uploadHeard) {
+              this._uploadProgress('progress', length, length);
+              if (attempt !== this._attempt) return undefined;
+              this._uploadProgress('load', length, length);
+              if (attempt !== this._attempt) return undefined;
+              this._uploadProgress('loadend', length, length);
+              if (attempt !== this._attempt) return undefined;
+            }
+          }
           this._response = response;
           this._status = response.status;
           this._statusText = response.statusText;
           this._responseURL = response.url;
           this._state(2);
-          // a body an `abort()` cut off, or the network lost, rejects: the
-          // abort has said so already, and a lost one is an `error` (XHR
-          // 3.6.6, "process response end-of-body"). Left unhandled, a
-          // request Google's sign-in page aborts while its body is on the
-          // way was an uncaught `AbortError`.
-          return response.bytes().then(
-            (bytes: Uint8Array) => {
-              if (attempt !== this._attempt) return;
-              this._raw = bytes;
-              this._text = this._decode(bytes);
-              this._state(3);
-              const size = {
-                lengthComputable: true,
-                loaded: bytes.length,
-                total: bytes.length,
-              };
-              this._progress('progress', size);
-              clearTimer(timer);
-              this._state(4);
-              this._progress('load', size);
-              this._progress('loadend', size);
-            },
-            () => {
-              if (attempt !== this._attempt) return;
-              clearTimer(timer);
-              this._fail('error');
-            },
+          if (attempt !== this._attempt || this.readyState !== 2) {
+            return undefined;
+          }
+          // the body's length is what its header says, as it came, so a
+          // compressed body counts its compressed bytes (step 11.8)
+          const said = /^\s*(\d+)\s*$/.exec(
+            response.headers.get('content-length') ?? '',
           );
+          const total = said ? Number(said[1]) : 0;
+          const reader = response.body?.getReader?.();
+          const ended = () => this._receivedAll(attempt, total);
+          if (!reader) {
+            ended();
+            return undefined;
+          }
+          const chunks: Uint8Array[] = [];
+          let lastChunkAt = -Infinity;
+          const pump = (): Any =>
+            reader.read().then(
+              ({ done, value }: Any) => {
+                if (attempt !== this._attempt) {
+                  reader.cancel?.().catch?.(() => {});
+                  return undefined;
+                }
+                if (done) {
+                  ended();
+                  return undefined;
+                }
+                chunks.push(value);
+                this._raw = joinBytes(chunks);
+                this._text = this._decode(this._raw);
+                // a chunk is told at most every 50ms or so ("process
+                // response body chunk")
+                const at = now();
+                if (at - lastChunkAt >= 50) {
+                  lastChunkAt = at;
+                  if (this.readyState === 2) this._readyState = 3;
+                  this._state(3);
+                  if (attempt !== this._attempt) return undefined;
+                  this._toldLoaded = this._raw.length;
+                  this._progress('progress', {
+                    lengthComputable: total > 0,
+                    loaded: this._raw.length,
+                    total,
+                  });
+                  if (attempt !== this._attempt) return undefined;
+                }
+                return pump();
+              },
+              () => {
+                // a body an `abort()` cut off has been told of; a lost one
+                // is an `error` (XHR 3.6.6, "process response end-of-body"),
+                // and left unhandled it was an uncaught `AbortError`
+                if (attempt !== this._attempt) return;
+                this._fail('error');
+              },
+            );
+          return pump();
         },
         () => {
           if (attempt !== this._attempt) return;
-          clearTimer(timer);
-          this._fail('error');
+          this._fail(this._timedOut ? 'timeout' : 'error');
         },
       );
+    }
+    /** Whether the upload object had listeners as `send()` began, whether its
+     *  body is all sent, and whether the timeout ran out (XHR 3.6.6). */
+    _uploadHeard = false;
+    _uploadDone = true;
+    _timedOut = false;
+    _sentAt = 0;
+    _timer = 0;
+    /** How much of the body the last `progress` told of, -1 for none. */
+    _toldLoaded = -1;
+    /** The timeout counts from `send()` whenever it was set (XHR 3.5.4): set
+     *  again under way it is armed again for what is left, and set to what
+     *  has passed already it runs out at once. */
+    _armTimeout(): void {
+      clearTimer(this._timer);
+      this._timer = 0;
+      if (this._timeout <= 0 || !this._sent || this._sync) return;
+      const attempt = this._attempt;
+      const left = Math.max(0, this._timeout - (now() - this._sentAt));
+      this._timer = setTimer(
+        () => {
+          // what the network said while a long task held the thread is
+          // heard before the clock is believed
+          this._timer = setTimer(
+            () => {
+              if (attempt !== this._attempt || !this._sent) return;
+              this._timedOut = true;
+              this._attempt += 1;
+              this._controller?.abort();
+              this._controller = null;
+              this._fail('timeout');
+            },
+            0,
+            [],
+            false,
+          );
+        },
+        left,
+        [],
+        false,
+      );
+    }
+    /** "Handle response end-of-body" (XHR 3.6.6): the last progress, then
+     *  done, `load` and `loadend`. */
+    _receivedAll(attempt: number, total: number): void {
+      const loaded = this._raw.length;
+      const size = {
+        lengthComputable: total > 0,
+        loaded,
+        total,
+      };
+      // the last `progress`, unless a chunk's told these bytes already, as
+      // browsers have it: one `progress` for a body that came in one piece
+      if (this._toldLoaded !== loaded) {
+        this._progress('progress', size);
+        if (attempt !== this._attempt) return;
+      }
+      clearTimer(this._timer);
+      this._timer = 0;
+      this._sent = false;
+      this._controller = null;
+      xhrsUnderWay.delete(this);
+      this._state(4);
+      if (attempt !== this._attempt) return;
+      this._progress('load', size);
+      if (attempt !== this._attempt) return;
+      this._progress('loadend', size);
+    }
+    _uploadProgress(type: string, loaded: number, total: number): void {
+      const ev = new ProgressEvent(type, {
+        lengthComputable: total > 0,
+        loaded,
+        total,
+      });
+      ev.isTrusted = true;
+      dispatch(this._upload, ev);
     }
     /** `send()` of a synchronous request (XHR 3.6.6): this thread sleeps in
      *  the op, and on waking there is no `loadstart`, no progress and no state
@@ -36057,15 +36264,23 @@ export function installDom(
       this._progress('loadend', size);
     }
     abort(): void {
-      const under = this._sent && this.readyState !== 4;
+      // a request under way ends in `abort`; one done is let go of with no
+      // event at all (XHR 3.6.7)
+      const under =
+        (this.readyState === 1 && this._sent) ||
+        this.readyState === 2 ||
+        this.readyState === 3;
       this._attempt += 1;
       this._controller?.abort();
       this._controller = null;
       if (under) this._fail('abort');
-      // where it ends, after the events (XHR 3.6.7)
       if (this.readyState === 4) {
         this._readyState = 0;
         this._sent = false;
+        this._response = null;
+        this._status = 0;
+        this._statusText = '';
+        this._responseURL = '';
       }
     }
     getResponseHeader(name: Any): string | null {
@@ -36166,16 +36381,30 @@ export function installDom(
     get responseXML(): null {
       return null;
     }
-    /** The request failed, timed out or was aborted: done, and said so. */
+    /** The request failed, timed out or was aborted: XHR 3.6.6's "request
+     *  error steps", done, then the upload's events where its body was still
+     *  going, then the request's own. */
     _fail(type: 'error' | 'timeout' | 'abort'): void {
+      xhrsUnderWay.delete(this);
+      clearTimer(this._timer);
+      this._timer = 0;
+      this._sent = false;
       this._status = 0;
       this._statusText = '';
+      this._responseURL = '';
       this._response = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._state(4);
-      this._progress(type);
-      this._progress('loadend');
+      if (!this._uploadDone) {
+        this._uploadDone = true;
+        if (this._uploadHeard) {
+          this._uploadProgress(type, 0, 0);
+          this._uploadProgress('loadend', 0, 0);
+        }
+      }
+      this._progress(type, { loaded: 0, total: 0 });
+      this._progress('loadend', { loaded: 0, total: 0 });
     }
     _state(state: number): void {
       this._readyState = state;
@@ -36738,6 +36967,9 @@ export function installDom(
   const queueEntry = (entry: Any): void => {
     for (const observer of observers) {
       if (!observer._types.has(entry.entryType)) continue;
+      if (entry.entryType === 'event' && entry.duration < observer._threshold) {
+        continue;
+      }
       observer._queue.push(entry);
       if (observer._queue.length === 1) {
         Promise.resolve().then(() => observer._deliver());
@@ -36925,6 +37157,8 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'event',
+      'first-input',
       'largest-contentful-paint',
       'mark',
       'measure',
@@ -36933,6 +37167,9 @@ export function installDom(
     ];
     _fn: Any;
     _types = new Set<string>();
+    /** The least duration of an `event` entry this observer hears (Event
+     *  Timing 1, 3.3: 104 unless it said, and never under 16). */
+    _threshold = 104;
     _queue: Any[] = [];
     constructor(fn: Any) {
       if (typeof fn !== 'function') {
@@ -36946,14 +37183,22 @@ export function installDom(
       for (const type of options.entryTypes ?? [options.type]) {
         if (type !== undefined) this._types.add(str(type));
       }
+      if (options.type === 'event' && options.durationThreshold !== undefined) {
+        this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
+      }
       observers.add(this);
       if (options.buffered) {
         for (const entry of [
           ...entries,
+          ...eventBuffer,
           ...lcpEntries,
           ...resourceTiming.internals.buffer(),
         ]) {
-          if (this._types.has(entry.entryType)) this._queue.push(entry);
+          if (!this._types.has(entry.entryType)) continue;
+          if (entry.entryType === 'event' && entry.duration < this._threshold) {
+            continue;
+          }
+          this._queue.push(entry);
         }
         if (this._queue.length) Promise.resolve().then(() => this._deliver());
       }
@@ -36977,6 +37222,232 @@ export function installDom(
       }
     }
   }
+
+  /**
+   * Event Timing 1. A user's event of a kind it times (`TIMED_EVENTS`) is
+   * counted (`performance.eventCounts`) and timed as it is dispatched: from
+   * its time stamp, through its listeners, to the next rendering update,
+   * whose time ends it (`finishEventTimings`, from the frame), rounded to
+   * 8 ms. One of 16 ms or more is told to the observers whose threshold it
+   * meets, and kept for `buffered` from 104 ms, 150 at most; the first
+   * input — a key, a press with its release, a click no press made — is a
+   * `first-input` entry whatever it took. An event's interaction (4.4): a
+   * key's down, press and up share one, as a pointer's down, up and the
+   * click after do; a pointerdown is told only once its pointerup or its
+   * cancel says which, and a pointerup no down was held for has none.
+   */
+  const eventCounts = new Map<string, number>(
+    [...TIMED_EVENTS].map((type) => [type, 0]),
+  );
+  class EventCounts {
+    constructor(token?: Any) {
+      if (token !== eventCounts) throw new TypeError('Illegal constructor');
+    }
+    get size(): number {
+      return eventCounts.size;
+    }
+    get(key: Any): Any {
+      return eventCounts.get(str(key));
+    }
+    has(key: Any): boolean {
+      return eventCounts.has(str(key));
+    }
+    keys(): Any {
+      return eventCounts.keys();
+    }
+    values(): Any {
+      return eventCounts.values();
+    }
+    entries(): Any {
+      return eventCounts.entries();
+    }
+    forEach(fn: Any, thisArg?: Any): void {
+      for (const [key, value] of eventCounts)
+        fn.call(thisArg, value, key, this);
+    }
+    [Symbol.iterator](): Any {
+      return eventCounts.entries();
+    }
+  }
+  for (const name of [
+    'size',
+    'get',
+    'has',
+    'keys',
+    'values',
+    'entries',
+    'forEach',
+  ]) {
+    Object.defineProperty(EventCounts.prototype, name, { enumerable: true });
+  }
+  Object.defineProperty(EventCounts.prototype, Symbol.toStringTag, {
+    value: 'EventCounts',
+    configurable: true,
+  });
+  const eventCountsObject = new EventCounts(eventCounts);
+  /** The interactions so far (`interactionCount`), and the next one's id:
+   *  some number from 100, and 7 more each time, as Chromium counts. */
+  let interactions = 0;
+  let nextInteraction = 100 + Math.floor(Math.random() * 9900);
+  const newInteraction = (): number => {
+    interactions += 1;
+    const id = nextInteraction;
+    nextInteraction += 7;
+    return id;
+  };
+  interface EventTimed {
+    name: string;
+    target: Any;
+    startTime: number;
+    processingStart: number;
+    processingEnd: number;
+    cancelable: boolean;
+    duration: number;
+    paintTime: number;
+    interactionId: number;
+    /** A pointerdown waiting for its pointerup to say its interaction. */
+    held: boolean;
+    pointerId: number;
+  }
+  /** Timed since the last rendering update, which ends each. */
+  let eventsTimed: EventTimed[] = [];
+  /** Each key held down's interaction, by its code; the last key's. */
+  const keysDown = new Map<number, number>();
+  let lastKeyInteraction = 0;
+  /** Each pointer's pointerdown, held for its pointerup. */
+  const pointersDown = new Map<number, EventTimed>();
+  /** The interaction a click goes with: its pointerup's, until it comes. */
+  let clickInteraction = 0;
+  let firstInputTold = false;
+  const eventBuffer: Any[] = [];
+  const timedDispatch = (target: Any, event: Any): boolean => {
+    const type = event._type as string;
+    eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
+    const processingStart = now();
+    let result: boolean;
+    try {
+      result = dispatchNow(target, event);
+    } finally {
+      const timed: EventTimed = {
+        name: type,
+        target,
+        startTime: event._timeStamp,
+        processingStart,
+        processingEnd: now(),
+        cancelable: !!event._cancelable,
+        duration: 0,
+        paintTime: 0,
+        interactionId: 0,
+        held: false,
+        pointerId: Number(event.pointerId ?? 1),
+      };
+      interactionOf(timed, event);
+      eventsTimed.push(timed);
+      wantFrame();
+    }
+    return result;
+  };
+  /** Event Timing 1, 4.4, "compute interactionId". */
+  const interactionOf = (timed: EventTimed, event: Any): void => {
+    switch (timed.name) {
+      case 'keydown': {
+        const code = Number(event.keyCode ?? 0);
+        if (event.isComposing || code === 229) return;
+        const id = newInteraction();
+        keysDown.set(code, id);
+        timed.interactionId = lastKeyInteraction = id;
+        return;
+      }
+      case 'keypress':
+        timed.interactionId = lastKeyInteraction;
+        return;
+      case 'keyup': {
+        const code = Number(event.keyCode ?? 0);
+        timed.interactionId = keysDown.get(code) ?? 0;
+        keysDown.delete(code);
+        return;
+      }
+      case 'pointerdown':
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        timed.held = true;
+        // a pointerdown no pointerup came for is no interaction
+        releasePointer(timed.pointerId, 0);
+        pointersDown.set(timed.pointerId, timed);
+        return;
+      case 'pointerup': {
+        const down = pointersDown.get(timed.pointerId);
+        if (!down) return;
+        const id = newInteraction();
+        timed.interactionId = clickInteraction = id;
+        releasePointer(timed.pointerId, id);
+        return;
+      }
+      case 'pointercancel':
+        releasePointer(timed.pointerId, 0);
+        return;
+      case 'click':
+        // a click a key made goes with that key's interaction
+        timed.interactionId = clickInteraction || lastKeyInteraction;
+        clickInteraction = 0;
+        return;
+    }
+  };
+  /** A held pointerdown learns its interaction, and is told where its
+   *  rendering update has come. */
+  const releasePointer = (pointerId: number, id: number): void => {
+    const down = pointersDown.get(pointerId);
+    if (!down) return;
+    pointersDown.delete(pointerId);
+    down.interactionId = id;
+    down.held = false;
+    if (down.paintTime) tellEventTiming(down);
+  };
+  /** At a rendering update: each event timed since the last ends here. */
+  const finishEventTimings = (): void => {
+    if (!eventsTimed.length) return;
+    const at = now();
+    const timed = eventsTimed;
+    eventsTimed = [];
+    for (const one of timed) {
+      one.paintTime = at;
+      one.duration = Math.max(0, Math.round((at - one.startTime) / 8) * 8);
+      if (!one.held) tellEventTiming(one);
+    }
+  };
+  const tellEventTiming = (one: EventTimed): void => {
+    const target = one.target;
+    const make = (entryType: string): Any =>
+      resourceTiming.internals.eventTiming({
+        entryType,
+        name: one.name,
+        startTime: one.startTime,
+        duration: one.duration,
+        processingStart: one.processingStart,
+        processingEnd: one.processingEnd,
+        cancelable: one.cancelable,
+        paintTime: one.paintTime,
+        target: () =>
+          target?.isConnected && target.getRootNode?.() === target.ownerDocument
+            ? target
+            : null,
+        interactionId: () => one.interactionId,
+      });
+    if (
+      !firstInputTold &&
+      (one.name === 'keydown' ||
+        one.name === 'pointerdown' ||
+        (one.name === 'click' && !one.interactionId))
+    ) {
+      firstInputTold = true;
+      noteEntry(make('first-input'));
+    }
+    if (one.duration < 16) return;
+    const entry = make('event');
+    if (one.duration >= 104 && eventBuffer.length < 150) {
+      eventBuffer.push(entry);
+    }
+    queueEntry(entry);
+  };
 
   /** UTF-8, as `TextEncoder` writes it: a lone surrogate is U+FFFD. */
   const utf8Of = (code: number, out: number[]): void => {
@@ -38861,6 +39332,9 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    // Event Timing 1's (`[Exposed=Window]`)
+    'PerformanceEventTiming',
+    'EventCounts',
     'LargestContentfulPaint',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
@@ -53643,6 +54117,25 @@ export function installDom(
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
     define(name, value);
   }
+  // Event Timing 1's members of `Performance` (3.4, 3.5)
+  define('EventCounts', EventCounts);
+  for (const [name, get] of [
+    ['eventCounts', () => eventCountsObject],
+    ['interactionCount', () => interactions],
+  ] as const) {
+    Object.defineProperty(
+      (resourceTiming.interfaces.Performance as Any).prototype,
+      name,
+      {
+        get(this: Any) {
+          if (workerGlobal) return undefined;
+          return get();
+        },
+        enumerable: true,
+        configurable: true,
+      },
+    );
+  }
   /** Navigation Timing 1's `PerformanceTiming`, from the page's
    *  navigation entry: each time since the epoch, and 0 for what has not
    *  happened. */
@@ -54085,6 +54578,24 @@ export function installDom(
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
+    // and the document's fetches: an `XMLHttpRequest` under way hears
+    // `abort` in a task of its own, which an `open()` before it takes back
+    // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)
+    for (const xhr of xhrsUnderWay) {
+      xhrsUnderWay.delete(xhr);
+      xhr._attempt += 1;
+      const attempt = xhr._attempt;
+      xhr._controller?.abort();
+      xhr._controller = null;
+      setTimer(
+        () => {
+          if (xhr._attempt === attempt && xhr._sent) xhr._fail('abort');
+        },
+        0,
+        [],
+        false,
+      );
+    }
   });
   /** CSSOM View, `resizeTo` / `resizeBy`: the window's content size at
    *  once, and a `resize` at the next frame. A view transition under way is skipped at its next
