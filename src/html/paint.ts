@@ -49,7 +49,7 @@ import {
   NO_DECORATION_INSET,
 } from './css/decoration-inset.js';
 import type { TextRun } from '../richtext/index.js';
-import { gaugeOf } from './controls.js';
+import { gaugeFlow, gaugeOf } from './controls.js';
 import { controlValue } from './form.js';
 import {
   AUTO,
@@ -6609,10 +6609,7 @@ function paintContent(
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
   // image, a drawing, a canvas and a video undrawn
-  if (
-    box.style.contentVisibility === 'hidden' &&
-    contained(box, CONTAIN_SIZE)
-  ) {
+  if (box.style.skipsContents && contained(box, CONTAIN_SIZE)) {
     if (box.style.outlineStyle !== 'none') paintOutline(ctx, box, options);
     return;
   }
@@ -17522,20 +17519,37 @@ function paintGauge(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const h = box.contentHeight;
   if (w <= 0 || h <= 0) return;
   const meter = gauge.region !== undefined;
-  const fill = (x: number, width: number, stops: readonly string[]) => {
-    if (width <= 0) return;
+  // along its inline axis, from its start: down the box where its own
+  // writing mode is vertical and no frame's turn takes it there already
+  // (`gaugeFlow`), and from the far end in `rtl` and up `sideways-lr`
+  const style = box.style;
+  const flow =
+    framed.any && quarterTurnsOf(box) % 2
+      ? style.direction === 'rtl'
+        ? 'row-reverse'
+        : 'row'
+      : gaugeFlow(style.writingMode, style.direction);
+  const down = flow === 'column' || flow === 'column-reverse';
+  const length = down ? h : w;
+  const fill = (from: number, span: number, stops: readonly string[]) => {
+    if (span <= 0) return;
     if (stops.length > 1 && ctx.createLinearGradient) {
-      const g = ctx.createLinearGradient(0, top, 0, top + h);
+      // the gradient runs across the bar, top to bottom on a level one
+      const g = down
+        ? ctx.createLinearGradient(left, 0, left + w, 0)
+        : ctx.createLinearGradient(0, top, 0, top + h);
       METER_STOPS.forEach((at, i) => g.addColorStop(at, stops[i]));
       ctx.fillStyle = g as unknown as string;
     } else ctx.fillStyle = stops[0];
-    ctx.fillRect(x, top, width, h);
+    if (down) ctx.fillRect(left, from, w, span);
+    else ctx.fillRect(from, top, span, h);
   };
-  fill(left, w, meter ? METER_BAR : ['#808080']);
+  fill(down ? top : left, length, meter ? METER_BAR : ['#808080']);
   if (gauge.share === null) return;
-  const value = w * gauge.share;
-  const x = box.style.direction === 'rtl' ? left + w - value : left;
-  fill(x, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
+  const value = length * gauge.share;
+  const start = down ? top : left;
+  const from = flow.endsWith('reverse') ? start + length - value : start;
+  fill(from, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
 }
 
 /**

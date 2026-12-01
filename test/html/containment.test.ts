@@ -1215,6 +1215,29 @@ test('a stop in a rounded box an overlay clips is cut to the overlay', async () 
   );
 });
 
+test('content-visibility: auto skips what it holds far from the viewport, and lays out what it holds near it', async () => {
+  // CSS Containment 2, 4.1: an element not relevant to the user skips its
+  // contents under size containment, as `hidden` does, decided from where
+  // its first layout puts it; one near the viewport is laid out whole
+  const { node } = await render(
+    '<style>body{margin:0}.cv{content-visibility:auto;' +
+      'contain-intrinsic-size:50px 100px}i{display:block;height:10px}' +
+      '.spacer{height:3000px}</style>' +
+      '<div id="near" class="cv"><i id="a"></i></div>' +
+      '<div class="spacer"></div>' +
+      '<div id="far" class="cv"><i id="b"></i></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'near').height, 10);
+  assert.strictEqual(boxOf(el, 'far').height, 100);
+  assert.strictEqual(boxOf(el, 'far').y, 3010);
+  // what it skips has no box, and a page's read of it is laid out apart
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'far')!)!.contain,
+    'none',
+  );
+});
+
 scriptTest(
   'contain-intrinsic-size: auto stands for the last remembered size under size containment',
   async () => {

@@ -1964,6 +1964,17 @@ whatever its parent's style came to, so everything under it is styled again
 (`sameContainer`, `_newContainers`). Anything new a query finds a container by
 joins `sameContainer`.
 
+**A page's read of a style answers for an animation it sought around the
+element** (`_settleSoughtAround`). A seek, and a script's animation, is
+worked out at once for the element itself (`_styledNow`), and the frame it
+asks for comes later; a query of a container around the element reads the
+container's laid-out size and its custom properties, so a container sought
+since its last style whose style now lays out otherwise, or holds other
+custom properties, is styled and laid out again before the read.
+**Anything new a page reads of an element's style asks it first**, as
+`computedStyle` and `customProperty` do, or a query under a container whose
+animation the page moved answers for where the animation was.
+
 **Form controls are real widgets, mounted beside the element.** `<Flow>`'s
 escape hatch, and the same reason: a drawn control takes no focus, says
 nothing to an assistive technology, blinks no caret and opens no menu. The
