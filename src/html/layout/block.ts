@@ -149,6 +149,7 @@ import {
   rowGridOf,
   stripShiftOf,
   columnsAround,
+  cutRowsNested,
   spannerRow,
   isSpanner,
   containingParent,
@@ -5798,6 +5799,8 @@ function layoutRows(
     spanners[spanners.length - 1].marginBottom = 0;
     margin = 0;
   }
+  // in another's columns, cut where they end (`cutRowsNested`)
+  cutRowsNested(box, spanners, limit, y);
   return y + (margin ?? 0) - top;
 }
 

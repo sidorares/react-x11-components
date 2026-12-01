@@ -1318,6 +1318,45 @@ test('a forced break after an item beside another belongs to the row, and goes o
   assert.strictEqual(COLUMN_PIECES.get(b as never), undefined, 'not cut');
 });
 
+metric(
+  'a multicol container with spanners, in another’s columns, is cut where they end, and so is a spanner a column’s foot falls in',
+  async () => {
+    // as Chromium has it: three spanners, 60, 60 and 80px, fill two columns
+    // 100px tall, the second cut at the first column's foot
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}.s{column-span:all;' +
+        'background:#00ff00}</style>' +
+        '<div style="columns:2;width:100px;height:100px;column-fill:auto;' +
+        'column-gap:0;background:#ff0000"><div style="columns:2;column-gap:0">' +
+        '<div class="s" style="height:60px"></div>' +
+        '<div class="s" id="cut" style="height:60px"></div>' +
+        '<div class="s" style="height:80px"></div></div></div>',
+    );
+    const pieces = (
+      COLUMN_PIECES.get(boxOf(view(node), 'cut') as never) ?? []
+    ).map((p) => [p.width, p.height]);
+    assert.deepStrictEqual(pieces, [
+      [50, 40],
+      [50, 20],
+    ]);
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    for (const [x, y] of [
+      [25, 10],
+      [25, 90],
+      [75, 10],
+      [75, 95],
+    ]) {
+      const [r, g] = await pixelsIn(result.ctx, {
+        x: abs.x + x,
+        y: abs.y + y,
+        width: 1,
+        height: 1,
+      });
+      assert.deepStrictEqual([r, g], [0, 255], `${x}, ${y}`);
+    }
+  },
+);
+
 test('what is positioned in a box that spans the columns, and in nothing in it, is positioned in the container', async () => {
   // CSS Multi-column 1, 6: a spanner's containing block is the multicol
   // container, past the boxes it is laid out through; and its offset

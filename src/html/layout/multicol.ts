@@ -2446,6 +2446,70 @@ export const stripReach = {
  *  strip (`moveNested`). */
 const NESTED_ROWS = new WeakSet<Box>();
 
+/**
+ * A multicol container in another's columns whose own are in rows a
+ * spanner makes (`layoutRows`): broken by those columns as one whose rows
+ * they cut is (`NESTED_ROWS`), where it has no height of its own to fill
+ * and what is around it lets it, and each spanner a column's foot falls
+ * inside cut there, a piece in each column it reaches, as a block a
+ * column break falls inside is (CSS Multi-column 1, 8.1). What the rows
+ * hold is moved by the column each starts in (`moveNested`). A row of
+ * columns that a column's foot falls inside is not cut, and goes on in the
+ * column it starts in (WPT's css-multicol/spanner-fragmentation-000 to
+ * -003 have none).
+ */
+export function cutRowsNested(
+  box: Box,
+  spanners: readonly Box[],
+  limit: number,
+  bottom: number,
+): void {
+  const outer = columnsAround.current;
+  NESTED_ROWS.delete(box);
+  ROWS_CUT.delete(box);
+  // what a layout before cut, which this one may not
+  if (columned.any)
+    for (const spanner of spanners) COLUMN_PIECES.delete(spanner);
+  if (
+    outer === null ||
+    Number.isFinite(limit) ||
+    box.parent?.kind !== 'block' ||
+    box.isFloat ||
+    box.outOfFlow ||
+    wholeBetween(box, outer.box)
+  ) {
+    return;
+  }
+  const { base, height } = outer;
+  if (!(height >= 1)) return;
+  // the column feet down the strip the container reaches past
+  const foot = (y: number): number =>
+    base + (Math.floor((y - base + EPS) / height) + 1) * height;
+  if (foot(box.contentY) >= bottom - EPS) return;
+  NESTED_ROWS.add(box);
+  ROWS_CUT.add(box);
+  for (const spanner of spanners) {
+    const top = spanner.y;
+    const end = top + spanner.height;
+    if (foot(top) >= end - EPS) continue;
+    const pieces: ColumnPiece[] = [];
+    for (let y = top; y < end - EPS && pieces.length < MOST_COLUMNS;) {
+      const next = Math.min(end, foot(y));
+      pieces.push({
+        x: spanner.x,
+        y,
+        width: spanner.width,
+        height: next - y,
+        wholeY: top,
+        wholeHeight: spanner.height,
+      });
+      y = next;
+    }
+    COLUMN_PIECES.set(spanner, pieces);
+    columned.any = true;
+  }
+}
+
 /** The multicol containers whose rows the columns about them cut, however
  *  few of those rows their flow fills: what is out of their flow may reach
  *  further (`intoOuterColumns`). */
