@@ -10281,18 +10281,20 @@ export function installDom(
     // page's (HTML 2.4.1)
     get baseURI(): string {
       const doc = this.ownerDocument ?? this;
-      // a document at a URL of its own, `parseHTMLUnsafe`'s: its `<base>`
+      // a document at a URL of its own, `parseHTMLUnsafe`'s, or a synthetic
+      // one's `about:blank`, which has no about base URL: its `<base>`
       // against it, or it (HTML 2.4.1, "document base URL")
-      if (doc._ownUrl !== undefined) {
+      const own = doc._ownUrl ?? (doc._blank ? 'about:blank' : undefined);
+      if (own !== undefined) {
         const href = doc.querySelector?.('base[href]')?.getAttribute('href');
         if (href != null) {
           try {
-            return encodingParse(str(href), doc._ownUrl, doc);
+            return encodingParse(str(href), own, doc);
           } catch {
             // no URL, and the fallback
           }
         }
-        return doc._ownUrl;
+        return own;
       }
       return String(call('base', doc === document ? 0 : doc._id));
     }
