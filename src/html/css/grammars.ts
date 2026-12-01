@@ -592,6 +592,24 @@ function aspectRatio(word: string): string | null {
   return auto ? `auto ${ratio}` : ratio;
 }
 
+/** `quotes` (CSS Generated Content 3, 2.1): `none`, `auto`,
+ *  `match-parent`, or strings in pairs, each written back quoted. */
+function quotes(word: string): string | null {
+  const lower = word.toLowerCase();
+  if (lower === 'none' || lower === 'auto' || lower === 'match-parent') {
+    return lower;
+  }
+  const out: string[] = [];
+  let rest = word;
+  while (rest) {
+    const read = readString(rest);
+    if (!read) return null;
+    out.push(stringText(read.value));
+    rest = rest.slice(read.end).trimStart();
+  }
+  return out.length && out.length % 2 === 0 ? out.join(' ') : null;
+}
+
 const INTEGER = /^[+-]?\d+$/;
 
 /** A `<custom-ident>`, escapes and all. */
@@ -702,6 +720,7 @@ export const GRAMMARS: Readonly<
   'column-width': columnWidth,
   columns,
   'column-span': columnSpan,
+  quotes,
   'counter-reset': counters('0', true),
   'counter-increment': counters('1', false),
   'counter-set': counters('0', false),
