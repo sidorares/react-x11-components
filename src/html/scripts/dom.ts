@@ -54908,11 +54908,7 @@ export function installDom(
       // any is fetched (HTML 10.3.4, "import scripts into worker global
       // scope", step 2)
       const texts = urls.map((u: Any) =>
-        trustedString(
-          u,
-          'TrustedScriptURL',
-          'WorkerGlobalScope importScripts',
-        ),
+        trustedString(u, 'TrustedScriptURL', 'WorkerGlobalScope importScripts'),
       );
       for (const text of texts) {
         const href = new URL(text, workerLocation!.href).href;

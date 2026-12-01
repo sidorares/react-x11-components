@@ -5963,6 +5963,17 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A string a sink compiles or loads as script goes through `comply`**
+  (`trusted-types.ts`), the one check Trusted Types have: a timer's string
+  handler, `Function` and its async and generator kin (`guardConstructor`
+  in `csp-page.ts`), a worker's script and `importScripts`, a service
+  worker's `register`, and a `javascript:` navigation (`javascriptUrl`,
+  which the default policy may rewrite) as much as `innerHTML`. Each is
+  named the sink the specification names, which is what a violation's
+  sample and the default policy are told. A TrustedScript is read for what
+  it holds and never through its `toString`. **Anything new that takes a
+  string as script or as a script's URL asks `comply` first**, or a page
+  under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between
