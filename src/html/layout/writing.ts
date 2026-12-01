@@ -474,8 +474,6 @@ export function framedStyle(
   out.maxHeightSize = style.maxWidthSize;
   out.containIntrinsicWidth = style.containIntrinsicHeight;
   out.containIntrinsicHeight = style.containIntrinsicWidth;
-  out.containIntrinsicAutoWidth = style.containIntrinsicAutoHeight;
-  out.containIntrinsicAutoHeight = style.containIntrinsicAutoWidth;
   out.overflowX = style.overflowY;
   out.overflowY = style.overflowX;
   // a table's spacing is across its columns and then down its rows, in its
