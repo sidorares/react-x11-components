@@ -13977,6 +13977,41 @@ metric(
 );
 
 metric(
+  'an event timing entry’s target is the shadow host the event is retargeted to',
+  async () => {
+    // Event Timing 1, 4.3: the target retargeted against the document, so a
+    // press on a button in a shadow tree reads as its host, not null
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>';" +
+        'var done = false;' +
+        'function report() {' +
+        '  var fi = performance.getEntriesByType("first-input")[0];' +
+        '  if (done || !fi) return;' +
+        '  done = true;' +
+        "  document.getElementById('out').textContent = fi.name + ' ' + (fi.target === h);" +
+        '}' +
+        'new PerformanceObserver(report).observe({ type: "first-input" });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    await act(async () => {
+      const dx = rect.x + 5 - node.abs.width / 2;
+      const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'pointerdown true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
