@@ -159,6 +159,21 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
+  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
+  const out = await inPage(
+    `var before = document.styleSheets.length, seen = [];
+     var link = document.createElement('link');
+     link.href = 'data:text/css,'; document.head.append(link);
+     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
+       function (rel) {
+         link.rel = rel; seen.push(document.styleSheets.length - before);
+       });
+     return seen;`,
+  );
+  assert.deepEqual(out, [0, 1, 1]);
+});
+
 test('only an HTML element hosts a shadow root', async () => {
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
@@ -488,21 +503,6 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     ['moved true', 'plain out', 'plain in'],
     false,
   ]);
-});
-
-test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
-  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
-  const out = await inPage(
-    `var before = document.styleSheets.length, seen = [];
-     var link = document.createElement('link');
-     link.href = 'data:text/css,'; document.head.append(link);
-     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
-       function (rel) {
-         link.rel = rel; seen.push(document.styleSheets.length - before);
-       });
-     return seen;`,
-  );
-  assert.deepEqual(out, [0, 1, 1]);
 });
 
 test('an element named for a property of Object.prototype is an element like any', async () => {
