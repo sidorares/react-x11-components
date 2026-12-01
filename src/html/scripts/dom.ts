@@ -414,6 +414,8 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
+    'contentVisibility',
+    'rememberSizes',
     'offset',
     'computed',
     'computedShorthands',
@@ -1250,6 +1252,19 @@ export function installDom(
     }
     get persisted(): boolean {
       return this._persisted;
+    }
+  }
+  /** `contentvisibilityautostatechange` (CSS Containment 2, 4.1.2): a
+   *  `content-visibility: auto` element started or stopped skipping what
+   *  it holds. */
+  class ContentVisibilityAutoStateChangeEvent extends Event {
+    declare _skipped: boolean;
+    constructor(type: string, init: Any = {}) {
+      super(type, init);
+      keptBy(this, '_skipped', !!init?.skipped);
+    }
+    get skipped(): boolean {
+      return this._skipped;
     }
   }
   /** `storage` (HTML 12.2.4): what another document of the origin changed
@@ -12203,6 +12218,10 @@ export function installDom(
       quiet: boolean,
       behavior?: Any,
     ): void {
+      // what a `content-visibility: auto` element skips is laid out to be
+      // scrolled to, and the element relevant to the user (CSS Containment
+      // 2, 4.1.1)
+      call('revealSkipped', this._id);
       const place = (
         how: string,
         top: number,
@@ -18670,6 +18689,124 @@ export function installDom(
       data[o + 2] = toLinear ? b * 255 : encoded(b);
     }
   };
+  /** A half float's precision, where the runtime has one, else a float's. */
+  const halfRound: (x: number) => number =
+    typeof (Math as Any).f16round === 'function'
+      ? (Math as Any).f16round
+      : Math.fround;
+  /** An encoded channel, 0 to 1 and past either end, as linear light: the
+   *  transfer function extended to negative values by symmetry, as an
+   *  extended-range canvas has it (CSS Color 4, 10.2). */
+  const linearExtended = (c: number): number => {
+    const a = Math.abs(c);
+    const l = a <= 0.04045 ? a / 12.92 : ((a + 0.055) / 1.055) ** 2.4;
+    return c < 0 ? -l : l;
+  };
+  const encodedExtended = (x: number): number => {
+    const a = Math.abs(x);
+    const e = a <= 0.0031308 ? 12.92 * a : 1.055 * a ** (1 / 2.4) - 0.055;
+    return x < 0 ? -e : e;
+  };
+  /** One colour's three channels, 0 to 1 and unclamped, from one
+   *  predefined colour space into another, in place (`convertPixels`'s
+   *  arithmetic, with nothing clipped). */
+  const convertColour = (rgb: number[], from: string, to: string): void => {
+    if (from === to) return;
+    const p3 = (space: string) => space.startsWith('display-p3');
+    let [r, g, b] = from.endsWith('-linear') ? rgb : rgb.map(linearExtended);
+    const m = p3(from) === p3(to) ? null : p3(from) ? P3_TO_SRGB : SRGB_TO_P3;
+    if (m) {
+      [r, g, b] = [
+        m[0] * r + m[1] * g + m[2] * b,
+        m[3] * r + m[4] * g + m[5] * b,
+        m[6] * r + m[7] * g + m[8] * b,
+      ];
+    }
+    const out = to.endsWith('-linear')
+      ? [r, g, b]
+      : [r, g, b].map(encodedExtended);
+    rgb[0] = out[0];
+    rgb[1] = out[1];
+    rgb[2] = out[2];
+  };
+  /**
+   * What a `float16` context keeps of what is put in it (HTML 4.12.5.1.1:
+   * its bitmap's channels are half floats, unclamped): the image's pixels
+   * in the canvas's space, at that precision, beside the bytes the canvas
+   * is drawn from (`CanvasState.wide`).
+   */
+  const putWide = (
+    state: CanvasState,
+    image: Any,
+    space: string,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    ox: number,
+    oy: number,
+  ): void => {
+    const n = state.width * state.height * 4;
+    const f = new Float32Array(n);
+    for (let i = 3; i < n; i += 4) f[i] = NaN;
+    const data = image.data;
+    const bytes = data instanceof Uint8ClampedArray;
+    const rgb = [0, 0, 0];
+    for (let row = y0; row < y1; row += 1) {
+      for (let col = x0; col < x1; col += 1) {
+        const from = (row * image.width + col) * 4;
+        const to = ((row + oy) * state.width + col + ox) * 4;
+        for (let k = 0; k < 3; k += 1) {
+          rgb[k] = bytes ? data[from + k] / 255 : Number(data[from + k]);
+        }
+        convertColour(rgb, image.colorSpace, space);
+        f[to] = halfRound(rgb[0]);
+        f[to + 1] = halfRound(rgb[1]);
+        f[to + 2] = halfRound(rgb[2]);
+        f[to + 3] = bytes ? data[from + 3] / 255 : Number(data[from + 3]);
+      }
+    }
+    state.wide = { of: state.data, f };
+  };
+  /** What `putWide` kept, read back into an `ImageData` of bytes in the
+   *  space it asks for, where it is still the canvas's. */
+  const readWide = (
+    state: CanvasState,
+    out: Any,
+    space: string,
+    into: string,
+    x: number,
+    y: number,
+  ): void => {
+    const wide = state.wide;
+    if (
+      !wide ||
+      wide.of !== state.data ||
+      !(out.data instanceof Uint8ClampedArray)
+    ) {
+      return;
+    }
+    const rgb = [0, 0, 0];
+    for (let row = 0; row < out.height; row += 1) {
+      const py = y + row;
+      if (py < 0 || py >= state.height) continue;
+      for (let col = 0; col < out.width; col += 1) {
+        const px = x + col;
+        if (px < 0 || px >= state.width) continue;
+        const from = (py * state.width + px) * 4;
+        if (Number.isNaN(wide.f[from + 3])) continue;
+        rgb[0] = wide.f[from];
+        rgb[1] = wide.f[from + 1];
+        rgb[2] = wide.f[from + 2];
+        convertColour(rgb, space, into);
+        const to = (row * out.width + col) * 4;
+        out.data[to] = Math.round(rgb[0] * 255);
+        out.data[to + 1] = Math.round(rgb[1] * 255);
+        out.data[to + 2] = Math.round(rgb[2] * 255);
+        out.data[to + 3] = Math.round(wide.f[from + 3] * 255);
+      }
+    }
+  };
   /** The colour space a source of pixels is in: a canvas's context's, and
    *  sRGB for an image, a video and an `ImageBitmap`. */
   const spaceOf = (source: Any): string => {
@@ -18896,6 +19033,12 @@ export function installDom(
     /** Whether its 2d context was made with `alpha: false` (HTML
      *  4.12.5.1.1): every pixel is opaque, black where nothing is drawn. */
     opaque?: boolean;
+    /** What a `float16` context's `putImageData` put, as the canvas's
+     *  space has it unclamped and at half-float precision, four floats a
+     *  pixel and a NaN alpha where nothing was put (`putWide`): what
+     *  `getImageData` reads back there, as long as nothing else drew. The
+     *  bitmap itself is bytes; this is the part of it a page can tell. */
+    wide?: { of: Uint8ClampedArray; f: Float32Array } | null;
     /** SPIKE: commands for the host's native context, where there is one. */
     rec?: Any[][] | null;
     nid?: number;
@@ -19225,6 +19368,8 @@ export function installDom(
     x1: number,
     y1: number,
   ): void => {
+    // what was put at float precision is what is there no more
+    state.wide = null;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
@@ -20091,6 +20236,7 @@ export function installDom(
         );
       }
       convertPixels(out.data, space, into);
+      readWide(state, out, space, into, x, y);
       return out;
     }
     putImageData(
@@ -20147,6 +20293,7 @@ export function installDom(
       const x1 = Math.min(x + w, state.width - ox);
       const y1 = Math.min(y + h, state.height - oy);
       if (x1 <= x0 || y1 <= y0) return;
+      const given = image;
       // an image of another colour space is put as the canvas stores it
       if (image.colorSpace !== this._settings.colorSpace) {
         const data = new Uint8ClampedArray(image.data);
@@ -20200,6 +20347,19 @@ export function installDom(
         );
       }
       markCanvas(this._canvas, state, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+      if (this._settings.colorType === 'float16') {
+        putWide(
+          state,
+          given,
+          this._settings.colorSpace,
+          x0,
+          y0,
+          x1,
+          y1,
+          ox,
+          oy,
+        );
+      }
     }
     drawImage(source: Any, ...args: Any[]): void {
       const where = `Failed to execute 'drawImage' on '${
@@ -20615,13 +20775,22 @@ export function installDom(
       const raw = call(
         'canvasFilterRun',
         this._state.filter,
-        `${w},${h},${this._state[FONT_SIZE]}`,
+        // and where the layer is on which canvas, for a `url()`'s
+        // `<filter>`: an `OffscreenCanvas` is in no document to have one
+        `${w},${h},${this._state[FONT_SIZE]},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${x0},${y0},${width},${height}`,
         base64OfBytes(new Uint8Array(part.buffer)),
       );
+      // what it drew tells what no page may read, so the canvas is no
+      // longer origin-clean (`_canvasFilterSteps`)
+      if (typeof raw === 'string' && raw.startsWith('!')) {
+        state.tainted = true;
+      }
       const filtered =
         typeof raw === 'string'
           ? (() => {
-              const b = bytesOfBase64(raw);
+              const b = bytesOfBase64(raw.replace(/^!/, ''));
               return new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
             })()
           : part;
@@ -31843,6 +32012,7 @@ export function installDom(
     'beforeinput',
     'beforetoggle',
     'cancel',
+    'contentvisibilityautostatechange',
     'keydown',
     'keyup',
     'keypress',
@@ -43099,6 +43269,10 @@ export function installDom(
    * the answer moved (`DomHost.renderingMoved`).
    */
   const updateIntersections = (time: number): void => {
+    // which `content-visibility: auto` elements are relevant to the user is
+    // decided at the same step as the intersections (CSS Containment 2,
+    // 4.1.1)
+    call('contentVisibility');
     if (!intersecting.size) {
       if (intersectionsAsked) {
         intersectionsAsked = false;
@@ -43345,6 +43519,9 @@ export function installDom(
    * is what moves the boxes.
    */
   const updateResizeObservers = (): void => {
+    // the last remembered sizes are taken at the same step (CSS Sizing 4,
+    // 5.4), and only where a style has asked for one
+    call('rememberSizes');
     if (!resizing.size) {
       if (resizeLooked) {
         resizeLooked = '';
@@ -51776,6 +51953,7 @@ export function installDom(
     ErrorEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    ContentVisibilityAutoStateChangeEvent,
     StorageEvent,
     CookieStore,
     BeforeUnloadEvent,
@@ -56318,6 +56496,14 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'contentvisibilityautostatechange') {
+        const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
+          skipped: e.name === 'skipped',
+        });
+        change.isTrusted = true;
+        dispatch(target, change);
+        continue;
+      }
       const ev = String(e.type).startsWith('animation')
         ? new AnimationEvent(e.type, {
             bubbles: true,

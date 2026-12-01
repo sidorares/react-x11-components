@@ -1964,6 +1964,17 @@ whatever its parent's style came to, so everything under it is styled again
 (`sameContainer`, `_newContainers`). Anything new a query finds a container by
 joins `sameContainer`.
 
+**A page's read of a style answers for an animation it sought around the
+element** (`_settleSoughtAround`). A seek, and a script's animation, is
+worked out at once for the element itself (`_styledNow`), and the frame it
+asks for comes later; a query of a container around the element reads the
+container's laid-out size and its custom properties, so a container sought
+since its last style whose style now lays out otherwise, or holds other
+custom properties, is styled and laid out again before the read.
+**Anything new a page reads of an element's style asks it first**, as
+`computedStyle` and `customProperty` do, or a query under a container whose
+animation the page moved answers for where the animation was.
+
 **Form controls are real widgets, mounted beside the element.** `<Flow>`'s
 escape hatch, and the same reason: a drawn control takes no focus, says
 nothing to an assistive technology, blinks no caret and opens no menu. The
@@ -2247,6 +2258,26 @@ box over one, and keeps the others' last answers while they have not moved
 (`_covered`): asked of all of them, a page of three hundred fields in
 cards under a fixed header paid a millisecond more at every frame of a
 scroll.
+
+**A last remembered size is the element's, and only the resize step takes
+it** (`layout/remembered.ts`, CSS Sizing 4, 5.4). `contain-intrinsic-size:
+auto` keeps a flag beside each length (`containIntrinsicAutoWidth`), and a
+layout reads the length through `intrinsicContained`, which answers the size
+the element remembers that way, logical by its writing mode against the
+frames' turns, and only while `content-visibility` skips the box's contents:
+under `contain: size` alone the length stands (WPT's `auto-012`). The size is
+taken at the page's resize step (the `rememberSizes` op, before the observers),
+or after a paint in a document whose scripts do not run, from a box laid out
+with its contents, under `contain: size` too (`auto-011`), but never while
+they are skipped, which would remember the placeholder. A document whose
+scripts run takes nothing at a paint: one before its first animation frame
+callbacks is too early (`auto-008`). Three things are load-bearing. **Anything new that reads
+`containIntrinsicWidth` or `-Height` for a layout reads it through
+`intrinsicContained`**, or a box skipped off screen collapses to its
+placeholder. **A box whose style has no `auto` forgets as it is read**: Blink
+drops it as the style comes to the box, which WPT's `auto-006` holds. And
+**what is kept is a `WeakMap` beside a `Set` the step prunes** of elements
+that left their document, which is all that keeps it from growing.
 
 **What `content-visibility: hidden` holds has no boxes.** The builder makes
 none of it where size containment applies to the box (`containmentApplies`,
@@ -2939,6 +2970,17 @@ taking a document over does (`adopt`: nobody was told while no view drew
 it) and a script cut in the middle of an op (`interrupted`). A list that
 leaves a change to a drawing out draws it as it was: that is `refresh`'s
 contract, which says the list has every change.
+
+**What a box names by a `url(#id)` is drawn for the box, and a change in it
+reaches no box** (`inReferencedResource`, in `touchDocument`). A
+`<clipPath>`, a `<mask>` or a `<filter>` is in a drawing of its own, often
+of no size, and a refresh told of a change in one restyled, built and
+repainted that drawing alone: the box that names it kept what it was clipped
+or masked to before. So a change in or at one of them repaints what is drawn
+of every such reference (`_imagePainted`). **Anything new a box draws for
+itself from an element elsewhere in the document joins
+`REFERENCED_RESOURCES`**, or a script's change to that element shows only
+at the next paint something else asks for.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
@@ -4829,6 +4871,17 @@ blockable, since its destination is no image's. **Anything new that sends a
 secure document's request holds each hop to Mixed Content, and says which
 element asked.**
 
+**What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
+"fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or
+an import a `<link>`'s or an `@import`'s sheet names is asked for with the
+sheet's URL as its `referrer`, under the policy the sheet's own response
+said in `Referrer-Policy` (`sheetReferrerPolicy`), else the default policy,
+never its document's. A `<style>`'s, and a `style` attribute's, are the
+document's. So **a host that answers a stylesheet hands back its `headers`**,
+or every sheet is of the default policy, and **anything new that asks for
+what a sheet names goes through the node's `ask`**, which is the one place
+that looks the URL up.
+
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
 real child window on X11, so the pointer decides who gets a key: X hands it
@@ -5640,6 +5693,22 @@ closes a way out a DOM binding opens by accident:
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
   where there is a filter.
+  A `url()` in the list is compiled by the host for the layer
+  (`_canvasFilterSteps`): the `<filter>` it names in the canvas's node
+  document, connected or not, in the canvas's coordinates with the canvas
+  for its bounding box, and one that names none has the whole list
+  ignored, as an `OffscreenCanvas`'s always does. **A `<filter>` in a link
+  that draws in `currentColor` taints the canvas**: a link's colour is its
+  `:visited` one or its `:link` one, which the UA sheet has apart, so what
+  it drew would tell where the user has been; the run says so with its
+  answer (`'!'`), and anything new a filter can read of a link's state
+  taints the same way.
+  **A `float16` canvas keeps what `putImageData` put past its gamut**
+  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
+  floats beside it are what `getImageData` reads back there, unclamped and
+  at half-float precision, until anything else draws. `markCanvas` drops
+  them, so **anything new that writes a canvas's bytes goes through
+  `markCanvas`**, or a page reads back what it put before the draw.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -8046,7 +8115,19 @@ cascade computes the style again with each such value at the animation
 origin (`transitionedCustom`), and lays the other fields in transition over
 that: a `width: var(--w)` runs as `--w` does. **Anything new the timeline
 notes by a style is carried to that second style in
-`transferTransitioned`**, or it is noted of a style nothing keeps.
+`transferTransitioned`**, or it is noted of a style nothing keeps. A
+`font-size` in transition is computed again the same way, as a computed
+declaration there, since every `em`, `ex` and `lh` of the element, and a
+`rem` of the root's, measures the size drawn: `width: 1em` read the size the
+transition ran to. **Anything new a transition runs that other declarations
+measure in joins that second pass**, or what reads it reads its end.
+
+**What an animation changes reaches the children that take it as
+`inherit`**, whether the property is inherited or not
+(`INHERITS_EXPLICITLY`, noted as a declaration of `inherit` is applied,
+read by `_animationReach`): a frame restyles what holds an animated element
+only where the property inherits, so `height: inherit` under a parent whose
+height ran kept the height it started at, after the end too.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
@@ -8694,6 +8775,18 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 (`inBorderBox`, `castOutside`'s rule): through its rounded outline alone,
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
+
+**What blends meets the stacking context it is in, and nothing behind it**
+(`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
+isolated group, not only one with `isolation: isolate`, so one that holds a
+box that blends is painted on a surface of its own and drawn over what is
+behind it, whichever way it is painted: `paintGroup`, and
+`paintGroupThrough` for one drawn through a matrix. A box that blends is a
+stacking context itself, so it is in its context's layer lists, and those
+are all the check reads. **Anything new that paints a stacking context
+other than through those two asks `isolatesBlending` too**, or what blends
+in it reaches through to the page. The root box is left out: its group is
+the root element group, which holds the canvas's background.
 
 **A gradient's stops are handed over as CSS mixes them** (`addStops`):
 premultiplied, where canvas — and CoreGraphics — mixes them straight, and
@@ -9920,6 +10013,18 @@ things are load-bearing.
   one's layout to the other. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+- **What `text-combine-upright` combines is one upright cell, drawn as
+  an upright character is** (`combinedItem`, `combinedGlyph`): its text
+  stays one run, spaced to an em along the line and held together
+  (`nowrap`), and the glyph it is drawn from is the text laid out across,
+  in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
+  an em in, full-width forms read as the half-width ones, and smaller where
+  none fits. So the line breaker, the hit test and every offset see the
+  text as it is. Its spacing comes to a hair _under_ an em, where an
+  upright character's is over: each run's part of a line is rounded up to
+  a 64th (`PARAGRAPH_FIT`), and a hair over would make the cell a 64th
+  more than the em it is. **Anything new that reads an upright cell's
+  glyph reads it as possibly wider than it is tall.**
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17
   across and 15 down, so an edge rasterized through the quarter turn comes
