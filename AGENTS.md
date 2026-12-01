@@ -4907,8 +4907,13 @@ each styled all of the page again. Six things are load-bearing:
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
-  `await` empties the document and is its markup at `close` (`fillOwn`), as
-  a frame's document's is. What holds it off is HTML's
+  `await` empties the document, and what it writes is read there and then
+  by a parser of its own (`_frameWrite`), as a frame's document's is, whose
+  scripts run as the realm's own (`runOwnScript`), a written external one
+  holding the parse until it is here; `fillOwn` takes the markup whole only
+  where that parser is not had. A `javascript:` URL whose script comes to a
+  string is such a document too (`replaceWith`), the window kept. What
+  holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
   a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an

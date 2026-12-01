@@ -30018,9 +30018,15 @@ export function installDom(
         this._written += text;
         return;
       }
-      // opened since its parse ended: what is written is its markup at
+      // opened since its parse ended: read there and then by a parser of
+      // its own, which runs the scripts it closes as the realm's
+      // (`DomHost._frameWrite`), and else what is written is its markup at
       // `close`, as a frame's document's is
       if (this._written != null) {
+        if (this._parsing !== false) {
+          this._parsing = call('frameWrite', this._id, text) === true;
+          if (this._parsing) return;
+        }
         this._written += text;
         return;
       }
@@ -30082,6 +30088,7 @@ export function installDom(
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
         this._written = '';
+        this._parsing = undefined;
         eraseListeners(this);
         this.replaceChildren();
       }
@@ -30096,7 +30103,10 @@ export function installDom(
       if (this._written == null) return;
       if (this === document) {
         const markup = this._written;
+        const parsing = this._parsing;
         this._written = null;
+        this._parsing = undefined;
+        if (parsing && call('frameClose', this._id) === true) return;
         call('fillOwn', markup);
         return;
       }
@@ -48985,6 +48995,11 @@ export function installDom(
   /** Whether the document is completely loaded (HTML 8.4, "completely
    *  finish loading"): its `load` told. */
   let completelyLoaded = false;
+  /** The document's own `open`, `write` and `close`, as they were before a
+   *  page's code could replace them. */
+  const ownOpen = Document.prototype.open;
+  const ownWrite = Document.prototype.write;
+  const ownClose = Document.prototype.close;
   /** The host's session the document was shown in, where it keeps one
    *  (`HtmlSessionHistory`), as JSON: null where it keeps none. */
   const hostSession = ((): Any => {
@@ -49022,8 +49037,7 @@ export function installDom(
       away: (url, replace) => void call('navigate', url, replace),
       tellsFragments: true,
       // a `javascript:` URL's script, in the global scope as a classic
-      // script is; a string it comes to is no document here yet, since no
-      // host seam takes one in place of the page's
+      // script is
       evaluate: (source) => {
         try {
           // the realm's own: a policy holds the URL to `script-src-elem`,
@@ -49033,6 +49047,17 @@ export function installDom(
           report(error);
           return undefined;
         }
+      },
+      // and a string it comes to the document in this one's place, at its
+      // address: the markup `open`, `write` and `close` make of it, read by
+      // a parser of its own that runs its scripts (`DomHost._frameWrite`).
+      // No host seam takes a document of HTML in place of the page's, and
+      // this realm's window stays the window, where a browser makes a new
+      // one
+      replaceWith: (html) => {
+        ownOpen.call(document);
+        ownWrite.call(document, html);
+        ownClose.call(document);
       },
       // each of them another document, which unloads this one
       reload: (navState) => {
