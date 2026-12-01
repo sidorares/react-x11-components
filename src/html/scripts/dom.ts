@@ -24843,6 +24843,7 @@ export function installDom(
   }
   class HTMLOptGroupElement extends HTMLElement {}
   class HTMLDataListElement extends HTMLElement {}
+  class HTMLSelectedContentElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
     // `value` and `max` are `REFLECTED`'s
     declare value: number;
@@ -28096,6 +28097,7 @@ export function installDom(
     legend: HTMLLegendElement,
     optgroup: HTMLOptGroupElement,
     datalist: HTMLDataListElement,
+    selectedcontent: HTMLSelectedContentElement,
     progress: HTMLProgressElement,
     meter: HTMLMeterElement,
     output: HTMLOutputElement,
@@ -52746,6 +52748,7 @@ export function installDom(
     HTMLLegendElement,
     HTMLOptGroupElement,
     HTMLDataListElement,
+    HTMLSelectedContentElement,
     HTMLProgressElement,
     HTMLMeterElement,
     HTMLOutputElement,

@@ -115,7 +115,7 @@ import {
   scriptUrlOf,
   styleGateOf,
 } from './dom.js';
-import type { Document, HtmlChange, SheetRef } from './dom.js';
+import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
@@ -3217,6 +3217,12 @@ export class HtmlViewNode extends Node {
    *  the first script it waited at on (`HtmlSource.takeMade`). */
   parserMade(): readonly ChildNode[] {
     return this._source.takeMade();
+  }
+
+  /** What the parser replaced selectedcontent elements' children with since
+   *  this was last asked (`HtmlSource.takeReplaced`). */
+  parserReplaced(): readonly ParsedReplace[] {
+    return this._source.takeReplaced();
   }
 
   /**
