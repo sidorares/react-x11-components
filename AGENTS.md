@@ -1699,6 +1699,24 @@ sheet, never as it is parsed: a parse is kept by its text, so two elements
 that read alike can take one in turn (`_parseSheet`), and a cascade kept
 across a new element has the element put right where it is kept.
 
+**A rule in an `@scope` is matched from its roots, and its text says
+more than it matches** (`StyleRule.scope`, `compileRule`, CSS Cascade 6,
+2.5). The parser writes its selector absolute, `:where(:scope)` before one
+that names no `:scope` and for each `&`, so its specificity and its bucket
+are what they were, and keeps the starts and limits beside it. Its matcher
+finds each root, the element or one above it that its start matches inside
+the scope around it, with the element not a limit nor under one, and
+matches from the nearest, whose distance is the candidate's `proximity`,
+weighed after specificity (`byCascade`). Two things are load-bearing.
+**A `:scope` in such a rule is the root a matcher sets** (`SCOPE_ROOT`,
+`:-rx-scope-root`), never css-select's, whose context is fixed at compile
+and absolutizes every `:is()` it reaches: anything new that compiles a
+rule's selector goes through `compileRule`. And **what reads a rule's text
+for what a change, a hover or a focus reaches reads `scopeProbes`**, the
+selector with each `:scope` its start and each limit as itself and as what
+it holds: read as written, a class that made an element a root restyled
+nothing under it.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
