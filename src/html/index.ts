@@ -968,6 +968,7 @@ export interface HtmlHandle {
       | 'before'
       | 'after'
       | 'backdrop'
+      | 'marker'
       | 'file-selector-button'
       | HighlightPseudo
       | `view-transition${string}`
@@ -983,7 +984,7 @@ export interface HtmlHandle {
   customProperty(
     element: Element,
     name: string,
-    pseudo?: 'before' | 'after' | HighlightPseudo | null,
+    pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
   ): string | null;
   /**
    * Whether a media query holds for the document, as `matchMedia` answers:
@@ -2036,12 +2037,12 @@ export function makeHtmlHandle(
     innerText: (element) => nodeRef.current?.innerText(element) ?? null,
     computedStyle: (
       element: Element,
-      pseudo?: 'before' | 'after' | HighlightPseudo | null,
+      pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
     ) => nodeRef.current?.computedStyle(element, pseudo ?? null) ?? null,
     customProperty: (
       element: Element,
       name: string,
-      pseudo?: 'before' | 'after' | HighlightPseudo | null,
+      pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
     ) => nodeRef.current?.customProperty(element, name, pseudo ?? null) ?? null,
     matchMedia: (query: string) => nodeRef.current?.matchMedia(query) ?? false,
     renderBlocked: () => nodeRef.current?.renderBlocked() ?? false,

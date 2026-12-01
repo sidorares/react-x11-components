@@ -1505,12 +1505,14 @@ const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
  *  or an `::after`, and the highlights (`highlightKey`). */
-type ComputedPseudo = 'before' | 'after' | 'backdrop' | HighlightPseudo | null;
+type ComputedPseudo =
+  'before' | 'after' | 'backdrop' | 'marker' | HighlightPseudo | null;
 
 /** What `computed` and `customProperty` are asked of, as the facade names
  *  it (`getComputedStyle`): any other name is the element's own. */
 function computedPseudo(b: Primitive): ComputedPseudo {
-  if (b === 'before' || b === 'after' || b === 'backdrop') return b;
+  if (b === 'before' || b === 'after' || b === 'backdrop' || b === 'marker')
+    return b;
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
     : null;

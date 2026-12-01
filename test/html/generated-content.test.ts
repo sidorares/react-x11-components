@@ -2258,6 +2258,37 @@ test('a ::before of display: contents moves the depth of the quotes around it', 
   );
 });
 
+test("a ::marker reads as its own style, and its box's size, not as its item", async () => {
+  // CSS Pseudo 4, 3 (WPT marker-default-styles, marker-computed-size,
+  // marker-display-computed): it answered for the <li>
+  const { node } = await render(
+    '<style>li { color: #000000; font: 20px/1 sans-serif; text-transform: uppercase; text-indent: 3px }' +
+      ' .c::marker { color: #00ff00 } .in { list-style-position: inside }' +
+      ' .none { list-style-type: none } .s::marker { content: "x" }</style>' +
+      '<ul><li id="a">a</li><li id="c" class="c">c</li>' +
+      '<li id="i" class="in">i</li><li id="n" class="none">n</li>' +
+      '<li id="s" class="s">s</li></ul>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'marker')!;
+  assert.strictEqual(read('a')['unicode-bidi'], 'isolate');
+  assert.strictEqual(read('a')['text-transform'], 'none');
+  assert.strictEqual(read('a')['font-variant-numeric'], 'tabular-nums');
+  assert.strictEqual(read('a')['text-indent'], '0px');
+  assert.strictEqual(read('a').color, 'rgb(0, 0, 0)');
+  assert.strictEqual(read('c').color, 'rgb(0, 255, 0)');
+  assert.strictEqual(read('c')['unicode-bidi'], 'isolate');
+  assert.strictEqual(read('a').display, 'block');
+  assert.strictEqual(read('i').display, 'inline');
+  assert.strictEqual(read('a').content, 'normal');
+  assert.strictEqual(read('s').content, '"x"');
+  assert.match(read('a').width, /^[1-9][\d.]*px$/);
+  assert.strictEqual(read('a').height, '20px');
+  assert.strictEqual(read('n').width, 'auto');
+  assert.strictEqual(read('n').height, 'auto');
+});
+
 test('a ::before of display: contents reads as it was written', async () => {
   const { node } = await render(
     '<style>.flex{display:flex}' +
