@@ -2342,9 +2342,14 @@ test('a face is asked for the instance a layout will ask it for', () => {
   );
   assert.strictEqual(refusal(ntk, face({}), 'serif'), null, 'a static face');
   assert.strictEqual(
-    refusal(ntk, face({ slnt: axis(-10, 0, 0) }), 'serif'),
+    refusal(ntk, face({ GRAD: axis(-10, 0, 0) }), 'serif'),
     null,
     'an axis no style moves is never cut',
+  );
+  assert.strictEqual(
+    refusal(ntk, face({ slnt: axis(-10, 0, 0) }), 'serif'),
+    'no instance',
+    "and the slant is one a style moves, as an oblique's angle sets it",
   );
   assert.strictEqual(
     refusal(ntk, face({ wdth: axis(75, 100, 125) }), 'serif'),
