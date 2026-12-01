@@ -18558,6 +18558,20 @@ export function installDom(
       preventExtensions: () => false,
     });
   };
+  /** The `Location` of a window of another origin that this realm has
+   *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
+  const acrossOnly = (go: (url: Any) => void): Any =>
+    locationAcross(
+      {
+        set href(url: Any) {
+          go(url);
+        },
+        replace(url: Any) {
+          go(url);
+        },
+      },
+      () => false,
+    );
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -56727,21 +56741,7 @@ export function installDom(
         'SecurityError',
       );
     const go = (url: Any): void => void call('siblingNavigate', id, str(url));
-    const place = new Proxy(
-      {},
-      {
-        get(_t, key) {
-          if (key === 'replace') return go;
-          if (key === 'then' || typeof key === 'symbol') return undefined;
-          throw blocked();
-        },
-        set(_t, key, value) {
-          if (key !== 'href') throw blocked();
-          go(value);
-          return true;
-        },
-      },
-    );
+    const place = acrossOnly(go);
     const allowed: Any = {
       postMessage: postAcross(SIBLING + id),
       closed: false,
@@ -56816,6 +56816,10 @@ export function installDom(
           `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
           'SecurityError',
         );
+      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+      // a read of `href` throws, which is how YouTube's embed tells that its
+      // top is of another origin before it reads a property of it
+      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
       const allowed: Any = {
         postMessage: postAcross(0),
         closed: false,
@@ -56842,19 +56846,7 @@ export function installDom(
               if (at !== undefined) return at;
             }
             if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') {
-              return {
-                set href(v: Any) {
-                  call('navigateTop', str(v));
-                },
-                replace(v: Any) {
-                  call('navigateTop', str(v));
-                },
-                assign(v: Any) {
-                  call('navigateTop', str(v));
-                },
-              };
-            }
+            if (key === 'location') return place;
             if (Object.prototype.hasOwnProperty.call(allowed, key)) {
               return allowed[key as string];
             }
