@@ -4827,6 +4827,17 @@ blockable, since its destination is no image's. **Anything new that sends a
 secure document's request holds each hop to Mixed Content, and says which
 element asked.**
 
+**What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
+"fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or
+an import a `<link>`'s or an `@import`'s sheet names is asked for with the
+sheet's URL as its `referrer`, under the policy the sheet's own response
+said in `Referrer-Policy` (`sheetReferrerPolicy`), else the default policy,
+never its document's. A `<style>`'s, and a `style` attribute's, are the
+document's. So **a host that answers a stylesheet hands back its `headers`**,
+or every sheet is of the default policy, and **anything new that asks for
+what a sheet names goes through the node's `ask`**, which is the one place
+that looks the URL up.
+
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
 real child window on X11, so the pointer decides who gets a key: X hands it
