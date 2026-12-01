@@ -219,6 +219,26 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['object-position', 'bottom 10% right 20%', 'right 20% bottom 10%'],
     ['object-position', 'center left 1px', ''],
     ['object-position', 'auto', ''],
+    // a counter's name, with the number it stands for where none is
+    // written: 0, or 1 for an increment, and none for a reversed() reset
+    ['counter-reset', 'chapter', 'chapter 0'],
+    [
+      'counter-increment',
+      'first -1 second third 99',
+      'first -1 second 1 third 99',
+    ],
+    ['counter-set', 'section calc(1)', 'section calc(1)'],
+    [
+      'counter-reset',
+      'reversed(first) -1 reversed(second) third',
+      'reversed(first) -1 reversed(second) third 0',
+    ],
+    ['counter-reset', 'a\\ 8 9', 'a\\ 8 9'],
+    ['counter-increment', 'reversed(chapter)', ''],
+    ['counter-reset', 'none chapter', ''],
+    ['counter-set', 'section 3.14', ''],
+    ['counter-reset', 'section -1, imagenum 99', ''],
+    ['counter-increment', 'inherit 1', ''],
     // an if() is substituted before a property's grammar reads it
     [
       'background-image',
