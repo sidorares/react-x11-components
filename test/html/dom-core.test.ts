@@ -102,6 +102,24 @@ test('Node’s constants are fixed, and two trees have an order', async () => {
   assert.deepEqual(out, [32, false, false, true, 1, 12, true, 1, 32]);
 });
 
+test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
+  // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
+  const out = await inPage(
+    `var seen = [], before = document.styleSheets.length;
+     ['', 'TEXT/CsS', ' text/css ', 'text/css; charset=utf-8', 'text/less'].forEach(
+       function (type) {
+         var s = document.createElement('style');
+         s.type = type; s.textContent = '#box { color: rgb(0, 128, 0) }';
+         document.head.append(s);
+         seen.push(getComputedStyle(box).color === 'rgb(0, 128, 0)',
+           document.styleSheets.length - before);
+         s.remove();
+       });
+     return seen;`,
+  );
+  assert.deepEqual(out, [true, 1, true, 1, false, 0, false, 0, false, 0]);
+});
+
 test('replaceChild and a fragment each make the records a browser makes', async () => {
   const out = await inPage(
     `var box = document.getElementById('box');
@@ -488,24 +506,6 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
     ['moved true', 'plain out', 'plain in'],
     false,
   ]);
-});
-
-test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
-  // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
-  const out = await inPage(
-    `var seen = [], before = document.styleSheets.length;
-     ['', 'TEXT/CsS', ' text/css ', 'text/css; charset=utf-8', 'text/less'].forEach(
-       function (type) {
-         var s = document.createElement('style');
-         s.type = type; s.textContent = '#box { color: rgb(0, 128, 0) }';
-         document.head.append(s);
-         seen.push(getComputedStyle(box).color === 'rgb(0, 128, 0)',
-           document.styleSheets.length - before);
-         s.remove();
-       });
-     return seen;`,
-  );
-  assert.deepEqual(out, [true, 1, true, 1, false, 0, false, 0, false, 0]);
 });
 
 test('an element named for a property of Object.prototype is an element like any', async () => {
