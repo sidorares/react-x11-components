@@ -6108,3 +6108,33 @@ test('break-inside reads back the keyword it was given, and orphans and widows a
   assert.strictEqual(a.widows, '2');
   assert.strictEqual(cssomStyle(style('b'), 1, null)['break-inside'], 'auto');
 });
+
+test("a move of the viewport moves what a custom highlight's style is kept by", () => {
+  // WPT custom-highlight-dynamic-container-metrics-001: a `cqw` with no
+  // container, and a `vw`, are the viewport's, and a highlight's style is
+  // worked out as it is painted and kept until `highlightGeneration` moves
+  const look = {
+    color: '#000000',
+    fontFamily: 'sans-serif',
+    fontSize: 20,
+    monoFamily: 'monospace',
+    linkColor: '#0000ee',
+    borderColor: '#808080',
+    mutedColor: '#666666',
+    background: '#ffffff',
+    colorScheme: 'light',
+    surface: '#ffffff',
+  } as RootLook;
+  const cascade = new Cascade([], look, 800, 600, 1);
+  const at = cascade.highlightGeneration;
+  cascade.viewportWidth = 800;
+  cascade.viewportHeight = 600;
+  assert.strictEqual(cascade.highlightGeneration, at, 'the same size');
+  cascade.viewportWidth = 400;
+  assert.ok(cascade.highlightGeneration > at, 'a narrower one');
+  const then = cascade.highlightGeneration;
+  cascade.viewportHeight = 300;
+  assert.ok(cascade.highlightGeneration > then, 'a shorter one');
+  assert.strictEqual(cascade.viewportWidth, 400);
+  assert.strictEqual(cascade.viewportHeight, 300);
+});

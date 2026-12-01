@@ -9449,6 +9449,10 @@ colour, the originating element's where no highlight up the chain sets one
 its own. **Anything new a highlight hands paint in a colour goes through
 the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
 drawn blank.
+The viewport is one of what a highlight's style reads: a `vw`, and a `cqw`
+with no container around it, are its, so a move of `viewportWidth` or
+`viewportHeight` moves `highlightGeneration` (their setters), or a frame
+resized under a highlight drew its underline at the old size.
 `::highlight(*)` is a set of rules every custom highlight takes beneath
 its own (`UNIVERSAL_HIGHLIGHT`, `_matchHighlight`), filed at one type less
 specificity than it is written with, since it counts none: a
