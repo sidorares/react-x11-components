@@ -103,6 +103,7 @@ import {
 import { languageOf } from '../css/cascade.js';
 import {
   spacesItself,
+  TrimClass,
   trimClass,
   trimLanguage,
   trimsAdjacent,
@@ -110,7 +111,7 @@ import {
   trimsBefore,
   withFeature,
 } from './spacing-trim.js';
-import type { TrimClass, TrimLanguage } from './spacing-trim.js';
+import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
@@ -932,6 +933,10 @@ export interface InlineOptions {
    *  would trim for what is before it starts a line, and is set whole
    *  (`spacingTrimmed`). */
   untrimmedAt?: readonly number[];
+  /** Where in the document's text an opening punctuation starts a line
+   *  that `text-spacing-trim` trims at a line's start (`trim-start`,
+   *  `space-first` after the first line), and is set at half its width. */
+  startTrimmedAt?: readonly number[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1414,6 +1419,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
       block.style.writingMode === 'vertical-lr',
     options.untrimmedAt,
     trimmedAfter,
+    options.startTrimmedAt,
   );
   if (options.fonts) rubyOverhang(items, options.fonts);
   // the paragraphs of a block of `unicode-bidi: plaintext`, each in the
@@ -1438,6 +1444,16 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
         untrimmedAt: [...(options.untrimmedAt ?? []), ...starting],
       });
     }
+  }
+  // and an opening punctuation a line starts at is set at half its width
+  // where `text-spacing-trim` trims a line's start, as often as that
+  // moves a break so that another line starts at one
+  const startTrimmed = startTrimmedLines(items, result.lines, options);
+  if (startTrimmed.length) {
+    return layoutLines(block, {
+      ...options,
+      startTrimmedAt: [...(options.startTrimmedAt ?? []), ...startTrimmed],
+    });
   }
   // `text-wrap: balance` on lines made a piece at a time, which the
   // one-layout paths balance for themselves
@@ -7078,6 +7094,8 @@ function spacingTrimmed(
   /** Gets where each opening punctuation trimmed for what is before it
    *  is, in the document's text. */
   after: number[],
+  /** Where an opening punctuation starts a line whose start is trimmed. */
+  startTrimmed?: readonly number[],
 ): Item[] {
   if (
     !items.some((item) => item.kind === 'text' && TRIMMABLE.test(item.run.text))
@@ -7125,7 +7143,13 @@ function spacingTrimmed(
     for (let at = 0; at < text.length;) {
       const cp = text.codePointAt(at)!;
       const kind = trimClass(cp, lang, upright);
-      if (prev) {
+      if (kind === TrimClass.Open && startTrimmed?.includes(item.start + at)) {
+        if (!spacesItself(item.run.features)) {
+          let list = trimmed.get(i);
+          if (!list) trimmed.set(i, (list = []));
+          if (list[list.length - 1] !== at) list.push(at);
+        }
+      } else if (prev) {
         if (trimsBefore(prev.kind, kind)) trim(prev.item, prev.at);
         else if (
           trimsAfter(prev.kind, kind) &&
@@ -7179,6 +7203,63 @@ function spacingTrimmed(
   moved[items.length] = out.length;
   for (const mark of marks) {
     if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** Whether a `text-spacing-trim` value trims an opening punctuation at
+ *  the start of a line: of every line, or of every line but a block's
+ *  first and one after a forced break (`space-first`). */
+function trimsLineStart(value: string, first: boolean): boolean {
+  if (value === 'trim-start' || value === 'trim-both' || value === 'trim-all') {
+    return true;
+  }
+  return value === 'space-first' && !first;
+}
+
+/**
+ * The opening punctuation the lines start at that `text-spacing-trim`
+ * trims at a line's start and that is set whole yet, by where each is in
+ * the document's text (`spacingTrimmed`'s `startTrimmed`).
+ */
+function startTrimmedLines(
+  items: readonly Item[],
+  lines: readonly LineBox[],
+  options: InlineOptions,
+): number[] {
+  const out: number[] = [];
+  const textAt = (at: number): Extract<Item, { kind: 'text' }> | undefined => {
+    for (const item of items) {
+      if (item.kind !== 'text' || item.control) continue;
+      if (at >= item.start && at < item.start + item.run.text.length) {
+        return item;
+      }
+    }
+    return undefined;
+  };
+  for (let k = 0; k < lines.length; k += 1) {
+    const at = lines[k].textStart;
+    if (options.startTrimmedAt?.includes(at)) continue;
+    const item = textAt(at);
+    if (!item || !TRIMMABLE.test(item.run.text)) continue;
+    const value = passiveValue(
+      item.box.style.passiveInherited,
+      'text-spacing-trim',
+    );
+    if (value === 'normal' || value === 'space-all' || value === 'auto') {
+      continue;
+    }
+    let first = k === 0;
+    if (!first) {
+      const before = textAt(at - 1);
+      first = before?.run.text[at - 1 - before.start] === '\n';
+    }
+    if (!trimsLineStart(value, first)) continue;
+    // the punctuation's class: an opening one is of the same class in
+    // every language and across a line or down it
+    const cp = item.run.text.codePointAt(at - item.start)!;
+    if (trimClass(cp, 'ja', false) !== TrimClass.Open) continue;
+    out.push(at);
   }
   return out;
 }
