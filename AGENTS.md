@@ -2971,6 +2971,17 @@ it) and a script cut in the middle of an op (`interrupted`). A list that
 leaves a change to a drawing out draws it as it was: that is `refresh`'s
 contract, which says the list has every change.
 
+**What a box names by a `url(#id)` is drawn for the box, and a change in it
+reaches no box** (`inReferencedResource`, in `touchDocument`). A
+`<clipPath>`, a `<mask>` or a `<filter>` is in a drawing of its own, often
+of no size, and a refresh told of a change in one restyled, built and
+repainted that drawing alone: the box that names it kept what it was clipped
+or masked to before. So a change in or at one of them repaints what is drawn
+of every such reference (`_imagePainted`). **Anything new a box draws for
+itself from an element elsewhere in the document joins
+`REFERENCED_RESOURCES`**, or a script's change to that element shows only
+at the next paint something else asks for.
+
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
 script or a widget sets — `:modal`, `:popover-open`, `:fullscreen`,
