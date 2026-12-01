@@ -2238,7 +2238,14 @@ function layoutDocumentPass(
   // scrolled to, which it was placed in as though it were scrolled to its
   // start; the ones the viewport keeps are the element's to place again
   // where the pane around it is scrolled to (`restickToViewport`)
-  const viewportSticky = tree.relative ? restickAll(root, moved) : null;
+  const viewportSticky = tree.relative
+    ? restickAll(root, moved, {
+        x: 0,
+        y: 0,
+        width: viewportWidth,
+        height: viewportHeight,
+      })
+    : null;
   if (ctx.atScroll) PLACED_AT_SCROLL.add(tree);
   else PLACED_AT_SCROLL.delete(tree);
   if (viewportSticky) VIEWPORT_STICKY.set(tree, viewportSticky);
@@ -7542,6 +7549,18 @@ export function transferredHeight(
   return out;
 }
 
+/** What an absolutely positioned box's insets leave of its containing
+ *  block's width, or its static position where it has neither, which its
+ *  `stretch` limits fill (`positionedIn`). */
+const STRETCH_ROOM = new WeakMap<Box, number>();
+
+function positionedRoom(box: Box): number | undefined {
+  const position = box.style.position;
+  return position === 'absolute' || position === 'fixed'
+    ? STRETCH_ROOM.get(box)
+    : undefined;
+}
+
 /** A width within `min-width` and `max-width` — the minimum winning — the
  *  intrinsic ones among them where `ctx` is there to measure them. */
 export function clampWidth(
@@ -7611,7 +7630,12 @@ function keywordWidth(
   containingWidth: number,
   stretchRoom = containingWidth,
 ): number {
-  const of = keyword === 'stretch' ? stretchRoom : containingWidth;
+  // an absolutely positioned box's is what its insets leave of its
+  // containing block (`STRETCH_ROOM`)
+  const of =
+    keyword === 'stretch'
+      ? (positionedRoom(box) ?? stretchRoom)
+      : containingWidth;
   const room = Math.max(0, of - box.marginLeft - box.marginRight);
   const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
   if (!sized) return width;
@@ -11609,7 +11633,13 @@ function positionedIn(
           }),
         }
       : flowAt;
-  const rtl = (at?.from ?? containing).style.direction === 'rtl';
+  // one in the top layer is at the start corner of the initial containing
+  // block in its own writing mode (CSS Position 4, 3.1), its block start
+  // and its inline start, where a box in the flow is at its line's start
+  const corner = !at && box.topLayer ? topLayerCorner(box.style) : null;
+  const rtl = corner
+    ? corner.right
+    : (at?.from ?? containing).style.direction === 'rtl';
   // where the box is as a flex box's or a grid's one item, aligned in it —
   // or in its grid area
   const room = inArea
@@ -11649,6 +11679,13 @@ function positionedIn(
       Math.max(0, clampHeight(box, fill) - box.verticalExtra),
     );
   } else INSET_HEIGHT.delete(box);
+  // the room a `stretch` width or limit fills: what its insets leave of
+  // its containing block, an `auto` one none — or from its static
+  // position, where it has neither (CSS Position 3, 4.1)
+  STRETCH_ROOM.set(
+    box,
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
+  );
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -11712,7 +11749,8 @@ function positionedIn(
   // it has neither
   if (
     style.heightKeyword === 'stretch' ||
-    style.minHeightKeyword === 'stretch'
+    style.minHeightKeyword === 'stretch' ||
+    style.maxHeightKeyword === 'stretch'
   ) {
     STRETCH_TOP.set(
       box,
@@ -11920,7 +11958,9 @@ function positionedIn(
               ) + box.marginTop
             : at?.mirror !== undefined
               ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
-              : (at ? at.from.y + at.y : cbY) + box.marginTop;
+              : corner?.bottom
+                ? cbY + cbHeight - box.height - box.marginBottom
+                : (at ? at.from.y + at.y : cbY) + box.marginTop;
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {
@@ -13240,6 +13280,30 @@ export function selfFlips(
   // the page's axis it is, which a vertical container turns
   const pageDown = container.writingMode === 'horizontal-tb' ? down : !down;
   return ownStartSide(own, pageDown) !== ownStartSide(container, pageDown);
+}
+
+/** The physical start corner of a box in the top layer with no insets, in
+ *  its writing mode and direction: its block start across the page in a
+ *  vertical one (the right in `vertical-rl` and `sideways-rl`), its inline
+ *  start down it (the bottom where the inline axis runs up: right to left,
+ *  or `sideways-lr` left to right), and in a horizontal one its inline
+ *  start across and its top. */
+function topLayerCorner(style: ComputedStyle): {
+  right: boolean;
+  bottom: boolean;
+} {
+  const rtl = style.direction === 'rtl';
+  switch (style.writingMode) {
+    case 'vertical-rl':
+    case 'sideways-rl':
+      return { right: true, bottom: rtl };
+    case 'vertical-lr':
+      return { right: false, bottom: rtl };
+    case 'sideways-lr':
+      return { right: false, bottom: !rtl };
+    default:
+      return { right: rtl, bottom: false };
+  }
 }
 
 /** The nearest positioned ancestor, or null for the initial containing
@@ -15057,6 +15121,18 @@ function stuck(
   end: number | null,
   startWins: boolean,
 ): number {
+  // where both insets leave the sticky view rectangle shorter than the box,
+  // the end one gives way until it is as long as the box (CSS Position 3,
+  // 3.4): a box taller than what `top` and `bottom` leave still moves
+  if (
+    start !== null &&
+    end !== null &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    portSize - start - end < size
+  ) {
+    end = portSize - start - size;
+  }
   let byStart = 0;
   if (start !== null && Number.isFinite(start) && at < portAt + start) {
     const room = cbAt + cbSize - (at + size + marginEnd);
@@ -15098,9 +15174,16 @@ export function restickWithin(scroller: Box): boolean {
  *  which placed each sticky box as though its container were scrolled to
  *  its start. Answers the sticky boxes the viewport keeps, in tree order,
  *  an outer one ahead of one in it — but for one in a box fixed to the
- *  viewport, which no scroll of it moves. Given `moved`, only down the
+ *  viewport, which no scroll of it moves: that one is placed here against
+ *  the viewport as it is at rest, which is where it stays (`fixedPort`),
+ *  as Chromium places it (crbug.com/1019142). Given `moved`, only down the
  *  boxes in it (`Blockers.moved`), where every sticky box is. */
-function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
+function restickAll(
+  root: Box,
+  moved?: ReadonlySet<Box>,
+  /** The viewport, in the coordinates a box fixed to it is laid out in. */
+  fixedPort?: { x: number; y: number; width: number; height: number },
+): Box[] | null {
   let viewport: Box[] | null = null;
   const visit = (box: Box, port: Box | null, fixed: boolean): void => {
     for (const child of box.children) {
@@ -15108,6 +15191,7 @@ function restickAll(root: Box, moved?: ReadonlySet<Box>): Box[] | null {
       if (child.style.position === 'sticky' && stickyBox(child)) {
         if (port) restick(child, port);
         else if (!fixed) (viewport ??= []).push(child);
+        else if (fixedPort) restickToViewport([child], fixedPort);
       }
       visit(
         child,

@@ -4638,6 +4638,36 @@ export const BREAKS_OUT = new Set([
  * before it.
  */
 class DocumentParser extends Parser {
+  constructor(...args: ConstructorParameters<typeof Parser>) {
+    super(...args);
+    // a doctype the input ends in is emitted, in quirks mode (HTML
+    // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
+    // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none
+    // of its exports, so what is left of the input says it is one
+    const tokenizer = (this as unknown as { tokenizer: unknown }).tokenizer as {
+      sectionStart: number;
+      handleTrailingMarkupDeclaration(endIndex: number): boolean;
+    };
+    const trailing = tokenizer.handleTrailingMarkupDeclaration;
+    tokenizer.handleTrailingMarkupDeclaration = (endIndex: number) => {
+      const self = this as unknown as ParserInternals;
+      const start = tokenizer.sectionStart;
+      if (
+        start < endIndex &&
+        /^doctype/i.test(self.getSlice(start, endIndex)) &&
+        trailing.call(tokenizer, endIndex)
+      ) {
+        this._quirksAtEnd = true;
+        this.ondeclaration(start, endIndex);
+        return true;
+      }
+      return trailing.call(tokenizer, endIndex);
+    };
+  }
+
+  /** Whether a doctype was cut short by the end of the input, which puts
+   *  the document in quirks mode. */
+  private _quirksAtEnd = false;
   private _mode = IN_BODY;
   /** The mode "in table text" goes back to. */
   private _original = IN_BODY;
@@ -5009,7 +5039,9 @@ class DocumentParser extends Parser {
       self.startIndex = endIndex + 1;
       return;
     }
-    this._setQuirks(quirksDoctype('!' + self.getSlice(start, endIndex)));
+    this._setQuirks(
+      this._quirksAtEnd || quirksDoctype('!' + self.getSlice(start, endIndex)),
+    );
     super.ondeclaration(start, endIndex);
     this._mode = BEFORE_HTML;
   }

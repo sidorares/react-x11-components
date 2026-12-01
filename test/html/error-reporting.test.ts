@@ -1,0 +1,96 @@
+// What a page's error event says of where an exception was (HTML 8.1.4.6,
+// "report an exception"): the script's URL, a classic script's in the
+// document its document's address, and a script made of a string, a timer's
+// or an event handler attribute's, the document's address as well. WPT's
+// html/webappapis/scripting/processing-model-2 is the check.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type { ResourceRequest } from '../../src/html/index.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** A page whose `onerror` logs what it was handed, and what it logged once
+ *  `count` lines are in. */
+async function errors(body: string, count: number): Promise<string[]> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'window.onerror = function (m, f, l, c) {' +
+        '  console.log([String(m).split(":")[0], f, l, c].join("|")); return true; };' +
+        '</script>' +
+        body +
+        '</body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: ({ url, kind }: ResourceRequest) =>
+        kind === 'script'
+          ? {
+              kind,
+              text: url.startsWith('data:')
+                ? decodeURIComponent(url.slice(url.indexOf(',') + 1))
+                : url.endsWith('/broken.js')
+                  ? 'for(;) {}'
+                  : 'reportError(1);',
+            }
+          : null,
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < count && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs;
+}
+
+test('an error a classic script made of the document or of a string reports the document’s address', async () => {
+  const logs = await errors(
+    '<script>for(;) {}</script>' +
+      '<script>throw new TypeError("x")</script>' +
+      '<script>setTimeout("throw new RangeError(1)", 0)</script>' +
+      '<script>setTimeout("for(;) {}", 1)</script>' +
+      '<div onclick="throw new EvalError(2)"></div>' +
+      '<script>document.querySelector("div").click()</script>',
+    5,
+  );
+  assert.deepEqual(
+    logs.sort().map((line) => line.split('|').slice(0, 2).join('|')),
+    [
+      'Uncaught EvalError|https://example.test/page.html',
+      'Uncaught RangeError|https://example.test/page.html',
+      'Uncaught SyntaxError|https://example.test/page.html',
+      'Uncaught SyntaxError|https://example.test/page.html',
+      'Uncaught TypeError|https://example.test/page.html',
+    ],
+  );
+});
+
+test('a script from a URL reports its own: a parse error, and what it hands reportError', async () => {
+  const logs = await errors(
+    '<script src="/broken.js"></script><script src="/report.js"></script>' +
+      '<script src="data:text/javascript,for(;){}"></script>' +
+      '<script>try { reportError() } catch (e) { console.log(e.name) }</script>',
+    4,
+  );
+  assert.deepEqual(logs.sort(), [
+    'TypeError',
+    'Uncaught 1|https://example.test/report.js|1|1',
+    'Uncaught SyntaxError|data:text/javascript,for(;){}|1|1',
+    'Uncaught SyntaxError|https://example.test/broken.js|1|1',
+  ]);
+});

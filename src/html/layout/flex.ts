@@ -78,7 +78,12 @@ import {
 import { layoutGrid } from './css-grid.js';
 import { layoutGridLanes } from './grid-lanes.js';
 import { LineNode, onOneLine } from './flex-line.js';
-import { baselineKind, firstBaselineIn, itemBaselineOf } from './inline.js';
+import {
+  baselineKind,
+  dominantBaselineOf,
+  firstBaselineIn,
+  itemBaselineOf,
+} from './inline.js';
 import { TABLE_CONTENT } from './table.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
@@ -332,7 +337,6 @@ export function layoutFlex(
   // there once their baselines are known (`lastBaselineLines`)
   const lastBaselines =
     row &&
-    box.style.writingMode === 'horizontal-tb' &&
     items.some(
       ({ box: child }) => baselineKind(box.style, child.style) === 'last',
     );
@@ -608,8 +612,21 @@ export function layoutFlex(
   // margins that put their baselines together (`baselineLines`), which
   // makes each line as tall as that does: their top margins, or where the
   // lines start at the bottom, their bottom ones
-  const lines = started.size > 1 ? baselineLines(box.style, items) : null;
-  const ends = lastBaselines ? lastBaselineLines(box.style, items) : null;
+  const lines =
+    started.size > 1
+      ? baselineLines(
+          box.style,
+          items,
+          box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
+        )
+      : null;
+  const ends = lastBaselines
+    ? lastBaselineLines(
+        box.style,
+        items,
+        box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
+      )
+    : null;
   if (lines || ends) {
     const reverse = box.style.flexWrap === 'wrap-reverse';
     const edge = reverse ? Y.EDGE_BOTTOM : Y.EDGE_TOP;
@@ -3933,6 +3950,10 @@ function contentBottom(box: Box): number {
 function baselineLines<T extends { box: Box; node: FlexNode }>(
   style: ComputedStyle,
   items: readonly T[],
+  /** The text engine, where the box is vertical: its items are lined up
+   *  by their lines' central baselines, not the alphabetic ones its frame
+   *  lays them out on (`dominantBaselineOf`). */
+  fonts: FontsLike | null = null,
 ): (T[] & { margins: number[] })[] | null {
   const reverse = style.flexWrap === 'wrap-reverse';
   const out: (T[] & { margins: number[] })[] = [];
@@ -3946,8 +3967,8 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
       const length = reverse
-        ? box.height + box.marginBottom - itemBaseline(box)
-        : box.marginTop + itemBaseline(box);
+        ? box.height + box.marginBottom - itemBaseline(box, fonts)
+        : box.marginTop + itemBaseline(box, fonts);
       reach = Math.max(reach, length);
       return length;
     });
@@ -3972,6 +3993,7 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
 function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
   style: ComputedStyle,
   items: readonly T[],
+  fonts: FontsLike | null = null,
 ): (T[] & { margins: number[] })[] | null {
   const reverse = style.flexWrap === 'wrap-reverse';
   const out: (T[] & { margins: number[] })[] = [];
@@ -3984,7 +4006,10 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
     if (line.length > 1) several = true;
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
-      const at = itemBaselineOf(box, true) - box.y;
+      const at =
+        (fonts
+          ? dominantBaselineOf(box, fonts, true)
+          : itemBaselineOf(box, true)) - box.y;
       const length = reverse
         ? box.marginTop + at
         : box.height + box.marginBottom - at;
@@ -4441,9 +4466,12 @@ function lineMarginFix(
  *  is: only a scroll container's is held to its box (`firstBaselineIn`),
  *  and an item shorter than its text, or whose padding puts the text
  *  under it, sits on its text where it had sat on its bottom. */
-function itemBaseline(item: Box): number {
+function itemBaseline(item: Box, fonts: FontsLike | null): number {
   if (item.kind !== 'replaced') {
-    const found = firstBaselineIn(item);
+    // a vertical box's lines by their central baselines (`dominantLift`)
+    const found = fonts
+      ? dominantBaselineOf(item, fonts)
+      : firstBaselineIn(item);
     if (found !== null) return found - item.y;
   }
   return item.height;

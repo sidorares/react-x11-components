@@ -657,20 +657,67 @@ export function installDom(
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
-  const errorInit = (error: Any, prefix = ''): Any => {
+  const errorInit = (error: Any, prefix = '', made = false): Any => {
     const { message } = describe(error);
     let stack = '';
     try {
       stack = typeof error?.stack === 'string' ? error.stack : '';
     } catch {}
-    const at = /\n\s+at (?:[^\n]*?\()?([^\s()]+?):(\d+):(\d+)\)?/.exec(stack);
+    const own = frameOf(stack);
+    // no frame of its own: the script running now, `reportError(1)`'s
+    const at = own ?? frameNow();
+    // a script made of a string, whose frames are `<anonymous>`, is at the
+    // document's address, and so is one that did not parse (`made`)
+    const madeOfString = made || at?.[1] === '<anonymous>';
     return {
       message: `${prefix}${message}`,
       error,
-      filename: at ? at[1] : '',
+      // and a value with no stack at all, `throw 1`, is where the document
+      // is, as browsers have it, where an error the engine made has none
+      filename: madeOfString || (!at && !stack) ? whereNow() : at ? at[1] : '',
       lineno: at ? Number(at[2]) : 0,
       colno: at ? Number(at[3]) : 0,
     };
+  };
+  /**
+   * A stack's first frame: its file, line and column, as `[, file, line,
+   * column]`. Read from the line's end, since a file may be a `data:` URL
+   * with parentheses in it: `at f (file:1:2)`, `at file:1:2`, and an
+   * `eval`'s `at eval (eval at …, <anonymous>:1:2)`, whose file is the last
+   * after a comma.
+   */
+  const frameOf = (stack: string): string[] | null => {
+    const line = /\n\s+at ([^\n]*)/.exec(stack)?.[1];
+    if (!line) return null;
+    const named = line.endsWith(')') && line.includes(' (');
+    const place = named ? line.slice(line.indexOf(' (') + 2, -1) : line;
+    const end = /:(\d+):(\d+)$/.exec(place);
+    if (!end) return null;
+    let file = place.slice(0, end.index);
+    const comma = file.lastIndexOf(', ');
+    if (named && comma >= 0) file = file.slice(comma + 2);
+    return [line, file, end[1], end[2]];
+  };
+  /**
+   * Where a script made of a string was, a timer's or an event handler
+   * attribute's: the document's address, as HTML has its base URL be
+   * (8.1.3.2, "create a classic script"), and as every browser reports it.
+   */
+  const whereNow = (): string => {
+    try {
+      return str(G.location?.href ?? '');
+    } catch {
+      return '';
+    }
+  };
+  /** The frame of the script running now, where one is: the facade's
+   *  frames are no page's (`stacks.ts`). */
+  const frameNow = (): string[] | null => {
+    try {
+      return frameOf(String(new Error().stack ?? ''));
+    } catch {
+      return null;
+    }
   };
   // HTML's "report an exception": the event first, and the console only
   // where no handler cancelled it. Google's pages install an `onerror` that
@@ -679,8 +726,8 @@ export function installDom(
   // into as a matter of course; told on the console regardless, Photos'
   // updates page printed one for each update. An exception thrown while
   // one is being reported is told on the console alone.
-  const report = (error: Any): void => {
-    const init = errorInit(error, 'Uncaught ');
+  const report = (error: Any, madeOfString = false): void => {
+    const init = errorInit(error, 'Uncaught ', madeOfString);
     if (!reporting) {
       reporting = true;
       let handled = false;
@@ -54856,7 +54903,14 @@ export function installDom(
     giveUp(options);
     return data;
   });
-  define('reportError', report);
+  define('reportError', function reportError(error: Any) {
+    if (arguments.length < 1) {
+      throw new TypeError(
+        `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
+      );
+    }
+    report(error);
+  });
   define('alert', (message?: Any) =>
     bridge(
       'log',
@@ -56275,8 +56329,17 @@ export function installDom(
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
-    // asked of the policies as it was set (`stringRefused`)
-    else NativeEval(str(timer.fn));
+    // asked of the policies as it was set (`stringRefused`); one that does
+    // not parse is reported at the document's address, as its script is
+    // (HTML 8.1.3.2, "create a classic script")
+    else {
+      try {
+        NativeEval(str(timer.fn));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        report(error, true);
+      }
+    }
     return true;
   });
 

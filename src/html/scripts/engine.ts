@@ -1811,7 +1811,9 @@ export class ScriptEngine {
         importModuleDynamically: this._importer as never,
       });
     } catch (error) {
-      // the runtime's `SyntaxError`, the host's, made the page's own
+      // the runtime's `SyntaxError`, the host's, made the page's own, at
+      // the script's URL and the line it failed at, which its error event
+      // reads (HTML 8.1.4.6)
       if (unparsed) unparsed();
       else if (muted) this._mutedFault(error);
       else {
@@ -1819,7 +1821,7 @@ export class ScriptEngine {
           !isHostError(error)
             ? error
             : error.name === 'SyntaxError'
-              ? this._pageError(error.message, 'SyntaxError')
+              ? this._syntaxErrorAt(error)
               : this._pageError(messageOf(error)),
         );
       }

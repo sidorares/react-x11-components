@@ -81,7 +81,13 @@ import {
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
-import { dominantLift, firstBaselineIn, itemBaselineOf } from './inline.js';
+import {
+  dominantBaselineOf,
+  dominantLift,
+  firstAlignedBaselineIn,
+  firstBaselineIn,
+  itemBaselineOf,
+} from './inline.js';
 import {
   FRAMES,
   framed,
@@ -246,6 +252,9 @@ function alignBaselines(
   /** Whether items aligned by their last baselines are lined up by them,
    *  where they are not set at their rows' ends, their fallback. */
   lastBaselines = true,
+  /** The text engine, where the grid is vertical: its items are lined up
+   *  by their lines' central baselines (`firstAlignedBaselineIn`). */
+  fonts: FontsLike | null = null,
 ): void {
   const rows = new Map<number, { item: Item; offset: number }[]>();
   // and those aligned by their last baselines, each group by the row it
@@ -269,7 +278,9 @@ function alignBaselines(
     }
     if (text.startsWith('last')) {
       if (!lastBaselines) continue;
-      const at = itemBaselineOf(child, true);
+      const at = fonts
+        ? dominantBaselineOf(child, fonts, true)
+        : itemBaselineOf(child, true);
       const offset =
         (across ? at - child.y : child.y + child.height - at) +
         child.marginBottom;
@@ -279,7 +290,7 @@ function alignBaselines(
       else ends.set(row, [{ item, offset }]);
       continue;
     }
-    const found = firstBaselineIn(child);
+    const found = firstAlignedBaselineIn(child, fonts);
     const at = found === null ? child.y + child.height : found;
     const offset =
       (across ? child.y + child.height - at : at - child.y) + child.marginTop;
@@ -676,10 +687,13 @@ export function layoutGrid(
       },
       putBackAcross(box),
       // a grid laid out in a frame lines its items' last baselines up as
-      // it has them, at their rows' ends, its baselines across the page
-      // being no line's
-      box.style.writingMode === 'horizontal-tb' &&
-        !(framed.any && inFrame(box)),
+      // it has them where the frame is its own, a vertical grid's, and
+      // not where it is put back across after (`reflectFrame`) or is
+      // another flow's, its baselines across the page being no line's
+      box.style.writingMode === 'horizontal-tb'
+        ? !(framed.any && inFrame(box))
+        : !putBackAcross(box),
+      box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
     );
     // the rows against a height: percentages of it, or `auto` without one
     // — and those from the cut on the sizes they were, their items left

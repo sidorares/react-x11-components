@@ -938,6 +938,17 @@ function shortest(parts: readonly string[]): string {
 }
 
 /** A start and an end as a shorthand of the two writes them. */
+/** A computed `contain-intrinsic-width` or `-height` (CSS Sizing 4, 5.3):
+ *  `none` or a length, after `auto` where it said so. */
+function intrinsicSizeText(
+  auto: boolean,
+  size: number | null,
+  scale: number,
+): string {
+  const value = size === null ? 'none' : px(size, scale);
+  return auto ? `auto ${value}` : value;
+}
+
 function pair(start: string, end: string): string {
   return start === end ? start : `${start} ${end}`;
 }
@@ -1437,6 +1448,16 @@ function cssomAt(
     widows: String(style.widows),
     'content-visibility': style.contentVisibility,
     'container-name': style.containerName || 'none',
+    'contain-intrinsic-width': intrinsicSizeText(
+      style.containIntrinsicAutoWidth,
+      style.containIntrinsicWidth,
+      scale,
+    ),
+    'contain-intrinsic-height': intrinsicSizeText(
+      style.containIntrinsicAutoHeight,
+      style.containIntrinsicHeight,
+      scale,
+    ),
     'container-type': containerTypeText(style),
     'interpolate-size': style.interpolateSize,
     'border-collapse': style.borderCollapse,
@@ -1914,6 +1935,8 @@ function logicalProperties(
   out['min-block-size'] = out[`min-${block}`];
   out['max-inline-size'] = out[`max-${inline}`];
   out['max-block-size'] = out[`max-${block}`];
+  out['contain-intrinsic-inline-size'] = out[`contain-intrinsic-${inline}`];
+  out['contain-intrinsic-block-size'] = out[`contain-intrinsic-${block}`];
 }
 
 // --- shorthands ------------------------------------------------------------
@@ -2699,6 +2722,8 @@ const SHORTHANDS: Record<string, Composer> = {
     return `${style.listStylePosition} ${image} ${all['list-style-type']}`;
   },
   gap: (all) => pair(all['row-gap'], all['column-gap']),
+  'contain-intrinsic-size': (all) =>
+    pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
   'grid-gap': (all) => pair(all['row-gap'], all['column-gap']),
   flex: (all) =>
     `${all['flex-grow']} ${all['flex-shrink']} ${all['flex-basis']}`,

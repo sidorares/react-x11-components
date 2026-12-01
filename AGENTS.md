@@ -2624,6 +2624,24 @@ the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
 taken costs a fragment split and never an order.
 
+**`text-spacing-trim` asks the face for its own half-width punctuation,
+and a line start takes it back** (`spacingTrimmed`, `layout/spacing-trim.ts`,
+CSS Text 4, 9.3). Fullwidth punctuation beside another is split into a run
+of its own that asks for `halt`, or `vhal` where a vertical line sets it
+upright, as Chromium's `HanKerning` does, so a face with no alternate trims
+nothing. A dot's, a colon's and a quote's class is the one its language's
+fonts put its glyph in, which Chromium reads off the glyph's bounds. Three
+things are load-bearing. **An upright cell's length is its spacing alone**
+(`uprightPieces`): the engine is asked for no `halt` or `vhal` across the
+frame, and a `vhal` run's cell is shortened by what `halt` takes off across
+a line, its glyph moved to the half it keeps (`setUpright`'s shift).
+**Nothing is trimmed for a pair a line breaks between**: an opening
+punctuation trimmed for what is before it that a line starts at is set
+whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
+makes them again. And **anything new that splits a paragraph's text items
+before `uprightItems` keeps the features object a value** (`withFeature`),
+or two runs alike are two layouts.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
@@ -4257,8 +4275,10 @@ and the bottom one wherever `wrap-reverse` stacks them, the leftmost item in
 a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
-vertical writing mode a `last baseline` keeps its fallback, the end: its
-baselines across the page are no line's yet.
+vertical box a `last baseline` lines its items' last lines up by their
+central baselines, as a first one does (`dominantBaselineOf`); a grid put
+back across after it is laid out (`vertical-lr`) still keeps its fallback,
+the end.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
@@ -10573,7 +10593,11 @@ middle.
 **So anything that reads a vertical box's first baseline from its frame
 for alignment takes `dominantLift` off it**, as a grid's column baselines
 do (`alignColumnBaselines`): `firstBaselineIn` answers the alphabetic one,
-and items lined up by it came out a few pixels apart by their sizes.
+and items lined up by it came out a few pixels apart by their sizes. The
+lift is the font of the line the baseline is read from, not the item's, so
+**a vertical flex box's line, grid's row and table's row read their items
+through `dominantBaselineOf` or `firstAlignedBaselineIn`**, which take each
+line's own lift wherever in the item the line is.
 Six
 things are load-bearing.
 
@@ -10613,7 +10637,10 @@ things are load-bearing.
   glyph it is drawn from under a symbol (`setUpright`), which a copy of the
   run (`{ ...run, nowrap }`) keeps and its identity would not, and its
   spacing a hair no horizontal run's has, so the layout cache never hands
-  one's layout to the other. The frame's own draw leaves the upright cells
+  one's layout to the other. The hair is taken off and never added: each
+  run's part of a line is rounded up to a 64th (`PARAGRAPH_FIT`), and a
+  hair over an em came to a 64th more, so a line four ems long held three
+  ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
 - **What `text-combine-upright` combines is one upright cell, drawn as
@@ -10623,10 +10650,8 @@ things are load-bearing.
   in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
   an em in, full-width forms read as the half-width ones, and smaller where
   none fits. So the line breaker, the hit test and every offset see the
-  text as it is. Its spacing comes to a hair _under_ an em, where an
-  upright character's is over: each run's part of a line is rounded up to
-  a 64th (`PARAGRAPH_FIT`), and a hair over would make the cell a 64th
-  more than the em it is. **Anything new that reads an upright cell's
+  text as it is. Its spacing comes to a hair _under_ an em, as an
+  upright character's does. **Anything new that reads an upright cell's
   glyph reads it as possibly wider than it is tall.**
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17

@@ -848,6 +848,38 @@ metric(
   },
 );
 
+test("an absolute box's stretch limits fill what its insets, or its static position, leave of its containing block", async () => {
+  // CSS Sizing 4's `stretch` in `max-width` and `max-height` is what the
+  // insets leave, an `auto` one none, and from the static position where
+  // the box has neither, as `width: stretch` already was; the limits were
+  // the whole containing block, 10px more here (WPT's
+  // css-sizing/stretch/stretch-max-inline-size-001 and its kin)
+  const cb =
+    'position:relative;display:inline-block;width:50px;height:40px;' +
+    'padding:3px 5px;vertical-align:top';
+  const t =
+    'position:absolute;width:70px;height:70px;max-width:stretch;' +
+    'max-height:stretch;';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      `<div style="${cb}"><div id="auto" style="${t}"></div></div>` +
+      `<div style="${cb}"><div id="start" style="${t}left:10px"></div></div>` +
+      `<div style="${cb}"><div id="end" style="${t}right:10px;bottom:4px"></div></div>` +
+      `<div style="${cb}"><div id="past" style="${t}right:70px;top:60px"></div></div>`,
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.width, r.height];
+  };
+  // from its static position, the content box's corner: 60 - 5, 46 - 3
+  assert.deepStrictEqual(size('auto'), [55, 43]);
+  assert.deepStrictEqual(size('start'), [50, 43]);
+  assert.deepStrictEqual(size('end'), [50, 42]);
+  // an inset past the far edge leaves none
+  assert.deepStrictEqual(size('past'), [0, 0]);
+});
+
 test('an over-constrained absolute box in a vertical-lr block keeps its block-start inset', async () => {
   // its block axis runs left to right, and of `left` and `right` both set
   // with a width the block end's gives way (CSS Position 3, 4.1), as
@@ -4569,4 +4601,22 @@ test('a percentage `top` or `bottom` is of a height a flex box or a grid makes d
     cases.map(([id], i) => [id, boxOf(el, id).y - i * 100]),
     cases.map(([id, , y]) => [id, y]),
   );
+});
+
+test('a sticky box in a box fixed to the viewport sticks against the viewport at rest', async () => {
+  // No scroll of the pane moves a fixed box, so the sticky boxes in it were
+  // left where the flow put them; they keep to the viewport as it is at
+  // rest, as Chromium places them (WPT's
+  // css-position/sticky/position-sticky-fixed-ancestor*)
+  for (const pos of ['static', 'absolute', 'fixed']) {
+    const { el } = await renderScrolled(
+      '<style>html,body,div{height:100%;margin:0;width:100%}' +
+        `#c{position:${pos}}#s{position:sticky;bottom:0}</style>` +
+        '<div id="c"><div>x</div><div id="s">y</div></div>',
+      200,
+    );
+    const r = el.elementRect(findById(el.document, 's')!)!;
+    assert.deepStrictEqual([r.y, r.height], [0, 200], pos);
+    cleanup();
+  }
 });

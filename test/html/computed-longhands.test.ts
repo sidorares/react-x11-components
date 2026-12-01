@@ -238,3 +238,41 @@ test('aspect-ratio is kept by el.style as both its numbers, auto first', async (
     '',
   ]);
 });
+
+test('contain-intrinsic-size computes, logical halves and shorthand too, and el.style keeps one half where two are the same', async () => {
+  // `getComputedStyle` answered '' for all of them (WPT's
+  // css-sizing/contain-intrinsic-size/parsing/contain-intrinsic-size-computed
+  // and -valid)
+  const page = await scriptedPage(
+    `<div id="e" style="contain-intrinsic-size: auto 1px 2em;font-size:10px"></div>
+    <div id="v" style="writing-mode:vertical-rl;contain-intrinsic-width:none;contain-intrinsic-height:auto none"></div><script>
+      var e = getComputedStyle(document.getElementById('e'));
+      var v = getComputedStyle(document.getElementById('v'));
+      var s = document.createElement('div').style;
+      var kept = ['5px 5px', 'none none', 'auto 1px auto 1px', 'auto 1px 1px', '-1px -1px'].map(function (x) {
+        s.containIntrinsicSize = ''; s.containIntrinsicSize = x; return s.containIntrinsicSize;
+      });
+      console.log('out ' + JSON.stringify([
+        e.containIntrinsicWidth, e.containIntrinsicHeight, e.containIntrinsicSize,
+        e.containIntrinsicInlineSize, v.containIntrinsicInlineSize,
+        v.containIntrinsicBlockSize, v.containIntrinsicSize,
+      ].concat(kept)));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'auto 1px',
+    '20px',
+    'auto 1px 20px',
+    'auto 1px',
+    'auto none',
+    'none',
+    'none auto none',
+    '5px',
+    'none',
+    'auto 1px',
+    'auto 1px 1px',
+    '',
+  ]);
+});

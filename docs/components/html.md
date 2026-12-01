@@ -9006,6 +9006,14 @@ has its header row at the left with the rows under it.
   `::first-line` where it is on the first line; `normal` and `auto` space
   both, as Chrome does; an atomic between them parts them, and the
   `punctuation` class and `replace` are read and do nothing)
+- `text-spacing-trim` (fullwidth punctuation beside another set at half its
+  width with the face's `halt`, or `vhal` down a vertical line, as Chrome sets
+  it: a closing one before a closing or a middle one, an opening one after an
+  opening, a closing or a middle one, across inline boxes; a dot, a colon and
+  a quote of the class its language's fonts put it in; nothing trimmed for a
+  pair a line breaks between; `space-all` trims nothing, and the trim at a
+  line's start and end, `trim-start`, `space-first`, `trim-both` and
+  `trim-all`, is not yet laid out)
 - `letter-spacing` and `word-spacing` (the first is the text engine's; the
   second is spacing added to each space and no-break space, so only text that
   asks for it is split into more runs), and a space that justification or

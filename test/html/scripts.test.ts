@@ -25472,6 +25472,43 @@ test('a press on what takes no focus takes the focus out of a frame, to the docu
   );
 });
 
+test("a box in the top layer with no insets is at the initial containing block's start corner in its writing mode", async () => {
+  // CSS Position 4, 3.1: the static-position rectangle of a box in the top
+  // layer is the initial containing block, whose start corner is where a
+  // first block of the flow is. It had been the top-left or the top-right
+  // by its direction alone, whatever the writing mode (WPT's
+  // css-position/static-position/top-layer-box-uses-icb-*)
+  // A vertical page whose lines run up starts scrolled to its bottom
+  // (`viewportStartsBottom`), which this harness reads the in-flow box
+  // before: those are left to the WPT reftests, but for `sideways-lr`,
+  // whose start corner is the bottom left in `ltr`
+  for (const [mode, dirs] of [
+    ['horizontal-tb', ['ltr', 'rtl']],
+    ['vertical-rl', ['ltr']],
+    ['vertical-lr', ['ltr']],
+    ['sideways-rl', ['ltr']],
+    ['sideways-lr', ['ltr', 'rtl']],
+  ] as const) {
+    for (const dir of dirs) {
+      const log = await rootLog(
+        await hosted(
+          `<!doctype html><html id="root" style="writing-mode:${mode};direction:${dir}">` +
+            '<style>body{margin:0}div{width:100px;height:100px}' +
+            '#p{border:none;padding:0;inset:auto}</style><body>' +
+            `<div id="r"></div><div id="p" popover></div><script>${ROOT_NOTE}` +
+            'p.showPopover(); requestAnimationFrame(function () {' +
+            ' var a = p.getBoundingClientRect(), b = r.getBoundingClientRect();' +
+            ' note(a.left === b.left && a.top === b.top ? "same" :' +
+            ' a.left + "," + a.top + " not " + b.left + "," + b.top); });' +
+            '</script></body></html>',
+        ),
+        (t) => / /.test(t) || t.includes('same'),
+      );
+      assert.equal(log, 'same', `${mode} ${dir}`);
+    }
+  }
+});
+
 test('an on<type> attribute\'s name binds nothing in its body: <body onload="onload()"> calls the page\'s onload', async () => {
   const log = await rootLog(
     await hosted(
@@ -25484,4 +25521,27 @@ test('an on<type> attribute\'s name binds nothing in its body: <body onload="onl
     (t) => t.includes('done'),
   );
   assert.equal(log, 'true true page done');
+});
+
+test("an element's client box in a vertical writing mode is read in the page's axes", async () => {
+  // A box in a vertical flow's frame is laid out turned, and its width
+  // there is the page's height; `clientWidth` and its kin read it as it is
+  // laid out, so a block 50px across and 100px down read 100 by 50 (WPT's
+  // css-sizing/contain-intrinsic-size/auto-015 to -018). The frame's own
+  // root was already right.
+  const log = await rootLog(
+    await hosted(
+      '<!doctype html><html id="root"><style>#p{writing-mode:vertical-rl}' +
+        '#c{inline-size:100px;block-size:50px;border-style:solid;' +
+        'border-width:1px 2px 3px 4px}</style><body><div id="p"><div id="c">' +
+        `</div></div><script>${ROOT_NOTE}` +
+        'requestAnimationFrame(function () { note([c.clientWidth,' +
+        ' c.clientHeight, c.clientTop, c.clientLeft, p.clientWidth,' +
+        ' p.clientHeight].join(" ") + " done"); });' +
+        '</script></body></html>',
+    ),
+    (t) => t.includes('done'),
+  );
+  // its borders where the page has them: 1px on top, 4px on the left
+  assert.equal(log, '50 100 1 4 56 104 done');
 });

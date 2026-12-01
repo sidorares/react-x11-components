@@ -219,6 +219,40 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['object-position', 'bottom 10% right 20%', 'right 20% bottom 10%'],
     ['object-position', 'center left 1px', ''],
     ['object-position', 'auto', ''],
+    // generated content: its items, then its alternative text, strings,
+    // counters and attr() alone, a counter's decimal style left out
+    ['content', 'counter(c, DECIMAL) / "alt"', 'counter(c) / "alt"'],
+    [
+      'content',
+      'counters(c, ".", symbols(symbolic "a"))',
+      'counters(c, ".", symbols("a"))',
+    ],
+    ['content', 'open-quote \'a\' url("p.png")', 'open-quote "a" url("p.png")'],
+    ['content', 'counter(\\})', 'counter(\\})'],
+    ['content', 'attr()', ''],
+    ['content', 'counter(c, none)', ''],
+    ['content', 'counters(c)', ''],
+    ['content', 'counter(c, symbols(numeric "a"))', ''],
+    ['content', '"a" / no-close-quote', ''],
+    ['content', '"a" / url("p.png")', ''],
+    // a list item's marker: its position, image and type, each once and
+    // written back where not initial, and one `none` for both
+    ['list-style', 'disc outside none', 'outside'],
+    ['list-style', 'none inside', 'inside none'],
+    ['list-style', 'none url("a.png")', 'url("a.png") none'],
+    ['list-style', 'square url("a.png") inside', 'inside url("a.png") square'],
+    ['list-style', 'outside outside', 'outside outside'],
+    ['list-style', 'inside disc outside', ''],
+    ['list-style', 'square circle', ''],
+    ['list-style-image', 'auto', ''],
+    ['list-style-image', 'url("a.png") none', ''],
+    // quotes: a keyword, or strings in pairs
+    ['quotes', 'NONE', 'none'],
+    ['quotes', 'Match-Parent', 'match-parent'],
+    ['quotes', '\'\u00bb\' ""', '"\u00bb" ""'],
+    ['quotes', 'normal', ''],
+    ['quotes', 'auto auto', ''],
+    ['quotes', '"a" "b" "c"', ''],
     // a counter's name, with the number it stands for where none is
     // written: 0, or 1 for an increment, and none for a reversed() reset
     ['counter-reset', 'chapter', 'chapter 0'],
@@ -488,4 +522,19 @@ test("a face's FontFace attributes serialize its descriptors as the rule wrote t
     ['o', 'normal', '400', 'normal'],
     ['p', 'oblique 0deg 10deg', '400', 'normal'],
   ]);
+});
+
+test('list-style sets its three longhands, and reads back from them', async () => {
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    e.style.listStyle = 'none inside';
+    var out = [e.style.listStylePosition, e.style.listStyleImage, e.style.listStyleType];
+    e.style.listStyleType = 'square';
+    out.push(e.style.listStyle);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const got = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(got, ['inside', 'none', 'none', 'inside square']);
 });
