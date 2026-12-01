@@ -167,6 +167,7 @@ import {
   highlightKey,
   setResponseLanguage,
   UNRENDERED,
+  INHERITS_EXPLICITLY,
 } from './css/cascade.js';
 import type {
   BelowReach,
@@ -386,6 +387,7 @@ import {
   anchorScrollsOf,
   movesAnchors,
   followPane,
+  forgetExtentsAround,
   positionVisibilityBoxes,
   refitAnchored,
   scrollContent,
@@ -1518,6 +1520,8 @@ export class HtmlViewNode extends Node {
     // one new to the tree had no style before whatever the sheets did
     const kept = tree.styles.get(el)?.style;
     if (!kept) return UNRENDERED;
+    // taken out of the document since it was styled (`_takenOut`)
+    if (this._movedOut.get(el) === kept) return UNRENDERED;
     if (this._styledWith !== this._cascade) return null;
     if (pseudo === '') return kept;
     // a `::backdrop`'s, which it has where its element is in the top layer
@@ -11990,6 +11994,10 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // a border of a table whose borders collapse is the grid's, chosen
+        // once for the table from all that meets there (`collapseTable`):
+        // another colour or style is another choice, which a build makes
+        if (inCollapsingTable(box) && bordersDiffer(kept, style)) return false;
         // lengths a block's own flow, a flex box's or a grid's lays it out
         // at; a replaced box's, a table's and an inline box's are read as
         // their boxes are built
@@ -12137,6 +12145,18 @@ export class HtmlViewNode extends Node {
       const was = box.style;
       box.style = style;
       if (style.scrollSnapType !== was.scrollSnapType) snapTyped = true;
+      // a transform is where the box reaches for the scroll containers
+      // around it (`reachOf`), and no layout says so
+      if (
+        style.transform !== was.transform ||
+        style.translate !== was.translate ||
+        style.rotate !== was.rotate ||
+        style.scale !== was.scale ||
+        style.transformOrigin !== was.transformOrigin ||
+        style.motion !== was.motion
+      ) {
+        forgetExtentsAround(box);
+      }
       if (kept) this._restyledSprites(box, was, style);
       // a box turned into the plane or out of it is a still part to offer
       // or one no longer (`_tiltedBoxes`)
@@ -14052,14 +14072,18 @@ export class HtmlViewNode extends Node {
         continue;
       }
       generated ||= pseudo;
+      // and, where what changes is not inherited, the children that take
+      // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
+      // the chain of them
       const stack: Element[] = [element];
       while (stack.length) {
         const at = stack.pop()!;
         if (reach.has(at)) continue;
         reach.add(at);
-        if (!inherits) continue;
-        for (const child of at.children)
-          if (isElement(child)) stack.push(child);
+        for (const child of at.children) {
+          if (!isElement(child)) continue;
+          if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
+        }
       }
     }
     return { reach, generated };
@@ -15318,6 +15342,7 @@ export class HtmlViewNode extends Node {
       drawingsNaming(changes, this._source.facts().drawings, named);
       forgetDrawings(changes);
     }
+    if (changes) this._takenOut(changes);
     this._updateBase();
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -15341,6 +15366,44 @@ export class HtmlViewNode extends Node {
     // in. So what is drawn of every such reference goes (`_imagePainted`)
     if (inReferencedResource(changes!)) this._imagePainted();
   }
+
+  /**
+   * The elements a change took out of the document, and all they hold: their
+   * transitions and animations are cancelled, and an element put back, in
+   * the same place or another, starts from no style, as one new to the
+   * document does (CSS Transitions 1, 3; CSS Animations 1, 3) — a transition
+   * of an element moved to another parent goes straight to its end. Noted
+   * by the style the tree has for it (`_movedOut`), so the mark is gone once
+   * the element has been styled again.
+   */
+  private _takenOut(changes: readonly HtmlChange[]): void {
+    const tree = this._tree;
+    if (!tree) return;
+    const timeline = this._timeline;
+    for (const change of changes) {
+      if (change.type !== 'childList') continue;
+      for (const node of change.removedNodes) {
+        if (!isElement(node)) continue;
+        const stack: Element[] = [node];
+        while (stack.length) {
+          const el = stack.pop()!;
+          const style = tree.styles.get(el)?.style;
+          if (!style) continue;
+          this._movedOut.set(el, style);
+          for (const pseudo of ['', 'before', 'after']) {
+            timeline.dropTransitions(el, pseudo);
+            timeline.drop(el, pseudo);
+          }
+          for (const child of el.children) {
+            if (isElement(child)) stack.push(child);
+          }
+        }
+      }
+    }
+  }
+
+  /** What `_takenOut` noted: an element's style as it was taken out. */
+  private _movedOut = new WeakMap<Element, ComputedStyle>();
 
   /** Whether a rule reads a control's state (`useForms`): one that none
    *  does has nothing to tell a keystroke to. */
@@ -20902,6 +20965,16 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
+      askImage: (url, box) => {
+        const element = box.el ?? GENERATED_FROM.get(box);
+        if (!element || this._resources.image(url)) return;
+        // never from inside the paint: the store may answer at once
+        // late: no build is under way to read it, so its arrival is told
+        const ask = () =>
+          this._resources.request({ url, kind: 'image', element }, true, true);
+        if (timers.queueMicrotask) timers.queueMicrotask(ask);
+        else void Promise.resolve().then(ask);
+      },
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(
@@ -21550,6 +21623,29 @@ function inCollapsingTable(box: Box): boolean {
   }
   return false;
 }
+/** Whether two styles draw other borders: their colours or styles, which
+ *  a restyle in place takes as ink. */
+function bordersDiffer(a: ComputedStyle, b: ComputedStyle): boolean {
+  return (
+    a.borderTopColor !== b.borderTopColor ||
+    a.borderRightColor !== b.borderRightColor ||
+    a.borderBottomColor !== b.borderBottomColor ||
+    a.borderLeftColor !== b.borderLeftColor ||
+    a.borderTopStyle !== b.borderTopStyle ||
+    a.borderRightStyle !== b.borderRightStyle ||
+    a.borderBottomStyle !== b.borderBottomStyle ||
+    a.borderLeftStyle !== b.borderLeftStyle ||
+    // a `currentColor` border follows the colour
+    (a.color !== b.color &&
+      [
+        b.borderTopColor,
+        b.borderRightColor,
+        b.borderBottomColor,
+        b.borderLeftColor,
+      ].includes('currentColor'))
+  );
+}
+
 const TABLE_PARTS = new Set([
   'table-cell',
   'table-row',

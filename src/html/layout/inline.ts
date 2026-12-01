@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
   movesBreaks,
@@ -133,6 +134,13 @@ export interface DocumentRun extends TextRun {
    *  oblique-only`, which takes none (`slantOf`). Read below the layout
    *  cache, as `stretch` is (`axes.ts`); absent for any other run. */
   slant?: 'oblique' | 'italic-only';
+  /** `font-optical-sizing: none`, which ntk takes as the run's own and
+   *  sets no `opsz` from the size for; absent for `auto`. */
+  opticalSizing?: 'none';
+  /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
+   *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
+   *  any other run, and for an `oblique` that says none, which is 14deg. */
+  angle?: number;
   /** The value on each axis `font-variation-settings` names (CSS Fonts 4,
    *  7.7), which the engine sets the face at, over what the weight and the
    *  width set a face of the document's at (`axes.ts`); absent for
@@ -288,6 +296,20 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .metrics(size) as FaceMetrics;
     height = faceLineHeight(small);
     baseline = ascentOnLine(small.ascent, small.descent, height);
+    // and the face that sets the mark, where it is another: an annotation's
+    // line of `line-height: normal` is as tall as the glyphs on it, and a
+    // face with no ● falls back to one that has it (WPT's
+    // text-emphasis-position-*, whose references are rubies in Ahem)
+    const mark = emphasisMark(run);
+    const first = mark ? markLayout(fonts, run, mark, size).lines[0] : null;
+    // (only where it is taller: the same face's line shares its leading
+    // otherwise than the strut does, and moves nothing)
+    if (first && first.height > height + 0.01) {
+      const above = Math.max(baseline, first.baseline);
+      const below = Math.max(height - baseline, first.height - first.baseline);
+      height = above + below;
+      baseline = above;
+    }
   } catch {
     // a face nothing answers for keeps the guesses
   }
@@ -3517,13 +3539,22 @@ function breaksOwnWay(items: readonly Item[]): boolean {
   return false;
 }
 
-/** Whether a box's text is Chinese or Japanese by its content language. */
+/** Whether a box's text is in the Chinese or Japanese writing system, by
+ *  its content language (`CJK_WRITING`). */
 function writtenInCjk(box: Box): boolean {
   for (let at: Box | null = box; at; at = at.parent) {
-    if (at.el) return /^(ja|zh)(-|$)/i.test(languageOf(at.el));
+    if (at.el) return CJK_WRITING.test(languageOf(at.el));
   }
   return false;
 }
+
+/**
+ * A language tag of the Chinese or Japanese writing system (CSS Text 3, 1.3):
+ * its script subtag where it has one, `en-Hrkt` being Japanese and `ja-Hang`
+ * not, and else its language (WPT's writing-system-line-break-*).
+ */
+const CJK_WRITING =
+  /^(?:(?:ja|zh)(?:-(?![a-z]{4}(?:-|$))|$)|[a-z]{2,3}-(?:jpan|hrkt|hira|kana|hani|hans|hant|bopo)(?:-|$))/i;
 
 /** The joined text of a paragraph's text items. */
 function textOfItems(items: readonly Item[]): string {
@@ -3548,7 +3579,10 @@ function breakRulesOf(
       anywhere: style.lineBreakAnywhere,
       wraps: !item.control && wraps(style),
       lineBreak: style.lineBreak,
-      cjk: CJK_HYPHENS.test(item.run.text) && writtenInCjk(item.box),
+      cjk:
+        (CJK_HYPHENS.test(item.run.text) ||
+          (style.lineBreak === 'loose' && LOOSE_CJK.test(item.run.text))) &&
+        writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
     });
@@ -8295,6 +8329,9 @@ export function runFor(
   if (style.fontStyle !== 'normal') {
     const slant = slantOf(style);
     if (slant !== 'italic') run.slant = slant as 'oblique' | 'italic-only';
+    if (slant === 'oblique' && style.fontStyleAngle !== null) {
+      run.angle = style.fontStyleAngle;
+    }
   }
   // set only where there are marks, which few runs have
   if (style.passiveInherited['text-emphasis-style']) {
@@ -8312,6 +8349,10 @@ export function runFor(
   // them (`axes.ts` puts them over what a face of the document's is set at)
   if (style.fontVariationSettings) {
     run.variations = style.fontVariationSettings;
+  }
+  // and where the size is to set no optical size (CSS Fonts 4, 4.6)
+  if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
+    run.opticalSizing = 'none';
   }
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
