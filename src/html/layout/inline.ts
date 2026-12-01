@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
   movesBreaks,
@@ -3548,7 +3549,10 @@ function breakRulesOf(
       anywhere: style.lineBreakAnywhere,
       wraps: !item.control && wraps(style),
       lineBreak: style.lineBreak,
-      cjk: CJK_HYPHENS.test(item.run.text) && writtenInCjk(item.box),
+      cjk:
+        (CJK_HYPHENS.test(item.run.text) ||
+          (style.lineBreak === 'loose' && LOOSE_CJK.test(item.run.text))) &&
+        writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
     });
