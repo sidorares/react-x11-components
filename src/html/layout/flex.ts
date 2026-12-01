@@ -337,7 +337,6 @@ export function layoutFlex(
   // there once their baselines are known (`lastBaselineLines`)
   const lastBaselines =
     row &&
-    box.style.writingMode === 'horizontal-tb' &&
     items.some(
       ({ box: child }) => baselineKind(box.style, child.style) === 'last',
     );
@@ -621,7 +620,13 @@ export function layoutFlex(
           box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
         )
       : null;
-  const ends = lastBaselines ? lastBaselineLines(box.style, items) : null;
+  const ends = lastBaselines
+    ? lastBaselineLines(
+        box.style,
+        items,
+        box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
+      )
+    : null;
   if (lines || ends) {
     const reverse = box.style.flexWrap === 'wrap-reverse';
     const edge = reverse ? Y.EDGE_BOTTOM : Y.EDGE_TOP;
@@ -3988,6 +3993,7 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
 function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
   style: ComputedStyle,
   items: readonly T[],
+  fonts: FontsLike | null = null,
 ): (T[] & { margins: number[] })[] | null {
   const reverse = style.flexWrap === 'wrap-reverse';
   const out: (T[] & { margins: number[] })[] = [];
@@ -4000,7 +4006,10 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
     if (line.length > 1) several = true;
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
-      const at = itemBaselineOf(box, true) - box.y;
+      const at =
+        (fonts
+          ? dominantBaselineOf(box, fonts, true)
+          : itemBaselineOf(box, true)) - box.y;
       const length = reverse
         ? box.marginTop + at
         : box.height + box.marginBottom - at;
