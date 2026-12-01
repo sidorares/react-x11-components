@@ -53855,6 +53855,16 @@ export function installDom(
     return ev;
   };
 
+  /** A focus event the user agent fires at an element (HTML 6.6.4, "fire
+   *  a focus event"): composed, its view the window of the element's
+   *  document. */
+  const focusEvent = (type: string, at: Any, init: Any = {}): Any =>
+    new FocusEvent(type, {
+      composed: true,
+      view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
+      ...init,
+    });
+
   /** What `screen.orientation.lock()` takes (Screen Orientation, 6). */
   const ORIENTATION_LOCKS = [
     'any',
@@ -57080,12 +57090,12 @@ export function installDom(
         }
         dispatch(
           target,
-          trusted(new FocusEvent('focus', { relatedTarget: related })),
+          trusted(focusEvent('focus', target, { relatedTarget: related })),
         );
         const go = dispatch(
           target,
           trusted(
-            new FocusEvent('focusin', {
+            focusEvent('focusin', target, {
               bubbles: true,
               relatedTarget: related,
             }),
@@ -57106,12 +57116,12 @@ export function installDom(
       case 'focusout':
         dispatch(
           target,
-          trusted(new FocusEvent('blur', { relatedTarget: related })),
+          trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
         return dispatch(
           target,
           trusted(
-            new FocusEvent('focusout', {
+            focusEvent('focusout', target, {
               bubbles: true,
               relatedTarget: related,
             }),
@@ -58107,13 +58117,19 @@ export function installDom(
     const target = doc === document ? windowTarget : frameTargets.get(doc);
     const element = elementId ? wrap(elementId) : null;
     if (element && !focused) {
-      dispatch(element, trusted(new FocusEvent('blur')));
+      dispatch(element, trusted(focusEvent('blur', element)));
     }
     if (target) {
-      dispatch(target, trusted(new FocusEvent(focused ? 'focus' : 'blur')));
+      const view = doc === document ? G : windowOfDocument(doc);
+      dispatch(
+        target,
+        trusted(
+          new FocusEvent(focused ? 'focus' : 'blur', { composed: true, view }),
+        ),
+      );
     }
     if (element && focused) {
-      dispatch(element, trusted(new FocusEvent('focus')));
+      dispatch(element, trusted(focusEvent('focus', element)));
     }
     return true;
   });
