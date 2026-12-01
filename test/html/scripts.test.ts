@@ -3360,6 +3360,53 @@ test('a worker’s fetch resolves at its headers too, its body handed across fro
   );
 });
 
+test("a keepalive request's quota is held until its body is in, not until its headers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var big = new Uint8Array(65535);' +
+      'var out = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      'fetch("slow", { method: "POST", keepalive: true, body: big }).then(function (res) {' +
+      '  r.push("headers");' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" })["catch"](function (e) { return e.name; })' +
+      '    .then(function (x) { r.push(x); out(); return res.text(); });' +
+      '}).then(function () {' +
+      '  return fetch("u", { method: "POST", keepalive: true, body: "ab" }).then(function () { r.push("after"); out(); });' +
+      '});' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        ...(request.url.endsWith('/slow')
+          ? {
+              chunks: (async function* () {
+                await held;
+                yield new TextEncoder().encode('x');
+              })(),
+            }
+          : {}),
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'headers|TypeError',
+    doc.logs.join('\n'),
+  );
+  release();
+  assert.equal(
+    await settled(doc, 'out', (t) => t.includes('after'), 15000),
+    'headers|TypeError|after',
+    doc.logs.join('\n'),
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
