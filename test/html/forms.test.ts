@@ -1826,6 +1826,70 @@ metric(
   },
 );
 
+metric(
+  'a meter and a progress bar fill from their inline start, down the page in a vertical writing mode',
+  async () => {
+    // Chrome, Firefox and Safari run a gauge of a vertical writing mode
+    // down the page, from the top but up `sideways-lr`, and from the far
+    // end where its direction is `rtl`, across as much as down.
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;font-size:16px}' +
+            'progress{appearance:none;margin-right:8px}</style>' +
+            '<progress id="h" value="0.25"></progress>' +
+            '<progress id="hr" value="0.25" style="direction:rtl"></progress><br>' +
+            '<progress id="v" value="0.25" style="writing-mode:vertical-rl"></progress>' +
+            '<progress id="vr" value="0.25" style="writing-mode:vertical-rl;direction:rtl"></progress>' +
+            '<progress id="s" value="0.25" style="writing-mode:sideways-lr"></progress>' +
+            '<meter id="m" value="0.5" style="writing-mode:vertical-lr"></meter>',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 300, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const gauges = Object.fromEntries(
+      (
+        el as unknown as {
+          _controls: {
+            element: { attribs: Record<string, string> };
+            gauge?: { flow?: string };
+          }[];
+        }
+      )._controls.map((r) => [r.element.attribs.id, r.gauge]),
+    );
+    assert.strictEqual(gauges.m?.flow, 'column', "a meter's widget runs down");
+    const target = el as unknown as DrawnNode;
+    // a point a tenth and nine tenths of the way along each bar
+    const along = (id: string, share: number) => {
+      const b = boxOf(el, id);
+      const down = b.height > b.width;
+      return [
+        target.abs.x + b.x + (down ? b.width / 2 : b.width * share),
+        target.abs.y + b.y + (down ? b.height * share : b.height / 2),
+      ] as const;
+    };
+    const ends = async (id: string, first: string, last: string) => {
+      await expectPixel(result.ctx, ...along(id, 0.1), first, {
+        message: `${id} at its top or left`,
+      });
+      await expectPixel(result.ctx, ...along(id, 0.9), last, {
+        message: `${id} at its bottom or right`,
+      });
+    };
+    await ends('h', '#008000', '#808080');
+    await ends('hr', '#808080', '#008000');
+    await ends('v', '#008000', '#808080');
+    await ends('vr', '#808080', '#008000');
+    await ends('s', '#808080', '#008000');
+  },
+);
+
 metric('a colour input is a well with its colour in it', async () => {
   // Blink's 50px by 27px, its value in a swatch, whether or not the page
   // styles it: it was a text field that showed nothing.
@@ -2676,8 +2740,9 @@ metric(
     // sequential navigation. None was read, so the native `<select
     // tabindex="-1" aria-hidden="true">` Radix keeps beside the picker it
     // draws — cut to nothing — was a stop the eye could not find, and Space
-    // on it opened an empty menu. A positive one is not handed over: it
-    // would put a page's control ahead of the application's own.
+    // on it opened an empty menu. A positive one orders the document's
+    // own controls, and is not handed over: it would put a page's control
+    // ahead of the application's own.
     const result = await renderX11(
       h(
         'box',
@@ -2727,11 +2792,12 @@ metric(
     }
     // From the field `autofocus` took, which is no stop, Tab goes on from
     // where it is, as a browser's does; past the last, the window's order
-    // brings it round to the first.
+    // brings it round to the first in Tab's order, the positive one, since
+    // the widgets are mounted in that order (HTML 6.6.3).
     assert.deepStrictEqual(
       stops,
-      ['late', 'last', 'first', 'late'],
-      'Tab passes the negative ones, and a positive one stays where it is',
+      ['last', 'late', 'first', 'last'],
+      'Tab passes the negative ones, and a positive one goes first',
     );
     // `aria-hidden` on the element or around it keeps the widget from an
     // assistive technology: on the box it is mounted in, which core leaves
