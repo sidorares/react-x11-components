@@ -26,6 +26,25 @@ scripted(
 );
 
 scripted(
+  'Mixed Content: a worker a secure page makes of a data: URL is held to it as its owner is, its address being none of it',
+  async () => {
+    const page = await policed(
+      '',
+      `<script>
+      var src = "fetch('http://other.test/x', { mode: 'no-cors' }).then(" +
+        "function () { postMessage('sent'); }, function (e) { postMessage(e.name); });";
+      var w = new Worker('data:text/javascript,' + encodeURIComponent(src));
+      w.onmessage = function (e) { console.log('out ' + e.data); };
+      w.onerror = function () { console.log('out error'); };
+    </script>`,
+    );
+    assert.equal(await page.until('out'), 'TypeError');
+    assert.ok(!page.sent.some((r) => r.url === 'http://other.test/x'));
+    page.unmount();
+  },
+);
+
+scripted(
   'Mixed Content: a secure page’s audio and video ask an insecure URL over https, and this machine’s as it is',
   async () => {
     // a media element's request is upgradeable (Mixed Content 2, 3.1), as

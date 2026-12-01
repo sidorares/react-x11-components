@@ -597,6 +597,11 @@ export interface WorkerInit {
    *  are then too, whatever its policies say (Upgrade Insecure Requests,
    *  3.3). */
   upgrades?: boolean;
+  /** Whether its owner prohibits mixed security contexts, which a worker
+   *  then does too, whatever its own address (Mixed Content, 4.4: a
+   *  worker's settings ask its owners): one made from a `data:` or a blob
+   *  URL in a secure page is held to Mixed Content at every hop. */
+  mixed?: boolean;
   /** What a module worker's graph is fetched with (`WorkerOptions`): its
    *  owner's cookies by default, none, or any origin's. */
   credentials?: 'omit' | 'same-origin' | 'include';
@@ -7214,6 +7219,7 @@ export class DomHost {
             p.text,
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
+          ...(this.prohibitsMixedContent() && { mixed: true }),
         });
       }
       case 'workerPost':
@@ -14894,12 +14900,17 @@ export class DomHost {
     return keySecrets(this._keySecret());
   }
 
+  /** A worker's: whether an owner of it prohibits mixed security
+   *  contexts (`WorkerInit.mixed`). */
+  ownerProhibitsMixed = false;
+
   /** Whether a request of this document's to an insecure URL is mixed
    *  content (Mixed Content, 4.4, "Does settings prohibit mixed security
    *  contexts?"): where it, or the document it is framed in, came over a
    *  secure scheme. A page at `http://localhost` is trustworthy and still
    *  asks what it likes, as browsers have it. */
   prohibitsMixedContent(): boolean {
+    if (this.ownerProhibitsMixed) return true;
     for (let host: DomHost | null = this; host; host = host.frameParent) {
       if (/^(https|wss):/i.test(host.creator ?? host.url)) return true;
     }
