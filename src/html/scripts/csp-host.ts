@@ -38,8 +38,8 @@ import { digestOf } from './integrity.js';
 
 /** An element's nonce, as CSP reads it (HTML's `nonce` content attribute;
  *  CSP 3, 6.7.3.1, "Is element nonceable?"): none where an attribute's name
- *  or value holds `<script` or `<style`, which a markup injection could
- *  have put there beside a nonce it found. */
+ *  or value holds `<script`, `<style` or `<link`, which a markup injection
+ *  could have put there beside a nonce it found. */
 export function cspNonceOf(
   element: { attribs: Record<string, string> } | null | undefined,
   /** Its nonce where that is no longer its attribute's (HTML 2.6.3). */
@@ -50,7 +50,10 @@ export function cspNonceOf(
   // nor where its start tag named an attribute twice (HTML 2.6.3)
   if (namedAttributeTwice(element as Element)) return '';
   for (const [name, value] of Object.entries(element.attribs)) {
-    if (/<(script|style)/i.test(name) || /<(script|style)/i.test(value)) {
+    if (
+      /<(script|style|link)/i.test(name) ||
+      /<(script|style|link)/i.test(value)
+    ) {
       return '';
     }
   }
