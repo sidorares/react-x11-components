@@ -963,10 +963,15 @@ test('a secure page’s script redirected to an insecure URL is upgraded by the 
   const upgraded = await resources({
     url: `${site}/hop1.js`,
     kind: 'script',
+    element: new Element('script', {}),
     nextHop: (to: string) => to.replace(/^http:/, 'https:'),
   });
   assert.ok(upgraded, 'the upgraded hop is allowed');
-  const held = await resources({ url: `${site}/hop2.js`, kind: 'script' });
+  const held = await resources({
+    url: `${site}/hop2.js`,
+    kind: 'script',
+    element: new Element('script', {}),
+  });
   assert.equal(held, null, 'and with no upgrade it is blocked');
   assert.deepEqual(asked, [
     `${site}/hop1.js`,
