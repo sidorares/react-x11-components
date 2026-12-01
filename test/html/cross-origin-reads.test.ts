@@ -46,6 +46,9 @@ interface Page {
   status?: number;
   body?: string;
   headers?: [string, string][];
+  /** A body that never ends, a chunk at a time, which says when it is let
+   *  go. */
+  endless?: () => void;
 }
 
 /** A script's source, as a host that says where it came from hands it over. */
@@ -95,6 +98,9 @@ async function scene(
       redirected: false,
       headers: page.headers ?? [],
       body: page.body ?? '',
+      ...(page.endless && request.stream
+        ? { chunks: endless(page.endless) }
+        : {}),
     };
   };
   const fetch = async (request: FetchRequest): Promise<FetchResponse> => {
@@ -134,6 +140,19 @@ async function scene(
       : { backend: 'mock' as const },
   );
   return { logs, asked };
+}
+
+/** Chunks that never end, telling `done` as they are let go. */
+function endless(done: () => void): AsyncIterable<Uint8Array> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => new Promise<IteratorResult<Uint8Array>>(() => {}),
+      return: async () => {
+        done();
+        return { done: true, value: undefined };
+      },
+    }),
+  };
 }
 
 const JS: [string, string][] = [['content-type', 'text/javascript']];
@@ -570,6 +589,35 @@ test('a request a preflight let through asks wherever a redirect sends it, and g
     asked.map((r) => `${r.method} ${r.url}`),
     [`OPTIONS ${OTHER}go`, `DELETE ${OTHER}go`, `OPTIONS ${THIRD}victim`],
   );
+});
+
+test("a preflight's body is let go unread, so one that never ends holds nothing up", async () => {
+  let released = false;
+  const allow: [string, string][] = [
+    ['access-control-allow-origin', 'https://app.test'],
+    ['access-control-allow-headers', 'x-token'],
+  ];
+  const { logs, asked } = await scene(
+    `
+    fetch('${OTHER}go', { headers: { 'x-token': '1' } }).then(
+      (r) => r.text().then((t) => console.log('answered', t)),
+      (e) => console.log('failed', e.message),
+    );
+    `,
+    {
+      pages: {
+        [`OPTIONS ${OTHER}go`]: {
+          headers: allow,
+          endless: () => (released = true),
+        },
+        [`${OTHER}go`]: { headers: allow, body: 'actual' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'answered'), 'actual');
+  assert.equal(asked[0].method, 'OPTIONS');
+  assert.ok(asked[0].stream, 'asked for as it arrives');
+  assert.ok(released, 'and let go');
 });
 
 test('a preflight whose allowed methods or headers are no list of tokens lets nothing through', async () => {
