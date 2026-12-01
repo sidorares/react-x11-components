@@ -1071,3 +1071,40 @@ test("a block container's align-content holds its margins in and sets its conten
   assert.strictEqual(down('end'), 80, 'at the end');
   assert.strictEqual(down('around'), 45, 'space-around as a safe centre');
 });
+
+test("a quirks document's root element fills the viewport and its body the root element, which is definite for what the body holds", async () => {
+  // Quirks Mode Standard 3.6 and 3.7 (WPT's quirks/html-fills-viewport-quirk,
+  // body-fills-html-quirk, css-sizing/stretch/stretch-quirk-001 and
+  // aspect-ratio/quirks-mode-003): the harness's viewport is 600 tall, so
+  // the body is 600 less its margins, and a percentage or a `stretch` in it
+  // is of that. A body that is inline-level, a float or out of the flow
+  // fills nothing, and a document with a doctype neither does.
+  const heights = async (doctype: string, body: string, child: string) => {
+    const { node } = await render(
+      `${doctype}<html id="h"><body id="b" style="margin:8px;${body}">` +
+        `<div id="c" style="width:5px;${child}"></div></body></html>`,
+      400,
+      { scripting: true },
+    );
+    const el = view(node);
+    const out = ['h', 'b', 'c'].map((id) => Math.round(boxOf(el, id).height));
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(
+    await heights('', '', 'height:50%'),
+    [600, 584, 292],
+    'a percentage',
+  );
+  assert.deepStrictEqual(
+    await heights('', '', 'height:stretch'),
+    [600, 584, 584],
+    'stretch',
+  );
+  const floated = await heights('', 'float:left', 'height:10px');
+  assert.ok(floated[1] < 584, `a floated body fills nothing: ${floated}`);
+  const inline = await heights('', 'display:inline-block', 'height:10px');
+  assert.ok(inline[1] < 584, `an inline-block body fills nothing: ${inline}`);
+  const standard = await heights('<!DOCTYPE html>', '', 'height:10px');
+  assert.ok(standard[0] < 600, `a standards document: ${standard}`);
+});

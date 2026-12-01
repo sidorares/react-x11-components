@@ -2847,3 +2847,25 @@ test('a size container in a grid is no subgrid of it', async () => {
   assert.strictEqual(boxOf(el, 'c').height, 100);
   assert.strictEqual(boxOf(el, 'd').height, 30);
 });
+
+test('a subgrid lines its items up by their baselines in the rows its parent sizes', async () => {
+  // a subgrid's rows are its parent's, which it takes as they are, and its
+  // items aligned by their baselines are still moved down to meet each
+  // other's (WPT's css-grid/subgrid/subgrid-baseline-010, -016 to -018)
+  const { node } = await render(
+    '<style>body{margin:0;font:15px/1 monospace}' +
+      '.g{display:grid;grid-template:30px / 60px;align-items:baseline}' +
+      '.s{display:grid;grid-template:subgrid / repeat(2,30px);' +
+      'align-items:baseline}</style>' +
+      '<div class="g"><div class="s"><div id="small">X</div>' +
+      '<div id="big" style="font-size:30px">X</div></div></div>' +
+      '<div class="g"><div class="s" style="grid-template-rows:30px">' +
+      '<div id="small2">X</div><div id="big2" style="font-size:30px">X</div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  // as a subgrid with rows of its own lines them up
+  const own = boxOf(el, 'small2').y - boxOf(el, 'big2').y;
+  assert.ok(own > 0, `the small one is moved down: ${own}`);
+  assert.strictEqual(boxOf(el, 'small').y - boxOf(el, 'big').y, own);
+});
