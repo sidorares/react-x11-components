@@ -17,6 +17,8 @@
  * skips the box's contents.
  */
 
+import type { Element } from 'domhandler';
+
 /** A remembered size: device pixels, as a layout's are. */
 export interface RememberedSize {
   inline?: number;
