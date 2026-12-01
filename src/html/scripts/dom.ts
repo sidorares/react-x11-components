@@ -10727,10 +10727,12 @@ export function installDom(
         'NotSupportedError',
       );
     }
-    elementFromPoint(x: number, y: number): Any {
+    elementFromPoint(...a: Any[]): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'ShadowRoot', a);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(x: number, y: number): Any[] {
+    elementsFromPoint(...a: Any[]): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'ShadowRoot', a);
       return elementsFromPointIn(this, x, y);
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
@@ -11475,6 +11477,24 @@ export function installDom(
   const offsetOf = (el: Any): number[] | null => {
     const r = call('offset', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
+  };
+  /** A point's two `double`s, which WebIDL requires and holds finite
+   *  (`elementFromPoint`, `caretPositionFromPoint`): a TypeError for either
+   *  missing, or not a finite number. */
+  const pointArgs = (what: string, on: string, a: Any[]): [number, number] => {
+    if (a.length < 2) {
+      throw new TypeError(
+        `Failed to execute '${what}' on '${on}': 2 arguments required, but only ${a.length} present.`,
+      );
+    }
+    const x = Number(a[0]);
+    const y = Number(a[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new TypeError(
+        `Failed to execute '${what}' on '${on}': The provided double value is non-finite.`,
+      );
+    }
+    return [x, y];
   };
   /** A `long` from layout's pixels: rounded, as Blink rounds its layout
    *  units, and never -0. */
@@ -14173,6 +14193,15 @@ export function installDom(
     );
   };
   class HTMLImageElement extends HTMLElement {
+    // its first box's border edge from the document's corner, where layout
+    // put it before a transform or a scroll moved it, and 0 with no box
+    // (CSSOM View 8)
+    get x(): number {
+      return rounded(offsetOf(this)?.[5]);
+    }
+    get y(): number {
+      return rounded(offsetOf(this)?.[6]);
+    }
     // what `<Html>` knows of its image, in the document or out of it
     // (`HtmlViewNode.imageState`)
     get complete(): boolean {
@@ -29839,10 +29868,12 @@ export function installDom(
       call('adoptNode', idOf(node), this._id);
       return node;
     }
-    elementFromPoint(x: number, y: number): Any {
+    elementFromPoint(...a: Any[]): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'Document', a);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(x: number, y: number): Any[] {
+    elementsFromPoint(...a: Any[]): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'Document', a);
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
@@ -29854,15 +29885,22 @@ export function installDom(
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): in the text the document draws there. */
-    caretPositionFromPoint(x: Any, y: Any): Any {
-      const at = String(call('textAt', Number(x), Number(y)));
+    caretPositionFromPoint(...a: Any[]): Any {
+      const [x, y] = pointArgs('caretPositionFromPoint', 'Document', a);
+      const at = String(call('textAt', x, y));
       if (!at) return null;
       const [id, offset] = at.split(',');
       const node = wrap(Number(id));
       return node ? new CaretPosition(node, Number(offset)) : null;
     }
-    caretRangeFromPoint(x: Any, y: Any): Any {
-      const at = this.caretPositionFromPoint(x, y);
+    // Chrome's, whose two are `optional long`s: 0 where missing, and
+    // where not finite
+    caretRangeFromPoint(x?: Any, y?: Any): Any {
+      const long = (v: Any): number => {
+        const n = Math.trunc(Number(v ?? 0));
+        return Number.isFinite(n) ? n : 0;
+      };
+      const at = this.caretPositionFromPoint(long(x), long(y));
       if (!at) return null;
       const range = this.createRange();
       range.setStart(at.offsetNode, at.offset);
@@ -54177,7 +54215,14 @@ export function installDom(
   define('atob', atob);
   cssNamespace = {
     ...unitFactories,
-    escape: (v: Any) => cssEscape(str(v)),
+    escape: (...a: Any[]) => {
+      if (!a.length) {
+        throw new TypeError(
+          "Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.",
+        );
+      }
+      return cssEscape(str(a[0]));
+    },
     highlights: highlightRegistry,
     registerProperty,
     // what `<Html>` answers an `@supports` with: false only where it knows
