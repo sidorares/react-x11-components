@@ -562,6 +562,62 @@ test('on X11, multiply and screen blend a box with what is under it', async (t) 
   await at(60, 30, '#000000', 'and the page beside it is black');
 });
 
+test('the root element group holds the canvas and not the ground it is drawn on', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // CSS Compositing 1, 9.1.1: what blends at the root meets the canvas's
+  // background, the body's grey here, and on a page with none it meets
+  // nothing, where it met the window's white ground and came out its
+  // difference
+  const blender =
+    '<div style="width:40px;height:20px;background:#ffff00;' +
+    'mix-blend-mode:difference"></div>';
+  const render = (body: string) =>
+    renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source: `<body style="margin:0;${body}">${blender}</body>`,
+          partial: false,
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS! },
+    );
+  const grey = await render('background:#808080');
+  await expectPixel(grey.ctx, 10, 10, '#7f7f80', {
+    tolerance: 2,
+    message: 'it meets the body’s grey on the canvas',
+  });
+  const none = await render('');
+  await expectPixel(none.ctx, 10, 10, '#ffff00', {
+    tolerance: 2,
+    message: 'and with no background it is itself',
+  });
+});
+
+test('a root element’s opacity fades the canvas’s background with it', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // The canvas is in the root element group (CSS Compositing 1, 9.1.1): a
+  // page's `html { opacity: .5 }` showed its background at full strength
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<html style="opacity:0.5;background:#0000ff">' +
+          '<body style="margin:0"><div style="height:20px"></div></body></html>',
+        partial: false,
+      }),
+    ),
+    { width: 240, height: 100, fonts: FONTS },
+  );
+  await expectPixel(result.ctx, 10, 10, '#8080ff', {
+    tolerance: 3,
+    message: 'the blue canvas at half over the white ground',
+  });
+});
+
 /** Surfaces whose contexts record the colour of each fill made on them. */
 function fillingSurfaces(made: { fills: string[] }[]) {
   return () => {
@@ -694,7 +750,7 @@ test('a block in the flow with a blend mode is a stacking context, painted after
   // opacity is, after the backgrounds of the blocks that follow it; and as
   // one, so that its group, not each thing in it, is what is blended
   const { node } = await render(
-    '<style>body{margin:0}</style>' +
+    '<style>body{margin:0;background:#fff}</style>' +
       '<div style="mix-blend-mode:screen;height:20px;margin-bottom:-10px;' +
       'background:#ff0000"></div>' +
       '<div style="height:20px;background:#0000ff"></div>',
