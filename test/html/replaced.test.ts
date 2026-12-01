@@ -3394,6 +3394,37 @@ test("a replaced box's keyword limits are its content's size, through its ratio 
   );
 });
 
+test('a box sized by its content measures it with its own percentage padding taken off its height', async () => {
+  // css-sizing/intrinsic-percent-replaced-012 and -013: the canvas is as
+  // tall as the box's height less its padding, `100%` of the 25px around
+  // it, and the box as wide as the canvas is through its ratio. With the
+  // padding of nothing as the content was measured, the canvas took all 50
+  // and the box was 200 wide.
+  const { node } = await render(
+    '<style>body{margin:0}.outer{width:25px;height:50px}' +
+      '.inner{box-sizing:border-box;height:100%;padding-top:100%}' +
+      'canvas{height:100%}</style>' +
+      ['max-content', 'min-content']
+        .map(
+          (size, i) =>
+            `<div class="outer"><div class="inner" id="i${i}" ` +
+            `style="width:${size}"><canvas id="c${i}" width="40" ` +
+            'height="10"></canvas></div></div>',
+        )
+        .join(''),
+  );
+  const el = view(node);
+  for (const i of [0, 1]) {
+    const inner = boxOf(el, `i${i}`);
+    const canvas = boxOf(el, `c${i}`);
+    assert.deepStrictEqual(
+      [inner.width, inner.height, canvas.width, canvas.height],
+      [100, 50, 100, 25],
+      `#i${i}`,
+    );
+  }
+});
+
 test('a percentage of a size compresses a control along its line, and a canvas no keyword limit', async () => {
   // its narrowest is nothing (CSS Sizing 3, 5.2.2), and a range has no least
   // size across its line; every width and height is Chromium's

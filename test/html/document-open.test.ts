@@ -64,3 +64,20 @@ test('a document no longer fully active keeps its address when it is opened', as
   );
   assert.deepEqual(logs, ['same true', 'after about:blank']);
 });
+
+test('a frame’s first document is in quirks mode, and one opened in no-quirks mode until its parser says otherwise', async () => {
+  const logs = await logged(
+    'function mode(d) { return d.compatMode === "BackCompat" ? "quirks" : "standards"; }' +
+      'var f = document.body.appendChild(document.createElement("iframe"));' +
+      'var d = f.contentDocument, seen = [mode(d)];' +
+      'd.open(); seen.push(mode(d), d.readyState); d.close(); seen.push(mode(d));' +
+      'd.open(); d.write("<!doctype html public"); seen.push(mode(d));' +
+      'd.write(" \\"-//IETF//DTD HTML 3//\\">"); d.close(); seen.push(mode(d));' +
+      'd.open(); d.write("<!doctype html>"); d.close(); seen.push(mode(d));' +
+      'console.log(seen.join());',
+    1,
+  );
+  assert.deepEqual(logs, [
+    'quirks,standards,loading,quirks,standards,quirks,standards',
+  ]);
+});
