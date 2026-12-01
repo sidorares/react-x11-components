@@ -359,6 +359,18 @@ test('Touch, TouchList and TouchEvent are a page’s, and a TouchEvent it makes 
   ]);
 });
 
+test('innerText and outerText take null for the empty string', async () => {
+  // `[LegacyNullToEmptyString]`; WPT the-innertext-and-outertext-properties
+  const out = await inPage(
+    `var p = document.createElement('p'); p.textContent = 'x';
+     p.innerText = null;
+     var box = document.createElement('div'), q = document.createElement('q');
+     box.append('a', q, 'b'); q.outerText = null;
+     return [p.textContent, p.childNodes.length, box.textContent];`,
+  );
+  assert.deepEqual(out, ['', 0, 'ab']);
+});
+
 test('a node has no own enumerable property, so copying a node’s keys makes no alias of it', async () => {
   // video.js ingests a `<video-js>` with `Object.keys(el).forEach(k =>
   // tech[k] = el[k])`: with `_id` among the keys the new `<video>` was the
