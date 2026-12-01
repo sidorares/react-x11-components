@@ -5567,7 +5567,8 @@ function ownBaseline(box: Box): number | null {
   // a ruby column sits on its base's, whatever is over it (`placeRuby`)
   const ruby = RUBY_COLUMNS.get(box);
   if (ruby) {
-    const found = firstBaselineIn(ruby.base) ?? ruby.base.y;
+    const empty = EMPTY_BASE_BASELINES.get(ruby.base);
+    const found = firstBaselineIn(ruby.base) ?? ruby.base.y + (empty ?? 0);
     return box.marginTop + (found - box.y);
   }
   // a control on its text's baseline, or on its border box's bottom,
@@ -6098,6 +6099,10 @@ function childBaseline(
   }
   return inside(child);
 }
+
+/** Where the baseline of a ruby base with nothing in its flow is, from
+ *  its top: its strut's, which `placeRuby` makes it as tall as. */
+export const EMPTY_BASE_BASELINES = new WeakMap<Box, number>();
 
 /** An absolutely positioned box among a paragraph's content, before the
  *  item at `index`. */

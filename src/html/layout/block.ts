@@ -218,6 +218,7 @@ import {
   CUT_LINES,
   caretX,
   emptyLinePoint,
+  EMPTY_BASE_BASELINES,
   faceExtentOf,
   edgeMetric,
   featuresOf,
@@ -4238,6 +4239,12 @@ function layoutAtomic(
  * them, and so it moves each block by how far it is from where it goes,
  * which is nothing the second time.
  */
+/** Whether a box holds anything in its flow: a float or an absolute box
+ *  is none of it. */
+function inFlowIn(box: Box): boolean {
+  return box.children.some((child) => !child.outOfFlow && !child.isFloat);
+}
+
 function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   const base = ruby.base;
   const line = base.lines?.[0];
@@ -4248,7 +4255,18 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
     const baseline = line.y + line.baseline;
     over = baseline - face.ascent;
     under = baseline + face.descent;
-  }
+  } else if (ctx.fonts && !base.lines?.length && !inFlowIn(base)) {
+    // a base with nothing in it, or nothing in its flow, is still a line
+    // of the ruby's: as tall as its strut, on that strut's baseline, as a
+    // ruby base is an inline box of nothing in Blink and Gecko (WPT's
+    // empty-ruby-base-container and ruby-base-container-float)
+    const strut = strutOf(ctx.fonts, base.style);
+    const face = faceExtentOf(ctx.fonts, base.style);
+    base.height = strut.ascent + strut.descent;
+    EMPTY_BASE_BASELINES.set(base, strut.ascent);
+    over = base.y + strut.ascent - face.ascent;
+    under = base.y + strut.ascent + face.descent;
+  } else EMPTY_BASE_BASELINES.delete(base);
   let top = base.y;
   let bottom = base.y + base.height;
   for (const annotation of ruby.annotations) {
