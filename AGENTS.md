@@ -10214,6 +10214,12 @@ edges or repeats a header, and in rows of columns of their own heights,
 a row goes as its units do (`laned`): each would need its lanes to know
 the clones and the rows. `GRID_ROW_CONTEXTS_RECTS` holds all of it to
 Chromium.
+Only the outermost row is laned, and what an item holds goes one unit
+after another in its lane, but for a subgrid in rows (`rowSubgrid`): its
+items are in its parent's rows, so a laned grid's subgrid lanes its own
+rows (`Gathered.subgrid`) and they become lanes of the row it is in.
+Set one after another, the second item of a subgrid's row went on in the
+column the first ended in.
 **A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
 an item is cut where its area ends, so what it reaches past its row is
 overflow, cut into the columns its own height reaches, and neither makes

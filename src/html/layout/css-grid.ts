@@ -1192,6 +1192,12 @@ interface Subgrid {
  *  and none for a box that is no subgrid. */
 const SUBGRIDS = new WeakMap<Box, Subgrid>();
 
+/** Whether a grid item is a subgrid in its rows, whose items are in its
+ *  parent's rows and are broken as theirs are (`laneSets`). */
+export function rowSubgrid(box: Box): boolean {
+  return SUBGRIDS.get(box)?.rows != null;
+}
+
 /** A grid's items placed in its lines, and the tracks they are in, an
  *  `auto-fit` one no item is in gone: what its layout sizes, and what a
  *  parent grid reads of a subgrid's columns before it lays it out. */

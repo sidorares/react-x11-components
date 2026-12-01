@@ -50,6 +50,7 @@ import {
   forgetOwnLayout,
   moveTo,
 } from './block.js';
+import { rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
@@ -250,6 +251,9 @@ interface Gathered {
   /** Whether what is being gathered stands beside something else down
    *  the strip, in an item of a flex row or a grid, or a table's cell. */
   beside?: boolean;
+  /** The subgrid whose rows are being gathered as lanes of its parent's,
+   *  which a row of a laned grid is (`laneSets`). */
+  subgrid?: Box;
   /** The room under each box's content where it is taller than its
    *  content, by the unit that is that room. */
   rooms?: Map<Unit, Box>;
@@ -559,7 +563,10 @@ function gather(
     !beside &&
     box.style.flexWrap === 'wrap' &&
     box.style.flexDirection === 'column';
-  const laning = (beside || lined) && !into.beside && !box.style.columns;
+  const laning =
+    (beside || lined) &&
+    (!into.beside || into.subgrid === box) &&
+    !box.style.columns;
   const itemsAt: [Box, number][] = [];
   const reach = (span: [Unit, Unit]): void => {
     if (!first || (parallel && span[0].top < first.top - EPS)) first = span[0];
@@ -731,9 +738,13 @@ function gather(
       if (repeated) (into.repeats ??= new Map()).set(child, repeated);
     }
     const outside = into.beside;
+    const sub = into.subgrid;
     into.beside ||= beside;
+    // a subgrid's rows are a laned grid's own, and are laned with them
+    into.subgrid = laning && rowSubgrid(child) ? child : undefined;
     const span = gather(child, into, itemClip, stay);
     into.beside = outside;
+    into.subgrid = sub;
     // a box `break-inside: avoid` cannot keep whole starts a column, where
     // nothing comes before it in it, and is broken where it must be (CSS
     // Fragmentation 3, 4.4: the break before it is the one to take)
@@ -976,17 +987,44 @@ function laneSets(
           end = Math.max(end, unit.bottom);
         }
       }
-      (into.sets ??= []).push({
-        top,
-        bottom: end,
-        lanes: row.map((item) => item.units),
+      const lanes: Unit[][] = [];
+      const stretched: boolean[] = [];
+      for (const item of row) {
         // a table's cell is as tall as its rows, whatever its own height
-        stretched: row.map(
-          (item) =>
-            item.box.kind === 'table-cell' ||
-            (item.box.style.height === AUTO && !item.box.style.heightSize),
-        ),
-      });
+        const tall =
+          item.box.kind === 'table-cell' ||
+          (item.box.style.height === AUTO && !item.box.style.heightSize);
+        if (!rowSubgrid(item.box)) {
+          lanes.push(item.units);
+          stretched.push(tall);
+          continue;
+        }
+        // a subgrid's items are in this grid's rows (CSS Grid 2, 9), so
+        // the rows it holds are lanes of this one, each item broken on its
+        // own account; set one after another in its lane, an item beside
+        // another went on in the column the other ended in (WPT's
+        // css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-
+        // fragmentation-007)
+        const mine = new Set(item.units);
+        const taken = new Set<Unit>();
+        into.sets = (into.sets ?? []).filter((set) => {
+          if (!set.lanes.every((lane) => lane.every((u) => mine.has(u)))) {
+            return true;
+          }
+          set.lanes.forEach((lane, n) => {
+            lanes.push(lane);
+            stretched.push(set.stretched[n]);
+            for (const u of lane) taken.add(u);
+          });
+          return false;
+        });
+        const rest = item.units.filter((u) => !taken.has(u));
+        if (rest.length) {
+          lanes.push(rest);
+          stretched.push(tall);
+        }
+      }
+      (into.sets ??= []).push({ top, bottom: end, lanes, stretched });
     }
     row = [];
   };
