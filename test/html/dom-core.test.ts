@@ -190,6 +190,34 @@ test('a copy of a customized built-in is one, however it was made', async () => 
   assert.deepEqual(out, [true, true, true]);
 });
 
+test('an is value given before its definition is kept, written and upgraded by', async () => {
+  const out = await inPage(
+    `var made = document.createElement('p', { is: 'later-p' });
+     var ns = document.createElementNS('http://www.w3.org/1999/xhtml', 'p',
+       { is: 'later-p' });
+     var holder = document.createElement('div');
+     holder.append(made);
+     var markup = holder.innerHTML;
+     var copy = made.cloneNode();
+     made.setAttribute('is', 'other-p');
+     var before = [made.matches(':defined'), ns.matches(':defined'),
+       document.createElement('p', { is: '' }).matches(':defined')];
+     var K = class extends HTMLParagraphElement {};
+     customElements.define('later-p', K, { extends: 'p' });
+     document.body.append(holder, ns, copy);
+     return [markup, before, made instanceof K, ns instanceof K,
+       copy instanceof K, made.matches(':defined')];`,
+  );
+  assert.deepEqual(out, [
+    '<p is="later-p"></p>',
+    [false, false, false],
+    true,
+    true,
+    true,
+    true,
+  ]);
+});
+
 test('a query asks its argument, and a pseudo-element matches nothing', async () => {
   const out = await inPage(
     `var box = document.getElementById('box');

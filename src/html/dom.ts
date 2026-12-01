@@ -1284,6 +1284,36 @@ export function isCustomized(el: Element): boolean {
   return CUSTOMIZED.has(el);
 }
 
+/** Each element's `is` value (DOM 4.9) where a script gave it one:
+ *  `createElement(name, { is })`, a definition's constructor, or a copy of
+ *  such an element. It is set as the element is made and never moves, so a
+ *  later `is` attribute is no part of it. */
+const IS_VALUES = new WeakMap<Element, string>();
+/** Whether any element has one: what lets a serialization look for none. */
+let isValuesGiven = false;
+
+/** An element's `is` value: the one a script gave it, else the `is`
+ *  attribute the parser made it with. */
+export function isValueOf(el: Element): string | undefined {
+  return isValuesGiven ? (IS_VALUES.get(el) ?? el.attribs.is) : el.attribs.is;
+}
+
+/** The `is` value a script gave an element, and nothing for the parser's. */
+export function givenIsValue(el: Element): string | undefined {
+  return isValuesGiven ? IS_VALUES.get(el) : undefined;
+}
+
+/** Whether a script has given any element an `is` value. */
+export function anyIsValues(): boolean {
+  return isValuesGiven;
+}
+
+/** An element given an `is` value as it is made. */
+export function setIsValue(el: Element, is: string): void {
+  isValuesGiven = true;
+  IS_VALUES.set(el, is);
+}
+
 // --- the top layer --------------------------------------------------------------
 //
 // A dialog a page's scripts opened with `showModal()` is modal (HTML
@@ -1718,7 +1748,7 @@ export function isDefinedElement(el: Element): boolean {
   if (CUSTOMIZED.has(el)) return true;
   // made in another namespace, or none (`''`): never a custom element
   if (isForeign(el)) return true;
-  return !(isCustomElementName(el.name) || el.attribs.is !== undefined);
+  return !(isCustomElementName(el.name) || isValueOf(el) !== undefined);
 }
 export const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 

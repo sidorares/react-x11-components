@@ -5990,6 +5990,21 @@ closes a way out a DOM binding opens by accident:
   listened to as `send()` began. **Anything new an asynchronous request
   tells checks `_attempt` after it**, and anything new that ends one goes
   through `_fail`, which is the request error steps.
+- **What an `XMLHttpRequest`'s body is made into is made once**
+  (`_responseObject`, XHR 3.6.9's response object): `response` and
+  `responseXML` answer the same object, a failure's `null` as much as a
+  document, until the next `open()` or answer. **Anything that sets
+  `_response` clears `_made`**, or a read answers the last request's object.
+- **A request's header names go on the wire in the case the page gave
+  them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
+  facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server
+  that reads raw headers sees it, as WPT's echo scripts do. Everything in
+  the network reads a request's record by lower-case name, so the case
+  rides beside it under a symbol, which a spread copies and no walk of the
+  names sees, and a name the page did not give goes as HTTP writes it
+  (`User-Agent`). **Anything that copies a page's headers copies `_list`**,
+  never the iterator, which lowercases (`fillHeaders` does), and **anything
+  new that rebuilds a request's record keeps the symbol** by spreading it.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
@@ -9445,6 +9460,13 @@ colour, the originating element's where no highlight up the chain sets one
 its own. **Anything new a highlight hands paint in a colour goes through
 the same**, or `ctx.fillStyle = 'currentColor'` throws and the document is
 drawn blank.
+`::highlight(*)` is a set of rules every custom highlight takes beneath
+its own (`UNIVERSAL_HIGHLIGHT`, `_matchHighlight`), filed at one type less
+specificity than it is written with, since it counts none: a
+`::highlight(foo)` before it in the sheet still wins. **Anything new that
+asks for a custom highlight's rules goes through `_matchHighlight`**, or a
+highlight no rule names is drawn as text with no look, where the universal
+rule gives it one. `::highlight(\*)` is the highlight named `*`.
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names

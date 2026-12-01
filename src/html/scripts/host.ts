@@ -102,10 +102,13 @@ import {
   ShadowRoot,
   parsedForm,
   indicatedElement,
+  anyIsValues,
+  givenIsValue,
   isCustomized,
   assignedSlot,
   assignToSlot,
   isDefinedElement,
+  isValueOf,
   isForeign,
   isStyleOrScript,
   preloadKind,
@@ -124,6 +127,7 @@ import {
   setMediaFlag,
   setPaused,
   markCustomized,
+  setIsValue,
   setCustomStates,
   parsedNullRegistries,
   parsedWithNullRegistry,
@@ -1687,10 +1691,6 @@ function submittedEntries(json: string): SubmittedEntry[] | undefined {
   }
 }
 
-/** Each customized built-in's `is` value, where it is no attribute's:
- *  `createElement(name, { is })` and `new` make such an element. */
-const IS_VALUES = new WeakMap<Element, string>();
-
 /** A copy's `is` values (DOM 4.4, "clone a node", which creates each
  *  element with its original's): the two trees are alike, so their
  *  elements are found in the same order. */
@@ -1699,8 +1699,8 @@ function copyIsValues(node: AnyNode, copy: AnyNode, deep: boolean): void {
   while (stack.length) {
     const [a, b] = stack.pop()!;
     if (a instanceof Element && b instanceof Element) {
-      const is = IS_VALUES.get(a);
-      if (is !== undefined) IS_VALUES.set(b, is);
+      const is = givenIsValue(a);
+      if (is !== undefined) setIsValue(b, is);
     }
     if (!deep) return;
     const from = (a as { children?: AnyNode[] }).children ?? [];
@@ -2736,6 +2736,36 @@ export function cssRulesOf(
  *  in an attribute escaped, the rest written as they are, where the default
  *  wrote every letter past ASCII as a numeric reference. */
 const SERIALIZE = { emptyAttrs: true, encodeEntities: 'utf8' } as const;
+
+/**
+ * What `serialize` writes of `node`, each element in it with an `is` value
+ * and no `is` attribute written with one first (HTML 13.3, "serializing
+ * HTML fragments"). The serializer reads attributes alone, so the attribute
+ * is put first for the call and taken off after; a page that gave no
+ * element an `is` value pays a boolean.
+ */
+function withIsWritten(node: AnyNode, serialize: () => string): string {
+  if (!anyIsValues()) return serialize();
+  const lent: [Element, Record<string, string>][] = [];
+  const stack: AnyNode[] = [node];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (at instanceof Element) {
+      const is = givenIsValue(at);
+      if (is !== undefined && at.attribs.is === undefined) {
+        lent.push([at, at.attribs]);
+        at.attribs = { is, ...at.attribs };
+      }
+    }
+    const kids = (at as { children?: AnyNode[] }).children;
+    if (kids) for (const kid of kids) stack.push(kid);
+  }
+  try {
+    return serialize();
+  } finally {
+    for (const [el, attribs] of lent) el.attribs = attribs;
+  }
+}
 
 /**
  * A copy of what a node holds, each shadow tree in it that `getHTML()`
@@ -7186,7 +7216,7 @@ export class DomHost {
           ) {
             return;
           }
-          if (local === name || el.attribs.is === name)
+          if (local === name || isValueOf(el) === name)
             found.push(this.idOf(el));
         });
         return found.join(',');
@@ -7241,14 +7271,19 @@ export class DomHost {
         return null;
       }
       // an element's `is` value (DOM 4.9): what made it a customized
-      // built-in, which a copy keeps, or the `is` it was parsed with
+      // built-in, which a copy keeps, or the `is` it was parsed with; and
+      // the one `createElement(name, { is })` gives an element it makes
       case 'ceIs': {
         const el = this._element(a);
-        return IS_VALUES.get(el) ?? el.attribs.is ?? null;
+        if (typeof b === 'string') {
+          setIsValue(el, b);
+          return null;
+        }
+        return isValueOf(el) ?? null;
       }
       case 'ceDefined': {
         const el = this._element(a);
-        if (typeof c === 'string') IS_VALUES.set(el, c);
+        if (typeof c === 'string') setIsValue(el, c);
         markCustomized(el);
         if (b === true) markFormAssociated(el);
         if (this._isDocument(shadowIncludingRoot(el))) {
@@ -7373,9 +7408,11 @@ export class DomHost {
         }
         // an attribute with no value written `=""`, as HTML's fragment
         // serialization writes every one (HTML 8.5.2)
-        return b
-          ? DomUtils.getOuterHTML(node, SERIALIZE)
-          : DomUtils.getInnerHTML(node, SERIALIZE);
+        return withIsWritten(node, () =>
+          b
+            ? DomUtils.getOuterHTML(node, SERIALIZE)
+            : DomUtils.getInnerHTML(node, SERIALIZE),
+        );
       }
       // `getHTML()` (HTML 8.5.2): what a node holds, with the shadow trees
       // it asks for written as the declarative templates that make them —
@@ -7553,6 +7590,9 @@ export class DomHost {
       // XML, parsed and serialized, and XPath over the tree
       case 'parseXml': {
         const xml = xmlTree(text(a));
+        // an `XMLHttpRequest`'s document is none at all where the markup is
+        // not well-formed (XHR 3.6.9, "document response")
+        if (!xml.wellFormed && text(c) === 'strict') return null;
         const kids = xml.wellFormed ? xml.kids : [parserError()];
         const doc = new Document(kids);
         for (const kid of kids) kid.parent = doc;
@@ -11726,7 +11766,7 @@ export class DomHost {
     if (!(node instanceof Element)) return false;
     const names = this._custom!.names;
     if (names.has(node.name)) return true;
-    const is = IS_VALUES.get(node) ?? node.attribs.is;
+    const is = isValueOf(node);
     return (is !== undefined && names.has(is)) || isCustomized(node);
   }
 

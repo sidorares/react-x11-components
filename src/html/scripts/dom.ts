@@ -18607,6 +18607,20 @@ export function installDom(
       preventExtensions: () => false,
     });
   };
+  /** The `Location` of a window of another origin that this realm has
+   *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
+  const acrossOnly = (go: (url: Any) => void): Any =>
+    locationAcross(
+      {
+        set href(url: Any) {
+          go(url);
+        },
+        replace(url: Any) {
+          go(url);
+        },
+      },
+      () => false,
+    );
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -29577,6 +29591,9 @@ export function installDom(
       }
       const el = wrap(Number(call('create', 'element', name, this._id, ns)));
       pinRegistry(el, registry);
+      // an element of no definition yet keeps its `is` value (DOM 4.9), which
+      // a later definition upgrades it by and its markup writes
+      if (is !== null) call('ceIs', el._id, is);
       return el;
     }
     /** An element in a namespace, its name a qualified one (DOM 4.5,
@@ -29613,19 +29630,21 @@ export function installDom(
       const own = documentRegistryOf(this);
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
+      const is = isOption(options);
       if (
         ns === HTML_NS &&
         prefix === null &&
         constructsWith(registry) &&
         customElementsDefined
       ) {
-        const made = createCustom(local, isOption(options), registry, this);
+        const made = createCustom(local, is, registry, this);
         if (made) return made;
       }
       const el = wrap(
         Number(call('create', 'element', qualified, this._id, ns ?? '~')),
       );
       pinRegistry(el, registry);
+      if (is !== null) call('ceIs', el._id, is);
       return el;
     }
     createTextNode(data: Any): Any {
@@ -33824,6 +33843,19 @@ export function installDom(
       }
       return map;
     }
+    /** The list as it goes on the wire: a name's values combined under
+     *  the case it was first given in, which a server that reads raw
+     *  headers sees (HTTP/1.1 keeps it, and a browser sends it so). */
+    get _asSent(): [string, string][] {
+      const map = new Map<string, [string, string]>();
+      for (const [name, value] of this._list) {
+        const key = name.toLowerCase();
+        const had = map.get(key);
+        if (had) had[1] = `${had[1]}, ${value}`;
+        else map.set(key, [name, value]);
+      }
+      return [...map.values()];
+    }
     /** A name and a value as Fetch's `append` and `set` take them: the
      *  value's white space trimmed and both checked, or null where the
      *  guard drops the header without a word. */
@@ -34079,6 +34111,16 @@ export function installDom(
     }
     const pairs: [string, string][] = [];
     const method = init[Symbol.iterator];
+    // another `Headers` of this realm, whose iterator is the page's to
+    // replace and lowercases its names, gives its list as it was written,
+    // so a name keeps the case the page gave it on the wire
+    if (
+      HEADERS.has(init) &&
+      method === (Headers.prototype as Any)[Symbol.iterator]
+    ) {
+      for (const [name, value] of init._list) headers.append(name, value);
+      return;
+    }
     if (method !== undefined && method !== null) {
       if (typeof method !== 'function') {
         throw new TypeError(
@@ -35151,7 +35193,7 @@ export function installDom(
           JSON.stringify({
             url: str(url),
             method,
-            headers: Array.from(headers._map.entries()),
+            headers: headers._asSent,
             ...(bytes === null
               ? { body: null }
               : textOf(bytes) !== null
@@ -35895,6 +35937,7 @@ export function installDom(
       this._url = str(url);
       this._headers = new Headers();
       this._response = null;
+      this._made = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
@@ -36017,6 +36060,7 @@ export function installDom(
             }
           }
           this._response = response;
+          this._made = null;
           this._status = response.status;
           this._statusText = response.statusText;
           this._responseURL = response.url;
@@ -36192,7 +36236,7 @@ export function installDom(
                 JSON.stringify({
                   url,
                   method: this._method,
-                  headers: Array.from(headers._map.entries()),
+                  headers: headers._asSent,
                   ...(extracted?.bytes
                     ? { body: '', base64: base64OfBytes(extracted.bytes) }
                     : { body: null }),
@@ -36221,6 +36265,7 @@ export function installDom(
         this._status = 0;
         this._statusText = '';
         this._response = null;
+        this._made = null;
         if (error?.name === 'TimeoutError') throw error;
         throw new DOMException(
           `Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${url}'.`,
@@ -36228,6 +36273,7 @@ export function installDom(
         );
       }
       this._response = response;
+      this._made = null;
       this._status = response.status;
       this._statusText = response.statusText;
       this._responseURL = response.url;
@@ -36258,6 +36304,7 @@ export function installDom(
         this._readyState = 0;
         this._sent = false;
         this._response = null;
+        this._made = null;
         this._status = 0;
         this._statusText = '';
         this._responseURL = '';
@@ -36320,23 +36367,25 @@ export function installDom(
       const type = this.responseType;
       if (type === '' || type === 'text') return this.responseText;
       if (this.readyState !== 4) return null;
-      if (type === 'json') {
-        try {
-          return JSON.parse(this._text);
-        } catch {
-          return null;
+      return this._responseObject(() => {
+        if (type === 'json') {
+          try {
+            return JSON.parse(this._text);
+          } catch {
+            return null;
+          }
         }
-      }
-      if (type === 'arraybuffer') return this._raw.slice().buffer;
-      if (type === 'blob') {
-        // its type is the final MIME type as it serializes, which keeps the
-        // case of what its parameters say, where `Blob`'s constructor
-        // lowercases what it is given (XHR 3.6.9, "get a blob response")
-        const blob = new Blob([this._raw]);
-        blob._type = serializeMime(this._finalMime());
-        return blob;
-      }
-      return null;
+        if (type === 'arraybuffer') return this._raw.slice().buffer;
+        if (type === 'blob') {
+          // its type is the final MIME type as it serializes, which keeps
+          // the case of what its parameters say, where `Blob`'s constructor
+          // lowercases what it is given (XHR 3.6.9, "get a blob response")
+          const blob = new Blob([this._raw]);
+          blob._type = serializeMime(this._finalMime());
+          return blob;
+        }
+        return this._documentResponse();
+      });
     }
     /** The body's bytes, which `arraybuffer` and `blob` are made of. */
     _raw: Uint8Array = new Uint8Array(0);
@@ -36358,8 +36407,45 @@ export function installDom(
         call('decodeResponse', base64OfBytes(bytes), charset),
       ).slice(1);
     }
-    get responseXML(): null {
-      return null;
+    get responseXML(): Any {
+      const type = this.responseType;
+      if (type !== '' && type !== 'document') {
+        throw new DOMException(
+          "Failed to read the 'responseXML' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'document'.",
+          'InvalidStateError',
+        );
+      }
+      if (this.readyState !== 4) return null;
+      return this._responseObject(() => this._documentResponse());
+    }
+    /** XHR 3.6.9's "response object": what `response` and `responseXML` make
+     *  of a body is made once, and the same object is answered after, a
+     *  failure as much as a success. */
+    _made: { value: Any } | null = null;
+    _responseObject(make: () => Any): Any {
+      if (!this._made) this._made = { value: make() };
+      return this._made.value;
+    }
+    /** XHR 3.6.9, "document response": HTML only where a document was asked
+     *  for, XML for an XML MIME type, and nothing for any other or for markup
+     *  that is not well-formed. */
+    _documentResponse(): Any {
+      if (!this._response) return null;
+      const mime = this._finalMime();
+      const essence = `${mime.type}/${mime.subtype}`;
+      const html = essence === 'text/html';
+      const xml =
+        essence === 'text/xml' ||
+        essence === 'application/xml' ||
+        mime.subtype.endsWith('+xml');
+      if (!html && !xml) return null;
+      if (html && this.responseType === '') return null;
+      if (html) return wrap(Number(call('parseDocument', this._text)));
+      const id = call('parseXml', this._text, essence, 'strict');
+      if (id === null || id === undefined || id === '') return null;
+      const made = wrap(Number(id));
+      Object.setPrototypeOf(made, XMLDocument.prototype);
+      return made;
     }
     /** The request failed, timed out or was aborted: XHR 3.6.6's "request
      *  error steps", done, then the upload's events where its body was still
@@ -36373,6 +36459,7 @@ export function installDom(
       this._statusText = '';
       this._responseURL = '';
       this._response = null;
+      this._made = null;
       this._text = '';
       this._raw = new Uint8Array(0);
       this._state(4);
@@ -49946,6 +50033,7 @@ export function installDom(
     }
     const el = wrap(Number(call('create', 'element', local, doc._id, '')));
     pinRegistry(el, registry);
+    if (is !== null) call('ceIs', el._id, is);
     try {
       upgrade(el, def);
     } catch (error) {
@@ -57241,21 +57329,7 @@ export function installDom(
         'SecurityError',
       );
     const go = (url: Any): void => void call('siblingNavigate', id, str(url));
-    const place = new Proxy(
-      {},
-      {
-        get(_t, key) {
-          if (key === 'replace') return go;
-          if (key === 'then' || typeof key === 'symbol') return undefined;
-          throw blocked();
-        },
-        set(_t, key, value) {
-          if (key !== 'href') throw blocked();
-          go(value);
-          return true;
-        },
-      },
-    );
+    const place = acrossOnly(go);
     const allowed: Any = {
       postMessage: postAcross(SIBLING + id),
       closed: false,
@@ -57330,6 +57404,10 @@ export function installDom(
           `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
           'SecurityError',
         );
+      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+      // a read of `href` throws, which is how YouTube's embed tells that its
+      // top is of another origin before it reads a property of it
+      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
       const allowed: Any = {
         postMessage: postAcross(0),
         closed: false,
@@ -57356,19 +57434,7 @@ export function installDom(
               if (at !== undefined) return at;
             }
             if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') {
-              return {
-                set href(v: Any) {
-                  call('navigateTop', str(v));
-                },
-                replace(v: Any) {
-                  call('navigateTop', str(v));
-                },
-                assign(v: Any) {
-                  call('navigateTop', str(v));
-                },
-              };
-            }
+            if (key === 'location') return place;
             if (Object.prototype.hasOwnProperty.call(allowed, key)) {
               return allowed[key as string];
             }
