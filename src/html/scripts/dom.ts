@@ -42301,6 +42301,19 @@ export function installDom(
       ? indexEntries(source._store._data, source._data)
       : storeEntries(source._data);
 
+  /** A store's or an index's `keyPath`, the same array each time it is
+   *  read while the path is the same (IndexedDB 3, 4.5 and 4.6: "the same
+   *  object"), a page's change to it not reaching the path. */
+  const KEY_PATHS_OUT = new WeakMap<object, [Any, Any]>();
+  const keyPathOut = (handle: Any): Any => {
+    const path = handle._data.keyPath;
+    if (!Array.isArray(path)) return path;
+    const kept = KEY_PATHS_OUT.get(handle);
+    if (kept && kept[0] === path) return kept[1];
+    const out = [...path];
+    KEY_PATHS_OUT.set(handle, [path, out]);
+    return out;
+  };
   class IDBObjectStore {
     _tx: Any;
     _name: string;
@@ -42361,8 +42374,7 @@ export function installDom(
     /** Its index handles, one a name (IndexedDB 3, 4.5, `index()`). */
     _indexHandles = new Map<string, Any>();
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get autoIncrement(): boolean {
       return this._data.autoIncrement;
@@ -42682,8 +42694,7 @@ export function installDom(
     }
     _original: string | undefined = undefined;
     get keyPath(): Any {
-      const path = this._data.keyPath;
-      return Array.isArray(path) ? [...path] : path;
+      return keyPathOut(this);
     }
     get unique(): boolean {
       return this._data.unique;
@@ -42895,11 +42906,25 @@ export function installDom(
     get request(): Any {
       return this._request;
     }
+    // the same object each time, until the cursor moves (IndexedDB 3,
+    // 4.8: a key is converted once, as the cursor's position is set)
+    _keyOut: [Any, Any, Any] | null = null;
+    _keysOut(): [Any, Any, Any] {
+      if (this._keyOut?.[0] !== this._position) {
+        const at = this._position;
+        this._keyOut = [
+          at,
+          at ? copyKey(at.key) : undefined,
+          at ? copyKey(at.primaryKey) : undefined,
+        ];
+      }
+      return this._keyOut!;
+    }
     get key(): Any {
-      return this._position ? copyKey(this._position.key) : undefined;
+      return this._keysOut()[1];
     }
     get primaryKey(): Any {
-      return this._position ? copyKey(this._position.primaryKey) : undefined;
+      return this._keysOut()[2];
     }
     /** What a cursor's method asks first (IndexedDB 3, 4.8): the
      *  transaction is active, a `TransactionInactiveError`, then its source
