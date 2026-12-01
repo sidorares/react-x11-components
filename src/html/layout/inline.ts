@@ -1539,7 +1539,13 @@ function linesOf(
   if (shadowed) SHADOWED_TEXT.set(block, [...shadowed]);
   else SHADOWED_TEXT.delete(block);
   if (tabbed) {
-    setTabs(items, fonts, block.style, blockIndent(block, options.width));
+    setTabs(
+      items,
+      fonts,
+      block.style,
+      blockIndent(block, options.width),
+      wraps(block.style) ? options.width : undefined,
+    );
   }
   // an override on the block is one on all of its inline content (CSS 2.1
   // 9.10); its embedding or isolation is the paragraph's own direction
@@ -7633,8 +7639,10 @@ function firstLineColour(
  * document holds it, the way `heldText` holds a `pre`'s spaces. Where each
  * tab starts is read off one layout of the paragraph with its tabs as
  * spaces, and its inline boxes' edges and its atomics as the room they
- * take, unwrapped: a line `pre-wrap` wraps sets the tabs after the wrap as
- * though it had not, and a right-to-left one sets them a space wide.
+ * take, wrapped where the block wraps, and read again with each tab at
+ * its stop, since a tab moves what follows it and so may move a break,
+ * until the tabs land where they were set from. Floats are left out, and
+ * a right-to-left line sets its tabs a space wide.
  *
  * Read off each tab's run, which the tab is given of its own, and not off
  * a caret: CoreText puts a caret after a spaced glyph part of the way
@@ -7646,14 +7654,118 @@ function setTabs(
   fonts: FontsLike,
   block: ComputedStyle,
   indent: number,
+  /** The width a line wraps at, where the block wraps. */
+  width?: number,
 ): void {
-  // the paragraph as it will be laid out, an inline box's edges and an
-  // atomic as the room they take, each tab a run of its own, and where
-  // each text item starts in it
-  const runs: TextRun[] = [];
-  const starts = new Map<Item, number>();
-  const tabs = new Set<number>();
+  const rtl = block.direction === 'rtl';
+  const space =
+    advanceOf(fonts, fontOf(block), ' ') +
+    block.letterSpacing +
+    block.wordSpacing;
+  // a tab's own `tab-size` (CSS Text 3, 4.2: it applies to text), in
+  // the block's spaces
+  const everyFor = (style: ComputedStyle): number =>
+    style.tabSizeIsLength ? style.tabSize : style.tabSize * space;
+  const half = advanceOf(fonts, fontOf(block), '0') / 2;
+  /** What each tab, by its place in the layout's text, is spaced out by
+   *  past the space it is laid out as. */
+  let extra = new Map<number, number>();
+  // a tab moves what follows it on its line, which may move a break, so
+  // the paragraph is laid out again with the tabs at their stops until
+  // they land where they were set from
+  for (let round = 0; round < (width === undefined ? 1 : 4); round += 1) {
+    const next = tabAdvances(
+      items,
+      fonts,
+      block,
+      indent,
+      width,
+      extra,
+      everyFor,
+      half,
+      rtl,
+    );
+    let same = next.size === extra.size;
+    for (const [unit, by] of next) {
+      if (!same) break;
+      same = Math.abs((extra.get(unit) ?? NaN) - by) < 1e-6;
+    }
+    extra = next;
+    if (same) break;
+  }
+  const out: Item[] = [];
   let units = 0;
+  for (const item of items) {
+    if (item.kind === 'float') {
+      out.push(item);
+      continue;
+    }
+    if (item.kind !== 'text') {
+      out.push(item);
+      units += 1;
+      continue;
+    }
+    const text = item.run.text;
+    const at = units;
+    units += text.length;
+    if (item.control || !text.includes('\t')) {
+      out.push(item);
+      continue;
+    }
+    const tabRun = tabRunOf(item.run);
+    const piece = (start: number, end: number, run: TextRun): void => {
+      out.push({
+        ...item,
+        run,
+        length: end - start,
+        start: item.start + start,
+      });
+    };
+    let done = 0;
+    for (let p = text.indexOf('\t'); p >= 0; p = text.indexOf('\t', p + 1)) {
+      if (p > done) piece(done, p, { ...item.run, text: text.slice(done, p) });
+      piece(p, p + 1, {
+        ...tabRun,
+        text: spaceIn(item.box),
+        letterSpacing: (tabRun.letterSpacing ?? 0) + (extra.get(at + p) ?? 0),
+      });
+      done = p + 1;
+    }
+    if (done < text.length) {
+      piece(done, text.length, { ...item.run, text: text.slice(done) });
+    }
+  }
+  items.splice(0, items.length, ...out);
+}
+
+/**
+ * Where each tab of a paragraph reaches its stop, laid out with the tabs
+ * spaced out by `extra` past the space each is laid out as, and wrapped at
+ * `width` where it is given: what each is spaced out by for its stop
+ * (`setTabs`), by its place in the layout's text.
+ */
+function tabAdvances(
+  items: readonly Item[],
+  fonts: FontsLike,
+  block: ComputedStyle,
+  indent: number,
+  width: number | undefined,
+  extra: ReadonlyMap<number, number>,
+  everyFor: (style: ComputedStyle) => number,
+  half: number,
+  rtl: boolean,
+): Map<number, number> {
+  // the paragraph as it will be laid out, an inline box's edges and an
+  // atomic as the room they take, each tab a run of its own
+  const runs: TextRun[] = [];
+  const tabs = new Map<number, Extract<Item, { kind: 'text' }>>();
+  let units = 0;
+  let count = 0;
+  if (width !== undefined && indent) {
+    runs.push(spacerRun(fonts, block, indent));
+    units += 1;
+  }
+  const lead = units;
   for (const item of items) {
     // a float is beside the line, and takes none of it
     if (item.kind === 'float') continue;
@@ -7671,7 +7783,6 @@ function setTabs(
       units += 1;
       continue;
     }
-    starts.set(item, units);
     const text = item.run.text;
     if (item.control || !text.includes('\t')) {
       runs.push(item.run);
@@ -7683,11 +7794,16 @@ function setTabs(
       if (p > done) runs.push({ ...item.run, text: text.slice(done, p) });
       // spaced a hair apart from its neighbours, which an engine that
       // merges runs alike (CoreText) would otherwise take it into
-      tabs.add(units + p);
+      count += 1;
+      tabs.set(units + p, item);
+      const tabRun = tabRunOf(item.run);
       runs.push({
-        ...tabRunOf(item.run),
+        ...tabRun,
         text: spaceIn(item.box),
-        letterSpacing: (item.run.letterSpacing ?? 0) + tabs.size * HAIR,
+        letterSpacing:
+          (tabRun.letterSpacing ?? 0) +
+          (extra.get(units + p - lead) ?? 0) +
+          count * HAIR,
       });
       done = p + 1;
     }
@@ -7696,6 +7812,7 @@ function setTabs(
   }
   const natural = fonts.layout(runs, fontOf(block), {
     direction: block.direction,
+    ...(width !== undefined ? { maxWidth: width } : null),
   });
   /** Where each tab starts, by its place in the layout's text. */
   const found = new Map<number, { x: number; line: number }>();
@@ -7706,79 +7823,48 @@ function setTabs(
     }
   });
   let offsets: number[] | null | undefined;
-  const space =
-    advanceOf(fonts, fontOf(block), ' ') +
-    block.letterSpacing +
-    block.wordSpacing;
-  // a tab's own `tab-size` (CSS Text 3, 4.2: it applies to text), in
-  // the block's spaces
-  const everyFor = (style: ComputedStyle): number =>
-    style.tabSizeIsLength ? style.tabSize : style.tabSize * space;
-  const half = advanceOf(fonts, fontOf(block), '0') / 2;
-  const rtl = block.direction === 'rtl';
-  /** The room tabs have added to each line so far. */
+  /** The room tabs have added to each line so far, past what `extra` put
+   *  there already. */
   const added = new Map<number, number>();
-  const next: Item[] = [];
-  for (const item of items) {
-    if (item.kind !== 'text' || item.control || !item.run.text.includes('\t')) {
-      next.push(item);
-      continue;
-    }
-    const text = item.run.text;
-    const at = starts.get(item)!;
-    const every = everyFor(item.box.style);
-    const tabRun = tabRunOf(item.run);
-    // what the space a tab is laid out as takes before it is spaced out
-    const own =
-      advanceOf(fonts, tabRun, spaceIn(item.box)) + (tabRun.letterSpacing ?? 0);
-    const piece = (start: number, end: number, run: TextRun): void => {
-      next.push({
-        ...item,
-        run,
-        length: end - start,
-        start: item.start + start,
-      });
-    };
-    let done = 0;
-    for (let p = text.indexOf('\t'); p >= 0; p = text.indexOf('\t', p + 1)) {
-      if (p > done) piece(done, p, { ...item.run, text: text.slice(done, p) });
-      let advance = own;
-      if (!rtl) {
-        const unit = at + p;
-        let caret = found.get(unit);
-        if (!caret) {
-          // an engine that says nothing of its runs has a caret to go by
-          if (offsets === undefined) {
-            const joined = runs.map((run) => run.text).join('');
-            offsets = /[\uD800-\uDFFF]/.test(joined)
-              ? codeUnitOffsets(joined)
-              : null;
-          }
-          caret = natural.caretPosition(
-            offsets ? codePointAt(offsets, unit) : unit,
-          );
+  const out = new Map<number, number>();
+  for (const [unit, item] of tabs) {
+    const own = extra.get(unit - lead) ?? 0;
+    let advance = 0;
+    if (!rtl) {
+      let caret = found.get(unit);
+      if (!caret) {
+        // an engine that says nothing of its runs has a caret to go by
+        if (offsets === undefined) {
+          const joined = runs.map((run) => run.text).join('');
+          offsets = /[\uD800-\uDFFF]/.test(joined)
+            ? codeUnitOffsets(joined)
+            : null;
         }
-        const before = added.get(caret.line) ?? 0;
-        const x = caret.x + before + (caret.line === 0 ? indent : 0);
-        if (every > 0) {
-          let stop = (Math.floor(x / every) + 1) * every;
-          if (stop - x < half) stop += every;
-          advance = stop - x;
-        } else advance = 0;
-        added.set(caret.line, before + advance - own);
+        caret = natural.caretPosition(
+          offsets ? codePointAt(offsets, unit) : unit,
+        );
       }
-      piece(p, p + 1, {
-        ...tabRun,
-        text: spaceIn(item.box),
-        letterSpacing: (tabRun.letterSpacing ?? 0) + advance - own,
-      });
-      done = p + 1;
+      const tabRun = tabRunOf(item.run);
+      const space =
+        advanceOf(fonts, tabRun, spaceIn(item.box)) +
+        (tabRun.letterSpacing ?? 0);
+      const before = added.get(caret.line) ?? 0;
+      const x =
+        caret.x +
+        before +
+        (caret.line === 0 && width === undefined ? indent : 0);
+      const every = everyFor(item.box.style);
+      let stop = x;
+      if (every > 0) {
+        stop = (Math.floor(x / every) + 1) * every;
+        if (stop - x < half) stop += every;
+      } else stop = x;
+      advance = stop - x - space;
+      added.set(caret.line, before + advance - own);
     }
-    if (done < text.length) {
-      piece(done, text.length, { ...item.run, text: text.slice(done) });
-    }
+    out.set(unit - lead, advance);
   }
-  items.splice(0, items.length, ...next);
+  return out;
 }
 
 /**
