@@ -15968,9 +15968,31 @@ export function installDom(
   const RealmDate = Date;
 
   const BOX_TYPES = new Set(['checkbox', 'radio']);
+  /** The input types the `list` attribute does not apply to. */
+  const NO_LIST_TYPES = new Set([
+    'hidden',
+    'password',
+    'checkbox',
+    'radio',
+    'file',
+    'submit',
+    'image',
+    'reset',
+    'button',
+  ]);
   class HTMLInputElement extends FormControl {
     // its `type` is `REFLECTED`'s, and an enumerated attribute's
     declare type: string;
+    /** The `<datalist>` its `list` attribute names, the first element of
+     *  that id in its tree, where the attribute applies to its type (HTML
+     *  4.10.5.3.9). */
+    get list(): Any {
+      const id = this.getAttribute('list');
+      if (id === null || NO_LIST_TYPES.has(this.type)) return null;
+      const root = this.getRootNode();
+      const found = root.getElementById ? root.getElementById(id) : null;
+      return found instanceof HTMLDataListElement ? found : null;
+    }
     /** A checkedness goes with an input from type to type (HTML 4.10.5), and
      *  the widget of a box is what holds a box's. Vue's `v-model` sets
      *  `checked` as it makes a radio, ahead of its `type`, and every radio on
