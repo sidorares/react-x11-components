@@ -7,6 +7,7 @@
 // are the page's to read, so another origin's has to let it by CORS.
 //
 // Pure, and held to the origin the host says the document is of.
+import { extractMimeType } from '../mime.js';
 import {
   corsAllows,
   headerOf,
@@ -136,7 +137,14 @@ function blockedByType(
   if (!headers) return false;
   const contentType = headerOf(headers, 'content-type') ?? '';
   if (type !== 'javascript') return !moduleTypeAllows(contentType, type);
-  const essence = essenceOf(contentType);
+  // what all of its `Content-Type` values come to (Fetch 3.1.7), however
+  // many lines they came on: the last that parses
+  const values = headers
+    .filter(([k]) => k.toLowerCase() === 'content-type')
+    .map(([, v]) => v);
+  const essence = values.length
+    ? (extractMimeType(values.join(', '))?.essence ?? '')
+    : '';
   if (JAVASCRIPT.test(essence)) return false;
   if (module) return true;
   if (/^(?:audio|image|video)\/|^text\/csv$/.test(essence)) return true;
