@@ -334,6 +334,33 @@ test('a grouping rule takes rules in and gives them up, and the page is styled b
   ]);
 });
 
+test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
+  // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
+  // layer-rule-invalid-name)
+  const out = await inPage(
+    '<style id="s">@layer outer.foo,  baz; @layer x { @layer y.z, w; }' +
+      ' @layer; @layer 123; @layer a . b; @layer a, b { } @layer - { }</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var rules = sheet.cssRules;
+     var r = [rules.length, rules[0].constructor.name,
+       JSON.stringify(rules[0].nameList), Object.isFrozen(rules[0].nameList),
+       rules[0].cssText, rules[1].name, rules[1].cssRules[0].nameList.join('|')];
+     try { sheet.insertRule('@layer;'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    2,
+    'CSSLayerStatementRule',
+    '["outer.foo","baz"]',
+    true,
+    '@layer outer.foo, baz;',
+    'x',
+    'y.z|w',
+    'SyntaxError',
+  ]);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)

@@ -19922,9 +19922,9 @@ test('@view-transition in a later @layer wins over an earlier one that opts out'
       'document.getElementById("out").textContent = JSON.stringify(r);' +
       '</script></body></html>',
   );
+  // the statement is a `CSSLayerStatementRule`, which names its layers in a
+  // `nameList` and holds no rules, so the loop passes over it
   assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
-    'inertA, inertB, active',
-    '',
     'inertA',
     'none',
     'active',

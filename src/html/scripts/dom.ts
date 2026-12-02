@@ -27845,17 +27845,52 @@ export function installDom(
       !keyframesNameValid(conditionOf(text))) ||
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
-      call('counterStyleName', conditionOf(text)) !== true);
+      call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@layer` names its layers as it may (`layerPreludeValid`)
+    (/^@layer(?![\w-])/i.test(text) && !layerPreludeValid(text));
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
-   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
-   *  `@layer a, b;` has no block and an empty list. */
+   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). */
   class CSSLayerBlockRule extends CSSGroupingRule {
     get name(): string {
-      return preludeOf(this._text)
-        .replace(/^@(?:-[a-z]+-)?layer\s*/i, '')
-        .trim();
+      return layerNamesOf(this._text)[0] ?? '';
     }
   }
+  /** `@layer a, b;` (CSS Cascade 5, 7.2): the layers it names, in order,
+   *  and its text as CSSOM serializes it. */
+  class CSSLayerStatementRule extends CSSRule {
+    _names: readonly string[] | null = null;
+    _namesOf = '';
+    get nameList(): readonly string[] {
+      if (!this._names || this._namesOf !== this._text) {
+        this._names = Object.freeze(layerNamesOf(this._text));
+        this._namesOf = this._text;
+      }
+      return this._names;
+    }
+    override get cssText(): string {
+      return `@layer ${this.nameList.join(', ')};`;
+    }
+    override set cssText(_v: Any) {}
+  }
+  /** The names an `@layer`'s prelude lists, each as written, its white
+   *  space taken off. */
+  const layerNamesOf = (text: string): string[] => {
+    const prelude = preludeOf(text)
+      .replace(/^@(?:-[a-z]+-)?layer/i, '')
+      .trim();
+    return prelude ? prelude.split(',').map((name) => name.trim()) : [];
+  };
+  /** A layer's name (CSS Cascade 5, 6.4.2): identifiers joined by dots,
+   *  with nothing between them. */
+  const LAYER_NAME =
+    /^(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*(?:\.(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*)*$/;
+  /** Whether an `@layer` names what it may: one layer or none for a block,
+   *  one or more for a statement, each a layer's name (CSS Cascade 5, 6.4). */
+  const layerPreludeValid = (text: string): boolean => {
+    const names = layerNamesOf(text);
+    if (!names.every((name) => LAYER_NAME.test(name))) return false;
+    return blockStart(text) >= 0 ? names.length <= 1 : names.length >= 1;
+  };
   /** `@starting-style { … }` (CSS Transitions 2, 3.1), which holds the
    *  rules a starting style is cascaded from, and serializes as a grouping
    *  rule does (CSSOM 6.4.2). */
@@ -27898,7 +27933,11 @@ export function installDom(
     }
     const at = /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text);
     const kind = at ? at[1].toLowerCase() : '';
-    const Rule = RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule);
+    // `@layer` with no block is a statement of the layers it names
+    const Rule =
+      kind === 'layer' && blockStart(text) < 0
+        ? CSSLayerStatementRule
+        : (RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule));
     const rule = new Rule(text, sheet);
     if (Rule === CSSRule) rule._type = AT_RULE_TYPES[kind] ?? 0;
     rule._parent = parent;
@@ -28221,7 +28260,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -28453,6 +28492,8 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSNamespaceRule,
+    CSSLayerBlockRule,
+    CSSLayerStatementRule,
   ]) {
     cssomInterface(Interface);
   }
@@ -55276,6 +55317,7 @@ export function installDom(
     CSSSupportsRule,
     CSSContainerRule,
     CSSLayerBlockRule,
+    CSSLayerStatementRule,
     CSSStartingStyleRule,
     CSSImportRule,
     CSSFontFaceRule,
