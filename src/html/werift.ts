@@ -1308,9 +1308,15 @@ function answerLines(
  * `routeRtp`; a werift without the fields routes as before.
  */
 function routeByMid(pc: WPeer): void {
-  type Route = (packet: {
-    header: { ssrc: number; extensions: { id: number; payload: Uint8Array }[] };
-  }) => void;
+  type Route = (
+    packet: {
+      header: {
+        ssrc: number;
+        extensions: { id: number; payload: Uint8Array }[];
+      };
+    },
+    ...rest: unknown[]
+  ) => void;
   const router = (
     pc as unknown as {
       router?: {
@@ -1339,7 +1345,7 @@ function routeByMid(pc: WPeer): void {
   )
     return;
   const decoder = new TextDecoder();
-  router.routeRtp = (packet) => {
+  router.routeRtp = (packet, ...rest) => {
     const { ssrc, extensions } = packet.header;
     if (!(ssrc in router.ssrcTable!)) {
       let mid: string | null = null;
@@ -1372,7 +1378,10 @@ function routeByMid(pc: WPeer): void {
         router.learnedSsrcs?.add(ssrc);
       }
     }
-    route.call(router, packet);
+    // with the transport it came on, by which werift routes a packet of
+    // an SSRC nothing names to the one m-line there that takes its payload
+    // type (RFC 8843, 9.2): handed the packet alone, it dropped it
+    route.call(router, packet, ...rest);
   };
 }
 

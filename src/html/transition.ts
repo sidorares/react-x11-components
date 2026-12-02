@@ -80,6 +80,24 @@ export interface TransitionEntry {
   childrenAnim: string | null;
 }
 
+/** Whether two placements of an element say the same of it: what its group
+ *  is styled from (`_transitionTree`). */
+export function samePlacement(a: Placement, b: Placement): boolean {
+  return (
+    a.width === b.width &&
+    a.height === b.height &&
+    a.matrix.length === b.matrix.length &&
+    a.matrix.every((v, i) => v === b.matrix[i]) &&
+    a.direction === b.direction &&
+    a.writingMode === b.writingMode &&
+    a.textOrientation === b.textOrientation &&
+    a.mixBlendMode === b.mixBlendMode &&
+    a.colorScheme === b.colorScheme &&
+    a.borders.every((v, i) => v === b.borders[i]) &&
+    a.corners === b.corners
+  );
+}
+
 /** The name whose group an entry's group nests in: the new state's where it
  *  has one, as the new capture sets it over the old's (12.5.4.4–5). */
 export function parentOf(entry: TransitionEntry): string | null {

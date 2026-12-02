@@ -61,6 +61,7 @@ const COLOR_FUNCTIONS = new Set([
   'device-cmyk',
 ]);
 const LEGACY = /^(?:rgba?|hsla?)\(/i;
+const RELATIVE = /^[a-z]+\(\s*from\s/i;
 
 /** A colour as `el.style` keeps it: a keyword in lower case, a hex as the
  *  `rgb()` it is, a function in its canonical form; null for none. */
@@ -75,7 +76,11 @@ export function colorSpecified(value: string): string | null {
     if (SYSTEM_COLOR.test(v)) return lower;
     return rgbaOf(lower) ? lower : null;
   }
-  if (v[0] === '#' || LEGACY.test(v)) {
+  // a relative colour of a legacy function's is none of its legacy forms:
+  // its origin may be one only the cascade works out, `currentColor` or a
+  // `contrast-color()`, and it is kept as written, as `color`'s is
+  const relative = RELATIVE.test(v);
+  if (v[0] === '#' || (LEGACY.test(v) && !relative)) {
     const rgba = rgbaOf(v);
     if (!rgba) return null;
     return legacyText(rgba);
@@ -86,6 +91,7 @@ export function colorSpecified(value: string): string | null {
   // a colour function this reads no canonical form of is kept as written:
   // a relative colour, a mix, `light-dark()`, `contrast-color()`
   const fn = /^([a-z-]+)\(/i.exec(v)?.[1].toLowerCase();
+  if (relative && fn && LEGACY.test(v)) return v;
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
 }
 

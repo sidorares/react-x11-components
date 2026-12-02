@@ -385,6 +385,7 @@ import {
   frameRectOf,
   onPage,
   pageMargins,
+  pageRectOf,
   pageSides,
   turnsUp,
 } from './layout/writing.js';
@@ -406,6 +407,7 @@ import {
   updatePositionVisibility,
   scrolledBy,
   maxScroll,
+  ownScroll,
   scrollMoves,
   scrollInFrame,
   scrollOnPage,
@@ -461,6 +463,7 @@ import {
   nestedMatrix,
   parentOf,
   placedAfter,
+  samePlacement,
 } from './transition.js';
 import type { OldImage, Placement, TransitionEntry } from './transition.js';
 import { TextLayoutCache } from './layout/cache.js';
@@ -11415,6 +11418,14 @@ export class HtmlViewNode extends Node {
   ): { first: Rect; all: Rect } | null {
     const fragments = this._fragmentsOf(tree, box);
     if (!fragments) return null;
+    // laid out in the frame of a vertical writing mode, where the turn has
+    // it on the page, which is no transform the page wrote
+    if (tree.vertical) {
+      return {
+        first: laidOutOnPage(box, fragments.first),
+        all: laidOutOnPage(box, fragments.all),
+      };
+    }
     let [dx, dy] = scrolledBy(box);
     // what each transform moved it by (`applyRelativeOffsets`), up to a
     // box in the top layer, which none around it moves
@@ -11424,14 +11435,8 @@ export class HtmlViewNode extends Node {
       dx -= tx;
       dy -= ty;
     }
-    // and laid out in the frame of a vertical writing mode, where the turn
-    // has it on the page, which is no transform the page wrote
-    const turned = tree.vertical;
-    if (!dx && !dy && !turned) return fragments;
-    const move = (r: Rect): Rect => {
-      const at = { ...r, x: r.x + dx, y: r.y + dy };
-      return turned ? onPage(box, at) : at;
-    };
+    if (!dx && !dy) return fragments;
+    const move = (r: Rect): Rect => ({ ...r, x: r.x + dx, y: r.y + dy });
     return { first: move(fragments.first), all: move(fragments.all) };
   }
 
@@ -20719,6 +20724,18 @@ export class HtmlViewNode extends Node {
     const paintStart = frameClock.now();
     this._counted(() => this._paintContent(ctx));
     this._noteGifCost(frameClock.now() - paintStart);
+    // and each live view transition's groups placed where their new
+    // elements were drawn, once the paint is over (`_newElementsMoved`)
+    if (this._anyLive() && !this._followingNew) {
+      this._followingNew = true;
+      void Promise.resolve().then(() => {
+        this._followingNew = false;
+        if (this.destroyed || !this._newElementsMoved()) return;
+        this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
+        this.invalidateMeasure('content');
+        this.invalidate(true, this, 'props');
+      });
+    }
     // the animations this paint is the first to show start now, and run
     // from here (`AnimationTimeline.startsAtPaint`)
     this._claimsPainted = this._claims;
@@ -21300,6 +21317,43 @@ export class HtmlViewNode extends Node {
       }
     }
     return Math.max(0, run.endsAt - animationClock.now());
+  }
+
+  /** Whether a paint has asked whether the new elements moved, and has
+   *  not been answered yet. */
+  private _followingNew = false;
+
+  /**
+   * Each live view transition's new elements placed where the last paint
+   * drew them, as "update pseudo-element styles" has it at every rendering
+   * (CSS View Transitions 1, 7.8): a group's size and transform are its
+   * element's now, whatever it was captured at, and a script that turns the
+   * element turns its group — which a restyle in place does, with no layout
+   * to follow. Whether any moved, which builds the tree again. One that is
+   * no longer rendered keeps where it was.
+   */
+  private _newElementsMoved(): boolean {
+    const tree = this._tree;
+    if (!tree) return false;
+    const boxes = this._firstBoxesOf(tree);
+    let moved = false;
+    for (const run of this._runs()) {
+      if (run.phase !== 'live') continue;
+      const scopeBox = run.scope ? boxes.get(run.scope) : null;
+      if (run.scope && !scopeBox) continue;
+      for (const entry of run.entries.values()) {
+        const el = entry.el;
+        const box = el && boxes.get(el);
+        if (!box || !entry.now || COLUMN_PIECES.has(box)) continue;
+        const now = isRootElement(el)
+          ? this._viewportPlacement(box)
+          : this._placementOf(box, scopeBox ?? null);
+        if (samePlacement(now, entry.now)) continue;
+        entry.now = now;
+        moved = true;
+      }
+    }
+    return moved;
   }
 
   /** A timer for the next frame a view transition's tree changes at. */
@@ -27696,6 +27750,41 @@ function snapBoxes(
     ys: boxes(keys.ys),
     focusMoved: (keys.focus ?? null) !== focus,
   };
+}
+
+/**
+ * A rectangle of a box in a tree with frames of a vertical writing mode,
+ * where layout put it before any scroll or transform moved it, on the
+ * page (`HtmlViewNode._laidOutAt`). Each is taken back in the axes it moved
+ * it in: a scroll container's scroll and a transform's translation move
+ * what is in them across and down their own content, frames and all
+ * (`scrollContent`, `applyRelativeOffsets`), so one outside a frame moved
+ * the frame with what it holds in the page's axes, which the frame's turn
+ * has otherwise. Taken back in the box's frame's axes and turned after, the
+ * scroll of a `vertical-lr` container came out across where it went down:
+ * `offsetLeft` of a box in one scrolled 150px down read -150.
+ */
+function laidOutOnPage(box: Box, rect: Rect): Rect {
+  let out = rect;
+  let transforms = true;
+  for (let at: Box | null = box; at; at = at.parent) {
+    // what each transform moved it by, up to a box in the top layer,
+    // which none around it moves
+    if (transforms && at.kind !== 'inline' && transformed(at.style)) {
+      const [tx, ty] = translationOf(at);
+      out = { ...out, x: out.x - tx, y: out.y - ty };
+    }
+    if (at.topLayer) transforms = false;
+    if (at !== box) {
+      const [sx, sy] = ownScroll(at);
+      if ((sx || sy) && scrollMoves(at, box)) {
+        out = { ...out, x: out.x + sx, y: out.y + sy };
+      }
+    }
+    // out of a frame into the axes of the box it is laid out in
+    if (FRAME_ROOTS.has(at)) out = pageRectOf(at, out, frameTurn(at));
+  }
+  return out;
 }
 
 /** The area of a container a key names, or null where it is none now. */

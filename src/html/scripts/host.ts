@@ -2183,6 +2183,7 @@ const NODE_READS = new Set([
   'blur',
   'viewScroll',
   'viewScrollTo',
+  'viewFragmentShown',
   'activate',
   'atViewport',
   'clientBox',
@@ -9780,6 +9781,7 @@ export class DomHost {
       }
       case 'scrollElement': {
         this.flush();
+        this._fragmentOwed.delete(this._ownerOf(this._element(a)));
         const x = typeof b === 'number' && Number.isFinite(b) ? b : undefined;
         const y = typeof c === 'number' && Number.isFinite(c) ? c : undefined;
         const to = this._handle.scrollElementTo(
@@ -10528,7 +10530,7 @@ export class DomHost {
       case 'viewScrollTo': {
         this.flush();
         const target = typeof d === 'number' ? this._element(d) : null;
-        this._node(a);
+        this._fragmentOwed.delete(this._ownerOf(this._node(a)));
         const [x, y, relative] = text(b).split(',');
         this._handle.scrollViewport?.(
           Number(x) || 0,
@@ -10692,6 +10694,12 @@ export class DomHost {
       // `:target` and seeks the text directives there (`fragmentShown`)
       case 'fragmentShown':
         this._seams.handle.fragmentShown?.(text(a));
+        return null;
+      // and a frame's document of this realm's with no realm of its own,
+      // told the view that draws it (`_op`), and none where none does:
+      // that view's `:target` is what a snap container in it lines up
+      case 'viewFragmentShown':
+        if (this._opView) this._handle.fragmentShown?.(text(b));
         return null;
       case 'setLocation': {
         const to = text(a);
@@ -13708,6 +13716,20 @@ export class DomHost {
   private _lazyFrames = new Map<Element, () => void>();
 
   /**
+   * The frames' documents of this realm's, with no realm of their own,
+   * owed their scroll to the fragment, in the task after their frame's
+   * `load` (`_loadFrame`). One a script scrolls first — a scroll
+   * container in it, or its viewport — is owed it no more: HTML waits to
+   * scroll to the fragment until the user agent "has reason to believe the
+   * user is no longer interested", and Chromium drops a fragment anchor at
+   * an explicit scroll of the frame. A page that read the frame in its
+   * `onload` and scrolled it had the scroll undone a task later, the
+   * container taken back to the fragment's element (WPT's
+   * `layout-follows-focused-targeted-block`).
+   */
+  private readonly _fragmentOwed = new WeakSet<Document>();
+
+  /**
    * Whether an `<iframe>`'s navigation waits to be near the viewport (HTML
    * 4.8.5, "process the iframe attributes", and the "will lazy load element
    * steps"): one whose `loading` is `lazy`, in a document whose scripts run,
@@ -13818,21 +13840,27 @@ export class DomHost {
     const loaded = (): void => {
       if (this._disposed || !this.entries) return;
       if (this._frameLoads.get(frame) !== serial) return;
-      this.entries.call('__fire', [this.idOf(frame), 'load']);
-      this._frameDone(frame);
       // a document of this realm's that has no realm of its own is scrolled
       // to its fragment by this one ("try to scroll to the fragment"), in a
       // task after its frame's `load`, as Chromium's fragment anchor scrolls
       // at the rendering update after it: a page that reads the frame in its
       // `onload` finds it where it was laid out (WPT's
-      // `layout-follows-focused-targeted-block`)
+      // `layout-follows-focused-targeted-block`). It is owed before the
+      // `load` is told, so that a scroll the page's `onload` makes there
+      // takes it back (`_fragmentOwed`).
       const doc = this._frames.get(frame);
       const at = this._frameAt.get(frame) ?? '';
-      if (doc && !this._s.realms.has(doc) && at.includes('#')) {
+      const owed =
+        doc && !this._s.realms.has(doc) && at.includes('#') ? doc : null;
+      if (owed) this._fragmentOwed.add(owed);
+      this.entries.call('__fire', [this.idOf(frame), 'load']);
+      this._frameDone(frame);
+      if (owed) {
         setTimeout(() => {
           if (this._disposed || !this.entries) return;
-          if (this._frames.get(frame) !== doc) return;
-          this.entries.call('__fragment', [this.idOf(doc), at]);
+          if (this._frames.get(frame) !== owed) return;
+          if (!this._fragmentOwed.delete(owed)) return;
+          this.entries.call('__fragment', [this.idOf(owed), at]);
         }, 0);
       }
     };

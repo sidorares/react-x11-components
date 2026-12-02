@@ -230,6 +230,56 @@ test('a canvas’s stream is no picture until it is drawn on, and its size follo
   has(logs, 'resized|150|75');
 });
 
+test('a <video> of a stream calls its video frame callbacks as frames come, before the animation frame callbacks and at their time', async () => {
+  // the shape of webrtc/RTCPeerConnection-videoDetectorTest.html and
+  // video-rvfc/request-video-frame-callback.html
+  const logs = await run(`
+    var c = document.createElement('canvas');
+    c.width = 320; c.height = 240;
+    var ctx = c.getContext('2d');
+    var v = document.getElementById('v');
+    function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+    log('throws', threw(function () { v.requestVideoFrameCallback(); }),
+      threw(function () { v.requestVideoFrameCallback('foo'); }),
+      threw(function () { v.cancelVideoFrameCallback(); }),
+      threw(function () { v.cancelVideoFrameCallback(NaN); v.cancelVideoFrameCallback(-1); v.cancelVideoFrameCallback(12345); }));
+    var cancelled = v.requestVideoFrameCallback(function () { log('cancelled ran'); });
+    v.cancelVideoFrameCallback(cancelled);
+    var first = new Promise(function (r) {
+      var id = v.requestVideoFrameCallback(function (now, m) {
+        requestAnimationFrame(function (t) { r([now, t, m]); });
+      });
+      log('handles', cancelled > 0, id > cancelled);
+    });
+    var calls = 0;
+    v.requestVideoFrameCallback(function () { calls++; });
+    v.srcObject = c.captureStream();
+    v.play();
+    await wait(200);
+    log('nothing drawn', calls);
+    ctx.fillStyle = 'green';
+    ctx.fillRect(0, 0, 320, 240);
+    var got = await first;
+    log('first', calls, got[0] === got[1], got[0] > 0, got[2].width, got[2].height, got[2].presentedFrames > 0,
+      got[2].presentationTime === got[0], got[2].expectedDisplayTime > got[0], typeof got[2].mediaTime);
+    // one presented frame runs what was asked once: asked again, a callback
+    // waits for the next frame
+    var before = v.getVideoPlaybackQuality().totalVideoFrames;
+    var again = await new Promise(function (r) {
+      v.requestVideoFrameCallback(function (now, m) { r(m.presentedFrames); });
+      ctx.fillRect(0, 0, 10, 10);
+    });
+    log('again', again > got[2].presentedFrames, v.getVideoPlaybackQuality().totalVideoFrames > before);
+    v.srcObject.getTracks()[0].stop();
+  `);
+  has(logs, 'throws|TypeError|TypeError|TypeError|none');
+  has(logs, 'handles|true|true');
+  has(logs, 'nothing drawn|0');
+  has(logs, 'first|1|true|true|320|240|true|true|true|number');
+  has(logs, 'again|true|true');
+  assert.ok(!logs.includes('cancelled ran'), logs.join('\n'));
+});
+
 test('getDisplayMedia wants a press, refuses what a page may not require, and fits the screen to what it asks', async () => {
   const logs = await run(
     `

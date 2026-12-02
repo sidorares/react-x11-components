@@ -1126,7 +1126,14 @@ again (werift#818), which the adapter had widened by hand, and the pairing
 and the rollback above. **A wrapper of a werift method hands on every
 argument it is given**: `recycleAnyKind` and `dataFirst` passed
 `buildOfferSdp` two, and werift 0.28's third, the codecs an offer lists,
-went nowhere, which the widening had hidden. Simulcast itself uses only what werift
+went nowhere, which the widening had hidden. And `routeByMid` passed
+`routeRtp` the packet alone, where its second is the transport it came on,
+by which werift routes a packet with no MID either to the one m-line there
+that takes its payload type: every such packet was dropped (WPT's
+`rtp-demuxing`). What werift learns so it hands to the receiver's
+`defaultTrack`, which no description lists, so **the media pipeline hears a
+receiver's `defaultTrack` beside its `tracks`** (`MediaReceiver.watch`).
+Simulcast itself uses only what werift
 has in the open: werift's sender sends one stream, so a sender's other
 layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 (`MediaSender._sendVideo`), and the rids an offer writes are its
@@ -1797,6 +1804,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+An `attr()` that names no namespace reads only an attribute in none
+(`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
+kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
+read as though it had none. **So a name set again in no namespace tells
+the host so** (`attrSpace` with `''`, from `setAttributeNS`), or the
+attribute keeps the namespace it was set in before.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
@@ -2183,7 +2196,10 @@ scroll container around it and the document's would be taken to the top. The
 root will not do: core rings what a script focuses, round the whole document,
 and repaints it. **Anything new that leaves core's focus nowhere while the
 page has been told something has it calls `hold`.** Text typed before a field's
-widget is there is heard and not typed, which nothing has yet asked for.
+widget is there is heard and not typed, which nothing has yet asked for. So
+does a script's `blur()` (the handle's `blur`): the focus goes to the viewport,
+and a key to the body, where core let its focus go to no node and an Escape
+after a `blur()` closed no dialog.
 
 **Tab goes by the stops as the document stands** (`stopsNow`). What is
 reported reaches React a layout and a render later, and a Tab straight after a
@@ -4448,6 +4464,11 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+What `el.style` keeps of a relative colour is what was written, whichever
+function names it (`colorSpecified`): read as the legacy colour an `rgb()`
+or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
+b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
+from `currentcolor` was refused.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -6024,6 +6045,14 @@ closes a way out a DOM binding opens by accident:
   count, and the next read read the style again — 17.7 million ops in a
   load. **Anything new on such a path keeps what it works out** (`camel`
   does) rather than asking the page's builtins again.
+  The facade's own `Map`s are a class whose methods are its own, copied
+  before any page code ran, and named `Map` at the top of `installDom`, so
+  that every table there is one: WPT's maplike test freezes a
+  `Map.prototype` of broken methods and never puts it back, and the
+  facade's timers and wrappers were the page's maps. So **nothing in
+  `installDom` names `Map` above that line, and a map handed to a page is
+  a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
+  clone's is.
 - **Nothing the runtime settles from a task of its own may be a page's
   promise.** The context runs its microtasks only when the engine enters
   it (`afterEvaluate`), so a promise V8 resolves from a platform task —
@@ -10630,7 +10659,10 @@ element is in `PaintOptions.captured`, never `lifted`**: `lifted` is the
 macOS presenter's, and a top-layer box inside a captured element is
 skipped with it. **The tree's animations run on the transition's own
 `AnimationTimeline`**, which the document's frames never see; the
-transition arms its own frame and builds again at it. **A new image is
+transition arms its own frame and builds again at it, and again where a
+paint finds a new element placed otherwise than its group was styled from
+(`_newElementsMoved`, 7.8), since a script that turns one restyles it in
+place and lays nothing out. **A new image is
 painted straight onto the context where it is drawn at its size**: a
 picture of it on a surface rounds a faded element a level off, which a
 reference drawn directly does not. And **a named element is a stacking
