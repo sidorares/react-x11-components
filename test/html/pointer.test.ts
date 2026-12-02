@@ -657,14 +657,18 @@ metric(
 );
 
 metric(
-  'a box that a transform would make a containing block is built again',
+  'a box in the flow a transform makes a stacking context and a containing block, holding nothing placed against it, is lifted in place, to the pixels a rebuild draws',
   async () => {
+    // where it holds a box positioned against it, the boxes are built
+    // (`containerMoves`, held in transitions.test.ts)
     const { result, node } = await render(CARD_PAGE, 300);
     const el = view(node);
     const tree = treeOf(el);
+    const quiet = await snapshot(result, el);
     el.setHover(...pointIn(el, 'u'));
     const hovered = await snapshot(result, el);
-    assert.ok(treeOf(el) !== tree, 'restyled in place');
+    assert.ok(treeOf(el) === tree, 'built again');
+    assert.ok(bytesApart(hovered, quiet) > 0, 'the hover drew nothing');
     const whole = await rebuilt(result, el);
     assert.strictEqual(
       bytesApart(hovered, whole),

@@ -117,6 +117,7 @@ import {
   hostPreload,
   preloadKind,
   inActiveTransition,
+  inTopLayer,
   isModal,
   setActiveTransition,
   isDropDown,
@@ -1217,6 +1218,10 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `:hover` matches an element: the pointer is over it or what
+   *  it holds, up to an element in the top layer
+   *  (`HtmlViewNode.isHovered`). */
+  isHovered?(element: Element): boolean;
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
@@ -1630,14 +1635,29 @@ const MAX_FRAME_DEPTH = 32;
 const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
- *  or an `::after`, and the highlights (`highlightKey`). */
+ *  or an `::after`, a block's first line and letter, and the highlights
+ *  (`highlightKey`). */
 type ComputedPseudo =
-  'before' | 'after' | 'backdrop' | 'marker' | HighlightPseudo | null;
+  | 'before'
+  | 'after'
+  | 'backdrop'
+  | 'marker'
+  | 'first-line'
+  | 'first-letter'
+  | HighlightPseudo
+  | null;
 
 /** What `computed` and `customProperty` are asked of, as the facade names
  *  it (`getComputedStyle`): any other name is the element's own. */
 function computedPseudo(b: Primitive): ComputedPseudo {
-  if (b === 'before' || b === 'after' || b === 'backdrop' || b === 'marker')
+  if (
+    b === 'before' ||
+    b === 'after' ||
+    b === 'backdrop' ||
+    b === 'marker' ||
+    b === 'first-line' ||
+    b === 'first-letter'
+  )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
@@ -12501,10 +12521,13 @@ export class DomHost {
       },
       focus: focused,
       'focus-visible': visible,
+      // up to an element in the top layer, which passes it on to nothing
+      // around it (`userActionParentOf`)
       'focus-within': (el) => {
         let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
+          if (at instanceof Element && inTopLayer(at)) return false;
           at = at instanceof ShadowRoot ? at.host : at.parent;
         }
         return false;
@@ -12554,7 +12577,10 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
+    adapter: typeof QUERY_ADAPTER & {
+      isActive(el: Element): boolean;
+      isHovered(el: Element): boolean;
+    };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
@@ -12563,6 +12589,9 @@ export class DomHost {
         ...QUERY_ADAPTER,
         // what a press is activating, as the document styles it
         isActive: (el: Element) => this._handle.isActive?.(el) === true,
+        // what the pointer is over, as the document styles it: css-select
+        // answers `:hover` false with no such method
+        isHovered: (el: Element) => this._handle.isHovered?.(el) === true,
       },
     });
   }

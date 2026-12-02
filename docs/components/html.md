@@ -7834,6 +7834,9 @@ with a function in it going over half way.
   script sets and the option chosen, as Chromium sizes them.
   A text area in a vertical writing mode, or in a frame of one, wraps its
   lines nowhere, and is as long as its longest.
+  A placeholder is set in its `::placeholder`'s font, and a field showing
+  one is as tall as a line of whichever of the two fonts is the larger.
+  A list box shows every one of its rows, whatever its `size`.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
