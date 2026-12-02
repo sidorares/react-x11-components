@@ -9,6 +9,7 @@ import {
   naturalLayoutsMade,
 } from '../../src/html/layout/flex.js';
 import { boxLayoutsMade, standsMade } from '../../src/html/layout/block.js';
+import { stackingOf } from '../../src/html/paint.js';
 import {
   appendChild,
   createHtmlElement,
@@ -4937,4 +4938,21 @@ test("a keyword flex basis is the size of the item's content it names, whatever 
   );
   el.layoutNow();
   assert.strictEqual(boxOf(el, 'item').width, 200);
+});
+
+test('items of one negative z-index are painted below the flow in order-modified document order', async () => {
+  // CSS Flexbox 5.4: `order` orders the painting of items as it does their
+  // places, under the flow as over it (WPT's flexbox-paint-ordering-002)
+  const { node } = await render(
+    '<div id="c" style="display:flex;position:relative;z-index:0">' +
+      '<div id="a" style="order:1;z-index:-1;width:10px;height:10px"></div>' +
+      '<div id="b" style="z-index:-1;width:10px;height:10px"></div>' +
+      '<div id="d" style="order:1;z-index:-2;width:10px;height:10px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const below = stackingOf(boxOf(el, 'c') as never).below.map(
+    (box) => box.el?.attribs.id,
+  );
+  assert.deepStrictEqual(below, ['d', 'b', 'a']);
 });
