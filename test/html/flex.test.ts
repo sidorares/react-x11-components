@@ -5037,3 +5037,33 @@ test("down a column, a least or a greatest height of the content's is the item's
   assert.strictEqual(boxOf(el, 'least').height, 100);
   assert.strictEqual(boxOf(el, 'free').height, 200);
 });
+
+test("along a row, a height of the content's is no auto to stretch, and a limit of it holds the item at its content", async () => {
+  // `min-content`, `max-content` and `fit-content` heights are the item's
+  // content's at its width (CSS Sizing 3, 5.2), and only `auto` is
+  // stretched across a line (CSS Box Alignment 3, 6.1): `height:
+  // min-content` in a row 100px tall was 100px, and a `max-height` of its
+  // content's under `height: 200px` was 200px (WPT's
+  // css-sizing/keyword-sizes-on-flex-item-001)
+  const row = (id: string, style: string) =>
+    '<div style="display:flex;width:300px;height:100px">' +
+    `<div id="${id}" style="flex:none;${style}">` +
+    '<div style="width:40px;height:30px"></div></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      row('min', 'height:min-content') +
+      row('fit', 'height:fit-content') +
+      row('max', 'height:max-content') +
+      row('most', 'height:200px;max-height:min-content') +
+      row('least', 'height:0;min-height:max-content') +
+      row('auto', ''),
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(height('min'), 30, 'its content, unstretched');
+  assert.strictEqual(height('fit'), 30);
+  assert.strictEqual(height('max'), 30);
+  assert.strictEqual(height('most'), 30, 'held at its content');
+  assert.strictEqual(height('least'), 30);
+  assert.strictEqual(height('auto'), 100, 'where auto is stretched');
+});
