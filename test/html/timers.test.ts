@@ -116,3 +116,37 @@ test('a timer further off than the runtime can wait is armed a part at a time', 
     armed.join(),
   );
 });
+
+test("a timer's timeout is a Web IDL long, taken modulo 2^32", async (t) => {
+  // HTML 8.6's timeout is a `long`: 2^32ms is 0ms, 2^32 + 5 is 5 and 2^31
+  // is negative, so 0 (WPT's type-long-settimeout and -setinterval, whose
+  // 2^32ms timer runs before a 100ms one). Taken as it was, the page waited
+  // 2^32ms, and the timer meant to fail the test ran first
+  const held = holdClock(t, timerClock);
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var order = [];' +
+        'function note(n) { order.push(n); if (order.length === 4) console.log(order.join()); }' +
+        'setTimeout(function () { note("late"); }, 100);' +
+        'setTimeout(function () { note("2^32"); }, Math.pow(2, 32));' +
+        'setTimeout(function () { note("2^32+5"); }, Math.pow(2, 32) + 5);' +
+        'var i = setInterval(function () { clearInterval(i); note("2^31"); }, Math.pow(2, 31));' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void logs.push(level === 'log' ? text : `${level}: ${text}`),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+  assert.deepEqual(logs, ['2^32,2^31,2^32+5,late']);
+});

@@ -55823,13 +55823,23 @@ export function installDom(
             `${inWorker ? 'WorkerGlobalScope' : 'Window'} ${name}`,
           )
         : str(fn);
+  // a page's timeout is a Web IDL `long`, its number taken modulo 2^32:
+  // WPT's type-long-settimeout waits 2^32ms, which is 0, and a page that
+  // waited it out ran the timer meant to fail it first. Only the page's:
+  // what the facade arms for itself, a Web Audio event 1e300s off, is not
+  // one (`_armClock`)
+  const timeoutOf = (ms: Any): number => Number(ms) | 0;
   define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setTimeout');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+    return stringRefused(handler)
+      ? 0
+      : setTimer(handler, timeoutOf(ms), args, false);
   });
   define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+    return stringRefused(handler)
+      ? 0
+      : setTimer(handler, timeoutOf(ms), args, true);
   });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
