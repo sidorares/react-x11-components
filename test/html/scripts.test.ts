@@ -25414,17 +25414,23 @@ test('a scriptless frame the page scrolls in its onload is not scrolled to its f
 test("a scriptless frame's root scrolls as its frame's viewport, which starts at its scroll-initial-target", async () => {
   // CSSOM View 7: the root's scrollTop is its viewport's, and for a frame's
   // document of the page realm that is the frame's view (CSS Scroll Snap
-  // 2, 3.1: first scrolled to its initial target)
+  // 2, 3.1: first scrolled to its initial target). The view scrolls to it
+  // once a pass has placed its pane (`_toInitialTargets`), which is the
+  // host's to draw and comes when it comes: the page reads once it has,
+  // where it read 200ms after the frame's load and a slow runner had not
+  // placed the view by then
   const { text, logs } = await hostedFrames(
     '<iframe id="f" src="frame.html" style="width: 300px; height: 150px"></iframe>' +
       '<p id="out"></p><script>' +
       'var f = document.getElementById("f");' +
-      'f.onload = function () { setTimeout(function () {' +
-      '  var d = f.contentDocument, root = d.documentElement, r = [];' +
-      '  r.push(root.scrollTop, d.scrollingElement.scrollTop, root.clientHeight);' +
-      '  root.scrollTop = 30;' +
-      '  r.push(root.scrollTop, f.contentWindow.scrollY);' +
-      '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
+      'f.onload = function () {' +
+      '  var d = f.contentDocument, root = d.documentElement;' +
+      '  (function read() {' +
+      '    if (root.scrollTop === 0) return setTimeout(read, 20);' +
+      '    var r = [root.scrollTop, d.scrollingElement.scrollTop, root.clientHeight];' +
+      '    root.scrollTop = 30;' +
+      '    r.push(root.scrollTop, f.contentWindow.scrollY);' +
+      '    document.getElementById("out").textContent = r.join("|"); })(); };' +
       '</script>',
     {
       // a document in no-quirks mode, whose root is what scrolls
@@ -25439,6 +25445,7 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
   const page = await until(
     () => text('page', 'out'),
     (t) => t !== '',
+    15000,
   );
   assert.equal(page, '200|200|150|30|30', logs.join('\n'));
 });
