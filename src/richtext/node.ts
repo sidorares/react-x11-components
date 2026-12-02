@@ -123,6 +123,20 @@ export interface TextRun {
   /** How thick the rule through is, in the unit `size` is in — CSS's
    *  `text-decoration-thickness` on a line through. Unset, one pixel. */
   strikeThickness?: number;
+  /** Rule over the text, in this colour — CSS's `overline`. Its bottom is
+   *  at the top of the run's own ascent, and a thick one grows up from
+   *  there, away from the glyphs. */
+  overline?: string;
+  /** The rule `overline` draws, as `underlineStyle` names them. Default
+   *  `'single'`; ignored without `overline`. */
+  overlineStyle?: 'single' | 'double' | 'curly' | 'dotted' | 'dashed';
+  /** How thick the rule over is, in the unit `size` is in. Unset, one
+   *  pixel. */
+  overlineThickness?: number;
+  /** How far above the baseline the overline's bottom is, in the unit
+   *  `size` is in: the ascent of the face of the element that set it, which
+   *  a smaller font inside it does not move. Unset, the run's own face's. */
+  overlineAscent?: number;
   /** Link target. `null` is a link still streaming in (not clickable). */
   href?: string | null;
   /** OpenType features the run is shaped with, by tag — `{ tnum: 1 }`,
@@ -592,7 +606,9 @@ export class RichTextNode extends Node {
       typeof r.size === 'number' ||
       r.underlineOffset !== undefined ||
       r.underlineThickness !== undefined ||
-      r.strikeThickness !== undefined
+      r.strikeThickness !== undefined ||
+      r.overlineThickness !== undefined ||
+      r.overlineAscent !== undefined
         ? {
             ...r,
             ...(typeof r.size === 'number' ? { size: r.size * scale } : null),
@@ -604,6 +620,12 @@ export class RichTextNode extends Node {
               : null),
             ...(r.strikeThickness !== undefined
               ? { strikeThickness: r.strikeThickness * scale }
+              : null),
+            ...(r.overlineThickness !== undefined
+              ? { overlineThickness: r.overlineThickness * scale }
+              : null),
+            ...(r.overlineAscent !== undefined
+              ? { overlineAscent: r.overlineAscent * scale }
               : null),
           }
         : r,
