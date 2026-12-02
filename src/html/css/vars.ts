@@ -137,6 +137,9 @@ export function customProperties(
   parent: CustomProps | null,
   env: IfEnvironment | null = null,
   registered: ReadonlyMap<string, Registration> | null = null,
+  /** Which of `own` are attr()-tainted as they stand, with nothing in them
+   *  to say so: what a transition run from a tainted value set. */
+  tainted: ReadonlySet<string> | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
   const taint = (name: string): void => {
@@ -179,7 +182,9 @@ export function customProperties(
     return true;
   };
   for (const [name, value] of own) {
-    if (!wide(name, value)) out.own.set(name, computed(name, value));
+    if (wide(name, value)) continue;
+    out.own.set(name, computed(name, value));
+    if (tainted?.has(name)) taint(name);
   }
   const state = new Map<string, boolean>();
   const stack: string[] = [];

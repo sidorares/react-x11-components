@@ -14,9 +14,6 @@
 // Each is small and pure; if core ever puts one on its exports map, delete it
 // from here and import it, the way `tint` was deleted.
 
-import { useEffect, useRef } from 'react';
-import type { RefObject } from 'react';
-
 /** The `target` a {@link WidgetChangeEvent} carries. */
 export interface ChangeTarget<T> {
   type: string;
@@ -54,43 +51,4 @@ export function changeEvent<T>(
 ): WidgetChangeEvent<T> {
   const target: ChangeTarget<T> = { type, name, value };
   return { type: 'change', target, currentTarget: target, name, value };
-}
-
-/** The slice of the owning window a dismiss-on-blur subscription needs.
- *  `DrawnNode` in react-x11's public types does not carry `root`, because a
- *  ref's contract is geometry and focus rather than the window's own events. */
-interface NodeWithRoot {
-  root?: {
-    onWindowFocusChange?: (fn: (focused: boolean) => void) => () => void;
-  } | null;
-}
-
-/**
- * Close a popup when the *window* loses focus.
- *
- * A trigger keeps its own focus while its override-redirect popup is up, so
- * the trigger's `onBlur` never hears that the application went to the
- * background — and a menu or a calendar left floating over another app's
- * window is the bug that follows.
- *
- * react-x11 3 does this in core for a `grab` popup (react-x11#1051), so on 3
- * both may call `onDismiss`, which is harmless for a `setState` to closed.
- * Delete this hook when 2.x leaves the peer range.
- */
-export function useDismissOnWindowBlur(
-  ref: RefObject<unknown>,
-  active: boolean,
-  onDismiss: () => void,
-): void {
-  const onDismissRef = useRef(onDismiss);
-  onDismissRef.current = onDismiss;
-
-  useEffect(() => {
-    if (!active) return undefined;
-    const root = (ref.current as NodeWithRoot | null)?.root;
-    if (!root?.onWindowFocusChange) return undefined;
-    return root.onWindowFocusChange((focused: boolean) => {
-      if (!focused) onDismissRef.current?.();
-    });
-  }, [active, ref]);
 }

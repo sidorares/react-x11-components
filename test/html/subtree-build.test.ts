@@ -717,6 +717,7 @@ async function withHeldImages(source: string) {
     el,
     internals: el as unknown as {
       _subtreeBuild(...a: unknown[]): unknown;
+      _buildCompared(...a: unknown[]): boolean;
       _tree: BoxTree;
       _buildSeeds: ReadonlySet<Element> | null;
     },
@@ -741,18 +742,12 @@ metric(
     // 420 ms a time on the Guardian and BBC. An image can land on any turn of
     // a page still loading, so most of a page's cheap builds were lost so.
     const doc = await withHeldImages(
-      '<p id="first">a</p><p id="still">still</p><p><img id="late" src="i.png"></p><p id="under">under</p><div id="moved">one</div>',
+      '<p id="still">still</p><p><img id="late" src="i.png"></p><p id="under">under</p><div id="moved">one</div>',
     );
-    // a frame's first few changes are built as they are told
-    // (`_buildCompared`), and what follows them before the frame is owed to
-    // the frame's build
-    const first = doc.of('first').children[0] as unknown as { data: string };
-    for (const data of ['b', 'c', 'd']) {
-      first.data = data;
-      doc.el.touchDocument([
-        { type: 'characterData', target: first },
-      ] as unknown as HtmlChange[]);
-    }
+    // a build that repaints the whole element: a compared one
+    // (`_buildCompared`) is made by whatever asks what is stale first, an
+    // arrival included, as it was when it was made as its change was told
+    t.mock.method(doc.internals, '_buildCompared', () => false);
     const built = t.mock.method(doc.internals, '_subtreeBuild');
     const still = boxOf(doc.el, 'still');
     const late = boxOf(doc.el, 'late');

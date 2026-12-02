@@ -300,6 +300,27 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
   );
 });
 
+test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
+  // WPT's content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe
+  // and upgrade-insecure-requests/gen/iframe-blank-inherit.meta: `open` moves
+  // the frame's `location` to the page's address, and the document's policy
+  // container stays the one it inherited as an `about:blank` (HTML 8.4.2)
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const f = document.getElementById('f');
+      f.contentDocument.write("<script>try { eval('1'); parent.console.log('frame eval', 'ran'); } catch (e) { parent.console.log('frame eval', e.name); }<\\/script>");
+      f.contentDocument.close();
+    `)}`,
+    {},
+    {
+      headers: [
+        ['content-security-policy', "script-src 'self' 'unsafe-inline'"],
+      ],
+    },
+  );
+  assert.equal(await until(s, 'frame eval'), 'EvalError');
+});
+
 test('a sandbox with no allow-scripts runs nothing, and its noscript is what it shows', async () => {
   const s = await scene(
     `<iframe id=f sandbox="allow-same-origin" src="${FRAME}"></iframe>${script(`

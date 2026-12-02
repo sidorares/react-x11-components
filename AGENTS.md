@@ -433,10 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^2.58.1 || ^3.0.0` — what a consumer must
-  supply.
-- `devDependencies.react-x11` is `^2.58.1 || ^3.0.0` — what the suite runs
-  against, and the lockfile resolves it to the newest major's release.
+- `peerDependencies.react-x11` is `^3.5.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.5.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -918,6 +916,17 @@ it up. **The floor is a running one and moves often** — every move since
   leaves the range.** The same release adds `visibility: 'hidden'`
   (react-x11#1052), which nothing here uses yet. The suite runs on 3, as the
   lockfile has it: a 2.x-only fault is no longer one CI finds.
+- `^3.5.0` — `invalidateMeasure(reason, { claim: false })` (react-x11#1074):
+  an element measured again without core repainting all of it, whose rects
+  claimed from inside the layout pass land where the element did. `<Html>`'s
+  compared build is owed to the frame's layout pass with it
+  (`_buildCompared`, `_claimCompared`), so the changes a frame's tasks tell
+  are built and compared once, where each of the first three was built as it
+  was told and the rest repainted the whole element. On a core without the
+  option the measure claims all of the element, so the floor moves with the
+  feature. 2.x leaves the range with it, and `useDismissOnWindowBlur` with
+  2.x: core 3 dismisses a grabbing popup when its window loses the keyboard
+  (react-x11#1051).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -1980,6 +1989,12 @@ decides _after_ the element was measured — so a document that reads it (a
 `vh`, the root's percentage height, a box against the initial containing
 block; `LayoutResult.readsViewportHeight`) finds the move at paint and asks
 to be measured again, which costs a frame per resize and only for those.
+**It asks whatever else moved with the viewport**: every size core was told
+came from a layout under the old one, a width core asked about as much as
+any. A quirks-mode frame's root fills its viewport, which is the window's
+until the frame's pane has a height, and core's last question before the
+paint was at a pixel's width: asked only where nothing but the viewport
+moved, the frame's view stayed as tall as the window, and scrolled.
 
 **A container query is the third exception, and it is answered after the
 layout.** A container's size is layout's, so the cascade answers an
@@ -5136,7 +5151,10 @@ runtime's parse, and only one with something past it asks the codecs.
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
 facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
-page's own `URL` and `fetch` are UTF-8's whatever the document is in.
+page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
+is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
+which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
+is encoding-parsed only where the spec's step says so.
 
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
@@ -5482,9 +5500,13 @@ closes a way out a DOM binding opens by accident:
   not prepared, a nonce is not hidden, what blocked rendering still does, and
   a custom element is told `connectedMoveCallback`, or a disconnection and a
   connection where its definition has none. It is the same `_put` as an
-  insert, so the records are an insert's. **Anything new that `_childList` or
-  `_connected` does for a node that goes or comes asks `_moving` first**, and
-  does it only where a move is meant to: a hover is, and a focus is not.
+  insert, so the records are an insert's, each marked as a move's
+  (`markMove`), and what `<Html>` does for a record of nodes taken out asks
+  `isMove` first: a moved element keeps its transitions and its animations,
+  where `_takenOut` cancels a removed one's. **Anything new that `_childList`
+  or `_connected` does for a node that goes or comes asks `_moving` first**,
+  and anything new a view does for one asks `isMove`, and does it only where
+  a move is meant to: a hover is, and a focus is not.
 - **What an `<img>` came to is `<Html>`'s to tell, in the document and out
   of it** (`askImage`, `_watchImage`, `imageState`). `new Image()` is how a
   page preloads and how it tests for a format: Apple's product pages hold
@@ -5685,12 +5707,18 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle` answers too (`computedOverflowOf`): the style holds
   `visible` once the value went to the viewport (`propagateOverflow`), so
   **anything that answers a page a root's or a body's `overflow` reads
-  `computedOverflowOf`**, never the field. A quirks document's tree says
-  so (`BoxTree.quirks`), and its percentage heights take the percentage
-  height calculation quirk (Quirks Mode Standard 3.5, `quirkBase`): a box
-  whose `height` is a percentage, in an `auto` block container, resolves
-  it against the first containing block up with a height, kept beside
-  `percentHeightBase` (`QUIRK_BASE`) since only such a box takes it.
+  `computedOverflowOf`**, never the field. And so **anything that asks
+  whether a style came out as it was asks `sameComputedOverflow` beside
+  its fields**, as `sameStyle` and `hoverChange` do: a sheet a head's
+  scripts came before gave the `<html>` `overflow: scroll`, its fields read
+  `visible` before and after, and the build kept the old style, so the
+  viewport kept the overflow it had and `scrollingElement` was the body.
+  A quirks document's tree says so (`BoxTree.quirks`), and its percentage
+  heights take the percentage height calculation quirk (Quirks Mode
+  Standard 3.5, `quirkBase`): a box whose `height` is a percentage, in an
+  `auto` block container, resolves it against the first containing block
+  up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
+  only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
@@ -6574,6 +6602,11 @@ closes a way out a DOM binding opens by accident:
   went, and the time it was kept counts for nothing — WPT's
   `back-forward-cache/timers.html`. **Anything new the host arms for a page on
   the wall clock is paused with the document**, or it comes due early.
+- **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
+  order), so **no wait the runtime cannot take reaches it** (`_armClock`):
+  Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
+  event 1e300s away ran every timer the page had, the harness's own timeout
+  among them. A wait that long is armed a part at a time.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -7320,7 +7353,15 @@ not before. Three things are load-bearing:
   harness writes its message listener into an `about:blank` that way, and
   every `iframe-blank` case waited for good. So **anything new that fills a
   frame's document goes through `_writtenLive`** first, and **anything that
-  keys a frame's view keys it by whether it is a realm's** too.
+  keys a frame's view keys it by whether it is a realm's** too. Its realm's
+  policies are those it had as an `about:blank`: `open` moves the frame's
+  `location` to the opener's address (`setFrameLocation`), and the
+  document's policy container stays (HTML 8.4.2). So **anything that decides
+  what a frame's document inherits asks `frameAddressOf`**, where it came
+  from, and never `frameAt`, where its window is now: read from there, a
+  written `about:blank` was an `https:` document with no headers, and its
+  realm ran `eval` the page's `script-src` refused and sent a worker's
+  redirect to `http:` un-upgraded.
 - **An `<object>` and an `<embed>` hold a document as an `<iframe>` does, and
   a drawing in either is shown two ways** (`DomHost.framed`, `DomShared.live`).
   A drawing is also an image, which the store decodes from what `onResource`
@@ -8655,6 +8696,17 @@ forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
 
+**An `aspect-ratio` runs by the logarithm of its ratio, in both its
+fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which
+layout reads, and `aspectRatioWritten`, which a page does, each come to a
+number over 1, at either end as well, `auto` kept where both have it; a
+degenerate ratio, or `auto` on one side alone, goes over at the half-way
+point, and nothing adds to a ratio (`addField` keeps what is under it). Run
+number by number, `0.5` to `2` read `-0.25 / 1` past its start, which nothing
+showed while `getComputedStyle` had no `aspect-ratio` to read. **Anything new
+that keeps a property in two fields runs both the same way**, or what is
+drawn and what a page reads come apart.
+
 **A custom property a transition runs on is a field named for it**
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
@@ -8670,6 +8722,14 @@ declaration there, since every `em`, `ex` and `lh` of the element, and a
 `rem` of the root's, measures the size drawn: `width: 1em` read the size the
 transition ran to. **Anything new a transition runs that other declarations
 measure in joins that second pass**, or what reads it reads its end.
+What it runs between may be attr()-tainted, and a value made from a tainted
+one is tainted (CSS Values 5, 8.7.2), so a transition notes whether an end
+of it is (`Transit.tainted`), and its value goes to that second pass as a
+declaration that says so (`Declaration.tainted`), which `customProperties`
+taints: written as the number it came to, it had no `attr()` left in it to
+say, and a URL an `if()` chose by it was fetched. **Anything new that hands
+the cascade a value an animation made carries the taint of what it was
+made from.**
 
 **What an animation changes reaches the children that take it as
 `inherit`**, whether the property is inherited or not
@@ -8684,7 +8744,10 @@ CSS Transitions 1, 3; CSS Animations 1, 3): each of it and of all it holds
 is cancelled, and one put back, in the same place or under another parent,
 starts from no style, as one new to the document does, so a transition of a
 moved element goes straight to its end. The mark is the style the tree had
-for it (`_movedOut`), which is gone once it is styled again. And a
+for it (`_movedOut`), which is gone once it is styled again. A move's records
+(`isMove`, `moveBefore`) take out nothing of the kind, and every
+`dom/nodes/moveBefore` test that keeps an animation running fails where they
+do. And a
 `::before` or an `::after` that comes to generate no box, `content: none`,
 has its transitions cancelled, as one of an element not displayed does.
 
@@ -8877,7 +8940,11 @@ boxes (2.2): the first in tree order wholly in the scrollport less its
 own content left to it, passing over `overflow-anchor: none`, fixed and
 sticky boxes, and an absolute box placed against something outside the
 scroller, and looking in a box that clips but in none a user scrolls. Only
-the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+the block axis is anchored, and not at its start. Where the anchor is is
+kept from the scrollport's own corner, not from what its padding leaves
+(`_anchorPort`'s `startY`): the padding chooses the anchor and moves it
+nowhere, and kept from the padded corner, a change of `scroll-padding` alone
+was taken for a move of it. After the layout each scroller is scrolled by as far as its
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
@@ -10709,7 +10776,10 @@ things are load-bearing.
   none fits. So the line breaker, the hit test and every offset see the
   text as it is. Its spacing comes to a hair _under_ an em, as an
   upright character's does. **Anything new that reads an upright cell's
-  glyph reads it as possibly wider than it is tall.**
+  glyph reads it as possibly wider than it is tall.** Under `digits <n>`
+  a text is cut at its runs of ASCII digits (`digitPieces`), and only a
+  run of no more than `n` is a cell: a longer one, and the text around
+  it, is set as text is.
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17
   across and 15 down, so an edge rasterized through the quarter turn comes

@@ -42892,8 +42892,17 @@ export function installDom(
       this._finished = true;
       this._persist();
       this._settle();
+      this._upgradeEnds();
       fireAt([this], new Event('complete'));
       this._onDone?.(true);
+    }
+    /** An upgrade is no longer its database's upgrade transaction in the
+     *  task that tells it ended, before `complete` or `abort` is fired
+     *  (IndexedDB 3, 5.4 and 5.5): a schema change in their listeners is
+     *  an `InvalidStateError`, where between `abort()` and the event it is
+     *  a `TransactionInactiveError`. */
+    _upgradeEnds(): void {
+      if (this._db._upgrade === this) this._db._upgrade = null;
     }
     /** No longer under way: a read of the database from the host may go
      *  ahead. */
@@ -43009,6 +43018,7 @@ export function installDom(
               new Event('error', { bubbles: true, cancelable: true }),
             );
           }
+          this._upgradeEnds();
           fireAt([this, this._db], new Event('abort', { bubbles: true }));
           this._onDone?.(false);
         },
@@ -47757,7 +47767,9 @@ export function installDom(
       const s = this._session;
       let to: string;
       try {
-        to = encodingParse(str(url), s.ctx.base());
+        // the Navigation API parses as UTF-8, whatever the document's
+        // encoding: no encoding-parse (whatwg/html#9756)
+        to = new URL(str(url), s.ctx.base()).href;
       } catch {
         throw new DOMException(
           `Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${str(url)}'.`,
@@ -49505,7 +49517,9 @@ export function installDom(
       const s = this._s;
       let href: string;
       try {
-        href = encodingParse(str(url), s.ctx.base());
+        // "parsing a URL", UTF-8 whatever the document's encoding, where
+        // `pushState` encoding-parses (whatwg/html#9756)
+        href = new URL(str(url), s.ctx.base()).href;
       } catch {
         return earlyError(
           new DOMException(

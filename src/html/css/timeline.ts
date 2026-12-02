@@ -1242,7 +1242,14 @@ export class AnimationTimeline {
         to,
         back: from,
         shortening: 1,
-        ...(isCustom(field) ? customRun(registered(field)) : null),
+        ...(isCustom(field)
+          ? {
+              ...customRun(registered(field)),
+              ...(taintedIn(was, field) || taintedIn(a, field)
+                ? { tainted: true }
+                : null),
+            }
+          : null),
       });
     }
     for (const [field, run] of running) {
@@ -1297,6 +1304,7 @@ export class AnimationTimeline {
           shortening,
           syntax: run.syntax,
           inherits: run.inherits,
+          ...(run.tainted || taintedIn(a, field) ? { tainted: true } : null),
         });
       } else {
         running.set(field, {
@@ -1313,6 +1321,7 @@ export class AnimationTimeline {
           shortening: 1,
           syntax: run.syntax,
           inherits: run.inherits,
+          ...(run.tainted || taintedIn(a, field) ? { tainted: true } : null),
         });
       }
     }
@@ -1320,7 +1329,7 @@ export class AnimationTimeline {
     let next = Infinity;
     let inherits = false;
     let willChange = 0;
-    let custom: Map<string, string> | null = null;
+    let custom: Map<string, TransitionedValue> | null = null;
     for (const [field, run] of running) {
       // waiting for its paint it has not begun, and owes its
       // `transitionrun` alone (`_seenPending`)
@@ -1343,8 +1352,12 @@ export class AnimationTimeline {
           : after,
       );
       const value = transitValue(field, run, now);
-      if (isCustom(field)) (custom ??= new Map()).set(field, value as string);
-      else {
+      if (isCustom(field)) {
+        (custom ??= new Map()).set(field, {
+          value: value as string,
+          tainted: !!run.tainted,
+        });
+      } else {
         const record = out as unknown as Record<string, unknown>;
         const colour = colorFieldsOf(field, value);
         if (colour) Object.assign(record, colour);
@@ -1373,7 +1386,10 @@ export class AnimationTimeline {
     // (`transitionedCustom`)
     if (out && custom) {
       const props = new CustomProps(out.custom);
-      for (const [name, value] of custom) props.own.set(name, value);
+      for (const [name, { value, tainted }] of custom) {
+        props.own.set(name, value);
+        if (tainted) (props.taint ??= new Set()).add(name);
+      }
       out.custom = props;
       TRANSITIONED_CUSTOM.set(out, custom);
     }
@@ -2078,6 +2094,10 @@ export interface Transit {
    *  effect's fill forwards (`seekTransition`): in effect still, and
    *  listed, until a change of the style replaces it. */
   holds?: boolean;
+  /** For one of a custom property, whether an end it runs between is
+   *  attr()-tainted, which makes what it comes to so all the way (CSS
+   *  Values 5, 8.7.2): it reaches no URL, nor an `if()` that chooses one. */
+  tainted?: boolean;
 }
 
 let transitSeq = 0;
@@ -2098,6 +2118,14 @@ function fieldOf(
   return isCustom(field)
     ? ((style.custom as CustomProps | null)?.get(field) ?? null)
     : colorEnd(style, field);
+}
+
+/** Whether a style's custom property `field` is attr()-tainted. */
+function taintedIn(
+  style: Record<string, unknown> | null,
+  field: string,
+): boolean {
+  return !!(style?.custom as CustomProps | null)?.tainted(field);
 }
 
 /** What a custom property's transition keeps of its registration. */
@@ -2127,8 +2155,18 @@ function mixCustom(
   return mixRegistered(syntax, a, b, q) ?? undefined;
 }
 
+/** A custom property's value as a transition set it, and whether it is
+ *  attr()-tainted: as an end it runs between was (CSS Values 5, 8.7.2). */
+export interface TransitionedValue {
+  value: string;
+  tainted: boolean;
+}
+
 /** The custom properties a transition set in a style, by name. */
-const TRANSITIONED_CUSTOM = new WeakMap<ComputedStyle, Map<string, string>>();
+const TRANSITIONED_CUSTOM = new WeakMap<
+  ComputedStyle,
+  Map<string, TransitionedValue>
+>();
 
 /** The custom properties `style`'s transitions set, by name, or null where
  *  they set none: a style whose other properties read one with a `var()`
@@ -2147,7 +2185,7 @@ export function transferTransitioned(
 
 export function transitionedCustom(
   style: ComputedStyle,
-): ReadonlyMap<string, string> | null {
+): ReadonlyMap<string, TransitionedValue> | null {
   return TRANSITIONED_CUSTOM.get(style) ?? null;
 }
 

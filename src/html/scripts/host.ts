@@ -178,6 +178,7 @@ import {
   keepQuirks,
   setQuirksDocument,
   styleIsCss,
+  markMove,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -3175,6 +3176,9 @@ export class DomShared {
   readonly checkedDefaults = new WeakMap<Element, string | null>();
   readonly frameLoads = new WeakMap<Element, number>();
   readonly frameAt = new WeakMap<Element, string>();
+  /** The address a frame's document came from, where `setFrameLocation`
+   *  has moved its frame's `location` since (`frameAddressOf`). */
+  readonly frameCameFrom = new WeakMap<Document, string>();
   readonly frameSent = new WeakMap<Element, string | null>();
   readonly written = new WeakMap<Element, ChildNode>();
   readonly sheets = new WeakMap<Element, SheetState>();
@@ -3245,6 +3249,10 @@ export class DomShared {
     for (const listener of [...this.frameListeners]) listener();
   }
 }
+
+/** The longest wait a runtime timer takes (2^31 - 1 ms): Node fires a
+ *  longer one after 1ms. */
+const LONGEST_WAIT = 2 ** 31 - 1;
 
 /**
  * The clock a page's timers run on: every `setTimeout` and `setInterval` the
@@ -4537,9 +4545,19 @@ export class DomHost {
   }
 
   /** The address a frame's document came from, `about:srcdoc` for a
-   *  `srcdoc` one, where `frames` hands its base; null for none. */
+   *  `srcdoc` one, where `frames` hands its base; null for none. Where
+   *  its document came from and not where its `location` is now: a
+   *  `document.open()` or a `pushState` moves the one and keeps the
+   *  document's policy container (HTML 8.4.2; 7.4.4), so a written
+   *  `about:blank` that takes a realm of its own still has its parent's
+   *  policies, `upgrade-insecure-requests` and `script-src` among them. */
   frameAddressOf(frame: Element): string | null {
-    return this._frameAt.get(frame) ?? null;
+    const doc = this._frames.get(frame);
+    return (
+      (doc && this._s.frameCameFrom.get(doc)) ??
+      this._frameAt.get(frame) ??
+      null
+    );
   }
 
   frames(): FrameShown[] {
@@ -5717,11 +5735,27 @@ export class DomHost {
       this._due.set(id, { at: 0, fire, seq: ++this._dueSeq });
       return;
     }
+    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
+    this._armClock(id, ms);
+  }
+
+  /**
+   * A timer on the runtime's clock, which arms no wait past `LONGEST_WAIT`:
+   * Node fires a longer one after 1ms, and `_runDue` would then run every
+   * timer due before its time, the harness's own timeout among them, where
+   * a page armed one 1e300ms away (WPT's `audioparam-large-endtime`, an
+   * automation event's). A wait that long is armed a part at a time.
+   */
+  private _armClock(id: number, ms: number): void {
     this._timers.set(
       id,
-      timerClock.arm(() => this._runDue(id), ms),
+      ms > LONGEST_WAIT
+        ? timerClock.arm(() => {
+            const due = this._due.get(id);
+            if (due) this._armClock(id, Math.max(0, due.at - timerClock.now()));
+          }, LONGEST_WAIT)
+        : timerClock.arm(() => this._runDue(id), ms),
     );
-    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
   }
 
   /** The order timers were armed in, which breaks a tie in when they are
@@ -8978,6 +9012,12 @@ export class DomHost {
             "A frame's history stays in its origin.",
           );
         }
+        // what the document came from stays what it came from
+        // (`frameAddressOf`)
+        const doc = this._frames.get(frame);
+        if (doc && !this._s.frameCameFrom.has(doc)) {
+          this._s.frameCameFrom.set(doc, at);
+        }
         this._frameAt.set(frame, to);
         return null;
       }
@@ -12100,14 +12140,17 @@ export class DomHost {
     previous: AnyNode | null,
     next: AnyNode | null,
   ): void {
-    this._tell(parent, {
+    const change: HtmlChange = {
       type: 'childList',
       target: parent,
       addedNodes: added,
       removedNodes: removed,
       previousSibling: previous,
       nextSibling: next,
-    });
+    };
+    // what a move takes out keeps its transitions and animations
+    if (this._moving) markMove(change);
+    this._tell(parent, change);
     if (removed.length) {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
