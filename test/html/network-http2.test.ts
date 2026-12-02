@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpsServer } from 'node:https';
 import { createSecureServer } from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -396,3 +397,33 @@ socketTest(
     assert.equal(net.http, own.http);
   },
 );
+
+test('over https to a server that speaks HTTP/1.1 alone, a header name goes in the case the page gave it', async (t) => {
+  // WPT's fetch/api/basic/request-headers-case.any.serviceworker: the fetch
+  // that may speak HTTP/2 was handed lower-cased names, and spoke HTTP/1.1
+  // to WPT's https server, which offers no HTTP/2, with them
+  const server = createHttpsServer(certs!, (req, res) => {
+    res.end(req.rawHeaders.filter((_, i) => i % 2 === 0).join(','));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const roots = trusting.getCACertificates!('default');
+  trusting.setDefaultCACertificates!([...roots, certs!.cert]);
+  t.after(() => {
+    trusting.setDefaultCACertificates!(roots);
+    server.close();
+  });
+  const url = `https://localhost:${(server.address() as AddressInfo).port}/`;
+  const got = await new HtmlNetwork().request(
+    {
+      url,
+      method: 'GET',
+      headers: [['THIS-is-A-test', '1, 2']],
+      body: null,
+    },
+    url,
+    new AbortController().signal,
+  );
+  const names = new TextDecoder().decode(got.bytes).split(',');
+  assert.ok(names.includes('THIS-is-A-test'), names.join(','));
+});
