@@ -1070,6 +1070,13 @@ export function measureControl(
       const empty = (style.contain & CONTAIN_SIZE) !== 0;
       // sized by its content, it is as wide as the option it shows, as
       // Chromium's is, and not its widest
+      // the page's draws its line at its `line-height`, where it sets one,
+      // as Blink's does: a drop-down at its native look sets none
+      // (`AdjustMenuListStyle`)
+      const styledLine =
+        style.lineHeight === 'normal'
+          ? lineHeight
+          : Math.round(fieldLine(style, fonts));
       if (byContent && !empty) {
         const [option] = selectedOptions(el);
         const label = option ? optionShown(option) : '';
@@ -1078,7 +1085,7 @@ export function measureControl(
           const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
           return {
             width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-            height: lineHeight,
+            height: styledLine,
           };
         }
         return {
@@ -1097,7 +1104,7 @@ export function measureControl(
         const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
         return {
           width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-          height: lineHeight,
+          height: styledLine,
         };
       }
       // The room for the chevron is the widget's, not the document's, but

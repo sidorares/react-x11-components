@@ -1438,6 +1438,30 @@ metric(
   },
 );
 
+test("a drop-down at its native look sets no line-height of the page's, and one the page draws is as tall as its line-height", async () => {
+  // Blink's theme computes a native drop-down's `line-height` to
+  // `normal` (WPT's select-1-line-height.html), and one at
+  // `appearance: none` is as tall as the line it sets
+  // (select-1-block-size-001.html): it was its font's line whatever
+  const { node } = await render(
+    '<style>select{line-height:100px}' +
+      '.none{appearance:none;border:0;padding:0}</style>' +
+      '<div><select id="native"><option>a</option></select></div>' +
+      '<div><select id="plain" style="line-height:normal"><option>a</option>' +
+      '</select></div>' +
+      '<div><select id="drawn" class="none"><option>a</option></select></div>' +
+      '<div><select id="empty" class="none"></select></div>',
+  );
+  const el = view(node);
+  const line = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['line-height'];
+  assert.strictEqual(line('native'), 'normal');
+  assert.strictEqual(boxOf(el, 'native').height, boxOf(el, 'plain').height);
+  assert.strictEqual(line('drawn'), '100px', "the page's is its own");
+  assert.strictEqual(boxOf(el, 'drawn').height, 100, 'a line tall');
+  assert.strictEqual(boxOf(el, 'empty').height, 100, 'with no option too');
+});
+
 test("a select's menu is its :open, dropped by a press or a script, and restyled in place", async () => {
   // HTML's `:open` matches a drop-down `<select>` whose menu is down
   // (16.6.1), which a page styles its arrow by and a script drops with
