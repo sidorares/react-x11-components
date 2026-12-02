@@ -5269,6 +5269,25 @@ export class HtmlViewNode extends Node {
     this._followViewport();
   }
 
+  /** The height of the box a frame's document is mounted in at or above
+   *  `node`, where it is the next viewport up, as its style writes it:
+   *  what a frame's viewport is before core has laid it out. 0 for none. */
+  private _frameViewportAbove(node: Node): number {
+    for (let at: Node | null = node; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) {
+        const height = at.style.height;
+        return typeof height === 'number' ? height * at.scale : 0;
+      }
+      if (
+        at !== node &&
+        (at as { isScroller?: () => boolean }).isScroller?.()
+      ) {
+        return 0;
+      }
+    }
+    return 0;
+  }
+
   private _viewportHeight(): number {
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
@@ -5284,6 +5303,13 @@ export class HtmlViewNode extends Node {
       if (!scroller.isScroller?.() && !FRAME_VIEWPORTS.has(node)) continue;
       const height = node.contentBox().height;
       if (height > 0) return height;
+      // a frame's, before core has laid its pane out: the height the frame
+      // is, which its box is written at. Taken from the window instead, a
+      // frame's document that reads its viewport's height — the root of a
+      // quirks-mode one fills it — was first laid out the window tall, and
+      // its pane drew a scroll bar for it
+      const frame = this._frameViewportAbove(node);
+      if (frame > 0) return frame;
       break;
     }
     const root = this.root;
@@ -5730,10 +5756,6 @@ export class HtmlViewNode extends Node {
       return;
     }
     this._geometry += 1;
-    // Nothing but the viewport: the size core laid this element out at came
-    // from a layout under the old one, and nothing else will tell it so.
-    const onlyViewport =
-      this._stale === Stale.Nothing && this._laidOutWidth === target;
     const wasWidth = this._documentWidth;
     const wasHeight = this._documentHeight;
     // What is at the top of what can be seen, where a layout at another
@@ -6416,9 +6438,15 @@ export class HtmlViewNode extends Node {
     // Read after core's layout pass — the viewport is the box around this
     // one, whose new height only that pass decides — so it is a paint that
     // finds it moved, and the next frame that measures this element again.
-    // Inside a measure the answer already is the new size.
+    // Inside a measure the answer already is the new size. A width that
+    // moved with it is no measure either: every size core was told came
+    // from a layout under the old viewport. A quirks-mode frame's root fills
+    // its viewport (`quirkFill`), which was the window's until the frame's
+    // pane had a height, and a paint at the frame's width after core's
+    // question at a pixel's width left the frame as tall as the window, and
+    // scrolling.
     if (
-      onlyViewport &&
+      viewportMoved &&
       !this._measuring &&
       (this._documentWidth !== wasWidth || this._documentHeight !== wasHeight)
     ) {
@@ -6839,7 +6867,10 @@ export class HtmlViewNode extends Node {
         continue;
       }
       const rect = this._anchorRect(tree, child);
-      if (!rect) continue;
+      // what takes no room is no candidate, as Blink has it: an empty
+      // block's edge moves with whatever is above it, and keeping it kept
+      // the margin of a box `overflow-anchor: none` took out
+      if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
       if (
         rect.y + rect.height <= port.top ||
         rect.y >= port.bottom ||
@@ -8732,7 +8763,20 @@ export class HtmlViewNode extends Node {
     const was = this._viewportOverflow;
     if (was && was.x === now.x && was.y === now.y) return;
     this._viewportOverflow = now;
-    report(now);
+    // told a microtask later, never from inside the layout that found it:
+    // a host that reads the document there — a frame's pane reads its root
+    // element's `scrollbar-width` — settles it in the middle of the layout,
+    // at `abs.width || 1`, which is a pixel on the pass before core has
+    // given the element a box. A frame's document was laid out a word to a
+    // line inside the measure core asked at its frame's width, and that
+    // measure answered the narrow layout's height, which the frame's pane
+    // scrolled
+    const tell = (): void => {
+      if (this.destroyed || this._viewportOverflow !== now) return;
+      this._props().onViewportOverflow?.(now);
+    };
+    if (timers.queueMicrotask) timers.queueMicrotask(tell);
+    else void Promise.resolve().then(tell);
   }
 
   private _reportStops(): void {
@@ -13165,7 +13209,7 @@ export class HtmlViewNode extends Node {
       }
       const was = this._autoStates.get(el);
       if (initial && was !== undefined) continue;
-      const skipped = !this._relevantToUser(el, scroll, width, height);
+      const skipped = !this._relevantToUser(el, box, scroll, width, height);
       if (was === skipped) continue;
       this._autoStates.set(el, skipped);
       this._autoEvents.push({ el, skipped });
@@ -13179,6 +13223,7 @@ export class HtmlViewNode extends Node {
    *  (`_relevanceMoved`). */
   private _relevantToUser(
     el: Element,
+    box: Box,
     scroll: { x: number; y: number },
     width: number,
     height: number,
@@ -13193,8 +13238,13 @@ export class HtmlViewNode extends Node {
     const selected = this._pageSelection;
     if (selected && (within(selected.sc) || within(selected.ec))) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
-    const rect = this._rectOf(el);
-    if (!rect) return false;
+    const drawn = this._rectOf(el);
+    if (!drawn) return false;
+    // what it paints reaches its overflow clip edge, paint containment
+    // being the clip, which is how far Blink measures it from
+    // (`kUseOverflowClipEdge`): an `overflow-clip-margin` that reaches the
+    // viewport from far off makes it relevant
+    const rect = toClipEdge(drawn, box);
     const top = scroll.y - height / 2;
     const bottom = scroll.y + height * 1.5;
     const left = scroll.x - width / 2;
@@ -27697,6 +27747,33 @@ function rootOf(node: AnyNode): AnyNode {
   let at = node;
   while (at.parent) at = at.parent;
   return at;
+}
+
+/**
+ * A rect of a box's grown to the box's overflow clip edge where that is
+ * past it: the edge `overflow-clip-margin` names moved out by its length
+ * (CSS Overflow 4, 3.2), each side as far out as it reaches.
+ */
+function toClipEdge(rect: Rect, box: Box): Rect {
+  const style = box.style;
+  const margin = style.overflowClipMargin;
+  if (!(margin > 0)) return rect;
+  const inset = (border: number, pad: number): number =>
+    style.overflowClipBox === 'border-box'
+      ? 0
+      : style.overflowClipBox === 'content-box'
+        ? border + pad
+        : border;
+  const t = Math.max(0, margin - inset(box.borderTop, box.padTop));
+  const r = Math.max(0, margin - inset(box.borderRight, box.padRight));
+  const b = Math.max(0, margin - inset(box.borderBottom, box.padBottom));
+  const l = Math.max(0, margin - inset(box.borderLeft, box.padLeft));
+  return {
+    x: rect.x - l,
+    y: rect.y - t,
+    width: rect.width + l + r,
+    height: rect.height + t + b,
+  };
 }
 
 /** The node at the top of what holds `node`, out through each shadow root

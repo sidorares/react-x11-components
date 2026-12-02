@@ -98,6 +98,14 @@ const server = http.createServer((req, res) => {
         res.end();
         return;
       }
+      case '/odd':
+        // a control byte in a field, which node:http will not write
+        req.socket.end(
+          'HTTP/1.1 200 OK\\r\\naccess-control-allow-origin: *\\r\\n' +
+            'x-odd: a\\x01b\\r\\ncontent-length: 2\\r\\n\\r\\nhi',
+          'latin1',
+        );
+        return;
       case '/refuses':
         res.writeHead(req.method === 'OPTIONS' ? 204 : 200);
         res.end('refused');
@@ -201,6 +209,25 @@ test('a synchronous request answers before send() returns, with DONE and no even
     await p.until('events|'),
     'readystatechange1,opened1,readystatechange4,load4,loadend4',
   );
+});
+
+test('a synchronous request whose response is read leniently answers, and so does the one after it', async (t) => {
+  // A control byte in a field is llhttp's error, and the lenient reader
+  // reads it (`lenient-http.ts`), its body a view on Node's shared pool.
+  // Moved to the page as it was, the answer threw on the request's thread
+  // and was never sent: the page slept until its timeout, and the request
+  // after it waited behind it (WPT's cors/origin.htm, whose `\u000B*` case
+  // is such a field, and every case after it)
+  const url = await server(t);
+  const p = await page(
+    LOG +
+      `var x = get("${url}/odd");` +
+      'log("odd", x.status, x.responseText, x.getResponseHeader("x-odd") === "a\\x01b");' +
+      `log("next", get("${url}/text").responseText);`,
+    { url: `${url}/page.html` },
+  );
+  assert.equal(await p.until('odd|', 4000), '200|hi|true');
+  assert.equal(await p.until('next|', 4000), 'hello');
 });
 
 test('a host with no way to make one keeps the error a page always had', async (t) => {

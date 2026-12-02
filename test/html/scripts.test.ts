@@ -14307,6 +14307,49 @@ metric(
 );
 
 metric(
+  'an event timing entry’s target is null where all its event reached was in a shadow tree',
+  async () => {
+    // WPT's event-timing/shadow-dom-null-target: a pointer moving between
+    // two boxes of a closed shadow tree fires a mouseover that the host's
+    // tree never hears, whose target its dispatch clears (DOM 2.9,
+    // "clearTargets"), so the entry's is null and not the host
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "var r = h.attachShadow({ mode: 'closed' });" +
+        'r.innerHTML = \'<div style="display:flex">\' +' +
+        '  \'<div style="width:40px;height:20px"></div>\' +' +
+        '  \'<div id="b" style="width:40px;height:20px"></div></div>\';' +
+        "r.getElementById('b').addEventListener('mouseover', function () {" +
+        '  var t = performance.now(); while (performance.now() - t < 25);' +
+        '});' +
+        'new PerformanceObserver(function (list) {' +
+        '  var e = list.getEntriesByName("mouseover").filter(function (x) {' +
+        '    return x.processingEnd - x.processingStart >= 20; });' +
+        "  if (e.length) document.getElementById('out').textContent = String(e[0].target);" +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    const at = (x: number, y: number) => ({
+      dx: rect.x + x - node.abs.width / 2,
+      dy: rect.y + y - node.abs.height / 2,
+    });
+    // from outside the host, wherever a test before this left the pointer,
+    // into the first box, and on into the second
+    await act(async () => fireEvent.mouseMove(node, at(10, 200)));
+    await act(async () => fireEvent.mouseMove(node, at(10, 10)));
+    await act(async () => fireEvent.mouseMove(node, at(50, 10)));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'null',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
@@ -20240,12 +20283,17 @@ test("an <img>'s x and y are where layout put its box, and the point methods hol
       'r.push(throws(function () { document.caretPositionFromPoint("foo", 5); }));' +
       'r.push(throws(function () { CSS.escape(); }));' +
       'r.push(throws(function () { document.elementFromPoint(1, 1); }), document.caretRangeFromPoint() !== undefined);' +
+      // and each is as long as WebIDL's operation, its required arguments
+      'r.push(document.elementFromPoint.length, document.elementsFromPoint.length,' +
+      '  document.caretPositionFromPoint.length, document.caretRangeFromPoint.length,' +
+      '  ShadowRoot.prototype.elementFromPoint.length, ShadowRoot.prototype.elementsFromPoint.length,' +
+      '  CSS.escape.length);' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true',
+    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true|2|2|2|0|2|2|1',
     doc.logs.join('\n'),
   );
 });
@@ -24520,6 +24568,53 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
     (t) => t !== '',
   );
   assert.equal(page, '200|200|150|30|30', logs.join('\n'));
+});
+
+test("a quirks-mode frame's view is its frame's height, which its root fills, and not the window's", async () => {
+  // WPT custom-highlight-painting-iframe-001: the frame's document has no
+  // doctype, so its root fills its viewport (`quirkFill`). Core first asks
+  // its size before the frame's pane has a height, under the window's, and
+  // then at a pixel's width; the paint lays it out at the frame's width
+  // under the frame's height, and a view left as tall as the window
+  // scrolled in its frame
+  const frame =
+    '<span id="s">abc</span><script>' +
+    'onload = function () { parent.postMessage([document.compatMode, innerHeight, document.documentElement.offsetHeight].join(","), "*"); };' +
+    '</script>';
+  const { text, logs } = await hostedFrames(
+    '<!DOCTYPE html><iframe id="f" src="frame.html" style="height: 150px"></iframe><p id="out"></p><script>' +
+      'addEventListener("message", function (e) { document.getElementById("out").textContent = e.data; });' +
+      '</script>',
+    { 'frame.html': frame },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, 'BackCompat,150,150', logs.join('\n'));
+  const { screen } = await import('react-x11/test');
+  type View = { document?: { children?: unknown[] }; abs: { height: number } };
+  const holdsSpan = (nodes: unknown[] = []): boolean =>
+    nodes.some((n) => {
+      const el = n as {
+        attribs?: Record<string, string>;
+        children?: unknown[];
+      };
+      return el.attribs?.id === 's' || holdsSpan(el.children);
+    });
+  const frameView = () =>
+    String(
+      screen
+        .all((n) => n.kind === 'htmlview')
+        .map((n) => n as unknown as View)
+        .find((v) => holdsSpan(v.document?.children))?.abs.height,
+    );
+  assert.equal(
+    await until(frameView, (h) => h === '150'),
+    '150',
+    logs.join('\n'),
+  );
 });
 
 test('a link to a fragment in a scriptless frame is a fragment navigation of the frame: its window hears hashchange, and its history goes back to where it was scrolled', async () => {

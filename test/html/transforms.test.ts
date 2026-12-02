@@ -1610,6 +1610,31 @@ test('what preserve-3d holds is turned through its parent in space, not flattene
 });
 
 metric(
+  'a box a 3D rendering context sorts is cut by the overflow clips of the boxes it is in, the root’s among them',
+  async () => {
+    // `overflow: clip` is no grouping property, so the root still sorts
+    // what it holds, and paints it past the root's own clip: cut where the
+    // root's plane draws it, here a bevelled one (WPT's
+    // corner-shape-bevel-overflow-composite)
+    const { result, node } = await render(
+      PAGE +
+        '<div style="width:40px;height:40px;overflow:clip;' +
+        'transform:translate3d(10px,10px,10px);transform-style:preserve-3d">' +
+        '<div style="width:80px;height:80px;background:#0000ff;' +
+        'transform:translate3d(10px,10px,10px)"></div></div>',
+    );
+    await act();
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    await expectPixel(result.ctx, abs.x + 30, abs.y + 30, BLUE, {
+      message: 'inside the clip',
+    });
+    await expectPixel(result.ctx, abs.x + 70, abs.y + 70, WHITE, {
+      message: 'past the root’s clip',
+    });
+  },
+);
+
+metric(
   'a 3D rendering context paints what it holds furthest first',
   async () => {
     // the red box is later in the document and further from the viewer, and
