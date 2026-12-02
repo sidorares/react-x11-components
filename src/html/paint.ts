@@ -41,6 +41,7 @@ import type {
   LaidLine,
   LaidRun,
   RuleInsets,
+  RuleKind,
 } from '../richtext/runs.js';
 import {
   autoInsetLength,
@@ -150,6 +151,7 @@ import {
   isInlineLevel,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
+import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { gapSegments } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
@@ -1173,6 +1175,14 @@ function boundsOf(
           const thick = Math.max(2, Math.ceil(span.underlineThickness ?? 0));
           top = Math.min(top, at);
           bottom = Math.max(bottom, at + thick);
+        }
+        // and an overline, which grows up from the top of the ascent
+        for (const run of natural.runs) {
+          const span = run.span;
+          if (!span?.overline) continue;
+          const thick = Math.max(1, Math.ceil(span.overlineThickness ?? 1));
+          const ascent = span.overlineAscent ?? natural.ascent ?? 0;
+          top = Math.min(top, baseline - ascent - 2 * thick - 1);
         }
       }
       if (top < line.y) {
@@ -7228,6 +7238,69 @@ function paintOwnBackground(
   }
 }
 
+/** A box's shadows, its background and its border, less what of the
+ *  border is behind a fieldset's rendered legend, where one is handed. */
+function paintEdges(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  legend: Box | null,
+): void {
+  const style = box.style;
+  // A range, a checkbox or a radio button the page left its look draws
+  // neither: Blink's theme paints it in their place, unlike a field's,
+  // which gives way to them.
+  const themed =
+    (box.replaced === 'range' ||
+      box.replaced === 'checkbox' ||
+      box.replaced === 'radio') &&
+    style.appearance !== 'none';
+  // an outer shadow counts on the box's opaque colour to hide what of it
+  // falls under the box, which neither of those paints there: a body
+  // whose background is the canvas's shows the canvas through
+  if (style.boxShadow) {
+    const bare = box === options.canvasSource || themed;
+    paintShadows(ctx, box, options, false, bare);
+  }
+  if (box !== options.canvasSource && !themed) {
+    paintLayers(ctx, box, options, frameImages(ctx, box, options));
+  }
+  if (style.boxShadow) paintShadows(ctx, box, options, true);
+  if (themed || box.bordersCollapsed) return;
+  const cut = legend && ctx.beginPath && ctx.rect && ctx.clip;
+  if (cut) {
+    // the border's block-start edge from its outer edge to the legend's
+    // margin box, whichever reaches further, across the legend's border
+    // box: what is left is to either side of that, and below it
+    const top = Math.min(legend.y - legend.marginTop, box.y);
+    const bottom = Math.max(
+      legend.y + legend.height + legend.marginBottom,
+      box.y + box.borderTop,
+    );
+    const ox = options.originX;
+    const oy = options.originY;
+    const left = box.x - 1;
+    const right = box.x + box.width + 1;
+    const end = box.y + box.height + 1;
+    ctx.save();
+    ctx.beginPath!();
+    ctx.rect!(left + ox, top - 1 + oy, legend.x - left, end - top + 1);
+    ctx.rect!(
+      legend.x + legend.width + ox,
+      top - 1 + oy,
+      right - legend.x - legend.width,
+      end - top + 1,
+    );
+    ctx.rect!(legend.x + ox, bottom + oy, legend.width, end - bottom);
+    ctx.clip!();
+  }
+  try {
+    if (!paintBorderImage(ctx, box, options)) paintBorders(ctx, box, options);
+  } finally {
+    if (cut) ctx.restore();
+  }
+}
+
 function paintBackgroundOf(
   ctx: PaintContext,
   box: Box,
@@ -7260,36 +7333,26 @@ function paintBackgroundOf(
       return;
     }
   }
-  if (style.borderShape && !box.bordersCollapsed) {
+  // A fieldset's border is drawn through the middle of a rendered legend
+  // taller than it, and its background from there down, with none of the
+  // border behind the legend (HTML 15.3.13): its box is drawn as one that
+  // starts there and has its own border, for its edges alone
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+  if (legend && legend.legend.parent === box && !style.borderShape) {
+    const { y, height, borderTop } = box;
+    box.y = y + legend.shift;
+    box.height = height - legend.shift;
+    box.borderTop = legend.border;
+    try {
+      paintEdges(ctx, box, options, legend.legend);
+    } finally {
+      box.y = y;
+      box.height = height;
+      box.borderTop = borderTop;
+    }
+  } else if (style.borderShape && !box.bordersCollapsed) {
     paintShapedBorder(ctx, box, options);
-  } else {
-    // A range, a checkbox or a radio button the page left its look draws
-    // neither: Blink's theme paints it in their place, unlike a field's,
-    // which gives way to them.
-    const themed =
-      (box.replaced === 'range' ||
-        box.replaced === 'checkbox' ||
-        box.replaced === 'radio') &&
-      style.appearance !== 'none';
-    // an outer shadow counts on the box's opaque colour to hide what of it
-    // falls under the box, which neither of those paints there: a body
-    // whose background is the canvas's shows the canvas through
-    if (style.boxShadow) {
-      const bare = box === options.canvasSource || themed;
-      paintShadows(ctx, box, options, false, bare);
-    }
-    if (box !== options.canvasSource && !themed) {
-      paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    }
-    if (style.boxShadow) paintShadows(ctx, box, options, true);
-    if (
-      !themed &&
-      !box.bordersCollapsed &&
-      !paintBorderImage(ctx, box, options)
-    ) {
-      paintBorders(ctx, box, options);
-    }
-  }
+  } else paintEdges(ctx, box, options, null);
   // just above the border, under everything the box holds
   if (ruled(style.columnRule) || ruled(style.rowRule)) {
     // in what it holds: cut to its padding box where it clips its
@@ -12786,6 +12849,10 @@ function gatherLayers(
       if (child.holdsLayers) gatherLayers(child, child, own);
       settleLayers(child, own);
     } else if (child.holdsLayers) {
+      // one a restyle in place took out of being a stacking context
+      // (`HoverChange.order`) paints no list it had: its layers are its
+      // context's now, and drawn by it too, they were drawn twice
+      STACKED.delete(child);
       gatherLayers(child, context, into, nested);
     }
   }
@@ -12867,6 +12934,7 @@ function gatherEscaped(
       if (escaped.holdsLayers) gatherLayers(escaped, escaped, own);
       settleLayers(escaped, own);
     } else if (escaped.holdsLayers) {
+      STACKED.delete(escaped);
       gatherLayers(escaped, context, into, nested);
     }
   }
@@ -13669,7 +13737,12 @@ function hoistFrom(
       (pending ??= []).push(child);
     }
   }
-  if (!root && !stacksLayers(box)) return pending;
+  if (!root && !stacksLayers(box)) {
+    // and one taken out of being a stacking context in place paints none
+    // below its flow: what it had there is its context's
+    NEGATIVE.delete(box);
+    return pending;
+  }
   if (pending) {
     pending.sort(byZIndex);
     NEGATIVE.set(box, pending);
@@ -20058,9 +20131,9 @@ function drawsUnderText(box: Box, visible: readonly LineBox[]): boolean {
       const natural = text.layout.lines[text.layoutLine];
       if (!natural) continue;
       for (const run of natural.runs) {
-        if ((run.span as { underline?: unknown } | undefined)?.underline) {
-          return true;
-        }
+        const span = run.span as
+          { underline?: unknown; overline?: unknown } | undefined;
+        if (span?.underline || span?.overline) return true;
       }
     }
   }
@@ -20562,8 +20635,8 @@ function paintTextShadows(
 /** Whether a run draws a decoration of its own. */
 function runDecorated(run: { span?: unknown }): boolean {
   const span = run.span as
-    { underline?: unknown; strike?: unknown } | undefined;
-  return !!(span && (span.underline || span.strike));
+    { underline?: unknown; strike?: unknown; overline?: unknown } | undefined;
+  return !!(span && (span.underline || span.strike || span.overline));
 }
 
 /** A layout whose runs do not all cast the same shadows. */
@@ -21264,9 +21337,13 @@ function ruleInsets(
   scale: number,
 ): RuleInsets {
   const spans = text.spans;
-  const word = (rule: 'under' | 'strike') =>
-    rule === 'under' ? 'underline' : 'line-through';
-  const owner = (r: LaidRun, rule: 'under' | 'strike'): Box | null =>
+  const word = (rule: RuleKind) =>
+    rule === 'under'
+      ? 'underline'
+      : rule === 'over'
+        ? 'overline'
+        : 'line-through';
+  const owner = (r: LaidRun, rule: RuleKind): Box | null =>
     decoratingBox(spans.boxAt?.(r.start) ?? null, word(rule));
   return {
     owner,

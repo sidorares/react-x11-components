@@ -359,16 +359,20 @@ export function specifiedValue(
   ) {
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
+  const name = prop.toLowerCase();
   // a value that is only known once it is substituted, or a keyword
-  // every property takes, is kept as written
+  // every property takes, is kept as written — and one that counts the
+  // element's siblings, but where box alignment's and flex layout's
+  // grammars read it (`align-specified.ts`), which keep such a function as
+  // written in its place: `flex: sign(1em - 1px) sibling-index()` sets
+  // its three longhands, the basis `0%` (WPT's `flex-shorthand-calc`)
   if (
-    /(?<![\w-])(?:var|env|attr|ident|if|sibling-index|sibling-count)\(/i.test(
-      value,
-    )
+    /(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value) ||
+    (/(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
+      !ALIGN_SPECIFIED.has(name))
   ) {
     return undefined;
   }
-  const name = prop.toLowerCase();
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;

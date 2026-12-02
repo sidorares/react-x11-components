@@ -19,6 +19,8 @@ import {
   fillsOf,
   findById,
   h,
+  metric,
+  pixelsIn,
   render,
   view,
 } from './harness.js';
@@ -166,6 +168,90 @@ test("a fieldset's first baseline is its content's, past its legend", async () =
   assert.strictEqual(y('first'), y('content'));
 });
 
+test("a fieldset's rendered legend is in the room its block-start border takes, its border box centred over the border", async () => {
+  // HTML 15.3.13: the first `<legend>` child that neither floats nor is
+  // absolutely positioned, whatever comes before it, is laid out over the
+  // block-start border, as wide as it needs, and what else the fieldset
+  // holds is laid out after it. It was a block in the fieldset's flow, as
+  // wide as the fieldset, after what came before it
+  // (legend-block-position-centering.html, legend-float-abspos.html)
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{margin:0;padding:0}' +
+      'legend{padding:0}</style>' +
+      // a border wider than the legend: centred on it
+      '<fieldset id="wide" style="border:100px solid"><legend id="w1" ' +
+      'style="height:0;border:25px solid">&#8203;</legend><br></fieldset>' +
+      // a legend taller than the border: at the top, and the content past it
+      '<fieldset id="tall" style="border:2px solid;padding:0 20px">' +
+      '<div id="before" style="height:10px"></div>' +
+      '<legend id="float" style="float:left;height:5px;width:5px"></legend>' +
+      '<legend id="abs" style="position:absolute;height:5px"></legend>' +
+      '<legend id="t1" style="height:50px;width:30px"></legend>' +
+      '<legend id="t2" style="height:5px"></legend></fieldset>' +
+      // a height of its own less the legend's room past the border
+      '<fieldset id="sized" style="border:2px solid;block-size:200px">' +
+      '<legend style="height:102px"></legend>' +
+      '<div id="filled" style="height:100%"></div></fieldset>' +
+      // and auto margins centre it
+      '<fieldset id="mid" style="border:2px solid;width:200px">' +
+      '<legend id="m1" style="margin:0 auto;width:40px;height:10px">' +
+      '</legend></fieldset>',
+  );
+  const el = view(node);
+  const at = (id: string) => boxOf(el, id);
+  assert.strictEqual(at('w1').y - at('wide').y, 25, 'centred on the border');
+  const tall = at('tall');
+  const t1 = at('t1');
+  assert.deepStrictEqual(
+    [t1.x - tall.x, t1.y - tall.y, t1.width],
+    [22, 0, 30],
+    'at the top, past the border and the padding, as wide as it is',
+  );
+  assert.strictEqual(
+    at('before').y - tall.y,
+    50,
+    'what came before it is laid out past it',
+  );
+  assert.strictEqual(at('t2').y, at('before').y + 10, 'a second one too');
+  assert.strictEqual(tall.height, 50 + 10 + 5 + 2, 'its room and its flow');
+  assert.ok(at('float').y > tall.y + 2, 'a float is no rendered legend');
+  assert.strictEqual(at('filled').height, 100, 'its height less the spill');
+  assert.strictEqual(at('sized').height, 204, 'as tall as its height says');
+  const mid = at('mid');
+  assert.strictEqual(at('m1').x - mid.x, 2 + 80, 'centred by its margins');
+});
+
+metric(
+  "a fieldset's border is drawn through the middle of its legend, and none of it behind the legend",
+  async () => {
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#ffffff}' +
+        'fieldset{margin:0;padding:0;width:100px;height:40px;' +
+        'border:2px solid #ff0000;background:#00ff00}' +
+        'legend{margin-left:30px;padding:0;width:40px;height:20px}</style>' +
+        '<fieldset id="f"><legend id="l"></legend></fieldset>',
+    );
+    await act();
+    const el = view(node);
+    const at = (node as unknown as { abs: { x: number; y: number } }).abs;
+    const f = boxOf(el, 'f');
+    const pixel = async (x: number, y: number) => {
+      const [r, g, b] = await pixelsIn(result.ctx, {
+        x: at.x + f.x + x,
+        y: at.y + f.y + y,
+        width: 1,
+        height: 1,
+      });
+      return `${r},${g},${b}`;
+    };
+    // the border's top through the legend's middle, 9px down
+    assert.strictEqual(await pixel(10, 10), '255,0,0', 'the border');
+    assert.strictEqual(await pixel(10, 4), '255,255,255', 'none above it');
+    assert.strictEqual(await pixel(50, 10), '0,255,0', 'none behind it');
+    assert.strictEqual(await pixel(90, 10), '255,0,0', 'past the legend');
+  },
+);
+
 test('an anchor with no href is drawn as the text around it', async () => {
   const { node } = await render(
     '<p style="color:#123456"><a id="n">name</a> <a id="l" href="#">link</a></p>',
@@ -256,6 +342,30 @@ test('align places a table, and <center> or an aligned cell centres the blocks i
   assert.notStrictEqual(align, 'center', "the table's text is its own");
 });
 
+test('align is image alignment on an image button and an embedded object as on an image, abscenter among its keywords', async () => {
+  // HTML 15.4.3: `<input type=image align=right>` floats right, as an
+  // `<img>` does; it, an `<object>`, an `<embed>` and an `<iframe>` had no
+  // image alignment at all (input-align-right-1.html), and `abscenter` was
+  // no keyword of it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<input id="button" type="image" align="right" alt="x">' +
+      '<input id="text" align="right">' +
+      '<object id="object" align="left"></object>' +
+      '<embed id="embed" align="RIGHT">' +
+      '<iframe id="frame" align="left"></iframe>' +
+      '<img id="center" align="abscenter" width="5" height="5">',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('button').float, 'right');
+  assert.strictEqual(style('text').float, 'none', 'a text field has none');
+  assert.strictEqual(style('object').float, 'left');
+  assert.strictEqual(style('embed').float, 'right');
+  assert.strictEqual(style('frame').float, 'left');
+  assert.strictEqual(style('center')['vertical-align'], 'middle');
+});
+
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
   // HTML 15.3.3 and 15.3.8: the indents are lengths, not ems. At 2.5em, a
   // list in a 10px sidebar was indented 25px, and one in a 20px article 50
@@ -321,6 +431,31 @@ function contentBoxOf(el: HtmlViewNode, id: string): Box {
   assert.ok(box, `${id} has a ::details-content`);
   return box;
 }
+
+test("only a details' first summary is a list item, and what a details of display: contents holds is the items of the grid around it", async () => {
+  // HTML 15.3.4 (WPT's details-display.html, details-blockification.html):
+  // a summary that is no details' first, or in none, is a block, where
+  // every summary was a list item with a marker; and a details of
+  // `display: contents` in a grid, its ::details-content `contents` too,
+  // hands the grid what it holds, blockified as any item is
+  const { node } = await render(
+    '<style>details[open]::details-content{display:contents}</style>' +
+      '<details open><summary id="first">a</summary><p>b</p>' +
+      '<summary id="second">c</summary></details>' +
+      '<summary id="alone">d</summary>' +
+      '<div style="display:grid"><details style="display:contents" open>' +
+      '<summary style="display:inline" id="s">e</summary>' +
+      '<span id="held">f</span></details></div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.display;
+  assert.strictEqual(display('first'), 'list-item');
+  assert.strictEqual(display('second'), 'block');
+  assert.strictEqual(display('alone'), 'block');
+  assert.strictEqual(display('s'), 'block');
+  assert.strictEqual(display('held'), 'block', 'an item of the grid');
+});
 
 test('a details holds all but its summary in its ::details-content, and :open tells open from shut', async () => {
   const { node } = await render(

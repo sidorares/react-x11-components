@@ -472,6 +472,9 @@ fieldset {
   min-inline-size: min-content;
 }
 legend { display: block; padding-inline: 2px; }
+legend[align=left i] { justify-self: left; }
+legend[align=center i] { justify-self: center; }
+legend[align=right i] { justify-self: right; }
 /* What a control shows under the pointer (csswg-drafts#14251, read off the
    three engines for what the resolution leaves out): an arrow over what is
    clicked or dragged as a whole, an I-beam over what takes text, and an
@@ -486,7 +489,9 @@ input[type=image i]:enabled, area[href] { cursor: pointer; }
 /* no margin: the rendering section of HTML gives a details none, and nor
    do Chrome, Firefox or Safari — with half an em above and below it, the
    accordions in GitHub's pricing cards were 16px taller than a browser's */
-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+/* a details' first summary is its marker's list item, and any other summary
+   a block (HTML 15.3.4) */
+details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 /* what a details holds but its summary is in a box of its own (HTML 15.3.4,
    CSS Pseudo 4), which a closed one keeps and hides, so that a page can

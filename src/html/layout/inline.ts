@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  DICTIONARY_LETTERS,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -113,6 +114,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -3632,7 +3634,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
-      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text))
+      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
+      DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
     }
@@ -3750,6 +3753,8 @@ function layoutOwnBreaks(
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
     ) &&
+    // a dictionary's words, which the engine finds none of
+    !DICTIONARY_LETTERS.test(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -6175,18 +6180,6 @@ export function firstBaselineIn(box: Box): number | null {
   return null;
 }
 
-/** A fieldset's rendered legend: its first child that is a `<legend>` in
- *  its flow, or null. */
-function renderedLegend(box: Box): Box | null {
-  const el = box.el;
-  if (!el || el.name.length !== 8 || tagOf(el) !== 'fieldset') return null;
-  for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat || !child.el) continue;
-    return tagOf(child.el) === 'legend' ? child : null;
-  }
-  return null;
-}
-
 /**
  * A box's baseline as its content gives it, held to its border box where
  * the box is a scroll container (CSS Box Alignment 3, 9.1), at either edge
@@ -6556,6 +6549,7 @@ function collect(
           // its text is shaped on its own. At both of its sides, the one
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
+          if (run.overline && fonts) overlineOn(run, child, fonts);
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -7910,6 +7904,9 @@ const RUN_STYLE = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const;
 
 /**
@@ -9285,6 +9282,23 @@ export function runFor(
   return run;
 }
 
+/**
+ * Where a run's overline is: on the ascent of the face of the element that
+ * set it (CSS Text Decoration 3, 2.1), the nearest around the text that
+ * names one, as `decorate` takes it. A smaller font inside that element
+ * does not move it, any more than `vertical-align` does, which `ruleDrop`
+ * takes back in paint; a run left without it is overlined on its own
+ * face's ascent.
+ */
+function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
+  for (let at = text.parent; at; at = at.parent) {
+    if (at.style.textDecorationLine.split(' ').includes('overline')) {
+      run.overlineAscent = faceExtent(fonts, at.style).ascent;
+      return;
+    }
+  }
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -9331,6 +9345,17 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
         ? Math.round(band)
         : Math.floor(band);
   }
+  if (style.overline) {
+    run.overline = style.overline;
+    run.overlineStyle = ruleStyle(style.overlineStyle);
+    // as thick as the box that set it made it, on whole pixels as the
+    // line through's is; where it is drawn is each run's face's to say
+    const band = style.overlineThickness ?? 1;
+    run.overlineThickness =
+      run.overlineStyle === 'dotted' || run.overlineStyle === 'dashed'
+        ? Math.round(band)
+        : Math.floor(band);
+  }
 }
 
 /**
@@ -9348,6 +9373,7 @@ export function fadeRun(run: TextRun, fade: number): TextRun {
   if (run.color !== undefined) run.color = fadeColor(run.color, fade);
   if (run.underline) run.underline = fadeColor(run.underline, fade);
   if (run.strike) run.strike = fadeColor(run.strike, fade);
+  if (run.overline) run.overline = fadeColor(run.overline, fade);
   return run;
 }
 

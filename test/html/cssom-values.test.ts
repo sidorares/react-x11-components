@@ -369,6 +369,33 @@ test('getComputedStyle keeps six significant digits of a length, as Chrome write
   assert.deepEqual(out, ['10.4375px 6.5px', '33.3333px', '0.3px']);
 });
 
+test('getComputedStyle writes an integer out whole, where a number takes six significant digits', async () => {
+  // `order` is an <integer> (CSS Flexbox 1, 5.4), which no exponent says
+  // (WPT's `css-flexbox/parsing/order-computed`)
+  const out = await inPage(
+    '<div id="a" style="order: 1234567; flex-grow: 1234567"></div>' +
+      '<div id="b" style="order: -1234567"></div>' +
+      '<div id="c" style="order: 2147483647"></div>',
+    `var at = function (id) { return getComputedStyle(document.getElementById(id)); };
+     return [at('a').order, at('a').flexGrow, at('b').order, at('c').order];`,
+  );
+  assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
+});
+
+test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
+  // CSS Viewport 1, 5: a button `min-width: 200px` under `zoom: 2` is
+  // 200 wide to a page (WPT's `css-sizing/button-min-width`), where it
+  // was 400
+  const out = await inPage(
+    '<div style="margin:0;zoom:2"><div id="a" style="width:30px;height:10px;' +
+      'margin-left:5px"></div></div><div id="b" style="width:30px;height:10px"></div>',
+    `var a = document.getElementById('a');
+     var b = document.getElementById('b');
+     return [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.offsetHeight];`,
+  );
+  assert.deepEqual(out, [30, 10, 30, 10]);
+});
+
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
   const out = await inPage(
     '<div id="e"></div>',
