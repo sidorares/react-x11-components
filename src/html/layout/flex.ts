@@ -297,15 +297,24 @@ export function layoutFlex(
   // box whatever its base is: CalculateLayout.cpp's `singleFlexChild`. On
   // lines of a box that wraps it fills its line, and what breaks the line is
   // its base: `flex: 1 1 300px` beside `flex: none` in a row of 100 kept them
-  // on one line, where it breaks. A second item that may grow by nothing
-  // anyone can see is what stops it.
+  // on one line, where it breaks. A second item that may shrink by nothing
+  // anyone can see is what stops it. Only where Yoga would take it: an item
+  // that grows and does not shrink is no such item, and a share of nothing
+  // given there was no harm until a maximum stopped the item that grows. A
+  // grow factor next to the item's comes to nothing in Yoga's float32 sum,
+  // so with the item frozen at its maximum what is left of the sum is 0, and
+  // it shared the rest out as NaN, or held the item at its least: Bootstrap's
+  // `col` beside a `col-3`, `max-width: 58%`, came out as wide as its
+  // longest word. A shrink factor is never asked of a line that wraps, whose
+  // items fit it at their hypothetical sizes.
   if (box.style.flexWrap !== 'nowrap' && items.length > 1) {
     const flexible = items.filter(
       ({ box: { style } }) => style.flexGrow || style.flexShrink,
     );
-    if (flexible.length === 1) {
+    const only = flexible.length === 1 ? flexible[0].box.style : null;
+    if (only && only.flexGrow > 0 && only.flexShrink > 0) {
       const other = items.find((item) => item !== flexible[0])!;
-      other.node.setFlexGrow(NO_GROWTH);
+      other.node.setFlexShrink(NO_SHRINKING);
     }
   }
 
@@ -2115,8 +2124,8 @@ function applyItem(
  *  is the cache's: any change to what is in it rebuilds it. */
 const MAX_CONTENT = new WeakMap<Box, number>();
 
-/** A flex grow factor that is not none, and comes to nothing in a float32. */
-const NO_GROWTH = 1e-9;
+/** A flex shrink factor that is not none, and comes to nothing in a float32. */
+const NO_SHRINKING = 1e-9;
 
 /** The items of each line of a column that wraps, as its last layout with no
  *  limit on its width broke them: it is as wide as they are side by side, as

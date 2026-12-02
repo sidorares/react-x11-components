@@ -4688,6 +4688,42 @@ test('the one item that may flex in a box that wraps still has its flex base siz
   assert.deepStrictEqual(await place('1 1 60px'), [70, 70, 0]);
 });
 
+test('an item that grows to its maximum in a box that wraps keeps it', async () => {
+  // Bootstrap's `col` beside a `col-3`: the `col` grows from nothing and its
+  // `max-width` stops it, beside an item that does not flex, in either
+  // order. It came out as wide as its longest word. Every size is Chrome's.
+  const place = async (grows: string, order: string): Promise<number[]> => {
+    const side =
+      '<div id="b" style="flex:0 0 auto;width:25%;height:4px">side</div>';
+    const col =
+      `<div id="a" style="flex:${grows};width:100%;max-width:58%">` +
+      'Lorem ipsum dolor sit amet consectetur adipiscing elit</div>';
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="display:flex;flex-wrap:wrap;width:1000px">' +
+        (order === 'col first' ? col + side : side + col) +
+        '</div>',
+      1100,
+    );
+    const el = view(node);
+    const [a, b] = [boxOf(el, 'a'), boxOf(el, 'b')];
+    await cleanup();
+    return [a.x, a.width, b.x, b.width, b.y];
+  };
+  for (const grows of ['1 0 0%', '1 1 0%']) {
+    assert.deepStrictEqual(
+      await place(grows, 'col first'),
+      [0, 580, 580, 250, 0],
+      `flex: ${grows}, the col first`,
+    );
+    assert.deepStrictEqual(
+      await place(grows, 'side first'),
+      [250, 580, 0, 250, 0],
+      `flex: ${grows}, the side first`,
+    );
+  }
+});
+
 test("an item's automatic minimum has the percentages in its padding in it", async () => {
   // of its flex box, where they are of nothing as it is measured; every size
   // is Chromium's, to the 64th of a pixel it rounds down to
