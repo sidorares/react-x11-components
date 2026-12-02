@@ -14054,6 +14054,36 @@ test("showPicker() wants the user's press behind it and spends it, refuses what 
   );
 });
 
+test('a form or a link to _blank spends the activation of the window it is in, as a popup does', async () => {
+  // HTML 7.3.1.7: a new window made for a navigation spends its window's
+  // transient activation, which a form submitted to `_blank` and a link
+  // to it left (WPT's form-target-blank-useractivation.html,
+  // target_blank_useractivation.html). Read as the press ends: the harness
+  // sends the page itself where the new window would go.
+  const pressed = async (go: string) => {
+    const doc = await hosted(
+      '<p id="out"></p><input type="button" id="b" value="go">' +
+        '<form id="f" action="next.html" target="_blank"></form>' +
+        '<a id="a" href="next.html" target="_blank">a</a>' +
+        '<script>' +
+        'var $ = function (id) { return document.getElementById(id); };' +
+        '$("b").onclick = function () {' +
+        '  var r = [navigator.userActivation.isActive];' +
+        `  ${go};` +
+        '  r.push(navigator.userActivation.isActive);' +
+        '  $("out").textContent = r.join("|");' +
+        '};' +
+        '</script>',
+    );
+    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    const text = doc.text('out');
+    cleanup();
+    return text;
+  };
+  assert.equal(await pressed('$("f").submit()'), 'true|false', 'a form');
+  assert.equal(await pressed('$("a").click()'), 'true|false', 'a link');
+});
+
 test('a response resolves at its headers and its body arrives as the network hands it on, and an abort or a cancel lets the network go', async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
