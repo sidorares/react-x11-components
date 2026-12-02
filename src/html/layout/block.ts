@@ -9858,6 +9858,26 @@ function sizeReplaced(
     else if (usedHeight !== null && ratio > 0) w = widthOf(usedHeight);
     else w = own.width;
     w = clamp(w, minW, maxW);
+    // A control is an inline block to CSS and no replaced element (HTML's
+    // rendering section), so where a ratio of the page's makes its width
+    // of its height, its automatic minimum width is its content's, as a
+    // block's is (CSS Sizing 4, 5.2): a `<select>` 50px tall at 1/1 is as
+    // wide as the option it shows (WPT's select-element-001), and a scroll
+    // container has none, a `<textarea>` in every engine
+    if (
+      width === null &&
+      usedHeight !== null &&
+      pages &&
+      ratio > 0 &&
+      iw !== null &&
+      style.minWidth === AUTO &&
+      !style.minWidthKeyword &&
+      isControl(box) &&
+      box.replaced !== 'textarea' &&
+      !scrolls(style)
+    ) {
+      w = Math.max(w, Math.min(iw, maxW));
+    }
     if (usedHeight !== null) h = usedHeight;
     else if (ratio > 0) h = clamp(heightOf(w), minH, maxH);
     else h = clamp(own.height, minH, maxH);
