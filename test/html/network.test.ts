@@ -1513,6 +1513,8 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
         socket.end(
           'HTTP/1.1 200 OK\nContent-Length: 2\ncontent-length:\t2\n\nhi',
         );
+      } else if (path === '/nan') {
+        socket.end('HTTP/1.1 200 OK\nContent-Length: aaaah\n\nall of it');
       } else if (path === '/differ') {
         socket.end(
           'HTTP/1.1 200 OK\nContent-Length: 2\nContent-Length: 3\n\nhi!',
@@ -1564,6 +1566,10 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
   assert.equal(text(twice), 'hi', 'a length said twice alike is the length');
   assert.equal(header(twice, 'content-length'), '2, 2');
   await assert.rejects(get('/differ'), 'two lengths that differ fail');
+  // and one that is no number is no length, so the body is all the
+  // connection brings (Fetch, "extract a length"; WPT's
+  // fetch/content-length/parsing)
+  assert.equal(text(await get('/nan')), 'all of it');
 
   const chunked = await get('/chunked');
   assert.equal(text(chunked), 'hello, chunks', 'chunks, then gzip, decoded');

@@ -192,8 +192,10 @@ export function parseResponseHead(text: string): LenientHead | null {
 
 /**
  * The length a response's `Content-Length` says (Fetch 5.3, "extract a
- * length"): every value given, split at commas, the same number, or the
- * response is a network error (`'invalid'`); null where there is none.
+ * length"): every value given, split at commas, the same, or the response is
+ * a network error (`'invalid'`); null where there is none, or where the one
+ * given is empty or no number, which leaves the body to end with the
+ * connection, as a browser reads it.
  */
 export function contentLength(
   headers: LenientHeaders,
@@ -206,7 +208,7 @@ export function contentLength(
     if (length !== null && one !== length) return 'invalid';
     length = one;
   }
-  if (length === null || !/^\d+$/.test(length)) return 'invalid';
+  if (length === null || !/^\d+$/.test(length)) return null;
   return Number(length);
 }
 
