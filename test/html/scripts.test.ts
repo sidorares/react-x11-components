@@ -1120,6 +1120,36 @@ test('getElementsByTagName finds an HTML element by its name in lower case and a
   assert.equal(doc.text('out'), '1,2,1,0');
 });
 
+test("an HTML element made with a prefix has its local name's interface, and a table's caption and sections take only their own", async () => {
+  // DOM 4.5: `createElementNS(html, "foo:table")` is an
+  // HTMLTableElement, as its local name says; it was an unknown element,
+  // and had no createCaption (WPT's caption-methods.html, tFoot.html). And
+  // a table's `caption`, `tHead` and `tFoot` are WebIDL attributes of
+  // their interfaces, so anything else is a TypeError before it is a
+  // HierarchyRequestError
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var HTML = "http://www.w3.org/1999/xhtml";' +
+      'var t = document.createElementNS(HTML, "foo:table");' +
+      'var r = [t instanceof HTMLTableElement, t.localName, t.prefix,' +
+      '  typeof t.createCaption];' +
+      'function name(f) { try { f(); return "ok"; } catch (e) { return e.name; } }' +
+      'r.push(name(function () { t.caption = document.createElement("div"); }));' +
+      'r.push(name(function () {' +
+      '  t.caption = document.createElementNS("foo", "caption"); }));' +
+      'r.push(name(function () { t.tHead = document.createElement("div"); }));' +
+      'r.push(name(function () { t.tFoot = document.createElement("thead"); }));' +
+      'r.push(name(function () { t.tFoot = null; }));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|table|foo|function|TypeError|TypeError|TypeError|' +
+      'HierarchyRequestError|ok',
+  );
+});
+
 test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
   const doc = await hosted(
     '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
