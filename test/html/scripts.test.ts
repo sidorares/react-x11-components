@@ -17723,6 +17723,22 @@ test('a form whose target names a frame posts into the frame, and the tab stays 
   );
 });
 
+test('a frame element has its document and its window, as an iframe has, outside a frameset as much as in one', async () => {
+  // WPT's submission-checks: a <frame> a page puts in its body
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("frame"); document.body.appendChild(f);' +
+      'var gone = document.createElement("frame");' +
+      'document.getElementById("out").textContent = [' +
+      '  f.contentWindow === f.contentDocument.defaultView,' +
+      '  f.contentWindow.location.href,' +
+      '  gone.contentWindow, gone.contentDocument].join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true about:blank  ');
+});
+
 test('a link and window.open aimed at a frame are the frame’s navigations, which its window hears from before its first document loads', async () => {
   const doc = await hosted(
     '<iframe name="side" src="blank.html"></iframe>' +

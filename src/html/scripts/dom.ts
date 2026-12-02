@@ -28809,7 +28809,18 @@ export function installDom(
   class HTMLFontElement extends HTMLElement {}
   class HTMLFrameSetElement extends HTMLElement {}
   reflectWindowHandlers(HTMLFrameSetElement.prototype);
-  class HTMLFrameElement extends HTMLElement {}
+  /** A `<frame>` holds a navigable as an `<iframe>` does, and has the
+   *  iframe's `contentDocument` and `contentWindow` (HTML's obsolete
+   *  features, "the frame element"): one outside a frameset among them,
+   *  which a page makes with `createElement`. */
+  class HTMLFrameElement extends HTMLElement {
+    get contentDocument(): Any {
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
+    }
+    get contentWindow(): Any {
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
+    }
+  }
   class HTMLMarqueeElement extends HTMLElement {
     start(): void {}
     stop(): void {}
