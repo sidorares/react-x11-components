@@ -2311,6 +2311,46 @@ test('what a script makes in a namespace is what it was made as, wherever it is 
   assert.strictEqual(source.facts().title, '');
 });
 
+test('a stylesheet a quirks-mode document asks for says so, a link’s and an import’s alike', async () => {
+  // HTML 4.2.4: a sheet of its own origin is one whatever its type there,
+  // which the host's network judges (`ResourceRequest.quirks`)
+  const asked = async (doctype: string) => {
+    const out: string[] = [];
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            doctype +
+            '<link rel="stylesheet" href="a.css">' +
+            '<style>@import url(b.css);</style><p>x</p>',
+          partial: false,
+          baseUrl: 'https://x.test/page.html',
+          onResource: (r: { url: string; kind: string; quirks?: boolean }) => {
+            if (r.kind === 'stylesheet') out.push(`${r.url} ${!!r.quirks}`);
+            return null;
+          },
+        }),
+      ),
+      { backend: 'mock' },
+    );
+    cleanup();
+    return out.sort();
+  };
+  // an old doctype, as WPT's link-style-error-quirks has
+  const old =
+    '<!DOCTYPE HTML PUBLIC "-//Sun Microsystems Corp.//DTD HotJava Strict HTML//" "">';
+  assert.deepStrictEqual(await asked(old), [
+    'https://x.test/a.css true',
+    'https://x.test/b.css true',
+  ]);
+  assert.deepStrictEqual(await asked('<!doctype html>'), [
+    'https://x.test/a.css false',
+    'https://x.test/b.css false',
+  ]);
+});
+
 test('what a drawing or a <math> holds asks onResource for nothing, and what a <foreignObject> holds does', async () => {
   const asked: string[] = [];
   await renderX11(

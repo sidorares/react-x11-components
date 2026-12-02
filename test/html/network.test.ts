@@ -290,6 +290,47 @@ test('the network says why a resource came back as nothing: not asked for, answe
   }
 });
 
+test('a sheet of its own origin a quirks-mode document asks for is a sheet whatever its type, and nosniff takes only text/css', () => {
+  // HTML 4.2.4, "process the linked resource"; Fetch 3.5, nosniff; WPT's
+  // link-style-error-quirks and fetch/nosniff/stylesheet
+  const fetched = (
+    type: string,
+    url = 'https://x.test/a.css',
+    nosniff = false,
+    through?: string[],
+  ) => ({
+    url,
+    status: 200,
+    type,
+    charset: null,
+    bytes: new Uint8Array([60, 112, 62]),
+    ...(nosniff && {
+      headers: [['x-content-type-options', 'nosniff']] as [string, string][],
+    }),
+    ...(through && { through }),
+  });
+  const page = 'https://x.test/page.html';
+  const sheet = (f: ReturnType<typeof fetched>, quirks: string | null) =>
+    resourceResult(f, 'stylesheet', quirks)?.kind ?? null;
+  assert.equal(sheet(fetched('text/plain'), null), null, 'no quirks');
+  assert.equal(sheet(fetched('text/plain'), page), 'stylesheet', 'quirks');
+  assert.equal(
+    sheet(fetched('text/plain', 'https://y.test/a.css'), page),
+    null,
+    'of another origin',
+  );
+  assert.equal(
+    sheet(fetched('text/plain', page, false, ['https://y.test/a.css']), page),
+    null,
+    'through another origin',
+  );
+  // a type that is no MIME type is none, and nosniff takes only CSS
+  assert.equal(sheet(fetched('oops'), null), 'stylesheet');
+  assert.equal(sheet(fetched('', page, true), null), null);
+  assert.equal(sheet(fetched('text/plain', page, true), page), null);
+  assert.equal(sheet(fetched('text/css', page, true), null), 'stylesheet');
+});
+
 test('a sheet served as anything but CSS is no sheet, and a page where an image was asked for is a document', () => {
   const fetched = (type: string) => ({
     url: 'https://x.test/a',
