@@ -36246,10 +36246,14 @@ export function installDom(
    *  URL processor): its bytes and its type, or null where its base64 is
    *  none. */
   const dataResponse = (url: string, head = false): Any => {
-    const comma = url.indexOf(',');
+    // the URL with no fragment (Fetch, "data: URL processor", step 2)
+    const whole = url.indexOf('#') < 0 ? url : url.slice(0, url.indexOf('#'));
+    const comma = whole.indexOf(',');
     if (comma < 0) return null;
-    let type = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-    const bytes = percentDecodedBytes(url.slice(comma + 1));
+    let type = whole
+      .slice(5, comma)
+      .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+    const bytes = percentDecodedBytes(whole.slice(comma + 1));
     let body: Uint8Array = bytes;
     const base64 = /;[\u0020]*base64$/i.exec(type);
     if (base64) {
@@ -36258,27 +36262,18 @@ export function installDom(
       for (let i = 0; i < bytes.length; i += 8192) {
         text += String.fromCharCode(...bytes.subarray(i, i + 8192));
       }
+      // forgiving-base64 decode (Infra 4.6): its padding is one or two
+      // `=` at the end of a length a multiple of four, and nothing else
       text = text.replace(/[\t\n\f\r ]/g, '');
-      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 === 1) {
-        return null;
-      }
+      if (text.length % 4 === 0) text = text.replace(/==?$/, '');
+      if (text.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(text)) return null;
       body = bytesOfBase64(text);
     }
     if (type.startsWith(';')) type = `text/plain${type}`;
-    const essence = /^([^\s/;]+)\/([^\s;]+)/.exec(type);
-    const mime = essence
-      ? `${essence[1]}/${essence[2]}`.toLowerCase() +
-        type
-          .slice(essence[0].length)
-          .split(';')
-          .map((part) => part.trim())
-          .filter((part) => /^[^=]+=.+$/.test(part))
-          .map((part) => {
-            const at = part.indexOf('=');
-            return `;${part.slice(0, at).toLowerCase()}=${part.slice(at + 1)}`;
-          })
-          .join('')
-      : 'text/plain;charset=US-ASCII';
+    // a MIME type as MIME Sniffing parses and serializes it, or US-ASCII
+    // text where it is none
+    const parsed = parseMime(type);
+    const mime = parsed ? serializeMime(parsed) : 'text/plain;charset=US-ASCII';
     // a HEAD's response has no body (Fetch 4.1, "main fetch", step 22)
     return new Response(head ? null : body, {
       [RESPONSE_MADE]: true,

@@ -14313,7 +14313,10 @@ export class DomHost {
         ? Promise.resolve(blob)
         : Promise.reject(new TypeError('A blob: URL that holds nothing.'))
       : /^data:/i.test(src)
-        ? Promise.resolve(this._dataResponse(src))
+        ? // read in the chain, so a URL that holds nothing is a network
+          // error the frame shows, and not a throw out of the op that set
+          // its `src`
+          Promise.resolve(src).then((url) => this._dataResponse(url))
         : this._navigationFetch(
             {
               ...(post
