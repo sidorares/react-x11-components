@@ -36499,7 +36499,17 @@ export function installDom(
       this._method = /^(?:delete|get|head|options|post|put)$/i.test(written)
         ? written.toUpperCase()
         : written;
-      this._url = str(url);
+      // encoding-parsed, its query in the document's encoding (XHR 3.6.1,
+      // step 5): `send()` goes through `fetch`, which parses its own in
+      // UTF-8, so `?\u00e5` in a windows-1252 page asked for `%C3%A5`
+      try {
+        this._url = encodingParse(str(url), str(document.baseURI));
+      } catch {
+        throw new DOMException(
+          `Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`,
+          'SyntaxError',
+        );
+      }
       this._headers = new Headers();
       this._response = null;
       this._made = null;
