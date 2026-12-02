@@ -1989,6 +1989,12 @@ decides _after_ the element was measured — so a document that reads it (a
 `vh`, the root's percentage height, a box against the initial containing
 block; `LayoutResult.readsViewportHeight`) finds the move at paint and asks
 to be measured again, which costs a frame per resize and only for those.
+**It asks whatever else moved with the viewport**: every size core was told
+came from a layout under the old one, a width core asked about as much as
+any. A quirks-mode frame's root fills its viewport, which is the window's
+until the frame's pane has a height, and core's last question before the
+paint was at a pixel's width: asked only where nothing but the viewport
+moved, the frame's view stayed as tall as the window, and scrolled.
 
 **A container query is the third exception, and it is answered after the
 layout.** A container's size is layout's, so the cascade answers an
@@ -6149,7 +6155,12 @@ closes a way out a DOM binding opens by accident:
   on the next line sees it. **The wait stops short of the watchdog** (`waitLeft`):
   it counts the sleep and nothing pauses it, and a task it cuts takes the page's
   script with it, where a timeout is one exception. And **a test's server cannot
-  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`).
+  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`). **The thread
+  moves an answer's bytes only where they are a buffer of their own**
+  (`send`): a body read in one piece may be a view on Node's shared pool, as
+  the lenient reader's is, which no `postMessage` moves, and the throw left
+  the page asleep until its timeout. Anything new the thread hands the page
+  is answered, as a failure if it must be, and never not at all.
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global
@@ -6586,6 +6597,11 @@ closes a way out a DOM binding opens by accident:
   went, and the time it was kept counts for nothing — WPT's
   `back-forward-cache/timers.html`. **Anything new the host arms for a page on
   the wall clock is paused with the document**, or it comes due early.
+- **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
+  order), so **no wait the runtime cannot take reaches it** (`_armClock`):
+  Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
+  event 1e300s away ran every timer the page had, the harness's own timeout
+  among them. A wait that long is armed a part at a time.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -8491,6 +8507,12 @@ bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
 fall back to the box's own flattened transform. Two planes that cross are
 drawn one over the other, where a browser splits them.
+The root paints a sorted box past the boxes it is in, so their overflow
+clips are pushed for it first, each in its own plane (`pushContextClips`):
+`overflow: clip` and paint containment are no grouping properties, and a
+root that clips still sorts what it holds. **Anything new that cuts what a
+box holds, and that leaves a context whole, is pushed there too**, or a box
+moved out of the plane is drawn past it.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
@@ -8701,6 +8723,14 @@ declaration there, since every `em`, `ex` and `lh` of the element, and a
 `rem` of the root's, measures the size drawn: `width: 1em` read the size the
 transition ran to. **Anything new a transition runs that other declarations
 measure in joins that second pass**, or what reads it reads its end.
+What it runs between may be attr()-tainted, and a value made from a tainted
+one is tainted (CSS Values 5, 8.7.2), so a transition notes whether an end
+of it is (`Transit.tainted`), and its value goes to that second pass as a
+declaration that says so (`Declaration.tainted`), which `customProperties`
+taints: written as the number it came to, it had no `attr()` left in it to
+say, and a URL an `if()` chose by it was fetched. **Anything new that hands
+the cascade a value an animation made carries the taint of what it was
+made from.**
 
 **What an animation changes reaches the children that take it as
 `inherit`**, whether the property is inherited or not
@@ -8911,7 +8941,11 @@ boxes (2.2): the first in tree order wholly in the scrollport less its
 own content left to it, passing over `overflow-anchor: none`, fixed and
 sticky boxes, and an absolute box placed against something outside the
 scroller, and looking in a box that clips but in none a user scrolls. Only
-the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+the block axis is anchored, and not at its start. Where the anchor is is
+kept from the scrollport's own corner, not from what its padding leaves
+(`_anchorPort`'s `startY`): the padding chooses the anchor and moves it
+nowhere, and kept from the padded corner, a change of `scroll-padding` alone
+was taken for a move of it. After the layout each scroller is scrolled by as far as its
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
@@ -10074,7 +10108,11 @@ frame's links and sent its forms itself. **A frame's document has the frame for 
 marked, and `_viewportHeight` takes it as it takes a scroll pane, so a `vh`
 in a frame's document is of the frame and not the window. **Anything new
 that mounts a document for an element marks its box with
-`markFrameViewport`.**
+`markFrameViewport`.** Before core has laid out the pane a frame's document
+scrolls in, the pane is no height, and the viewport is the height the frame's
+box is written at (`_frameViewportAbove`), never the window's: the root of a
+quirks-mode frame fills its viewport, so its first layout was the window
+tall, and its pane drew a scroll bar for it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
@@ -10755,6 +10793,13 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **An outside marker is no item of a line, so it is combined where it is
+  laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
+  the composition, held as a no-break space, since Blink sets an outside
+  marker's spaces `pre` whatever its style and a space a line ends in is
+  no part of its width. `paintMarker` leaves its cell out and
+  `paintUpright` draws it, so **anything new that draws upright cells
+  outside a line's texts goes through `paintUpright` too**.
 - **`vertical-lr` is laid out as `vertical-rl` and put back across**
   (`reflectFrame`): its lines and blocks moved, each whole and none
   mirrored, to where they are laid out from the other end, so its glyphs
