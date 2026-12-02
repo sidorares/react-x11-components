@@ -587,7 +587,7 @@ function rangeLook(box: Box, scale: number, partOf?: PartStyles): RangeLook {
 type PartStyles = (
   el: Element,
   style: ComputedStyle,
-  part: Exclude<WidgetPart, 'placeholder'>,
+  part: WidgetPart,
 ) => ComputedStyle | null;
 
 /** What a range's thumb or track draws, as its rules leave it: a page sets
@@ -1070,6 +1070,13 @@ export function measureControl(
       const empty = (style.contain & CONTAIN_SIZE) !== 0;
       // sized by its content, it is as wide as the option it shows, as
       // Chromium's is, and not its widest
+      // the page's draws its line at its `line-height`, where it sets one,
+      // as Blink's does: a drop-down at its native look sets none
+      // (`AdjustMenuListStyle`)
+      const styledLine =
+        style.lineHeight === 'normal'
+          ? lineHeight
+          : Math.round(fieldLine(style, fonts));
       if (byContent && !empty) {
         const [option] = selectedOptions(el);
         const label = option ? optionShown(option) : '';
@@ -1078,7 +1085,7 @@ export function measureControl(
           const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
           return {
             width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-            height: lineHeight,
+            height: styledLine,
           };
         }
         return {
@@ -1097,7 +1104,7 @@ export function measureControl(
         const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
         return {
           width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-          height: lineHeight,
+          height: styledLine,
         };
       }
       // The room for the chevron is the widget's, not the document's, but
@@ -1119,18 +1126,27 @@ export function measureControl(
         const styled = styledField(kind, style);
         const frame = styled ? 0 : padding * 2 + chrome;
         const shown = contentShown(el);
-        const line = styled ? fieldLine(style, fonts) : lineHeight;
+        // its placeholder in its `::placeholder`'s font, where it shows it
+        const set = hintShown(el) ? hintStyle(el, style, partOf) : style;
+        const line = Math.max(
+          styled ? fieldLine(style, fonts) : lineHeight,
+          set === style
+            ? 0
+            : styled
+              ? fieldLine(set, fonts)
+              : Math.round(set.fontSize * 1.35),
+        );
         const lines = shown.split('\n');
         // as wide as its longest line, and a caret where it shows nothing
         const widest = Math.max(
-          ...lines.map((text) => textWidth(text, style, fonts, ch)),
+          ...lines.map((text) => textWidth(text, set, fonts, ch)),
         );
         const inner = shown ? Math.ceil(widest) : caretWidth(style, scale);
         // and as tall as its lines, wrapped where they are laid out
         const room = at === undefined ? Infinity : Math.max(0, at - frame);
         let count = 0;
         for (const text of lines) {
-          count += wrappedLines(text, room, style, fonts, ch);
+          count += wrappedLines(text, room, set, fonts, ch);
         }
         // rounded up: the widget sets its lines that far apart, in a box
         // of whole pixels, and scrolls by what one rounded down leaves out
@@ -1139,8 +1155,10 @@ export function measureControl(
           height: Math.ceil(line * count) + (styled ? 0 : chrome),
         };
       }
-      const cols = numberAttr(el, 'cols') ?? 30;
-      const rows = numberAttr(el, 'rows') ?? 3;
+      // HTML's defaults, where it says none or none that is a number above
+      // 0 (4.10.11): 20 characters of 2 lines
+      const cols = numberAttr(el, 'cols') ?? 20;
+      const rows = numberAttr(el, 'rows') ?? 2;
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * cols),
@@ -1172,15 +1190,27 @@ export function measureControl(
       // value, its placeholder where it holds none
       if (byContent) {
         const shown = contentShown(el);
+        // its placeholder in its `::placeholder`'s font, where it shows it,
+        // and as tall as that sets a line where it is the larger
+        const set = hintShown(el) ? hintStyle(el, style, partOf) : style;
         const inner = shown
-          ? Math.ceil(textWidth(shown, style, fonts, ch))
+          ? Math.ceil(textWidth(shown, set, fonts, ch))
           : caretWidth(style, scale);
-        return styledField(kind, style)
-          ? { width: inner, height: Math.round(fieldLine(style, fonts)) }
-          : {
-              width: Math.round(inner + padding * 2 + chrome),
-              height: lineHeight + chrome,
-            };
+        if (styledField(kind, style)) {
+          const line = Math.max(
+            fieldLine(style, fonts),
+            set === style ? 0 : fieldLine(set, fonts),
+          );
+          return { width: inner, height: Math.round(line) };
+        }
+        const line = Math.max(
+          lineHeight,
+          set === style ? 0 : Math.round(set.fontSize * 1.35),
+        );
+        return {
+          width: Math.round(inner + padding * 2 + chrome),
+          height: line + chrome,
+        };
       }
       const size = numberAttr(el, 'size') ?? 20;
       if (styledField(kind, style)) {
@@ -1296,6 +1326,22 @@ function contentShown(el: Element): string {
   return !area && inputType(el) === 'password'
     ? '\u2022'.repeat([...value].length)
     : value;
+}
+
+/** Whether a text control shows its placeholder: it holds nothing, and
+ *  has one. */
+function hintShown(el: Element): boolean {
+  return !controlValue(el, typedText) && !!attr(el, 'placeholder');
+}
+
+/** The style a control's placeholder is set in, its `::placeholder`'s, or
+ *  the control's where no rule reaches it. */
+function hintStyle(
+  el: Element,
+  style: ComputedStyle,
+  partOf?: PartStyles,
+): ComputedStyle {
+  return partOf?.(el, style, 'placeholder') ?? style;
 }
 
 /** A caret's width, a CSS pixel, which is all an empty field sized by its

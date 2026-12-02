@@ -4516,6 +4516,32 @@ test('object-fit places an image in its box, and object-position in it', async (
   assert.strictEqual(clips, 3, 'cover twice and none');
 });
 
+test('a replaced box of a ratio and no size is no wider, where its box waits on it, than its least sizes make it', async () => {
+  // all three engines: 0 by 0 in a box `width: max-content`, and in a flex
+  // item what a least height makes through the ratio (WPT's
+  // `svg-intrinsic-size-004`, `replaced-element-transferred-size-flex`),
+  // where it was the default object size, 300 wide
+  const { node } = await render(
+    '<style>body{margin:0}svg{display:block}</style>' +
+      '<div id="a" style="width:max-content"><svg id="b" viewBox="0 0 4 1">' +
+      '</svg></div>' +
+      '<div style="display:flex"><div id="c"><svg id="d" ' +
+      'viewBox="0 0 100 50" style="min-height:30px"></svg></div>' +
+      '<div>text</div></div>' +
+      '<div style="width:200px"><svg id="e" viewBox="0 0 4 1"></svg></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('a'), [0, 0]);
+  assert.deepStrictEqual(size('b'), [0, 0]);
+  assert.deepStrictEqual(size('c')[0], 60, 'the flex item');
+  assert.deepStrictEqual(size('d'), [60, 30]);
+  assert.deepStrictEqual(size('e'), [200, 50], 'a block it does not wait on');
+});
+
 test('object-position places a filled image, and one with a ratio and no size', async () => {
   // CSS Images 3, 5.5: `fill` was drawn at the box whatever object-position
   // said — its lengths still move it — and an image with a ratio and no
