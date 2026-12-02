@@ -249,6 +249,7 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  sameComputedOverflow,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -26425,6 +26426,10 @@ function hoverChange(
   if (INLINE_BEFORE_ABSOLUTE.has(was) !== INLINE_BEFORE_ABSOLUTE.has(now)) {
     return false;
   }
+  // nor what a root's or a body's `overflow` gave the viewport, which their
+  // fields hold as `visible` either way (`sameComputedOverflow`): the build
+  // decides what the viewport has (`BoxTree.viewportOverflow`)
+  if (!sameComputedOverflow(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and

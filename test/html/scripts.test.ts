@@ -20192,6 +20192,39 @@ test('a document with no doctype is in quirks mode, and its scrolling element is
   );
 });
 
+test("a root's overflow a sheet gives it after the head's scripts goes to the viewport, and reads back, though its fields read visible either way", async () => {
+  // WPT scroll-timelines/null-scroll-source-crash and source-quirks-mode:
+  // the `<style>` comes after two parser-blocking scripts, so the `<html>`
+  // is styled before it and again after, and the second came out with the
+  // same fields as the first once its `overflow` went to the viewport
+  const doc = await hosted(
+    '<link rel="help" href="x"><script src="a.js"></script><script src="b.js"></script>' +
+      '<style>html { overflow: scroll } body { overflow: scroll }</style>' +
+      '<div id="box"></div><p id="out"></p><script>' +
+      'var b = document.body, h = document.documentElement, r = [document.compatMode];' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY, getComputedStyle(b).overflowY);' +
+      // a body whose root stops scrolling gives the viewport its own, and
+      // the root's scrolls again: restyled in place, not built
+      'h.style.overflow = "visible";' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY);' +
+      'h.style.overflow = "hidden";' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/a.js': 'var a = 1;',
+        'https://example.test/dir/b.js': 'var c = 1;',
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'BackCompat|null|scroll|scroll|[object HTMLBodyElement]|visible|null|hidden',
+    doc.logs.join('\n'),
+  );
+});
+
 test("an <img>'s x and y are where layout put its box, and the point methods hold their arguments to WebIDL's", async () => {
   // WPT cssom-view-img-attributes-001, image-x-y-zoom, elementFromPoint-
   // parameters, caretPositionFromPoint and escape
