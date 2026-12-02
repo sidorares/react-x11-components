@@ -15,7 +15,7 @@ import * as ntk from 'react-x11/ntk';
 import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
 import { appendChild, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
-import { Html } from '../../src/index.js';
+import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
 import {
@@ -4614,6 +4614,52 @@ metric("a video's poster and an embedded image are drawn", async () => {
   await expectPixel(ctx, 20, 10, '#ff0000', { message: "the poster's middle" });
   await expectPixel(ctx, 5, 10, '#ffffff', { message: 'contained: not here' });
   await expectPixel(ctx, 10, 30, '#ff0000', { message: 'the embed' });
+});
+
+test('a box sized by its content measures it again where the height its content takes percentages of moves', async () => {
+  // a `width: min-content` box `height: 100%` around a canvas `height:
+  // 100%` is as wide as the canvas its height makes: measured once, while
+  // its container had no height, it kept the canvas's own 200 after the
+  // container was 100 and 150 tall (WPT's
+  // css-sizing/fieldset-intrinsic-size-percent)
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const source =
+    '<style>body{margin:0}canvas{display:block;height:100%}</style>' +
+    '<div id="c" style="width:300px"><div id="f" style="width:min-content;' +
+    'height:100%"><canvas id="i" width="200" height="200"></canvas></div></div>';
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 440, height: 600, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const widths = () => [boxOf(el, 'f').width, boxOf(el, 'i').width];
+  assert.deepStrictEqual(widths(), [200, 200], 'its own size, with none');
+  const container = findById(el.document, 'c')!;
+  for (const [height, width] of [
+    ['100px', 100],
+    ['150px', 150],
+    ['auto', 200],
+  ] as const) {
+    container.attribs.style = `width:300px;height:${height}`;
+    await act(() =>
+      handle!.refresh([
+        { type: 'attributes', target: container, attributeName: 'style' },
+      ]),
+    );
+    await act();
+    assert.deepStrictEqual(widths(), [width, width], height);
+  }
 });
 
 test("a keyword for a limit on a ratio's height is the ratio's height, not the content's", async () => {
