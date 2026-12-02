@@ -2349,7 +2349,30 @@ export function installDom(
    *  event bubbles, and at each shadow-adjusted target its capturing
    *  listeners before the rest, as AT_TARGET. Whether it was not
    *  cancelled. */
+  /** Each image button's selected coordinate, as the last click on it set
+   *  it (HTML 4.10.5.1.20): what a `FormData` it is the submitter of says. */
+  const imageCoordinates = new WeakMap<object, [number, number]>();
+  /** Where on an image button a click is, in whole CSS pixels from its
+   *  edge, or (0, 0) for one with no point: a click a script made with
+   *  `click()` and a key's. */
+  const selectCoordinate = (target: Any, event: Any): void => {
+    if (!(target instanceof HTMLInputElement) || target.type !== 'image') {
+      return;
+    }
+    if (!(event instanceof MouseEvent) || (event as Any)._pointerId === -1) {
+      imageCoordinates.set(target, [0, 0]);
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    imageCoordinates.set(target, [
+      Math.max(0, Math.trunc(event.clientX - rect.left)),
+      Math.max(0, Math.trunc(event.clientY - rect.top)),
+    ]);
+  };
   const dispatch = (target: Any, event: Any): boolean => {
+    // a click on an image button selects the point it is at, a user's and a
+    // script's alike, before anything hears of it (HTML 4.10.5.1.20)
+    if (event._type === 'click') selectCoordinate(target, event);
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
       return timedDispatch(target, event);
@@ -16248,9 +16271,22 @@ export function installDom(
         super._setAttr(n, value);
         return;
       }
+      const before = valueModeOf(this.type);
+      const was = before === 'value' ? this.value : '';
       const wasBox = BOX_TYPES.has(this.type);
       const checked = wasBox ? this.checked : this._checkedness;
       super._setAttr(n, value);
+      // its value through the change of its value mode (HTML 4.10.5, "the
+      // type attribute changes state"): kept in the attribute where it
+      // comes to a default mode, no file where it comes to a file's, and
+      // the attribute's, the field clean, where it comes back to a field's
+      const after = valueModeOf(this.type);
+      if (before !== after) {
+        if (before === 'value' && was !== '' && after !== 'filename') {
+          super._setAttr('value', was);
+        } else if (after === 'filename') call('setFiles', this._id, '[]');
+        else if (after === 'value') call('cleanValue', this._id);
+      }
       if (wasBox === BOX_TYPES.has(this.type)) return;
       this._checkedness = wasBox ? checked : undefined;
       if (!wasBox && checked !== undefined) {
@@ -16481,6 +16517,15 @@ export function installDom(
     'reset',
     'button',
   ]);
+  /** An input type's value mode (HTML 4.10.5.4). */
+  const valueModeOf = (type: string): string =>
+    type === 'checkbox' || type === 'radio'
+      ? 'default/on'
+      : DEFAULT_MODE.has(type)
+        ? 'default'
+        : type === 'file'
+          ? 'filename'
+          : 'value';
   const INPUT_TYPES = new Set([
     'hidden',
     'text',
@@ -42226,7 +42271,22 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      for (const el of Array.from((form as Any).elements) as Any[]) {
+      // the controls the form owns in tree order, an image button among
+      // them where it is the submitter, which `elements` leaves out
+      const controls = Array.from((form as Any).elements) as Any[];
+      if (
+        submitter instanceof HTMLInputElement &&
+        (submitter as Any).type === 'image'
+      ) {
+        const after = controls.findIndex(
+          (el) =>
+            (submitter.compareDocumentPosition(el) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        );
+        controls.splice(after < 0 ? controls.length : after, 0, submitter);
+      }
+      for (const el of controls) {
         const button =
           el instanceof HTMLButtonElement ||
           (el instanceof HTMLInputElement &&
@@ -42238,12 +42298,14 @@ export function installDom(
           el instanceof HTMLInputElement &&
           (el as Any).type === 'image'
         ) {
-          // an image button is a point, which no script has: none
+          // an image button is the point it was selected at (HTML
+          // 4.10.5.1.20), (0, 0) where nothing selected one
           if (isDisabled(el)) continue;
           const named = el.getAttribute('name');
           const prefix = named ? `${named}.` : '';
-          this.append(`${prefix}x`, '0');
-          this.append(`${prefix}y`, '0');
+          const [x, y] = imageCoordinates.get(el) ?? [0, 0];
+          this.append(`${prefix}x`, String(x));
+          this.append(`${prefix}y`, String(y));
           continue;
         }
         // a form-associated custom element's submission value (HTML
