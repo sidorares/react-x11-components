@@ -22141,6 +22141,44 @@ test('a CSS animation on a scroll timeline tells the page as it starts and is ca
   );
 });
 
+test('a scroll-driven animation made in the task that moves its subject away tells no event of where the subject was', async () => {
+  // a pass computes styles before the layout they make, so it reads a
+  // timeline where the last layout had it: only a frame, where the layout
+  // is done, decides what an animation on it owes (`framing`), as Blink
+  // samples a stale timeline again before it resolves a pending animation
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px }' +
+      ' #t { height: 20px; animation-timeline: view() } .on { animation: k auto linear }</style>' +
+      '<div id="s"><div id="t"></div><div class="gap"></div></div><p id="out"></p><script>' +
+      'var log = [], s = document.getElementById("s"), t = document.getElementById("t");' +
+      '["animationstart", "animationend"].forEach(function (type) {' +
+      '  t.addEventListener(type, function (e) { log.push(e.type); }); });' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'function heard(n, fn) { requestAnimationFrame(function wait() {' +
+      '  if (log.length >= n) fn(); else requestAnimationFrame(wait); }); }' +
+      'frame(function () {' +
+      '  t.classList.add("on"); t.getAnimations(); t.style.marginTop = "300px";' +
+      '  frame(function () { frame(function () {' +
+      '    log.push("off");' +
+      '    s.scrollTop = 250;' +
+      '    heard(2, function () {' +
+      '      document.getElementById("out").textContent = JSON.stringify(log);' +
+      '    }); }); }); });' +
+      '</script>',
+  );
+  let text = await settled(doc, 'out', (t) => t !== '', 6000);
+  if (!text) {
+    doc.run('document.getElementById("out").textContent = JSON.stringify(log)');
+    text = doc.text('out');
+  }
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['off', 'animationstart'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS animation on a scroll timeline ends past its range, starts again scrolled back, and at its scroller's end is still under way", async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
