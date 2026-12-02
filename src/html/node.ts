@@ -461,6 +461,7 @@ import {
   groupTransform,
   nestedMatrix,
   parentOf,
+  samePlacement,
 } from './transition.js';
 import type { OldImage, Placement, TransitionEntry } from './transition.js';
 import { TextLayoutCache } from './layout/cache.js';
@@ -20719,6 +20720,18 @@ export class HtmlViewNode extends Node {
     const paintStart = frameClock.now();
     this._counted(() => this._paintContent(ctx));
     this._noteGifCost(frameClock.now() - paintStart);
+    // and each live view transition's groups placed where their new
+    // elements were drawn, once the paint is over (`_newElementsMoved`)
+    if (this._anyLive() && !this._followingNew) {
+      this._followingNew = true;
+      void Promise.resolve().then(() => {
+        this._followingNew = false;
+        if (this.destroyed || !this._newElementsMoved()) return;
+        this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
+        this.invalidateMeasure('content');
+        this.invalidate(true, this, 'props');
+      });
+    }
     // the animations this paint is the first to show start now, and run
     // from here (`AnimationTimeline.startsAtPaint`)
     this._claimsPainted = this._claims;
@@ -21300,6 +21313,43 @@ export class HtmlViewNode extends Node {
       }
     }
     return Math.max(0, run.endsAt - animationClock.now());
+  }
+
+  /** Whether a paint has asked whether the new elements moved, and has
+   *  not been answered yet. */
+  private _followingNew = false;
+
+  /**
+   * Each live view transition's new elements placed where the last paint
+   * drew them, as "update pseudo-element styles" has it at every rendering
+   * (CSS View Transitions 1, 7.8): a group's size and transform are its
+   * element's now, whatever it was captured at, and a script that turns the
+   * element turns its group — which a restyle in place does, with no layout
+   * to follow. Whether any moved, which builds the tree again. One that is
+   * no longer rendered keeps where it was.
+   */
+  private _newElementsMoved(): boolean {
+    const tree = this._tree;
+    if (!tree) return false;
+    const boxes = this._firstBoxesOf(tree);
+    let moved = false;
+    for (const run of this._runs()) {
+      if (run.phase !== 'live') continue;
+      const scopeBox = run.scope ? boxes.get(run.scope) : null;
+      if (run.scope && !scopeBox) continue;
+      for (const entry of run.entries.values()) {
+        const el = entry.el;
+        const box = el && boxes.get(el);
+        if (!box || !entry.now || COLUMN_PIECES.has(box)) continue;
+        const now = isRootElement(el)
+          ? this._viewportPlacement(box)
+          : this._placementOf(box, scopeBox ?? null);
+        if (samePlacement(now, entry.now)) continue;
+        entry.now = now;
+        moved = true;
+      }
+    }
+    return moved;
   }
 
   /** A timer for the next frame a view transition's tree changes at. */

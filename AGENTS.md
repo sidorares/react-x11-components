@@ -10612,7 +10612,10 @@ element is in `PaintOptions.captured`, never `lifted`**: `lifted` is the
 macOS presenter's, and a top-layer box inside a captured element is
 skipped with it. **The tree's animations run on the transition's own
 `AnimationTimeline`**, which the document's frames never see; the
-transition arms its own frame and builds again at it. **A new image is
+transition arms its own frame and builds again at it, and again where a
+paint finds a new element placed otherwise than its group was styled from
+(`_newElementsMoved`, 7.8), since a script that turns one restyles it in
+place and lays nothing out. **A new image is
 painted straight onto the context where it is drawn at its size**: a
 picture of it on a surface rounds a faded element a level off, which a
 reference drawn directly does not. And **a named element is a stacking

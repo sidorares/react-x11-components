@@ -137,3 +137,39 @@ test('a point over a captured element is what is behind it, or the transition ov
   ]);
   page.result.unmount();
 });
+
+test("a group follows its new element where a script turns it after the transition started", async () => {
+  // its group is placed where the element is at each rendering (7.8), not
+  // where it was captured, where no animation of the group's says
+  // otherwise (WPT's new-content-transform-change-001)
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none; background: #ffffff }
+       body { margin: 0 }
+       #t { margin: 50px; width: 100px; height: 100px; background: #00ff00;
+            view-transition-name: t }
+       #keep { width: 4px; height: 4px; view-transition-name: keep }
+       ::view-transition-group(keep) { animation-duration: 300s }
+       ::view-transition-group(t) { animation: unset }
+       ::view-transition-new(t) { animation: unset; opacity: 1 }
+       ::view-transition-old(t) { animation: unset; opacity: 0 }
+     </style>
+     <div id="t"></div><div id="keep"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () {
+             document.getElementById('t').style.transform = 'rotate(45deg)';
+             requestAnimationFrame(function () {
+               requestAnimationFrame(function () { console.log('ready'); });
+             });
+           });
+         });
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  // the diamond's top corner, above where the square was
+  assert.equal(await colourAt(page, 100, 36), '#00ff00');
+  page.result.unmount();
+});
