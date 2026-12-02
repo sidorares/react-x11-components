@@ -7438,6 +7438,15 @@ not before. Three things are load-bearing:
   that reads its size in `onload` read 0, and a click a script asks for there
   lands before what it clicks is drawn. What it is given once the parse is
   over loads at once, as nothing else would look.
+- **A frame's runner asks the page's seams, so it says which document it
+  asks for**: a classic script's response that names no encoding is decoded
+  in its element's document's (`documentEncodingOf`, `load`'s `encoding`),
+  which the host keeps for a frame's document as it sniffed it, where the
+  page's `charset` prop is the page's alone. Read from the prop, a UTF-8
+  frame in a windows-1252 page ran its scripts as windows-1252, and one with
+  an `integrity` ran nothing: every WPT test that puts a remote executor in a
+  frame of another origin timed out. **Anything new a frame's script asks of
+  the page's seams that differs by document is handed its document's.**
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`). Anything new

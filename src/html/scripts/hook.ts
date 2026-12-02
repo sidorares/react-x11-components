@@ -383,12 +383,12 @@ export function useScripts(
     get network() {
       return latest.current.network;
     },
-    load: async (src, element, cors, type, asker) => {
+    load: async (src, element, cors, type, asker, encoding) => {
       // by CORS where it is asked by CORS: a module, or a script whose
       // element says so
       const answered = await workerResource(src, 'script', cors?.mode ?? null);
       if (answered === undefined) {
-        return latest.current.load(src, element, cors, type, asker);
+        return latest.current.load(src, element, cors, type, asker, encoding);
       }
       if (answered?.kind !== 'script') return null;
       if ('text' in answered) {
