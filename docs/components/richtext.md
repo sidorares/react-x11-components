@@ -65,6 +65,10 @@ interface TextRun {
   strike?: string; // rule through the x-height — ~~del~~
   strikeStyle?: 'single' | 'double' | 'curly' | 'dotted' | 'dashed';
   strikeThickness?: number; // default 1
+  overline?: string; // rule over the ascent, in this colour
+  overlineStyle?: 'single' | 'double' | 'curly' | 'dotted' | 'dashed';
+  overlineThickness?: number; // default 1
+  overlineAscent?: number; // its bottom above the baseline; default the face's ascent
   href?: string | null; // link target; null is a link still streaming in
   inline?: InlineDrawing; // drawn in place of the text — an icon
 }
@@ -96,7 +100,7 @@ identity, and a new object lays the paragraph out again.
 are the text engine's span vocabulary and pass straight through to
 `fonts.layout` — ntk and react-x11's Cocoa engine both take all of them. The
 rest — `bg`, `bgFill`, `underline` and its three fields, `strike` and its
-two, `href` — are this element's, painted by it.
+two, `overline` and its three, `href` — are this element's, painted by it.
 
 `href: null` is deliberate and is what makes a streamed `[text](partial-url`
 render as link-styled text that is not yet clickable.
@@ -126,6 +130,12 @@ rule are a pixel apart however thick they are. And a rule is drawn a stretch
 at a time, not a run: runs that touch and ask for the same rule — the words of
 one link, which a layout hands back apart — share one, so a pattern has no
 seam at a space.
+
+**An overline sits on the ascent and grows up.** Its bottom is the top of the
+run's face's ascent, or `overlineAscent` where a run says, and a thick one
+grows away from the glyphs; a double rule's second line is under its first.
+It is drawn with the underline, under the glyphs, and gathered as a line
+through is: runs of one size that touch and ask for the same rule share one.
 
 **A line through is placed by the text it crosses.** A run that names a
 `strikeThickness` is struck through the middle of its lowercase: the rule's

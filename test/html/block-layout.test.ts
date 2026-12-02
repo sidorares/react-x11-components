@@ -837,6 +837,20 @@ test('a size or a gap a math function takes below nought is nought, where a nega
   );
 });
 
+test("size sets a box's width and its height, the height the width again where it is not given", async () => {
+  // CSS Sizing 4, 3.1, in a sheet as in an attribute; a page size is none
+  const { node } = await render(
+    '<style>#b{size:30px}#c{width:7px;size:a4}</style>' +
+      '<div id="a" style="size:40px 20px"></div><div id="b"></div>' +
+      '<div id="c"></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('a'), [40, 20]);
+  assert.deepStrictEqual(size('b'), [30, 30]);
+  assert.deepStrictEqual(size('c'), [7, 0]);
+});
+
 metric(
   'a block is as wide as its content where its width is an intrinsic size',
   async () => {
