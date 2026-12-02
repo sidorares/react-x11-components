@@ -804,6 +804,39 @@ test('an intrinsic size is read beside an auto length', async () => {
   assert.strictEqual(style('f').maxWidthKeyword, null);
 });
 
+test('a size or a gap a math function takes below nought is nought, where a negative length is dropped', async () => {
+  // CSS Values 4, 10.12: `calc(10px - 0.5em)` at 40px is -10px, clamped
+  // to the range the property takes; a negative length is a parse error,
+  // and the declaration before it stands (CSS 2.1 10.4)
+  const { node } = await render(
+    '<div id="a" style="font-size:40px;width:calc(10px - 0.5em);' +
+      'max-width:calc(10px - 0.5em);min-height:calc(10px - 0.5em);' +
+      'display:flex;gap:calc(10px - 0.5em) calc(0.5em + 10px)"></div>' +
+      '<div id="b" style="max-width:30px;max-width:-5px;width:20px;' +
+      'width:-1px;display:flex;row-gap:7px;row-gap:-1px"></div>',
+  );
+  const el = view(node);
+  type Sized = {
+    width: unknown;
+    maxWidth: unknown;
+    minHeight: unknown;
+    rowGap: unknown;
+    columnGap: unknown;
+  };
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: Sized }).style;
+  const { width, maxWidth, minHeight, rowGap, columnGap } = style('a');
+  assert.deepStrictEqual(
+    [width, maxWidth, minHeight, rowGap, columnGap],
+    [0, 0, 0, 0, 30],
+  );
+  assert.deepStrictEqual(
+    [style('b').maxWidth, style('b').width, style('b').rowGap],
+    [30, 20, 7],
+    'a negative length is no value',
+  );
+});
+
 metric(
   'a block is as wide as its content where its width is an intrinsic size',
   async () => {
