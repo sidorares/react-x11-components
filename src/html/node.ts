@@ -385,6 +385,7 @@ import {
   frameRectOf,
   onPage,
   pageMargins,
+  pageRectOf,
   pageSides,
   turnsUp,
 } from './layout/writing.js';
@@ -406,6 +407,7 @@ import {
   updatePositionVisibility,
   scrolledBy,
   maxScroll,
+  ownScroll,
   scrollMoves,
   scrollInFrame,
   scrollOnPage,
@@ -11415,6 +11417,14 @@ export class HtmlViewNode extends Node {
   ): { first: Rect; all: Rect } | null {
     const fragments = this._fragmentsOf(tree, box);
     if (!fragments) return null;
+    // laid out in the frame of a vertical writing mode, where the turn has
+    // it on the page, which is no transform the page wrote
+    if (tree.vertical) {
+      return {
+        first: laidOutOnPage(box, fragments.first),
+        all: laidOutOnPage(box, fragments.all),
+      };
+    }
     let [dx, dy] = scrolledBy(box);
     // what each transform moved it by (`applyRelativeOffsets`), up to a
     // box in the top layer, which none around it moves
@@ -11424,14 +11434,8 @@ export class HtmlViewNode extends Node {
       dx -= tx;
       dy -= ty;
     }
-    // and laid out in the frame of a vertical writing mode, where the turn
-    // has it on the page, which is no transform the page wrote
-    const turned = tree.vertical;
-    if (!dx && !dy && !turned) return fragments;
-    const move = (r: Rect): Rect => {
-      const at = { ...r, x: r.x + dx, y: r.y + dy };
-      return turned ? onPage(box, at) : at;
-    };
+    if (!dx && !dy) return fragments;
+    const move = (r: Rect): Rect => ({ ...r, x: r.x + dx, y: r.y + dy });
     return { first: move(fragments.first), all: move(fragments.all) };
   }
 
@@ -21240,7 +21244,7 @@ export class HtmlViewNode extends Node {
         entry.childrenAnim = kids;
       }
     }
-    run.phase = 'live';
+    run.goLive();
     run.release();
     run.started = animationClock.now();
     if (this._cascade) {
@@ -27694,6 +27698,41 @@ function snapBoxes(
     ys: boxes(keys.ys),
     focusMoved: (keys.focus ?? null) !== focus,
   };
+}
+
+/**
+ * A rectangle of a box in a tree with frames of a vertical writing mode,
+ * where layout put it before any scroll or transform moved it, on the
+ * page (`HtmlViewNode._laidOutAt`). Each is taken back in the axes it moved
+ * it in: a scroll container's scroll and a transform's translation move
+ * what is in them across and down their own content, frames and all
+ * (`scrollContent`, `applyRelativeOffsets`), so one outside a frame moved
+ * the frame with what it holds in the page's axes, which the frame's turn
+ * has otherwise. Taken back in the box's frame's axes and turned after, the
+ * scroll of a `vertical-lr` container came out across where it went down:
+ * `offsetLeft` of a box in one scrolled 150px down read -150.
+ */
+function laidOutOnPage(box: Box, rect: Rect): Rect {
+  let out = rect;
+  let transforms = true;
+  for (let at: Box | null = box; at; at = at.parent) {
+    // what each transform moved it by, up to a box in the top layer,
+    // which none around it moves
+    if (transforms && at.kind !== 'inline' && transformed(at.style)) {
+      const [tx, ty] = translationOf(at);
+      out = { ...out, x: out.x - tx, y: out.y - ty };
+    }
+    if (at.topLayer) transforms = false;
+    if (at !== box) {
+      const [sx, sy] = ownScroll(at);
+      if ((sx || sy) && scrollMoves(at, box)) {
+        out = { ...out, x: out.x + sx, y: out.y + sy };
+      }
+    }
+    // out of a frame into the axes of the box it is laid out in
+    if (FRAME_ROOTS.has(at)) out = pageRectOf(at, out, frameTurn(at));
+  }
+  return out;
 }
 
 /** The area of a container a key names, or null where it is none now. */

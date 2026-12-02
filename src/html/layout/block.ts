@@ -19,6 +19,7 @@ import {
   topLayerOrder,
   flatParentOf,
 } from '../dom.js';
+import { capturedAsNew } from '../transition.js';
 import {
   AUTO,
   gapOf,
@@ -14645,7 +14646,11 @@ function placedThrough(box: Box, placed: Mat4, backface = true): Placed | null {
  * what it holds share its 3D rendering context rather than be flattened
  * into its plane (CSS Transforms 2, 4): not where a grouping property needs
  * it drawn as a group — an opacity, a filter, a clip, a mask, an isolation,
- * a blend mode, an overflow that clips — which flattens it, and not on an
+ * a blend mode, an overflow that clips, a view transition's name, which
+ * captures it as one image (CSS View Transitions 1, 3.5), and a live
+ * transition's capture of it as its new state, whatever its name has come
+ * to since (`capturedAsNew`), but on the root element, which the user agent
+ * names — which flattens it, and not on an
  * inline box, which no transform applies to.
  */
 export function preserves3d(box: Box): boolean {
@@ -14655,6 +14660,8 @@ export function preserves3d(box: Box): boolean {
     return false;
   }
   return !(
+    ((style.viewTransitionName !== 'none' || capturedAsNew(box.el)) &&
+      !(box.el && isRootElement(box.el))) ||
     style.opacity < 1 ||
     style.filter !== null ||
     style.clipPath !== null ||
@@ -14883,7 +14890,9 @@ export function perspectiveAround(box: Box): Mat4 | null {
  * what is `display: contents` between them passed over and wherever the box
  * is positioned — as every browser has it, a grandchild seen flat in the
  * plane of what is between, but for what is between with a `transform-style`
- * of `preserve-3d`, which hands on the perspective it is in. Not one with a
+ * of `preserve-3d` as used (`preserves3d`), which hands on the perspective
+ * it is in: a grouping property flattens it, and what it holds is then seen
+ * in its plane, where it has no perspective of its own. Not one with a
  * transform of its own, which is drawn flat here. No inline box's, which is
  * not transformable and has no rectangle to be seen from. Null where there
  * is none.
@@ -14898,7 +14907,7 @@ function perspectiveFor(box: Box): Box | null {
       style.translate !== null ||
       style.rotate !== null ||
       style.scale !== null ||
-      style.passive['transform-style'] !== 'preserve-3d'
+      !preserves3d(at)
     ) {
       return null;
     }

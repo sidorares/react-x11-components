@@ -8886,6 +8886,44 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   );
 });
 
+test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML parses XML', async () => {
+  // HTML 8.5: both run HTML's fragment parsing algorithm whatever the
+  // document, so markup that is no well-formed XML is read; read as XML,
+  // `customelementregistry` with no value threw (WPT's
+  // scoped-custom-element-registry-customelementregistry-attribute-in-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var b = f.contentDocument.body, r = [];' +
+      '  b.setHTMLUnsafe("<a-b customelementregistry><br></a-b>");' +
+      '  var ab = b.querySelector("a-b");' +
+      '  r.push(ab.customElementRegistry, ab.namespaceURI, b.querySelectorAll("br").length);' +
+      '  b.setHTMLUnsafe("<c-d></c-d>");' +
+      '  r.push(b.querySelector("c-d").customElementRegistry === f.contentWindow.customElements);' +
+      '  b.setHTML("<p>one<p>two");' +
+      '  r.push(b.querySelectorAll("p").length);' +
+      '  try { b.innerHTML = "<p>"; r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|http://www.w3.org/1999/xhtml|1|true|2|SyntaxError',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
@@ -10724,6 +10762,38 @@ test('a key typed once what a focus was owed to has gone reaches the page at the
   );
 });
 
+test("a key typed after a script's blur() reaches the page at the body, as nothing has the focus", async () => {
+  // HTML 6.6.4: what had the focus lets it go to the viewport, and a key
+  // goes to the body; core let its focus go to no node, and a key with no
+  // focused node goes to the window, past the page: an Escape after a
+  // blur() closed no dialog (dialog-closedby-corner-cases.html, whose
+  // driver sends keys to the document element, focusing its viewport)
+  const doc = await hosted(
+    LATE_FIELD.replace(
+      '<div id="box">',
+      '<button id="b">b</button><div id="box">',
+    ),
+  );
+  await settle();
+  await act(() => doc.run(LISTEN_FOR_KEYS));
+  for (const id of ['here', 'b']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    await act(async () => {
+      doc.run('document.activeElement.blur()');
+      fireEvent.key(XK_ESCAPE);
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    await settle();
+    assert.ok(
+      doc
+        .text('out')
+        .endsWith(`out ${id} | down Escape at BODY | up Escape at BODY`),
+      doc.text('out'),
+    );
+  }
+});
+
 test('a focus owed holds the keys with nothing moved: the page stays scrolled where it was, and no ring is drawn', async () => {
   const doc = await hosted(
     LATE_FIELD.replace(
@@ -11853,6 +11923,37 @@ test('a page that changes its history in a burst is held to 200 changes in 10 se
     await settled(doc, 'out', (t) => t !== ''),
     ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
   );
+});
+
+test("a scriptless frame's view hears the fragment its document goes to, which :target follows", async () => {
+  // HTML 7.4.2.3.3: a fragment navigation changes the document's target
+  // element, and a frame's document with no realm of its own is drawn by a
+  // view of its own, which only the host can tell (`viewFragmentShown`):
+  // its boxes are laid out by its `:target`, as a snap container in it
+  // lines up the target
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="frame.html#t" style="width: 300px; height: 300px"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var h = function (id) { return d.getElementById(id).getBoundingClientRect().height; };' +
+      '  var seen = [h("t"), h("u")];' +
+      '  d.location.hash = "u"; seen.push(h("t"), h("u"));' +
+      '  d.location.hash = ""; seen.push(h("t"), h("u"));' +
+      '  document.getElementById("out").textContent = seen.join("|"); };' +
+      '</script>',
+    {
+      'frame.html#t':
+        '<style>p { margin: 0; height: 10px } p:target { height: 30px }' +
+        '</style><p id="t">t</p><p id="u">u</p>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
@@ -21060,6 +21161,36 @@ test('a Highlight is a set of ranges and CSS.highlights a map of them, whatever 
   );
 });
 
+test('a page that freezes a Map.prototype of broken methods breaks none of the tables its timers, events and clones are kept in', async () => {
+  // WPT's maplike tampered-prototype test freezes `Map.prototype` so and
+  // never puts it back, and the facade's own timers and wrappers were
+  // `Map`s: the harness's `clearTimeout` threw, and the test timed out
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var m = new Map([[1, "a"]]); var entries = Map.prototype.entries;' +
+      'var p = Map.prototype; delete p.size;' +
+      'p.get = "x"; p.set = 3; p.has = 0; p.delete = ""; p.clear = false;' +
+      'p.entries = null; p.keys = 1; p.values = 1; p.forEach = undefined;' +
+      'p[Symbol.iterator] = true; Object.freeze(p);' +
+      'var r = [];' +
+      'var copy = structuredClone(m);' +
+      'r.push(Object.getPrototypeOf(copy) === Map.prototype,' +
+      '  Array.from(entries.call(copy)).join());' +
+      'clearTimeout(setTimeout(function () { r.push("cleared"); }, 0));' +
+      'document.body.addEventListener("x", function () { r.push("heard"); });' +
+      'document.body.dispatchEvent(new Event("x"));' +
+      'setTimeout(function () {' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '}, 10);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 1,a heard',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a fade a script starts is drawn, and filling forwards it holds its last frame once it has finished',
   async () => {
@@ -24768,6 +24899,37 @@ test('a scriptless frame is scrolled to its fragment, its scroll-margin taken of
     page = text('page', 'out');
   }
   assert.equal(page, '0|80|80', logs.join('\n'));
+});
+
+test('a scriptless frame the page scrolls in its onload is not scrolled to its fragment after', async () => {
+  // HTML 7.4.6.4: the scroll to the fragment waits until the user agent
+  // believes the user is no longer interested in it, and Chromium drops
+  // its fragment anchor at an explicit scroll: one the page made as it
+  // heard the frame's `load` stands (`_fragmentOwed`)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="frame.html#t" style="width: 300px; height: 300px"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { var s = f.contentDocument.getElementById("s");' +
+      '  s.scrollTop = 5;' +
+      '  setTimeout(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = String(s.scrollTop);' +
+      '  }, 20); }, 0); };' +
+      '</script>',
+    {
+      'frame.html#t':
+        '<style>html, body { margin: 0 } #s { height: 50px; overflow: auto }' +
+        ' div div { height: 40px }</style>' +
+        '<div id="s"><div></div><div></div><div></div><div></div>' +
+        '<div id="t"></div><div></div></div>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '5', logs.join('\n'));
 });
 
 test("a scriptless frame's root scrolls as its frame's viewport, which starts at its scroll-initial-target", async () => {

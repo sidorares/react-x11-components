@@ -2183,7 +2183,10 @@ scroll container around it and the document's would be taken to the top. The
 root will not do: core rings what a script focuses, round the whole document,
 and repaints it. **Anything new that leaves core's focus nowhere while the
 page has been told something has it calls `hold`.** Text typed before a field's
-widget is there is heard and not typed, which nothing has yet asked for.
+widget is there is heard and not typed, which nothing has yet asked for. So
+does a script's `blur()` (the handle's `blur`): the focus goes to the viewport,
+and a key to the body, where core let its focus go to no node and an Escape
+after a `blur()` closed no dialog.
 
 **Tab goes by the stops as the document stands** (`stopsNow`). What is
 reported reaches React a layout and a render later, and a Tab straight after a
@@ -6024,6 +6027,14 @@ closes a way out a DOM binding opens by accident:
   count, and the next read read the style again — 17.7 million ops in a
   load. **Anything new on such a path keeps what it works out** (`camel`
   does) rather than asking the page's builtins again.
+  The facade's own `Map`s are a class whose methods are its own, copied
+  before any page code ran, and named `Map` at the top of `installDom`, so
+  that every table there is one: WPT's maplike test freezes a
+  `Map.prototype` of broken methods and never puts it back, and the
+  facade's timers and wrappers were the page's maps. So **nothing in
+  `installDom` names `Map` above that line, and a map handed to a page is
+  a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
+  clone's is.
 - **Nothing the runtime settles from a task of its own may be a page's
   promise.** The context runs its microtasks only when the engine enters
   it (`afterEvaluate`), so a promise V8 resolves from a platform task —
@@ -10648,6 +10659,11 @@ descendants, which another context paints — an inline one as well, which
 way an inset moves one: a capture of the block around it leaves its text
 out, and a capture of it paints that text alone. Its border box is its
 fragments' (`_borderRect`), since an inline box keeps no rect.
+**It is a grouping element as well**, which flattens its
+`preserve-3d` (`preserves3d`), and so is the element a live transition
+draws as its new state, whatever its name has come to since
+(`capturedAsNew`): a new image is one picture, and what it holds is not
+sorted into a 3D rendering context outside it.
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
