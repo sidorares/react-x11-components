@@ -3002,6 +3002,47 @@ test('a table flex item is no smaller than its rows or its columns, and an absol
   );
 });
 
+test("a table flex item's captions go on top of its flex basis and its height down a column, as its border does", async () => {
+  // A table's flex sizes are its table box's, and down a column its
+  // captions count as its border and padding do (CSS Flexbox 1, 4): a
+  // content box's 50px is the rows', with the border and the caption on
+  // top. The caption was taken into the 50px, and the table came out 30px
+  // short of Chrome's, its row 20 where it is 50 (WPT's
+  // table-as-item-inflexible-in-column-2). A border-box length takes the
+  // caption in, as it does the border, down to the rows and the caption.
+  const item = (id: string, flex: string, sizing = 'content-box') =>
+    '<div style="display:flex;flex-direction:column;height:300px">' +
+    `<div id="${id}t" style="display:table;box-sizing:${sizing};` +
+    `border:10px solid;width:80px;flex:${flex}">` +
+    '<div style="display:table-caption;height:10px;border:10px solid">' +
+    '</div><div style="display:table-row">' +
+    `<div id="${id}" style="display:table-cell;padding:0;height:5px">` +
+    `</div></div></div><div id="${id}n" style="height:10px"></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      item('b', '0 0 50px') +
+      item('h', 'none;height:50px') +
+      item('g', '1 1 50px') +
+      item('x', '0 0 50px', 'border-box'),
+  );
+  const el = view(node);
+  const box = (id: string) => boxOf(el, id);
+  const below = (id: string) => box(`${id}n`).y - box(`${id}t`).y;
+  assert.strictEqual(
+    box('bt').height,
+    100,
+    'the basis, its border and its caption',
+  );
+  assert.strictEqual(box('b').height, 50, 'its row the basis');
+  assert.strictEqual(below('b'), 100, 'and the next item after it');
+  assert.strictEqual(box('ht').height, 100, 'a height of its own the same');
+  assert.strictEqual(below('h'), 100);
+  assert.strictEqual(box('gt').height, 290, 'growing from there');
+  assert.strictEqual(below('g'), 290);
+  assert.strictEqual(box('xt').height, 55, 'a border box its rows at least');
+  assert.strictEqual(below('x'), 55);
+});
+
 test("a cell's align-content takes over from its vertical-align, and a caption's aligns it as a block's does", async () => {
   // CSS Box Alignment 3, 5.1: a cell's `align-content` other than
   // `normal` places its content as `vertical-align` would; it was read by
