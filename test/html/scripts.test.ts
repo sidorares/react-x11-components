@@ -13443,6 +13443,31 @@ test("a secure page's media is upgraded at each hop a redirect makes, as at its 
   );
 });
 
+test("a secure page's media asked for over https: goes where a redirect to http: sends it, unupgraded", async () => {
+  // WPT's fetch/metadata element-audio and element-video: an https request
+  // redirected to http: on WPT's http port and back, which no TLS answers
+  // there. Only a request upgraded at its first hop is upgraded at the next
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<audio id="a" src="https://media.test/a.mp3"></audio>',
+    {
+      network: true,
+      answer: (request) => {
+        asked.push(request);
+        return null;
+      },
+    },
+  );
+  await settle(60);
+  const media = asked.find((r) => r.url.includes('media.test'));
+  assert.ok(media, doc.fetched.map((r) => r.url).join('\n'));
+  assert.equal(media.url, 'https://media.test/a.mp3');
+  assert.equal(
+    media.nextHop?.('http://elsewhere.test:8000/b.mp3'),
+    'http://elsewhere.test:8000/b.mp3',
+  );
+});
+
 test(':muted matches a muted media element, by its attribute or a script’s say, and :volume-locked none', async () => {
   const doc = await hosted(
     '<p id="out"></p><video id="v"></video><audio id="a" muted></audio><script>' +

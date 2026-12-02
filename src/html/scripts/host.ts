@@ -17690,13 +17690,17 @@ export class DomHost {
       // secure page or a frame in one
       url = this.csp.upgrade(url);
       const mixed = this.prohibitsMixedContent();
-      if (mixed && insecureUrl(url)) url = upgradedUrl(url);
-      // and so is each hop a redirect makes (Mixed Content 2, 4.1: an
-      // upgradeable request is upgraded at every hop)
+      const upgraded = mixed && insecureUrl(url);
+      if (upgraded) url = upgradedUrl(url);
+      // and so is each hop a redirect makes of a request that was (Mixed
+      // Content 2, 4.1), as Chrome's and Firefox's WPT results have it: one
+      // that went out over `https:` and was sent to `http:` goes there as it
+      // is, which WPT's fetch/metadata element-audio and element-video hold
+      // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
-        if (mixed && insecureUrl(next)) next = upgradedUrl(next);
+        if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;
