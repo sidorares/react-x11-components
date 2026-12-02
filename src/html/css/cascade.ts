@@ -5559,6 +5559,11 @@ export class Cascade {
    *  makes a layout scroll each container no one has scrolled to its
    *  initial target (`HtmlViewNode._toInitialTargets`). */
   initialTargets = false;
+  /** Whether a rule anywhere is in an implicit `@scope`, whose root is the
+   *  parent of its sheet's element: what makes a sheet's element that moves
+   *  restyle where it was and where it is, though the sheets read as they
+   *  did (`HtmlViewNode._cascadeChanged`). */
+  implicitScopes = false;
   /** Whether a declaration anywhere sets `zoom`, which only then is looked
    *  for ahead of an element's other declarations (`_ownZoom`). */
   private _zoom = false;
@@ -5895,6 +5900,7 @@ export class Cascade {
     this._reverts = before._reverts;
     this.snaps = before.snaps;
     this.initialTargets = before.initialTargets;
+    this.implicitScopes = before.implicitScopes;
     this._zoom = before._zoom;
     this._writing = before._writing;
     this._direction = before._direction;
@@ -5978,6 +5984,12 @@ export class Cascade {
         this.initialTargets = true;
       }
       if (!this._zoom && usesZoom(rule.declarations)) this._zoom = true;
+      if (
+        !this.implicitScopes &&
+        rule.scope?.some((level) => level.start === null)
+      ) {
+        this.implicitScopes = true;
+      }
       if (!this._writing && usesWritingMode(rule.declarations)) {
         this._writing = true;
       }

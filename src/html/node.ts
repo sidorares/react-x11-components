@@ -16708,6 +16708,16 @@ export class HtmlViewNode extends Node {
         if (held & HELD_SHEET && !this._sheetsKept(change.target, scope)) {
           scope.sheets = true;
         }
+        // an implicit `@scope`'s root is the parent of its sheet's element,
+        // which came here or went from here: what it styles moved with it,
+        // though the sheets read as they did
+        if (
+          held & HELD_SHEET &&
+          this._cascade?.implicitScopes &&
+          isElement(change.target)
+        ) {
+          addFlatSubtree(change.target, scope.own);
+        }
         // a shadow tree that came with it is bound as the sheets are read
         if (held & HELD_TREE && nodes === change.addedNodes) {
           scope.sheets = true;
