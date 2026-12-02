@@ -49489,6 +49489,11 @@ export function installDom(
     submitter: Any,
     userInitiated: boolean,
   ): void => {
+    // nothing from a form that cannot navigate: one in no document, or in
+    // one that is not fully active (HTML 4.10.21.3, steps 1 and 6.5), so a
+    // `submit()` of a form a listener took out takes the place of no
+    // submission made before it
+    if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
     // with the entry list the page made, where it made one, which its
