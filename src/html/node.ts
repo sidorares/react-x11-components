@@ -14702,11 +14702,17 @@ export class HtmlViewNode extends Node {
     const stickies = this._tree?.vertical
       ? null
       : stickyLimits(held, down, reversed, portStart, portSize);
+    // on a grid of a 64th of a pixel, as Blink's layout units are: a flex
+    // box's float32 arithmetic set the end of the last of three items that
+    // fill a scroller 160.0000114 down a scrollport 160 tall, so the scroll
+    // at which its `contain` range starts was 0.00001 past the scroller's
+    // start, and an animation aligned to it sat before its active phase
+    // (WPT's `view-timelines/contain-alignment`)
     return {
-      start,
-      end: start + size,
-      portStart: pad(0),
-      portEnd: portSize - pad(1),
+      start: onLayoutGrid(start),
+      end: onLayoutGrid(start + size),
+      portStart: onLayoutGrid(pad(0)),
+      portEnd: onLayoutGrid(portSize - pad(1)),
       up: reversed ? sticky.down : sticky.up,
       down: reversed ? sticky.up : sticky.down,
       ...(stickies?.length ? { stickies } : null),
@@ -21999,7 +22005,21 @@ export class HtmlViewNode extends Node {
         Math.abs(w - size.width) < 1e-6 &&
         Math.abs(h - size.height) < 1e-6;
       if (live) {
-        this._paintLive(ctx, tree, root ? null : own, x, y, damage, others);
+        // the root's image is the snapshot containing block and no more
+        // (7.4): what the document draws past the viewport is in none of
+        // it, which a group moved off the viewport would show
+        const clip = root && !!ctx.rect && !!ctx.clip;
+        if (clip) {
+          ctx.save();
+          ctx.beginPath?.();
+          ctx.rect!(x, y, w, h);
+          ctx.clip!();
+        }
+        try {
+          this._paintLive(ctx, tree, root ? null : own, x, y, damage, others);
+        } finally {
+          if (clip) ctx.restore();
+        }
         return;
       }
       const shot = this._captureSurface(tree, root ? null : own, others);
@@ -23586,6 +23606,12 @@ function scanTimelines(
     if (under) found = timeline;
   }
   return found;
+}
+
+/** A length in device pixels on a grid of a 64th of one, as Blink's
+ *  `LayoutUnit` is (`_viewPlace`). */
+function onLayoutGrid(v: number): number {
+  return Math.round(v * 64) / 64;
 }
 
 /**

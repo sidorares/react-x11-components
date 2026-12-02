@@ -4600,6 +4600,27 @@ test('a named timeline an element stops declaring and another takes is followed,
   assert.strictEqual(doc.style('one').opacity, 1, 'no timeline, no effect');
 });
 
+test("a view timeline's subject is placed on a grid of a 64th of a pixel, so an edge float32 sets a hair off still meets the scrollport's", async (t) => {
+  // three items a column flex box grows to fill it come to 42.666… each,
+  // which Yoga's float32 sets the last of to end 160.0000114 down a
+  // scrollport 160 tall: its `contain` range starts there, at the
+  // scroller's start, as Blink's layout units have it (`onLayoutGrid`)
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+      '#s{width:160px;height:160px;overflow:auto;display:flex;' +
+      'flex-direction:column;gap:16px}' +
+      '#s>div{flex-grow:1;width:32px;height:32px;animation:fade linear;' +
+      'animation-timeline:view();animation-range:contain}</style>' +
+      '<div id="s"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
+  );
+  for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+  await act();
+  assert.strictEqual(doc.style('c').opacity, 0, 'at the start of its range');
+  assert.ok(Math.abs(doc.style('b').opacity - 0.5) < 1e-3);
+});
+
 test("a view timeline's scroll range is all of its scroller's scroll", async (t) => {
   const doc = await running(
     t,

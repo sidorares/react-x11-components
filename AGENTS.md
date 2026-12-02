@@ -1810,6 +1810,11 @@ kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
 read as though it had none. **So a name set again in no namespace tells
 the host so** (`attrSpace` with `''`, from `setAttributeNS`), or the
 attribute keeps the namespace it was set in before.
+An attribute whose value reads itself, through others or not, has no value,
+and nor has any attribute it reads itself through (`attrCycles`, kept while
+the outermost `attr()` is worked out): only an `attr()` outside the cycle
+takes its fallback, where the cycle had failed only where it closed and come
+to the fallback of the last `attr()` in it.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is

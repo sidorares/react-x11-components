@@ -1642,6 +1642,29 @@ test('attr() reads an attribute into any property: as a string, a number with a 
   assert.match(drawnText(el), /\(hi\)/, 'a string in content');
 });
 
+test('an attribute in a cycle of attr()s has no value, whatever fallbacks the cycle holds: only an attr() outside it falls back', async () => {
+  // CSS Values 5, 7.3: WPT's attr-cycle. Each attribute's value reads the
+  // next, the last the first, each with a fallback: the cycle failed only
+  // where it closed, and came to the fallback of the last attr() in it
+  const { node } = await render(
+    '<body style="margin:0"><style>div{height:5px}' +
+      ' #three{width:attr(data-a type(<length>), 7px)}' +
+      ' #bare{width:attr(data-a type(<length>), 8px)}</style>' +
+      '<div id="three" data-a="attr(data-b type(<length>), 2px)"' +
+      ' data-b="attr(data-c type(<length>), 3px)"' +
+      ' data-c="attr(data-a type(<length>), 4px)"></div>' +
+      '<div id="bare" data-a="attr(data-b type(<length>), 5px)"' +
+      ' data-b="attr(data-a) attr(data-b)"></div>' +
+      '<div id="none" style="width:attr(data-a type(<length>), 9px)"' +
+      ' data-a="attr(data-b type(<length>), 6px)"></div></body>',
+  );
+  const el = view(node);
+  const width = (id: string) => boxOf(el, id).width;
+  assert.strictEqual(width('three'), 7, 'a cycle of three');
+  assert.strictEqual(width('bare'), 8, 'closed by an untyped attr()');
+  assert.strictEqual(width('none'), 6, 'no cycle: the fallback inside');
+});
+
 test('an attr() typed as a colour takes a light-dark() of two colours, which the scheme picks a branch of', async () => {
   // CSS Color 5, 7: WPT's attr-all-types. `<color>` was what parseColor
   // read, which takes no light-dark(), and the background was none

@@ -6444,7 +6444,31 @@ export function installDom(
         'A timeline range offset must be a percentage or an absolute length.',
       );
     }
-    return v;
+    // kept as its computed value is, a calculation simplified (CSS Values 4,
+    // 10.10): of percentages alone, or of absolute lengths alone, it is one
+    // value, which a range reads back — `contain calc(60% + 40%)` is
+    // `contain 100%`, as every engine has it
+    if (v instanceof CSSUnitValue) return v;
+    let pct = 0;
+    let px = 0;
+    let pcts = false;
+    let lengths = false;
+    const sum = (x: Any, sign: number): void => {
+      if (x instanceof CSSUnitValue) {
+        if (x.unit === 'percent') {
+          pct += sign * x.value;
+          pcts = true;
+        } else {
+          px += sign * x.to('px').value;
+          lengths = true;
+        }
+      } else if (x instanceof CSSMathSum) {
+        for (const item of x.values._items) sum(item, sign);
+      } else if (x instanceof CSSMathNegate) sum(x.value, -sign);
+    };
+    sum(v, 1);
+    if (pcts && lengths) return v;
+    return pcts ? percentOf(pct + 0) : unitFactories.px(px + 0);
   };
   /** What a page sets `rangeStart` or `rangeEnd` to, or hands `animate()`
    *  as one: a string, a `TimelineRangeOffset` or a `CSSNumericValue`. */
@@ -6819,6 +6843,15 @@ export function installDom(
       const [from, to] = v.cover;
       if (!(to - from > 0)) return null;
       return ((v.at - from) / (to - from)) * 100;
+    }
+    /** Whether its source is scrolled to either end, as the document's
+     *  `_timelineProgress` says of it: an animation whose range ends there
+     *  holds its end in its active phase. Its snapshot is the view's, which
+     *  the scroll timeline's reads no scroll of. */
+    override _atEdge(): boolean {
+      const v = this._view();
+      if (!v) return false;
+      return v.at <= 0 || v.at >= v.max - 1e-6;
     }
     /** Where its subject is in a named range of it, as a percentage of the
      *  range: its current time where no name is given, and null for a name

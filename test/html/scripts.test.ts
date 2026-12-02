@@ -21668,6 +21668,31 @@ test('getAnimations() styles what a script changed before it lists, and a range 
   );
 });
 
+test("a page's view timeline is at its boundary where its source is scrolled to either end, which an animation whose range ends there is active at", async () => {
+  // Web Animations 2, "at progress timeline boundary": the view timeline's
+  // snapshot is the view's, which the scroll timeline's `_atEdge` reads no
+  // scroll of, so it was never there, and an animation aligned to the end
+  // of its range at a scroller's start read null for its progress
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px }' +
+      ' #s > div { height: 20px; animation: k linear; animation-timeline: view();' +
+      ' animation-range: contain }</style>' +
+      '<div id="s"><div id="a"></div><div id="b"></div></div><p id="out"></p><script>' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  var p = function (id) {' +
+      '    var v = document.getElementById(id).getAnimations()[0].effect.getComputedTiming().progress;' +
+      '    return v === null ? null : Math.round(v * 1000) / 1000; };' +
+      '  document.getElementById("out").textContent = JSON.stringify([p("a"), p("b")]);' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  // `a` ends its range at the scroller's start, `b` is three quarters
+  // through its
+  assert.deepEqual(JSON.parse(text || 'null'), [1, 0.75], doc.logs.join('\n'));
+});
+
 test('a CSS animation that waits for its trigger reads paused, and tells no event until the trigger plays it', async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
@@ -22036,6 +22061,34 @@ test('a named timeline an ::after declares has its element for its source', asyn
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'c',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an animation's range offset reads back as its computed value, a calculation of one unit simplified to it", async () => {
+  // CSS Values 4, 10.10: `contain calc(60% + 40%)` is `contain 100%`, and
+  // one of absolute lengths alone is pixels; a mix stays a sum
+  const doc = await hosted(
+    '<div id="s" style="overflow: auto; width: 100px; height: 100px">' +
+      '<div style="height: 500px"><div id="t" style="height: 20px"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var t = document.getElementById("t"), r = [];' +
+      'var a = t.animate({ opacity: [0, 1] }, { timeline: new ViewTimeline({ subject: t }) });' +
+      'var read = function (edge) { var o = edge.offset;' +
+      '  return edge.rangeName + " " + o.constructor.name + " " + (o.unit ? o.value + o.unit : String(o)); };' +
+      'a.rangeEnd = "contain calc(60% + 40%)"; r.push(read(a.rangeEnd));' +
+      'a.rangeStart = "entry calc(1in - 6px - 10px)"; r.push(read(a.rangeStart));' +
+      'a.rangeEnd = "exit calc(10% + 5px)"; r.push(read(a.rangeEnd));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'contain CSSUnitValue 100percent',
+      'entry CSSUnitValue 80px',
+      'exit CSSMathSum calc(10% + 5px)',
+    ].join('|'),
     doc.logs.join('\n'),
   );
 });
