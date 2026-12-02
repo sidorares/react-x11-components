@@ -9824,10 +9824,86 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
       continue;
     }
     const matrix = placed3d(box);
-    if (!matrix) paintBox(ctx, box, within);
-    else if (typeof ctx.transform !== 'function') continue;
-    else paintThrough(ctx, box, within, matrix, null);
+    if (matrix && typeof ctx.transform !== 'function') continue;
+    // painted by the root, past the boxes it is in, so cut by what of
+    // theirs would have cut it there
+    const pushed = pushContextClips(ctx, box, root, within);
+    try {
+      if (!matrix) paintBox(ctx, box, within);
+      else paintThrough(ctx, box, within, matrix, null);
+    } finally {
+      for (let i = 0; i < pushed; i += 1) ctx.restore();
+    }
   }
+}
+
+/**
+ * Push the overflow clips of the boxes a box of a 3D rendering context is
+ * in, up to its root and the root's own, each where its own plane draws it
+ * (`placed3d`): the root paints the box past them (`paint3d`), and
+ * `overflow: clip`, which is no grouping property (CSS Transforms 2, 6),
+ * leaves the context whole and still cuts what it holds (WPT's
+ * corner-shape-bevel-overflow-composite, a bevelled clip at the root). A
+ * positioned box is cut from its containing block up. A clip drawn through
+ * a projection, or edge on, is left out. How many saves it pushed, for the
+ * caller to restore.
+ */
+function pushContextClips(
+  ctx: PaintContext,
+  box: Box,
+  root: Box,
+  options: PaintOptions,
+): number {
+  if (typeof ctx.transform !== 'function' || !canClip(ctx)) return 0;
+  const position = box.style.position;
+  let at: Box | null =
+    position === 'absolute' || position === 'fixed'
+      ? containingBlockOf(box)
+      : box.parent;
+  if (!at || !holds(root, at)) return 0;
+  let pushed = 0;
+  for (; at; at = at.parent) {
+    if (clipsOverflow(at)) {
+      // the root is drawn through its own matrix (`paint3d`), and the
+      // boxes it sorts through theirs, none where they have none
+      const matrix =
+        at === root ? (turns(root) ? placedMatrix(root) : null) : placed3d(at);
+      if (!matrix) {
+        if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+      } else if (matrix.length === 6) {
+        const through = throughOf(at, options, matrix);
+        const back = invert(through);
+        if (back) {
+          ctx.save();
+          pushed += 1;
+          ctx.transform!(...through);
+          if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+          ctx.transform!(...back);
+        }
+      }
+    }
+    if (at === root) break;
+  }
+  return pushed;
+}
+
+/** A matrix of the plane a box is drawn through, in the window's
+ *  coordinates, about its corner snapped to the pixel grid, as
+ *  `paintThrough` draws it. */
+function throughOf(box: Box, options: PaintOptions, matrix: Matrix): Matrix {
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
+  const [a, b, c, d] = matrix;
+  return [
+    a,
+    b,
+    c,
+    d,
+    matrix[4] + ox - (a * ox + c * oy),
+    matrix[5] + oy - (b * ox + d * oy),
+  ];
 }
 
 /** Whether a box of a 3D rendering context is out of the plane of the box

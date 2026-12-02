@@ -8491,6 +8491,12 @@ bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
 fall back to the box's own flattened transform. Two planes that cross are
 drawn one over the other, where a browser splits them.
+The root paints a sorted box past the boxes it is in, so their overflow
+clips are pushed for it first, each in its own plane (`pushContextClips`):
+`overflow: clip` and paint containment are no grouping properties, and a
+root that clips still sorts what it holds. **Anything new that cuts what a
+box holds, and that leaves a context whole, is pushed there too**, or a box
+moved out of the plane is drawn past it.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
