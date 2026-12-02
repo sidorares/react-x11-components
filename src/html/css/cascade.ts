@@ -2610,6 +2610,11 @@ let SCOPE_ROOT: Element | null = null;
  *  can be a root of the rule's scope (`compileRule`): a combinator climbs
  *  from the top of the tree to it while it is the root, and no further. */
 let SCOPE_HOST: Element | null = null;
+/** The document a scoped rule is being matched in, where an implicit scope
+ *  whose sheet no element holds — one the document adopted — has it for
+ *  its root (`compileRule`): no element, which `:scope` is while it is the
+ *  root, and which a combinator climbs to from the root element. */
+let SCOPE_DOC: Element | null = null;
 /** How many generations the last scoped match was from its root: its scope
  *  proximity (CSS Cascade 6, 6.2), which the cascade orders by. */
 let SCOPE_PROXIMITY = Infinity;
@@ -2671,10 +2676,23 @@ function compileRule(
       SCOPE_ROOT === null ? root(el) : el === SCOPE_ROOT,
   } as typeof PSEUDOS;
   // a combinator climbs from the tree's top to its host while the host is
-  // the root, and from the host nowhere
+  // the root, and from the host nowhere; and to the document while it is
+  // the root, which nothing but `:scope` matches
+  const featureless = (el: unknown): boolean =>
+    el === SCOPE_DOC && SCOPE_DOC !== null;
   const climbing: CssSelectAdapter = trees
     ? {
         ...adapter,
+        isTag: ((node: AnyNode) =>
+          (SCOPE_DOC !== null &&
+            SCOPE_ROOT === SCOPE_DOC &&
+            node === SCOPE_DOC) ||
+          adapter.isTag(node)) as typeof isTag,
+        getName: (el) => (featureless(el) ? '' : adapter.getName(el)),
+        getAttributeValue: (el, name) =>
+          featureless(el) ? undefined : adapter.getAttributeValue(el, name),
+        hasAttrib: (el, name) =>
+          featureless(el) ? false : adapter.hasAttrib(el, name),
         getParent: (el) => {
           if (el === SCOPE_HOST) return null;
           const parent = adapter.getParent(el);
@@ -2690,11 +2708,14 @@ function compileRule(
   const make = (selector: string) =>
     compileSelector(scopeRooted(selector), climbing, own, false, xmlMode);
   let hostable = false;
+  let implicit = false;
   const levels = rule.scope.map((level) => {
     let start: ((el: Element) => boolean) | null = null;
     let host: ((host: Element) => boolean) | null = null;
-    if (level.start === null) hostable = true;
-    else {
+    if (level.start === null) {
+      hostable = true;
+      implicit = true;
+    } else {
       const reading: HostReading = trees
         ? readHost(level.start)
         : { kind: 'none' };
@@ -2734,6 +2755,7 @@ function compileRule(
     if (parent instanceof ShadowRoot) {
       return parent.host === SCOPE_HOST ? SCOPE_HOST : null;
     }
+    if (parent !== null && parent === SCOPE_DOC) return SCOPE_DOC;
     return parent && isTag(parent as Element) ? (parent as Element) : null;
   };
   /** Whether `el` is in the scope `root` and `end` make. */
@@ -2745,7 +2767,7 @@ function compileRule(
     if (!end) return true;
     for (let at: Element | null = el; at; at = parentOf(at)) {
       SCOPE_ROOT = root;
-      if (end(at)) return false;
+      if (at !== SCOPE_DOC && end(at)) return false;
       if (at === root) break;
     }
     return true;
@@ -2758,14 +2780,18 @@ function compileRule(
     const out: Element[] = [];
     for (const outer of around) {
       if (level.start === null) {
-        const implicit = implicitScopeRoot(level.sheet, SCOPE_HOST, trees);
-        if (!implicit) continue;
+        const root = implicitScopeRoot(
+          level.sheet,
+          SCOPE_HOST ?? SCOPE_DOC,
+          trees,
+        );
+        if (!root) continue;
         let found = false;
         for (let at: Element | null = el; at; at = parentOf(at)) {
-          if (at === implicit) found = true;
+          if (at === root) found = true;
           if (found || at === outer) break;
         }
-        if (found && within(el, implicit, level.end)) out.push(implicit);
+        if (found && within(el, root, level.end)) out.push(root);
         continue;
       }
       for (let at: Element | null = el; at; at = parentOf(at)) {
@@ -2773,7 +2799,7 @@ function compileRule(
         const starts =
           at === SCOPE_HOST
             ? level.host !== null && level.host(at)
-            : level.start(at);
+            : at !== SCOPE_DOC && level.start(at);
         if (starts && within(el, at, level.end)) out.push(at);
         if (at === outer) break;
       }
@@ -2788,6 +2814,10 @@ function compileRule(
         : asHost
           ? el
           : (shadowRootAround(el)?.host ?? null);
+    // the document, where an implicit scope's sheet is the document's and
+    // no element holds it
+    SCOPE_DOC =
+      implicit && trees && SCOPE_HOST === null ? documentAround(el) : null;
     let best = Infinity;
     if (!asHost || SCOPE_HOST !== null) {
       for (const at of rootsAt(levels.length - 1, el)) {
@@ -2802,15 +2832,25 @@ function compileRule(
     }
     SCOPE_ROOT = null;
     SCOPE_HOST = null;
+    SCOPE_DOC = null;
     SCOPE_PROXIMITY = best;
     return best !== Infinity;
   };
 }
 
+/** The document an element is in, as a scope's root stands for it
+ *  (`SCOPE_DOC`); null for an element in none. */
+function documentAround(el: Element): Element | null {
+  let at: AnyNode | null = el.parent;
+  while (at && !isDocument(at)) at = at.parent;
+  return at as unknown as Element | null;
+}
+
 /** An implicit scope's root: the parent of the element that holds its
- *  sheet, or the host of the shadow tree whose top holds it. A sheet no
- *  element holds — one a shadow tree adopted — has the root of its tree,
- *  the host `host` for a shadow tree's, and none for the document's. Trees
+ *  sheet — for one an `@import` brought in, of the sheet that imported it
+ *  — or the host of the shadow tree whose top holds it. A sheet no element
+ *  holds — one a tree adopted — has the root of its tree, `host`: the
+ *  shadow tree's host, or the document (`SCOPE_DOC`). Trees
  *  whose sheets read alike share one parse, whose source names one tree's
  *  element, so in a shadow tree the element is the one at its place among
  *  that tree's own (`SheetSource.index`). */
@@ -2820,7 +2860,7 @@ function implicitScopeRoot(
   trees: ScopeTrees | undefined,
 ): Element | null {
   const source = sheet?.source;
-  let owner = source?.element ?? null;
+  let owner = source?.element ?? source?.owner ?? null;
   if (host && trees && source?.index !== undefined) {
     const own = trees.owners(host);
     if (own && source.index < own.length) owner = own[source.index];

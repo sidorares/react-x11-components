@@ -4777,6 +4777,7 @@ export class HtmlViewNode extends Node {
       imported.source = {
         url: base ?? url,
         element: null,
+        owner: element,
         text: fetched.text,
       };
       chain.add(key);
