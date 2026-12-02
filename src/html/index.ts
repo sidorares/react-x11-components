@@ -958,7 +958,9 @@ export interface HtmlHandle {
    * An element's style as `getComputedStyle` reads it, laid out first:
    * the properties a script reads, by name, lengths in CSS pixels and
    * colours as `rgb()`. `pseudo` asks for a `::before` or an `::after`, and
-   * is null where no rule gives the element one; for a highlight
+   * is null where no rule gives the element one; a block's
+   * `first-line` or `first-letter`, the style it would have with no rule
+   * where none reaches it; for a highlight
    * pseudo-element — `selection`, `target-text`, `spelling-error`,
    * `grammar-error` or `highlight(name)`, the name unescaped — as though
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
@@ -973,6 +975,8 @@ export interface HtmlHandle {
       | 'after'
       | 'backdrop'
       | 'marker'
+      | 'first-line'
+      | 'first-letter'
       | 'file-selector-button'
       | HighlightPseudo
       | `view-transition${string}`
@@ -988,7 +992,14 @@ export interface HtmlHandle {
   customProperty(
     element: Element,
     name: string,
-    pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
+    pseudo?:
+      | 'before'
+      | 'after'
+      | 'marker'
+      | 'first-line'
+      | 'first-letter'
+      | HighlightPseudo
+      | null,
   ): string | null;
   /**
    * Whether a media query holds for the document, as `matchMedia` answers:

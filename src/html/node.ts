@@ -10524,6 +10524,12 @@ export class HtmlViewNode extends Node {
         !generated,
       );
     }
+    if (pseudo === 'first-line' || pseudo === 'first-letter') {
+      const own = this._atNow(element, () =>
+        this._firstPseudoStyle(cascade, element, style, pseudo),
+      );
+      return cssomStyle(own, this._scale, null, computed);
+    }
     const key = pseudo ? highlightKey(pseudo) : null;
     if (key !== null) {
       const own = this._highlightPseudo(element, key);
@@ -10999,8 +11005,37 @@ export class HtmlViewNode extends Node {
               style)
             : pseudo === 'marker' && this._cascade
               ? this._cascade.markerComputedStyle(element, style)
-              : null;
+              : (pseudo === 'first-line' || pseudo === 'first-letter') &&
+                  this._cascade
+                ? this._firstPseudoStyle(this._cascade, element, style, pseudo)
+                : null;
     return own ? (own.custom?.get(name) ?? '') : null;
+  }
+
+  /**
+   * A block's `::first-line` or `::first-letter` as a page reads it: what
+   * the rules give it over its element's style, or, where none reaches it,
+   * the style it would be made with, its element's inherited, as Chrome
+   * answers for it. The letter's inherits from its element here, where a
+   * layout has it inherit from the box its letter turns out to be in — a
+   * `<span>` the block opens with, a `::before` (`firstLetterStyle`).
+   */
+  private _firstPseudoStyle(
+    cascade: Cascade,
+    element: Element,
+    style: ComputedStyle,
+    pseudo: 'first-line' | 'first-letter',
+  ): ComputedStyle {
+    if (pseudo === 'first-line') {
+      return (
+        cascade.firstLineStyle(element, style) ??
+        inherit(style, cascade.initial)
+      );
+    }
+    const rules = cascade.firstLetterRules(element);
+    return rules
+      ? cascade.firstLetterStyle(rules, style)
+      : inherit(style, cascade.initial);
   }
 
   /**
