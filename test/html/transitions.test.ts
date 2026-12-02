@@ -287,6 +287,45 @@ test('allow-discrete runs a value that does not interpolate, content-visibility 
   assert.strictEqual(doc.style('b').contentVisibility, 'hidden');
 });
 
+test('contain-intrinsic-size runs as one longhand a side: from auto and a length to a length alone nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w div{contain:strict;contain-intrinsic-size:auto 10px 15px;' +
+      'transition:contain-intrinsic-size 160ms linear}' +
+      '#w:hover div{contain-intrinsic-size:20px 15px}' +
+      '#b{transition-behavior:allow-discrete !important}' +
+      '#c{contain-intrinsic-size:auto 10px 15px !important}' +
+      '#w:hover #c{contain-intrinsic-size:auto 20px 25px !important}</style>' +
+      '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const size = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.containIntrinsicAutoWidth,
+      style.containIntrinsicWidth,
+      style.containIntrinsicAutoHeight,
+      style.containIntrinsicHeight,
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  // where its `auto` goes over at once, its length does too
+  assert.deepStrictEqual(size('a'), [false, 20, false, 15], 'at once');
+  // under allow-discrete, both halves before half way and after it
+  assert.deepStrictEqual(size('b'), [true, 10, false, 15], 'not yet');
+  // where both ends are `auto`, the length runs
+  const c = doc.style('c');
+  const width = c.containIntrinsicWidth ?? 0;
+  const height = c.containIntrinsicHeight ?? 0;
+  assert.ok(c.containIntrinsicAutoWidth, 'auto');
+  assert.ok(width > 10 && width < 20, `${width}`);
+  assert.ok(height > 15 && height < 25, `${height}`);
+  await after(64);
+  assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
+});
+
 metric(
   'a panel a hover straightens out of a perspective is drawn at every frame as the document built at that frame draws it',
   async (t) => {
