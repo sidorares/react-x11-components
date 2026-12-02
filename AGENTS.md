@@ -9860,6 +9860,14 @@ has): drawn unbroken, it ran through every descender, and every reftest
 that draws a highlight's underline as an element's failed by them.
 **Anything new that draws a highlight's rules draws them as
 `paintTextRules` draws the element's.**
+A `::selection` draws its `text-decoration` as a custom highlight does,
+over them all (`selectionStyle` keeps a `decoration` as `highlightStyle`
+does, and `paintHighlightRules` takes the selection last). A rule that sets
+lines and no colour leaves the colours a paired default's (3.3.1): at the
+root of its chain the style says `palette`, and `paintSelection` fills the
+palette's band there, where a style with no background drew none. **Anything
+that reads a selection's colours where its style is not null asks
+`palette` first.**
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names

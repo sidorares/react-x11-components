@@ -18815,6 +18815,62 @@ metric(
 );
 
 metric(
+  "a ::selection's text-decoration is drawn over the text it selects as the element's would be, and one that sets no colour keeps the palette's",
+  async () => {
+    // CSS Pseudo 4, 3.6: WPT's custom-highlight-painting-020 draws its
+    // reference with a ::selection's line through, which drew none; and a
+    // rule that sets lines and no colour is a paired default's (3.3.1), so
+    // the selection keeps the palette's band
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif } p { margin: 0 }' +
+        ' #t::selection { color: #008000; background-color: transparent;' +
+        ' text-decoration: line-through #0000ff 2px }' +
+        ' #r span { color: #008000; text-decoration: line-through #0000ff 2px }' +
+        ' #u::selection { text-decoration: line-through #0000ff 2px }</style>' +
+        '<p id="t">one two three</p><p id="r">one <span>two</span> three</p>' +
+        '<p id="u">one two three</p><p id="v">one two three</p>' +
+        '<p id="out"></p><script>' +
+        'var s = getSelection();' +
+        'function sel(id, from, to) { var p = document.getElementById(id);' +
+        '  var r = new Range(); r.setStart(p.firstChild, from);' +
+        '  r.setEnd(p.firstChild, to); s.addRange(r); }' +
+        'sel("t", 4, 7);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't', 'r'), 0, 'the line through');
+    // the palette's band, at the top of the line above any glyph, under a
+    // rule of lines alone as under none
+    const band = async (id: string): Promise<string> => {
+      await act(() =>
+        doc.run(
+          `s.removeAllRanges(); sel(${JSON.stringify(id)}, 0, 13);` +
+            'document.getElementById("out").textContent = ' +
+            `${JSON.stringify(id)};`,
+        ),
+      );
+      await settled(doc, 'out', (t) => t === id);
+      await settle(40);
+      const p = doc.view.elementRect(doc.byId(id))!;
+      return colourAt(doc, p.x + 2, p.y + 2);
+    };
+    const lines = await band('u');
+    const none = await band('v');
+    assert.equal(lines, none, 'the palette band');
+    const p = doc.view.elementRect(doc.byId('v'))!;
+    await act(() => doc.run('s.removeAllRanges()'));
+    await settle(40);
+    assert.notEqual(
+      await colourAt(doc, p.x + 2, p.y + 2),
+      none,
+      'and none unselected',
+    );
+  },
+);
+
+metric(
   "a highlight's underline leaves out the glyphs it crosses as the element's does, by the text's text-decoration-skip-ink",
   async () => {
     // WPT's custom-highlight-painting-019 and -text-decoration-001: the
