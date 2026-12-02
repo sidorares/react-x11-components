@@ -6461,17 +6461,25 @@ function quirkBase(box: Box): number {
  * a percentage or a `stretch` in the body is of it: `height: 100%` there is
  * the viewport's height less the body's margins, as in every engine. Null
  * for any other box.
+ *
+ * A flex or grid container is block-level as a block is, and fills as one
+ * (WPT's flexbox_quirks_body). A height an `aspect-ratio` makes of the
+ * width, or a `calc-size()`, is no `auto` one, and fills nothing, as in
+ * every engine (aspect-ratio/quirks-mode-001, calc-size-no-body-height-
+ * quirk-001): a body 100px square came to the viewport's height.
  */
 function quirkFill(box: Box): number | null {
   const style = box.style;
   const el = box.el;
   if (
     el === null ||
-    box.kind !== 'block' ||
+    (box.kind !== 'block' && box.kind !== 'flex') ||
     box.isFloat ||
     isInlineLevel(box) ||
     style.height !== AUTO ||
     style.heightKeyword !== null ||
+    style.heightSize !== null ||
+    boxRatio(box) !== null ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
     style.writingMode !== 'horizontal-tb'
