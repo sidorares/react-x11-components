@@ -14307,6 +14307,49 @@ metric(
 );
 
 metric(
+  'an event timing entry’s target is null where all its event reached was in a shadow tree',
+  async () => {
+    // WPT's event-timing/shadow-dom-null-target: a pointer moving between
+    // two boxes of a closed shadow tree fires a mouseover that the host's
+    // tree never hears, whose target its dispatch clears (DOM 2.9,
+    // "clearTargets"), so the entry's is null and not the host
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "var r = h.attachShadow({ mode: 'closed' });" +
+        'r.innerHTML = \'<div style="display:flex">\' +' +
+        '  \'<div style="width:40px;height:20px"></div>\' +' +
+        '  \'<div id="b" style="width:40px;height:20px"></div></div>\';' +
+        "r.getElementById('b').addEventListener('mouseover', function () {" +
+        '  var t = performance.now(); while (performance.now() - t < 25);' +
+        '});' +
+        'new PerformanceObserver(function (list) {' +
+        '  var e = list.getEntriesByName("mouseover").filter(function (x) {' +
+        '    return x.processingEnd - x.processingStart >= 20; });' +
+        "  if (e.length) document.getElementById('out').textContent = String(e[0].target);" +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    const at = (x: number, y: number) => ({
+      dx: rect.x + x - node.abs.width / 2,
+      dy: rect.y + y - node.abs.height / 2,
+    });
+    // from outside the host, wherever a test before this left the pointer,
+    // into the first box, and on into the second
+    await act(async () => fireEvent.mouseMove(node, at(10, 200)));
+    await act(async () => fireEvent.mouseMove(node, at(10, 10)));
+    await act(async () => fireEvent.mouseMove(node, at(50, 10)));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'null',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
