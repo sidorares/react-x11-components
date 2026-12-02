@@ -13231,6 +13231,32 @@ test('headers keep to their guard, a response is made as Fetch makes one, and a 
   assert.equal(doc.fetched.length, 0);
 });
 
+test("a data: URL's body ends at its fragment, its base64 is forgiving-base64's, its type is parsed as a MIME type, and a frame sent to one that holds nothing shows an error", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var text = function (u) { return fetch(u).then(function (r) { return r.text(); }, function (e) { return e.name; }); };' +
+      'var type = function (u) { return fetch(u).then(function (r) { return r.headers.get("content-type"); }); };' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'f.src = "data:text/html;base64,PGI+=";' +
+      'Promise.all([text("data:,X#X"), text("data:;base64,=="), text("data:;base64,YQ"), text("data:;base64,YQ="),' +
+      '  type("data:;charset=\\"x\\",X"), type("data:;charset =x,X")])' +
+      '.then(function (r) { document.getElementById("out").textContent = r.join("|"); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'X',
+      'TypeError',
+      'a',
+      'TypeError',
+      'text/plain;charset=x',
+      'text/plain',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("a page's Headers are a list as Fetch keeps one, and a Request is checked as Fetch checks it, before anything is sent", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
