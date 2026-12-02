@@ -1003,6 +1003,19 @@ function replacedHeight(box: Box, width: number): number | null {
   return own && !(own.missing & 2) ? own.height : null;
 }
 
+/** A replaced item's content height where it has no natural height and no
+ *  ratio to make one: the default object size's, 150 pixels, which the
+ *  builder leaves in `Intrinsic` for the axis `missing` names (CSS Sizing
+ *  3, 5.1, "use 150px for the height"). Down a column its automatic minimum
+ *  is the lesser of that and a height of its own (CSS Flexbox 4.5; WPT's
+ *  `flex-aspect-ratio-img-column-017`), where it was its own. Null where it
+ *  has a natural height or a ratio, or is no such box. */
+function defaultObjectHeight(box: Box): number | null {
+  const own = ownIntrinsic(box);
+  if (!own || !(own.missing & 2) || replacedRatio(box) > 0) return null;
+  return own.height;
+}
+
 /** A replaced row item's content size, its border box, or with a ratio alone
  *  the room it is in. Null where it has neither. */
 function replacedBasis(box: Box, containingWidth: number): number | null {
@@ -1768,6 +1781,30 @@ function applyItem(
     // one a row of a definite height stretches it to (CSS Flexbox 9.2, 9.8)
     laid.basis = replacedOwn;
     node.setFlexBasis(laid.basis);
+  } else if (row && style.flexBasisKeyword) {
+    // a keyword basis is the size of its content it names along the row,
+    // whatever the item's own width says (CSS Flexbox 7.2.3): `width: 50px;
+    // flex-basis: min-content` was 50 wide (WPT's
+    // `flex-basis-min-content-dynamic-001`, `flex-basis-intrinsics-001`)
+    const room = Math.max(
+      0,
+      containingWidth - box.marginLeft - box.marginRight,
+    );
+    laid.basis = contentSizedWidth(
+      box,
+      ctx,
+      style.flexBasisKeyword,
+      room,
+      containingWidth,
+    );
+    node.setFlexBasis(laid.basis);
+  } else if (
+    !row &&
+    style.flexBasisKeyword &&
+    style.flexBasisKeyword !== 'stretch'
+  ) {
+    // and down a column, its content's height, whatever its own says
+    ownSize(true);
   } else if (style.flexBasis === 'content' || style.flexBasis === AUTO) {
     // Yoga's own
     ownSize(style.flexBasis === 'content');
@@ -2035,7 +2072,19 @@ function applyItem(
     // its flex base size, where that is its content's (`Laid.sized`) — for
     // a basis that says so, what a height of its own has no say in
     if (!alongRow && !given) {
-      if (contentColumn && style.height !== AUTO && box.kind !== 'replaced') {
+      // and so is a basis of `auto` where it has no height but a least or a
+      // greatest one: the content's height, which those limit only after,
+      // as its hypothetical main size (9.2.3, E, and 9.2.4) — laid out, it
+      // is already as tall as `min-height` holds it, and a table in a
+      // column of 200px, `min-height: 80px` around a row 1px tall and
+      // `flex: 1 0 auto` beside an item of `flex: 1 0 1px`, grew from 80
+      // where it grows from 1 (WPT's table-as-item-min-height-1)
+      if (
+        box.kind !== 'replaced' &&
+        (contentColumn
+          ? style.height !== AUTO
+          : style.height === AUTO && limitedDown(style))
+      ) {
         const width = inner + box.horizontalExtra;
         const kept = keptNatural(box, ctx, width, containingWidth);
         let content = kept?.content ?? NaN;
@@ -2838,6 +2887,11 @@ function autoMinimums(
       changed = true;
       continue;
     }
+    // `min-height: stretch` down a column is what the margins leave of a
+    // definite height, set with the item (`applyItem`), and nothing where
+    // it is not definite (CSS Sizing 4, 6.1): no automatic minimum either
+    // way (WPT's `css-sizing/stretch/indefinite-4`)
+    if (!row && style.minHeightKeyword === 'stretch') continue;
     // a box that scrolls or clips has none, but for one that asks for its
     // content's height
     const asked = !row && style.minHeightKeyword !== null;
@@ -3076,7 +3130,9 @@ function columnContent(
         stretches(box, column, false));
     if (!given && box.style.height === AUTO) return laid.height;
     const across = given ? width : (replacedContent(box, null) ?? width);
-    const content = replacedHeight(box, across - box.horizontalExtra);
+    const content =
+      replacedHeight(box, across - box.horizontalExtra) ??
+      defaultObjectHeight(box);
     return content === null ? laid.height : content + box.verticalExtra;
   }
   if (measuredApart(box)) {
@@ -3103,6 +3159,12 @@ function columnContent(
   const content = ratioContent(box, contentBottom(box) + box.verticalExtra);
   remember(box, ctx, width, containingWidth, 'content', content);
   return content;
+}
+
+/** Whether an item has a least or a greatest height of a length, which a
+ *  layout of it holds its height to. */
+function limitedDown(style: ComputedStyle): boolean {
+  return style.minHeight !== AUTO || style.maxHeight !== 'none';
 }
 
 /** A table item's rows and captions at a border-box width, its border box's

@@ -105,3 +105,19 @@ test('a FormData whose submitter is an image button has its point, in tree order
   );
   assert.deepEqual(logs, ['a=1&i.x=7&i.y=12&b=2', 'a=1&i.x=0&i.y=0&b=2']);
 });
+
+test('a body of shared memory is no BufferSource: send(), a Response and a Request throw on it, as the argument is converted', async () => {
+  const logs = await logged(
+    THROWS +
+      'var shared = new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer;' +
+      'var x = new XMLHttpRequest(); x.open("POST", "/");' +
+      "console.log('send:' + throws(function () { x.send(shared) }) + ':' + throws(function () { x.send(new Uint8Array(shared)) }) + ':' + x.readyState);" +
+      "console.log('response:' + throws(function () { new Response(new DataView(shared)) }));" +
+      "console.log('request:' + throws(function () { new Request('/', { method: 'POST', body: shared }) }));",
+  );
+  assert.deepEqual(logs, [
+    'send:TypeError:TypeError:1',
+    'response:TypeError',
+    'request:TypeError',
+  ]);
+});

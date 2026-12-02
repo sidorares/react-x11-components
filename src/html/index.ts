@@ -40,6 +40,7 @@ import {
   XK_PAGE_UP,
   XK_RIGHT,
   XK_SPACE,
+  XK_TAB,
   XK_UP,
 } from 'react-x11/keysyms';
 import { tint } from 'react-x11/style';
@@ -958,7 +959,9 @@ export interface HtmlHandle {
    * An element's style as `getComputedStyle` reads it, laid out first:
    * the properties a script reads, by name, lengths in CSS pixels and
    * colours as `rgb()`. `pseudo` asks for a `::before` or an `::after`, and
-   * is null where no rule gives the element one; for a highlight
+   * is null where no rule gives the element one; a block's
+   * `first-line` or `first-letter`, the style it would have with no rule
+   * where none reaches it; for a highlight
    * pseudo-element — `selection`, `target-text`, `spelling-error`,
    * `grammar-error` or `highlight(name)`, the name unescaped — as though
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
@@ -973,6 +976,8 @@ export interface HtmlHandle {
       | 'after'
       | 'backdrop'
       | 'marker'
+      | 'first-line'
+      | 'first-letter'
       | 'file-selector-button'
       | HighlightPseudo
       | `view-transition${string}`
@@ -988,7 +993,14 @@ export interface HtmlHandle {
   customProperty(
     element: Element,
     name: string,
-    pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
+    pseudo?:
+      | 'before'
+      | 'after'
+      | 'marker'
+      | 'first-line'
+      | 'first-letter'
+      | HighlightPseudo
+      | null,
   ): string | null;
   /**
    * Whether a media query holds for the document, as `matchMedia` answers:
@@ -1884,6 +1896,8 @@ export function makeHtmlHandle(
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
+    isHovered: (element: Element) =>
+      nodeRef.current?.isHovered(element) ?? false,
     drawnAtViewport: (element: Element) =>
       nodeRef.current?.atViewport(element) ?? false,
     viewportMoves: (element: Element) =>
@@ -2330,11 +2344,19 @@ function documentInteraction(
     blur: () => {
       const now = live.current;
       const forms = now?.forms;
+      const node = focusedNode(view.current);
       if (forms?.owed()) {
         forms.letGo();
+        // and core's focus, where it went into the element's widget all the
+        // same: core's button, box and radio keep their focus to themselves
+        // and tell nothing of taking it, so the debt stays, and a widget
+        // left holding it answered for the element after its `blur()`
+        if (node && owner(node)) {
+          node.blur();
+          now?.stops.hold();
+        }
         return;
       }
-      const node = focusedNode(view.current);
       if (node && owner(node)) {
         node.blur();
         // the document keeps the keys, told at its body, as a browser's does
@@ -2603,7 +2625,9 @@ function useDocumentEvents(
     if (!node) return;
     const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
     if (!space) {
-      if (down && keyActive.current) {
+      // another key lets a held Space go, and a Tab, which takes the focus
+      // away, a press of the pointer's too, as Chromium has it
+      if (down && (keyActive.current || ev.keysym === XK_TAB)) {
         keyActive.current = false;
         node.setActive(null);
       }
@@ -2616,11 +2640,19 @@ function useDocumentEvents(
       }
       return;
     }
+    // a Space the page cancelled activates nothing
+    if (ev.defaultPrevented) return;
     // what has the focus: a widget's or a stop's element, or the one a
     // focus is owed to, which a key a script's `focus()` was just followed
     // by reaches through the stand-in
+    // (the control whose widget the key reached first: a radio's widget
+    // tells no focus of its own, and the focused element is the last one's)
+    const reached = ev.target as DrawnNode;
     const target =
-      forms.owed() ?? node.focusedElement ?? keyedAt(ev.target as DrawnNode);
+      forms.owed() ??
+      forms.controlOf(reached) ??
+      stops.elementOf(reached) ??
+      node.focusedElement;
     if (!target || !activatedBySpace(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
@@ -2722,9 +2754,12 @@ function useDocumentEvents(
       }
       barPress.current = false;
       // what the primary button goes down on is `:active` until it comes
-      // up, whatever the page does with the press
-      if (ev.button === 1) node?.setActive(pointedAt(ev));
-      keyActive.current = false;
+      // up, whatever the page does with the press — but for the press core
+      // makes of a held Space as it activates the control (its
+      // `synthesizeClick`), which leaves the key's `:active` as it is
+      if (ev.button === 1 && !keyActive.current) {
+        node?.setActive(pointedAt(ev));
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev);
       if (!target) return;
@@ -2793,13 +2828,14 @@ function useDocumentEvents(
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
       if (embedded.contains(ev.target as DrawnNode)) return;
-      spaceActive(ev, true);
       // a modifier alone, or a chord, is no move through the document:
       // Ctrl+C after a click leaves a script's focus without its ring
       if (!(ev.ctrlKey || ev.altKey || ev.metaKey || isModifierKey(ev))) {
         forms.userInput('keyboard');
       }
       keyDown(ev);
+      // once the page has heard it, and only where it let it be
+      spaceActive(ev, true);
       clipboardKey(ev);
       radioKey(ev);
     },

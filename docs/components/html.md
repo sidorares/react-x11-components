@@ -2408,7 +2408,18 @@ navigation to another document that nothing kept. A form's submission is
 planned as a task, as a browser plans it, and fires `navigate` there —
 its submitter or the form the `sourceElement`, a POST's entries the
 `formData`, a GET's URL the action with the entries for its query — and
-the host submits it only where the page let it go. An address assigned, or
+the host submits it only where the page let it go.
+A submission planned for a navigable takes the place of one planned for it
+before, from any form, and so does its navigation to another document by
+anything else: a `location` set after a `submit()` aimed at a frame is where
+the frame goes, and one form aimed at three frames in turn navigates all
+three, as in every engine.
+Inside a click on a form's control, or its `requestSubmit()`, the last
+submission made is the one that goes, as the click ends, so a `submit()` in a
+submit button's click handler gives way to the button's own, whatever frame
+each is aimed at; and a box a click listener made a submit button submits
+its form as one.
+An address assigned, or
 a form submitted by a script, while the document is not completely loaded
 — its `load` not yet told — replaces its entry, as HTML's navigate has it
 with no user activation. `navigation.transition` is the
@@ -4640,6 +4651,12 @@ the widget. The rest of what applies to a `::first-line`, and so to a
 shadow — is not drawn: core's `<textinput>` lays the hint out in the style
 it lays the value out in, and takes nothing else for it, so a rule that
 sets them sets the hint in the field's own font.
+A text area's `scrollWidth` and `scrollHeight` are what it holds: its
+lines, or its hint's, wrapped at its width where they wrap, and a line
+where it holds nothing, so one a page made a pixel tall still scrolls a
+line, and a hint of ten lines in a box of two scrolls.
+A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
+past a text area's side, and a field's scrolls nothing.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -9213,6 +9230,11 @@ to the other, and squares under that; a dashed one's dashes are three times
 its thickness long and two apart, twice and one from three pixels thick, the
 first at its start and the last at its end; and the two lines of a double one
 are a pixel apart.
+An overline is as thick as the underline, in the same five styles, under the
+glyphs as the underline is.
+Its bottom is the top of the ascent of the face of the element that set it,
+and a thick one grows up from there, away from the letters, so one line runs
+over whatever smaller or raised text is inside.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under

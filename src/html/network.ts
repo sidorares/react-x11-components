@@ -2522,18 +2522,12 @@ export class HtmlNetwork {
     // the method as the page normalized it: `patch` is not `PATCH`
     // (Fetch 2.2.1), and only the six standard names were upper-cased
     const method = request.method;
-    // an `Origin` where CORS reads one, a request to another origin, or
-    // where the method is not one a link could make (Fetch 3.1, "append a
-    // request `Origin` header"): a page's GET of its own origin has none
-    const own =
-      !request.opaqueOrigin && originOf(client) === originOf(request.url);
-    const bodiless = /^(GET|HEAD)$/i.test(method);
-    if (!own || !bodiless) {
-      headers.origin = request.opaqueOrigin ? 'null' : originOf(client);
-    }
     // what the host worked out for this hop, or the client's under the
     // policy it names, else the default one
     const referrerPolicy = referrerPolicyOf(request.referrerPolicy);
+    const origin = requestOrigin(request, client, referrerPolicy);
+    if (origin !== null) headers.origin = origin;
+    const bodiless = /^(GET|HEAD)$/i.test(method);
     const referrer =
       request.referrer !== undefined
         ? request.referrer
@@ -3743,6 +3737,46 @@ export function videoSource(
  *  default policy, `strict-origin-when-cross-origin`. */
 function referrerFor(page: string, target: string): string | null {
   return determineReferrer(page, target, '');
+}
+
+/**
+ * A request's `Origin` header, or null for none (Fetch 3.1, "append a
+ * request `Origin` header"): a request CORS reads, whose response tainting
+ * is `cors` because it is, or went by, another origin, says its origin; any
+ * other says it only where its method is no GET or HEAD, and then, outside
+ * CORS, `null` where its referrer policy would send no referrer of it there.
+ */
+function requestOrigin(
+  request: FetchRequest,
+  client: string,
+  policy: string,
+): string | null {
+  // the request's origin, which a redirect through another origin does not
+  // change, or none for a sandbox's
+  const own =
+    request.origin ?? (request.opaqueOrigin ? null : originOf(client));
+  const serialized = request.opaqueOrigin || own === null ? 'null' : own;
+  const elsewhere = (url: string): boolean =>
+    own === null || originOf(url) !== own;
+  const mode = request.mode ?? 'cors';
+  const crossed = [...(request.through ?? []), request.url].some(elsewhere);
+  if ((mode === 'cors' && crossed) || mode === 'websocket') return serialized;
+  if (/^(GET|HEAD)$/i.test(request.method)) return null;
+  if (mode === 'cors' || serialized === 'null') return serialized;
+  switch (policy || 'strict-origin-when-cross-origin') {
+    case 'no-referrer':
+      return 'null';
+    case 'no-referrer-when-downgrade':
+    case 'strict-origin':
+    case 'strict-origin-when-cross-origin':
+      return /^https:/i.test(serialized) && !/^https:/i.test(request.url)
+        ? 'null'
+        : serialized;
+    case 'same-origin':
+      return elsewhere(request.url) ? 'null' : serialized;
+    default:
+      return serialized;
+  }
 }
 
 /** A page's origin as an `Origin` header says it: `null` for one that is
