@@ -1939,6 +1939,18 @@ them, and to another peer the host can reach.
   draws nothing pays nothing for it. A `<video>` that plays a file is the
   platform player's, whose frames never reach JavaScript, and draws
   nothing.
+- **A `<video>`'s frame callbacks** (`requestVideoFrameCallback`, WICG's
+  video-rvfc) run in the rendering update that finds a frame presented
+  since they last ran, in the task the animation frame callbacks run in,
+  before them and at their time, so an animation frame a callback asks
+  for runs in the same update.
+  A stream's frames are those its video source hands out while it plays,
+  and its first; any other video's are its first frame and then its clock
+  moving, since no player says what it shows, so a playing video presents
+  one at every update.
+  The metadata has the required fields and none of the optional ones:
+  a remote track's `rtpTimestamp` and `receiveTime` are the stack's, and
+  never reach the page.
 - **`drawImage` is a fill** (`raster.ts`'s `image`): the source rectangle,
   cut to the image, is painted into the destination rectangle through the
   transform as a shape like any other, so every compositing operator, the
@@ -6102,6 +6114,8 @@ after a page still loading is laid out, so `focus()` tells `focusin` and
 the first render that mounts a widget for it hands the focus over. A focus
 sent elsewhere first, or a `blur()`, takes that back. A page goes by what it
 was told: Monaco, told it had the focus, asks for nothing when it is pressed.
+After a `blur()` the document keeps the keys, and a key is told at its body,
+as a browser tells one once the focus is the viewport's.
 
 **A checkbox, a `<select>` and a button's widget tell no `focusin`.** Core's
 widgets take an `onFocus` that replaces their own rather than one beside it,

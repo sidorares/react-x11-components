@@ -1370,6 +1370,61 @@ test('an offer the page changed before it set it, as Meet does with simulcast an
   }
 });
 
+test('two video streams no description names by SSRC or MID are told apart by the transport they come on', async () => {
+  // webrtc/protocol/rtp-demuxing.html's unbundled case: the offer's BUNDLE
+  // group, its a=ssrc lines and its MID extension are taken out, so each
+  // stream is known only by the transport it arrives on
+  const logs = await run(`
+    ${CALL}
+    function noise() {
+      var canvas = document.createElement('canvas');
+      canvas.width = 160; canvas.height = 120;
+      document.documentElement.appendChild(canvas);
+      var g = canvas.getContext('2d');
+      var n = 0;
+      timers.push(setInterval(function () { n++; g.fillStyle = 'rgb(' + (n * 20 % 255) + ',80,120)'; g.fillRect(0, 0, 160, 120); }, 100));
+      return canvas.captureStream();
+    }
+    var timers = [];
+    var caller = new RTCPeerConnection({ bundlePolicy: 'max-compat' });
+    var callee = new RTCPeerConnection();
+    caller.onicecandidate = function (e) { callee.addIceCandidate(e.candidate); };
+    callee.onicecandidate = function (e) { caller.addIceCandidate(e.candidate); };
+    var stream = noise();
+    caller.addTrack(stream.getVideoTracks()[0], stream);
+    caller.addTrack(stream.getVideoTracks()[0].clone(), stream.clone());
+    var loaded = 0;
+    callee.ontrack = function (e) {
+      var v = document.createElement('video');
+      v.autoplay = true;
+      v.srcObject = e.streams[0];
+      v.addEventListener('loadedmetadata', function () { loaded++; });
+    };
+    var offer = await caller.createOffer();
+    var sdp = offer.sdp.replace('BUNDLE', 'SOMETHING')
+      .replace(/rtp-hdrext:sdes/g, 'rtp-hdrext:something')
+      .replace(/a=ssrc:/g, 'a=notssrc');
+    await callee.setRemoteDescription({ type: 'offer', sdp: sdp });
+    await caller.setLocalDescription(offer);
+    var answer = await callee.createAnswer();
+    await caller.setRemoteDescription(answer);
+    await callee.setLocalDescription(answer);
+    log('unbundled', answer.sdp.indexOf('BUNDLE') < 0, callee.getReceivers().length);
+    await wait('metadata', function () { return loaded === 2; });
+    var decoded = [];
+    (await callee.getStats()).forEach(function (r) {
+      if (r.type === 'inbound-rtp') decoded.push(r.framesDecoded > 0);
+    });
+    log('decoded', decoded.join(','));
+    timers.forEach(clearInterval);
+    caller.close(); callee.close();
+    log('done');
+  `);
+  for (const line of ['unbundled|true|2', 'decoded|true,true', 'done']) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('VP8 flows from a canvas into a remote <video>, which loads its metadata at the canvas’s size and plays', async () => {
   assert.equal(codecThreads.running, 0, 'no codec left open by a test before');
   const started = codecThreads.started;

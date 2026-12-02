@@ -126,6 +126,9 @@ export interface WMediaTransceiver {
   };
   readonly receiver: {
     readonly tracks: WMediaTrack[];
+    /** What an SSRC no description named is delivered to, once werift has
+     *  learned it from a packet (its router's fallback, RFC 8843 9.2). */
+    readonly defaultTrack?: WMediaTrack;
     sendRtcpPLI(ssrc: number): Promise<void>;
   };
 }
@@ -1342,9 +1345,12 @@ export class MediaReceiver implements MediaSourceLike {
   }
 
   /** Listens to each of the receiver's werift tracks not listened to yet:
-   *  a description made them. */
+   *  a description made them, and the one werift hands a stream of an SSRC
+   *  no description named, which is in no description's list. */
   watch(): void {
     for (const track of this._t.receiver.tracks) this._hear(track);
+    const fallback = this._t.receiver.defaultTrack;
+    if (fallback) this._hear(fallback);
   }
 
   private _hear(track: WMediaTrack): void {
