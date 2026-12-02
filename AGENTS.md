@@ -1180,6 +1180,10 @@ read**: Node's zlib takes a dictionary for Zstandard and passes over the one
 it is handed for Brotli, so `dcb` is offered only where a probe finds Brotli
 reading one (`codings`), and a server's every `dcb` answer would otherwise
 be a network error. With no `URLPattern` (Node before 23.8) nothing is kept.
+A `<link rel=compression-dictionary>` is a request of the document's like
+any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
+brought is a dictionary only where the network keeps it as one, so nothing
+in the realm says what a dictionary is.
 
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
@@ -2307,9 +2311,22 @@ focus, and all the document draws has the root for that, after the page's
 `mousedown` since 2.56.3. So a `button.focus()` in the handler lasted until
 the handler returned. A browser keeps the focus where the nearest focusable
 area around the press has it. The blur is told a microtask later, so one put
-right here is one the page never hears. **Nothing else about a press on what
-the document draws focuses it**, as a click focuses a `<button>` in Chrome and
-does not in Safari: the page's `mousedown` is the way in.
+right here is one the page never hears. **And the nearest focusable area
+around a press takes the focus where it does not have it**, as `mousedown`'s
+default action gives it in every engine: a stop takes no press, and is
+mounted for a few areas alone, so a click on a `tabindex` element focused
+nothing, and WPT's focus-visible tests waited for a `focus` that never came.
+**But not a link or a button with no `tabindex` of its own**
+(`pressFocuses`): WebKit focuses neither on a press, and Chrome and Firefox
+by the platform, so a press there leaves the focus nowhere, as it always
+did, and `script-host.test.ts` holds it there. A press lights no ring, but on what
+takes the keys typed in it, and a press that moves no focus keeps the ring as
+it was. **A script's focus is ringed unless the last focus the user moved was
+a press's on what takes the focus** (`pressFocused`, `pressedNothing`): a
+press on the page's text focuses nothing, and one after it is ringed, as all
+three engines ring it. A key typed while something has the focus rings it
+(Selectors 4, 9.4). A palette widget that keeps its focus to itself, a
+`<Button>` or a `<meter>`, is pressed and told of nothing here.
 
 **An option's `selected` attribute is its selectedness, and its default is
 kept aside** (`SELECTED_DEFAULTS`, `SELECTED_DIRTY`, `setSelectedness`,
@@ -2613,6 +2630,20 @@ spanner's margin at either edge (`layoutRows`). **Anything new that collapses
 margins at a container's content edge honours it there**, or a trimmed margin
 comes back by another route. Flex and grid containers do not trim yet.
 
+**A fieldset's `borderTop` is the room its legend takes** (`placeLegend`,
+`layout/fieldset.ts`, HTML 15.3.13): its own block-start border, or the
+rendered legend's margin box where that reaches further, so `contentY`, the
+flow after the legend and a scroll's extent are right with no other reader
+knowing. `resolveEdges` gives it that room back from `LEGEND_PLACE`, since a
+layout kept from the one that placed the legend is not laid out again, and
+the layout's flow passes over the legend (`layoutChildren`). Two things are
+load-bearing. **What draws the fieldset's own border or background takes it
+from `LEGEND_PLACE`**, as `paintBackgroundOf` does, which draws it as a box
+starting `shift` down with its own border: drawn from `borderTop`, the border
+is the legend's height. And **anything new that decides a fieldset has no
+rendered legend after a layout placed one goes through `legendToPlace`**,
+which takes the room back, or `resolveEdges` keeps giving it.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
@@ -2750,6 +2781,19 @@ a run's text for U+3000 reads it before `linesOf` swaps it**, as
 asks the mark (`keptAtEnd`), since they hang whatever the white space. And
 **the swap is the engine's alone**: the box's text, which a copy and a
 selection read, keeps the ideographic spaces.
+
+**A line breaks between the words a dictionary finds in Thai, Lao, Khmer
+and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
+`breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
+then as letters no line breaks between, and ntk cut such a run only where
+no line held it whole, a grapheme at a time. `Intl.Segmenter`'s words are
+ICU's dictionaries', which a browser breaks at, so a paragraph with such
+letters breaks its own way (`breaksOwnWay`, `layoutOwnBreaks`). Two things
+are load-bearing. **It is that path or none**: a paragraph the one-layout
+paths cannot take — an atomic, an inline box's edges, a float, `justify`,
+a line shorter than the strut, as a fallback face's Thai can make it — is
+laid out a line at a time by the engine's breaks, and loses the words. And
+**`keep-all` and `nowrap` add no word**, as they add no other place.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
 in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,

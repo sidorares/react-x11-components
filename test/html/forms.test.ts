@@ -1516,6 +1516,25 @@ test('a form control or a frame keeps its height when only its width is set', as
   assert.strictEqual(f.width, e.width, 'a frame 96px tall is as wide');
 });
 
+test('a text area with no cols or rows, or none above 0, is 20 columns of 2 rows', async () => {
+  // HTML 4.10.11's defaults (WPT's textarea-cols-rows.html): it was 30
+  // columns of 3 rows
+  const { node } = await render(
+    '<div><textarea id="none"></textarea></div>' +
+      '<div><textarea id="zero" cols="0" rows="0"></textarea></div>' +
+      '<div><textarea id="bad" cols="-1" rows="x"></textarea></div>' +
+      '<div><textarea id="set" cols="20" rows="2"></textarea></div>' +
+      '<div><textarea id="more" cols="21" rows="3"></textarea></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  for (const id of ['none', 'zero', 'bad']) {
+    assert.deepStrictEqual(size(id), size('set'), id);
+  }
+  assert.ok(size('more')[0] > size('set')[0], 'a column more is wider');
+  assert.ok(size('more')[1] > size('set')[1], 'and a row more taller');
+});
+
 test('field-sizing: content makes a field, a text area and a drop-down as large as what they hold, and the rest as they were', async () => {
   // Chromium's (CSS Basic UI 4, 5.1): a field is its value's width, its
   // placeholder's where it holds none, and a caret's where it shows
@@ -1572,6 +1591,47 @@ test('field-sizing: content makes a field, a text area and a drop-down as large 
   assert.ok(o.width < p.width, 'a drop-down is as wide as the option it shows');
   assert.ok(p.width <= q.width, 'and not its widest');
   assert.strictEqual(box('r').width, box('s').width, 'a box is its size');
+});
+
+test("field-sizing: content sets a placeholder in its ::placeholder's font, and shows a list box's every row", async () => {
+  // Chromium's (WPT's field-sizing-input-text.html, field-sizing-select.html):
+  // a field showing its placeholder is as wide as the placeholder set in
+  // its own font, and as tall as a line of whichever font is the larger;
+  // a list box sized by its content shows each of its rows, whatever its
+  // `size`, and with none of them is no row tall.
+  const { node } = await render(
+    '<style>.c{field-sizing:content;border:0;padding:0;background:none;' +
+      'font-family:sans-serif} .big{font-size:20px} ' +
+      '.big::placeholder{font-size:40px} .small{font-size:32px} ' +
+      '.small::placeholder{font-size:16px}</style>' +
+      '<div><input id="big" class="c big" placeholder="foo bar"></div>' +
+      '<div><input id="bigNone" class="c big"></div>' +
+      '<div><input id="bigSame" class="c big" style="font-size:40px"></div>' +
+      '<div><input id="small" class="c small" placeholder="foo bar"></div>' +
+      '<div><input id="smallNone" class="c small"></div>' +
+      '<div><input id="plain" class="c" style="font-size:16px" ' +
+      'placeholder="foo bar"></div>' +
+      '<div><textarea id="area" class="c big" placeholder="foo bar">' +
+      '</textarea></div>' +
+      '<div><select id="list" multiple style="field-sizing:content">' +
+      '<option>a</option><option>b</option><option>c</option></select>' +
+      '<select id="one" multiple style="field-sizing:content">' +
+      '<option>a</option></select>' +
+      '<select id="none" size="4" style="field-sizing:content"></select>' +
+      '<select id="fixed" size="4"></select></div>',
+  );
+  const el = view(node);
+  const box = (id: string) => boxOf(el, id);
+  assert.ok(box('big').height > box('bigNone').height, 'a taller placeholder');
+  assert.strictEqual(box('big').height, box('bigSame').height, 'its line');
+  assert.strictEqual(box('small').height, box('smallNone').height);
+  assert.ok(
+    box('big').width > box('plain').width * 2,
+    `wider in its larger font: ${box('big').width} and ${box('plain').width}`,
+  );
+  assert.ok(box('area').height > box('bigNone').height, 'a text area too');
+  assert.ok(box('list').height > box('one').height, 'a list box its rows');
+  assert.ok(box('none').height < box('fixed').height, 'and not its size');
 });
 
 metric(

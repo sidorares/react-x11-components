@@ -654,16 +654,19 @@ metric(
 );
 
 metric(
-  "a script's focus is ringed where the user's last input in the document was no press, as browsers decide it",
+  "a script's focus is ringed unless the user's last focus was a press's on what takes the focus, as browsers decide it",
   async () => {
-    // github.blog's header menus: a click opens one, and its script
-    // focuses the menu's first link. Chrome, Firefox and WebKit give that
-    // link `:focus` and not `:focus-visible`, and Primer draws no ring
-    // round it, where the document ringed it as though Tab had.
+    // github.blog's header menus: a click on a menu's button opens it, and
+    // its script focuses the menu's first link. Chrome, Firefox and WebKit
+    // give that link `:focus` and not `:focus-visible`, and Primer draws no
+    // ring round it, where the document ringed it as though Tab had. A
+    // press on the page's text focuses nothing, and a script's focus after
+    // it is ringed (WPT's focus-visible-script-focus tests)
     const { el } = await renderBetween(
-      '<p id="p">text to press on</p><p><a id="a" href="#a">a</a> ' +
-        '<a id="b" href="#b">b</a> <a id="c" href="#c">c</a> ' +
-        '<a id="d" href="#d">d</a></p>',
+      '<p id="p">text to press on</p><p><button id="menu">menu</button> ' +
+        '<a id="a" href="#a">a</a> <a id="b" href="#b">b</a> ' +
+        '<a id="c" href="#c">c</a> <a id="d" href="#d">d</a> ' +
+        '<a id="e" href="#e">e</a></p>',
     );
     const byId = (id: string) =>
       [...elementsIn(el.document as unknown as DocElement)].find(
@@ -678,8 +681,8 @@ metric(
       assert.strictEqual(el.focusedElement?.attribs.id, id);
       return outlineOf(el, id)[0];
     };
-    const press = async () => {
-      const p = boxOf(el, 'p');
+    const press = async (id: string) => {
+      const p = boxOf(el, id);
       const at = {
         dx: p.x + 5 - el.abs.width / 2,
         dy: p.y + 5 - el.abs.height / 2,
@@ -688,16 +691,65 @@ metric(
         fireEvent.mouseDown(el as unknown as DrawnNode, at);
         fireEvent.mouseUp(el as unknown as DrawnNode, at);
       });
+      await act();
     };
     // before any input, as a page that focuses something as it loads
     assert.strictEqual(await focus('a'), 'auto', 'no input yet: ringed');
-    await press();
-    assert.strictEqual(await focus('b'), 'none', 'after a press: not');
+    await press('menu');
+    // a press focuses no button with no `tabindex` of its own, as WebKit
+    // focuses none, and is a press on what takes the focus all the same
+    assert.strictEqual(el.focusedElement, null, 'the press focused nothing');
+    assert.strictEqual(await focus('b'), 'none', 'after a press on it: not');
     // a modifier alone is no keyboard input
     await userEvent.key(XK_SHIFT_L);
     assert.strictEqual(await focus('c'), 'none', 'after Shift alone: not');
     await userEvent.key(XK_RIGHT);
     assert.strictEqual(await focus('d'), 'auto', 'after a key: ringed');
+    await press('p');
+    assert.strictEqual(el.focusedElement, null, 'a press on text focuses none');
+    assert.strictEqual(
+      await focus('e'),
+      'auto',
+      'after a press on text: ringed',
+    );
+  },
+);
+
+metric(
+  'a press focuses the focusable area it lands in, a tabindex element with no stop mounted among them, and a key typed then rings it',
+  async () => {
+    // WPT's focus-visible-003 and 013: a stop takes no press, and is
+    // mounted for a few areas alone, so a click on the twentieth element
+    // with a tabindex focused nothing and the page waited for its `focus`
+    const spans = Array.from(
+      { length: 20 },
+      (_, i) => `<div id="s${i}" tabindex="0">area ${i}</div>`,
+    ).join('');
+    const { el } = await renderBetween(spans);
+    const s = boxOf(el, 's15');
+    const at = {
+      dx: s.x + 3 - el.abs.width / 2,
+      dy: s.y + 3 - el.abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(el as unknown as DrawnNode, at);
+      fireEvent.mouseUp(el as unknown as DrawnNode, at);
+    });
+    await act();
+    assert.strictEqual(el.focusedElement?.attribs.id, 's15');
+    assert.strictEqual(outlineOf(el, 's15')[0], 'none', 'a press rings none');
+    // the keyboard used while it has the focus shows it (Selectors 4, 9.4)
+    await userEvent.key(XK_RIGHT);
+    assert.strictEqual(el.focusedElement?.attribs.id, 's15');
+    assert.strictEqual(outlineOf(el, 's15')[0], 'auto', 'a key rings it');
+    // and a press on it again keeps the ring
+    await act(async () => {
+      fireEvent.mouseDown(el as unknown as DrawnNode, at);
+      fireEvent.mouseUp(el as unknown as DrawnNode, at);
+    });
+    await act();
+    assert.strictEqual(el.focusedElement?.attribs.id, 's15');
+    assert.strictEqual(outlineOf(el, 's15')[0], 'auto', 'kept by a press');
   },
 );
 
