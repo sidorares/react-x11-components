@@ -26116,9 +26116,13 @@ export function installDom(
     /^@(?:media|supports|container|layer|scope|starting-style)(?![\w-])/i;
   /** A block as CSS Nesting reads it (`blockParts` in the parser): its own
    *  declarations, and its rules with each run of declarations after one,
-   *  marked with a `;` before it, which starts no rule. An at-rule that may
-   *  not stand in a style rule is no rule of it. */
-  const blockPartsOf = (block: string): { own: string; items: string[] } => {
+   *  marked with a `;` before it, which starts no rule. In a style rule, an
+   *  at-rule that may not stand there is no rule of it (`inStyle`); an
+   *  `@scope` outside one takes what a sheet's group rules take. */
+  const blockPartsOf = (
+    block: string,
+    inStyle = true,
+  ): { own: string; items: string[] } => {
     const parts = JSON.parse(String(call('blockParts', block))) as {
       own: string;
       items: { declarations: boolean; text: string }[];
@@ -26128,6 +26132,7 @@ export function installDom(
       items: parts.items
         .filter(
           (item) =>
+            !inStyle ||
             item.declarations ||
             item.text[0] !== '@' ||
             NESTED_AT.test(item.text),
@@ -26362,10 +26367,15 @@ export function installDom(
       if (!how) {
         return JSON.parse(String(call('cssRules', blockOf(this._text))));
       }
-      const parts = blockPartsOf(blockOf(this._text));
+      const parts = blockPartsOf(blockOf(this._text), this._inStyle());
       return how === 'group' && parts.own
         ? [`;${parts.own}`, ...parts.items]
         : parts.items;
+    }
+    /** Whether it is a style rule, or in one, where only what CSS Nesting
+     *  takes may stand (CSS Nesting 1, 3.2). */
+    _inStyle(): boolean {
+      return this._type === 1 || nestedInStyle(this);
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
@@ -26447,7 +26457,7 @@ export function installDom(
       // rule, or what is nested in one, only what CSS Nesting takes
       if (
         /^@(?:import|namespace)\b/i.test(text) ||
-        (this._nesting() && text[0] === '@' && !NESTED_AT.test(text))
+        (this._inStyle() && text[0] === '@' && !NESTED_AT.test(text))
       ) {
         throw new DOMException(
           `Failed to insert the rule '${text}': it may not be nested.`,
