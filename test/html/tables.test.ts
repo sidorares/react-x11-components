@@ -3028,6 +3028,24 @@ test("a cell's align-content takes over from its vertical-align, and a caption's
   assert.strictEqual(top('m'), 55);
 });
 
+test("an inline table whose first row has no line stands on that row's lowest cell's padding box bottom", async () => {
+  // a baseline synthesized from an empty cell is the bottom of its padding
+  // box, the padding below its content taken in, as Chromium and Gecko
+  // have it (WPT's synthesized-baseline-table-cell-001)
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 sans-serif}table{display:inline-table;' +
+      'border:3px solid;border-spacing:0}td{width:10px;padding:0}</style>' +
+      '<div id="line"><span id="x">X</span>' +
+      '<table id="padded"><tr><td style="padding:50px 0 100px"></td></tr></table>' +
+      '<table id="plain"><tr><td style="height:30px"></td></tr></table></div>',
+  );
+  const el = view(node);
+  const padded = boxOf(el, 'padded');
+  const plain = boxOf(el, 'plain');
+  // each table's baseline is on the line's, 3px of border above its row
+  assert.strictEqual(padded.y + 3 + 150, plain.y + 3 + 30);
+});
+
 test('a fixed-layout table with a stretch width is fixed to it, where it was sized by its content', async () => {
   // `stretch` is a width the table has, the room its margins leave, which
   // a fixed layout is fixed to as to a length (csswg-drafts#10937; WPT's
