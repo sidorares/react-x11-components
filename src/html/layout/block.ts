@@ -9818,11 +9818,20 @@ function sizeReplaced(
     } else if (ih !== null) {
       h = ih;
       w = widthOf(ih);
-    } else {
+    } else if (Number.isFinite(containingWidth)) {
       // a ratio and no size: CSS 2.1 leaves it undefined and suggests the
-      // width a block would have, which is what browsers do — or, where the
-      // containing block waits on this box, the default object size
-      w = Number.isFinite(containingWidth) ? room() : own.width;
+      // width a block would have, which is what browsers do
+      w = room();
+      h = heightOf(w);
+    } else {
+      // and where the containing block waits on this box, it has no size
+      // to give it but what its least sizes ask for through its ratio, as
+      // all three engines have it: an `<svg viewBox>` alone in a box
+      // `width: max-content` is 0 by 0, and one `min-height: 30px` in a
+      // flex item 60 by 30 at a ratio of 2 (WPT's `svg-intrinsic-size-004`,
+      // `replaced-element-transferred-size-flex`), where it took the
+      // default object size, 300 wide
+      w = Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
     [w, h] = constrained(w, h, minW, maxW, minH, maxH);
