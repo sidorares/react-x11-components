@@ -228,6 +228,32 @@ metric("a corner equal borders meet at is the top-left cell's", async () => {
   assert.strictEqual(over[over.length - 1].style, parseColor('#0000ff'));
 });
 
+test("a quirks document's percentage height finds no height through an auto block in a cell, however tall the cell", async () => {
+  // The percentage height calculation quirk's walk that reaches a table
+  // cell is handed a value of the UA's (Quirks Mode Standard 3.5, step 2),
+  // which every engine takes as none: WPT's css-tables/percentages-
+  // grandchildren-quirks-mode-001, whose red `height: 100%` filled a cell
+  // 100px tall. Through an auto block that is no cell's, the quirk holds
+  const heights = async (doctype: string) => {
+    const { node } = await render(
+      `${doctype}<html><body style="margin:0">` +
+        '<div style="display:table-cell;height:100px">' +
+        '<div style="width:100px"><div id="r" style="height:100%"></div>' +
+        '</div></div>' +
+        '<div style="height:100px"><div><div id="q" style="height:100%">' +
+        '</div></div></div></body></html>',
+      400,
+      { scripting: true },
+    );
+    const el = view(node);
+    const out = ['r', 'q'].map((id) => Math.round(boxOf(el, id).height));
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await heights(''), [0, 100], 'quirks');
+  assert.deepStrictEqual(await heights('<!doctype html>'), [0, 0], 'standards');
+});
+
 test('a table is no shorter than its rows, whatever its greatest height says', async () => {
   // CSS Tables 3, computing the table height: a table's height is a least
   // one, and `max-height` takes it under what its rows come to no more

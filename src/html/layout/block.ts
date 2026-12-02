@@ -6402,6 +6402,11 @@ export const quirkHeights = { any: false };
  * every such block container that is not absolutely positioned nor a table
  * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
  * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ *
+ * The walk that reaches a table cell is handed a value of the UA's (3.5,
+ * step 2), which every engine takes as none: so an `auto` block in a cell
+ * gives none either, however tall the cell (WPT's css-tables/percentages-
+ * grandchildren-quirks-mode-001, whose red `height: 100%` filled the cell).
  */
 function quirkBase(box: Box): number {
   const style = box.style;
@@ -6410,7 +6415,8 @@ function quirkBase(box: Box): number {
     style.height !== AUTO ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
-    style.display === 'table-cell'
+    style.display === 'table-cell' ||
+    box.parent?.style.display === 'table-cell'
   ) {
     return NaN;
   }
