@@ -11774,6 +11774,17 @@ export function installDom(
   /** A `long` from layout's pixels: rounded, as Blink rounds its layout
    *  units, and never -0. */
   const rounded = (v: number | undefined): number => Math.round(v ?? 0) + 0;
+  /** One of an element's offset values in its own CSS pixels (`offsetOf`'s
+   *  index): layout's box is zoomed, and an offset is read with the
+   *  element's effective zoom taken off, the host's eighth value (CSS
+   *  Viewport 1, 5: `zoom: 2` on a button `min-width: 200px` is 200 wide to
+   *  a page, WPT's `css-sizing/button-min-width`). */
+  const unzoomedOffset = (el: Any, i: number): number => {
+    const r = offsetOf(el);
+    if (!r) return 0;
+    const zoom = r[7] > 0 ? r[7] : 1;
+    return rounded(r[i] / zoom);
+  };
   /** Where a scroll container is scrolled to, how far it can be and its
    *  scrollport, in CSS pixels — x, y, width, height, clientWidth,
    *  clientHeight, clientTop, clientLeft — or null for an element that is
@@ -13542,16 +13553,16 @@ export function installDom(
     // CSSOM View 7: the border box as laid out, which no transform turns
     // or scales, placed from the offset parent's padding edge
     get offsetWidth(): number {
-      return rounded(offsetOf(this)?.[3]);
+      return unzoomedOffset(this, 3);
     }
     get offsetHeight(): number {
-      return rounded(offsetOf(this)?.[4]);
+      return unzoomedOffset(this, 4);
     }
     get offsetLeft(): number {
-      return rounded(offsetOf(this)?.[1]);
+      return unzoomedOffset(this, 1);
     }
     get offsetTop(): number {
-      return rounded(offsetOf(this)?.[2]);
+      return unzoomedOffset(this, 2);
     }
     get offsetParent(): Any {
       const r = offsetOf(this);

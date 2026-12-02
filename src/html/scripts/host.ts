@@ -9612,11 +9612,14 @@ export class DomHost {
         }
         return JSON.stringify(out);
       }
+      // and the element's effective zoom, which its offsets are read
+      // without (`unzoomedOffset`)
       case 'offset': {
         this.flush();
-        const r = this._handle.offsetRect(this._element(a));
+        const element = this._element(a);
+        const r = this._handle.offsetRect(element);
         return r
-          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`
+          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY},${this._handle.effectiveZoom?.(element) ?? 1}`
           : '';
       }
       // every name a style has an attribute for, a computed style's list
