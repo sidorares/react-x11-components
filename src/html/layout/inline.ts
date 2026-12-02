@@ -6087,9 +6087,12 @@ function alignmentLast(box: Box): number | null {
 
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell in the row, or where no cell in it has a line, the bottom
- * content edge of the row's lowest cell. Not the table's bottom: a table
- * of empty rows stands on its first one, and the rest hang below the line.
+ * line of a cell in the row, or where no cell in it has a line, one
+ * synthesized from the row's lowest cell: the bottom of its padding box,
+ * its padding below an empty cell's content taken in, as Chromium and
+ * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
+ * named the bottom of its content edge. Not the table's bottom: a table of
+ * empty rows stands on its first one, and the rest hang below the line.
  */
 function tableBaseline(table: Box, last = false): number | null {
   const { cells } = tableGrid(table);
@@ -6103,7 +6106,7 @@ function tableBaseline(table: Box, last = false): number | null {
     const found = firstBaselineIn(cell.box);
     if (found !== null) return found;
     const b = cell.box;
-    lowest = Math.max(lowest, b.y + b.height - b.padBottom - b.borderBottom);
+    lowest = Math.max(lowest, b.y + b.height - b.borderBottom);
   }
   return lowest === -Infinity ? null : lowest;
 }
