@@ -519,11 +519,8 @@ test("a filter's url() runs its <filter> again where the filter changes, and not
     };
   const other = find('other');
   const text = other.children[0];
-  const oldText = text.data;
   text.data = 'other text';
-  node.touchDocument([
-    { type: 'characterData', target: text as never, oldValue: oldText },
-  ]);
+  node.touchDocument([{ type: 'characterData', target: text as never }]);
   node.invalidate(false, node, 'props');
   await act();
   await expectPixel(result.ctx, 10, 10, '#0000ff', {

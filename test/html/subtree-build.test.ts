@@ -748,10 +748,9 @@ metric(
     // the frame's build
     const first = doc.of('first').children[0] as unknown as { data: string };
     for (const data of ['b', 'c', 'd']) {
-      const oldValue = first.data;
       first.data = data;
       doc.el.touchDocument([
-        { type: 'characterData', target: first, oldValue },
+        { type: 'characterData', target: first },
       ] as unknown as HtmlChange[]);
     }
     const built = t.mock.method(doc.internals, '_subtreeBuild');

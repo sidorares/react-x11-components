@@ -784,11 +784,8 @@ metric(
     const text = out.children[0] as unknown as { data: string };
     for (const next of ['161', '1999', '7']) {
       const damage = await damageOf(el, () => {
-        const oldValue = text.data;
         text.data = next;
-        el.touchDocument([
-          { type: 'characterData', target: text as never, oldValue },
-        ]);
+        el.touchDocument([{ type: 'characterData', target: text as never }]);
       });
       assert.ok(damage.length > 0, `nothing repainted for ${next}`);
       assert.ok(!damage.includes(el), `the whole document for ${next}`);
@@ -818,11 +815,8 @@ metric(
     const a = byId(el, 'a');
     const text = a.children[0] as unknown as { data: string };
     const damage = await damageOf(el, () => {
-      const oldValue = text.data;
       text.data = 'a much longer text';
-      el.touchDocument([
-        { type: 'characterData', target: text as never, oldValue },
-      ]);
+      el.touchDocument([{ type: 'characterData', target: text as never }]);
     });
     assert.ok(damage.length > 0, 'nothing repainted');
     assert.ok(!damage.includes(el), 'the whole document repainted');
@@ -841,13 +835,10 @@ metric('a text that makes the document taller repaints all of it', async () => {
   await snapshot(result, el);
   const text = byId(el, 'p').children[0] as unknown as { data: string };
   const damage = await damageOf(el, () => {
-    const oldValue = text.data;
     text.data =
       'a text long enough to wrap onto more lines than one at ' +
       'this width, and then some more, so that it is taller';
-    el.touchDocument([
-      { type: 'characterData', target: text as never, oldValue },
-    ]);
+    el.touchDocument([{ type: 'characterData', target: text as never }]);
   });
   assert.ok(damage.includes(el), 'the document was not repainted whole');
   await snapshot(result, el);
@@ -952,11 +943,8 @@ metric(
           { data: string } | undefined;
         if (!text || typeof text.data !== 'string') continue;
         await damageOf(el, () => {
-          const oldValue = text.data;
           text.data = word();
-          el.touchDocument([
-            { type: 'characterData', target: text as never, oldValue },
-          ]);
+          el.touchDocument([{ type: 'characterData', target: text as never }]);
         });
         // what the compared build repainted, against all of the same tree
         // painted again: a build of the whole lays some of these out
