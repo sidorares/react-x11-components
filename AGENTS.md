@@ -10696,6 +10696,10 @@ in its container's children box or at the top. **Anything that places a
 group goes through `nestedMatrix`**, its keyframe as much as its style, or
 a nested group is placed twice over: once by its container's transform
 and once by its own from the viewport.
+**A placement is a `Placed`**, a projection where its element is seen in
+a perspective, which its group's `transform` carries as a `matrix3d()`
+(`groupTransform`): **anything that composes one goes through
+`placedAfter`**, or the perspective is dropped and the group drawn flat.
 
 **A scroll container scrolls by moving its content, as `position:
 relative` does** (`layout/scroll.ts`). After layout, `applyScrollOffsets`

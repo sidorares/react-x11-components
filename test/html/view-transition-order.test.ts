@@ -137,3 +137,37 @@ test('a point over a captured element is what is behind it, or the transition ov
   ]);
   page.result.unmount();
 });
+
+test('a group draws its new element in the perspective it is seen in', async () => {
+  // turned about x in a perspective of its own, the element's bottom edge
+  // comes toward the viewer and is drawn wider than its box (WPT's
+  // 3d-transform-incoming)
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none; background: #ffffff }
+       body { margin: 0 }
+       #t { margin: 20px; width: 100px; height: 100px; background: #00ff00;
+            transform: perspective(100px) rotateX(20deg);
+            view-transition-name: t }
+       #keep { width: 4px; height: 4px; view-transition-name: keep }
+       ::view-transition-group(keep) { animation-duration: 300s }
+       ::view-transition-group(t) { animation: unset }
+       ::view-transition-new(t) { animation: unset; opacity: 1 }
+       ::view-transition-old(t) { animation: unset; opacity: 0 }
+     </style>
+     <div id="t"></div><div id="keep"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () { console.log('ready'); });
+         });
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  // past the box's right edge, toward its bottom, where the near edge is
+  assert.equal(await colourAt(page, 122, 100), '#00ff00');
+  // and inside its top corner, where the far edge is drawn narrower
+  assert.equal(await colourAt(page, 23, 34), '#ffffff');
+  page.result.unmount();
+});
