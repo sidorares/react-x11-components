@@ -494,6 +494,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // the box again, as a change of any passive property does
     'field-sizing': own('fixed', keyword('fixed', 'content')),
     'scroll-marker-group': own('none', keyword('none', 'before', 'after')),
+    // whether an element is a scroll marker group container, whose links
+    // to what is in the document are its scroll markers (CSS Overflow 5,
+    // 3.1.2): read by the element view as it works out the active one
+    // (`noteScrollMarkers`)
+    'scroll-target-group': own('none', keyword('none', 'auto')),
     'font-palette': inherited('normal', (v) => {
       const w = v.trim();
       if (/^(?:normal|light|dark)$/i.test(w)) return w.toLowerCase();

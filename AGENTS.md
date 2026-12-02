@@ -11114,6 +11114,16 @@ re-snap runs after the layout has said how far the document reaches
 before, and clamped an area that the layout moved down past it to where
 the document used to end.
 
+**A scroll marker group's active link is worked out where a scroll button's
+state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
+layout, each `_scrollBox` and each move of the pane (`_followViewport`), and
+told as a change of `-rx-scroll-marker`, an attribute nothing has, which
+`:target-current`, `:target-before` and `:target-after` read. **Anything
+new that moves what a group's targets are scrolled to without one of those
+calls `_noteScrollMarkers`**, or a link stays lit for a section that has
+gone. It is gated on a rule that tests one of the three
+(`Cascade.markerSensitive`), so a page with none walks nothing.
+
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose
 writing mode is vertical in a horizontal parent is an orthogonal flow's root

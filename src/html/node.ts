@@ -124,6 +124,16 @@ import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
+import {
+  activeScrollMarker,
+  scrollMarkersOf,
+  scrollTargetGroups,
+  setScrollMarkerState,
+} from './scroll-target-group.js';
+import type {
+  MarkerGeometry,
+  ScrollMarkerState,
+} from './scroll-target-group.js';
 import { directionHolder } from './direction.js';
 import {
   controlValue as fieldValue,
@@ -5187,6 +5197,11 @@ export class HtmlViewNode extends Node {
     // and an animation that runs on a scroll's timeline, which a layout
     // moves as much as a scroll
     void Promise.resolve().then(() => this._restyleScrolled());
+    // and the scroll marker active in a group whose targets the pane
+    // scrolls
+    if (this._markers.size || this._cascade?.markerSensitive) {
+      void Promise.resolve().then(() => this._noteScrollMarkers());
+    }
     this._placeAgainstPane();
   }
 
@@ -6559,6 +6574,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which scroll buttons can scroll their element now
     this._noteScrollButtons();
+    // and which scroll marker is active in each group
+    this._noteScrollMarkers();
     this._scheduleFrame();
   }
 
@@ -13445,6 +13462,77 @@ export class HtmlViewNode extends Node {
         });
       }
     }
+    if (changes.length)
+      void Promise.resolve().then(() => this.touchDocument(changes));
+  }
+
+  /**
+   * The active marker of each scroll marker group (`scroll-target-group:
+   * auto`, CSS Overflow 5, 3.1.2), worked out after a layout and a scroll,
+   * the pane's included (`activeScrollMarker`): each link of a group told
+   * whether it is `:target-current`, or `:target-before` or `:target-after`
+   * it, as a change of `-rx-scroll-marker`, an attribute nothing has, a
+   * microtask later, out of the pass that found it. Only a document with a
+   * rule that tests one pays for the walk; a marker that left its group
+   * keeps nothing (`_markers`).
+   */
+  private _markers = new Set<Element>();
+  private _noteScrollMarkers(): void {
+    const tree = this._tree;
+    if (!tree) return;
+    if (!this._cascade?.markerSensitive && !this._markers.size) return;
+    const groups = this._cascade?.markerSensitive
+      ? scrollTargetGroups(tree.root)
+      : [];
+    const isGroup = new Set(groups);
+    const document = this._source.document;
+    const page = (this._props().baseUrl ?? '').split('#')[0]!;
+    const base = this._urls.base ?? page;
+    const targetOf = (link: Element): Element | null => {
+      const href = (link.attribs.href ?? '').trim();
+      const hash = href.indexOf('#');
+      if (hash < 0) return null;
+      if (hash > 0) {
+        // a link to this document by its address, with a fragment
+        const to = base ? resolveUrl(href.slice(0, hash), base) : null;
+        if (!to || to.split('#')[0] !== page) return null;
+      }
+      return indicatedElement(document, href.slice(hash + 1));
+    };
+    const first = this._firstBoxesOf(tree);
+    const geometry: MarkerGeometry = {
+      boxOf: (el) => first.get(el) ?? null,
+      viewport: this._viewportInDocument(),
+      documentWidth: this._documentWidth,
+      documentHeight: this._documentHeight,
+    };
+    const states = new Map<Element, ScrollMarkerState>();
+    for (const group of groups) {
+      const markers = scrollMarkersOf(group, (el) => isGroup.has(el), targetOf);
+      const active = activeScrollMarker(markers, geometry);
+      if (!active) continue;
+      let seen = false;
+      for (const { marker } of markers) {
+        if (states.has(marker)) continue;
+        if (marker === active) {
+          seen = true;
+          states.set(marker, 'current');
+        } else states.set(marker, seen ? 'after' : 'before');
+      }
+    }
+    const changes: HtmlChange[] = [];
+    const tell = (el: Element, state: ScrollMarkerState | null): void => {
+      if (setScrollMarkerState(el, state)) {
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-scroll-marker',
+        });
+      }
+    };
+    for (const el of this._markers) if (!states.has(el)) tell(el, null);
+    for (const [el, state] of states) tell(el, state);
+    this._markers = new Set(states.keys());
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
@@ -20664,6 +20752,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which of its scroll buttons are enabled
     this._noteScrollButtons();
+    // and which scroll marker of a group it holds targets of is active
+    this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
     this._props().onElementScroll?.(el);
@@ -25672,7 +25762,7 @@ function isSheetLink(el: Element): boolean {
  *  (`mediaSync`), nor a control's state, a custom element's or a direction
  *  a text turned (`controlsReached`). */
 const STYLE_ONLY_ATTRIBUTE =
-  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
+  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|scroll-marker|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
 
 /** Where a box was, what it reached and in what style, before a build
  *  that is compared with it (`_buildCompared`). */

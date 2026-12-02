@@ -184,6 +184,7 @@ import {
   markMove,
   forgetParsedForms,
 } from '../dom.js';
+import { scrollMarkerState } from '../scroll-target-group.js';
 import {
   canonicalHighlights,
   composeShorthand,
@@ -12779,6 +12780,11 @@ export class DomHost {
       // counts them
       modal: (el) => isModal(el),
       'popover-open': (el) => isPopoverOpen(el),
+      // a scroll marker's state, as the element view worked it out
+      // (`noteScrollMarkers`)
+      'target-current': (el) => scrollMarkerState(el) === 'current',
+      'target-before': (el) => scrollMarkerState(el) === 'before',
+      'target-after': (el) => scrollMarkerState(el) === 'after',
       'active-view-transition': (el) => inActiveTransition(el),
       'active-view-transition-type': (el, types) =>
         !!types &&
