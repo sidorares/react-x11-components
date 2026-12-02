@@ -4725,19 +4725,21 @@ test('a sticky box in a box fixed to the viewport sticks against the viewport at
   }
 });
 
-test('an absolute progress or meter with both offsets on an axis and no size fills what they leave', async () => {
+test('an absolute progress, meter or colour well with both offsets on an axis and no size fills what they leave', async () => {
   // HTML's rendering section sizes them as inline blocks, as it does every
   // form control: with no size of their own, the offsets stretch them, as
-  // the UA sheet's would not (WPT's position-absolute-semi-replaced-stretch-other)
+  // the UA sheet's would not (WPT's position-absolute-semi-replaced-stretch-other
+  // and -input)
   const { node } = await render(
     '<style>body{margin:0}.w{position:relative;width:200px;height:40px}' +
       '.w>*{position:absolute;inset:3px;margin:0;width:auto;height:auto;' +
       'box-sizing:border-box}</style>' +
       '<div class="w"><progress id="progress" value="0.4"></progress></div>' +
-      '<div class="w"><meter id="meter" value="0.4"></meter></div>',
+      '<div class="w"><meter id="meter" value="0.4"></meter></div>' +
+      '<div class="w"><input id="color" type="color"></div>',
   );
   const el = view(node);
-  for (const id of ['progress', 'meter']) {
+  for (const id of ['progress', 'meter', 'color']) {
     const box = boxOf(el, id);
     const parent = (box as LaidBox & { parent: LaidBox }).parent;
     assert.deepStrictEqual(
