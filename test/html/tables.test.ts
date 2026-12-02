@@ -3050,3 +3050,21 @@ test('a fixed-layout table with a stretch width is fixed to it, where it was siz
   assert.strictEqual(boxOf(el, 'auto').width, 200);
   assert.strictEqual(boxOf(el, 'none').width, 200, 'no width to fix it to');
 });
+
+test("a relative row's percentage down is of its row group's own height, not the height its rows make it", async () => {
+  // WPT's position-relative-011, as Chromium and Gecko have it: the group
+  // is 10px tall by its style and 100px by its row
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
+      '<table><tbody style="height:10px"><tr id="r" style="position:relative;top:100%">' +
+      '<td><div style="width:100px;height:100px"></div></td></tr></tbody></table>' +
+      '<table><tbody style="height:50%"><tr id="p" style="position:relative;top:100%">' +
+      '<td><div style="width:100px;height:100px"></div></td></tr></tbody></table>',
+  );
+  const el = view(node);
+  const row = boxOf(el, 'r') as LaidBox & { parent: LaidBox };
+  assert.strictEqual(row.y - row.parent.y, 10);
+  // a group whose height is a percentage of nothing has none
+  const free = boxOf(el, 'p') as LaidBox & { parent: LaidBox };
+  assert.strictEqual(free.y - free.parent.y, 0);
+});
