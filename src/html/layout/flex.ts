@@ -1162,9 +1162,13 @@ function placeItems(
         ? lineMarginFix(box.style, child, node, row, own, started?.has(child))
         : 0;
     const height = row ? heightOf(node, laid) : laid.main;
+    const atEdge =
+      !placed &&
+      !Number.isNaN(edge) &&
+      byBaseline(box.style, child.style, false);
     const x = placed
       ? placed.x
-      : !Number.isNaN(edge) && byBaseline(box.style, child.style, false)
+      : atEdge
         ? edge
         : node.getComputedLeft() +
           (row ? (justified?.get(child) ?? 0) : across);
@@ -1183,8 +1187,9 @@ function placeItems(
           laid.width,
           row ? laid.held : NaN,
         );
-    return { x, y, width, height };
+    return { x, y, width, height, alongYoga: !placed && !atEdge };
   });
+  flushFar(items, placements, contentWidth, contentHeight);
   if (alignsSafely(box.style, items)) {
     keepSafe(box.style, items, placements, row, contentWidth, contentHeight);
   }
@@ -1239,7 +1244,56 @@ interface Placement {
   y: number;
   width: number;
   height: number;
+  /** Whether `x` is where Yoga put the item, and not where this engine set
+   *  it across a column that wraps or by a baseline. */
+  alongYoga?: boolean;
 }
+
+/**
+ * Move an item Yoga set flush with its flex box's far side, right or bottom,
+ * to end where the box does. Yoga lays out in float32 and the box is sized
+ * in float64: `width: 40.1px` is 40.099998474121094 to Yoga, so the last
+ * item of a `space-between` line, one an `auto` margin pushes to the end and
+ * the last of lines stretched or spaced across the box ended that much short
+ * of the box, where every engine ends it at the box's edge
+ * (crbug.com/40437604; WPT's `*-rounding` tests read both back). The near
+ * side is 0 to both, so an item that starts there is left as it is: its far
+ * side is its size, which this does not change.
+ */
+function flushFar(
+  items: readonly { box: Box }[],
+  placements: Placement[],
+  width: number,
+  height: number,
+): void {
+  /** How far an item from `from` to `to` moves to end at `room`. */
+  const by = (from: number, to: number, room: number): number =>
+    Number.isFinite(room) &&
+    to !== room &&
+    Math.abs(to - room) <= Math.max(1, Math.abs(room)) * FLOAT32_ROUNDING &&
+    !(Math.abs(from) <= NEAR)
+      ? room - to
+      : 0;
+  items.forEach(({ box }, i) => {
+    const at = placements[i];
+    if (at.alongYoga) {
+      at.x += by(
+        at.x - box.marginLeft,
+        at.x + at.width + box.marginRight,
+        width,
+      );
+    }
+    at.y += by(
+      at.y - box.marginTop,
+      at.y + at.height + box.marginBottom,
+      height,
+    );
+  });
+}
+
+/** How far, of its size, a length can be from where float32 has it: a few
+ *  of float32's 2^-23. */
+const FLOAT32_ROUNDING = 1e-6;
 
 /** Whether anything in a flex box is aligned `safe`: nothing in a
  *  `-webkit-box`, which its own properties pack and align. */
