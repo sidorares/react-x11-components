@@ -16284,7 +16284,12 @@ export class DomHost {
     const holder = documentHolding(frame);
     const encoding = isXmlType(type)
       ? sniffXmlEncoding(bytes, named)
-      : sniffEncoding(bytes, named, holder && this._encodingOf(holder));
+      : sniffEncoding(
+          bytes,
+          named,
+          holder && this._encodingOf(holder),
+          response.url,
+        );
     return { text: decodeInEncoding(bytes, encoding), encoding };
   }
 

@@ -4582,6 +4582,10 @@ and no more (`LATE`): valid UTF-8 whose first byte past ASCII is past the
 first kilobyte is UTF-8, which WPT's text-box-trim tests draw a █ with, and
 UTF-8 from the start is not, which `encoding-detection/utf-8.html` holds; and
 a best score of nothing or less is no detection, or that █ is windows-1251.
+**But a local file that is valid UTF-8 is UTF-8 from its first byte**
+(`localUtf8`), as Chrome and Firefox read a `file:` page: so **anything new
+that sniffs a document's bytes hands on its URL**, or a page written by hand
+with no `<meta charset>` has its every arrow read as `â†'`.
 
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
