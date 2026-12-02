@@ -1516,6 +1516,25 @@ test('a form control or a frame keeps its height when only its width is set', as
   assert.strictEqual(f.width, e.width, 'a frame 96px tall is as wide');
 });
 
+test('a text area with no cols or rows, or none above 0, is 20 columns of 2 rows', async () => {
+  // HTML 4.10.11's defaults (WPT's textarea-cols-rows.html): it was 30
+  // columns of 3 rows
+  const { node } = await render(
+    '<div><textarea id="none"></textarea></div>' +
+      '<div><textarea id="zero" cols="0" rows="0"></textarea></div>' +
+      '<div><textarea id="bad" cols="-1" rows="x"></textarea></div>' +
+      '<div><textarea id="set" cols="20" rows="2"></textarea></div>' +
+      '<div><textarea id="more" cols="21" rows="3"></textarea></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  for (const id of ['none', 'zero', 'bad']) {
+    assert.deepStrictEqual(size(id), size('set'), id);
+  }
+  assert.ok(size('more')[0] > size('set')[0], 'a column more is wider');
+  assert.ok(size('more')[1] > size('set')[1], 'and a row more taller');
+});
+
 test('field-sizing: content makes a field, a text area and a drop-down as large as what they hold, and the rest as they were', async () => {
   // Chromium's (CSS Basic UI 4, 5.1): a field is its value's width, its
   // placeholder's where it holds none, and a caret's where it shows
