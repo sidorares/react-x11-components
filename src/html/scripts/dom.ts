@@ -26110,6 +26110,46 @@ export function installDom(
     const close = text.lastIndexOf('}');
     return text.slice(open + 1, close > open ? close : text.length);
   };
+  /** The at-rules that may stand in a style rule (CSS Nesting 1, 3.2): the
+   *  conditional group rules, `@layer`, `@scope` and `@starting-style`. */
+  const NESTED_AT =
+    /^@(?:media|supports|container|layer|scope|starting-style)(?![\w-])/i;
+  /** A block as CSS Nesting reads it (`blockParts` in the parser): its own
+   *  declarations, and its rules with each run of declarations after one,
+   *  marked with a `;` before it, which starts no rule. An at-rule that may
+   *  not stand in a style rule is no rule of it. */
+  const blockPartsOf = (block: string): { own: string; items: string[] } => {
+    const parts = JSON.parse(String(call('blockParts', block))) as {
+      own: string;
+      items: { declarations: boolean; text: string }[];
+    };
+    return {
+      own: parts.own,
+      items: parts.items
+        .filter(
+          (item) =>
+            item.declarations ||
+            item.text[0] !== '@' ||
+            NESTED_AT.test(item.text),
+        )
+        .map((item) => (item.declarations ? `;${item.text}` : item.text)),
+    };
+  };
+  /** A rule's text as it is written into its parent's block: a run of
+   *  declarations without its mark (`blockPartsOf`). */
+  const unmarked = (text: string): string =>
+    text[0] === ';' ? text.slice(1) : text;
+  /** CSSOM's serialization of a grouping rule (6.4.2): its prelude, and each
+   *  rule it holds on a line of its own, as written, which no engine
+   *  indents again. */
+  const groupText = (prelude: string, rules: Any): string => {
+    let text = `${prelude} {`;
+    for (let i = 0; i < rules.length; i += 1) {
+      const rule = String(rules[i].cssText);
+      if (rule) text += `\n  ${rule}`;
+    }
+    return `${text}\n}`;
+  };
   /** The queries a media query list's text holds, each as written. */
   const mediaItems = (text: string): string[] =>
     text
@@ -26215,13 +26255,21 @@ export function installDom(
    *  does not edit, changes only its own text. */
   const ruleStyleOf = (rule: Any, properties = true, kind = ''): Any => {
     // what kind of block it is, where its declarations are descriptors of
-    // a grammar of their own: a `@font-face`'s
-    const block = (): string => blockOf(rule._text);
-    const write = (body: string): void =>
+    // a grammar of their own: a `@font-face`'s. A style rule's are those it
+    // opens with, the rules it holds and the declarations after them its
+    // `cssRules` (CSS Nesting 1, 3.2), which a change keeps
+    const nesting = rule._type === 1;
+    const block = (): string =>
+      nesting ? blockPartsOf(blockOf(rule._text)).own : blockOf(rule._text);
+    const write = (body: string): void => {
+      const held = nesting
+        ? blockPartsOf(blockOf(rule._text)).items.map(unmarked).join(' ')
+        : '';
       replaceRule(
         rule,
-        `${preludeOf(rule._text)} { ${body ? `${body} ` : ''}}`,
+        `${preludeOf(rule._text)} { ${body ? `${body} ` : ''}${held ? `${held} ` : ''}}`,
       );
+    };
     return writableStyle(
       {
         value: (name) => String(call('blockValue', block(), name, kind) ?? ''),
@@ -26292,19 +26340,50 @@ export function installDom(
       }
       this._childList = syncRules(
         this._childList,
-        JSON.parse(String(call('cssRules', blockOf(this._text)))),
+        this._texts(),
         this.parentStyleSheet,
         this,
       );
       this._childText = this._text;
       return this._childList;
     }
+    /** Whether its block is read as CSS Nesting reads one (`blockPartsOf`):
+     *  a style rule's, whose own declarations are its `style`, and that of
+     *  a rule nested in one or of an `@scope`, whose declarations are a
+     *  `CSSNestedDeclarations` like any after a rule. */
+    _nesting(): 'style' | 'group' | null {
+      if (this._type === 1) return 'style';
+      return inNesting(this) ? 'group' : null;
+    }
+    /** The texts of what its block holds, before what may not stand where
+     *  it is is left out (`keptRules`). */
+    _texts(): string[] {
+      const how = this._nesting();
+      if (!how) {
+        return JSON.parse(String(call('cssRules', blockOf(this._text))));
+      }
+      const parts = blockPartsOf(blockOf(this._text));
+      return how === 'group' && parts.own
+        ? [`;${parts.own}`, ...parts.items]
+        : parts.items;
+    }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
-      return (
-        JSON.parse(String(call('cssRules', blockOf(this._text)))) as string[]
-      ).filter((_, i, texts) => keptRules(texts, true).includes(i));
+      return this._texts().filter((_, i, texts) =>
+        keptRules(texts, true).includes(i),
+      );
     }
+    /** What it serializes before its block, or null where it serializes as
+     *  written (CSSOM 6.4.2, "serialize a CSS rule"). */
+    _prelude(): string | null {
+      return null;
+    }
+    override get cssText(): string {
+      // a statement, `@layer a, b;`, as it is written
+      const prelude = blockStart(this._text) < 0 ? null : this._prelude();
+      return prelude === null ? this._text : groupText(prelude, this.cssRules);
+    }
+    override set cssText(_v: Any) {}
     /** CSSOM 6.4.2, "insert a CSS rule": a rule parsed from the text, at
      *  the index, into the block, which is written again (`setRules`). */
     insertRule(rule?: Any, index: Any = 0): number {
@@ -26321,9 +26400,55 @@ export function installDom(
           'IndexSizeError',
         );
       }
-      const text = oneRule(str(rule));
-      // what may only open a sheet has no place in a group
-      if (/^@(?:import|namespace)\b/i.test(text)) {
+      const given = str(rule);
+      const nesting = this._nesting();
+      let text: string;
+      try {
+        text = oneRule(given);
+      } catch (error) {
+        // in a block CSS Nesting reads, what is no rule may be declarations,
+        // which are a `CSSNestedDeclarations` (CSS Nesting 1, 3.2): those a
+        // property takes, as `setProperty` sets them, and an error where
+        // none is (w3c/csswg-drafts#10520)
+        let declarations = '';
+        if (nesting && given.trim()[0] !== '@') {
+          const names = String(call('blockNames', given) ?? '')
+            .split(',')
+            .filter(Boolean);
+          for (const name of names) {
+            // a name no property has makes no declaration (CSSOM 6.7.2)
+            if (!name.startsWith('--') && !isStyleProperty(name)) continue;
+            const next = call(
+              'blockSet',
+              declarations,
+              name,
+              String(call('blockValue', given, name) ?? ''),
+              String(call('blockPriority', given, name) ?? ''),
+            );
+            if (typeof next === 'string') declarations = next;
+          }
+        }
+        if (!declarations) throw error;
+        text = `;${declarations}`;
+      }
+      // and a style rule there has a selector CSS Nesting takes
+      if (
+        nesting &&
+        text[0] !== '@' &&
+        text[0] !== ';' &&
+        !nestedSelectorValid(preludeOf(text))
+      ) {
+        throw new DOMException(
+          `Failed to parse the rule '${given}'.`,
+          'SyntaxError',
+        );
+      }
+      // what may only open a sheet has no place in a group, and in a style
+      // rule, or what is nested in one, only what CSS Nesting takes
+      if (
+        /^@(?:import|namespace)\b/i.test(text) ||
+        (this._nesting() && text[0] === '@' && !NESTED_AT.test(text))
+      ) {
         throw new DOMException(
           `Failed to insert the rule '${text}': it may not be nested.`,
           'HierarchyRequestError',
@@ -26360,11 +26485,14 @@ export function installDom(
   const setRules = (rule: Any, texts: string[]): void => {
     const open = blockStart(rule._text);
     if (open < 0) return;
+    // a style rule's own declarations, which come before what it holds
     const own =
       rule._type === 1
-        ? String(call('blockText', blockOf(rule._text)) ?? '').trim()
+        ? String(
+            call('blockText', blockPartsOf(blockOf(rule._text)).own) ?? '',
+          ).trim()
         : '';
-    const inner = [own, ...texts].filter(Boolean).join(' ');
+    const inner = [own, ...texts.map(unmarked)].filter(Boolean).join(' ');
     putRule(rule, `${rule._text.slice(0, open).trimEnd()} { ${inner} }`);
   };
   /** A rule's text replaced, in the sheet or the rule that holds it. */
@@ -26372,6 +26500,11 @@ export function installDom(
     const parent = rule._parent;
     if (!parent) {
       replaceRule(rule, text);
+      return;
+    }
+    // a keyframe's is its `@keyframes`', which puts it back itself
+    if (typeof parent._children !== 'function') {
+      rule._text = text;
       return;
     }
     const siblings: string[] = parent._children();
@@ -26502,10 +26635,42 @@ export function installDom(
     out.push(text.slice(start).trim());
     return out;
   };
-  /** Whether a rule is nested in a style rule, through group rules. */
+  /** Whether a nested style rule's selectors parse (CSS Nesting 1, 3.1):
+   *  each relative to the rule it is in, `&` standing for it, as a query
+   *  reads `:scope`. */
+  const nestedSelectorValid = (prelude: string): boolean => {
+    const parts = selectorParts(prelude);
+    if (parts.some((part) => !part)) return false;
+    const list = parts
+      .map((part) => {
+        const own = part.replace(/&/g, ':scope');
+        return /^[>+~]/.test(own) ? `:scope ${own}` : own;
+      })
+      .join(', ');
+    try {
+      document
+        .createDocumentFragment()
+        .querySelector(list.replace(RULE_PSEUDO_ELEMENTS, ''));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Whether a rule is nested in a style rule, through group rules, and
+   *  not in an `@scope` nearer it, whose rules are relative to its root
+   *  and not to the style rule (CSS Cascade 6, 2.5.2). */
   const nestedInStyle = (rule: Any): boolean => {
     for (let at = rule.parentRule; at; at = at.parentRule) {
       if (at.type === 1) return true;
+      if (at instanceof CSSScopeRule) return false;
+    }
+    return false;
+  };
+  /** Whether a rule's block is read as CSS Nesting reads one: it is an
+   *  `@scope`, or in a style rule or an `@scope`, through group rules. */
+  const inNesting = (rule: Any): boolean => {
+    for (let at = rule; at; at = at.parentRule) {
+      if (at.type === 1 || at instanceof CSSScopeRule) return true;
     }
     return false;
   };
@@ -26523,13 +26688,26 @@ export function installDom(
         .map((part) => (part.includes('&') ? part : `& ${part}`))
         .join(', ');
     }
-    // its selector as it serializes, and its block as it stands, which may
-    // hold rules nested in it
+    // CSSOM 6.4.2: its selector, and its own declarations on its line where
+    // it holds no rule, or on one of their own before the rules it holds,
+    // each on a line of its own, a `CSSNestedDeclarations` among them
     override get cssText(): string {
       const open = blockStart(this._text);
-      return open < 0
-        ? this._text
-        : `${this.selectorText} ${this._text.slice(open)}`;
+      if (open < 0) return this._text;
+      const declarations = String(this.style.cssText);
+      const rules: string[] = [];
+      const held = this.cssRules;
+      for (let i = 0; i < held.length; i += 1) {
+        const text = String(held[i].cssText);
+        if (text) rules.push(text);
+      }
+      if (!rules.length) {
+        return declarations
+          ? `${this.selectorText} { ${declarations} }`
+          : `${this.selectorText} { }`;
+      }
+      if (declarations) rules.unshift(declarations);
+      return `${this.selectorText} {${rules.map((r) => `\n  ${r}`).join('')}\n}`;
     }
     override set cssText(_v: Any) {}
     /** CSSOM 6.4.3: a selector that parses replaces the rule's, serialized
@@ -26542,12 +26720,17 @@ export function installDom(
       if (!given || /[{};]/.test(given) || /(^|[\s>+~,])-?\d/.test(given)) {
         return;
       }
-      try {
-        document
-          .createDocumentFragment()
-          .querySelector(given.replace(RULE_PSEUDO_ELEMENTS, ''));
-      } catch {
-        return;
+      // one nested in a style rule is relative to it, `&` standing for it
+      if (nestedInStyle(this)) {
+        if (!nestedSelectorValid(given)) return;
+      } else {
+        try {
+          document
+            .createDocumentFragment()
+            .querySelector(given.replace(RULE_PSEUDO_ELEMENTS, ''));
+        } catch {
+          return;
+        }
       }
       const text = given.replace(/\s+/g, ' ');
       const body = str(call('blockText', blockOf(this._text)) ?? '');
@@ -26613,6 +26796,10 @@ export function installDom(
   }
   class CSSMediaRule extends CSSConditionRule {
     override _type = 4;
+    override _prelude(): string {
+      const media = String(this.media.mediaText);
+      return media ? `@media ${media}` : '@media';
+    }
     _mediaList: Any = null;
     get media(): Any {
       return (this._mediaList ??= mediaList(
@@ -26630,6 +26817,9 @@ export function installDom(
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
+    override _prelude(): string {
+      return `@supports ${this.conditionText}`;
+    }
   }
   interface ImportPrelude {
     url: string;
@@ -27181,15 +27371,23 @@ export function installDom(
    * rule's object standing for it in the sheet's rules still.
    */
   const replaceRule = (rule: Any, text: string): void => {
+    // one nested in another is put back in its parent's block, which is put
+    // back in turn
+    if (rule.parentRule) {
+      putRule(rule, text);
+      return;
+    }
     rule._text = text;
     const sheet = rule.parentStyleSheet;
-    if (!sheet || rule.parentRule) return;
+    if (!sheet) return;
     const at = Array.prototype.indexOf.call(sheet.cssRules, rule);
     if (at < 0) return;
     sheet.deleteRule(at);
     sheet.insertRule(text, at);
-    // the same rule, in the same sheet: `deleteRule` let it go
+    // the same rule, in the same sheet: `deleteRule` let it go, and what it
+    // holds with it, which a page edits on through it
     rule._parentSheet = sheet;
+    reattachRules(rule, sheet);
     const list = sheet.cssRules;
     if (list && list[at] !== rule) {
       const made = list[LIST].items[at];
@@ -27681,6 +27879,9 @@ export function installDom(
   /** An `@container` rule: its container's name, if it gives one, and its
    *  query (CSS Conditional 5, 3.3). */
   class CSSContainerRule extends CSSConditionRule {
+    override _prelude(): string {
+      return `@container ${this.conditionText}`;
+    }
     override get conditionText(): string {
       const name = this.containerName;
       return name ? `${name} ${this.containerQuery}` : this.containerQuery;
@@ -27845,7 +28046,15 @@ export function installDom(
       !keyframesNameValid(conditionOf(text))) ||
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
-      call('counterStyleName', conditionOf(text)) !== true);
+      call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@scope` has a start, an end, or both, each a list of selectors
+    // with no pseudo-element (CSS Cascade 6, 2.5), and a block: asked as
+    // one nested in a style rule would be, which may start relative to it,
+    // since where it stands is not known here
+    (/^@scope(?![\w-])/i.test(text) &&
+      (blockStart(text) < 0 ||
+        JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
+          null));
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
    *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
    *  `@layer a, b;` has no block and an empty list. */
@@ -27855,22 +28064,77 @@ export function installDom(
         .replace(/^@(?:-[a-z]+-)?layer\s*/i, '')
         .trim();
     }
+    override _prelude(): string {
+      return this.name ? `@layer ${this.name}` : '@layer';
+    }
   }
   /** `@starting-style { … }` (CSS Transitions 2, 3.1), which holds the
    *  rules a starting style is cascaded from, and serializes as a grouping
    *  rule does (CSSOM 6.4.2). */
   class CSSStartingStyleRule extends CSSGroupingRule {
-    override get cssText(): string {
-      const rules = this.cssRules;
-      let text = '@starting-style {';
-      for (let i = 0; i < rules.length; i += 1) {
-        text += `\n  ${String(rules[i].cssText).replace(/\n/g, '\n  ')}`;
-      }
-      return `${text}\n}`;
+    override _prelude(): string {
+      return '@starting-style';
     }
+  }
+  /** `@scope (<start>) to (<end>) { … }` (CSS Cascade 6, 2.5): its start
+   *  and its end as written, each null where it has none, and a grouping
+   *  rule whose block CSS Nesting reads (`inNesting`). */
+  class CSSScopeRule extends CSSGroupingRule {
+    _parts(): { start: string | null; end: string | null } {
+      const parts = JSON.parse(
+        String(call('scopeRule', conditionOf(this._text), nestedInStyle(this))),
+      );
+      return parts ?? { start: null, end: null };
+    }
+    get start(): string | null {
+      return this._parts().start;
+    }
+    get end(): string | null {
+      return this._parts().end;
+    }
+    override _prelude(): string {
+      const { start, end } = this._parts();
+      return `@scope${start === null ? '' : ` (${start})`}${end === null ? '' : ` to (${end})`}`;
+    }
+  }
+  /** A run of declarations after a rule nested in a style rule, or in a
+   *  block CSS Nesting reads (CSS Nesting 1, 3.2): its `style`, and its
+   *  declarations for its `cssText`. Its text is the run marked with a `;`
+   *  (`blockPartsOf`); one whose declarations all go goes from its
+   *  parent's block with them. */
+  class CSSNestedDeclarations extends CSSRule {
+    _style: Any = null;
+    get style(): Any {
+      const run = (): string => unmarked(this._text);
+      const write = (body: string): void =>
+        putRule(this, body ? `;${body}` : '');
+      return (this._style ??= writableStyle({
+        value: (name) => String(call('blockValue', run(), name) ?? ''),
+        priority: (name) => String(call('blockPriority', run(), name) ?? ''),
+        set: (name, value, priority) => {
+          const next = call('blockSet', run(), name, value, priority);
+          if (typeof next === 'string') write(next);
+        },
+        names: () =>
+          String(call('blockNames', run()) ?? '')
+            .split(',')
+            .filter(Boolean),
+        text: () => String(call('blockText', run()) ?? ''),
+        setText: (text) => write(String(call('blockText', text) ?? '')),
+        rule: this,
+      }));
+    }
+    set style(v: Any) {
+      this.style.cssText = v;
+    }
+    override get cssText(): string {
+      return String(this.style.cssText);
+    }
+    override set cssText(_v: Any) {}
   }
   const RULE_CLASSES: Record<string, Any> = {
     'starting-style': CSSStartingStyleRule,
+    scope: CSSScopeRule,
     'view-transition': CSSViewTransitionRule,
     media: CSSMediaRule,
     supports: CSSSupportsRule,
@@ -27893,6 +28157,12 @@ export function installDom(
     // what a `@keyframes` holds is keyframes
     if (parent instanceof CSSKeyframesRule) {
       const rule = new CSSKeyframeRule(text, sheet);
+      rule._parent = parent;
+      return rule;
+    }
+    // a run of declarations after a nested rule (`blockPartsOf`)
+    if (text[0] === ';') {
+      const rule = new CSSNestedDeclarations(text, sheet);
       rule._parent = parent;
       return rule;
     }
@@ -27939,6 +28209,17 @@ export function installDom(
     if (!list) return listMade(CSSRuleList, items, null, false, null);
     list[LIST].items = items;
     return list;
+  };
+  /** What a rule holds is its own again, and its sheet's: a rule that is
+   *  put back where it was (`replaceRule`). */
+  const reattachRules = (rule: Any, sheet: Any): void => {
+    const held = rule._childList;
+    if (!held) return;
+    for (const child of held[LIST].items) {
+      child._parentSheet = sheet;
+      child._parent = rule;
+      reattachRules(child, sheet);
+    }
   };
   /** A rule taken out of its sheet or its parent: neither is its any more
    *  (CSSOM 6.4.3, "remove a CSS rule"), nor are they of what it holds. */
@@ -55277,6 +55558,8 @@ export function installDom(
     CSSContainerRule,
     CSSLayerBlockRule,
     CSSStartingStyleRule,
+    CSSScopeRule,
+    CSSNestedDeclarations,
     CSSImportRule,
     CSSFontFaceRule,
     CSSKeyframesRule,

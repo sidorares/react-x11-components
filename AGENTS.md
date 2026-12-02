@@ -10124,6 +10124,24 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
 
+**A block CSS Nesting reads is a rule's own declarations, then its rules and
+the runs of declarations after them** (`blockPartsOf`, over the parser's
+`blockParts`; CSS Nesting 1, 3.2): a style rule's block, one nested in a
+style rule, and an `@scope`'s, whose declarations are all runs. A run is a
+`CSSNestedDeclarations`, its text marked with a `;` before it, which no rule
+starts with, and a style rule's `style` is its own declarations alone.
+Three things are load-bearing. **Anything that writes such a block back
+writes the own declarations first and the items `unmarked`** (`setRules`,
+`ruleStyleOf`), or a run comes out twice or as its mark. **A nested rule's
+edit reaches its parent's text** (`replaceRule` through `putRule`), and a
+rule put back in its sheet re-attaches what it holds (`reattachRules`): its
+`deleteRule` let them go, and the next edit of one went nowhere. And **a
+grouping rule serializes as CSSOM writes it** (`groupText`): its prelude,
+and each rule it holds on a line of its own as written, which no engine
+indents again; a style rule its own declarations on its line where it holds
+no rule. A run first in a style rule cannot be told from its own
+declarations in the text, so one inserted there reads back as them.
+
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
 `counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
