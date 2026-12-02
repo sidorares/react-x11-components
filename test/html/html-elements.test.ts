@@ -256,7 +256,7 @@ test('align places a table, and <center> or an aligned cell centres the blocks i
   assert.notStrictEqual(align, 'center', "the table's text is its own");
 });
 
-test("align is image alignment on an image button and an embedded object as on an image, abscenter among its keywords", async () => {
+test('align is image alignment on an image button and an embedded object as on an image, abscenter among its keywords', async () => {
   // HTML 15.4.3: `<input type=image align=right>` floats right, as an
   // `<img>` does; it, an `<object>`, an `<embed>` and an `<iframe>` had no
   // image alignment at all (input-align-right-1.html), and `abscenter` was
@@ -271,8 +271,7 @@ test("align is image alignment on an image button and an embedded object as on a
       '<img id="center" align="abscenter" width="5" height="5">',
   );
   const el = view(node);
-  const style = (id: string) =>
-    el.computedStyle(findById(el.document, id)!)!;
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
   assert.strictEqual(style('button').float, 'right');
   assert.strictEqual(style('text').float, 'none', 'a text field has none');
   assert.strictEqual(style('object').float, 'left');

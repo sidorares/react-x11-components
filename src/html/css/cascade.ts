@@ -14172,8 +14172,7 @@ function presentationHints(
       tag === 'object' ||
       tag === 'embed' ||
       tag === 'iframe' ||
-      (tag === 'input' &&
-        attr(el, 'type')?.trim().toLowerCase() === 'image');
+      (tag === 'input' && attr(el, 'type')?.trim().toLowerCase() === 'image');
     if ((image || tag === 'table') && (v === 'left' || v === 'right')) {
       push('float', v);
     } else if (image) {
