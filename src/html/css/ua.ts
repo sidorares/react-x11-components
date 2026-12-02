@@ -472,6 +472,9 @@ fieldset {
   min-inline-size: min-content;
 }
 legend { display: block; padding-inline: 2px; }
+legend[align=left i] { justify-self: left; }
+legend[align=center i] { justify-self: center; }
+legend[align=right i] { justify-self: right; }
 /* What a control shows under the pointer (csswg-drafts#14251, read off the
    three engines for what the resolution leaves out): an arrow over what is
    clicked or dragged as a whole, an I-beam over what takes text, and an
