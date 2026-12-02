@@ -2320,6 +2320,8 @@ const PSEUDO_CLASSES = new Set([
   'stalled',
   'state',
   'target',
+  // a scroll marker group's active marker (CSS Overflow 5, 3.1.7)
+  'target-current',
   'target-within',
   'user-invalid',
   'user-valid',

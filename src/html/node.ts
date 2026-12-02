@@ -84,6 +84,7 @@ import { compareDocumentPosition } from 'domutils';
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
 import {
   attr,
+  elementsIn,
   choosesSource,
   flatChildrenOf,
   flatParentOf,
@@ -123,6 +124,11 @@ import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
+import {
+  chooseCandidate,
+  scrollTargetGroupsSeen,
+  setTargetCurrent,
+} from './scroll-markers.js';
 import { directionHolder } from './direction.js';
 import {
   controlValue as fieldValue,
@@ -5156,6 +5162,16 @@ export class HtmlViewNode extends Node {
     if (this._timeline.triggered) {
       void Promise.resolve().then(() => this._evaluateTriggers());
     }
+    // and a scroll marker whose target the viewport scrolls, where the
+    // pane moved: this is asked at every paint and hit test
+    if (scrollTargetGroupsSeen()) {
+      const at = this._viewportAt();
+      const key = at ? `${at.x},${at.y}` : '';
+      if (key !== this._markersPaneAt) {
+        this._markersPaneAt = key;
+        void Promise.resolve().then(() => this._noteScrollMarkers());
+      }
+    }
     // and an animation that runs on a scroll's timeline, which a layout
     // moves as much as a scroll
     void Promise.resolve().then(() => this._restyleScrolled());
@@ -6531,6 +6547,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which scroll buttons can scroll their element now
     this._noteScrollButtons();
+    // and which link of each scroll marker group its targets are at
+    this._noteScrollMarkers();
     this._scheduleFrame();
   }
 
@@ -13307,6 +13325,334 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
 
+  /** Where the pane had the viewport when the scroll markers were last
+   *  asked for after it moved (`_followViewport`). */
+  private _markersPaneAt = '';
+
+  /** The scroll markers `:target-current` matches now (`_noteScrollMarkers`). */
+  private _currentMarkers = new Set<Element>();
+
+  /** The scroll marker groups of a tree as the DOM stood when they were
+   *  looked for (`_markerGroups`). */
+  private _markerGroupsKept: {
+    tree: BoxTree;
+    generation: number;
+    groups: MarkerGroup[];
+  } | null = null;
+
+  /** Each scroll container's current scroll target (CSS Overflow 5, 2.1):
+   *  the element a scroll that brought one into view was for — a
+   *  fragment's, `scrollIntoView()`'s, the focus's — until the user's
+   *  scroll or a script's that brings nothing into view
+   *  (`scrollElementTo`, `_scrollBox`). Its group's marker for it is
+   *  active, wherever the scroll could take it. */
+  private _scrollTargets = new WeakMap<Element, Element>();
+  /** Whether the scroll `_scrollBox` makes now brings an element into
+   *  view, which keeps its container's current scroll target. */
+  private _targetedScroll = false;
+
+  /**
+   * Which link of each scroll marker group is `:target-current` (CSS
+   * Overflow 5, 3.1.8): worked out after a layout and a scroll — an
+   * element's, or the pane's for what the viewport scrolls — as the
+   * targets are placed against their scroll containers now (`_activeMarker`).
+   * What changed is told as a change of `-rx-target-current`, an attribute
+   * nothing has, which only `:target-current` reads, so the two links that
+   * changed are restyled in place and nothing is laid out; a microtask
+   * later, out of the pass that found it, as `_noteScrollButtons` tells
+   * its own. A document of a process where no style has taken
+   * `scroll-target-group: auto` asks nothing, and one with no group, a
+   * lookup.
+   */
+  private _noteScrollMarkers(): void {
+    const tree = this._tree;
+    if (!tree || !scrollTargetGroupsSeen()) return;
+    const was = this._currentMarkers;
+    const groups = this._markerGroups(tree);
+    if (!groups.length && !was.size) return;
+    const now = new Set<Element>();
+    for (const group of groups) {
+      const marker = this._activeMarker(tree, group);
+      if (marker) now.add(marker);
+    }
+    const document = this._source.document;
+    const changes: HtmlChange[] = [];
+    const tell = (el: Element, current: boolean): void => {
+      // one taken out of the document is styled afresh as it comes back
+      if (setTargetCurrent(el, current) && inDocument(el, document)) {
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-target-current',
+        });
+      }
+    };
+    for (const el of was) if (!now.has(el)) tell(el, false);
+    for (const el of now) tell(el, true);
+    this._currentMarkers = now;
+    if (changes.length)
+      void Promise.resolve().then(() => this.touchDocument(changes));
+  }
+
+  /**
+   * The scroll marker groups of a tree (CSS Overflow 5, 3.1.2): each
+   * element whose style says `scroll-target-group: auto`, with the links in
+   * it — down the flat tree, and not into a group inside it, whose they
+   * are — whose fragment indicates an element of the document, each with
+   * that element, its scroll target. Looked for again only once the tree
+   * or the DOM has moved on (`treeGeneration`): a change of the property
+   * builds the boxes, and one of an `href` or an `id` is a change of the
+   * DOM.
+   */
+  private _markerGroups(tree: BoxTree): MarkerGroup[] {
+    const generation = treeGeneration();
+    const kept = this._markerGroupsKept;
+    if (kept && kept.tree === tree && kept.generation === generation) {
+      return kept.groups;
+    }
+    const containers = new Set<Element>();
+    for (const [el, { style }] of tree.styles) {
+      if (style.passive['scroll-target-group'] === 'auto') containers.add(el);
+    }
+    const groups: MarkerGroup[] = [];
+    if (containers.size) {
+      const document = this._source.document;
+      // the document's ids and its `<a name>`s, the first of each, which a
+      // fragment indicates (`indicatedElement`), found in one walk
+      const ids = new Map<string, Element>();
+      const names = new Map<string, Element>();
+      for (const el of elementsIn(document)) {
+        const id = attr(el, 'id');
+        if (id !== undefined && !ids.has(id)) ids.set(id, el);
+        const name = tagOf(el) === 'a' ? attr(el, 'name') : undefined;
+        if (name !== undefined && !names.has(name)) names.set(name, el);
+      }
+      const indicated = (fragment: string): Element | null => {
+        const find = (f: string) => ids.get(f) ?? names.get(f) ?? null;
+        const found = find(fragment);
+        if (found) return found;
+        try {
+          const decoded = decodeURIComponent(fragment);
+          return decoded === fragment ? null : find(decoded);
+        } catch {
+          return null;
+        }
+      };
+      for (const container of containers) {
+        const markers: MarkerGroup['markers'] = [];
+        const stack: ChildNode[] = [...flatChildrenOf(container)].reverse();
+        while (stack.length) {
+          const node = stack.pop()!;
+          if (!isElement(node) || containers.has(node)) continue;
+          const fragment = this._markerFragment(node);
+          const target = fragment ? indicated(fragment) : null;
+          if (target) markers.push({ el: node, target });
+          const kids = flatChildrenOf(node);
+          for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+        }
+        if (markers.length) groups.push({ container, markers });
+      }
+    }
+    this._markerGroupsKept = { tree, generation, groups };
+    return groups;
+  }
+
+  /** The fragment an `<a>`'s link names in its own document, which makes
+   *  it a scroll marker (HTML's `<a>`, whose scroll target is the indicated
+   *  part of its document): its `href` resolved against the document's
+   *  base, and the same URL as the document's but for the fragment. Null
+   *  for an element that is no link, a link elsewhere, and no fragment. */
+  private _markerFragment(el: Element): string | null {
+    if (tagOf(el) !== 'a') return null;
+    const href = attr(el, 'href') ?? attr(el, 'xlink:href');
+    if (href === undefined) return null;
+    const raw = href.trim();
+    const page = this._props().baseUrl || null;
+    // with no base, only a fragment alone is the document's
+    let url = raw;
+    if (this._urls.base) {
+      try {
+        url = this._urls.resolve(raw);
+      } catch {
+        return null;
+      }
+    } else if (!raw.startsWith('#')) return null;
+    const hash = url.indexOf('#');
+    if (hash < 0) return null;
+    if (this._urls.base) {
+      const document = page ? page.split('#')[0] : null;
+      if (document === null || url.slice(0, hash) !== document) return null;
+    }
+    return url.slice(hash + 1) || null;
+  }
+
+  /**
+   * A group's active marker (CSS Overflow 5, 3.1.8, as Chromium chooses
+   * it): from the nearest scroll container around every target — the
+   * pane's, null, where the viewport is — the target or the scroll
+   * container holding targets that container is scrolled to, and down
+   * into that one until a target is chosen. A container that a scroll into
+   * view left at its current scroll target (`_scrollTargets`) chooses the
+   * last candidate at or before that in tree order. The first marker for
+   * the target chosen; null for a group none of whose targets has a box.
+   */
+  private _activeMarker(tree: BoxTree, group: MarkerGroup): Element | null {
+    // each target's box, and the scroll containers around it, nearest first
+    const placed: { el: Element; box: Box; chain: (Box | null)[] }[] = [];
+    for (const { el, target } of group.markers) {
+      const box = this._boxOf(tree, target);
+      if (!box) continue;
+      const chain: (Box | null)[] = [];
+      for (let at: Box | null = nearestScroller(box); ;) {
+        chain.push(at);
+        if (!at) break;
+        at = nearestScroller(at);
+      }
+      placed.push({ el, box, chain });
+    }
+    if (!placed.length) return null;
+    // the nearest scroll container they share: null, the viewport, where
+    // nothing nearer is — the first of the first chain that every chain
+    // holds, counted once a chain, as a table of contents can be long
+    const shared = new Map<Box | null, number>();
+    for (const p of placed) {
+      for (const at of new Set(p.chain))
+        shared.set(at, (shared.get(at) ?? 0) + 1);
+    }
+    let scroller: Box | null = null;
+    for (const at of placed[0].chain) {
+      if (shared.get(at) === placed.length) {
+        scroller = at;
+        break;
+      }
+    }
+    for (;;) {
+      // what this container chooses among: a target in it, or the scroll
+      // container in it that holds one, each once, with the first marker
+      // for it, in the markers' order
+      const candidates = new Map<Box, { box: Box; el: Element }>();
+      for (const p of placed) {
+        const i = p.chain.indexOf(scroller);
+        if (i < 0) continue;
+        const box = i === 0 ? p.box : p.chain[i - 1]!;
+        if (!candidates.has(box)) candidates.set(box, { box, el: p.el });
+      }
+      if (!candidates.size) return null;
+      const list = [...candidates.values()];
+      let chosen = this._atScrollTarget(scroller, list);
+      if (chosen === undefined) {
+        const across = this._scrollportOf(scroller, false);
+        const down = this._scrollportOf(scroller, true);
+        chosen =
+          chooseCandidate(
+            list.map((c) => ({
+              item: c,
+              ...this._markerOffsets(scroller, c.box, across, down),
+            })),
+            {
+              x: across.offset,
+              y: down.offset,
+              rangeX: across.max,
+              rangeY: down.max,
+              width: across.size,
+              height: down.size,
+              block: 'y',
+            },
+          ) ?? undefined;
+      }
+      if (!chosen) return null;
+      // a target, whose marker is chosen, or a scroll container to go into
+      const at = chosen.box;
+      if (!placed.some((p) => p.el === chosen.el && p.box === at)) {
+        scroller = at;
+        continue;
+      }
+      return chosen.el;
+    }
+  }
+
+  /** What a scroll container's current scroll target picks of `candidates`
+   *  (CSS Overflow 5, 3.1.8, step 3.c): the last in tree order that is it,
+   *  holds it or comes before it, else the first in tree order; undefined
+   *  where it has none, or the viewport's is asked. */
+  private _atScrollTarget(
+    scroller: Box | null,
+    candidates: readonly { box: Box; el: Element }[],
+  ): { box: Box; el: Element } | undefined {
+    const at = scroller?.el ? this._scrollTargets.get(scroller.el) : undefined;
+    if (!at || !inDocument(at, this._source.document)) return undefined;
+    // the last at or before it, and the first of all, in tree order
+    let found: { box: Box; el: Element } | undefined;
+    let first: { box: Box; el: Element } | undefined;
+    const precedes = (a: Element, b: Element): boolean =>
+      a === b || (compareDocumentPosition(a, b) & BEFORE) !== 0;
+    for (const c of candidates) {
+      const el = c.box.el;
+      if (!el) continue;
+      if (!first || !precedes(first.box.el!, el)) first = c;
+      // it, or before it in tree order, or holding it
+      if (!precedes(el, at)) continue;
+      if (!found || precedes(found.box.el!, el)) found = c;
+    }
+    return found ?? first ?? candidates[0];
+  }
+
+  /** How far from its scroll origin a scroll container would be scrolled on
+   *  each axis to bring a box into view (CSSOM View's scroll-into-view
+   *  position): its border box outset by its `scroll-margin`, lined up with
+   *  the scrollport less the container's `scroll-padding` as its
+   *  `scroll-snap-align` says, and at its start where that is `none` (CSS
+   *  Overflow 5, 3.1.9). */
+  private _markerOffsets(
+    scroller: Box | null,
+    box: Box,
+    across: { start: number; size: number; offset: number },
+    down: { start: number; size: number; offset: number },
+  ): { x: number; y: number } {
+    const rect = this._borderRect(box);
+    const st = box.style;
+    const [blockAlign, inlineAlign] = st.scrollSnapAlign;
+    const [endX, endY] = scroller
+      ? endOrigins(scroller)
+      : [this._originX > 0, false];
+    const rtl = (scroller ?? this._rootBox())?.style.direction === 'rtl';
+    const along = (vertical: boolean): number => {
+      const port = vertical ? down : across;
+      const [padStart, padEnd] = this._scrollPadding(
+        scroller,
+        vertical,
+        port.size,
+      );
+      const lo = vertical
+        ? rect.y - st.scrollMarginTop
+        : rect.x - st.scrollMarginLeft;
+      const hi = vertical
+        ? rect.y + rect.height + st.scrollMarginBottom
+        : rect.x + rect.width + st.scrollMarginRight;
+      const align = vertical ? blockAlign : inlineAlign;
+      // which physical edge lines up: an inline start is the right in an
+      // `rtl` container
+      const edge =
+        align === 'center'
+          ? 'center'
+          : (align === 'end') !== (!vertical && rtl)
+            ? 'high'
+            : 'low';
+      const portLo = port.start + padStart;
+      const portHi = port.start + port.size - padEnd;
+      // how far the scrollport moves vertical or right to line it up
+      const delta =
+        edge === 'low'
+          ? lo - portLo
+          : edge === 'high'
+            ? hi - portHi
+            : (lo + hi) / 2 - (portLo + portHi) / 2;
+      const reversed = vertical ? endY : endX;
+      return port.offset + (reversed ? -delta : delta);
+    };
+    return { x: along(false), y: along(true) };
+  }
+
   /**
    * Whether a `content-visibility: auto` element skips what it holds, as
    * last decided (`_relevanceMoved`): the cascade's question
@@ -18410,6 +18756,10 @@ export class HtmlViewNode extends Node {
       relative ? { from: { x: state.x, y: state.y } } : {},
       target,
     );
+    // a scroll into view leaves the container at its target (CSS Overflow
+    // 5, 2.1), whether or not it moved, which its group's marker for it
+    // reads (`_atScrollTarget`)
+    if (target && box.el) this._scrollTargets.set(box.el, target);
     // a scroll into view of what the container shows as it is moves
     // nothing, and costs nothing
     if (Math.abs(at.x - state.x) < 0.5 && Math.abs(at.y - state.y) < 0.5) {
@@ -18417,9 +18767,16 @@ export class HtmlViewNode extends Node {
         x: (state.x - state.originX) / s,
         y: (state.y - state.originY) / s,
       };
+      if (target) this._noteScrollMarkers();
       return vertical ? scrollOnPage(box, kept) : kept;
     }
-    const moved = this._scrollBox(box, at.x / s, at.y / s);
+    this._targetedScroll = target !== null;
+    let moved: ScrollOffset;
+    try {
+      moved = this._scrollBox(box, at.x / s, at.y / s);
+    } finally {
+      this._targetedScroll = false;
+    }
     return vertical ? scrollOnPage(box, moved) : moved;
   }
 
@@ -20413,6 +20770,11 @@ export class HtmlViewNode extends Node {
     // a scroll that is no layout's is the user's or a script's, which a
     // container's initial target no longer moves
     if (!this._layoutScrolling && box.el) this._scrolledBy.add(box.el);
+    // and leaves it at no current scroll target, but where it brings one
+    // into view (`_scrollTargets`)
+    if (!this._layoutScrolling && !this._targetedScroll && box.el) {
+      this._scrollTargets.delete(box.el);
+    }
     const s = this._scale;
     const was = scrollStateOf(box);
     // what is anchored to something it scrolls moves with it, and may be
@@ -20483,6 +20845,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which of its scroll buttons are enabled
     this._noteScrollButtons();
+    // and which scroll marker is active for what it scrolls
+    this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
     this._props().onElementScroll?.(el);
@@ -22617,6 +22981,14 @@ interface SheetInForce {
 }
 
 /** A script a host waits to run (`scriptsUnblocked`). */
+/** A scroll marker group (`_markerGroups`): its container, and its links
+ *  in the flat tree's order, each with the element its fragment indicates,
+ *  its scroll target. */
+interface MarkerGroup {
+  container: Element;
+  markers: { el: Element; target: Element }[];
+}
+
 interface ScriptWait {
   script: Element | null;
   doc: Document;
@@ -25427,11 +25799,13 @@ function isSheetLink(el: Element): boolean {
  *  reads; nor is `-rx-modal`, a dialog going into the top layer or out,
  *  which only `:modal` reads — and the style it gives, which the boxes
  *  follow — nor `-rx-picker-open`, a `<select>`'s menu dropping or going,
- *  which only `:open` and `:closed` read; nor what a player tells of itself
+ *  which only `:open` and `:closed` read; nor `-rx-target-current`, a
+ *  scroll marker coming to be active or ceasing to, which only
+ *  `:target-current` reads; nor what a player tells of itself
  *  (`mediaSync`), nor a control's state, a custom element's or a direction
  *  a text turned (`controlsReached`). */
 const STYLE_ONLY_ATTRIBUTE =
-  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
+  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|paused|muted|seeking|buffering|stalled|form|state|dir|target-current))$/;
 
 /** Where a box was, what it reached and in what style, before a build
  *  that is compared with it (`_buildCompared`). */

@@ -25,6 +25,7 @@ import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled } from '../scroll-buttons.js';
+import { isTargetCurrent } from '../scroll-markers.js';
 import { directionOf } from '../direction.js';
 import {
   addRegistered,
@@ -3779,6 +3780,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   'has-slotted': [],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
+  // a scroll marker that came to be active or stopped, which the view
+  // tells as a change of this attribute nothing has (`_noteScrollMarkers`)
+  'target-current': ['a:-rx-target-current'],
   checked: ['a:checked', 'a:selected', 'a:type'],
   selected: ['a:selected'],
   // what no attribute of the element says: what was typed in it, what a
@@ -13057,6 +13061,10 @@ const PSEUDOS = {
   // nothing; the element the URL's fragment names is the cascade's to say
   // (`setTarget`)
   target: (_el: Element) => false,
+  // the active scroll marker of a scroll marker group (CSS Overflow 5,
+  // 3.1.7), which the view works out as the group's targets are scrolled
+  // (`isTargetCurrent`)
+  'target-current': (el: Element) => isTargetCurrent(el),
   // css-select's, but its ranges and tags lower-cased as ASCII has it, and
   // no other script (CSS 2.1 4.1.3): Unicode's took `:lang(\u212Al)`, a
   // Kelvin sign for the K, for `:lang(kl)`

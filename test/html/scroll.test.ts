@@ -28,6 +28,10 @@ import { holdClock } from '../held-clock.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { extentWalked } from '../../src/html/layout/scroll.js';
+import { boxLayoutsMade } from '../../src/html/layout/block.js';
+import { chooseOnAxis } from '../../src/html/scroll-markers.js';
+import { parseColor } from '../../src/html/css/values.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
   FONTS,
   boxOf,
@@ -36,6 +40,8 @@ import {
   h,
   metric,
   renderScrolled,
+  scriptedPage,
+  treeOf,
   view,
 } from './harness.js';
 
@@ -1530,6 +1536,176 @@ test('overflow: clip beside an axis that scrolls clips as hidden does and comput
   const state = node.scrollStateOf(el(node, 'a'));
   assert.deepEqual([state?.height, state?.clientHeight], [200, 50]);
 });
+
+/** Four links in a scroll marker group, before a list 130px tall of four
+ *  boxes 100px tall that their fragments name: WPT's
+ *  css-overflow/scroll-markers/scroll-target-group-001. */
+const SPY =
+  '<style>body{margin:0}.w{scroll-target-group:auto}' +
+  '.s{overflow:auto;height:130px;width:100px}' +
+  '.s div{width:100px;height:100px;margin:5px}' +
+  'a{color:red}a:target-current{color:green}</style>' +
+  '<div class="w" id="w"><a id="l1" href="#t1">t1</a> <a id="l2" href="#t2">t2</a> ' +
+  '<a id="l3" href="#t3">t3</a> <a id="l4" href="#t4">t4</a></div>' +
+  '<div class="s" id="s"><div id="t1"></div><div id="t2"></div>' +
+  '<div id="t3"></div><div id="t4"></div></div>';
+
+/** Which of the links of a page is drawn green, `:target-current`'s. */
+function currentLinks(node: HtmlViewNode, ...ids: string[]): string[] {
+  const green = parseColor('green');
+  return ids.filter(
+    (id) =>
+      (boxOf(node, id) as unknown as { style: { color: unknown } }).style
+        .color === green,
+  );
+}
+
+test('the links in a scroll-target-group are scroll markers, and the one whose target the scroll container is at is :target-current, restyled in place as it scrolls', async () => {
+  const { el: node } = await renderScrolled(SPY, 400);
+  await act();
+  await act();
+  const links = ['l1', 'l2', 'l3', 'l4'];
+  // at the start, the first (WPT's scroll-target-group-001)
+  assert.deepEqual(currentLinks(node, ...links), ['l1']);
+  const tree = treeOf(node);
+  const laid = boxLayoutsMade();
+  // a scroll moves which, and lays nothing out: the two links that changed
+  // are restyled where they are
+  node.scrollElementTo(el(node, 's'), { y: 100 });
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l2']);
+  // at the end of the range, the last, whose target it cannot be scrolled
+  // to the top of (-002)
+  node.scrollElementTo(el(node, 's'), { y: 400 });
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l4']);
+  assert.strictEqual(treeOf(node), tree, 'built nothing');
+  assert.strictEqual(boxLayoutsMade(), laid, 'laid nothing out');
+  // and a link whose fragment names another target is that target's
+  // marker: the first two named again, the container at its end (-009)
+  el(node, 'l1').attribs.href = '#t3';
+  el(node, 'l2').attribs.href = '#t4';
+  node.touchDocument(null);
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l2']);
+  // a link that names nothing is no marker (-011), and neither is one
+  // outside a group
+  el(node, 'l2').attribs.href = '';
+  el(node, 'w').attribs.class = '';
+  node.touchDocument(null);
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), []);
+});
+
+test("a group inside a group takes its own links, and the viewport's scroll chooses the target ahead where it is nearer than the one scrolled mostly away", async () => {
+  // WPT's scroll-target-group-012: boxes 300px tall in a viewport 600px
+  // tall, scrolled 250px, where the second's top, 63px below the
+  // viewport's, is nearer than the first's, 250px above it
+  const page =
+    '<style>body{margin:0}.w{scroll-target-group:auto}' +
+    '.item{height:300px;margin:5px}a{color:red}' +
+    'a:target-current{color:green}</style>' +
+    '<div class="w" style="position:fixed;left:200px"><a id="l1" href="#t1">t1</a>' +
+    '<a id="l2" href="#t2">t2</a><div class="w"><a id="l3" href="#t3">t3</a>' +
+    '<a id="l4" href="#t4">t4</a></div></div>' +
+    '<div class="item" id="t1"></div><div class="item" id="t2"></div>' +
+    '<div class="item" id="t3"></div><div class="item" id="t4"></div>';
+  const { el: node } = await renderScrolled(page, 600);
+  await act();
+  await act();
+  const links = ['l1', 'l2', 'l3', 'l4'];
+  // one current in each group
+  assert.deepEqual(currentLinks(node, ...links), ['l1', 'l3']);
+  node.scrollViewport(0, 250);
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l2', 'l3']);
+});
+
+test("a scroll that brings a target into view keeps its marker current where the container cannot be scrolled to the target's start, until a scroll that brings nothing into view", async () => {
+  // a container 100px tall at its end shows the last two of three targets,
+  // and by where it is the last is current; brought into view, the second
+  // is its current scroll target (CSS Overflow 5, 2.1)
+  const page =
+    '<style>body{margin:0}.w{scroll-target-group:auto}' +
+    '#s{overflow:auto;height:100px;width:100px}#t1{height:200px}' +
+    '#t2,#t3{height:40px}a{color:red}a:target-current{color:green}</style>' +
+    '<div class="w"><a id="l1" href="#t1">1</a> <a id="l2" href="#t2">2</a> ' +
+    '<a id="l3" href="#t3">3</a></div>' +
+    '<div id="s"><div id="t1"></div><div id="t2"></div><div id="t3"></div></div>';
+  const { el: node } = await renderScrolled(page, 400);
+  await act();
+  const links = ['l1', 'l2', 'l3'];
+  node.scrollElementTo(el(node, 's'), { y: 200 }, false, el(node, 't2'));
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l2']);
+  node.scrollElementTo(el(node, 's'), { y: 0 });
+  node.scrollElementTo(el(node, 's'), { y: 200 });
+  await act();
+  await act();
+  assert.deepEqual(currentLinks(node, ...links), ['l3']);
+});
+
+test("a scroll container's axis chooses the marker ahead only where it is strictly nearer, and spreads the targets it cannot reach over the end of its range", () => {
+  const at = (...places: number[]) =>
+    places.map((p, i) => ({ item: `t${i + 1}`, at: p }));
+  const chosen = (
+    places: { item: string; at: number }[],
+    scrolled: number,
+    range: number,
+    port: number,
+  ) => chooseOnAxis(places, scrolled, range, port).map((c) => c.item);
+  // the greatest at or before the scroll, but the next where it is nearer
+  // and within half a scrollport
+  assert.deepEqual(chosen(at(0, 200, 400), 90, 1000, 400), ['t1']);
+  assert.deepEqual(chosen(at(0, 200, 400), 110, 1000, 400), ['t2']);
+  assert.deepEqual(chosen(at(0, 200, 400), 100, 1000, 400), ['t1']);
+  assert.deepEqual(chosen(at(0, 400, 800), 250, 1000, 300), ['t1']);
+  // before every target, the first
+  assert.deepEqual(chosen(at(50, 200), 0, 1000, 80), ['t1']);
+  // targets past the range (295 of a scrollport 130px tall) are spread
+  // over its last eighth of a scrollport: the last at its end
+  assert.deepEqual(chosen(at(5, 110, 215, 320), 295, 295, 130), ['t4']);
+  assert.deepEqual(chosen(at(5, 110, 215, 320), 250, 295, 130), ['t3']);
+  assert.deepEqual(chosen(at(5, 110, 215, 320), 260, 295, 130), ['t4']);
+  // a container that cannot scroll leaves the choice to the other axis
+  assert.deepEqual(chosen(at(0, 100), 0, 0, 100), ['t1', 't2']);
+  // and two targets at one place are both chosen, in the order given
+  assert.deepEqual(chosen(at(0, 100, 100), 100, 1000, 100), ['t2', 't3']);
+});
+
+test(
+  "a page's matches(':target-current') follows its scroll container's scroll, a frame or two on",
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // WPT's scroll-target-group-014: the first link at the start, and the
+    // second once the container is scrolled into the second section
+    const page = await scriptedPage(
+      '<div style="scroll-target-group:auto;position:fixed;left:120px">' +
+        '<a id="l1" href="#s1">1</a><a id="l2" href="#s2">2</a></div>' +
+        '<div id="s" style="height:100px;width:100px;overflow:scroll">' +
+        '<section id="s1" style="height:150px"></section>' +
+        '<section id="s2" style="height:150px"></section></div><script>' +
+        'var l1 = document.getElementById("l1"), l2 = document.getElementById("l2");' +
+        'function frames(f) { requestAnimationFrame(function () { requestAnimationFrame(f); }); }' +
+        'frames(function () {' +
+        '  var r = [l1.matches(":target-current"), l2.matches(":target-current")];' +
+        '  document.getElementById("s").scrollTop = 175;' +
+        '  frames(function () {' +
+        '    r.push(l1.matches(":target-current"), l2.matches(":target-current"));' +
+        '    console.log("out " + r.join(","));' +
+        '  });' +
+        '});</script>',
+    );
+    assert.equal(await page.until('out'), 'true,false,false,true');
+    page.result.unmount();
+  },
+);
 
 test('a scroll is told once it is drawn, by the element that scrolled', async () => {
   const told: string[] = [];

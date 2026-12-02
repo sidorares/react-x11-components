@@ -10899,6 +10899,22 @@ re-snap runs after the layout has said how far the document reaches
 before, and clamped an area that the layout moved down past it to where
 the document used to end.
 
+**Which scroll marker is `:target-current` is worked out after each layout
+and each scroll, and told as a change** (`scroll-markers.ts`,
+`_noteScrollMarkers`, CSS Overflow 5, 3.1). What is current is kept by
+element at module scope, as a `::scroll-button()`'s state is, and a change
+is told as one of `-rx-target-current`, an attribute nothing has, which is
+style-only: a scroll restyles the two links that changed in place. A
+process where no style has taken `scroll-target-group: auto` pays a boolean
+(`scrollTargetGroupsSeen`). Two things are load-bearing. **The groups are
+kept by the tree and `treeGeneration`** (`_markerGroups`), which a build,
+an `href` and an `id` move: anything new that makes an element a marker,
+or names its target, without either has to drop them. And **a scroll that
+brings an element into view says so** (`_targetedScroll`, `scrollElementTo`'s
+`target`): every other scroll that is no layout's leaves its container at
+no current scroll target (`_scrollTargets`), which is what keeps a link
+current after a press on it where its section cannot reach the top.
+
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose
 writing mode is vertical in a horizontal parent is an orthogonal flow's root

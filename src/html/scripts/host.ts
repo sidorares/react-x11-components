@@ -274,6 +274,7 @@ import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
+import { isTargetCurrent } from '../scroll-markers.js';
 import { serializeXml } from './xml.js';
 import {
   anySelectedContent,
@@ -12446,6 +12447,9 @@ export class DomHost {
       // counts them
       modal: (el) => isModal(el),
       'popover-open': (el) => isPopoverOpen(el),
+      // the active scroll marker of its group, as the view has worked it
+      // out (`isTargetCurrent`)
+      'target-current': (el) => isTargetCurrent(el),
       'active-view-transition': (el) => inActiveTransition(el),
       'active-view-transition-type': (el, types) =>
         !!types &&

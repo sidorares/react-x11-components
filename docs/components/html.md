@@ -11054,6 +11054,37 @@ does, `:target-current` on the marker of what is scrolled to and a marker's pres
 scrolling to its element are later phases, as is text `content`, such as a
 `counter()` or an `attr()`.
 
+**A scroll-spy is built in** (CSS Overflow 5, 3.1).
+`scroll-target-group: auto` makes an element a scroll marker group: each
+`<a>` in it whose link names an element of its own document is a scroll
+marker, and that element is the marker's target.
+A link is the nearest group's, down the flat tree, so a group inside a group
+takes its own.
+One marker of each group matches `:target-current`: the one whose target
+its scroll container is scrolled to, as Chromium chooses it.
+That is the greatest offset that brings a target into view at or before
+where the container is scrolled, unless the next, within half a scrollport,
+is strictly nearer.
+The targets near either end of the range are spread over an eighth of a
+scrollport there, so the last is current at the end even where the
+container cannot bring it to the top.
+It starts at the nearest scroll container around all the targets — the
+viewport where nothing nearer is — and goes down into a scroll container
+inside it that it chose.
+A scroll that brings a target into view, a press on a link or
+`scrollIntoView()`, keeps that marker current until a scroll that brings
+nothing into view.
+The view works it out after each layout and each scroll, and a change
+restyles the two links that changed in place, with no layout.
+`@supports (scroll-target-group: auto)` holds, `getComputedStyle` reads the
+property and `el.style` keeps it; like every property nothing here draws
+by, it is no item of a computed style's list yet.
+Not here: `:target-before` and `:target-after`, a `::scroll-marker`'s
+`:target-current`, the position a smooth scroll is heading for (a marker
+follows the scroll as it goes), the viewport's current scroll target, and a
+container of a vertical writing mode, whose block axis is taken to be down
+the page.
+
 ## Shadow DOM
 
 A `<template shadowrootmode="open">` — or `"closed"` — is a declarative

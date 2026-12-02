@@ -701,3 +701,52 @@ test('field-sizing is a property a page asks for, reads and sets, as Chrome has 
     'content',
   ]);
 });
+
+test('scroll-target-group is a property a page asks for, reads and sets, and :target-current a pseudo-class it matches', async () => {
+  // CSS Overflow 5, 3.1.2: `none` or `auto`, not inherited; WPT's
+  // css-overflow/parsing/scroll-target-group-{valid,invalid,computed}
+  const out = await inPage(
+    '<style>.g{scroll-target-group:auto}</style>' +
+      '<div id="a" class="g"><a id="l" href="#t">t</a></div><div id="t"></div>',
+    `var a = document.getElementById('a'), l = document.getElementById('l');
+     var out = ['auto', 'none', 'initial', 'unset', 'revert', '10', 'true',
+       'default', 'all', 'auto, auto'].map(function (v) {
+       return CSS.supports('scroll-target-group', v);
+     });
+     var style = getComputedStyle(a);
+     out.push(
+       style.scrollTargetGroup,
+       getComputedStyle(l).getPropertyValue('scroll-target-group'),
+       CSS.supports('selector(:target-current)'),
+       typeof l.matches(':target-current'),
+     );
+     l.style.scrollTargetGroup = 'AUTO';
+     out.push(l.style.scrollTargetGroup, l.style.cssText);
+     l.style.scrollTargetGroup = 'all';
+     out.push(l.style.scrollTargetGroup, getComputedStyle(l).scrollTargetGroup);
+     l.style.scrollTargetGroup = 'inherit';
+     out.push(getComputedStyle(l).scrollTargetGroup);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    'auto',
+    'none',
+    true,
+    'boolean',
+    'auto',
+    'scroll-target-group: auto;',
+    'auto',
+    'auto',
+    'auto',
+  ]);
+});

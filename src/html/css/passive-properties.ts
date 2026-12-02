@@ -460,6 +460,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // the box again, as a change of any passive property does
     'field-sizing': own('fixed', keyword('fixed', 'content')),
     'scroll-marker-group': own('none', keyword('none', 'before', 'after')),
+    // whether an element makes the links in it scroll markers, one of which
+    // is `:target-current` (CSS Overflow 5, 3.1.2): read off each style the
+    // view keeps after a layout and a scroll (`_noteScrollMarkers`), and a
+    // change of it builds the boxes, as a change of any passive property
+    // does
+    'scroll-target-group': own('none', keyword('none', 'auto')),
     'font-palette': inherited('normal', (v) => {
       const w = v.trim();
       if (/^(?:normal|light|dark)$/i.test(w)) return w.toLowerCase();

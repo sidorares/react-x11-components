@@ -15,6 +15,7 @@
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
+import { noteScrollTargetGroup } from '../scroll-markers.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
 import {
   AUTO,
@@ -3524,6 +3525,11 @@ export function applyDeclaration(
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const kept = passive.computed ? passive.computed(taken, ctx) : taken;
     style[key] = { ...style[key], [name]: kept };
+    // a scroll marker group, which a layout and a scroll look for from then
+    // on (`scroll-markers.ts`)
+    if (name === 'scroll-target-group' && kept === 'auto') {
+      noteScrollTargetGroup();
+    }
     if (name === 'offset-path') {
       const text = value.trim();
       style.offsetPathText = text === kept ? null : text;
