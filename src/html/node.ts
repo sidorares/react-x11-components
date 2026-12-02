@@ -116,6 +116,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  isQuirksDocument,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -2061,6 +2062,11 @@ export class HtmlViewNode extends Node {
   constructor(props: Record<string, unknown>, app: NtkApp) {
     super(ELEMENT, props, app);
     const ask = (request: ResourceRequest) => {
+      // a sheet a quirks-mode document asks for says so: its type is the
+      // network's to judge, and the network knows no document
+      if (request.kind === 'stylesheet' && isQuirksDocument(this.document)) {
+        request = { ...request, quirks: true };
+      }
       const named = this._sheetNamed.get(request.url);
       return (
         this._props().onResource?.(

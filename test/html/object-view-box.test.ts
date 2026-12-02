@@ -250,6 +250,22 @@ scripted(
 );
 
 scripted(
+  "a transition's image under paint containment is cut at its box, whatever its overflow",
+  async () => {
+    // CSS Containment 2, 3.4: paint containment cuts what a box draws at
+    // its overflow clip edge, a replaced element's picture among it, as
+    // WPT's css-view-transitions/object-view-box-new-image has it
+    const page = await scriptedPage(
+      fitPage('object-fit: none; object-position: 0 0; contain: paint'),
+    );
+    await page.until('ready');
+    assert.equal(await colourAt(page, 45, 45), '#ffffff');
+    assert.equal(await colourAt(page, 15, 15), '#00ff00');
+    page.result.unmount();
+  },
+);
+
+scripted(
   "a transition's image is cut by its own overflow, what its element drew past its border box with it",
   async () => {
     // #t is 40 by 40 and green, and draws a blue square past its right

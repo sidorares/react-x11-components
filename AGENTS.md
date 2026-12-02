@@ -5742,7 +5742,12 @@ closes a way out a DOM binding opens by accident:
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
-  standards document's.
+  standards document's. A stylesheet a quirks document asks for says so
+  (`ResourceRequest.quirks`), since the network that judges a sheet's type
+  knows no document: one of the page's own origin is a sheet whatever its
+  type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a
+  host is to judge differently in quirks mode is said on the request the
+  same way.**
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
@@ -6589,16 +6594,17 @@ closes a way out a DOM binding opens by accident:
   (`loadDelayed`, a form's submission). A frame sent on by its `src` is a
   push told up the same way (`_attributeStep`), but before its document has
   completely loaded, through its frame's `load` and its own `pageshow`
-  (`_framesLoading`, `frameShowing`), when it is a replace, as every browser
-  has it: **anything new that tells a frame's document has loaded keeps
-  `_framesLoading` true until its `load` is told**, or a page that sends a
-  frame on from its `onload` pushes an entry. **A step or a reload that loads
-  a frame's document again tells `navigateFrame` so** (`how`): an
-  `about:blank` takes the origin of the document that navigated it there
-  (`_blankInitiators`, HTML 7.4.2.2), and a step back to one is no such
-  navigation, so it keeps the origin it was made with (`_blankInitiated`).
-  Told as a navigation, a blank a page made was the origin of the frame that
-  called `history.back()`, and the page could not reach it.
+  (`_framesLoading`, which `frameLoaded` leaves after `shown`), when it is a
+  replace, as every browser has it: **anything new that tells a frame's
+  document has loaded keeps `_framesLoading` true until its `pageshow` is
+  told**, or a page that sends a frame on from its `onload` pushes an
+  entry. **A step or a reload that loads a frame's document again tells
+  `navigateFrame` so** (`how`): an `about:blank` takes the origin of the
+  document that navigated it there (`_blankInitiators`, HTML 7.4.2.2), and a
+  step back to one is no such navigation, so it keeps the origin it was made
+  with (`_blankInitiated`). Told as a navigation, a blank a page made was the
+  origin of the frame that called `history.back()`, and the page could not
+  reach it.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
@@ -8065,7 +8071,12 @@ parser's trees is not true here. Nine things are load-bearing.
   An attribute's value is no name: `ATTRIBUTE` scanned one for `name =`, and a
   CSS 2.1 test's `<meta content="… paragraph = 50px … paragraph = 50px …">` read as
   a repeated attribute, which took the page. Anything new it refuses is tried on
-  the CSS 2.1 suite first, since a wrong refusal is an empty document.
+  the CSS 2.1 suite first, since a wrong refusal is an empty document. What
+  starts with `<!` is a comment, a CDATA section or the doctype, its internal
+  subset and all (`DOCTYPE_DECL`), and anything else is refused: `<!CDATA[`
+  passed, which `responseXML` reads now (WPT's
+  `xhr/responsexml-non-well-formed`). None of CSS 2.1's 10,501 `.xht` files
+  has any other.
 - **A drawing at the top is drawn in its window.** `svg:root` fills it, and
   `drawingCut` cuts it to its box, since the overflow went to the viewport
   (`propagateOverflow`). `SvgView` takes the viewport from `naturalWidth`, 300 by
@@ -9195,6 +9206,9 @@ the box (`showsReplacedOverflow`), border radius and all, and the ink goes
 as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
 replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
 a page's `overflow: visible` is cut all the same.
+Paint containment cuts the picture whatever its `overflow` (CSS Containment
+2, 3.4), so `showsReplacedOverflow` asks it, and a view transition's image
+asks `showsReplacedOverflow` as an `<img>` does.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk

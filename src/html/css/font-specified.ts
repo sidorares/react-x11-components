@@ -397,13 +397,17 @@ function fontFeatureSettings(value: string): string | null | undefined {
   return out.join(', ');
 }
 
-/** `font-language-override`: `normal`, or a string, its trailing spaces
- *  left out. */
+/** `font-language-override`: `normal`, or a string of one to four
+ *  printable ASCII characters, an OpenType language tag (CSS Fonts 4,
+ *  3.8), its trailing spaces left out — as the cascade's grammar reads it
+ *  (`applyDeclaration`). */
 function fontLanguageOverride(value: string): string | null {
   const v = value.trim();
   if (v.toLowerCase() === 'normal') return 'normal';
   const s = readString(v);
-  if (!s || s.end !== v.length) return null;
+  if (!s || s.end !== v.length || !/^[\x20-\x7e]{1,4}$/.test(s.value)) {
+    return null;
+  }
   return stringText(s.value.replace(/ +$/, ''));
 }
 

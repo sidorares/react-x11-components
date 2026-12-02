@@ -2845,7 +2845,11 @@ export class HtmlNetwork {
         request.cors,
         module,
         request,
-      ).then((fetched) => (fetched ? resourceResult(fetched, kind) : null));
+      ).then((fetched) =>
+        fetched
+          ? resourceResult(fetched, kind, request.quirks ? page : null)
+          : null,
+      );
     };
   }
 
@@ -3525,6 +3529,35 @@ function answered(
   };
 }
 
+/**
+ * Whether a response is a stylesheet by its type (HTML 4.2.4, "process the
+ * linked resource"; Fetch 3.5, nosniff): `text/css`, or no type at all —
+ * one that is no MIME type, `oops`, being none — but under `nosniff`, which
+ * takes only `text/css`; and any type where a quirks-mode document asked
+ * for a sheet of its own origin, every hop of it (`quirksPage`). A sheet
+ * served as anything else is none: Acid3 links a page served as text/html,
+ * and its heading went red.
+ */
+function sheetTypeAllowed(
+  fetched: Fetched,
+  quirksPage: string | null,
+): boolean {
+  const type = MIME_TYPE.test(fetched.type) ? fetched.type : '';
+  if (type === 'text/css') return true;
+  const options = headerOf(fetched.headers ?? [], 'x-content-type-options');
+  if (options && /^\s*nosniff\s*(?:,|$)/i.test(options)) return false;
+  if (!type) return true;
+  if (!quirksPage) return false;
+  const origin = originOf(quirksPage);
+  return [...(fetched.through ?? []), fetched.url].every(
+    (url) => originOf(url) === origin,
+  );
+}
+
+/** A MIME type's essence, as `contentType` lowercases it (MIME Sniffing,
+ *  "parse a MIME type"): a type and a subtype of token code points. */
+const MIME_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/;
+
 /** What an `<object>` shows as a document of its own, with any XML that is
  *  no drawing: a drawing is an image as well. */
 const DOCUMENT_TYPES = /^(?:text\/html|text\/plain)$/;
@@ -3540,12 +3573,13 @@ const DOCUMENT_TYPES = /^(?:text\/html|text\/plain)$/;
 export function resourceResult(
   fetched: Fetched,
   kind: ResourceKind,
+  /** For a sheet a quirks-mode document asked for, the document's address
+   *  (`ResourceRequest.quirks`): one of its origin is a sheet whatever its
+   *  type. */
+  quirksPage: string | null = null,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
-    // a sheet served as anything but CSS is no sheet (HTML 4.2.4, "process
-    // the linked resource"; Chrome holds to it outside quirks mode): Acid3
-    // links a page served as text/html, and its heading went red
-    if (fetched.type && fetched.type !== 'text/css') return null;
+    if (!sheetTypeAllowed(fetched, quirksPage)) return null;
     return {
       kind: 'stylesheet',
       bytes: fetched.bytes,
