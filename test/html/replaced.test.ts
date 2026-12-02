@@ -6166,3 +6166,25 @@ for (const scale of [1, 2]) {
     },
   );
 }
+
+test("an inline svg of no height but a width, with a viewBox, takes its height from the viewBox's ratio", async () => {
+  // a 0 height beside a width is no natural height where the viewBox gives
+  // the ratio the two do not, as all three engines size it (WPT's
+  // svg-intrinsic-size-007 and -zero-img-and-object); a 0 width stays one,
+  // and a 0 height with no viewBox too
+  const svg = (id: string, attrs: string) =>
+    `<div><svg id="${id}" ${attrs} style="width:auto;height:auto;display:block"></svg></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      svg('tall', 'viewBox="0 0 1 1" width="100" height="0"') +
+      svg('wide', 'viewBox="0 0 2 1" width="100" height="0"') +
+      svg('flat', 'width="100" height="0"') +
+      svg('thin', 'viewBox="0 0 1 1" width="0" height="100"'),
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('tall'), [100, 100]);
+  assert.deepStrictEqual(size('wide'), [100, 50]);
+  assert.deepStrictEqual(size('flat'), [100, 0]);
+  assert.deepStrictEqual(size('thin'), [0, 100]);
+});
