@@ -24783,6 +24783,33 @@ test('a frame the parser made with nothing to load hears its load as it goes in,
   );
 });
 
+test("a form submitted into a frame whose first javascript: URL has not run lets the URL go, and the frame hears only the submission's document", async () => {
+  // WPT's jsurl-navigation-then-form-submit, as every engine has it
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0, r = [];' +
+      'onload = function () {' +
+      '  var f = document.createElement("iframe"); f.name = "t";' +
+      '  f.onload = function () { r.push(f.contentDocument.location.pathname);' +
+      '    setTimeout(function () { document.getElementById("out").textContent =' +
+      '      r.join("|") + " " + ran; }, 50); };' +
+      '  var form = document.createElement("form"); form.target = "t";' +
+      '  form.action = "go.html"; document.body.appendChild(form);' +
+      '  f.src = "javascript:parent.ran++, false"; document.body.appendChild(f);' +
+      '  form.submit(); };' +
+      '</script>',
+    { 'go.html': '<title>t</title>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '/dir/go.html 0',
+    logs.join('\n'),
+  );
+});
+
 test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
   // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
   // run, and the page's load waits for it (WPT's

@@ -50312,6 +50312,8 @@ export function installDom(
     };
     go(() => {
       cancelPlanned(s);
+      // and a frame's first `javascript:` URL still to run is let go
+      if (framed) call('framePlanned', framed.frame._id);
       call('loadDelayed', true);
       const plan: number = setTimer(
         () => {
