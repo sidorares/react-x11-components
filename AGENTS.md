@@ -1797,6 +1797,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+An `attr()` that names no namespace reads only an attribute in none
+(`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
+kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
+read as though it had none. **So a name set again in no namespace tells
+the host so** (`attrSpace` with `''`, from `setAttributeNS`), or the
+attribute keeps the namespace it was set in before.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
