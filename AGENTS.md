@@ -5742,7 +5742,12 @@ closes a way out a DOM binding opens by accident:
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
-  standards document's.
+  standards document's. A stylesheet a quirks document asks for says so
+  (`ResourceRequest.quirks`), since the network that judges a sheet's type
+  knows no document: one of the page's own origin is a sheet whatever its
+  type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a
+  host is to judge differently in quirks mode is said on the request the
+  same way.**
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays

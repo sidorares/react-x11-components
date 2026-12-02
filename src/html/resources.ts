@@ -62,6 +62,11 @@ export interface ResourceRequest {
    *  one imports — asked for only where the document's scripts run
    *  (`<Html scripts>`). */
   kind: 'image' | 'stylesheet' | 'font' | 'video' | 'audio' | 'script';
+  /** A stylesheet's: the document that asks for it is in quirks mode, where
+   *  one of its own origin is a sheet whatever type it is served as, but
+   *  under `nosniff` (HTML 4.2.4, "process the linked resource"; CSS
+   *  Cascade 5, 2.2, `@import`). */
+  quirks?: true;
   /**
    * A video's or an audio's: the type its `<source>` says it is
    * (`video/mp4`, `audio/mpeg`, and maybe its `codecs`), for a host that
