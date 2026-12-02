@@ -1205,6 +1205,16 @@ function highlightSets(candidates: readonly Candidate[]): {
   };
 }
 
+/** A highlight's own `text-decoration` as a style whose lines are its own
+ *  alone, or null for none: the ones the element's text is drawn with are
+ *  the element's to draw, and the highlight's computed style inherits them
+ *  as any style does. */
+function highlightDecoration(own: ComputedStyle): ComputedStyle | null {
+  const ruled = { ...own, underline: null, lineThrough: null };
+  decorate(ruled);
+  return ruled.underline || ruled.lineThrough ? ruled : null;
+}
+
 /** Whether a highlight's winning colour declaration sets anything: `''`
  *  for a `background` shorthand, which is taken as setting it. */
 function setsColour(value: string | null): boolean {
@@ -1264,11 +1274,15 @@ export interface SelectionStyle {
    *  it (a mix): what a highlight that inherits it works out again with its
    *  own colour (`highlightBackground`). Absent for any other. */
   backgroundWaits?: string;
-  /** A custom highlight's own `text-decoration`, as a style whose
-   *  `underline` and `lineThrough` are its lines and nothing it inherits:
-   *  drawn over the text it lights (`paintHighlightRules`). Null or absent
-   *  for none. */
+  /** A highlight's own `text-decoration`, a custom highlight's or the
+   *  selection's, as a style whose `underline` and `lineThrough` are its
+   *  lines and nothing it inherits: drawn over the text it lights
+   *  (`paintHighlightRules`). Null or absent for none. */
   decoration?: ComputedStyle | null;
+  /** A `::selection` that sets lines and no colour, at the root of its
+   *  chain: its colours are the palette's, as a selection no rule styles
+   *  is (CSS Pseudo 4, 3.3.1). */
+  palette?: boolean;
   /** A custom highlight's own `text-shadow`, with the colour a shadow in
    *  `currentColor` takes: cast from the text it lights
    *  (`paintHighlightShadows`). Null or absent for none. */
@@ -9419,9 +9433,19 @@ export class Cascade {
     const candidates: Candidate[] = [];
     this._matchInto(index, el, candidates);
     candidates.sort(byCascade);
-    const { color, background } = highlightSets(candidates);
-    if (!color && !background) return parent;
+    const { color, background, decorated } = highlightSets(candidates);
+    if (!color && !background && !decorated) return parent;
     const own = this._computeStyle(el, style, false, candidates);
+    const decoration = decorated
+      ? highlightDecoration(own)
+      : (parent?.decoration ?? null);
+    if (!color && !background) {
+      // lines and no colour: the colours are where the parent had them,
+      // and the palette's at the root of the chain, as no rule set either
+      return parent
+        ? { ...parent, decoration }
+        : { color: null, background: null, palette: true, decoration };
+    }
     const ink = color ? own.color : (parent?.color ?? null);
     return {
       color: ink,
@@ -9430,6 +9454,7 @@ export class Cascade {
         parent,
         ink ?? style.color,
       ),
+      decoration,
     };
   }
 
@@ -9473,15 +9498,9 @@ export class Cascade {
       highlightSets(candidates);
     if (!color && !background && !decorated && !shadowed) return parent;
     const own = this._computeStyle(el, style, false, candidates);
-    let decoration = parent?.decoration ?? null;
-    if (decorated) {
-      // its own lines alone: the ones the element's text is drawn with are
-      // the element's to draw, and the highlight's computed style inherits
-      // them as any style does
-      const ruled = { ...own, underline: null, lineThrough: null };
-      decorate(ruled);
-      decoration = ruled.underline || ruled.lineThrough ? ruled : null;
-    }
+    const decoration = decorated
+      ? highlightDecoration(own)
+      : (parent?.decoration ?? null);
     let shadow = parent?.shadow ?? null;
     if (shadowed) {
       shadow = own.textShadow?.length

@@ -265,6 +265,40 @@ test('CSS.supports() takes every property a browser knows and every colour a col
   assert.deepEqual(out, [...Array(14).fill(true), false, false, false]);
 });
 
+test("a background's or a border's relative colour of rgb() or hsl() is kept as written, as color's is, and computes as one", async () => {
+  // CSS Color 5, 4: WPT's color-valid-contrast-color-function and
+  // color-computed-contrast-color-function. Read as the legacy colour it
+  // came to, `rgb(from contrast-color(blue) r g b)` was `rgb(255, 255,
+  // 255)` in the style, and computed so, and one from `currentcolor` was
+  // refused
+  const out = await inPage(
+    '<div id="e" style="color: rgb(0, 128, 0)"></div>',
+    `var e = document.getElementById('e'); var r = [];
+     for (var v of ['rgb(from contrast-color(blue) r g b)',
+                    'hsl(from red h s l)',
+                    'rgb(from currentcolor r g b)',
+                    'rgb(255 0 0)']) {
+       e.style.backgroundColor = '';
+       e.style.backgroundColor = v;
+       r.push(e.style.backgroundColor, getComputedStyle(e).backgroundColor);
+     }
+     e.style.borderTopColor = 'rgb(from red r g b)';
+     r.push(e.style.borderTopColor);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(from contrast-color(blue) r g b)',
+    'color(srgb 1 1 1)',
+    'hsl(from red h s l)',
+    'color(srgb 1 0 0)',
+    'rgb(from currentcolor r g b)',
+    'color(srgb 0 0.501961 0)',
+    'rgb(255, 0, 0)',
+    'rgb(255, 0, 0)',
+    'rgb(from red r g b)',
+  ]);
+});
+
 test('a grouping rule takes rules in and gives them up, and the page is styled by them', async () => {
   // CSSOM 6.4.2: `insertRule` and `deleteRule` on `@media` and on a style
   // rule that nests, where both threw (WPT's CSSGroupingRule-insertRule)

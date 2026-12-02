@@ -18,6 +18,7 @@ import {
   splitValue,
 } from './values.js';
 import type { UnitContext } from './values.js';
+import { LIGHT_DARK, lightDark } from './color.js';
 
 /** One component of a syntax: a type or an ident, and its multiplier. */
 interface Component {
@@ -185,7 +186,17 @@ function matchesComponent(value: string, c: Component): boolean {
     case 'resolution':
       return RESOLUTION.test(value);
     case 'color':
-      return parseColor(value) !== null;
+      // a `light-dark()` of two colours is one (CSS Color 5, 7), which the
+      // cascade picks a branch of by the scheme: an `attr()` typed as a
+      // colour took the background a page wrote so for none
+      return (
+        parseColor(value) !== null ||
+        (LIGHT_DARK.test(value) &&
+          (['light', 'dark'] as const).every((scheme) => {
+            const picked = lightDark(value, scheme);
+            return picked !== null && parseColor(picked) !== null;
+          }))
+      );
     case 'url':
       return /^url\(/i.test(value) || /^src\(/i.test(value);
     case 'image':

@@ -1665,6 +1665,26 @@ test('an attribute in a cycle of attr()s has no value, whatever fallbacks the cy
   assert.strictEqual(width('none'), 6, 'no cycle: the fallback inside');
 });
 
+test('an attr() typed as a colour takes a light-dark() of two colours, which the scheme picks a branch of', async () => {
+  // CSS Color 5, 7: WPT's attr-all-types. `<color>` was what parseColor
+  // read, which takes no light-dark(), and the background was none
+  const { node } = await render(
+    '<body style="margin:0"><style>div{height:5px}' +
+      ' #a{background-color:attr(data-c type(<color>))}' +
+      ' #b{background-color:attr(data-c type(<color>), #00ff00)}</style>' +
+      '<div id="a" data-c="light-dark(#333b3c, #efefec)"></div>' +
+      '<div id="b" data-c="light-dark(#333b3c, 3px)"></div></body>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('a')['background-color'], 'rgb(51, 59, 60)');
+  assert.strictEqual(
+    style('b')['background-color'],
+    'rgb(0, 255, 0)',
+    'a branch that is no colour: the fallback',
+  );
+});
+
 test("env() is the user agent's variable, its fallback where there is none, and invalid at computed-value time with neither", async () => {
   // CSS Environment Variables 1: a substitution as var() is, of what the
   // user agent defines — a safe area's inset, nothing on a desktop's

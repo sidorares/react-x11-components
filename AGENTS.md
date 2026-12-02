@@ -4469,6 +4469,11 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+What `el.style` keeps of a relative colour is what was written, whichever
+function names it (`colorSpecified`): read as the legacy colour an `rgb()`
+or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
+b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
+from `currentcolor` was refused.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -9860,6 +9865,14 @@ has): drawn unbroken, it ran through every descender, and every reftest
 that draws a highlight's underline as an element's failed by them.
 **Anything new that draws a highlight's rules draws them as
 `paintTextRules` draws the element's.**
+A `::selection` draws its `text-decoration` as a custom highlight does,
+over them all (`selectionStyle` keeps a `decoration` as `highlightStyle`
+does, and `paintHighlightRules` takes the selection last). A rule that sets
+lines and no colour leaves the colours a paired default's (3.3.1): at the
+root of its chain the style says `palette`, and `paintSelection` fills the
+palette's band there, where a style with no background drew none. **Anything
+that reads a selection's colours where its style is not null asks
+`palette` first.**
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -10659,7 +10672,10 @@ element is in `PaintOptions.captured`, never `lifted`**: `lifted` is the
 macOS presenter's, and a top-layer box inside a captured element is
 skipped with it. **The tree's animations run on the transition's own
 `AnimationTimeline`**, which the document's frames never see; the
-transition arms its own frame and builds again at it. **A new image is
+transition arms its own frame and builds again at it, and again where a
+paint finds a new element placed otherwise than its group was styled from
+(`_newElementsMoved`, 7.8), since a script that turns one restyles it in
+place and lays nothing out. **A new image is
 painted straight onto the context where it is drawn at its size**: a
 picture of it on a surface rounds a faded element a level off, which a
 reference drawn directly does not. And **a named element is a stacking
