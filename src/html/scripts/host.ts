@@ -2183,6 +2183,7 @@ const NODE_READS = new Set([
   'blur',
   'viewScroll',
   'viewScrollTo',
+  'viewFragmentShown',
   'activate',
   'atViewport',
   'clientBox',
@@ -10692,6 +10693,12 @@ export class DomHost {
       // `:target` and seeks the text directives there (`fragmentShown`)
       case 'fragmentShown':
         this._seams.handle.fragmentShown?.(text(a));
+        return null;
+      // and a frame's document of this realm's with no realm of its own,
+      // told the view that draws it (`_op`), and none where none does:
+      // that view's `:target` is what a snap container in it lines up
+      case 'viewFragmentShown':
+        if (this._opView) this._handle.fragmentShown?.(text(b));
         return null;
       case 'setLocation': {
         const to = text(a);
