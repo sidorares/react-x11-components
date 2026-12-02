@@ -6973,6 +6973,14 @@ function barsPlace(
   scroller: Box,
   root: Box,
 ): { after?: Box; flow?: Box } | null {
+  // one that is a stacking context of its own paints them in it, over all
+  // it holds and under its opacity, its filter, its mask and the like, which
+  // are its group's, as Chrome draws them: two scrollers at `opacity: 0`
+  // showed their thumbs (WPT's `deferred-timeline-composited`)
+  if (scroller !== root && stacksLayers(scroller)) {
+    const own = STACKED.get(scroller);
+    return own?.length ? { after: own[own.length - 1] } : { flow: scroller };
+  }
   // the stacking context it is painted in
   let context: Box | null = null;
   for (let at = scroller.parent; at; at = at.parent) {
@@ -7071,6 +7079,10 @@ function paintScrollBars(
       fixed = true;
     }
     if (box.boundsY === Infinity) continue;
+    // nothing a box faded to nothing holds is drawn, its bars no more than
+    // the rest: its group is never painted, and its bars never reached the
+    // place in it `arrangeBars` gives them
+    if (box.style.opacity <= 0) continue;
     if (
       !turned &&
       !inDamage(

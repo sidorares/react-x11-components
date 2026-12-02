@@ -8,6 +8,7 @@ import {
   cleanup,
   expectPixel,
   fireEvent,
+  pixelAt,
   renderX11,
   screen,
   userEvent,
@@ -2030,6 +2031,32 @@ metric(
     await expectPixel(result.ctx, 95, 4, '#0000ff', {
       message: 'and under the box painted after it',
     });
+  },
+);
+
+metric(
+  'a scroll container that is a stacking context paints its bars in its group, faded with what it scrolls, and none at opacity 0',
+  async () => {
+    // under its opacity, as Chrome draws them: two scrollers at opacity 0
+    // showed their thumbs (WPT's deferred-timeline-composited)
+    const { result } = await renderScrolled(
+      '<style>body{margin:0}.s{overflow:auto;width:100px;height:100px}' +
+        '.tall{height:400px;background:#ff0000}</style>' +
+        '<div class="s" style="opacity:0"><div class="tall"></div></div>' +
+        '<div class="s" style="opacity:0.5;margin-top:20px">' +
+        '<div class="tall"></div></div>',
+      300,
+    );
+    await expectPixel(result.ctx, 95, 16, '#ffffff', {
+      message: 'no thumb over the one faded to nothing',
+    });
+    // the thumb faded with the red under it: drawn after the group, at its
+    // full shade over the faded red, it took the red to 191
+    const [r, g, b] = await pixelAt(result.ctx, 95, 136);
+    assert.ok(
+      Math.abs(r - 223) <= 2 && g > 100 && g < 135 && Math.abs(g - b) <= 2,
+      `faded with the group: ${[r, g, b]}`,
+    );
   },
 );
 
