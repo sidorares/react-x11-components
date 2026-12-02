@@ -297,6 +297,43 @@ metric(
 );
 
 metric(
+  "the UA's look is a paired default: an author's ::target-text that sets its colour or its background alone takes both of the UA's away",
+  async () => {
+    // CSS Pseudo 4, 3.3.1: a background alone leaves the text the colour
+    // it was, where MarkText drew over it (WPT's
+    // custom-highlight-painting-below-target-text), and a colour alone is
+    // over no Mark
+    const page = (rule: string) =>
+      '<style>body { margin: 0; font: 20px/30px sans-serif; color: #0000ff }' +
+      ` p { margin: 0 } ${rule}</style>` +
+      '<p id="t">one two three</p>' +
+      '<p id="bg">one <span style="background-color: #00ff00">two</span> three</p>' +
+      '<p id="ink">one <span style="color: #ff0000">two</span> three</p>';
+    const options = { baseUrl: 'https://x.test/p#:~:text=two' };
+    const back = await render(
+      page('::target-text { background-color: #00ff00 }'),
+      300,
+      options,
+    );
+    assert.equal(
+      await differing(back.result, view(back.node), 't', 'bg'),
+      0,
+      'the background, under the text in its own colour',
+    );
+    const ink = await render(
+      page('::target-text { color: #ff0000 }'),
+      300,
+      options,
+    );
+    assert.equal(
+      await differing(ink.result, view(ink.node), 't', 'ink'),
+      0,
+      'the colour, over no Mark',
+    );
+  },
+);
+
+metric(
   "the text of an element in one an author's ::target-text styles inherits that look, and not the UA's",
   async () => {
     const source = LINES.replace(

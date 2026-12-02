@@ -157,6 +157,17 @@ export function containingGroups(
   return out;
 }
 
+/** How many live transitions draw each element as their new state: one
+ *  such is a grouping element whatever its name has come to since (CSS View
+ *  Transitions 1, 3.5, an element "captured in a view transition"), so a
+ *  `transform-style: preserve-3d` on it is flattened (`preserves3d`). */
+const CAPTURED_NEW = new WeakMap<Element, number>();
+
+/** Whether a live view transition draws an element as its new state. */
+export function capturedAsNew(el: Element | null | undefined): boolean {
+  return !!el && CAPTURED_NEW.has(el);
+}
+
 export class ViewTransitionRun {
   /** The element it was started on (CSS View Transitions 2, 2.2), whose
    *  subtree its names are found in and whose box its tree is hung in; null
@@ -215,11 +226,32 @@ export class ViewTransitionRun {
     this.held = null;
   }
 
+  /** The elements it holds as captured from its going live to its end
+   *  (`capturedAsNew`). */
+  private _holding: Element[] = [];
+
+  /** Its tree drawn: its new elements held as captured until it ends. */
+  goLive(): void {
+    this.phase = 'live';
+    for (const entry of this.entries.values()) {
+      const el = entry.el;
+      if (!el) continue;
+      CAPTURED_NEW.set(el, (CAPTURED_NEW.get(el) ?? 0) + 1);
+      this._holding.push(el);
+    }
+  }
+
   dispose(): void {
     this.release();
     for (const entry of this.entries.values()) {
       entry.old?.surface?.destroy?.();
     }
+    for (const el of this._holding) {
+      const n = (CAPTURED_NEW.get(el) ?? 1) - 1;
+      if (n > 0) CAPTURED_NEW.set(el, n);
+      else CAPTURED_NEW.delete(el);
+    }
+    this._holding = [];
   }
 }
 

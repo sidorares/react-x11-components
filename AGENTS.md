@@ -8328,7 +8328,13 @@ copy makes a `<clipPath>` of the path under an id no document can name. An
 element whose `style` or `clip-path` attribute holds a shape is resolved
 whether a rule reaches it or not (`clipsToShape`). A circle's edge in the
 harness differs from a filled circle's, since ntk's clip mask is the in-process
-server's trapezoids; that is the harness, not this.
+server's trapezoids; that is the harness, not this. **A presentation
+attribute's bare number is a length** (`svgAttributeLengths`), as Chromium's
+SVG attribute mode and Gecko's unitless lengths take one wherever a length
+goes: read as CSS, `clip-path="inset(0 50 0 0)"` was no value and clipped
+nothing. Anything new that reads a length-taking presentation attribute as a
+declaration goes through it, as the `clip-path` attribute and
+`SVG_LENGTH_HINTS` do, and never one whose numbers are numbers.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
@@ -9818,6 +9824,13 @@ its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
 inline box's background has: a width rounded up from a rounded left ran a
 column past the same text's background in a span, and every reftest that
 draws a highlight's reference as one failed by that column.
+A highlight's underline is the element's own in all but its style, so it
+leaves out the glyphs it crosses by the text's `text-decoration-skip-ink`
+(`paintHighlightRules` hands `paintRunRules` the gaps the element's rule
+has): drawn unbroken, it ran through every descender, and every reftest
+that draws a highlight's underline as an element's failed by them.
+**Anything new that draws a highlight's rules draws them as
+`paintTextRules` draws the element's.**
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -9840,6 +9853,11 @@ commits and tells the host the fragment it went to, directive and all
 long as the document is that one. **Anything new that moves the page's
 document to a fragment of itself tells `fragmentShown`**, or `:target` and
 `::target-text` stay at the fragment it was loaded with.
+The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
+3.3.1): where an author's rule sets the colour or the background, both of
+the UA's go (`highlightStyle`, at the root of the chain), so a background
+alone leaves the text in the colour of what is under it — a custom
+highlight's, or the element's — where `MarkText` drew over it.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -10625,6 +10643,11 @@ descendants, which another context paints — an inline one as well, which
 way an inset moves one: a capture of the block around it leaves its text
 out, and a capture of it paints that text alone. Its border box is its
 fragments' (`_borderRect`), since an inline box keeps no rect.
+**It is a grouping element as well**, which flattens its
+`preserve-3d` (`preserves3d`), and so is the element a live transition
+draws as its new state, whatever its name has come to since
+(`capturedAsNew`): a new image is one picture, and what it holds is not
+sorted into a 3D rendering context outside it.
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
@@ -10764,9 +10787,12 @@ document focuses it and core runs `defaultKeyDown` on the focused node
 alone: `scrollForKey` chains from the focused link or the last press out
 to the pane. And **a container's bars are painted at its place in the
 paint order** (`arrangeBars`): after the last of its stacking context's
-layers that it holds, or after that context's flow where it holds none,
-so the positioned boxes it holds are under them and what is painted after
-it is over them, as Chrome draws them. A container that is no stacking
+layers that it holds, or after that context's flow where it holds none —
+or after the flow of the layer it is in, a positioned box that is no
+stacking context, which paints it after the context's flow and painted what
+it scrolls over its bars there — so the positioned boxes it holds are under
+them and what is painted after it is over them, as Chrome draws them. A
+container that is no stacking
 context is painted in its context's flow passes, and nothing of its own
 paints after what it scrolls, which is why the place is worked out before
 the paint and not taken from it. One in a frame of a writing mode, in the

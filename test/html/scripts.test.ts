@@ -8886,6 +8886,44 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   );
 });
 
+test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML parses XML', async () => {
+  // HTML 8.5: both run HTML's fragment parsing algorithm whatever the
+  // document, so markup that is no well-formed XML is read; read as XML,
+  // `customelementregistry` with no value threw (WPT's
+  // scoped-custom-element-registry-customelementregistry-attribute-in-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var b = f.contentDocument.body, r = [];' +
+      '  b.setHTMLUnsafe("<a-b customelementregistry><br></a-b>");' +
+      '  var ab = b.querySelector("a-b");' +
+      '  r.push(ab.customElementRegistry, ab.namespaceURI, b.querySelectorAll("br").length);' +
+      '  b.setHTMLUnsafe("<c-d></c-d>");' +
+      '  r.push(b.querySelector("c-d").customElementRegistry === f.contentWindow.customElements);' +
+      '  b.setHTML("<p>one<p>two");' +
+      '  r.push(b.querySelectorAll("p").length);' +
+      '  try { b.innerHTML = "<p>"; r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|http://www.w3.org/1999/xhtml|1|true|2|SyntaxError',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
@@ -18684,6 +18722,36 @@ metric(
     assert.equal(await differing(doc, 't1', 'r1'), 0, 'the underline');
     assert.equal(await differing(doc, 't2', 'r2'), 0, 'the line through');
     assert.equal(await differing(doc, 't3', 'r3'), 0, 'the shadow');
+  },
+);
+
+metric(
+  "a highlight's underline leaves out the glyphs it crosses as the element's does, by the text's text-decoration-skip-ink",
+  async () => {
+    // WPT's custom-highlight-painting-019 and -text-decoration-001: the
+    // element's own underline broke under each descender, and the one a
+    // ::highlight() drew ran through them
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px serif } p { margin: 0 }' +
+        ' ::highlight(lines) { text-decoration: underline #008000 2px }' +
+        ' #r1, #r2 { text-decoration: underline #008000 2px }' +
+        ' #t2, #r2 { text-decoration-skip-ink: none }</style>' +
+        '<p id="t1">gypsy jumps</p><p id="r1">gypsy jumps</p>' +
+        '<p id="t2">gypsy jumps</p><p id="r2">gypsy jumps</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 11); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'cut by the glyphs');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'whole where none');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
   },
 );
 

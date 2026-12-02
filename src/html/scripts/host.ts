@@ -15871,14 +15871,21 @@ export class DomHost {
    * `<title>` their text with its character references read; anywhere
    * else, nodes. `next/script` sets an inline script's source as its
    * `innerHTML`, and yahoo.com's had `s<e` in it, which parsed as markup
-   * cut the script off at a tag.
+   * cut the script off at a tag. In an XML document `innerHTML` and its
+   * kin read XML (`_parseXml`); `setHTMLUnsafe` and `setHTML`, which say
+   * `declarative`, are HTML's fragment parsing in any document (HTML 8.5).
    */
   private _parseIn(
     context: AnyNode | null,
     markup: string,
     declarative = false,
   ): ChildNode[] {
-    if (context && anyXmlDocuments() && this._xml.has(this._ownerOf(context))) {
+    if (
+      !declarative &&
+      context &&
+      anyXmlDocuments() &&
+      this._xml.has(this._ownerOf(context))
+    ) {
       return this._parseXml(context, markup);
     }
     const name =

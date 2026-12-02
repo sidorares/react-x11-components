@@ -6995,7 +6995,15 @@ function barsPlace(
       }
     }
   }
-  return last ? { after: last } : { flow: context };
+  if (last) return { after: last };
+  // a container in a layer that is no stacking context — a positioned box
+  // of `z-index: auto` — is painted in that layer's flow, after the
+  // context's, so its bars go after that flow: after the context's, the
+  // layer painted what it scrolls over them
+  for (let at = scroller.parent; at && at !== context; at = at.parent) {
+    if (layers.includes(at)) return { flow: at };
+  }
+  return { flow: context };
 }
 
 /** Paint the bars of containers whose place in the paint order this is. */
@@ -21361,6 +21369,19 @@ function paintHighlightRules(
   for (const each of lit) {
     for (const line of lines) {
       for (const { text, laid } of highlightRuled(line, each, skip)) {
+        // an underline leaves out the glyphs it crosses as the element's
+        // own does, by the text's own `text-decoration-skip-ink`: drawn
+        // unbroken, it ran through every descender the element's skipped
+        const natural = text.layout.lines[text.layoutLine];
+        const gaps: InkGaps | undefined =
+          rules === 'under' && natural
+            ? (top, thickness, first, last) => {
+                const box = textBoxIn(text, first.start, last.end);
+                return !box || skipsInk(box)
+                  ? inkGapsOf(natural, top, thickness)
+                  : null;
+              }
+            : undefined;
         paintRunRules(
           ctx,
           laid,
@@ -21368,6 +21389,8 @@ function paintHighlightRules(
           text.drawY + dy,
           scale,
           rules,
+          undefined,
+          gaps,
         );
       }
     }
