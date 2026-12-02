@@ -5472,9 +5472,13 @@ closes a way out a DOM binding opens by accident:
   not prepared, a nonce is not hidden, what blocked rendering still does, and
   a custom element is told `connectedMoveCallback`, or a disconnection and a
   connection where its definition has none. It is the same `_put` as an
-  insert, so the records are an insert's. **Anything new that `_childList` or
-  `_connected` does for a node that goes or comes asks `_moving` first**, and
-  does it only where a move is meant to: a hover is, and a focus is not.
+  insert, so the records are an insert's, each marked as a move's
+  (`markMove`), and what `<Html>` does for a record of nodes taken out asks
+  `isMove` first: a moved element keeps its transitions and its animations,
+  where `_takenOut` cancels a removed one's. **Anything new that `_childList`
+  or `_connected` does for a node that goes or comes asks `_moving` first**,
+  and anything new a view does for one asks `isMove`, and does it only where
+  a move is meant to: a hover is, and a focus is not.
 - **What an `<img>` came to is `<Html>`'s to tell, in the document and out
   of it** (`askImage`, `_watchImage`, `imageState`). `new Image()` is how a
   page preloads and how it tests for a format: Apple's product pages hold
@@ -8674,7 +8678,10 @@ CSS Transitions 1, 3; CSS Animations 1, 3): each of it and of all it holds
 is cancelled, and one put back, in the same place or under another parent,
 starts from no style, as one new to the document does, so a transition of a
 moved element goes straight to its end. The mark is the style the tree had
-for it (`_movedOut`), which is gone once it is styled again. And a
+for it (`_movedOut`), which is gone once it is styled again. A move's records
+(`isMove`, `moveBefore`) take out nothing of the kind, and every
+`dom/nodes/moveBefore` test that keeps an animation running fails where they
+do. And a
 `::before` or an `::after` that comes to generate no box, `content: none`,
 has its transitions cancelled, as one of an element not displayed does.
 

@@ -178,6 +178,7 @@ import {
   keepQuirks,
   setQuirksDocument,
   styleIsCss,
+  markMove,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -12100,14 +12101,17 @@ export class DomHost {
     previous: AnyNode | null,
     next: AnyNode | null,
   ): void {
-    this._tell(parent, {
+    const change: HtmlChange = {
       type: 'childList',
       target: parent,
       addedNodes: added,
       removedNodes: removed,
       previousSibling: previous,
       nextSibling: next,
-    });
+    };
+    // what a move takes out keeps its transitions and animations
+    if (this._moving) markMove(change);
+    this._tell(parent, change);
     if (removed.length) {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
