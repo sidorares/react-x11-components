@@ -12183,6 +12183,11 @@ export class HtmlViewNode extends Node {
     return this._focus.element;
   }
 
+  /** Whether the focus shows, `:focus-visible` (`setFocus`). */
+  get focusShows(): boolean {
+    return !!this._focus.element && this._focus.visible;
+  }
+
   /**
    * The focus moved: `element`'s widget took it, or, given null, no widget
    * of this document holds it now — it went to something else in the
@@ -24007,6 +24012,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.follow?.x !== q.follow?.x ||
       p.follow?.y !== q.follow?.y ||
       p.range?.key !== q.range?.key ||
+      p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
       !sameBare(p.bare, q.bare)
     ) {
@@ -24598,13 +24604,21 @@ function lineBands(
         const rows = ink
           ? selectionRows(line, text, natural)
           : { y: line.y, height: line.height };
-        for (const band of bandsFor(
-          text.layout,
-          natural,
-          offsets,
-          layoutOffsetOf(text, a),
-          layoutOffsetOf(text, b, true),
-        )) {
+        // a range of nothing but the spaces the line hangs has no run to
+        // measure, and a line's bands answer one with a sliver at its
+        // start: they are the hung spaces' alone, below
+        const start = layoutOffsetOf(text, a);
+        const bands =
+          text.hung?.length && start >= text.hung[0].at
+            ? []
+            : bandsFor(
+                text.layout,
+                natural,
+                offsets,
+                start,
+                layoutOffsetOf(text, b, true),
+              );
+        for (const band of bands) {
           let left = band.x;
           let right = band.x + band.width;
           if (ends) {

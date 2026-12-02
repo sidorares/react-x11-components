@@ -1930,6 +1930,10 @@ export function makeHtmlHandle(
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
+    focusState: () => ({
+      element: nodeRef.current?.focusedElement ?? null,
+      visible: nodeRef.current?.focusShows ?? false,
+    }),
     pointerDrawn: () => nodeRef.current?.pointerDrawn() ?? null,
     embedRendered: (element) => nodeRef.current?.embedRendered(element) ?? null,
     lazyNear: (element) => nodeRef.current?.lazyNear(element) ?? null,

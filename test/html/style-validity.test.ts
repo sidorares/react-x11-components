@@ -583,3 +583,43 @@ test('a document in quirks mode takes a bare number for a length where the unitl
   assert.deepEqual(standards.slice(0, 5), ['CSS1Compat', '', '', '3', '0']);
   assert.notEqual(standards[5], '40');
 });
+
+test("a legacy name alias is its property's under either name, and written under the standard one", async () => {
+  // CSS Cascade 5, 3.3: the `-webkit-` names of flex layout and the grid
+  // gaps' old names are their properties at parse time, where `el.style`
+  // kept each a declaration of its own (WPT's `webkit-aliases`,
+  // `legacy-gap-aliases-001`)
+  const pairs = [
+    ['-webkit-align-content', 'align-content'],
+    ['-webkit-flex', 'flex'],
+    ['-webkit-flex-flow', 'flex-flow'],
+    ['-webkit-order', 'order'],
+    ['grid-gap', 'gap'],
+    ['grid-row-gap', 'row-gap'],
+  ];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var out = ${JSON.stringify(pairs)}.map(function (p) {
+      var e = document.createElement('div');
+      e.style.setProperty(p[0], 'inherit');
+      var read = [e.style.getPropertyValue(p[0]), e.style.getPropertyValue(p[1]), e.style.cssText];
+      e = document.createElement('div');
+      e.style.setProperty(p[1], 'var(--w)');
+      read.push(e.style.getPropertyValue(p[0]));
+      e = document.createElement('div');
+      e.setAttribute('style', p[0] + ': var(--v)');
+      read.push(e.style.getPropertyValue(p[1]));
+      return read;
+    });
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  pairs.forEach(([old, name], i) =>
+    assert.deepEqual(
+      out[i],
+      ['inherit', 'inherit', `${name}: inherit;`, 'var(--w)', 'var(--v)'],
+      old,
+    ),
+  );
+});
