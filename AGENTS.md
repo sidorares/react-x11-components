@@ -1180,6 +1180,10 @@ read**: Node's zlib takes a dictionary for Zstandard and passes over the one
 it is handed for Brotli, so `dcb` is offered only where a probe finds Brotli
 reading one (`codings`), and a server's every `dcb` answer would otherwise
 be a network error. With no `URLPattern` (Node before 23.8) nothing is kept.
+A `<link rel=compression-dictionary>` is a request of the document's like
+any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
+brought is a dictionary only where the network keeps it as one, so nothing
+in the realm says what a dictionary is.
 
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
@@ -2736,6 +2740,21 @@ makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
 
+**An ideographic space a line may end on is a space to the engine**
+(`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
+end hang as white space does, but for `pre` and `break-spaces`, and an
+engine hangs a space and a tab alone, so a line of ideographs broke before
+the U+3000 it ends with. Each run of them, with the spaces between them, is
+handed over as spaces in a run of its own, letter spaced to come to their
+width, and marked (`IdeographicRun`). Three things are load-bearing. **The
+whole sequence is one run**: an engine hangs the white space of a line's
+last run alone, and spaces of another spacing are a run apart. **What reads
+a run's text for U+3000 reads it before `linesOf` swaps it**, as
+`spacingTrimmed` and `autospaced` do, and what reads hung spaces after it
+asks the mark (`keptAtEnd`), since they hang whatever the white space. And
+**the swap is the engine's alone**: the box's text, which a copy and a
+selection read, keeps the ideographic spaces.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
@@ -2880,6 +2899,17 @@ address and the policy its owner had as it made the worker
 a dedicated one's and a shared one's, went with the page's address as it
 was loaded and the default policy, whatever a `<meta>`, a header or
 `replaceState` said since.
+
+**A URL's credentials go beside the request, never in its URL**
+(`PageRequest.userinfo`, which `XMLHttpRequest` hands over from what
+`open()` was given): no `Request` takes a URL that has them, and no network
+seam is handed one. `_hops` sends them only where a 401 asks, once, as
+Fetch's authentication fetch does, and keeps what got past it as an
+authentication entry (`AUTH_ENTRIES`, in memory alone) that a request under
+the same directory with no credentials of its own sends from the start.
+**Anything new that sends a page's request with credentials of a URL hands
+them on as `userinfo`**, and a service worker hears none of them
+(`_forWorker`).
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
@@ -4556,6 +4586,10 @@ and no more (`LATE`): valid UTF-8 whose first byte past ASCII is past the
 first kilobyte is UTF-8, which WPT's text-box-trim tests draw a █ with, and
 UTF-8 from the start is not, which `encoding-detection/utf-8.html` holds; and
 a best score of nothing or less is no detection, or that █ is windows-1251.
+**But a local file that is valid UTF-8 is UTF-8 from its first byte**
+(`localUtf8`), as Chrome and Firefox read a `file:` page: so **anything new
+that sniffs a document's bytes hands on its URL**, or a page written by hand
+with no `<meta charset>` has its every arrow read as `â†'`.
 
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
@@ -9816,7 +9850,11 @@ window's alone (`liftableBox`'s `within`): in a parent's layer it would be
 seen in the parent's plane, which a perspective outside the parent does not
 move with. A box that shows its back under `backface-visibility: hidden` in
 any frame stays the document's, since a layer draws the back the document
-leaves undrawn. And the boxes a tree turns out of the plane are found by a
+leaves undrawn. So does a box that holds a 3D rendering context or is
+sorted in one (`preserves3d`, `threeDParent`): a layer is a flat picture of
+the box turned whole, which sorts nothing by depth and hides no back its
+turn shows, and a card whose `preserve-3d` box turned round on one showed
+its front mirrored. And the boxes a tree turns out of the plane are found by a
 walk, once a tree and only where the builder saw one (`BoxTree.tilted`);
 a restyle in place that turns a box in or out sets the flag and drops what
 was found (`_tiltedKept`). **Anything new that can turn a box out of the

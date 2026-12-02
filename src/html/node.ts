@@ -529,6 +529,7 @@ import {
   boundsAfterMove,
   inkAfterMove,
   clipFor,
+  clipsFor,
   clipsOverflow,
   computePaintBounds,
   drawingOverflows,
@@ -568,6 +569,7 @@ import {
   releaseRetained,
   retainedForegroundState,
   RETAIN_DIRTY_MOST,
+  OUT_OF_FLOW_REACH,
   pathClips,
   queryChildIndex,
   selectedPieces,
@@ -13049,9 +13051,19 @@ export class HtmlViewNode extends Node {
       }
     }
 
-    // what each box drew before, to be repainted with what it draws after
+    // what each box drew before, to be repainted with what it draws after —
+    // but for one that drew nothing, all it holds hidden or faded out, and
+    // draws nothing after either: a slide deck keeps every slide but one
+    // `visibility: hidden` over the one shown, and a sparkle running on a
+    // hidden slide's `::after`, the size of the slide, repainted the slide
+    // shown at every frame for no pixel
     const inks: Rect[] = [];
+    const unseen = new Set<Box>();
     for (const box of inked) {
+      if (drawsNothing(box)) {
+        unseen.add(box);
+        continue;
+      }
       const ink = this._inkOf(box);
       if (ink) inks.push(ink);
     }
@@ -13144,9 +13156,11 @@ export class HtmlViewNode extends Node {
     // (`heldByClip`): a mail page's spinner turns at the foot of its
     // message list, a scroller far shorter than the list, and its every
     // frame laid the whole page out again for an end it could not reach.
+    // And a box out of the flow reaches as far as the document counts it
+    // (`heightReach`), where its shadow is ink and no overflow.
     let relayout = false;
     for (const [box, was] of moved) {
-      const before = heldByClip(box) ? -Infinity : inkBottom(box);
+      const before = heldByClip(box) ? -Infinity : heightReach(box, tree);
       retranslate(box, was);
       tree.relative = true;
       if (before >= this._documentHeight) relayout = true;
@@ -13174,7 +13188,7 @@ export class HtmlViewNode extends Node {
     }
     for (const [box] of moved) {
       if (heldByClip(box)) continue;
-      if (inkBottom(box) >= this._documentHeight) relayout = true;
+      if (heightReach(box, tree) >= this._documentHeight) relayout = true;
     }
     // a box a drag's layout left where it was for drawing nothing, shown:
     // set aside, nothing finds it until a layout places it
@@ -13195,6 +13209,7 @@ export class HtmlViewNode extends Node {
       return true;
     }
     for (const box of inked) {
+      if (unseen.has(box) && drawsNothing(box)) continue;
       const ink = this._inkOf(box);
       if (ink) inks.push(ink);
     }
@@ -24569,13 +24584,21 @@ function lineBands(
         const rows = ink
           ? selectionRows(line, text, natural)
           : { y: line.y, height: line.height };
-        for (const band of bandsFor(
-          text.layout,
-          natural,
-          offsets,
-          layoutOffsetOf(text, a),
-          layoutOffsetOf(text, b, true),
-        )) {
+        // a range of nothing but the spaces the line hangs has no run to
+        // measure, and a line's bands answer one with a sliver at its
+        // start: they are the hung spaces' alone, below
+        const start = layoutOffsetOf(text, a);
+        const bands =
+          text.hung?.length && start >= text.hung[0].at
+            ? []
+            : bandsFor(
+                text.layout,
+                natural,
+                offsets,
+                start,
+                layoutOffsetOf(text, b, true),
+              );
+        for (const band of bands) {
           let left = band.x;
           let right = band.x + band.width;
           if (ends) {
@@ -26455,6 +26478,11 @@ const PAINT_ONLY = new Set([
   'fill',
   'stroke',
   'backgroundColor',
+  'backgroundSize',
+  'backgroundSizes',
+  'backgroundPositionX',
+  'backgroundPositionY',
+  'backgroundPositions',
   'borderTopColor',
   'borderRightColor',
   'borderBottomColor',
@@ -27336,6 +27364,40 @@ function changedNodes(change: HtmlChange): readonly AnyNode[] {
  *  that draws nothing, whose bounds are at infinity. */
 function inkBottom(box: Box): number {
   return box.boundsY === Infinity ? -Infinity : box.boundsY + box.boundsHeight;
+}
+
+/**
+ * How far down a box reaches for the document's height, at most: what a
+ * layout counts of it (`layoutDocument`). A box out of the flow counts by
+ * its scrollable reach — its border box through its transform, and what it
+ * holds where it does not clip it (`OUT_OF_FLOW_REACH`) — and each box out
+ * of the flow it holds that no box clips counts apart, by its own; neither
+ * takes in a shadow, which is ink past the box and no overflow. A slide
+ * deck casts an 80px shadow under each slide, past the document's end, and
+ * every frame of a slide sliding in laid the whole document out and
+ * repainted all of it. Any other box, and one in a frame a vertical root
+ * turns, whose foot the document's height reads apart, is taken at its
+ * ink, which holds all of that; and no more than its ink, which is nothing
+ * for one that draws nothing (`inkBottom`).
+ */
+function heightReach(box: Box, tree: BoxTree): number {
+  const ink = inkBottom(box);
+  if (!box.outOfFlow || tree.vertical) return ink;
+  let reach = OUT_OF_FLOW_REACH.get(box);
+  if (reach === undefined) return ink;
+  if (holdsAbsolute(box)) {
+    const stack: Box[] = [...box.children];
+    while (stack.length) {
+      const at = stack.pop()!;
+      if (at.outOfFlow && !clipsFor(at, tree.root).length) {
+        const own = OUT_OF_FLOW_REACH.get(at);
+        if (own === undefined) return ink;
+        reach = Math.max(reach, own);
+      }
+      for (const child of at.children) stack.push(child);
+    }
+  }
+  return Math.min(ink, reach);
 }
 
 /** A box as a layout left it, for an owed layout to be compared with
