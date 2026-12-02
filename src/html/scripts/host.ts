@@ -192,6 +192,7 @@ import {
   withoutPseudoElements,
 } from '../css/specified.js';
 import {
+  ALIGN_LEGACY_NAMES,
   ALIGN_SHORTHANDS as ALIGN_ONLY_SHORTHANDS,
   ALIGN_SPECIFIED as ALIGN_ONLY_SPECIFIED,
 } from '../css/align-specified.js';
@@ -2334,16 +2335,16 @@ const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`) its standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
-  const name = FONT_LEGACY_NAMES[d.prop];
+  const name = FONT_LEGACY_NAMES[d.prop] ?? ALIGN_LEGACY_NAMES[d.prop];
   return name ? { ...d, prop: name } : d;
 }
 
 /** A property's name as a block keeps it. */
 function blockName(name: string): string {
   const lower = name.toLowerCase();
-  return FONT_LEGACY_NAMES[lower] ?? name;
+  return FONT_LEGACY_NAMES[lower] ?? ALIGN_LEGACY_NAMES[lower] ?? name;
 }
 
 /** The index of the last declaration that `pick` takes, -1 for none. */
