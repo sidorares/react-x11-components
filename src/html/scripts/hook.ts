@@ -585,7 +585,9 @@ export function useScripts(
     // taken in `bindFrame` instead, so the seat is made with the arrival;
     // one shown with no session hears only where
     const session = link ? null : (latest.current.session ?? null);
-    const arrival = session ? arriveAt(session, address.current) : null;
+    const arrival = session
+      ? arriveAt(session, address.current, latest.current.redirects)
+      : null;
     release({});
     setAdopted(NO_SHEETS);
     if (link) {
