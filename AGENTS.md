@@ -6844,8 +6844,13 @@ list.
   too, carried across its thread as plain data (`TransportProxy` in the
   thread, `TransportRelay` in the page process, `transport-relay.ts`):
   **anything new on the seam is added to both and to the `wt` messages**,
-  or a worker's realm has a member that never answers. A session is held
-  to the document's `connect-src` before the seam is asked
+  or a worker's realm has a member that never answers. The relay carries
+  each ask in a message of its own, so what reached the seam in one run in
+  a window can be apart there by a turn of the page process's: **what one
+  of the page's tasks asks that a later ask of the same task can take back
+  waits for the task's end on the host's side**, as a close does for an
+  abort (`_finish`), where the FIN went out before the reset. A session is
+  held to the document's `connect-src` before the seam is asked
   (`connectAllowed`, `src/html/csp.ts`), its policies noted as a `<meta>`
   goes into the head (`_noteCsp`, from `_childList`) and kept after it
   goes: **anything new that opens a connection from a page asks
