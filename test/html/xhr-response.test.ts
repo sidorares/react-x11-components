@@ -28,7 +28,10 @@ const BODIES: Record<string, [string, string]> = {
   plain: ['text/plain', '<x/>'],
   broken: ['application/xml', '<x><y></x>'],
   json: ['application/json', '{"a":1}'],
+  dated: ['text/xml', '<x/>'],
 };
+
+const MODIFIED = 'Tue, 03 Feb 2026 04:05:06 GMT';
 
 async function run(script: string): Promise<string> {
   const logs: string[] = [];
@@ -47,7 +50,12 @@ async function run(script: string): Promise<string> {
             status: 200,
             statusText: 'OK',
             redirected: false,
-            headers: [['content-type', type]],
+            headers: [
+              ['content-type', type],
+              ...(request.url.endsWith('/dated')
+                ? [['last-modified', MODIFIED] as [string, string]]
+                : []),
+            ],
             body,
           };
         },
@@ -226,6 +234,33 @@ test("a text response is decoded by its byte order mark, its charset, or what an
   assert.ok(html.endsWith('<x>機'), html);
   assert.equal(htmlDoc, 'æ©Ÿ');
   assert.equal(json, 'é');
+});
+
+test('a response document is at the response URL, loaded, and last modified as its header says', async () => {
+  const got = await run(
+    GET +
+      'Promise.all([get("dated"), get("html", "document")]).then(function (xs) {' +
+      '  var x = xs[0].responseXML, h = xs[1].response;' +
+      '  console.log([x.URL, x.documentURI, x.baseURI, x.readyState, x.lastModified,' +
+      '    h.URL, h.baseURI, h.readyState].join("|")) });',
+  );
+  // `lastModified` is the date in local time (HTML 3.1.3)
+  const at = new Date(Date.parse(MODIFIED));
+  const two = (n: number) => String(n).padStart(2, '0');
+  const local = `${two(at.getMonth() + 1)}/${two(at.getDate())}/${at.getFullYear()} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  assert.equal(
+    got,
+    [
+      'https://example.test/dated',
+      'https://example.test/dated',
+      'https://example.test/dated',
+      'complete',
+      local,
+      'https://example.test/html',
+      'https://example.test/html',
+      'complete',
+    ].join('|'),
+  );
 });
 
 test("a responseXML's scripts are already started: none runs where it, or a copy of it, is put in the page", async () => {

@@ -10224,6 +10224,25 @@ export function installDom(
       return state.named(state, str(name)) ?? null;
     }
   }
+  /** HTML's `HTMLAllCollection` (4.3.2.4): the interface, which a page
+   *  names and reads the prototype of. Its one instance is `document.all`,
+   *  which is `NaN` here (`Document.all`): no script can make an object that
+   *  reads as undefined, so there is none of this class, and each member is
+   *  an illegal invocation. */
+  class HTMLAllCollection {
+    constructor() {
+      throw new TypeError('Illegal constructor');
+    }
+    get length(): number {
+      throw new TypeError('Illegal invocation');
+    }
+    item(): Any {
+      throw new TypeError('Illegal invocation');
+    }
+    namedItem(): Any {
+      throw new TypeError('Illegal invocation');
+    }
+  }
   /** `getClientRects()`'s (CSSOM View 7), which only a rectangle goes in. */
   class DOMRectList {
     constructor() {
@@ -30322,6 +30341,9 @@ export function installDom(
     /** Made by `createDocument`, `createHTMLDocument` or `new Document()`,
      *  whose URL is `about:blank` (DOM 4.5), its base the page's still. */
     declare _blank?: boolean;
+    /** What an XMLHttpRequest's document was last modified, by its
+     *  response's header (`_documentResponse`). */
+    declare _lastModified?: number;
     _ready = 'loading';
     _current: Any = null;
     /** An XML document's content type; null for an HTML one. */
@@ -30429,7 +30451,8 @@ export function installDom(
     /** When the document was last modified, in local time as
      *  `MM/DD/YYYY hh:mm:ss` (HTML 3.1.2). */
     get lastModified(): string {
-      const told = Number(call('lastModified', this._id));
+      // an XMLHttpRequest's document's is its response's (`_documentResponse`)
+      const told = this._lastModified ?? Number(call('lastModified', this._id));
       const at = new Date(told >= 0 ? told : Date.now());
       const two = (n: number) => (n < 10 ? `0${n}` : `${n}`);
       return `${two(at.getMonth() + 1)}/${two(at.getDate())}/${at.getFullYear()} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
@@ -38052,11 +38075,22 @@ export function installDom(
         mime.subtype.endsWith('+xml');
       if (!html && !xml) return null;
       if (html && this.responseType === '') return null;
-      if (html) return wrap(Number(call('parseDocument', this._text)));
-      const id = call('parseXml', this._text, essence, 'strict');
-      if (id === null || id === undefined || id === '') return null;
-      const made = wrap(Number(id));
-      Object.setPrototypeOf(made, XMLDocument.prototype);
+      let made: Any;
+      if (html) made = wrap(Number(call('parseDocument', this._text)));
+      else {
+        const id = call('parseXml', this._text, essence, 'strict');
+        if (id === null || id === undefined || id === '') return null;
+        made = wrap(Number(id));
+        Object.setPrototypeOf(made, XMLDocument.prototype);
+      }
+      // at the response's URL, loaded, and last modified as its header says
+      // (XHR 3.6.9, "document response")
+      made._ownUrl = this._responseURL || this._url;
+      made._ready = 'complete';
+      const modified = Date.parse(
+        this._response.headers.get('last-modified') ?? '',
+      );
+      if (Number.isFinite(modified)) made._lastModified = modified;
       return made;
     }
     /** The request failed, timed out or was aborted: XHR 3.6.6's "request
@@ -55924,6 +55958,7 @@ export function installDom(
     RadioNodeList,
     ValidityState,
     HTMLCollection,
+    HTMLAllCollection,
     HTMLOptionsCollection,
     HTMLFormControlsCollection,
     DOMRectList,
