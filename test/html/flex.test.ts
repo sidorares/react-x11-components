@@ -4938,3 +4938,31 @@ test("a keyword flex basis is the size of the item's content it names, whatever 
   el.layoutNow();
   assert.strictEqual(boxOf(el, 'item').width, 200);
 });
+
+test("down a column, an item's flex basis of its content is its content's height, not the least height that holds it", async () => {
+  // CSS Flexbox 9.2.3, E: `min-height` limits the hypothetical main size
+  // and not the flex base size, so each item grows from its content (WPT's
+  // table-as-item-min-height-1), and is no shorter than its least after
+  const item = (id: string, display: string) =>
+    '<div style="display:flex;flex-direction:column;height:200px">' +
+    `<div id="${id}" style="display:${display};min-height:80px;flex:1 0 auto;width:100px">` +
+    (display === 'table'
+      ? '<div style="display:table-cell"><div style="height:1px"></div></div>'
+      : '<div style="height:1px"></div>') +
+    '</div><div style="flex:1 0 1px"></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      item('table', 'table') +
+      item('block', 'block') +
+      item('flex', 'flex') +
+      // held by its least, which it grows to no more than
+      '<div style="display:flex;flex-direction:column;height:100px">' +
+      '<div id="held" style="min-height:80px;flex:1 0 auto"><div style="height:1px"></div></div>' +
+      '<div style="flex:1 0 1px"></div></div>',
+  );
+  const el = view(node);
+  for (const id of ['table', 'block', 'flex']) {
+    assert.strictEqual(boxOf(el, id).height, 100, id);
+  }
+  assert.strictEqual(boxOf(el, 'held').height, 80);
+});
