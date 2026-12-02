@@ -3611,6 +3611,17 @@ css-select fixes fb55/css-select#1928 delete `insideHas`, and when releases
 have fixed both fb55/css-select#1930 and fb55/css-select#1931 delete
 `compileHoisted`, as "Vendored from core" has it for a copy.
 
+**What `:is()` and `:where()` forgive is taken out of them where a selector
+does not compile as written** (`forgivenSelector`, `css/forgiving.ts`;
+Selectors 4, 4.2): each entry that compiles on its own stays, and one left
+with none matches nothing, in the cascade (`compileSelector`) as in a page's
+query (`_query`). Only a selector that fails is rewritten, so one that
+compiles costs nothing more. A `:has()` inside a `:has()` is no selector
+(14.1), refused in `rawSelectors` and `sheetInsert`, and dropped where an
+`:is()` or a `:where()` holds it. A page's query is closed where it ends open
+(`closedSelector`, CSS Syntax 3, 4.3), and its `&` is `:scope`, before
+anything reads it.
+
 **A matcher that outlives a change is told to keep no answers.** css-select
 keeps them by default for as long as a matcher lives, and not only for a
 `:has()`: a descendant combinator after an `:is()` or a `:not()` with a
@@ -4668,10 +4679,17 @@ state a selector reads tells what it did as a change** (`touch`'s records):
 `checked`, `selected`, a `<details>`'s `open`, restyled as any attribute is,
 where a tick styled, built and laid out the whole document. **A submission
 where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
-navigate"): a timer by the form's id (`plannedNavigations`), which the next
-submission of the same form cancels before it plans its own, so a `submit()`
-in a click handler gives way to the button's. Keyed by the id, since what
-plans it holds the form's wrapper or the proxy over it.
+navigate"): a timer by the navigable it goes to (`plannedNavigations`), which
+the next submission planned for that navigable, from any form, cancels, and
+so does that navigable's navigation to another document by anything else, a
+`location` set among them. A form's plan for another navigable stands, as in
+every engine: one form aimed at three frames in turn navigates all three.
+And a click on a form's control, or its `requestSubmit()`, holds what the
+form submits until it is over (`holdSubmissions`, by the form's id, since
+what submits holds its wrapper or the proxy over it), the last held going as
+it ends: so a `submit()` in a click handler gives way to the button's own
+whatever frame each is aimed at. **Anything new that submits a form goes
+through `submitForm`'s `go`**, or a listener's submission is not held.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a

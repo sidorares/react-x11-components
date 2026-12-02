@@ -2072,7 +2072,19 @@ function applyItem(
     // its flex base size, where that is its content's (`Laid.sized`) — for
     // a basis that says so, what a height of its own has no say in
     if (!alongRow && !given) {
-      if (contentColumn && style.height !== AUTO && box.kind !== 'replaced') {
+      // and so is a basis of `auto` where it has no height but a least or a
+      // greatest one: the content's height, which those limit only after,
+      // as its hypothetical main size (9.2.3, E, and 9.2.4) — laid out, it
+      // is already as tall as `min-height` holds it, and a table in a
+      // column of 200px, `min-height: 80px` around a row 1px tall and
+      // `flex: 1 0 auto` beside an item of `flex: 1 0 1px`, grew from 80
+      // where it grows from 1 (WPT's table-as-item-min-height-1)
+      if (
+        box.kind !== 'replaced' &&
+        (contentColumn
+          ? style.height !== AUTO
+          : style.height === AUTO && limitedDown(style))
+      ) {
         const width = inner + box.horizontalExtra;
         const kept = keptNatural(box, ctx, width, containingWidth);
         let content = kept?.content ?? NaN;
@@ -3147,6 +3159,12 @@ function columnContent(
   const content = ratioContent(box, contentBottom(box) + box.verticalExtra);
   remember(box, ctx, width, containingWidth, 'content', content);
   return content;
+}
+
+/** Whether an item has a least or a greatest height of a length, which a
+ *  layout of it holds its height to. */
+function limitedDown(style: ComputedStyle): boolean {
+  return style.minHeight !== AUTO || style.maxHeight !== 'none';
 }
 
 /** A table item's rows and captions at a border-box width, its border box's
