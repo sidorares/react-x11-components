@@ -251,6 +251,7 @@ import {
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
+  anPlusBValid,
   blockParts,
   mediaMatches,
   parseDeclarations,
@@ -8261,7 +8262,8 @@ export class DomHost {
               (TWO_HAS.test(prelude) &&
                 forgivenSelector(prelude, () => true) === null) ||
               // an argument css-select takes as any text, as a query's
-              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude))))
+              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude)) ||
+              !anPlusBValid(prelude)))
         ) {
           throw new DomError(
             'SyntaxError',
@@ -8952,6 +8954,9 @@ export class DomHost {
       // a sheet's text with its `url()`s resolved against a base of its own
       case 'cssAbsolute':
         return absoluteUrls(text(a), text(b));
+      // whether a selector's `An+B`s are what CSS reads as one
+      case 'anPlusB':
+        return anPlusBValid(text(a));
       case 'cssRules': {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };
@@ -12762,10 +12767,11 @@ export class DomHost {
       return types;
     }
     // an argument css-select takes as any text is the parser's to refuse, as
-    // a sheet's is
+    // a sheet's is, and an `An+B` css-select reads more of than CSS does
     if (TAKES_AN_IDENT.test(selector) && !selectorList(selector)) {
       throw new Error('a pseudo-class given what it does not take');
     }
+    if (!anPlusBValid(selector)) throw new Error('no An+B');
     // no namespace is declared for a query, so a prefix makes it none
     const qualified = qualifiedSelector(selector);
     if (qualified === null) throw new Error('an undeclared namespace prefix');
