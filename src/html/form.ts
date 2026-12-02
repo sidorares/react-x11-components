@@ -1831,6 +1831,14 @@ export function chooseFiles(el: Element, files: readonly HtmlFile[]): void {
   else CHOSEN.delete(el);
 }
 
+/** A field's value made its markup's again, its dirty value flag false (HTML
+ *  4.10.5, as its type comes to a value mode from another): what was typed
+ *  or set forgotten. Whether it held any. */
+export function forgetValue(el: Element): boolean {
+  SET_BY_SCRIPT.delete(el);
+  return TYPED.delete(el);
+}
+
 export class FormState {
   private _selections = new WeakMap<Element, FieldSelection>();
   /** The fields the user typed in since they took the focus, which their
