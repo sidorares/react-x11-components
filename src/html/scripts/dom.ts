@@ -37748,8 +37748,10 @@ export function installDom(
       if (this.readyState !== 4) return null;
       return this._responseObject(() => {
         if (type === 'json') {
+          // parsed from its bytes as UTF-8 whatever its charset says, a
+          // UTF-8 byte order mark dropped (XHR 3.6.9, "JSON response")
           try {
-            return JSON.parse(this._text);
+            return JSON.parse(new TextDecoder().decode(this._raw));
           } catch {
             return null;
           }
@@ -37773,6 +37775,16 @@ export function installDom(
      *  is UTF-8. `replacement` is no `TextDecoder`'s, so this is the host's
      *  wherever a label is given. */
     _decode(bytes: Uint8Array): string {
+      // a byte order mark wins (Encoding's "decode"), and is no text
+      const bom =
+        bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+          ? 'utf-8'
+          : bytes[0] === 0xfe && bytes[1] === 0xff
+            ? 'utf-16be'
+            : bytes[0] === 0xff && bytes[1] === 0xfe
+              ? 'utf-16le'
+              : null;
+      if (bom) return new TextDecoder(bom).decode(bytes);
       const named = (type: Any): string | undefined =>
         /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type ?? '')?.[1];
       // an override that is no MIME type says nothing of its charset
@@ -37781,9 +37793,33 @@ export function installDom(
         : null;
       const charset =
         named(override) ?? named(this._response?.headers.get('content-type'));
-      if (!charset) return new TextDecoder().decode(bytes);
+      // where none is named, an XML body says its own in its declaration
+      // for `responseText` and a document, and an HTML one in a `<meta>`
+      // for a document alone (XHR 3.6.9, "text response" and "document
+      // response")
+      let sniff = '';
+      if (
+        !charset &&
+        (this._responseType === '' || this._responseType === 'document')
+      ) {
+        const mime = this._finalMime();
+        if (
+          mime.subtype.endsWith('+xml') ||
+          (mime.subtype === 'xml' &&
+            (mime.type === 'text' || mime.type === 'application'))
+        ) {
+          sniff = 'xml';
+        } else if (
+          this._responseType === 'document' &&
+          mime.type === 'text' &&
+          mime.subtype === 'html'
+        ) {
+          sniff = 'html';
+        }
+      }
+      if (!charset && !sniff) return new TextDecoder().decode(bytes);
       return String(
-        call('decodeResponse', base64OfBytes(bytes), charset),
+        call('decodeResponse', base64OfBytes(bytes), charset ?? '', sniff),
       ).slice(1);
     }
     get responseXML(): Any {
