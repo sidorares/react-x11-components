@@ -46,7 +46,10 @@ export function referrerPolicyOf(
  * The policy a `Referrer-Policy` header says (Referrer Policy, 8.1, "parse
  * a referrer policy from a `Referrer-Policy` header"): the last of its
  * tokens that names one, over every field of that name, so a policy a
- * browser does not know yet can be followed by one it does.
+ * browser does not know yet can be followed by one it does. Its values are
+ * a list of tokens (`1#policy-token`), and where one of them is no token —
+ * `origin no-referrer`, two words — extracting them fails (Fetch 2.2.2,
+ * "extract header list values"), and the header says no policy at all.
  */
 export function referrerPolicyOfHeaders(
   headers: Iterable<readonly [string, string]>,
@@ -54,13 +57,19 @@ export function referrerPolicyOfHeaders(
   let policy: ReferrerPolicy = '';
   for (const [name, value] of headers) {
     if (name.toLowerCase() !== 'referrer-policy') continue;
-    for (const token of value.split(',')) {
+    for (const member of value.split(',')) {
+      const token = member.trim();
+      if (!token) continue;
+      if (!HTTP_TOKEN.test(token)) return '';
       const known = referrerPolicyOf(token);
       if (known) policy = known;
     }
   }
   return policy;
 }
+
+/** An HTTP `token` (RFC 9110, 5.6.2). */
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** What a `<meta name="referrer">` says (HTML 4.2.5.3, the `referrer`
  *  name): a policy, or one of the four words the policies had before. */
