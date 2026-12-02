@@ -1649,6 +1649,35 @@ function applyItem(
       node.setMaxHeight(mostHeight);
     }
   }
+  // and down a column, a keyword of its content's — `min-content`,
+  // `max-content`, `fit-content`, all its content's height for a box of
+  // blocks or lines — is that height at the width the item is laid out at
+  // across the column, which Yoga is handed as a length (CSS Sizing 3,
+  // 5.2): `flex-basis: 200px; max-height: min-content` around 100px of
+  // content was 200px tall (WPT's flex-item-max-height-min-content)
+  const leastByContent = !row && byContent(style.minHeightKeyword);
+  const mostByContent = !row && byContent(style.maxHeightKeyword);
+  if (leastByContent || mostByContent) {
+    const room = Math.max(
+      0,
+      containingWidth - box.marginLeft - box.marginRight,
+    );
+    const across = Number.isFinite(laid.set)
+      ? laid.set
+      : box.parent && stretches(box, box.parent.style, false)
+        ? room
+        : contentSizedWidth(box, ctx, 'fit-content', room, containingWidth);
+    ctx.layoutSubtree(box, across, containingWidth);
+    const content = ratioContent(box, contentBottom(box) + box.verticalExtra);
+    if (leastByContent) {
+      leastHeight = content;
+      node.setMinHeight(leastHeight);
+    }
+    if (mostByContent) {
+      mostHeight = content;
+      node.setMaxHeight(mostHeight);
+    }
+  }
 
   // a `border-box` maximum under the item's padding and borders is them,
   // its content box none wide (CSS Sizing 3, 3.3), where Yoga lays the
@@ -3165,6 +3194,12 @@ function columnContent(
  *  layout of it holds its height to. */
 function limitedDown(style: ComputedStyle): boolean {
   return style.minHeight !== AUTO || style.maxHeight !== 'none';
+}
+
+/** Whether a least or a greatest size is a keyword of the content's, which
+ *  `stretch` is not. */
+function byContent(keyword: ContentSize | null): boolean {
+  return keyword !== null && keyword !== 'stretch';
 }
 
 /** A table item's rows and captions at a border-box width, its border box's

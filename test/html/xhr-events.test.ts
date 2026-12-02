@@ -168,3 +168,49 @@ test('window.stop() aborts a request in a task of its own, which open() takes ba
   );
   assert.equal(got, 'sync 1, a.abort 0');
 });
+
+test("an upload listened to as send() begins makes another origin's server answer a preflight first, and one listened to after does not", async () => {
+  const logs: string[] = [];
+  const asked: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'function post(path, early) { return new Promise(function (go) {' +
+        '  var x = new XMLHttpRequest(); x.open("POST", "https://other.test/" + path);' +
+        '  if (early) x.upload.onloadstart = function () {};' +
+        '  x.onloadend = function () { go(x.status) }; x.send("body");' +
+        '  if (!early) x.upload.onloadstart = function () {}; }) }' +
+        'post("early", true).then(function (a) { return post("late", false).then(function (b) {' +
+        '  console.log(a + " " + b) }) });' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          asked.push(`${request.method} ${new URL(request.url).pathname}`);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [
+              ['access-control-allow-origin', '*'],
+              ['access-control-allow-methods', 'POST'],
+            ],
+            body: '',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.equal(logs[0], '200 200');
+  assert.deepEqual(asked, ['OPTIONS /early', 'POST /early', 'POST /late']);
+});

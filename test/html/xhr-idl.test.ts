@@ -92,6 +92,20 @@ test('a FormData refuses null, takes a filename only with a blob, keeps a fileâ€
   ]);
 });
 
+test('a FormData whose submitter is an image button has its point, in tree order, at where a click on it was', async () => {
+  const logs = await logged(
+    "document.body.innerHTML = '<form id=f><input name=a value=1>" +
+      '<input type=image name=i style="display:block;width:40px;height:30px"><input name=b value=2></form>\';' +
+      'var f = document.getElementById("f"), i = f.querySelector("[type=image]");' +
+      'var r = i.getBoundingClientRect();' +
+      'f.addEventListener("submit", function (e) { e.preventDefault();' +
+      '  console.log(Array.from(new FormData(f, i)).map(function (p) { return p.join("=") }).join("&")) });' +
+      'i.dispatchEvent(new MouseEvent("click", { clientX: r.left + 7.6, clientY: r.top + 12 }));' +
+      'i.click()',
+  );
+  assert.deepEqual(logs, ['a=1&i.x=7&i.y=12&b=2', 'a=1&i.x=0&i.y=0&b=2']);
+});
+
 test('a body of shared memory is no BufferSource: send(), a Response and a Request throw on it, as the argument is converted', async () => {
   const logs = await logged(
     THROWS +

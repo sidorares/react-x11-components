@@ -292,6 +292,11 @@ thead { display: table-header-group; }
 tbody { display: table-row-group; }
 tfoot { display: table-footer-group; }
 tr { display: table-row; }
+/* a form the parser put straight in a table, where it holds nothing
+   (HTML 15.3.8), is no box, whatever the page says */
+table > form, thead > form, tbody > form, tfoot > form, tr > form {
+  display: none !important;
+}
 /* HTML's rendering rules: the rows are middle, and a cell takes its row's,
    so a <tr valign="top"> sets its cells at the top */
 thead, tbody, tfoot, tr { vertical-align: middle; }
@@ -372,7 +377,8 @@ input:focus-visible, textarea:focus-visible { outline-offset: 0; }
 input[type=checkbox] { margin: 3px 3px 3px 4px; }
 input[type=radio] { margin: 3px 3px 0 5px; }
 input[type=range] { margin: 2px; }
-input[type=hidden] { display: none; }
+/* hidden whatever the page says (HTML 15.3.1) */
+input[type=hidden i] { display: none !important; }
 /* A field's own edges are Chrome's too: the box a browser draws a field in
    once the page has set any of its borders or its background, to anything
    (CSS UI 4 7.2.1), and what that page builds on. A focus rule that sets
