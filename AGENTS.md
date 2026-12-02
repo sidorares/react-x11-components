@@ -2414,6 +2414,15 @@ part in the text, as CSS Containment 2, 4.1 says skipped content must not.
 page's own `display` won: a mega menu that keeps its closed panels so drew
 every panel at once.
 
+**What runs in it goes on, held** (`inSkipped`): it is in the document and
+displayed, so a pass that styles every element cancels no animation or
+transition of an element it holds, as it would under `display: none`, a
+frame passes over it (`_skipLifted`), and a read styles it, which starts
+what it made at once (`startPendingOf`), since no paint will.
+`content-visibility: auto` skipping a section off screen had cancelled
+every animation in it. **Anything new that ends what an element with no
+style in the tree runs asks `inSkipped` first.**
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
