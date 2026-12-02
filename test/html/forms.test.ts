@@ -768,6 +768,31 @@ test("a checkbox's native look takes none of the page's padding or border", asyn
   );
 });
 
+test('maxlength holds a textual field and a text area, and never a number', async () => {
+  // HTML 4.10.5: maxlength applies to text, search, url, tel, email and
+  // password fields alone (WPT's maxlength-number)
+  function Form() {
+    return h(Html, {
+      source:
+        '<input maxlength="1"><input type="number" maxlength="1">' +
+        '<input type="email" maxlength="3"><textarea maxlength="2"></textarea>',
+      partial: false,
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 300, flexDirection: 'column' } }, h(Form)),
+    { width: 300, height: 300, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  const fields = screen.all(
+    (n) => n.kind === 'textinput' || n.kind === 'textarea',
+  ) as (DrawnNode & Props)[];
+  assert.deepEqual(
+    fields.map((f) => f.props.maxLength),
+    [1, undefined, 3, 2],
+  );
+});
+
 test("a field set to appearance: none is the page's to draw", async () => {
   // `appearance: none` says a field's native look is off whether or not
   // the page gave it a border or a background — and it is how a design
