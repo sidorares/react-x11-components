@@ -83,6 +83,10 @@ interface Stream {
   stream: WebTransportStreamLike;
   /** Whether its reading part is still told of. */
   reading: boolean;
+  /** The request of a close asked in the page's task under way, which goes
+   *  to the seam once that task is over, unless an abort takes its place
+   *  (`_finish`). */
+  finishing?: number | null;
 }
 
 /** What the page's sessions are carried over, and how the page is told. */
@@ -166,7 +170,11 @@ export class PageTransports {
         return null;
       case 'wtReset': {
         const st = this._streams.get(Number(a));
-        st?.stream.reset(Number(b) >>> 0);
+        if (!st) return null;
+        // a close in the same task was never the seam's: the stream ends
+        // in RESET_STREAM alone (`_finish`)
+        st.finishing = null;
+        st.stream.reset(Number(b) >>> 0);
         return null;
       }
       case 'wtStopSending': {
@@ -524,6 +532,16 @@ export class PageTransports {
     );
   }
 
+  /**
+   * A close, handed to the seam once the page's task is over. A page that
+   * closes a stream and aborts it in one task — WPT's "Close and abort
+   * unidirectional stream" — ends it in RESET_STREAM (WebTransport, "abort a
+   * WebTransportSendStream"), and a seam handed the FIN first may send it
+   * before the reset: in a window the two reached quico in one run, but a
+   * worker's relay carries each in a message of its own, and the page
+   * process can flush the FIN between them. So the abort finds the close
+   * still here, and takes its place (`wtReset`).
+   */
   private _finish(id: number, request: number): void {
     const st = this._streams.get(id);
     const answer = (error: string | null): void =>
@@ -532,10 +550,20 @@ export class PageTransports {
       answer('The stream is gone.');
       return;
     }
-    st.stream.finish().then(
-      () => answer(null),
-      (error: unknown) => answer(String((error as Error)?.message ?? error)),
-    );
+    st.finishing = request;
+    void Promise.resolve().then(() => {
+      // answered after the page's task, whose abort settled the close
+      // itself, and never from inside its `wtReset`
+      if (st.finishing !== request) {
+        answer('The stream was reset.');
+        return;
+      }
+      st.finishing = null;
+      st.stream.finish().then(
+        () => answer(null),
+        (error: unknown) => answer(String((error as Error)?.message ?? error)),
+      );
+    });
   }
 
   private _stats(sessionId: number, request: number): void {

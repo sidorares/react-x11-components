@@ -1014,6 +1014,42 @@ metric(
 );
 
 metric(
+  'an outside marker text-combine-upright combines is one upright cell at the content’s edge, its suffix in it',
+  async () => {
+    const { result, node } = await render(
+      PAGE +
+        '<style>div{display:inline-block;vertical-align:top;' +
+        'writing-mode:vertical-lr;font:16px serif;width:60px;height:120px}' +
+        'ol{display:flow-root;margin:0;padding:60px 0 0}' +
+        '.tcy ::marker{all:unset;white-space:pre;text-combine-upright:all}' +
+        '.ref{list-style-type:none}' +
+        '.ref span{display:inline-block;margin-top:-50px;height:50px;' +
+        'text-align:end;white-space:pre;text-combine-upright:all}</style>' +
+        '<div id="a" class="tcy"><ol><li>x</li></ol></div>' +
+        '<div id="b"><ol class="ref"><li><span>1. </span>x</li></ol></div>' +
+        '<div id="c"><ol><li>x</li></ol></div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = el as unknown as DrawnNode;
+    const drawn = (id: string) => {
+      const r = rectOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: abs.x + r.x,
+        y: abs.y + r.y,
+        width: r.width,
+        height: r.height,
+      });
+    };
+    // CSS Writing Modes 4, 9.1: the marker `1. ` combined is the span
+    // `1. ` combined where it ends at the content's start; and a marker
+    // set on its side is not, so the comparison draws something
+    assert.strictEqual(bytesApart(await drawn('a'), await drawn('b')), 0);
+    assert.ok(bytesApart(await drawn('b'), await drawn('c')) > 0);
+  },
+);
+
+metric(
   'text-combine-upright: digits combines a run of no more digits than it says, and leaves a longer one and other text as they are',
   async () => {
     const { node } = await render(

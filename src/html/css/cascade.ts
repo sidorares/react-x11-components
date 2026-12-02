@@ -8458,6 +8458,8 @@ export class Cascade {
     const hit = attributes ? undefined : this._customs.get(key);
     if (hit) return hit;
     const own = new Map<string, string>();
+    // what a transition run from an attr()-tainted value set (`tainted`)
+    let tainted: Set<string> | null = null;
     if (resets) {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
@@ -8475,6 +8477,8 @@ export class Cascade {
         }
         if (!REVERT_LAYER.test(d.value)) {
           own.set(d.prop, d.value);
+          if (d.tainted) (tainted ??= new Set()).add(d.prop);
+          else tainted?.delete(d.prop);
           continue;
         }
         // what the layers under this one say, and nothing where they say
@@ -8492,6 +8496,7 @@ export class Cascade {
       parent,
       attributes ? { ...env, attribute: this._attributeOf } : env,
       this._registered,
+      tainted,
     );
     if (!attributes) this._customs.set(key, made);
     return made;
@@ -10293,8 +10298,14 @@ export class Cascade {
         if (custom || sized) {
           const transitioned = style;
           const declarations: Declaration[] = [];
-          for (const [prop, value] of custom ?? []) {
-            declarations.push({ prop, value, important: false, custom: true });
+          for (const [prop, { value, tainted }] of custom ?? []) {
+            declarations.push({
+              prop,
+              value,
+              important: false,
+              custom: true,
+              ...(tainted ? { tainted: true as const } : null),
+            });
           }
           if (sized) {
             declarations.push({

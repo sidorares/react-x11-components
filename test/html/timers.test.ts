@@ -75,6 +75,55 @@ test('a 0ms timeout runs before a 1ms one set ahead of it, and a nesting past fi
   );
 });
 
+test('a task the user agent queues is no timer: a message posted from timers nested past five levels is not clamped, and what its handler sets is at the first level', async (t) => {
+  // WPT's IndexedDB/*.any.sharedworker.html: a port's message queued from
+  // deep in timers waited 4ms and came after the next one, so a test's
+  // result reached the page before it had started
+  const held = holdClock(t, timerClock);
+  const armed: number[] = [];
+  const arm = timerClock.arm.bind(timerClock);
+  t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
+    armed.push(ms);
+    return arm(step, ms);
+  });
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var ch = new MessageChannel(), depth = 0;' +
+        'ch.port2.onmessage = function () {' +
+        '  setTimeout(function () { console.log("done"); }, 0);' +
+        '};' +
+        'function nest() {' +
+        '  if (++depth < 8) setTimeout(nest, 0);' +
+        '  else ch.port1.postMessage("x");' +
+        '}' +
+        'setTimeout(nest, 20);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+  assert.deepEqual(logs, ['done']);
+  // after the nesting's own 4ms ones: the message's delivery and the
+  // timeout its handler set, each at 0ms (a frame the page's rendering asks
+  // for, 16ms, comes among them)
+  const after = armed
+    .slice(armed.lastIndexOf(20) + 1)
+    .filter((ms) => ms !== 16);
+  assert.deepEqual(after.slice(-2), [0, 0], armed.join());
+});
+
 test('a timer further off than the runtime can wait is armed a part at a time', async (t) => {
   // WPT's webaudio audioparam-large-endtime: an automation event 1e300s away
   // arms a timer for it, which Node fires after 1ms where it is asked to
