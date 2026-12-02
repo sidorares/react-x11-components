@@ -74,9 +74,12 @@ export function layoutTable(
   table.captionTop = 0;
   table.captionBottom = 0;
   // a percentage of a width that is not known is `auto`: the table is as
-  // wide as its columns where its content is measured (`cyclicWidth`)
+  // wide as its columns where its content is measured (`cyclicWidth`).
+  // `stretch` is a width it has, the room its margins leave, which a fixed
+  // layout is fixed to as to a length (CSS Sizing 4, 6.1;
+  // csswg-drafts#10937, WPT's stretch/fixed-table-1)
   const own =
-    table.style.width === AUTO ||
+    (table.style.width === AUTO && table.style.widthKeyword !== 'stretch') ||
     cyclicWidth(table.style, table.parent?.width ?? contentWidth);
   // — and one a grid stretches across its area is as wide as that, as a
   // table with a width of its own is (`STRETCHED_ACROSS`)
