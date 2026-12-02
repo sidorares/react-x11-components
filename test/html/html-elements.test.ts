@@ -408,6 +408,31 @@ function contentBoxOf(el: HtmlViewNode, id: string): Box {
   return box;
 }
 
+test("only a details' first summary is a list item, and what a details of display: contents holds is the items of the grid around it", async () => {
+  // HTML 15.3.4 (WPT's details-display.html, details-blockification.html):
+  // a summary that is no details' first, or in none, is a block, where
+  // every summary was a list item with a marker; and a details of
+  // `display: contents` in a grid, its ::details-content `contents` too,
+  // hands the grid what it holds, blockified as any item is
+  const { node } = await render(
+    '<style>details[open]::details-content{display:contents}</style>' +
+      '<details open><summary id="first">a</summary><p>b</p>' +
+      '<summary id="second">c</summary></details>' +
+      '<summary id="alone">d</summary>' +
+      '<div style="display:grid"><details style="display:contents" open>' +
+      '<summary style="display:inline" id="s">e</summary>' +
+      '<span id="held">f</span></details></div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.display;
+  assert.strictEqual(display('first'), 'list-item');
+  assert.strictEqual(display('second'), 'block');
+  assert.strictEqual(display('alone'), 'block');
+  assert.strictEqual(display('s'), 'block');
+  assert.strictEqual(display('held'), 'block', 'an item of the grid');
+});
+
 test('a details holds all but its summary in its ::details-content, and :open tells open from shut', async () => {
   const { node } = await render(
     '<style>body{margin:0}details::details-content{padding:5px;background:#00ff00}' +
