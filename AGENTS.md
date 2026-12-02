@@ -10097,7 +10097,11 @@ frame's links and sent its forms itself. **A frame's document has the frame for 
 marked, and `_viewportHeight` takes it as it takes a scroll pane, so a `vh`
 in a frame's document is of the frame and not the window. **Anything new
 that mounts a document for an element marks its box with
-`markFrameViewport`.**
+`markFrameViewport`.** Before core has laid out the pane a frame's document
+scrolls in, the pane is no height, and the viewport is the height the frame's
+box is written at (`_frameViewportAbove`), never the window's: the root of a
+quirks-mode frame fills its viewport, so its first layout was the window
+tall, and its pane drew a scroll bar for it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or

@@ -5269,6 +5269,25 @@ export class HtmlViewNode extends Node {
     this._followViewport();
   }
 
+  /** The height of the box a frame's document is mounted in at or above
+   *  `node`, where it is the next viewport up, as its style writes it:
+   *  what a frame's viewport is before core has laid it out. 0 for none. */
+  private _frameViewportAbove(node: Node): number {
+    for (let at: Node | null = node; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) {
+        const height = at.style.height;
+        return typeof height === 'number' ? height * at.scale : 0;
+      }
+      if (
+        at !== node &&
+        (at as { isScroller?: () => boolean }).isScroller?.()
+      ) {
+        return 0;
+      }
+    }
+    return 0;
+  }
+
   private _viewportHeight(): number {
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
@@ -5284,6 +5303,13 @@ export class HtmlViewNode extends Node {
       if (!scroller.isScroller?.() && !FRAME_VIEWPORTS.has(node)) continue;
       const height = node.contentBox().height;
       if (height > 0) return height;
+      // a frame's, before core has laid its pane out: the height the frame
+      // is, which its box is written at. Taken from the window instead, a
+      // frame's document that reads its viewport's height — the root of a
+      // quirks-mode one fills it — was first laid out the window tall, and
+      // its pane drew a scroll bar for it
+      const frame = this._frameViewportAbove(node);
+      if (frame > 0) return frame;
       break;
     }
     const root = this.root;
