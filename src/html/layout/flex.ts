@@ -1597,7 +1597,14 @@ function applyItem(
   // `stretch` sets an item whose height is a percentage of none at its
   // line's start, as tall as its content (`heightOfNone`), where Yoga,
   // which is handed no height for it, stretched it across the line
-  if (row && box.parent && heightOfNone(style, own)) {
+  // and so does one whose height is a keyword of its content's, which is
+  // its content's height and no `auto` that `stretch` fills (CSS Box
+  // Alignment 3, 6.1): `height: min-content` in a row 100px tall was 100
+  if (
+    row &&
+    box.parent &&
+    (heightOfNone(style, own) || byContent(style.heightKeyword))
+  ) {
     if (aligned === 'stretch') node.setAlignSelf(Y.ALIGN_FLEX_START);
   }
 
@@ -1730,26 +1737,43 @@ function applyItem(
       node.setMaxHeight(mostHeight);
     }
   }
-  // and down a column, a keyword of its content's — `min-content`,
-  // `max-content`, `fit-content`, all its content's height for a box of
-  // blocks or lines — is that height at the width the item is laid out at
-  // across the column, which Yoga is handed as a length (CSS Sizing 3,
-  // 5.2): `flex-basis: 200px; max-height: min-content` around 100px of
-  // content was 200px tall (WPT's flex-item-max-height-min-content)
-  const leastByContent = !row && byContent(style.minHeightKeyword);
-  const mostByContent = !row && byContent(style.maxHeightKeyword);
+  // and a keyword of its content's — `min-content`, `max-content`,
+  // `fit-content`, all its content's height for a box of blocks or lines —
+  // is that height at the width the item is laid out at, which Yoga is
+  // handed as a length (CSS Sizing 3, 5.2): across a column, and along a
+  // row its width before it flexes, which is all of it for `flex: none`.
+  // `flex-basis: 200px; max-height: min-content` around 100px of content
+  // was 200px tall (WPT's flex-item-max-height-min-content), and so was
+  // `height: 200px` in a row
+  const leastByContent = byContent(style.minHeightKeyword);
+  const mostByContent = byContent(style.maxHeightKeyword);
   if (leastByContent || mostByContent) {
     const room = Math.max(
       0,
       containingWidth - box.marginLeft - box.marginRight,
     );
-    const across = Number.isFinite(laid.set)
-      ? laid.set
-      : box.parent && stretches(box, box.parent.style, false)
-        ? room
-        : contentSizedWidth(box, ctx, 'fit-content', room, containingWidth);
-    ctx.layoutSubtree(box, across, containingWidth);
-    const content = ratioContent(box, contentBottom(box) + box.verticalExtra);
+    const wide = row
+      ? rowWidthBefore(box, ctx, laid, containingWidth, across, [
+          leastWidth,
+          mostWidth,
+        ])
+      : Number.isFinite(laid.set)
+        ? laid.set
+        : box.parent && stretches(box, box.parent.style, false)
+          ? room
+          : contentSizedWidth(box, ctx, 'fit-content', room, containingWidth);
+    // what is replaced has no content to lay out: its height at that width
+    // is what its ratio makes of it, or its own
+    let content: number;
+    if (box.kind === 'replaced') {
+      const own = ownIntrinsic(box);
+      content =
+        heightThroughRatio(box, wide) ??
+        (own ? own.height : 0) + box.verticalExtra;
+    } else {
+      ctx.layoutSubtree(box, wide, containingWidth);
+      content = ratioContent(box, contentBottom(box) + box.verticalExtra);
+    }
     if (leastByContent) {
       leastHeight = content;
       node.setMinHeight(leastHeight);
@@ -3275,6 +3299,29 @@ function columnContent(
  *  layout of it holds its height to. */
 function limitedDown(style: ComputedStyle): boolean {
   return style.minHeight !== AUTO || style.maxHeight !== 'none';
+}
+
+/** A row item's border-box width before its line flexes it: its own, or a
+ *  basis of a length, or its content's widest, within its least and its
+ *  greatest width. */
+function rowWidthBefore(
+  box: Box,
+  ctx: LayoutContext,
+  laid: Laid,
+  containingWidth: number,
+  /** Its padding and border, where its lengths are its content box's. */
+  across: number,
+  [least, most]: [number, number],
+): number {
+  const basis = box.style.flexBasis;
+  let width = Number.isFinite(laid.set)
+    ? laid.set
+    : typeof basis === 'number'
+      ? basis + across
+      : contentSizedWidth(box, ctx, 'max-content', Infinity, containingWidth);
+  if (Number.isFinite(most)) width = Math.min(width, most);
+  if (Number.isFinite(least)) width = Math.max(width, least);
+  return width;
 }
 
 /** Whether a table has a caption. */
