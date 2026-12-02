@@ -2406,6 +2406,30 @@ metric(
   },
 );
 
+test("a relatively offset item adds no padding past where its offset moved it, either way from a scroll container's origin", async () => {
+  // the padding is past where the flow has an item, and where an offset
+  // moves it, it is overflow as any box is, its border box, with no padding
+  // past it on either side (CSS Overflow 3, 2.2; WPT's flexbox
+  // overflow-area-003): an item 60px square in 60px, moved 10px out, ends
+  // at the padding box's edge, and a reversed box scrolls from its end
+  const box = (id: string, direction: string, offset: string) =>
+    `<div id="${id}" style="display:flex;flex-direction:${direction};overflow:auto;` +
+    'padding:10px;width:60px;height:60px;position:relative">' +
+    `<div style="position:relative;flex-shrink:0;width:60px;height:60px;${offset}"></div></div>`;
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}</style>' +
+      box('row', 'row', 'bottom:-10px;right:-10px') +
+      box('column', 'column', 'bottom:-10px;right:-10px') +
+      box('reversed', 'row-reverse', 'top:-10px;left:-10px') +
+      box('up', 'column-reverse', 'top:-10px;left:-10px'),
+    300,
+  );
+  for (const id of ['row', 'column', 'reversed', 'up']) {
+    const state = node.scrollStateOf(el(node, id))!;
+    assert.deepEqual([state.width, state.height], [80, 80], id);
+  }
+});
+
 test('what is positioned against the scroll container inside a box that clips reaches the container past that box, which does not clip it', async () => {
   // an overflow clip is of what has the box in its containing block chain:
   // an absolute box in a block `height: 0; overflow: hidden` is the
