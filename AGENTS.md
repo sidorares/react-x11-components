@@ -5901,6 +5901,15 @@ closes a way out a DOM binding opens by accident:
   `CSSAnimation._tellScrolled` (`seekScrolled`), held, started or aligned,
   and a view timeline's subject is placed by `_viewPlace` alone, which
   holds its `auto` insets and its sticky reach.
+  **What a scroll-driven CSS animation owes the page is decided in a frame
+  alone** (`AnimationTimeline.framing`, set by `_makeFrame`, which runs
+  with no layout owed): any other pass computes styles before the layout
+  they make, and reads a timeline where the last layout had it, so an
+  animation made in the task that moved its subject was told
+  `animationstart` from where the subject no longer was. Such a sample
+  draws as it is, decides no phase, and leaves the target to be sampled
+  again after the layout (`STALE_AT`). Anything new that decides a
+  scroll-driven animation's phase asks `framing` too.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the

@@ -233,6 +233,13 @@ interface Target {
   clocked?: boolean;
 }
 
+/**
+ * What a scroll-driven animation sampled in a pass that is no frame was
+ * sampled at, which no timeline is (`restyleScrolled`): so the frame after
+ * the layout samples it again.
+ */
+const STALE_AT = '\u0000';
+
 /** No element is in a skipped subtree (`endPass`). */
 const NONE_SKIPPED = (): boolean => false;
 
@@ -240,6 +247,20 @@ export class AnimationTimeline {
   /** The time the styles are computed at: the clock's, set before each
    *  pass that computes any. */
   now = 0;
+  /**
+   * Whether the pass under way is a frame of the animations, made where no
+   * layout is owed (`HtmlViewNode._makeFrame`): the only pass whose samples
+   * of a scroll-driven timeline decide the phase of the animations on it,
+   * and so what they owe the page. Any other computes styles before the
+   * layout they make, and reads a timeline where the last layout had it,
+   * which a change in the same task may have moved — a subject a margin
+   * took off the screen, say — so an animation made then would be told
+   * `animationstart` from where its subject no longer is. Its sample draws
+   * as it is and decides nothing (`STALE_AT`), as Blink re-snapshots a stale
+   * timeline before it resolves a pending animation (WPT's
+   * `scroll-animations/css/animation-events`).
+   */
+  framing = false;
   /** Where a scroll-driven timeline is for an element, or null where it
    *  is inactive: the element's to say, which knows the boxes and the
    *  scroll (`HtmlViewNode._timelineProgress`). With none, every such
@@ -444,7 +465,12 @@ export class AnimationTimeline {
           scrolled ??= { refs: [], ranges: [], at: [], progress: [] };
           scrolled.refs.push(ref);
           scrolled.ranges.push([rangeStart, rangeEnd]);
-          scrolled.at.push(p ? `${p.at},${from},${to}` : '');
+          // sampled in a pass that is no frame, it is where no timeline
+          // is, so that the frame after the layout samples it again
+          // (`STALE_AT`)
+          scrolled.at.push(
+            !this.framing ? STALE_AT : p ? `${p.at},${from},${to}` : '',
+          );
           scrolled.progress.push(p);
         }
         if (ref.kind === 'none') continue;
@@ -513,8 +539,11 @@ export class AnimationTimeline {
               : 'both'
             : timing.fill;
         const at = progressAt({ ...timing, fill }, local);
-        // and what its moving owes the page, as one on the clock's does
-        this._animationAt(el, pseudo, run, timing, local, true, boundary);
+        // and what its moving owes the page, as one on the clock's does —
+        // decided in a frame alone, where the layout is done (`framing`)
+        if (this.framing) {
+          this._animationAt(el, pseudo, run, timing, local, true, boundary);
+        }
         if (at.phase !== 'after' || at.progress !== null) {
           willChange |= animatedWillChange(rule);
         }

@@ -15826,15 +15826,22 @@ export class HtmlViewNode extends Node {
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
     const { reach, generated } = this._animationReach(tree);
-    if (
-      reach.size &&
-      !this._restyleInPlace(
-        reach,
-        (el) => this._timeline.isLive(el),
-        generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
-      )
-    ) {
-      this._rebuildFrame(reach);
+    // the one pass whose scroll-driven timelines are where the layout has
+    // them, which decides what their animations owe the page
+    this._timeline.framing = true;
+    try {
+      if (
+        reach.size &&
+        !this._restyleInPlace(
+          reach,
+          (el) => this._timeline.isLive(el),
+          generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
+        )
+      ) {
+        this._rebuildFrame(reach);
+      }
+    } finally {
+      this._timeline.framing = false;
     }
     if (this._claims !== claims && this._owedSince < 0) {
       this._owedSince = animationClock.now();
