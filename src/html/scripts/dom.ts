@@ -48970,9 +48970,17 @@ export function installDom(
         );
         scrollToFragment(s.ctx.doc(), to);
         // what the document draws as `:target` and `::target-text` is the
-        // fragment it is at now, which only the host can tell its view
+        // fragment it is at now, which only the host can tell its view: a
+        // frame's document's as much as this realm's own, which a snap
+        // container in it lines up as well
         if (s.ctx.doc() === document) {
           call('fragmentShown', to === url && directed ? directed : to);
+        } else {
+          call(
+            'viewFragmentShown',
+            s.ctx.doc()._id,
+            to === url && directed ? directed : to,
+          );
         }
         queueHashChange(s, from, to);
       }
