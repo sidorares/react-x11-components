@@ -25,7 +25,7 @@
 
 import type { Element } from 'domhandler';
 import { rgbaOf } from './color.js';
-import { blurPass } from './filter.js';
+import { blurPass, blurReach } from './filter.js';
 
 /** A rectangle, in whatever units the caller says. */
 export interface FRect {
@@ -1017,6 +1017,120 @@ const WITHIN_SPAN = new Set([
   'feimage',
 ]);
 
+/** The primitives `bandFor` knows how far each reads, down the region:
+ *  those that read a pixel of their inputs at that pixel or a set way off
+ *  it. */
+const BANDED = new Set([...WITHIN_SPAN, 'feoffset']);
+
+/** Rows of a region, from the first to past the last: none where `a` is
+ *  not before `b`. */
+type Rows = [number, number];
+
+const NO_ROWS: Rows = [0, 0];
+
+function unionRows(x: Rows, y: Rows): Rows {
+  if (x[0] >= x[1]) return y;
+  if (y[0] >= y[1]) return x;
+  return [Math.min(x[0], y[0]), Math.max(x[1], y[1])];
+}
+
+function meetRows(x: Rows, y: Rows): Rows {
+  const a = Math.max(x[0], y[0]);
+  const b = Math.min(x[1], y[1]);
+  return a < b ? [a, b] : NO_ROWS;
+}
+
+/**
+ * Where a change of rows `o0` to `o1` of what `compiled` runs over reaches,
+ * and what it has to be run over again for that: `rows`, the rows of what it
+ * makes that can come out otherwise, and `band`, the rows each primitive is
+ * run over for those to come out as a run over all of the region makes
+ * them. Both are rows of the region. Each primitive reaches as far as what
+ * it reads, and its own reach past that (`blurReach`, an offset's), and
+ * makes nothing outside its subregion. A blur down a column is a running sum
+ * from the top of its subregion, whose rounding carries every row it ran
+ * over: a change anywhere in it may move any row of it, and the rows it
+ * makes come out as before only where all it reads, over all of it, does.
+ * Null where a primitive reads further than it can say: a tile, a
+ * displacement map, lighting, turbulence and the rest.
+ */
+export function bandFor(
+  compiled: CompiledFilter,
+  o0: number,
+  o1: number,
+): { rows: Rows; band: Rows } | null {
+  const { region, primitives } = compiled;
+  const H = region.height;
+  const clampRows = (x: Rows): Rows =>
+    meetRows([Math.max(0, x[0]), Math.min(H, x[1])], [0, H]);
+  const grow = (x: Rows, by: number): Rows =>
+    x[0] >= x[1] ? NO_ROWS : clampRows([x[0] - by, x[1] + by]);
+  const own: number[] = [];
+  const subs: Rows[] = [];
+  const columns: boolean[] = [];
+  for (const prim of primitives) {
+    if (!BANDED.has(prim.kind)) return null;
+    const p = prim.params;
+    own.push(
+      prim.kind === 'feoffset'
+        ? Math.abs(Math.round((p.dy as number) * compiled.uy))
+        : prim.kind === 'fegaussianblur'
+          ? blurReach((p.sdy as number) * compiled.uy)
+          : 0,
+    );
+    const s0 = prim.sub.y - region.y;
+    subs.push(clampRows([Math.floor(s0), Math.ceil(s0 + prim.sub.height)]));
+    columns.push(
+      prim.kind === 'fegaussianblur' && (p.sdy as number) * compiled.uy > 0,
+    );
+  }
+  /** The index of what a reference names, -1 for the source, and null for
+   *  what has no rows of the source in it. */
+  const named = (ref: string | number | null, at: number): number | null =>
+    typeof ref === 'number'
+      ? ref
+      : ref === null
+        ? at - 1
+        : ref === 'SourceGraphic' || ref === 'SourceAlpha'
+          ? -1
+          : null;
+  // forward: what each primitive makes that the change can move
+  const source: Rows = clampRows([o0, o1]);
+  const moved: Rows[] = [];
+  for (let i = 0; i < primitives.length; i += 1) {
+    let from = NO_ROWS;
+    for (const ref of primitives[i].inputs) {
+      const at = named(ref, i);
+      if (at === null) continue;
+      from = unionRows(from, at < 0 ? source : moved[at]);
+    }
+    let rows = meetRows(grow(from, own[i]), subs[i]);
+    if (columns[i] && rows[0] < rows[1]) rows = subs[i];
+    moved.push(rows);
+  }
+  const rows = moved[moved.length - 1] ?? NO_ROWS;
+  // backward: what each primitive has to be right over for those
+  const need: Rows[] = primitives.map(() => NO_ROWS);
+  let sourceNeed = NO_ROWS;
+  if (primitives.length) need[primitives.length - 1] = rows;
+  let band = rows;
+  for (let i = primitives.length - 1; i >= 0; i -= 1) {
+    let rowsOf = meetRows(need[i], subs[i]);
+    if (rowsOf[0] >= rowsOf[1]) continue;
+    if (columns[i]) rowsOf = subs[i];
+    band = unionRows(band, rowsOf);
+    const read = grow(rowsOf, own[i]);
+    for (const ref of primitives[i].inputs) {
+      const at = named(ref, i);
+      if (at === null) continue;
+      if (at < 0) sourceNeed = unionRows(sourceNeed, read);
+      else need[at] = unionRows(need[at], read);
+    }
+  }
+  band = unionRows(band, sourceNeed);
+  return { rows, band };
+}
+
 /** Everything outside `sub` set to nothing, in place. */
 function clipTo(
   data: Float32Array,
@@ -1176,6 +1290,9 @@ function run(
       return made(shift(inputs[0].data, W, H, dx, dy));
     }
     case 'fegaussianblur': {
+      // a subregion that keeps nothing of the region — the band a run over
+      // some rows is (`runGraphRows`) — makes nothing to blur
+      if (within && (ys >= ye || xs >= xe)) return made(new Float32Array(n));
       // what is read is inside the subregion alone (`gaussian`)
       const from = inputs[0].data;
       let out: Float32Array;
