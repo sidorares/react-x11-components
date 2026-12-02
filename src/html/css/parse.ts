@@ -168,6 +168,10 @@ export interface SheetSource {
   element: Element | null;
   /** Its text as it was parsed, which a rule's offsets count in. */
   text: string;
+  /** A shadow tree's sheet's place among its tree's own: trees whose
+   *  sheets read alike share one parse, and `element` is one tree's, so
+   *  the cascade finds each tree's by this (`Cascade.bindShadows`). */
+  index?: number;
 }
 
 export interface Stylesheet {

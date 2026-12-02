@@ -4493,10 +4493,17 @@ export class HtmlViewNode extends Node {
     this._shadowKeys = shadowKeys;
     const shadowRead = new Map<string, SheetText[]>();
     const shadowOwn: [string, SheetText[]][] = [];
+    // the elements holding each tree's own, where a parse the trees share
+    // finds its root (`Cascade.bindShadows`)
+    const shadowOwners = new Map<ShadowRoot, (Element | null)[]>();
     for (const { root, sheets } of facts.shadows) {
       const own = this._readSheets(sheets);
       const key = this._sheetsKey(own);
       shadowKeys.set(root, key);
+      shadowOwners.set(
+        root,
+        own.map((each) => (each.constructed ? null : each.element)),
+      );
       if (own.length && !shadowRead.has(key)) shadowRead.set(key, own);
       if (own.length) shadowOwn.push([key, own]);
     }
@@ -4606,11 +4613,12 @@ export class HtmlViewNode extends Node {
           treeOrder += 1;
           tree.push(sheet);
         };
-        for (const each of own) {
+        for (let index = 0; index < own.length; index += 1) {
+          const each = own[index];
           const { text, encoding, element, base, media } = each;
           const under = media ? [media] : null;
           const sheet = this._parseSheet(text, treeLayers, base, under);
-          sheet.source = sourceOfSheet(each);
+          sheet.source = { ...sourceOfSheet(each), index };
           const seen: ImportRead[] = [];
           this._placeImports(
             sheet,
@@ -4698,7 +4706,7 @@ export class HtmlViewNode extends Node {
     }
     this._noteSheetsInForce(read, shadowOwn);
     // the trees as they are now, which a kept cascade was made for others of
-    this._cascade.bindShadows(shadowKeys);
+    this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
     // over the sheets as they were parsed, as a width across a breakpoint is
     const reducedMotion = props.reducedMotion ?? false;

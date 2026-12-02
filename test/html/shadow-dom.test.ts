@@ -332,6 +332,112 @@ test("a shadow tree's rules reach past its top only through :host", async () => 
   }
 });
 
+test("an @scope in a shadow tree has the host for a root, which :host and an implicit scope at the tree's top name", async () => {
+  // CSS Cascade 6, 2.5, and csswg-drafts#9025: the host stands above the
+  // tree's top, so `@scope (:host)` styled nothing in the tree and `:scope`
+  // in it never matched the host. The host is featureless there: it is
+  // the root, and nothing more of a compound matches it, and a combinator
+  // climbs no further than it.
+  const { node } = await render(
+    '<section class="x"><x-a id="host" class="on">' +
+      '<b id="light" class="a">l</b>' +
+      '<template shadowrootmode="open"><style>' +
+      '@scope (:host) { .a { color: #00ff00 } }' +
+      '@scope (:host(.on)) { .b { color: #00ff00 } }' +
+      '@scope (:host(.off)) { .c { color: #ff0000 } }' +
+      '@scope (:host) { :scope { margin-left: 5px } }' +
+      '@scope (:host) { :scope > .d { color: #00ff00 } }' +
+      '@scope (:host) { :scope.on, .x :scope { margin-right: 9px } }' +
+      '@scope { :scope { padding-left: 7px } }' +
+      '</style><b id="a" class="a">a</b><b id="b" class="b">b</b>' +
+      '<b id="c" class="c">c</b><b id="d" class="d">d</b>' +
+      '<i><b id="nested" class="d">n</b></i><slot></slot></template></x-a>' +
+      '</section>' +
+      '<style>@scope (:host) { .a { color: #ff0000 } }</style>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b', 'd']) {
+    assert.strictEqual(styleOf(el, id).color, '#00ff00', id);
+  }
+  for (const id of ['c', 'nested', 'light']) {
+    assert.notStrictEqual(styleOf(el, id).color, '#00ff00', id);
+    assert.notStrictEqual(styleOf(el, id).color, '#ff0000', id);
+  }
+  assert.strictEqual(styleOf(el, 'host').marginLeft, 5);
+  assert.strictEqual(styleOf(el, 'host').paddingLeft, 7);
+  assert.strictEqual(styleOf(el, 'host').marginRight, 0);
+});
+
+test("an implicit @scope's root is in the tree being styled, where trees whose sheets read alike share its parse", async () => {
+  // The trees of a component stamped out twice are one set of rules, whose
+  // parse names the first tree's <style>: the second tree's implicit scope
+  // was rooted in the first tree, and styled nothing of its own.
+  const tree = (n: number): string =>
+    '<template shadowrootmode="open"><style>' +
+    '@scope { b { color: #ff0000 } }' +
+    `</style><b id="top${n}">t</b><i id="box${n}"><style>` +
+    '@scope { b { color: #00ff00 } }' +
+    `</style><b id="in${n}">i</b></i></template>`;
+  const { node } = await render(
+    `<div id="h1">${tree(1)}</div><div id="h2">${tree(2)}</div>`,
+  );
+  const el = view(node);
+  for (const n of [1, 2]) {
+    assert.strictEqual(styleOf(el, `top${n}`).color, '#ff0000', `top${n}`);
+    assert.strictEqual(styleOf(el, `in${n}`).color, '#00ff00', `in${n}`);
+  }
+});
+
+test('a tree that comes after a cascade took over the indexes finds its implicit @scope in itself', async () => {
+  // A matcher outlives the cascade that compiled it: a sheet put in makes
+  // the cascade again, which takes over the indexes and what they compiled,
+  // and a tree bound after it was read from the first cascade's trees.
+  const tree = (n: number): string =>
+    '<template shadowrootmode="open"><style>' +
+    '@scope { b { color: #ff0000 } }' +
+    `</style><b id="top${n}">t</b><i><style>` +
+    '@scope { b { color: #00ff00 } }' +
+    `</style><b id="in${n}">i</b></i></template>`;
+  const { node } = await render(
+    `<div id="h1">${tree(1)}</div><div id="h2">${tree(2)}</div>` +
+      '<div id="h3"></div>',
+  );
+  const el = view(node);
+  const body = deepById(el.document, 'h1')!.parent as Element;
+  const sheet = createElement('style');
+  appendChild(sheet, createText('p { color: #0000ff }'));
+  appendChild(body, sheet);
+  el.touchDocument([
+    { type: 'childList', target: body, addedNodes: [sheet], removedNodes: [] },
+  ]);
+  await act();
+  // the third tree, as the first two read
+  const root = attachShadow(deepById(el.document, 'h3')!, { mode: 'open' })!;
+  const style = (text: string): Element => {
+    const s = createElement('style');
+    appendChild(s, createText(text));
+    return s;
+  };
+  const b = (id: string): Element => {
+    const e = createElement('b');
+    e.attribs.id = id;
+    appendChild(e, createText(id));
+    return e;
+  };
+  appendChild(root, style('@scope { b { color: #ff0000 } }'));
+  appendChild(root, b('top3'));
+  const i = createElement('i');
+  appendChild(i, style('@scope { b { color: #00ff00 } }'));
+  appendChild(i, b('in3'));
+  appendChild(root, i);
+  el.touchDocument();
+  await act();
+  for (const n of [1, 2, 3]) {
+    assert.strictEqual(styleOf(el, `top${n}`).color, '#ff0000', `top${n}`);
+    assert.strictEqual(styleOf(el, `in${n}`).color, '#00ff00', `in${n}`);
+  }
+});
+
 test("::slotted() styles what is assigned to a slot, under the page's rules", async () => {
   const { node } = await render(
     '<style>.page { color: #0000ff }</style>' +
