@@ -1013,6 +1013,43 @@ metric(
   },
 );
 
+metric(
+  'a combined text is set in the order its bidi controls give it',
+  async () => {
+    const { result, node } = await render(
+      PAGE +
+        '<style>div{display:inline-block;vertical-align:top;' +
+        'writing-mode:vertical-rl;font:40px sans-serif;width:60px;height:60px}' +
+        'span{text-combine-upright:all}' +
+        '.rtl{direction:rtl;unicode-bidi:bidi-override}' +
+        '.ltr{direction:ltr;unicode-bidi:bidi-override}</style>' +
+        '<div id="a"><span class="rtl">21</span></div>' +
+        '<div id="b"><span>12</span></div>' +
+        '<div id="c"><span>21</span></div>' +
+        '<div id="d"><span>\u05d0\u05d1</span></div>' +
+        '<div id="e"><span class="ltr">\u05d1\u05d0</span></div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = el as unknown as DrawnNode;
+    const drawn = (id: string) => {
+      const r = rectOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: abs.x + r.x,
+        y: abs.y + r.y,
+        width: r.width,
+        height: r.height,
+      });
+    };
+    // CSS Writing Modes 3, 2.4.2: `21` overridden right to left reads `12`,
+    // and Hebrew written אב reads בא, as an override left to right sets
+    // בא; and a plain `21` is not `12`, so the comparison draws something
+    assert.strictEqual(bytesApart(await drawn('a'), await drawn('b')), 0);
+    assert.strictEqual(bytesApart(await drawn('d'), await drawn('e')), 0);
+    assert.ok(bytesApart(await drawn('b'), await drawn('c')) > 0);
+  },
+);
+
 /** The ink a document of one vertical element draws, about the box. */
 async function inkOf(
   source: string,

@@ -8628,8 +8628,43 @@ function combinedItem(
     letterSpacing: spacing - HAIR,
     nowrap: item.box,
   };
-  setUpright(run, combinedGlyph(fonts, item.run, text));
+  setUpright(run, combinedGlyph(fonts, item.run, text, combinedBidi(item.box)));
   return { ...item, run };
+}
+
+/**
+ * The bidi controls around a combined text, opening and closing, and the
+ * direction it is laid out in: those `unicode-bidi` stands for on the
+ * inline boxes it is in that combine it, as a horizontal line would have
+ * them around it (`bidiControls`), outermost first. They are items of the
+ * line, before and after the text's, so the glyph laid out from the text
+ * alone would set `21` under `direction: rtl; unicode-bidi: bidi-override`
+ * as it is written, where it reads `12`.
+ */
+function combinedBidi(box: Box): CombinedBidi {
+  let open = '';
+  let close = '';
+  for (
+    let at: Box | null = box;
+    at && (at.kind === 'text' || at.kind === 'inline');
+    at = at.parent
+  ) {
+    if (at.kind !== 'inline' || at.style.textCombineUpright === 'none') {
+      continue;
+    }
+    const controls =
+      at.style.unicodeBidi === 'normal' ? null : bidiControls(at.style, false);
+    if (!controls) continue;
+    open = controls[0] + open;
+    close += controls[1];
+  }
+  return { open, close, direction: box.style.direction };
+}
+
+interface CombinedBidi {
+  open: string;
+  close: string;
+  direction: ComputedStyle['direction'];
 }
 
 /** A combined text laid out across the page as it is drawn, in the
@@ -8639,10 +8674,12 @@ function combinedGlyph(
   fonts: FontsLike,
   run: TextRun,
   text: string,
+  bidi: CombinedBidi,
 ): TextLayoutLike {
   let kept = COMBINED.get(fonts);
   if (!kept) COMBINED.set(fonts, (kept = new Map()));
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${text}`;
+  const { open, close, direction } = bidi;
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${direction}|${open}${text}${close}`;
   const cached = kept.get(key);
   if (cached) return cached;
   const em = run.size ?? 16;
@@ -8663,12 +8700,12 @@ function combinedGlyph(
         {
           ...face,
           size,
-          text: chars,
+          text: open + chars + close,
           features: { ...run.features, ...features },
         },
       ],
       { ...face, size },
-      {},
+      { direction },
     );
   const fits = (layout: TextLayoutLike) => layout.width <= em + 0.5;
   const compress = (chars: string): TextLayoutLike | null => {

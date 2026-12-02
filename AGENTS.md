@@ -10693,7 +10693,9 @@ things are load-bearing.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
-  (`nowrap`), and the glyph it is drawn from is the text laid out across,
+  (`nowrap`), and the glyph it is drawn from is the text laid out across
+  in the order the bidi controls of the boxes combining it give it
+  (`combinedBidi`, since those are items of the line beside its run),
   in the first of the face's width forms (`hwid`, `twid`, `qwid`) it fits
   an em in, full-width forms read as the half-width ones, and smaller where
   none fits. So the line breaker, the hit test and every offset see the
