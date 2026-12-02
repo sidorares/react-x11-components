@@ -730,6 +730,34 @@ test('a certificate clones with its expiry, fingerprints and origin, and a worke
   }
 });
 
+test('a data channel may be handed to a worker in the task that made it and no later, a description’s answer the first task after it', async () => {
+  // webrtc/transfer-datachannel.html's "RTCDataChannel not transferable":
+  // the host answers setLocalDescription before a timer of 0 comes due
+  const logs = await run(`
+    var w = new Worker(URL.createObjectURL(new Blob([''], { type: 'text/javascript' })));
+    var pc = new RTCPeerConnection();
+    function transfer(c) {
+      try { w.postMessage({ channel: c }, [c]); return 'transferred'; } catch (e) { return e.name; }
+    }
+    log('same task', transfer(pc.createDataChannel('now')));
+    var later = pc.createDataChannel('later');
+    await pc.setLocalDescription();
+    log('after a description', transfer(later));
+    var microtask = pc.createDataChannel('microtask');
+    await Promise.resolve();
+    log('a microtask later', transfer(microtask));
+    w.terminate();
+    pc.close();
+  `);
+  for (const line of [
+    'same task|transferred',
+    'after a description|DataCloneError',
+    'a microtask later|transferred',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('an audio sender’s DTMF sender plays its tones in turn once connected, each told as it starts and the seam handed it', async (t) => {
   // the page's timers are held, and the seam stamps each tone with their
   // time

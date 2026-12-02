@@ -56576,7 +56576,7 @@ export function installDom(
         new rtc.RTCErrorEvent('error', {
           error: new rtc.RTCError(detail, message),
         }),
-      later: (fn: () => void) => setTimer(fn, 0, [], false),
+      task: () => taskEpoch,
     });
     dataChannelsOf = channels;
     const encoded = encodedTransform({
