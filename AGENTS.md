@@ -10846,13 +10846,17 @@ or after the flow of the layer it is in, a positioned box that is no
 stacking context, which paints it after the context's flow and painted what
 it scrolls over its bars there — so the positioned boxes it holds are under
 them and what is painted after it is over them, as Chrome draws them. A
+container that is a stacking context of its own paints them in its own
+group, after its own last layer or its flow, under its opacity, filter and
+mask. A
 container that is no stacking
 context is painted in its context's flow passes, and nothing of its own
 paints after what it scrolls, which is why the place is worked out before
 the paint and not taken from it. One in a frame of a writing mode, in the
 top layer, or whose place the paint did not reach is painted in the pass
 at the end of `paintDocument` (`paintScrollBars`), over everything, as all
-of them were. A press on one is the node's
+of them were — but for one in a box faded to nothing, whose group is never
+painted. A press on one is the node's
 (`defaultMouseDown`), and `<Html>`'s capture handlers keep it from the
 links and the page (`scrollBarAt`). `isScroller` is true of a box that
 is `overflow: hidden`, which shows no bar, and `scrollStateOf` is a walk
