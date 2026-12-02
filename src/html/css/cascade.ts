@@ -7907,12 +7907,13 @@ export class Cascade {
     return taken;
   }
 
-  /** What `compileRule` asks of the shadow trees. */
+  /** What `compileRule` asks of the shadow trees: the owners through
+   *  `_current`, since a matcher outlives the cascade that compiled it. */
   private readonly _scopeTrees: ScopeTrees = {
     hostTest: (terms) => this._hostTest(terms),
     owners: (host) => {
       const root = shadowRootOf(host);
-      return root ? this._owners.get(root) : undefined;
+      return root ? this._current.cascade._owners.get(root) : undefined;
     },
   };
 

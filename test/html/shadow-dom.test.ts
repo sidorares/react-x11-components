@@ -388,6 +388,56 @@ test("an implicit @scope's root is in the tree being styled, where trees whose s
   }
 });
 
+test('a tree that comes after a cascade took over the indexes finds its implicit @scope in itself', async () => {
+  // A matcher outlives the cascade that compiled it: a sheet put in makes
+  // the cascade again, which takes over the indexes and what they compiled,
+  // and a tree bound after it was read from the first cascade's trees.
+  const tree = (n: number): string =>
+    '<template shadowrootmode="open"><style>' +
+    '@scope { b { color: #ff0000 } }' +
+    `</style><b id="top${n}">t</b><i><style>` +
+    '@scope { b { color: #00ff00 } }' +
+    `</style><b id="in${n}">i</b></i></template>`;
+  const { node } = await render(
+    `<div id="h1">${tree(1)}</div><div id="h2">${tree(2)}</div>` +
+      '<div id="h3"></div>',
+  );
+  const el = view(node);
+  const body = deepById(el.document, 'h1')!.parent as Element;
+  const sheet = createElement('style');
+  appendChild(sheet, createText('p { color: #0000ff }'));
+  appendChild(body, sheet);
+  el.touchDocument([
+    { type: 'childList', target: body, addedNodes: [sheet], removedNodes: [] },
+  ]);
+  await act();
+  // the third tree, as the first two read
+  const root = attachShadow(deepById(el.document, 'h3')!, { mode: 'open' })!;
+  const style = (text: string): Element => {
+    const s = createElement('style');
+    appendChild(s, createText(text));
+    return s;
+  };
+  const b = (id: string): Element => {
+    const e = createElement('b');
+    e.attribs.id = id;
+    appendChild(e, createText(id));
+    return e;
+  };
+  appendChild(root, style('@scope { b { color: #ff0000 } }'));
+  appendChild(root, b('top3'));
+  const i = createElement('i');
+  appendChild(i, style('@scope { b { color: #00ff00 } }'));
+  appendChild(i, b('in3'));
+  appendChild(root, i);
+  el.touchDocument();
+  await act();
+  for (const n of [1, 2, 3]) {
+    assert.strictEqual(styleOf(el, `top${n}`).color, '#ff0000', `top${n}`);
+    assert.strictEqual(styleOf(el, `in${n}`).color, '#00ff00', `in${n}`);
+  }
+});
+
 test("::slotted() styles what is assigned to a slot, under the page's rules", async () => {
   const { node } = await render(
     '<style>.page { color: #0000ff }</style>' +
