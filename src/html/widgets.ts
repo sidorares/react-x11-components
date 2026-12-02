@@ -482,6 +482,9 @@ export function useForms(options: FormsOptions): Forms {
     el: Element,
     was: number,
   ): readonly HtmlChange[] | null => {
+    // every way a field's text is set comes here after it: a field
+    // `field-sizing: content` sizes takes the size of what it holds now
+    view.current?.fieldChanged(el);
     const out: HtmlChange[] = [];
     if (view.current?.readsControls && controlAnswers(el) !== was) {
       out.push(controlChange(el));
