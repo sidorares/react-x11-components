@@ -17809,6 +17809,22 @@ test('a form whose target names a frame posts into the frame, and the tab stays 
   );
 });
 
+test('a frame element has its document and its window, as an iframe has, outside a frameset as much as in one', async () => {
+  // WPT's submission-checks: a <frame> a page puts in its body
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("frame"); document.body.appendChild(f);' +
+      'var gone = document.createElement("frame");' +
+      'document.getElementById("out").textContent = [' +
+      '  f.contentWindow === f.contentDocument.defaultView,' +
+      '  f.contentWindow.location.href,' +
+      '  gone.contentWindow, gone.contentDocument].join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true about:blank  ');
+});
+
 test('blur() takes the focus from a button, a box and a radio whose widget has it, whatever its blur listener makes of it', async () => {
   // WPT's focus-dynamic-type-change-on-blur: core's own button, box and
   // radio keep their focus to themselves, and one left holding it after
