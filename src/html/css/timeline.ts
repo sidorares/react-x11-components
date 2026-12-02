@@ -1221,23 +1221,40 @@ export class AnimationTimeline {
       isCustom(field)
         ? mixCustom(registered(field)?.syntax, x, y, 0.5)
         : interpolateField(field, x, y, 0.5);
-    for (const [field, index] of fields) {
-      if (running.has(field) || completed.has(field)) continue;
-      if (animated?.has(field)) continue;
+    const wasNow = (): Record<string, unknown> | null => {
       if (wasStyle === undefined) {
         wasStyle = before();
         was = wasStyle as unknown as Record<string, unknown> | null;
         if (wasStyle) wasAnimated = ANIMATED_FIELDS.get(wasStyle);
       }
-      if (!was) break;
+      return was;
+    };
+    // whether the other half of a field's longhand (`HALVES`) does not
+    // interpolate between where it is and where it goes, which makes the
+    // longhand one that does not
+    const halfSteps = (field: string, from: unknown): boolean => {
+      const half = HALVES[field];
+      if (half === undefined) return false;
+      const to = fieldOf(a, half);
+      return (
+        !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
+      );
+    };
+    for (const [field, index] of fields) {
+      if (running.has(field) || completed.has(field)) continue;
+      if (animated?.has(field)) continue;
+      if (!wasNow()) break;
       if (wasAnimated?.has(field)) continue;
       const from = fieldOf(was, field);
       const to = fieldOf(a, field);
       if (same(from, to)) continue;
       // a value that does not interpolate goes over at once, but where the
       // transition says `allow-discrete` (CSS Transitions 2, 3.1)
+      const steps =
+        HALVES[field] !== undefined &&
+        halfSteps(field, fieldOf(was, HALVES[field]));
       if (
-        mix(field, from, to) === undefined &&
+        (steps || mix(field, from, to) === undefined) &&
         item(list.behaviors, index) !== 'allow-discrete'
       ) {
         continue;
@@ -1254,6 +1271,7 @@ export class AnimationTimeline {
         to,
         back: from,
         shortening: 1,
+        ...(steps ? { discrete: true } : null),
         ...(isCustom(field)
           ? {
               ...customRun(registered(field)),
@@ -1282,9 +1300,17 @@ export class AnimationTimeline {
       const easing = item(list.easings, index);
       // whatever comes of it, this one is cancelled (CSS Transitions 1, 3)
       this._cancelled(el, pseudo, run);
+      const half = HALVES[field];
+      const halfRun = half === undefined ? undefined : running.get(half);
+      const steps =
+        half !== undefined &&
+        halfSteps(
+          field,
+          halfRun ? transitValue(half, halfRun, now) : fieldOf(wasNow(), half),
+        );
       if (
         same(current, to) ||
-        (mix(field, current, to) === undefined &&
+        ((steps || mix(field, current, to) === undefined) &&
           item(list.behaviors, index) !== 'allow-discrete')
       ) {
         running.delete(field);
@@ -1314,6 +1340,7 @@ export class AnimationTimeline {
           to,
           back: run.to,
           shortening,
+          ...(steps ? { discrete: true } : null),
           syntax: run.syntax,
           inherits: run.inherits,
           ...(run.tainted || taintedIn(a, field) ? { tainted: true } : null),
@@ -1331,6 +1358,7 @@ export class AnimationTimeline {
           to,
           back: current,
           shortening: 1,
+          ...(steps ? { discrete: true } : null),
           syntax: run.syntax,
           inherits: run.inherits,
           ...(run.tainted || taintedIn(a, field) ? { tainted: true } : null),
@@ -2127,9 +2155,29 @@ export interface Transit {
    *  attr()-tainted, which makes what it comes to so all the way (CSS
    *  Values 5, 8.7.2): it reaches no URL, nor an `if()` that chooses one. */
   tainted?: boolean;
+  /** Whether it goes over at the half-way point though its field would
+   *  interpolate, where the other half of its longhand does not
+   *  (`HALVES`), as `allow-discrete` has one run. */
+  discrete?: boolean;
 }
 
 let transitSeq = 0;
+
+/**
+ * The fields that are halves of one longhand, each by the other: a
+ * transition runs on a longhand (CSS Transitions 1, 2), so where one half
+ * does not interpolate neither does the other. `contain-intrinsic-width`
+ * is a length and whether it is `auto` (CSS Sizing 4, 5.1), and from `auto
+ * 10px` to `20px` its length ran while `auto` went over at once, where
+ * every browser runs nothing, or under `allow-discrete` goes over whole at
+ * the half-way point (WPT's contain-intrinsic-size-interpolation).
+ */
+const HALVES: Readonly<Record<string, string>> = {
+  containIntrinsicWidth: 'containIntrinsicAutoWidth',
+  containIntrinsicAutoWidth: 'containIntrinsicWidth',
+  containIntrinsicHeight: 'containIntrinsicAutoHeight',
+  containIntrinsicAutoHeight: 'containIntrinsicHeight',
+};
 
 /** Whether a field a transition runs on is a custom property's, which is
  *  its name. */
@@ -2366,6 +2414,7 @@ function transitValue(field: string, run: Transit, t: number): unknown {
       : run.to;
   }
   const q = ease(run.easing, p);
+  if (run.discrete) return discreteField(field, run.from, run.to, q);
   if (isCustom(field)) {
     return (
       mixCustom(run.syntax, run.from, run.to, q) ??
