@@ -1779,6 +1779,23 @@ selector with each `:scope` its start and each limit as itself and as what
 it holds: read as written, a class that made an element a root restyled
 nothing under it.
 
+**In a shadow tree the host is a root above the tree's top** (`SCOPE_HOST`,
+`ScopeTrees`, csswg-drafts#9025): a start's `:host` matches it, read with
+`readHost` as a `:host` rule's is, an implicit scope whose sheet the tree
+holds at its top or adopted has it for its root, and a combinator climbs
+from the top of the tree to it while it is the root, and no further. It is
+no element of its tree, so a scoped rule its host can be the subject of —
+its innermost root can be the host and its subject compound is `:scope`
+alone or in an `:is()`, which is all a featureless host matches — is also
+one of the tree's `:host` rules (`hostRooted`, `_addHostRooted`). Two
+things are load-bearing. **Anything new a scope's matcher asks of the
+element above another goes through its `parentOf`**, or a scope reaches
+past the host into the page. And **an implicit scope's root is found by
+the sheet's place among its tree's own** (`SheetSource.index`,
+`bindShadows`' owners): the trees whose sheets read alike share one parse,
+whose `source.element` is the first tree's, and read from there the second
+tree's scope was rooted in the first's.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
