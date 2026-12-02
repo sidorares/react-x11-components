@@ -24442,13 +24442,21 @@ function lineBands(
         const rows = ink
           ? selectionRows(line, text, natural)
           : { y: line.y, height: line.height };
-        for (const band of bandsFor(
-          text.layout,
-          natural,
-          offsets,
-          layoutOffsetOf(text, a),
-          layoutOffsetOf(text, b, true),
-        )) {
+        // a range of nothing but the spaces the line hangs has no run to
+        // measure, and a line's bands answer one with a sliver at its
+        // start: they are the hung spaces' alone, below
+        const start = layoutOffsetOf(text, a);
+        const bands =
+          text.hung?.length && start >= text.hung[0].at
+            ? []
+            : bandsFor(
+                text.layout,
+                natural,
+                offsets,
+                start,
+                layoutOffsetOf(text, b, true),
+              );
+        for (const band of bands) {
           let left = band.x;
           let right = band.x + band.width;
           if (ends) {
