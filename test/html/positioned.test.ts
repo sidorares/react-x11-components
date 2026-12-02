@@ -874,6 +874,34 @@ metric(
   },
 );
 
+test('an absolute table between two insets is stretched where its alignment says stretch, and no shorter than its rows', async () => {
+  // a table's automatic size is its content's (CSS Position 3, 4.1), but
+  // `align-self: stretch` and `justify-self: stretch` fill what its insets
+  // leave, as for any box; a table stretched shorter than its rows is as
+  // tall as they are (WPT's css-align/abspos/table-align-self-stretch and
+  // table-justify-self-stretch)
+  const cell = (id: string, style: string, tall = 20) =>
+    '<div style="position:relative;width:40px;height:40px">' +
+    `<div id="${id}" style="position:absolute;inset:5px;display:table;${style}">` +
+    `<div style="width:10px;height:${tall}px"></div></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('normal', '') +
+      cell('down', 'align-self:stretch') +
+      cell('across', 'justify-self:stretch') +
+      cell('rows', 'align-self:stretch', 60),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('normal'), [10, 20], 'its content');
+  assert.deepStrictEqual(size('down'), [10, 30], 'stretched down');
+  assert.deepStrictEqual(size('across'), [30, 20], 'stretched across');
+  assert.deepStrictEqual(size('rows'), [10, 60], 'no shorter than its rows');
+});
+
 test("an absolute box's stretch limits fill what its insets, or its static position, leave of its containing block", async () => {
   // CSS Sizing 4's `stretch` in `max-width` and `max-height` is what the
   // insets leave, an `auto` one none, and from the static position where
