@@ -1571,6 +1571,13 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
 
   const sent = await get('/echo', [['X-Control', 'x\x01\x7fy']]);
   assert.equal(text(sent), 'x\x01\x7fy', 'a control byte is sent as it is');
+  // and white space a value ends with, as XHR combines an empty value
+  // after another (WPT's xhr/setrequestheader-combining), or starts with,
+  // which the runtime's `Headers` trims
+  const spaced = await get('/echo', [['X-Control', ', , x\tx, ']]);
+  assert.equal(text(spaced), ', , x\tx, ', 'a trailing space is sent');
+  const led = await get('/echo', [['X-Control', '\tlead']]);
+  assert.equal(text(led), '\tlead', 'a leading tab is sent');
   assert.match(seen.at(-1)!, /^GET \/echo HTTP\/1\.1\r\n/);
   assert.match(seen.at(-1)!, /\r\nConnection: close\r\n/);
 });
@@ -1748,4 +1755,98 @@ test('a navigation a document starts is referred by it, under its policy, at eac
     `/end ${origin}/`,
     '/end -',
   ]);
+});
+
+test('a redirect to a URL with a name in it is followed with no name in it, and a CORS request to another origin so is refused', async (t) => {
+  // WPT's fetch/security/redirect-to-url-with-credentials: the runtime's
+  // `fetch` takes no URL that has credentials, so every such redirect failed
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.authorization ?? '-'}`);
+    const port = (server.address() as AddressInfo).port;
+    if (req.url === '/a.png') {
+      res.writeHead(302, { location: `http://u:p@127.0.0.1:${port}/b.png` });
+    } else if (req.url === '/away.png') {
+      res.writeHead(302, { location: `http://u:p@localhost:${port}/b.png` });
+    } else {
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'access-control-allow-origin': '*',
+      });
+    }
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const loaded = await network.load(`${origin}/a.png`, 'image', `${origin}/`);
+  assert.ok('fetched' in loaded, 'followed');
+  assert.equal(loaded.fetched.url, `${origin}/b.png`);
+  assert.deepEqual(seen, ['/a.png -', '/b.png -']);
+  const cors = { origin, mode: 'anonymous' as const };
+  const refused = await network.load(
+    `${origin}/away.png`,
+    'image',
+    `${origin}/`,
+    undefined,
+    cors,
+  );
+  assert.ok(!('fetched' in refused), 'refused');
+});
+
+test('an image asked for with no CORS says the way its redirects took it, for the canvas it is drawn on', async (t) => {
+  // WPT's fetch/images/canvas-remote-read-remote-image-redirect: the way
+  // was recorded for a CORS request alone, so an image that left the
+  // page's origin and came home read as the page's own
+  const server = createServer((req, res) => {
+    if (req.url === '/a.png') res.writeHead(302, { location: '/b.png' });
+    else res.writeHead(200, { 'content-type': 'image/png' });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const loaded = await network.load(`${origin}/a.png`, 'image', `${origin}/`);
+  assert.ok('fetched' in loaded);
+  assert.deepEqual(loaded.fetched.through, [`${origin}/a.png`]);
+  const result = resourceResult(loaded.fetched, 'image');
+  assert.equal(result?.kind, 'image');
+  assert.deepEqual(result && 'redirects' in result && result.redirects, [
+    `${origin}/a.png`,
+  ]);
+});
+
+test("a document's no-cors load of another origin's resource is refused where its Cross-Origin-Resource-Policy names its own origin or site", async (t) => {
+  // WPT's fetch/cross-origin-resource-policy/image-loads and script-loads:
+  // only a page's own `fetch` was held to it
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, cors = false) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      cors ? { origin: other, mode: 'anonymous' } : undefined,
+    ));
+  assert.equal(await got(`${mine}/a?p=same-origin`), false, 'same-origin');
+  assert.equal(await got(`${mine}/b?p=same-site`), false, 'same-site');
+  assert.equal(await got(`${mine}/c?p=cross-origin`), true, 'cross-origin');
+  assert.equal(await got(`${mine}/d`), true, 'none said');
+  assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
 });

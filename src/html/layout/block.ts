@@ -5179,6 +5179,10 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    if (heldByItsContent(box)) {
+      layoutFlexHeld(box, ctx, contentWidth);
+      return;
+    }
     const height = layoutFlex(box, ctx, contentWidth);
     finishHeight(box, height);
     return;
@@ -6746,6 +6750,7 @@ function quirkFill(box: Box): number | null {
 const QUIRK_BASE = new WeakMap<Box, number>();
 
 export function percentBaseInside(box: Box): number {
+  if (box === unsized) return NaN;
   const flexed = FLEXED_HEIGHT.get(box);
   if (flexed !== undefined) return flexed;
   const inset = INSET_HEIGHT.get(box);
@@ -6878,9 +6883,11 @@ function stretchReplaced(
   box: Box,
   across: number | null,
   containingWidth: number,
+  /** The border-box height an explicit `align-self: stretch` fills. */
+  filled: number | null = null,
 ): void {
   const style = box.style;
-  const down = style.heightKeyword === 'stretch' ? stretchHeight(box) : null;
+  const down = style.heightKeyword === 'stretch' ? stretchHeight(box) : filled;
   if (across === null && down === null) return;
   if (across !== null) box.width = across;
   if (down !== null) box.height = clampHeight(box, down);
@@ -6902,6 +6909,12 @@ function stretchReplaced(
  * collapse with the parent's.
  */
 export function stretchHeight(box: Box): number | null {
+  // a row's flex item, of the line it is on once that is sized
+  // (`stretchLimitsOnLines`)
+  const line = LINE_HEIGHT.get(box);
+  if (line !== undefined) {
+    return Math.max(box.verticalExtra, line - box.marginTop - box.marginBottom);
+  }
   const base = box.percentHeightBase;
   if (!Number.isFinite(base)) return null;
   const style = box.style;
@@ -6964,6 +6977,11 @@ export const USED_HEIGHT = new WeakMap<Box, number>();
  * while its widths are measured.
  */
 export const STRETCHED_ACROSS = new WeakSet<Box>();
+
+/** The height of the line a row's flex item is on, where its `min-height`
+ *  or `max-height` is `stretch`, which its own layout stretches to
+ *  (`stretchHeight`): set by the flex layout once the line is sized. */
+export const LINE_HEIGHT = new WeakMap<Box, number>();
 
 /**
  * Hand a box's children the height their percentages resolve against —
@@ -7325,6 +7343,12 @@ export function heightInArea(
   normalStretches: boolean,
 ): number | null {
   const style = box.style;
+  // a least or a greatest height of the content's is what is replaced's
+  // own height, which it has before it is laid out: left out, a canvas
+  // `height: 0; min-height: max-content` in a grid was no height, and its
+  // ratio made it no width (WPT's css-sizing/
+  // keyword-sizes-for-intrinsic-contributions-002)
+  const content = box.kind === 'replaced' ? ownContentHeight(box) : NaN;
   const own = resolveOrNull(style.height, room);
   if (own !== null && Number.isFinite(own)) {
     return clampHeight(
@@ -7332,6 +7356,7 @@ export function heightInArea(
       style.boxSizing === 'border-box'
         ? Math.max(own, box.verticalExtra)
         : own + box.verticalExtra,
+      content,
     );
   }
   if (stretchedDown(box, normalStretches) && Number.isFinite(room)) {
@@ -7343,9 +7368,17 @@ export function heightInArea(
       sized
         ? sizedBy(sized, height, box.verticalExtra, style.boxSizing, room)
         : height,
+      content,
     );
   }
   return null;
+}
+
+/** What is replaced's own height as a border box, where it has one: its
+ *  content's, which a keyword of it is. NaN where it has none. */
+function ownContentHeight(box: Box): number {
+  const own = ownIntrinsic(box);
+  return own && !(own.missing & 2) ? own.height + box.verticalExtra : NaN;
 }
 
 /** Whether an item stretches down what holds it (`heightInArea`): by its
@@ -7644,6 +7677,58 @@ export function finishHeight(box: Box, contentHeight: number): void {
     const left = Math.max(0, box.height - row.consumed);
     box.height = row.last ? left : Math.min(content, left);
   }
+}
+
+/** The flex or grid box laid out as though it had no height of its own,
+ *  to find its content's (`layoutFlexHeld`). */
+let unsized: Box | null = null;
+
+/** Whether a flex or grid box has a height of its own that a least or a
+ *  greatest height of its content's holds, which no other layout has made
+ *  definite for it. */
+function heldByItsContent(box: Box): boolean {
+  return (
+    limitedByContent(box.style) &&
+    specifiedHeight(box) !== null &&
+    !FLEXED_HEIGHT.has(box) &&
+    !USED_HEIGHT.has(box) &&
+    !INSET_HEIGHT.has(box)
+  );
+}
+
+/**
+ * A flex or grid box whose own height a least or a greatest height of its
+ * content's holds — `height: 200px; max-height: max-content` — laid out
+ * twice: once as though it had no height, which is its content's height
+ * (CSS Sizing 3, 5.2), and then at the height the limit leaves of its own,
+ * which its items are placed and stretched in. Laid out once at its own
+ * height, its items filled that, and the content's height a limit read was
+ * that height again (WPT's flex-container-max-content-002.tentative, where
+ * a box 200px tall held to its content stayed 210 where it is 45).
+ */
+function layoutFlexHeld(
+  box: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): void {
+  unsized = box;
+  let content: number;
+  try {
+    givePercentBase(box, NaN);
+    content = layoutFlex(box, ctx, contentWidth);
+  } finally {
+    unsized = null;
+  }
+  finishHeight(box, content);
+  const held = Math.max(0, box.height - box.verticalExtra);
+  FLEXED_HEIGHT.set(box, held);
+  try {
+    givePercentBase(box, held);
+    layoutFlex(box, ctx, contentWidth);
+  } finally {
+    FLEXED_HEIGHT.delete(box);
+  }
+  finishHeight(box, content);
 }
 
 /** Whether a least or a greatest height is the content's: a keyword of
@@ -9761,6 +9846,10 @@ function sizeReplaced(
   /** The room `stretch` fills: the containing block's width, or less of
    *  it beside floats (CSS Sizing 3, 4.2). */
   stretchRoom = containingWidth,
+  /** The width a block would fill here, which a ratio with no size takes:
+   *  the containing block's, or what an absolute box's insets leave of it
+   *  (CSS Position 3, 4.1). */
+  blockRoom = containingWidth,
 ): void {
   const style = box.style;
   const base = box.percentHeightBase;
@@ -9827,7 +9916,7 @@ function sizeReplaced(
   // an `hr`, whose whole appearance is its border across the line
   const room = (): number => {
     const w =
-      containingWidth - box.marginLeft - box.marginRight - box.horizontalExtra;
+      blockRoom - box.marginLeft - box.marginRight - box.horizontalExtra;
     return Number.isFinite(w) ? Math.max(0, w) : 0;
   };
 
@@ -9850,7 +9939,20 @@ function sizeReplaced(
     if (tall !== null && ratio > 0) return widthOf(tall);
     // one of a ratio alone is as wide as its room, which is no limit
     if (iw === null && ih === null && ratio > 0) return none;
-    return iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    const natural = iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    if (!(ratio > 0)) return natural;
+    // and within what its ratio makes of its least and greatest heights,
+    // the least winning (CSS Sizing 4, 5.1): a canvas 100px square under
+    // `min-height: 200px; max-width: min-content` was held to 100 where
+    // it is 200 (WPT's css-sizing/aspect-ratio/
+    // replaced-element-intrinsic-contribution-transferred-min-width-001)
+    let out = natural;
+    const most = style.maxHeight === 'none' ? null : down(style.maxHeight);
+    if (most !== null && Number.isFinite(most))
+      out = Math.min(out, widthOf(most));
+    const least = down(style.minHeight);
+    if (least !== null && least > 0) out = Math.max(out, widthOf(least));
+    return out;
   };
   const contentHeight = (): number => {
     if (width !== null && ratio > 0) return heightOf(width);
@@ -12177,6 +12279,27 @@ function positionedIn(
     top = alignY.startInset;
     bottom = alignY.endInset;
   }
+  // insets that go past each other leave an inset-modified containing
+  // block of no size, at its start: the end's gives way, as `selfAligned`
+  // has it (CSS Position 3, 4.1). Read as they were, `inset: 12px` in a box
+  // 20px tall left -4px for `auto` margins to centre a box in, two pixels
+  // above where every engine centres it in none, and `margin: -10px` made a
+  // box 4px wide where it is 20 (WPT's
+  // position-absolute-with-negative-sized-imcb)
+  if (!alignX && left !== null && right !== null) {
+    const over = cbWidth - left - right;
+    if (over < 0) {
+      if (containing.style.direction === 'rtl') left += over;
+      else right += over;
+    }
+  }
+  if (!alignY && top !== null && bottom !== null) {
+    const over = cbHeight - top - bottom;
+    if (over < 0) {
+      if (reversedDown) top += over;
+      else bottom += over;
+    }
+  }
   // what both offsets down and the margins leave of the containing block,
   // and NaN where it has no pair of them, or is aligned in what they leave
   // A table is not stretched by its insets where its alignment is
@@ -12275,6 +12398,24 @@ function positionedIn(
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
 
+  // An explicit `stretch` fills what an axis's insets leave, a box with a
+  // ratio or a replaced one as any other, which `normal` does not stretch
+  // there (CSS Box Alignment 3, 6.1; CSS Position 3, 4.1): `align-self:
+  // stretch` on a box `aspect-ratio: 1` is as tall as its insets leave and
+  // its ratio's width of that, and on a canvas the same (WPT's
+  // css-align/abspos/stretch-intrinsic-size-htb-htb). `selfAligned` leaves
+  // `stretch` to this path.
+  const stretchedAcross =
+    style.justifySelf === 'stretch' &&
+    left !== null &&
+    right !== null &&
+    style.width === AUTO &&
+    style.widthKeyword === null;
+  const stretchedDown =
+    style.alignSelf === 'stretch' &&
+    !Number.isNaN(fill) &&
+    style.height === AUTO &&
+    style.heightKeyword === null;
   // the height its offsets leave it, which what it holds takes percentages
   // of before its width is measured (`INSET_HEIGHT`)
   if (
@@ -12291,10 +12432,9 @@ function positionedIn(
   // the room a `stretch` width or limit fills: what its insets leave of
   // its containing block, an `auto` one none — or from its static
   // position, where it has neither (CSS Position 3, 4.1)
-  STRETCH_ROOM.set(
-    box,
-    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
-  );
+  const insetRoom =
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0);
+  STRETCH_ROOM.set(box, insetRoom);
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -12316,6 +12456,19 @@ function positionedIn(
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+  } else if (
+    stretchedDown &&
+    !stretchedAcross &&
+    box.kind !== 'replaced' &&
+    boxRatio(box)
+  ) {
+    // stretched down and not across, its ratio's width of that height
+    width = clampWidth(
+      box,
+      widthFromHeight(box, clampHeight(box, fill))!,
+      cbWidth,
+      ctx,
+    );
   } else if (alignX ? !alignX.stretch : fits) {
     // aligned, it is as wide as its content in what its insets leave, which
     // they do not stretch it to (CSS Position 3, 4.1), and so is a table
@@ -12391,12 +12544,16 @@ function positionedIn(
     (style.heightKeyword === null || style.heightKeyword === 'stretch') &&
     (box.kind !== 'replaced' || control) &&
     box.kind !== 'table' &&
-    !boxRatio(box);
+    (!boxRatio(box) || stretchedDown);
   if (box.kind === 'replaced') {
-    sizeReplaced(box, cbWidth);
+    // a ratio with no size fills what its insets leave, as a block would
+    // (WPT's position-absolute-replaced-minmax, an `<svg viewBox>` between
+    // `left` and `right`)
+    sizeReplaced(box, cbWidth, cbWidth, insetRoom);
     stretchReplaced(
       box,
       style.widthKeyword === 'stretch' ||
+        stretchedAcross ||
         (control &&
           style.width === AUTO &&
           style.widthKeyword === null &&
@@ -12406,6 +12563,7 @@ function positionedIn(
         ? width
         : null,
       cbWidth,
+      stretchedDown ? fill : null,
     );
   } else if (stretches && style.heightKeyword === null) {
     // That height is definite, a stretch-fit size against a containing

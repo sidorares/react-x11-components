@@ -247,6 +247,13 @@ export function nextHop(
   if (hop.streamedBody && status !== 303) {
     throw new TypeError('Failed to fetch');
   }
+  // what is left goes on, with no name in its URL: a URL's credentials are
+  // for an authentication fetch (Fetch 4.5, step 13), and no `Request` takes
+  // a URL that has them
+  if (named) {
+    next.username = '';
+    next.password = '';
+  }
   const out: Hop = { ...hop, url: next.href };
   if (
     ((status === 301 || status === 302) && hop.method === 'POST') ||

@@ -3411,6 +3411,7 @@ class Handler extends TreeHandler {
       !this.tagStack.includes(this.form)
     ) {
       PARSED_FORMS.set(opened, this.form);
+      parsedFormsMade = true;
     }
     this._afterPre =
       name === 'pre' || name === 'listing' || name === 'textarea';
@@ -4447,9 +4448,37 @@ const FORM_CONTROLS = new Set([
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */
 const PARSED_FORMS = new WeakMap<Element, Element>();
 
+/** Whether the parser has given any control a form it is not in. */
+let parsedFormsMade = false;
+
 /** The form the parser gave a control that is in none. */
 export function parsedForm(el: Element): Element | null {
   return PARSED_FORMS.get(el) ?? null;
+}
+
+/**
+ * What was taken out of the tree, `removed`, and what the parser gave a
+ * form it is not in: each such control taken away from that form's tree
+ * has its parser inserted flag unset and its owner reset (HTML 4.10.17.3,
+ * the removing steps), which a form not around it is never again. One the
+ * form went with keeps it, as one moved with the table its form is in does.
+ */
+export function forgetParsedForms(removed: AnyNode): void {
+  if (!parsedFormsMade || !(removed instanceof Element)) return;
+  const inside = (node: AnyNode): boolean => {
+    for (let at: AnyNode | null = node; at; at = at.parent) {
+      if (at === removed) return true;
+    }
+    return false;
+  };
+  const visit = (el: Element): void => {
+    const form = PARSED_FORMS.get(el);
+    if (form && !inside(form)) PARSED_FORMS.delete(el);
+    for (const child of el.children) {
+      if (child instanceof Element) visit(child);
+    }
+  };
+  visit(removed);
 }
 
 /** A formatting element on the parser's list, with the attributes of the

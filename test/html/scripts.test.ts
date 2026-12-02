@@ -543,7 +543,7 @@ test('a facade function stringifies as native code; a page function as its sourc
       'true', // Element.prototype.addEventListener (EventTarget.prototype)
       'true', // localStorage.getItem (Storage.prototype)
       'true', // location.assign (marked from the object behind the getter)
-      'true', // navigator.sendBeacon (an instance's own method)
+      'true', // navigator.sendBeacon (Navigator.prototype)
       'true', // document.fonts.load (FontFaceSet.prototype)
       'true', // …and its accessors
       'true', // Function.prototype.toString itself
@@ -3587,6 +3587,117 @@ test("a keepalive request's quota is held until its body is in, not until its he
     await settled(doc, 'out', (t) => t.includes('after'), 15000),
     'headers|TypeError|after',
     doc.logs.join('\n'),
+  );
+});
+
+test("a frame's window has a navigator of its own, whose beacons are its document's and count against its own quota", async () => {
+  // WPT's beacon tests send each beacon from a frame of their own, a 64 KiB
+  // body in several at once: the frame's window had no `navigator`, and
+  // read through the page's, every frame's beacons would share one quota
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var g = document.createElement("iframe"); document.body.appendChild(g);' +
+      'var n = f.contentWindow.navigator, m = g.contentWindow.navigator;' +
+      'r.push(n !== navigator, n === f.contentWindow.navigator, n !== m,' +
+      '  n instanceof Navigator, n.userAgent === navigator.userAgent);' +
+      'var max = new Uint8Array(65536);' +
+      'r.push(n.sendBeacon("f-max", max), m.sendBeacon("g-max", max),' +
+      '  navigator.sendBeacon("page-max", max));' +
+      // what is left of the frame's quota: nothing, so an empty body goes
+      // and one byte does not
+      'r.push(n.sendBeacon("f-empty", ""), n.sendBeacon("f-x", "x"));' +
+      'f.remove();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'false',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 4);
+  assert.deepEqual(
+    doc.fetched.map((r) => `${r.method} ${new URL(r.url).pathname}`).sort(),
+    [
+      'POST /dir/f-empty',
+      'POST /dir/f-max',
+      'POST /dir/g-max',
+      'POST /dir/page-max',
+    ],
+  );
+});
+
+test("sendBeacon is Navigator's operation, takes no stream, and a beacon a secure page may not send is false", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var d = Object.getOwnPropertyDescriptor(Navigator.prototype, "sendBeacon");' +
+      'r.push(typeof d.value, d.value.length, Object.hasOwn(navigator, "sendBeacon"));' +
+      'try { d.value.call({}, "x"); r.push("no throw"); } catch (e) { r.push(e.name); }' +
+      'try { navigator.sendBeacon("s", new ReadableStream()); r.push("no throw"); }' +
+      ' catch (e) { r.push(e.name); }' +
+      'r.push(navigator.sendBeacon("http://other.test/insecure", "a"));' +
+      'r.push(navigator.sendBeacon("https://other.test/secure", "a"));' +
+      'r.push(navigator.sendBeacon("typed", new Blob(["a"], { type: "application/octet-stream" })));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['access-control-allow-origin', 'https://example.test']],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'function',
+      '1',
+      'false',
+      'TypeError',
+      'TypeError',
+      'false',
+      'true',
+      'true',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 2);
+  assert.ok(
+    !doc.fetched.some((r) => r.url.startsWith('http:')),
+    'never asked for',
+  );
+  const typed = doc.fetched.find((r) => r.url.endsWith('/typed'));
+  assert.equal(
+    typed?.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1],
+    'application/octet-stream',
   );
 });
 
@@ -14749,6 +14860,48 @@ metric(
 );
 
 metric(
+  "what a page's script puts under a still pointer is hovered, though no listener hears the pointer",
+  async () => {
+    // A browser follows a layout under a still pointer with a fake move
+    // (Chrome's MouseEventManager), and `:hover` with it. Asked only where
+    // the page listened for pointer events, the new element went unhovered
+    // until the pointer moved: WPT's scope-hover puts each subtest's element
+    // where the last one was, and the driver's move to the same point is no
+    // motion to the X server.
+    const doc = await hosted(
+      `<style>.a:hover { z-index: 1 } .a { position: relative }</style>
+       <div id="old" class="a" style="width:100px;height:40px">old</div><p id="out"></p>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('old'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: rect.x + 5 - node.abs.width / 2,
+        dy: rect.y + 5 - node.abs.height / 2,
+      }),
+    );
+    await settle();
+    await act(() =>
+      doc.run(`
+        const made = document.createElement('div');
+        made.id = 'made';
+        made.className = 'a';
+        made.style.cssText = 'width:100px;height:40px';
+        old.replaceWith(made);
+        setInterval(() => {
+          out.textContent = getComputedStyle(made).zIndex;
+        }, 20);`),
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t === '1'),
+      '1',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
@@ -14874,6 +15027,24 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test("an input's list finds its datalist in a tree no document holds", async () => {
+  // HTML 4.10.5.3.10, the first element of its tree with the ID (WPT's
+  // input-list-detached)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var root = document.createElement("div"), i = document.createElement("input");' +
+      'i.setAttribute("list", "s"); var d = document.createElement("datalist"); d.id = "s";' +
+      'var other = document.createElement("datalist"); other.id = "o";' +
+      'root.append(i, d, other);' +
+      'var lone = document.createElement("input"); lone.setAttribute("list", "s");' +
+      'document.getElementById("out").textContent =' +
+      '  [i.list === d, lone.list === null].join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true');
+});
+
 test('a colour well reflects its alpha and its colour space', async () => {
   // HTML 4.10.5.1.16 (WPT's color-attributes)
   const doc = await hosted(
@@ -14920,6 +15091,23 @@ test("an input's value goes through a change of its type as its value modes say"
     doc.text('out'),
     JSON.stringify(['', 'bar', 'baz', 'kept', 'kept', 'same']),
   );
+});
+
+test('a control the parser gave a form it is not in keeps it through a move with the form, and loses it taken away from it', async () => {
+  // HTML 4.10.17.3, the insertion and removing steps (WPT's
+  // form_owner_and_table_3)
+  const doc = await hosted(
+    '<table><form id="f"><tr><td><input id="i"></table><div id="d"></div>' +
+      '<p id="out"></p><script>' +
+      'var i = document.getElementById("i"), f = document.getElementById("f");' +
+      'var d = document.getElementById("d"), r = [i.form === f];' +
+      'd.appendChild(f.parentNode); r.push(i.form === f);' +
+      'd.appendChild(i); r.push(i.form);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true ');
 });
 
 metric(
