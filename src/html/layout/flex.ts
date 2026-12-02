@@ -2862,6 +2862,11 @@ function autoMinimums(
       changed = true;
       continue;
     }
+    // `min-height: stretch` down a column is what the margins leave of a
+    // definite height, set with the item (`applyItem`), and nothing where
+    // it is not definite (CSS Sizing 4, 6.1): no automatic minimum either
+    // way (WPT's `css-sizing/stretch/indefinite-4`)
+    if (!row && style.minHeightKeyword === 'stretch') continue;
     // a box that scrolls or clips has none, but for one that asks for its
     // content's height
     const asked = !row && style.minHeightKeyword !== null;
