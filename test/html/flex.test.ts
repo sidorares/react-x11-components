@@ -5056,7 +5056,12 @@ test("along a row, a height of the content's is no auto to stretch, and a limit 
       row('max', 'height:max-content') +
       row('most', 'height:200px;max-height:min-content') +
       row('least', 'height:0;min-height:max-content') +
-      row('auto', ''),
+      row('auto', '') +
+      // and what is replaced, whose content is its own height, in a row as
+      // tall as it (WPT's keyword-sizes-for-intrinsic-contributions-002)
+      '<div id="canvases" style="display:flex">' +
+      '<canvas width="50" height="50" style="height:0;min-height:max-content"></canvas>' +
+      '<canvas width="50" height="50" style="height:100px;max-height:max-content"></canvas></div>',
   );
   const el = view(node);
   const height = (id: string) => boxOf(el, id).height;
@@ -5066,4 +5071,5 @@ test("along a row, a height of the content's is no auto to stretch, and a limit 
   assert.strictEqual(height('most'), 30, 'held at its content');
   assert.strictEqual(height('least'), 30);
   assert.strictEqual(height('auto'), 100, 'where auto is stretched');
+  assert.strictEqual(height('canvases'), 50, 'a canvas its own height');
 });

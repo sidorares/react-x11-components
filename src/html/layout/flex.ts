@@ -1681,8 +1681,18 @@ function applyItem(
         : box.parent && stretches(box, box.parent.style, false)
           ? room
           : contentSizedWidth(box, ctx, 'fit-content', room, containingWidth);
-    ctx.layoutSubtree(box, wide, containingWidth);
-    const content = ratioContent(box, contentBottom(box) + box.verticalExtra);
+    // what is replaced has no content to lay out: its height at that width
+    // is what its ratio makes of it, or its own
+    let content: number;
+    if (box.kind === 'replaced') {
+      const own = ownIntrinsic(box);
+      content =
+        heightThroughRatio(box, wide) ??
+        (own ? own.height : 0) + box.verticalExtra;
+    } else {
+      ctx.layoutSubtree(box, wide, containingWidth);
+      content = ratioContent(box, contentBottom(box) + box.verticalExtra);
+    }
     if (leastByContent) {
       leastHeight = content;
       node.setMinHeight(leastHeight);
