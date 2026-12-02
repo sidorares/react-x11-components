@@ -2978,7 +2978,13 @@ blocks nobody could see. **Anything new `cssomAt` reads from a box joins
 what is drawn, and a pointer move must settle nothing, which is why the
 handle's `elementAtPoint` settles and the node's does not.
 `IntersectionObserver`s and `ResizeObserver`s do not settle either: they are
-told as the boxes move (`_geometry`). **Anything new that answers a page from
+told as the boxes move (`_geometry`). Nor does the rendering update's step
+of last remembered sizes (`rememberSizes`), which lays the document out and
+nothing more: it ran at every frame of every page in a process that had once
+computed a `content-visibility: auto` (`INTRINSIC_AUTO.seen` is the
+process's), and settling there, it left no text owed anywhere. **Anything
+the rendering update asks at every frame lays out at most, never
+`_settle`s.** **Anything new that answers a page from
 the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
