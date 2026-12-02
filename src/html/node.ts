@@ -12148,6 +12148,11 @@ export class HtmlViewNode extends Node {
     return this._focus.element;
   }
 
+  /** Whether the focus shows, `:focus-visible` (`setFocus`). */
+  get focusShows(): boolean {
+    return !!this._focus.element && this._focus.visible;
+  }
+
   /**
    * The focus moved: `element`'s widget took it, or, given null, no widget
    * of this document holds it now — it went to something else in the
