@@ -764,6 +764,206 @@ metric(
 );
 
 metric(
+  'a text written into a label that keeps the document its size repaints the label, not the document',
+  async () => {
+    // glisse writes the value beside each slider at every step of a drag
+    const paragraphs = Array.from(
+      { length: 40 },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0} .row{display:flex;' +
+        'justify-content:space-between;width:200px}</style>' +
+        '<div class="row"><span>Size</span><output id="out">160</output></div>' +
+        paragraphs,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const out = byId(el, 'out');
+    const text = out.children[0] as unknown as { data: string };
+    for (const next of ['161', '1999', '7']) {
+      const damage = await damageOf(el, () => {
+        text.data = next;
+        el.touchDocument([{ type: 'characterData', target: text as never }]);
+      });
+      assert.ok(damage.length > 0, `nothing repainted for ${next}`);
+      assert.ok(!damage.includes(el), `the whole document for ${next}`);
+      for (const rect of damage as { y: number; height: number }[]) {
+        assert.ok(rect.y + rect.height < 60, `${next} reached ${rect.y}`);
+      }
+      const drawn = await snapshot(result, el);
+      assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+    }
+  },
+);
+
+metric(
+  'a text that moves the boxes beside it repaints them where they were and are',
+  async () => {
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0}</style>' +
+        '<div style="display:flex;gap:4px;width:280px;height:40px">' +
+        '<span id="a" style="background:#ff0000">ab</span>' +
+        '<span style="background:#0000ff">cd</span>' +
+        '<span style="background:#00ff00">ef</span></div>' +
+        '<p>below</p><p>and below that</p>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const a = byId(el, 'a');
+    const text = a.children[0] as unknown as { data: string };
+    const damage = await damageOf(el, () => {
+      text.data = 'a much longer text';
+      el.touchDocument([{ type: 'characterData', target: text as never }]);
+    });
+    assert.ok(damage.length > 0, 'nothing repainted');
+    assert.ok(!damage.includes(el), 'the whole document repainted');
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric('a text that makes the document taller repaints all of it', async () => {
+  const { result, node } = await render(
+    '<style>body{margin:0} p{margin:0}</style>' +
+      '<p id="p">short</p><p>below</p>',
+    300,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const text = byId(el, 'p').children[0] as unknown as { data: string };
+  const damage = await damageOf(el, () => {
+    text.data =
+      'a text long enough to wrap onto more lines than one at ' +
+      'this width, and then some more, so that it is taller';
+    el.touchDocument([{ type: 'characterData', target: text as never }]);
+  });
+  assert.ok(damage.includes(el), 'the document was not repainted whole');
+  await snapshot(result, el);
+  const drawn = await snapshot(result, el);
+  assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+});
+
+metric(
+  "a dirty field's value attribute changes no box, and a clean one's does",
+  async () => {
+    // React writes a controlled input's value back to its attribute at
+    // every change: a range a page drags built the boxes at every step
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0}</style>' +
+        '<input id="r" type="range" value="40"><p>below</p>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const r = byId(el, 'r');
+    const write = (value: string) =>
+      damageOf(el, () => {
+        const oldValue = r.attribs.value;
+        r.attribs.value = value;
+        el.touchDocument([
+          { type: 'attributes', target: r, attributeName: 'value', oldValue },
+        ]);
+      });
+    // clean: the attribute is the value, which the boxes draw
+    assert.ok((await write('50')).includes(el), 'a clean range was kept');
+    await snapshot(result, el);
+    // the user drags it: what it holds is its own, and drawn so
+    new FormState().setTyped(r, '70');
+    el.touchDocument([controlChange(r)]);
+    await snapshot(result, el);
+    const before = await snapshot(result, el);
+    assert.deepStrictEqual(await write('70'), [], 'a dirty range was built');
+    assert.strictEqual(bytesApart(before, await snapshot(result, el)), 0);
+  },
+);
+
+/** How many generated documents the compared build's sweep draws, and the
+ *  first one's seed. */
+const COMPARED_SEEDS = Number(process.env.COMPARED_SEEDS ?? 24);
+const COMPARED_FROM = Number(process.env.COMPARED_FROM ?? 1);
+
+metric(
+  'a text change a compared build repaints in part draws what a repaint of the whole draws',
+  async () => {
+    const colours = ['#ff0000', '#00aa00', '#0000ff', '#aa00aa', '#008888'];
+    for (
+      let seed = COMPARED_FROM;
+      seed < COMPARED_FROM + COMPARED_SEEDS;
+      seed++
+    ) {
+      const rand = mulberry32(seed);
+      const pick = <T>(xs: readonly T[]): T =>
+        xs[Math.floor(rand() * xs.length)];
+      let n = 0;
+      const word = () =>
+        pick(['a', 'wide words', 'mm', 'x y z', 'longer text here']);
+      const leaf = (): string => {
+        const id = `t${n++}`;
+        const style = pick([
+          '',
+          `background:${pick(colours)}`,
+          'display:inline-block;padding:2px;border:1px solid #333',
+          `position:relative;left:${Math.floor(rand() * 9)}px`,
+          `display:inline-block;transform:rotate(${Math.floor(rand() * 30)}deg)`,
+          'font-style:italic',
+        ]);
+        return `<span id="${id}" style="${style}">${word()}</span>`;
+      };
+      const block = (depth: number): string => {
+        const kids = Array.from({ length: 1 + Math.floor(rand() * 3) }, () =>
+          depth > 0 && rand() < 0.5 ? block(depth - 1) : leaf(),
+        ).join(' ');
+        const style = pick([
+          '',
+          'display:flex;gap:3px',
+          'display:flex;justify-content:space-between;width:180px',
+          `width:${80 + Math.floor(rand() * 120)}px`,
+          'position:absolute;right:4px;top:30px;background:#eee',
+          'overflow:hidden;height:30px',
+          'display:grid;grid-template-columns:1fr auto',
+          'transform:translateX(5px) scale(1.1);transform-origin:0 0',
+          'height:24px',
+          'opacity:0.6',
+        ]);
+        return `<div style="${style}">${kids}</div>`;
+      };
+      const body = Array.from({ length: 4 }, () => block(2)).join('');
+      const { result, node } = await render(
+        '<style>body{margin:0;position:relative}</style>' + body,
+        300,
+      );
+      const el = view(node);
+      await snapshot(result, el);
+      for (let step = 0; step < 3; step++) {
+        const target = byId(el, `t${Math.floor(rand() * n)}`);
+        const text = target?.children[0] as unknown as
+          { data: string } | undefined;
+        if (!text || typeof text.data !== 'string') continue;
+        await damageOf(el, () => {
+          text.data = word();
+          el.touchDocument([{ type: 'characterData', target: text as never }]);
+        });
+        // what the compared build repainted, against all of the same tree
+        // painted again: a build of the whole lays some of these out
+        // otherwise, which is no question of what was repainted
+        await snapshot(result, el);
+        const drawn = await snapshot(result, el);
+        el.invalidate(false, el, 'props');
+        assert.strictEqual(
+          bytesApart(drawn, await snapshot(result, el)),
+          0,
+          `seed ${seed}, step ${step}`,
+        );
+      }
+      cleanup();
+    }
+  },
+);
+
+metric(
   'a change nothing tests, under an element nothing draws, or of a comment restyles nothing',
   async () => {
     const { result, node } = await render(
@@ -4473,8 +4673,13 @@ test('a change at the root that a rule tests above its subject restyles what its
   // by identity: a failing comparison would format the elements, which are
   // cyclic
   assert.ok(own.size === 1 && own.has(header), `${own.size} elements restyled`);
-  const computed = await stylesComputed(el, () => el.touchDocument(scrolled));
-  assert.ok(computed > 0 && computed < 5, `${computed} styles worked out`);
+  // through the frame after it, whose build the change may be made in at
+  // once (`_buildCompared`) or owed to
+  const computed = await stylesComputed(el, async () => {
+    el.touchDocument(scrolled);
+    await act();
+  });
+  assert.ok(computed > 0 && computed < 8, `${computed} styles worked out`);
   assert.strictEqual(
     el.computedStyle(header)?.['border-bottom-color'],
     'rgb(255, 0, 0)',

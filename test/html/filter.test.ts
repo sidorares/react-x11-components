@@ -34,6 +34,7 @@ import type { ComputedStyle } from '../../src/html/css/style.js';
 import { holdClock } from '../held-clock.js';
 import {
   FONTS,
+  findById,
   boxOf,
   fillsOf,
   h,
@@ -479,6 +480,69 @@ test("a filter's url() runs the <filter> it names over the box and its region: a
   await expectPixel(result.ctx, 10, 90, '#ff0000', {
     message: 'a url() that names nothing has the list ignored',
   });
+});
+
+test("a filter's url() runs its <filter> again where the filter changes, and not for any change to the document", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // glisse's docs touch their tree at every frame of a scroll, and the
+  // glass sidebar ran its displacement maps at every one
+  const result = await drawn(
+    '<svg width="0" height="0" style="position:absolute">' +
+      '<filter id="swap" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix id="m" values="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>' +
+      '</filter></svg>' +
+      '<div style="filter:url(#swap);height:20px;width:100px;background:#ff0000"></div>' +
+      '<p id="other" style="margin:0">text</p>',
+  );
+  await waitForPixel(result.ctx, 10, 10, '#0000ff', {
+    message: 'feColorMatrix swaps red and blue',
+  });
+  const node = view(screen.getByTestName('doc'));
+  const run = FilterStore.prototype.filtered;
+  let runs = 0;
+  FilterStore.prototype.filtered = function (
+    this: FilterStore,
+    ...args: Parameters<typeof run>
+  ) {
+    const [kept, , key] = args;
+    const k = kept as { out?: unknown; outFor?: string; rawSerial?: number };
+    if (!k.out || k.outFor !== `${k.rawSerial} ${key}`) runs += 1;
+    return run.apply(this, args);
+  };
+  t.after(() => {
+    FilterStore.prototype.filtered = run;
+  });
+  const find = (id: string) =>
+    findById(node.document, id) as unknown as {
+      attribs: Record<string, string>;
+      children: { data: string }[];
+    };
+  const other = find('other');
+  const text = other.children[0];
+  text.data = 'other text';
+  node.touchDocument([{ type: 'characterData', target: text as never }]);
+  node.invalidate(false, node, 'props');
+  await act();
+  await expectPixel(result.ctx, 10, 10, '#0000ff', {
+    message: 'still swapped',
+  });
+  assert.strictEqual(runs, 0, 'the filter ran again for a change elsewhere');
+  const m = find('m');
+  const oldValue = m.attribs.values;
+  m.attribs.values = '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0';
+  node.touchDocument([
+    {
+      type: 'attributes',
+      target: m as never,
+      attributeName: 'values',
+      oldValue,
+    },
+  ]);
+  node.invalidate(false, node, 'props');
+  await waitForPixel(result.ctx, 10, 10, '#ff0000', {
+    message: 'the filter as it is now',
+  });
+  assert.ok(runs > 0, 'the changed filter did not run');
 });
 
 test("a drawing's element is filtered by the <filter> its attribute names, and by a filter the rules give it", async (t) => {

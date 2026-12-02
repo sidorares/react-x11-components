@@ -2883,6 +2883,67 @@ metric(
 );
 
 metric(
+  'an image that arrives to be painted only repaints the boxes that asked for it, and not the document',
+  async () => {
+    // glisse writes a data URL for its menu's rim at each size the menu
+    // comes to as it opens, and each that arrived repainted the window
+    let release: (() => void) | null = null;
+    const paragraphs = Array.from(
+      { length: 30 },
+      (_, i) => `<p style="margin:0">Paragraph ${i}</p>`,
+    ).join('');
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}#bg{width:40px;height:20px;' +
+            'background:url(bg.png)}</style>' +
+            paragraphs +
+            '<div id="bg"></div>',
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (r: ResourceRequest) =>
+            r.kind !== 'image'
+              ? null
+              : new Promise<ResourceResult>((answer) => {
+                  release = () => answer({ kind: 'image', bytes: RED_PNG });
+                }),
+        }),
+      ),
+      { width: 340, height: 700, fonts: FONTS! },
+    );
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    await waitFor(() => assert.ok(release, 'not asked for'));
+    await snapshot(result, el);
+    const damage: unknown[] = [];
+    const invalidate = el.invalidate.bind(el);
+    el.invalidate = ((layout?: boolean, rect?: unknown, reason?: string) => {
+      damage.push(rect);
+      return invalidate(layout, rect as never, reason);
+    }) as typeof el.invalidate;
+    try {
+      release!();
+      const box = boxOf(el, 'bg');
+      await waitFor(() =>
+        expectPixel(result.ctx, 20, Math.round(box.y) + 10, [255, 0, 0]),
+      );
+    } finally {
+      delete (el as { invalidate?: unknown }).invalidate;
+    }
+    assert.ok(damage.length > 0, 'nothing repainted');
+    assert.ok(!damage.includes(el), 'the whole document repainted');
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+      'as a build of the whole document draws it',
+    );
+  },
+);
+
+metric(
   'an image that arrives to be painted only is painted, the boxes kept; one an image is sized by lays them out again',
   async () => {
     // A page's backgrounds arrive one at a time over a network, after the
