@@ -1278,17 +1278,23 @@ export class HtmlNetwork {
       next = to;
       const named = hashOf(next);
       if (named) fragment = named;
+      const asked = new URL(next);
+      const credentialed = !!(asked.username || asked.password);
       if (cors) {
         const tainted = redirectTainted([...before, at, next], cors.origin);
         // a name in a URL is sent only where the page could have sent it
-        const named = new URL(next);
-        if (
-          (named.username || named.password) &&
-          (tainted || named.origin !== cors.origin)
-        ) {
+        if (credentialed && (tainted || asked.origin !== cors.origin)) {
           throw new TypeError('Failed to fetch: a redirect to a named URL.');
         }
         headers.origin = tainted ? 'null' : cors.origin;
+      }
+      // and goes on with no name in it: a URL's credentials are for an
+      // authentication fetch (Fetch 4.5, step 13), which no transport here
+      // makes, and the runtime's `fetch` takes no URL that has them
+      if (credentialed) {
+        asked.username = '';
+        asked.password = '';
+        next = asked.href;
       }
       // a page's stream is sent once, and a redirect but a 303's sends it
       // again (Fetch 4.4, step 11)

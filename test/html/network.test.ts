@@ -1757,6 +1757,44 @@ test('a navigation a document starts is referred by it, under its policy, at eac
   ]);
 });
 
+test('a redirect to a URL with a name in it is followed with no name in it, and a CORS request to another origin so is refused', async (t) => {
+  // WPT's fetch/security/redirect-to-url-with-credentials: the runtime's
+  // `fetch` takes no URL that has credentials, so every such redirect failed
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.authorization ?? '-'}`);
+    const port = (server.address() as AddressInfo).port;
+    if (req.url === '/a.png') {
+      res.writeHead(302, { location: `http://u:p@127.0.0.1:${port}/b.png` });
+    } else if (req.url === '/away.png') {
+      res.writeHead(302, { location: `http://u:p@localhost:${port}/b.png` });
+    } else {
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'access-control-allow-origin': '*',
+      });
+    }
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const loaded = await network.load(`${origin}/a.png`, 'image', `${origin}/`);
+  assert.ok('fetched' in loaded, 'followed');
+  assert.equal(loaded.fetched.url, `${origin}/b.png`);
+  assert.deepEqual(seen, ['/a.png -', '/b.png -']);
+  const cors = { origin, mode: 'anonymous' as const };
+  const refused = await network.load(
+    `${origin}/away.png`,
+    'image',
+    `${origin}/`,
+    undefined,
+    cors,
+  );
+  assert.ok(!('fetched' in refused), 'refused');
+});
+
 test('an image asked for with no CORS says the way its redirects took it, for the canvas it is drawn on', async (t) => {
   // WPT's fetch/images/canvas-remote-read-remote-image-redirect: the way
   // was recorded for a CORS request alone, so an image that left the
