@@ -7310,7 +7310,15 @@ not before. Three things are load-bearing:
   harness writes its message listener into an `about:blank` that way, and
   every `iframe-blank` case waited for good. So **anything new that fills a
   frame's document goes through `_writtenLive`** first, and **anything that
-  keys a frame's view keys it by whether it is a realm's** too.
+  keys a frame's view keys it by whether it is a realm's** too. Its realm's
+  policies are those it had as an `about:blank`: `open` moves the frame's
+  `location` to the opener's address (`setFrameLocation`), and the
+  document's policy container stays (HTML 8.4.2). So **anything that decides
+  what a frame's document inherits asks `frameAddressOf`**, where it came
+  from, and never `frameAt`, where its window is now: read from there, a
+  written `about:blank` was an `https:` document with no headers, and its
+  realm ran `eval` the page's `script-src` refused and sent a worker's
+  redirect to `http:` un-upgraded.
 - **An `<object>` and an `<embed>` hold a document as an `<iframe>` does, and
   a drawing in either is shown two ways** (`DomHost.framed`, `DomShared.live`).
   A drawing is also an image, which the store decodes from what `onResource`
