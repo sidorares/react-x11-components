@@ -347,6 +347,50 @@ test('a request made from another has a body stream of its own, and the old one 
   assert.equal(await seen(logs, 'done'), 'true true true abc');
 });
 
+test("another origin's Access-Control-Expose-Headers exposes nothing where one of its names is no token", async () => {
+  // WPT's cors/access-control-expose-headers-parsing: a list is extracted
+  // whole or not at all (Fetch, "extract header list values")
+  const lists: Record<string, string> = {
+    plain: 'BB-8',
+    junk: 'bb-8,,@#$#%%&^&^*()()11!',
+    spaced: 'bb-8, no no',
+    quoted: '"bb-8",bb-8',
+    apostrophe: "'bb-8',bb-8",
+    empty: ',bb-8',
+    feed: 'bb-8\f',
+  };
+  const pages: Record<string, Page> = {};
+  for (const [name, list] of Object.entries(lists)) {
+    pages[`${OTHER}${name}`] = {
+      headers: [
+        ...ANY,
+        ['bb-8', 'hey'],
+        ['access-control-expose-headers', list],
+      ],
+    };
+  }
+  const { logs } = await scene(
+    `(async () => {
+      for (const name of ${JSON.stringify(Object.keys(lists))}) {
+        const r = await fetch('${OTHER}' + name);
+        console.log(name, r.headers.get('bb-8'));
+      }
+    })();`,
+    { pages },
+  );
+  for (const [name, want] of [
+    ['plain', 'hey'],
+    ['junk', 'null'],
+    ['spaced', 'null'],
+    ['quoted', 'null'],
+    ['apostrophe', 'hey'],
+    ['empty', 'hey'],
+    ['feed', 'null'],
+  ]) {
+    assert.equal(await seen(logs, name), want, name);
+  }
+});
+
 test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
   // Fetch 3.7: no header, a value it does not know and `cross-origin` keep
   // nothing; `same-origin` keeps it from every other origin; `same-site`

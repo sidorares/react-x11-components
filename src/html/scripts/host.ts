@@ -19124,9 +19124,12 @@ export class DomHost {
       throw error;
     }
     const include = request.credentials === 'include';
-    const exposed = listOf(
-      headerOf(response.headers, 'access-control-expose-headers'),
-    );
+    // a list one element of which is no token exposes nothing (Fetch 4.1,
+    // "main fetch": "extract header list values" fails)
+    const exposed =
+      tokenListOf(
+        headerOf(response.headers, 'access-control-expose-headers'),
+      ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
     return {
       ...response,
