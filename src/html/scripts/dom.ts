@@ -31624,6 +31624,12 @@ export function installDom(
         step: TEXT,
         // a checkbox drawn as a switch (HTML 4.10.5.1.15)
         switch: FLAG,
+        // a colour well's alpha and its colour space (HTML 4.10.5.1.16)
+        alpha: FLAG,
+        colorSpace: named(
+          'colorspace',
+          keyword(['limited-srgb', 'display-p3'], 'limited-srgb'),
+        ),
         type: keyword([...INPUT_TYPES], 'text'),
         width: computed(unsigned(0), (el) => inputImageSize(el, 'width')),
         defaultValue: named('value', TEXT),
