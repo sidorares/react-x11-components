@@ -6836,9 +6836,11 @@ function stretchReplaced(
   box: Box,
   across: number | null,
   containingWidth: number,
+  /** The border-box height an explicit `align-self: stretch` fills. */
+  filled: number | null = null,
 ): void {
   const style = box.style;
-  const down = style.heightKeyword === 'stretch' ? stretchHeight(box) : null;
+  const down = style.heightKeyword === 'stretch' ? stretchHeight(box) : filled;
   if (across === null && down === null) return;
   if (across !== null) box.width = across;
   if (down !== null) box.height = clampHeight(box, down);
@@ -12233,6 +12235,24 @@ function positionedIn(
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
 
+  // An explicit `stretch` fills what an axis's insets leave, a box with a
+  // ratio or a replaced one as any other, which `normal` does not stretch
+  // there (CSS Box Alignment 3, 6.1; CSS Position 3, 4.1): `align-self:
+  // stretch` on a box `aspect-ratio: 1` is as tall as its insets leave and
+  // its ratio's width of that, and on a canvas the same (WPT's
+  // css-align/abspos/stretch-intrinsic-size-htb-htb). `selfAligned` leaves
+  // `stretch` to this path.
+  const stretchedAcross =
+    style.justifySelf === 'stretch' &&
+    left !== null &&
+    right !== null &&
+    style.width === AUTO &&
+    style.widthKeyword === null;
+  const stretchedDown =
+    style.alignSelf === 'stretch' &&
+    !Number.isNaN(fill) &&
+    style.height === AUTO &&
+    style.heightKeyword === null;
   // the height its offsets leave it, which what it holds takes percentages
   // of before its width is measured (`INSET_HEIGHT`)
   if (
@@ -12274,6 +12294,19 @@ function positionedIn(
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+  } else if (
+    stretchedDown &&
+    !stretchedAcross &&
+    box.kind !== 'replaced' &&
+    boxRatio(box)
+  ) {
+    // stretched down and not across, its ratio's width of that height
+    width = clampWidth(
+      box,
+      widthFromHeight(box, clampHeight(box, fill))!,
+      cbWidth,
+      ctx,
+    );
   } else if (alignX ? !alignX.stretch : fits) {
     // aligned, it is as wide as its content in what its insets leave, which
     // they do not stretch it to (CSS Position 3, 4.1), and so is a table
@@ -12349,12 +12382,13 @@ function positionedIn(
     (style.heightKeyword === null || style.heightKeyword === 'stretch') &&
     (box.kind !== 'replaced' || control) &&
     box.kind !== 'table' &&
-    !boxRatio(box);
+    (!boxRatio(box) || stretchedDown);
   if (box.kind === 'replaced') {
     sizeReplaced(box, cbWidth);
     stretchReplaced(
       box,
       style.widthKeyword === 'stretch' ||
+        stretchedAcross ||
         (control &&
           style.width === AUTO &&
           style.widthKeyword === null &&
@@ -12364,6 +12398,7 @@ function positionedIn(
         ? width
         : null,
       cbWidth,
+      stretchedDown ? fill : null,
     );
   } else if (stretches && style.heightKeyword === null) {
     // That height is definite, a stretch-fit size against a containing

@@ -906,6 +906,37 @@ test("an absolute box's stretch limits fill what its insets, or its static posit
   assert.deepStrictEqual(size('past'), [0, 0]);
 });
 
+test("an explicit stretch fills what an absolute box's insets leave, its ratio or its own size the other way", async () => {
+  // `normal` stretches no box with a ratio, and no replaced one, between two
+  // insets; `stretch` does (CSS Box Alignment 3, 6.1): stretched down and
+  // not across it is its ratio's width of the height, and stretched both
+  // ways it fills both (WPT's css-align/abspos/stretch-intrinsic-size-*)
+  const cell = (id: string, align: string, canvas = false) =>
+    '<div style="position:relative;width:60px;height:60px">' +
+    (canvas
+      ? `<canvas id="${id}" width="10" height="10" style="position:absolute;inset:5px 10px;${align}"></canvas>`
+      : `<div id="${id}" style="position:absolute;inset:5px 10px;aspect-ratio:1;min-width:20px;${align}"></div>`) +
+    '</div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('start', 'justify-self:start;align-self:start') +
+      cell('down', 'justify-self:start;align-self:stretch') +
+      cell('both', 'justify-self:stretch;align-self:stretch') +
+      cell('canvasAcross', 'justify-self:stretch;align-self:start', true) +
+      cell('canvasDown', 'justify-self:start;align-self:stretch', true),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('start'), [20, 20], 'its least');
+  assert.deepStrictEqual(size('down'), [50, 50], 'its ratio of the height');
+  assert.deepStrictEqual(size('both'), [40, 50], 'both filled');
+  assert.deepStrictEqual(size('canvasAcross'), [40, 40]);
+  assert.deepStrictEqual(size('canvasDown'), [50, 50]);
+});
+
 test('an over-constrained absolute box in a vertical-lr block keeps its block-start inset', async () => {
   // its block axis runs left to right, and of `left` and `right` both set
   // with a width the block end's gives way (CSS Position 3, 4.1), as
