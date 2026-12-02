@@ -362,6 +362,29 @@ test('an <img> in a <picture> is told of the source it chose', async () => {
   assert.equal(page.log().length, 1);
 });
 
+test("an <img> in a <picture> a script made asks for the source a <source>'s srcset set after it names, connected or not", async () => {
+  // WPT's fetch/api/request/destination/fetch-destination: a source's
+  // attributes are the <img>'s relevant mutations (HTML 4.8.4.3.8)
+  const page = await show(
+    '<div id="here"></div><script>' +
+      'function make(put) {' +
+      '  var picture = document.createElement("picture");' +
+      '  var source = document.createElement("source");' +
+      '  var img = document.createElement("img");' +
+      '  picture.appendChild(source); picture.appendChild(img);' +
+      '  if (put) document.getElementById("here").appendChild(picture);' +
+      '  img.onload = function () { log("load", put, img.currentSrc.split("/").pop()) };' +
+      '  source.srcset = put ? "in.png" : "out.png";' +
+      '}' +
+      'make(false); make(true);</script>',
+    { 'in.png': RED_PNG, 'out.png': RED_PNG },
+  );
+  assert.deepEqual((await logged(page, 2)).sort(), [
+    'load false out.png',
+    'load true in.png',
+  ]);
+});
+
 test('a source a script changes in the document is not complete until it has come', async () => {
   const late = held<Uint8Array | null>();
   const page = await show(

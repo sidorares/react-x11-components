@@ -3373,6 +3373,142 @@ test(':heading matches the six headings, :heading() their level, which headingof
   );
 });
 
+test("an implicit @scope no element holds is the document's, and an imported sheet's is its importer's", async () => {
+  // CSS Cascade 6, 2.5: the root of an implicit scope in a sheet the
+  // document adopted is the document — no element, which :scope matches
+  // nothing of and a combinator climbs to from the root element — and an
+  // imported sheet's is the parent of the <style> that imported it. Both
+  // found no root, and every rule in them matched nothing.
+  const markup =
+    '<!DOCTYPE html><div id="outer" class="b"><div id="inner" class="a">x</div>' +
+    '<div class="limit"><div id="limited" class="a">y</div></div></div>';
+  const zOf = async (stylesheet: string, ids: string[]) => {
+    const { node } = await render(markup, 400, { stylesheet });
+    const el = view(node);
+    const out = ids.map((id) =>
+      String(
+        id === 'html'
+          ? el.computedStyle(
+              el.document.children.find(
+                (n) => (n as Element).name === 'html',
+              ) as Element,
+            )!['z-index']
+          : (boxOf(el, id) as unknown as { style: { zIndex: number | 'auto' } })
+              .style.zIndex,
+      ),
+    );
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await zOf('@scope { .a { z-index: 1 } }', ['inner']), [
+    '1',
+  ]);
+  assert.deepStrictEqual(
+    await zOf('@scope { :scope { z-index: 1 } }', ['outer', 'inner']),
+    ['auto', 'auto'],
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope { > html { z-index: 1 } > body .a { z-index: 2 } }', [
+      'html',
+      'inner',
+    ]),
+    ['1', 'auto'],
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope to (.limit) { .a { z-index: 1 } }', ['inner', 'limited']),
+    ['1', 'auto'],
+  );
+  // a nearer root wins by proximity, and any root over none
+  assert.deepStrictEqual(
+    await zOf(
+      '@scope (#outer) { .a { z-index: 2 } } @scope { .a { z-index: 1 } } .a { z-index: 3 }',
+      ['inner'],
+    ),
+    ['2'],
+  );
+  const { node } = await render(
+    '<div id="scope"><style>@import "imported.css";</style>' +
+      '<b id="in" class="x">in</b></div><b id="out" class="x">out</b>',
+    400,
+    {
+      baseUrl: 'http://x/page.html',
+      onResource: (r: { url: string; kind: string }) =>
+        r.kind === 'stylesheet' && r.url === 'http://x/imported.css'
+          ? {
+              kind: 'stylesheet' as const,
+              text: '@scope { .x { z-index: 1 } }',
+            }
+          : null,
+    },
+  );
+  const z = (id: string) =>
+    String(
+      (
+        boxOf(view(node), id) as unknown as {
+          style: { zIndex: number | 'auto' };
+        }
+      ).style.zIndex,
+    );
+  assert.deepStrictEqual([z('in'), z('out')], ['1', 'auto']);
+});
+
+test("an implicit @scope moves with its sheet's element, though the sheets read as they did", async () => {
+  // CSS Cascade 6, 2.5: an implicit scope's root is its <style>'s parent.
+  // A <style> moved back to where it was left the sheets reading as they
+  // did, so the cascade was kept, and the change reached no element the
+  // rule styles: the parent it left kept the rule, and the one it came to
+  // did not take it.
+  const { appendChild, removeNode } = await import('../../src/html/dom.js');
+  const { node } = await render(
+    '<div id="left"><style id="sheet">@scope { :scope, b { z-index: 1 } }' +
+      '</style><b id="lb">l</b></div><div id="right"><b id="rb">r</b></div>',
+  );
+  const el = view(node);
+  const z = (id: string) =>
+    String(
+      (boxOf(el, id) as unknown as { style: { zIndex: number | 'auto' } }).style
+        .zIndex,
+    );
+  const sheet = findById(el.document, 'sheet') as unknown as Element;
+  const left = findById(el.document, 'left') as unknown as Element;
+  const right = findById(el.document, 'right') as unknown as Element;
+  const move = async (to: Element) => {
+    const from = sheet.parent as Element;
+    removeNode(sheet as never);
+    appendChild(to as never, sheet as never);
+    el.touchDocument([
+      {
+        type: 'childList',
+        target: from,
+        addedNodes: [],
+        removedNodes: [sheet],
+      },
+      { type: 'childList', target: to, addedNodes: [sheet], removedNodes: [] },
+    ]);
+    await act();
+  };
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    '1',
+    '1',
+    'auto',
+    'auto',
+  ]);
+  await move(right);
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    'auto',
+    'auto',
+    '1',
+    '1',
+  ]);
+  await move(left);
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    '1',
+    '1',
+    'auto',
+    'auto',
+  ]);
+});
+
 test('an element’s language is its lang on an HTML, SVG or MathML element, and its xml:lang only in the XML namespace', async () => {
   const { languageOf } = await import('../../src/html/css/cascade.js');
   const { HtmlSource } = await import('../../src/html/dom.js');

@@ -168,6 +168,13 @@ export interface SheetSource {
   element: Element | null;
   /** Its text as it was parsed, which a rule's offsets count in. */
   text: string;
+  /** For one an `@import` brought in, the element of the sheet that
+   *  started its import chain: where its implicit `@scope` is rooted. */
+  owner?: Element | null;
+  /** A shadow tree's sheet's place among its tree's own: trees whose
+   *  sheets read alike share one parse, and `element` is one tree's, so
+   *  the cascade finds each tree's by this (`Cascade.bindShadows`). */
+  index?: number;
 }
 
 export interface Stylesheet {
@@ -2427,9 +2434,10 @@ function followsElement(by: string, next: string): boolean {
 const USER_ACTIONS = /^(?:hover|active|focus|focus-visible|focus-within)$/i;
 
 /** The pseudo-elements that may follow `::part()` or `::slotted()`: the
- *  ones of an element that are in its box tree, or beside it. */
+ *  ones of an element that are in its box tree, or beside it, as a
+ *  `::backdrop` is in the top layer (CSS Position 4, 3.1). */
 const TREE_ABIDING =
-  /^(?:before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection)$/i;
+  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|first-line|first-letter|selection)$/i;
 
 /** The pseudo-classes that ask where an element is among its siblings,
  *  which no `::part()` may be followed by: a part is a part wherever it
@@ -2740,16 +2748,31 @@ export function escapeEnd(text: string, at: number): number {
 }
 
 function blockEnd(text: string, at: number): number {
-  const open = text.charCodeAt(at);
-  const close = open === 0x28 ? 0x29 : open === 0x5b ? 0x5d : 0x7d;
+  // the closing brackets awaited, innermost last: a block in a block is a
+  // step of this loop, never a frame, or a page's 60,000 open brackets are
+  // as many frames and the stack runs out (WPT's unclosed-open-brackets)
+  const closers = [closerOf(text.charCodeAt(at))];
   let i = at + 1;
   while (i < text.length) {
     const code = text.charCodeAt(i);
-    if (code === close) return i + 1;
-    // a closing bracket of another kind inside is only a token
-    i = opens(code) ? componentEnd(text, i) : i + 1;
+    if (code === closers[closers.length - 1]) {
+      closers.pop();
+      i += 1;
+      if (!closers.length) return i;
+    } else if (code === 0x28 || code === 0x5b || code === 0x7b) {
+      closers.push(closerOf(code));
+      i += 1;
+    } else {
+      // a closing bracket of another kind inside is only a token
+      i = opens(code) ? componentEnd(text, i) : i + 1;
+    }
   }
   return text.length;
+}
+
+/** The bracket that closes one that opens. */
+function closerOf(open: number): number {
+  return open === 0x28 ? 0x29 : open === 0x5b ? 0x5d : 0x7d;
 }
 
 /** Whether a character starts a component value longer than itself: a
@@ -3294,7 +3317,7 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
     for (const parent of parents) {
       // `&` stands for no pseudo-element: a rule nested in one matches
       // nothing (CSS Nesting 1, 4)
-      if (PSEUDO_ELEMENT.test(parent)) continue;
+      if (namesPseudoElement(parent)) continue;
       const resolved =
         own[0] === '&' &&
         !hasNesting(own.slice(1)) &&
@@ -3354,7 +3377,7 @@ export function scopeRuleParts(
       .join(', ');
   if (read.start !== null) {
     const own = splitTopLevel(read.start, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (nested) {
       if (scopedList(read.start) === null) return null;
     } else if (
@@ -3366,7 +3389,7 @@ export function scopeRuleParts(
   }
   if (read.end !== null) {
     const own = splitTopLevel(read.end, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (scopedList(read.end) === null) return null;
   }
   return {
@@ -3459,6 +3482,17 @@ function hasInHas(selector: string): boolean {
 
 /** A pseudo-element in a selector, legacy single-colon ones as well. */
 const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)\b/i;
+
+/** Whether a selector names a pseudo-element (`PSEUDO_ELEMENT`), outside
+ *  its strings and attribute selectors: `[data-x="::"]` names none. */
+function namesPseudoElement(selector: string): boolean {
+  return PSEUDO_ELEMENT.test(
+    selector.replace(
+      /\[(?:[^\]"'\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')*\]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g,
+      '[]',
+    ),
+  );
+}
 
 /** Whether a selector has a `&` outside its strings and escapes. */
 function hasNesting(selector: string): boolean {

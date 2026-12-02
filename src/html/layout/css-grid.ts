@@ -75,6 +75,8 @@ import {
   resolveEdges,
   setAsideOf,
   takesHeight,
+  widestAtHeight,
+  narrowestAtHeight,
   trackContributions,
   wholeAgain,
   widthThroughRatio,
@@ -881,13 +883,17 @@ export function layoutGrid(
     }
   }
   // an item that takes a percentage of its area's height, which is known
-  // now, is laid out again with it
+  // now, is laid out again with it — and one whose least or greatest height
+  // is `stretch`, which is what its margins leave of that height (CSS
+  // Sizing 4, 6.1): in an `auto` row the grid stretched, `min-height:
+  // stretch` was its content's (WPT's css-sizing/stretch/
+  // stretch-min-block-size-001)
   for (const item of items) {
     if (item.row >= cut) continue;
     const child = item.box;
     const tall = extent(heights, tops, item.row, item.rows);
     if (Object.is(child.percentHeightBase, tall)) continue;
-    if (!percentOwn(child)) {
+    if (!percentOwn(child) && !stretchLimited(child)) {
       // one that is moved by it is laid out no other way
       if (percentInset(child)) child.percentHeightBase = tall;
       continue;
@@ -2324,6 +2330,17 @@ export function layoutItem(
   // resolves its edges against nothing, and they are put back.
   const padded = percentPadding(child);
   const content = (): [number, number] => {
+    // and at the height its area gives it, where that reaches a ratio in
+    // what it holds (`widestAtHeight`): the columns were sized again for
+    // it, and kept to what it measured before, a box `justify-self:
+    // center` sized by its child's ratio was no width in a column as wide
+    // as that child (WPT's grid-aspect-ratio-041)
+    const widest = widestAtHeight(child, ctx);
+    if (widest !== null) {
+      const narrowest = narrowestAtHeight(child, ctx) ?? widest;
+      resolveEdges(child, area);
+      return [narrowest + padded, widest + padded];
+    }
     let probed = false;
     if (child.intrinsicMaxContent < 0) {
       maxContentOf(child, ctx);
@@ -3075,4 +3092,13 @@ export function percentTrack(track: GridTrack): boolean {
   if ('fr' in max) return false;
   if ('fit' in max) return typeof max.fit === 'object' && isPct(max.fit);
   return isPct(max);
+}
+
+/** Whether a grid item's least or greatest height is `stretch`, which its
+ *  area's height is the room of. */
+function stretchLimited(box: Box): boolean {
+  const style = box.style;
+  return (
+    style.minHeightKeyword === 'stretch' || style.maxHeightKeyword === 'stretch'
+  );
 }

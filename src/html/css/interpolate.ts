@@ -145,8 +145,8 @@ export function interpolateField(
     }
     case 'visibility':
       // visible all the way between, where either end is, and the nearer
-      // end past either (CSS Values 4, 3)
-      if (a === 'collapse' || b === 'collapse') return undefined;
+      // end past either and at either: `collapse` as `hidden` does (CSS
+      // Web Animations 1, "visibility"; WPT's visibility-interpolation)
       if (a !== 'visible' && b !== 'visible') return undefined;
       return q < 0 ? a : q > 1 ? b : 'visible';
     case 'opacity':

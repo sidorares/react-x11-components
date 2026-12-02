@@ -2124,6 +2124,33 @@ test("a grid's columns are sized again from its rows, which a ratio makes widths
   });
 });
 
+test("a grid item not stretched across is as wide as its content at the height its row gives it, a ratio's in it", async () => {
+  // A box a ratio in it makes wide at the height its area gives it: the
+  // columns were sized again for that, and the item itself was as wide as
+  // its content measured with no height, which was nothing. So
+  // `justify-self: center` in a column the child made 100 wide drew no box
+  // at all (WPT's grid-aspect-ratio-041), and in a wider column it sat in
+  // the middle of it as a line.
+  const item = (id: string, justify: string) =>
+    `<div id="${id}" style="height:100%;justify-self:${justify}">` +
+    '<div style="height:100%;aspect-ratio:1"></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      `<div style="display:grid;width:0;height:100px">${item('c', 'center')}</div>` +
+      `<div style="display:grid;width:0;height:100px">${item('s', 'start')}</div>` +
+      '<div style="display:grid;width:300px;height:100px;' +
+      `grid-template-columns:200px">${item('w', 'center')}</div>`,
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.x, box.width, box.height];
+  };
+  assert.deepStrictEqual(at('c'), [0, 100, 100], 'its column as wide as it');
+  assert.deepStrictEqual(at('s'), [0, 100, 100]);
+  assert.deepStrictEqual(at('w'), [50, 100, 100], 'centred in a wider one');
+});
+
 test('a row of a height a grid has is as tall as what a ratio is stretched down', async () => {
   // every width is Chromium's
   const ratio = '<div style="aspect-ratio:2"></div>';
@@ -2145,6 +2172,30 @@ test('a row of a height a grid has is as tall as what a ratio is stretched down'
       '<i style="display:block;width:20px"></i></div></div>',
   ]);
   assert.deepStrictEqual(got, [80, 80, 80, 40, 60, 18, 20]);
+});
+
+test("a replaced grid item's least or greatest height of the content's is its own height, and its ratio a width of that", async () => {
+  // a canvas `height: 0; min-height: max-content` is as tall as its own
+  // pixels, and `width: max-content` as wide as its ratio makes that: its
+  // height was clamped with no content to clamp it to, and it gave its
+  // column no width (WPT's css-sizing/
+  // keyword-sizes-for-intrinsic-contributions-002)
+  const grid = (id: string, style: string) =>
+    `<div id="${id}" style="display:grid;width:max-content">` +
+    '<canvas width="50" height="50" style="display:block;width:max-content;' +
+    `${style}"></canvas></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      grid('least', 'height:0;min-height:max-content') +
+      grid('most', 'height:100px;max-height:max-content'),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('least'), [50, 50]);
+  assert.deepStrictEqual(size('most'), [50, 50]);
 });
 
 test("a grid's rows are sized again after its columns, and it stays as tall as they first came", async () => {
