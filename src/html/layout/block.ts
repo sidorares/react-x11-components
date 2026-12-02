@@ -7490,6 +7490,29 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
+/** Whether something in a box takes a percentage of its height and a width
+ *  from that (`handsHeightOn`'s `percentOwn` half), which a height of the
+ *  box's own that moves changes the content's width by. */
+function handsPercentOn(box: Box): boolean {
+  let found = HANDS_PERCENT.get(box);
+  if (found === undefined) {
+    found = false;
+    if (box.kind !== 'replaced') {
+      for (const child of box.children) {
+        if (child.kind === 'text' || child.kind === 'break') continue;
+        if (percentOwn(child) && takesHeight(child)) {
+          found = true;
+          break;
+        }
+      }
+    }
+    HANDS_PERCENT.set(box, found);
+  }
+  return found;
+}
+
+const HANDS_PERCENT = new WeakMap<Box, boolean>();
+
 /** What a box's content comes to at its widest at a height what holds it
  *  gives it, where something in it takes one, and else null. */
 export function widestAtHeight(box: Box, ctx: LayoutContext): number | null {
@@ -8245,7 +8268,25 @@ export function contentSizedWidth(
     }
   }
   // and one it is given is its content's alone (`widestOf`)
-  const given = handsHeightOn(box) && heightGiven(box) !== null;
+  const hands = handsHeightOn(box);
+  const given = hands && heightGiven(box) !== null;
+  // and one whose content takes its percentages of a height of its own is
+  // measured again where that height has moved since: kept, a fieldset
+  // `width: min-content; height: 100%` around an image `height: 100%` stayed
+  // as wide as the image's own size once its container had a height (WPT's
+  // css-sizing/fieldset-intrinsic-size-percent). Only a percentage: a row
+  // that stretches an item with a ratio down its line is measured before
+  // the line is sized, as Chromium measures it, and measured again after,
+  // a `min-width: max-content` row around such an item came to its ratio's
+  // width of the line's height (the min-content fixture's c414)
+  if (hands && !given && handsPercentOn(box)) {
+    const base = percentBaseInside(box);
+    if (!Object.is(MEASURED_BASE.get(box) ?? NaN, base)) {
+      box.intrinsicMaxContent = -1;
+      box.intrinsicMinContent = -1;
+      MEASURED_BASE.set(box, base);
+    }
+  }
   // A height of its own less a percentage of its padding is the room its
   // content's percentage heights are of, so that padding is of what it is
   // of while the content is measured, and what it adds across is taken
@@ -8307,6 +8348,10 @@ export function contentSizedWidth(
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
 }
+
+/** The height a box's content took its percentages of when its intrinsic
+ *  sizes were last measured (`contentSizedWidth`), NaN for none. */
+const MEASURED_BASE = new WeakMap<Box, number>();
 
 /** What a box's padding and borders are a percentage of while its content
  *  is measured, where its content's percentage heights read them: a height
@@ -8478,6 +8523,7 @@ function forgetOne(at: Box): void {
   PERCENT_HEIGHTS.delete(at);
   PERCENT_INSETS.delete(at);
   TAKES_HEIGHT.delete(at);
+  HANDS_PERCENT.delete(at);
   AT_HEIGHT.delete(at);
   FLOW_PLACE.delete(at);
   LAID.delete(at);
