@@ -6188,3 +6188,29 @@ test("an inline svg of no height but a width, with a viewBox, takes its height f
   assert.deepStrictEqual(size('flat'), [100, 0]);
   assert.deepStrictEqual(size('thin'), [0, 100]);
 });
+
+test('a select whose ratio makes its width of its height is no narrower than the option it shows, where its least width is auto', async () => {
+  // a control is no replaced element to CSS but an inline block (HTML's
+  // rendering section), so its automatic minimum width along the axis a
+  // ratio sizes is its content's (CSS Sizing 4, 5.2; WPT's
+  // select-element-001), which a `min-width` of its own takes away, and a
+  // text area, a scroll container, has none
+  const long = '<option>The long text is selected</option>';
+  const { node } = await render(
+    '<style>body{margin:0}select,textarea{margin:0;height:50px;' +
+      'aspect-ratio:1/1;background:#008000}</style>' +
+      '<select id="empty"><option></option></select><br>' +
+      `<select id="held" style="min-width:0">${long}</select><br>` +
+      `<select id="long">${long}</select><br>` +
+      `<select id="free" style="aspect-ratio:auto">${long}</select><br>` +
+      '<textarea id="area">The long text is selected</textarea>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'empty').width, 50);
+  assert.strictEqual(boxOf(el, 'held').width, 50);
+  const natural = boxOf(el, 'free').width;
+  assert.ok(natural > 100, `its natural width: ${natural}`);
+  assert.strictEqual(boxOf(el, 'long').width, natural);
+  const area = boxOf(el, 'area');
+  assert.strictEqual(area.width, area.height, 'a text area keeps its ratio');
+});
