@@ -6775,20 +6775,25 @@ export class HtmlViewNode extends Node {
       box: anchor,
       el,
       text,
-      x: rect.x - port.left,
-      y: rect.y - port.top,
+      x: rect.x - port.startX,
+      y: rect.y - port.startY,
       keys: suppressionKeys(anchor, box ?? tree.root),
     };
   }
 
   /** The scrollport of a scroll container, or of the viewport for null, in
    *  document coordinates and device pixels, less its `scroll-padding`
-   *  (2.2's optimal viewing region), and how far it is scrolled. */
+   *  (2.2's optimal viewing region), and how far it is scrolled. Its own
+   *  corner, `startX` and `startY`, is what an anchor's place is kept
+   *  from: the padding chooses the anchor and moves it nowhere, so a change
+   *  of the padding alone is no move of the anchor's (2.3). */
   private _anchorPort(scroller: Box | null): {
     left: number;
     top: number;
     right: number;
     bottom: number;
+    startX: number;
+    startY: number;
     offsetX: number;
     offsetY: number;
   } | null {
@@ -6814,6 +6819,8 @@ export class HtmlViewNode extends Node {
       top: top + pt,
       right: across.start + across.size - pr,
       bottom: top + down.size - pb,
+      startX: across.start,
+      startY: top,
       offsetX: across.offset,
       offsetY,
     };
@@ -6986,7 +6993,7 @@ export class HtmlViewNode extends Node {
       const rect = this._anchorCorner(tree, box);
       const port = this._anchorPort(scroller);
       if (!rect || !port) continue;
-      const dy = rect.y - port.top - anchor.y;
+      const dy = rect.y - port.startY - anchor.y;
       if (Math.abs(dy) < 0.01) continue;
       if (scroller) {
         const state = scrollStateOf(scroller);
