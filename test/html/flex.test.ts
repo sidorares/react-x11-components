@@ -4896,3 +4896,19 @@ test('what is aligned `safe` starts where its room does when it runs past it', a
   assert.deepStrictEqual(at('i'), [0, 600]);
   assert.deepStrictEqual(at('j'), [0, 670]);
 });
+
+test('min-height: stretch down a column of no definite height is nothing, and no automatic minimum', async () => {
+  // CSS Sizing 4, 6.1 (WPT's `css-sizing/stretch/indefinite-4`): the item
+  // takes no height from its content for it, where it was held at its text
+  const { node } = await render(
+    '<div style="display:flex;flex-direction:column;min-height:100px;' +
+      'width:200px"><div id="a" style="min-height:stretch;flex-basis:0">' +
+      'lorem ipsum</div></div>' +
+      '<div style="display:flex;flex-direction:column;height:100px;' +
+      'width:200px"><div id="b" style="min-height:stretch;flex-basis:0;' +
+      'margin-bottom:10px">lorem ipsum</div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').height, 0);
+  assert.strictEqual(boxOf(el, 'b').height, 90, 'of a definite height');
+});
