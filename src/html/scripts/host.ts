@@ -1767,6 +1767,31 @@ const IMAGE_ATTRIBUTES = new Set([
   'referrerpolicy',
 ]);
 
+/** What a `<source>` in a `<picture>` says of the image the `<img>` after
+ *  it shows (HTML 4.8.4.3.8, "relevant mutations"). */
+const SOURCE_ATTRIBUTES = new Set([
+  'srcset',
+  'sizes',
+  'media',
+  'type',
+  'width',
+  'height',
+]);
+
+/** The `<img>` a `<source>` in a `<picture>` is before, whose image it may
+ *  say: null where it is in no `<picture>`, or none comes after it. */
+function pictureImageAfter(source: Element): Element | null {
+  if (tagOf(source) !== 'source') return null;
+  const picture = source.parent;
+  if (!(picture instanceof Element) || tagOf(picture) !== 'picture') {
+    return null;
+  }
+  for (let next = source.next; next; next = next.next) {
+    if (next instanceof Element && tagOf(next) === 'img') return next;
+  }
+  return null;
+}
+
 /** Whether an `<img>`'s attribute changing from `was` to `now` is one of
  *  its relevant mutations: its `src`, `srcset` and `sizes` whatever they
  *  are set to, and its `crossorigin` and `referrerpolicy` only where the
@@ -12028,6 +12053,13 @@ export class DomHost {
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
+      }
+      // a `<source>` before an `<img>` in a `<picture>` says which image it
+      // shows, so its attributes are the `<img>`'s relevant mutations too
+      // (HTML 4.8.4.3.8), connected or not
+      if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
+        const img = pictureImageAfter(target);
+        if (img) this._imageDrawn(img)?.askImage?.(img);
       }
       // a script given a `src` it did not have, connected and not started,
       // is prepared (HTML 4.12.1, "has a src attribute set where
