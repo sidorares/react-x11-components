@@ -1525,6 +1525,11 @@ export class HtmlViewNode extends Node {
    *  anything (`_sheetsAdded`): a `<style>` a script put in or wrote to, a
    *  sheet that came. */
   private _sheetsOwed = false;
+  /** Whether a sheet came since the cascade was last made — over the
+   *  network, an `@import` among them, or in a stream's chunk. What it
+   *  changes is no change to transition through (`_previousStyle`): a
+   *  browser that waits for it draws none of what it changes before it. */
+  private _sheetsCame = false;
   /** How each shadow tree's sheets read, as `_restyle` last found them. */
   private _shadowKeys = new Map<ShadowRoot, string>();
   private _parsing: Map<string, ParsedSheet[]> | null = null;
@@ -1611,10 +1616,14 @@ export class HtmlViewNode extends Node {
   /**
    * The style an element has in the tree the document draws, or a
    * pseudo-element's: what a transition starts from (`Cascade.previous`).
-   * None where the tree was styled by other sheets: a stylesheet arriving
-   * is no change to transition through, as a browser that waits for it to
-   * draw shows none — but for an element new to the tree, which had no
-   * style before whatever the sheets did. `UNRENDERED` where the document
+   * None where the tree was styled by other sheets that came since
+   * (`_sheetsCame`): a stylesheet arriving is no change to transition
+   * through, as a browser that waits for it to draw shows none — but for
+   * an element new to the tree, which had no style before whatever the
+   * sheets did. A sheet a page's script put in or wrote to is a change
+   * like any (`_acrossSheets`): WPT's interpolation harness writes a
+   * `<style>` of keyframes after it sets the last transition's end, and
+   * that transition never ran. `UNRENDERED` where the document
    * drew none of it — the first build, an element new to the tree, or one
    * under an element that was `display: none` — which a starting style
    * stands for.
@@ -1630,7 +1639,12 @@ export class HtmlViewNode extends Node {
     if (!kept) return UNRENDERED;
     // taken out of the document since it was styled (`_takenOut`)
     if (this._movedOut.get(el) === kept) return UNRENDERED;
-    if (this._styledWith !== this._cascade) return null;
+    if (
+      this._styledWith !== this._cascade &&
+      this._acrossSheets !== this._cascade
+    ) {
+      return null;
+    }
     if (pseudo === '') return kept;
     // a `::backdrop`'s, which it has where its element is in the top layer
     if (pseudo === 'backdrop') {
@@ -1763,6 +1777,13 @@ export class HtmlViewNode extends Node {
    *  (`_styledWith`): what a change of sheets makes is no change to
    *  transition through (`_previousStyle`). */
   private _keptFor: Cascade | null = null;
+  /** A cascade made again from the one the box tree's styles were
+   *  computed by, or from one made so, where nothing changed but sheets a
+   *  page's script or the application put in, wrote to or took out
+   *  (`_restyle`). What its build changes runs from the style the tree has
+   *  (`_previousStyle`), as a style change event that a `<style>` made by
+   *  a script is part of does in a browser. */
+  private _acrossSheets: Cascade | null = null;
   private _documentHeight = 0;
   private _documentWidth = 0;
   /**
@@ -2121,8 +2142,10 @@ export class HtmlViewNode extends Node {
           // has to make: each sheet GitHub links late built and laid out the
           // whole page for the few dozen elements it styles
           this._sheetsOwed = true;
+          this._sheetsCame = true;
           this._invalidate(Stale.Boxes, EMPTY_SET, true, EMPTY_SET);
         } else {
+          if (what === 'stylesheet') this._sheetsCame = true;
           this._invalidate(what === 'stylesheet' ? Stale.Style : Stale.Boxes);
         }
       },
@@ -2963,6 +2986,7 @@ export class HtmlViewNode extends Node {
       // element is styled again.
       const appended = this._source.takeAppended();
       if (released || !appended || !this._parsedChanges(appended)) {
+        this._sheetsCame = true;
         this._invalidate(Stale.Style);
       }
       props.onDocument?.(this._source.document);
@@ -3273,6 +3297,7 @@ export class HtmlViewNode extends Node {
   private _parsedOnTo(): void {
     const appended = this._source.takeAppended();
     if (!appended || !this._parsedChanges(appended)) {
+      this._sheetsCame = true;
       this._invalidate(Stale.Style);
     }
   }
@@ -4439,6 +4464,8 @@ export class HtmlViewNode extends Node {
   /** Rebuild the cascade — the document's sheets plus the host's. */
   private _restyle(width: number): void {
     this._sheetsOwed = false;
+    const came = this._sheetsCame;
+    this._sheetsCame = false;
     this._keptFor = null;
     const props = this._props();
     this._styledAt = this._scale;
@@ -4597,6 +4624,18 @@ export class HtmlViewNode extends Node {
         const family = this._webFonts.primary(face.family);
         return family === face.family ? face : { ...face, family };
       };
+      // made again for nothing but what a script or the application did to
+      // the sheets of a tree styled as the cascade before it styles: what
+      // that changes transitions (`_previousStyle`)
+      const across =
+        !came &&
+        !!kept &&
+        kept.look === look &&
+        kept.scale === this._scale &&
+        kept.fonts === fonts &&
+        kept.cascade.xml === isXmlDocument(this._source.document) &&
+        (kept.cascade === this._styledWith ||
+          kept.cascade === this._acrossSheets);
       this._cascade = new Cascade(
         sheets,
         look,
@@ -4615,6 +4654,7 @@ export class HtmlViewNode extends Node {
         kept?.cascade ?? null,
         isXmlDocument(this._source.document),
       );
+      this._acrossSheets = across ? this._cascade : null;
       this._cascade.laidOutSize = this._laidOutSize;
       this._cascade.laidOutScroll = this._laidOutScroll;
       this._cascade.mathScales = fonts
@@ -16286,6 +16326,8 @@ export class HtmlViewNode extends Node {
     this._highlightsChanged();
     const scope = this._changeScope(changes, true);
     if (!scope) return false;
+    // a sheet in a stream's chunk comes as one over the network does
+    if (scope.sheets) this._sheetsCame = true;
     // What a drawing names by an id — a sprite's symbol, a gradient, a clip
     // — may be what came, or grow, and a drawing kept from before draws it
     // as it has it now, matched by the rules again (`SHAPE_STYLES`): where
