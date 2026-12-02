@@ -111,9 +111,29 @@ export function movesBreaks(
         r.wordBreak === 'keep-all' ||
         r.lineBreak === 'loose' ||
         (r.lineBreak !== 'strict' &&
-          SMALL_KANA.test(text.slice(r.start, r.end)))),
+          SMALL_KANA.test(text.slice(r.start, r.end))) ||
+        DICTIONARY_LETTERS.test(text.slice(r.start, r.end))),
   );
 }
+
+/**
+ * The letters of the scripts written without spaces between their words
+ * whose words a dictionary finds (CSS Text 3, 5.1): Thai, Lao, Myanmar
+ * and Khmer, which UAX #14 reads as SA, and then as letters a line breaks
+ * nowhere between. A browser breaks them at the words ICU's dictionaries
+ * find, and so does `breakOpportunities`, by `Intl.Segmenter`'s words,
+ * which are those dictionaries'; an engine finds none, and cut a run of
+ * them only where no line held it whole, a grapheme at a time. Ranges
+ * rather than scripts, so that every paragraph can be asked cheaply.
+ */
+export const DICTIONARY_LETTERS =
+  /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u19E0-\u19FF\uA9E0-\uA9FF\uAA60-\uAA7F]/;
+
+/** A run of those letters, and the marks on them. */
+const DICTIONARY_RUN =
+  /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u19E0-\u19FF\uA9E0-\uA9FF\uAA60-\uAA7F\p{M}\u200C\u200D]+/gu;
+
+let words: Intl.Segmenter | null = null;
 
 /**
  * UAX #14's CJ: small kana and the prolonged sound marks, which `linebreak`
@@ -250,6 +270,23 @@ export function breakOpportunities(
     for (let at = r.start; at < r.end; at += 1) {
       if (text.charCodeAt(at) === 0x20 && !out.has(at + 1)) {
         out.set(at + 1, false);
+      }
+    }
+  }
+  // a dictionary's words, where a line may break between two letters of
+  // a script written without spaces: not under `keep-all`, which keeps
+  // two letters together, and `break-all` breaks between any two already
+  if (DICTIONARY_LETTERS.test(text)) {
+    words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+    for (const run of text.matchAll(DICTIONARY_RUN)) {
+      for (const { index } of words.segment(run[0])) {
+        const at = run.index + index;
+        if (index <= 0 || out.has(at)) continue;
+        const a = ruleAt(at - 1);
+        const b = ruleAt(at);
+        if (!a?.wraps || !b?.wraps || a.anywhere || b.anywhere) continue;
+        if (a.wordBreak === 'keep-all' || b.wordBreak === 'keep-all') continue;
+        out.set(at, false);
       }
     }
   }
