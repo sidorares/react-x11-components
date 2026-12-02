@@ -246,6 +246,13 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['list-style', 'square circle', ''],
     ['list-style-image', 'auto', ''],
     ['list-style-image', 'url("a.png") none', ''],
+    // and `light-dark()` of two images, which #2434 refused (WPT's
+    // css-color/light-dark-image)
+    [
+      'list-style-image',
+      'light-dark(url("a.png"), url("b.png"))',
+      'light-dark(url("a.png"), url("b.png"))',
+    ],
     // quotes: a keyword, or strings in pairs
     ['quotes', 'NONE', 'none'],
     ['quotes', 'Match-Parent', 'match-parent'],
