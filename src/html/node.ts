@@ -115,6 +115,7 @@ import {
   scriptTypeOf,
   scriptUrlOf,
   styleGateOf,
+  isMove,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -248,6 +249,7 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  sameComputedOverflow,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -1717,7 +1719,27 @@ export class HtmlViewNode extends Node {
    *  fonts. */
   private _warmedFaces = new Set<string>();
   private _warmedFor: unknown = null;
-  private _stale: Stale = Stale.Everything;
+  /** How stale the boxes are, read and set through `_stale`. */
+  private _staleness: Stale = Stale.Everything;
+  /**
+   * How stale the boxes are, with a compared build owed to the frame made
+   * first (`_compared`): whatever asks is answered as it was answered when
+   * that build was made as its change was told — built, laid out and its
+   * repaint claimed. Only the frame's layout pass, which measures the
+   * element, and another change of the same kind (`_buildCompared`), find
+   * the build still owed; each reads `_staleness`.
+   */
+  private get _stale(): Stale {
+    if (this._compared) this._settleCompared();
+    return this._staleness;
+  }
+  private set _stale(stale: Stale) {
+    if (this._compared) this._settleCompared();
+    this._staleness = stale;
+  }
+  /** The tree a build owed to the frame is compared with, and where each of
+   *  its boxes was (`_buildCompared`); null where none is owed. */
+  private _compared: PendingCompare | null = null;
   /** The width the document was last laid out at. Not `_laidOutAt`: core's
    *  `Node` has a method of that name, which a field would hide. */
   private _laidOutWidth = -1;
@@ -2251,13 +2273,19 @@ export class HtmlViewNode extends Node {
      *  pseudo-elements' rules read what changed (`_buildAlways`). */
     always: ReadonlySet<Element> | null = seeds,
     pseudo: 0 | 1 | 2 = HOVER_PSEUDO_NONE,
+    /** Whether the whole element is repainted: false for a compared build
+     *  owed to the frame (`_buildCompared`), which claims what it changed
+     *  once it is made. */
+    claim = true,
   ): void {
     this._geometry += 1;
     this._onlyFaces = false;
+    // a build owed already takes this change too, compared or not: what is
+    // owed is read as it stands, and not made first (`_stale`)
     if (stale >= Stale.Boxes) {
       const only = stale === Stale.Boxes ? restyle : null;
       const seeded = only !== null && seeds !== null;
-      if (this._stale < Stale.Boxes) {
+      if (this._staleness < Stale.Boxes) {
         this._restyleOnly = only ? new Set(only) : null;
         this._restyleFollows = follow;
         this._buildSeeds = seeded ? new Set(seeds) : null;
@@ -2293,7 +2321,14 @@ export class HtmlViewNode extends Node {
         this._buildTails = null;
       }
     }
-    if (stale > this._stale) this._stale = stale;
+    if (stale > this._staleness) this._staleness = stale;
+    if (!claim) {
+      // measured in the frame's layout pass, which claims what moved
+      this.invalidateMeasure('content', { claim: false });
+      return;
+    }
+    // all of it is repainted: there is nothing to compare
+    this._compared = null;
     if (stale >= Stale.Layout) this.invalidateMeasure('content');
     this.invalidate(stale >= Stale.Layout, this, 'props');
   }
@@ -5297,17 +5332,32 @@ export class HtmlViewNode extends Node {
    * again only when something changes, or the width does.
    */
   private _prepare(width: number): void {
+    // a compared build owed to the frame is this build (`_buildCompared`),
+    // and claims what it changed once it is made
+    const compared = this._compared;
+    this._compared = null;
     const target = Math.max(1, Math.floor(width));
     this._followScale();
-    if (this._failedAt === target && this._stale === Stale.Nothing) return;
+    if (this._failedAt === target && this._stale === Stale.Nothing) {
+      if (compared) this._claimCompared(compared);
+      return;
+    }
     try {
       this._counted(() => this._update(target));
       this._failedAt = -1;
     } catch (error) {
       this._fail(error, target);
     }
+    if (compared) this._claimCompared(compared);
     this._lifecycle();
     this._seekTargetText();
+  }
+
+  /** Make the compared build owed to the frame now, at the width it was
+   *  owed at, for a route that asks what is stale (`_stale`). */
+  private _settleCompared(): void {
+    const compared = this._compared;
+    if (compared) this._prepare(compared.width);
   }
 
   /** The document `onParsed` and `onLoaded` were last told of. */
@@ -6725,20 +6775,25 @@ export class HtmlViewNode extends Node {
       box: anchor,
       el,
       text,
-      x: rect.x - port.left,
-      y: rect.y - port.top,
+      x: rect.x - port.startX,
+      y: rect.y - port.startY,
       keys: suppressionKeys(anchor, box ?? tree.root),
     };
   }
 
   /** The scrollport of a scroll container, or of the viewport for null, in
    *  document coordinates and device pixels, less its `scroll-padding`
-   *  (2.2's optimal viewing region), and how far it is scrolled. */
+   *  (2.2's optimal viewing region), and how far it is scrolled. Its own
+   *  corner, `startX` and `startY`, is what an anchor's place is kept
+   *  from: the padding chooses the anchor and moves it nowhere, so a change
+   *  of the padding alone is no move of the anchor's (2.3). */
   private _anchorPort(scroller: Box | null): {
     left: number;
     top: number;
     right: number;
     bottom: number;
+    startX: number;
+    startY: number;
     offsetX: number;
     offsetY: number;
   } | null {
@@ -6764,6 +6819,8 @@ export class HtmlViewNode extends Node {
       top: top + pt,
       right: across.start + across.size - pr,
       bottom: top + down.size - pb,
+      startX: across.start,
+      startY: top,
       offsetX: across.offset,
       offsetY,
     };
@@ -6939,7 +6996,7 @@ export class HtmlViewNode extends Node {
       const rect = this._anchorCorner(tree, box);
       const port = this._anchorPort(scroller);
       if (!rect || !port) continue;
-      const dy = rect.y - port.top - anchor.y;
+      const dy = rect.y - port.startY - anchor.y;
       if (Math.abs(dy) < 0.01) continue;
       if (scroller) {
         const state = scrollStateOf(scroller);
@@ -16067,14 +16124,16 @@ export class HtmlViewNode extends Node {
    * document does (CSS Transitions 1, 3; CSS Animations 1, 3) — a transition
    * of an element moved to another parent goes straight to its end. Noted
    * by the style the tree has for it (`_movedOut`), so the mark is gone once
-   * the element has been styled again.
+   * the element has been styled again. What a move takes out (`moveBefore`,
+   * DOM 4.2.3, `isMove`) is no such element: it keeps what it was running.
    */
   private _takenOut(changes: readonly HtmlChange[]): void {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
     for (const change of changes) {
-      if (change.type !== 'childList') continue;
+      // a move (`moveBefore`) keeps them, where it puts the node
+      if (change.type !== 'childList' || isMove(change)) continue;
       for (const node of change.removedNodes) {
         if (!isElement(node)) continue;
         const stack: Element[] = [node];
@@ -16160,7 +16219,9 @@ export class HtmlViewNode extends Node {
   ): ChangeScope | null {
     const cascade = this._cascade;
     const tree = this._tree;
-    if (!cascade || !tree || this._stale >= Stale.Style) return null;
+    // as it stands: a compared build owed (`_compared`) leaves the styles
+    // as they are, and a change told after it joins it (`_restyleChanged`)
+    if (!cascade || !tree || this._staleness >= Stale.Style) return null;
     const scope: ChangeScope = {
       own: new Set(),
       targets: new Set(),
@@ -17279,6 +17340,24 @@ export class HtmlViewNode extends Node {
       }
     }
     if (!scope.own.size && !scope.boxes) return;
+    // a compared build owed to the frame takes this change too, and the
+    // frame's changes are built and compared once (`_buildCompared`): asked
+    // first, since anything that asks what is stale makes that build now
+    if (this._compared && !scope.tails) {
+      const seeds = seedsOf(scope);
+      if (
+        seeds &&
+        this._buildCompared(
+          scope.own,
+          seeds,
+          endsOf(scope),
+          scope.always,
+          Math.max(scope.pseudo, scope.treePseudo) as 0 | 1 | 2,
+        )
+      ) {
+        return;
+      }
+    }
     if (!scope.boxes) {
       // the change's elements and all they hold, or where that is more than
       // a restyle in place takes, followed down from them: a `:has()` that
@@ -17339,29 +17418,27 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * A build of the subtrees a change reached, made and laid out at once, and
-   * the boxes compared with what they were: where the document is the size
-   * it was, what is repainted is what each box that is new, gone, moved,
+   * A build of the subtrees a change reached, owed to the frame and compared
+   * there with the boxes as they were: where the document is the size it
+   * was, what is repainted is what each box that is new, gone, moved,
    * resized, restyled or grew another ink drew before and draws now, the
    * outermost of them, and not the whole element. A page that writes a
    * label's text at every step of a slider's drag — glisse's "160" beside
    * its Size slider — repainted the whole window at every step, glass and
-   * all, for a few glyphs. It is made as the change is told, for the first
-   * few of a frame's changes (`COMPARED_PER_FRAME`): the rest wait for the
-   * frame, which builds them together as before, and so do those after one
-   * that repainted the whole element. False where it is not tried, and the
-   * caller asks for the build as before: a frame past its few, a build
-   * already owed, a layer lifted or a
-   * view transition live, boxes set aside, or more than the tree's boxes
-   * this walks first (`COMPARED_BUILD_MOST`); and once it has run, it is
-   * the whole element that is repainted where it cannot say.
+   * all, for a few glyphs.
+   *
+   * The element is measured again without claiming all of it
+   * (`invalidateMeasure` with `claim: false`), and the build is made where
+   * the frame's layout pass measures it, or where anything asks first what
+   * is stale (`_stale`), and claims what it changed then
+   * (`_claimCompared`). The changes a frame's tasks tell before it, a
+   * slider dragged faster than the window paints, are built together and
+   * compared once: each joins the build owed (`_restyleChanged`). False
+   * where it is not tried, and the caller asks for the build as before: a
+   * build already owed that is not compared, a layer lifted or a view
+   * transition live, boxes set aside, or more than the tree's boxes this
+   * walks first (`COMPARED_BUILD_MOST`).
    */
-  /** How many compared builds ran since the last paint: past
-   *  `COMPARED_PER_FRAME` a change before it is owed to the frame's build,
-   *  as one was, so that the changes of a frame's many tasks are built once
-   *  (`_buildCompared`). */
-  private _comparedThisFrame = 0;
-
   private _buildCompared(
     own: ReadonlySet<Element>,
     seeds: ReadonlySet<Element>,
@@ -17372,8 +17449,6 @@ export class HtmlViewNode extends Node {
     const before = this._tree;
     if (
       !before ||
-      this._comparedThisFrame >= COMPARED_PER_FRAME ||
-      this._stale !== Stale.Nothing ||
       this._laidOutWidth < 0 ||
       this._lifted.size !== 0 ||
       this._shadowsLifted.size !== 0 ||
@@ -17382,62 +17457,86 @@ export class HtmlViewNode extends Node {
     ) {
       return false;
     }
-    // where each box was, what it reached and in what style
-    const was = new Map<Box, ComparedBox>();
-    const stack: Box[] = [before.root];
-    while (stack.length) {
-      const box = stack.pop()!;
-      was.set(box, {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        boundsX: box.boundsX,
-        boundsY: box.boundsY,
-        boundsWidth: box.boundsWidth,
-        boundsHeight: box.boundsHeight,
-        style: box.style,
-        parent: box.parent,
-      });
-      if (was.size > COMPARED_BUILD_MOST) return false;
-      for (let i = box.children.length - 1; i >= 0; i -= 1) {
-        stack.push(box.children[i]);
+    if (!this._compared) {
+      if (this._staleness !== Stale.Nothing) return false;
+      // where each box was, what it reached and in what style
+      const was = new Map<Box, ComparedBox>();
+      const stack: Box[] = [before.root];
+      while (stack.length) {
+        const box = stack.pop()!;
+        was.set(box, {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          boundsX: box.boundsX,
+          boundsY: box.boundsY,
+          boundsWidth: box.boundsWidth,
+          boundsHeight: box.boundsHeight,
+          style: box.style,
+          parent: box.parent,
+        });
+        if (was.size > COMPARED_BUILD_MOST) return false;
+        for (let i = box.children.length - 1; i >= 0; i -= 1) {
+          stack.push(box.children[i]);
+        }
       }
+      this._compared = {
+        before,
+        was,
+        width: this._laidOutWidth,
+        size: [this._documentWidth, this._documentHeight],
+      };
+    } else if (this._compared.before !== before) {
+      return false;
     }
-    const width = this._laidOutWidth;
-    const size = [this._documentWidth, this._documentHeight];
-    this._comparedThisFrame += 1;
-    this._geometry += 1;
-    this._onlyFaces = false;
-    this._stale = Stale.Boxes;
-    this._restyleOnly = new Set(own);
-    this._restyleFollows = true;
-    this._buildSeeds = new Set(seeds);
-    this._buildAlways = new Set(always ?? seeds);
-    this._buildPseudo = pseudo;
-    this._buildTails = tails && tails.size ? new Map(tails) : null;
-    this._buildParsed = false;
-    this._prepare(width);
+    this._invalidate(
+      Stale.Boxes,
+      own,
+      true,
+      seeds,
+      tails && tails.size ? tails : null,
+      false,
+      always ?? seeds,
+      pseudo,
+      false,
+    );
+    return true;
+  }
+
+  /**
+   * Claim what a compared build changed, now that it is made (`_prepare`):
+   * what each box that differs from where it was drew and draws, or the
+   * whole element where that cannot be said — another tree, another width
+   * or size of the document, a layer lifted, more rects than
+   * `COMPARED_INKS_MOST`. Made in the frame's layout pass, the claims are
+   * where the element was before the pass, and core moves them with it.
+   */
+  private _claimCompared(compared: PendingCompare): void {
+    const { before, was, width, size } = compared;
     const after = this._tree;
-    const whole = (): true => {
-      // the rest of the frame's changes wait for its build: all of it is
-      // repainted anyway
-      this._comparedThisFrame = COMPARED_PER_FRAME;
+    const whole = (): void => {
+      // in the layout pass, the element is being measured already
+      if (this._measuring) {
+        this.invalidate(false, this, 'props');
+        return;
+      }
       this.invalidateMeasure('content');
       this.invalidate(true, this, 'props');
-      return true;
     };
     if (
       !after ||
       after.root !== before.root ||
-      (this._stale as Stale) !== Stale.Nothing ||
+      this._staleness !== Stale.Nothing ||
+      this._failedAt !== -1 ||
       this._laidOutWidth !== width ||
       this._documentWidth !== size[0] ||
       this._documentHeight !== size[1] ||
       this._lifted.size !== 0 ||
       asideIn(after)
     ) {
-      return whole();
+      whole();
+      return;
     }
     const inks: Rect[] = [];
     // what a box drew and draws, where it is drawn: its bounds through the
@@ -17512,7 +17611,10 @@ export class HtmlViewNode extends Node {
         old.boundsWidth !== box.boundsWidth ||
         old.boundsHeight !== box.boundsHeight
       ) {
-        if (box === after.root || !claim(box)) return whole();
+        if (box === after.root || !claim(box)) {
+          whole();
+          return;
+        }
         continue;
       }
       walked.add(box);
@@ -17523,10 +17625,12 @@ export class HtmlViewNode extends Node {
       if (seen.has(box) || !old.parent || !walked.has(old.parent)) continue;
       const ink = drawnFrom(box, old, old.parent);
       if (ink) inks.push(ink);
-      if (inks.length > COMPARED_INKS_MOST) return whole();
+      if (inks.length > COMPARED_INKS_MOST) {
+        whole();
+        return;
+      }
     }
     this._repaintInk(inks);
-    return true;
   }
 
   /**
@@ -20431,7 +20535,6 @@ export class HtmlViewNode extends Node {
   // --- paint ----------------------------------------------------------------
 
   override paint(ctx: Context2D): void {
-    this._comparedThisFrame = 0;
     this._notePlaced();
     super.paint(ctx); // background, border, clip to `abs`
     const held = this._vt?.phase === 'old' ? this._vt.held : null;
@@ -24960,15 +25063,19 @@ interface ComparedBox {
   parent: Box | null;
 }
 
+/** A compared build owed to the frame: the tree it is compared with, where
+ *  each of its boxes was, and the width and size it was laid out at
+ *  (`_buildCompared`). */
+interface PendingCompare {
+  before: BoxTree;
+  was: Map<Box, ComparedBox>;
+  width: number;
+  size: [number, number];
+}
+
 /** The most boxes a tree may have for a build to be compared with it, past
  *  which walking them costs more than the repaint it saves. */
 const COMPARED_BUILD_MOST = 40_000;
-
-/** How many of a frame's changes are built as they are told
- *  (`_buildCompared`), past which they wait for the frame's one build: a
- *  slider dragged faster than the window paints told two or three before
- *  each paint, and each after the first repainted the whole window. */
-const COMPARED_PER_FRAME = 3;
 
 /** The most rects a compared build repaints, past which it repaints the
  *  whole element. */
@@ -26329,6 +26436,10 @@ function hoverChange(
   if (INLINE_BEFORE_ABSOLUTE.has(was) !== INLINE_BEFORE_ABSOLUTE.has(now)) {
     return false;
   }
+  // nor what a root's or a body's `overflow` gave the viewport, which their
+  // fields hold as `visible` either way (`sameComputedOverflow`): the build
+  // decides what the viewport has (`BoxTree.viewportOverflow`)
+  if (!sameComputedOverflow(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and

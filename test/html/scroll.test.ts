@@ -385,6 +385,33 @@ test('a box that takes no room is no anchor node, so what overflow-anchor: none 
   assert.equal(node.viewportScroll().y, 100, 'end kept where it was');
 });
 
+test('a change of scroll-padding alone moves no anchor: its place is kept from the scrollport, not from what the padding leaves of it', async () => {
+  // CSS Scroll Anchoring 1, 2.3; WPT's scroll-padding-change: the padding
+  // chooses the anchor and moves it nowhere
+  const page =
+    '<!DOCTYPE html><html id="r"><head><style>:root{scroll-padding-top:' +
+    '100px}:root.no{scroll-padding-top:0}body{margin:0;height:4000px}' +
+    'div{height:200px}</style></head><body><div id="s"></div>' +
+    '<div id="a"></div></body></html>';
+  const { el: node } = await renderScrolled(page, 300);
+  node.scrollViewport(0, 250);
+  await act();
+  const root = el(node, 'r');
+  root.attribs.class = 'no';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250, 'the padding gone');
+  root.attribs.class = '';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 250, 'and back');
+  // what grows above still moves the anchor, and the viewport with it
+  el(node, 's').attribs.style = 'height:250px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 300, 'a kept where it was');
+});
+
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place
   // an area lines up at, and a layout that moves the area the container

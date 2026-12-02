@@ -23,6 +23,7 @@ import {
   transitionableFields,
 } from '../../src/html/css/style.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
+import { markMove } from '../../src/html/dom.js';
 import { animationClock } from '../../src/html/node.js';
 import { stacksLayers } from '../../src/html/paint.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -1174,6 +1175,34 @@ test('a registered custom property runs as its syntax, and a property reading it
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
 
+test('a custom property in transition from or to an attr() is attr()-tainted all the way, so an if() it chooses a URL by reaches none', async (t) => {
+  // CSS Values 5, 8.7.2; WPT's attr-security-transition and
+  // attr-security-transition-interpolated
+  const doc = await holding(
+    t,
+    '<style>@property --n { syntax: "<number>"; inherits: false; initial-value: 0 }' +
+      '#a, #b { --n: 0; transition: --n 160ms linear; height: 10px;' +
+      ' background-image: if(style(--n >= 1): url(x.png); else: none) }' +
+      '#a.on { --n: attr(data-n type(<number>)) } #b.on { --n: 42 }</style>' +
+      '<div id="a" data-n="42"></div><div id="b"></div>',
+  );
+  for (const id of ['a', 'b']) {
+    const el = findById(doc.el.document, id)!;
+    el.attribs.class = 'on';
+    doc.el.touchDocument([
+      { type: 'attributes', target: el, attributeName: 'class', oldValue: '' },
+    ]);
+  }
+  await doc.at(80);
+  const n = Number(doc.style('a').custom?.get('--n'));
+  assert.ok(n > 1 && n < 42, `running: ${n}`);
+  assert.strictEqual(doc.style('a').backgroundImage, null, 'tainted');
+  // the same run from a value written as it is chooses its URL
+  assert.ok(doc.style('b').backgroundImage, 'untainted');
+  await doc.at(176);
+  assert.strictEqual(doc.style('a').backgroundImage, null, 'at its end');
+});
+
 test('an element taken out of the document and put back, and a ::before that comes to generate no box, have no transition left', async (t) => {
   const doc = await holding(
     t,
@@ -1212,6 +1241,49 @@ test('an element taken out of the document and put back, and a ::before that com
   doc.el.touchDocument();
   await doc.at(240);
   assert.strictEqual(doc.clock.pending, false, 'nothing left to run');
+});
+
+test('an element moved by a move keeps its transition running where it is put', async (t) => {
+  // DOM 4.2.3, "move" (`moveBefore`): no removing steps, so nothing is
+  // cancelled; what a removal and an insertion do is the test above
+  const doc = await holding(
+    t,
+    '<style>.t { margin-left: 100px; transition: margin-left 160ms linear }' +
+      ' .t.on { margin-left: 200px }</style><div id="p"><div id="m"' +
+      ' class="t">m</div></div><div id="q"></div>',
+  );
+  const m = findById(doc.el.document, 'm')!;
+  m.attribs.class = 't on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: m, attributeName: 'class', oldValue: 't' },
+  ]);
+  await doc.at(80);
+  const midway = doc.style('m').marginLeft as number;
+  assert.ok(midway > 100 && midway < 200, `running: ${midway}`);
+  const p = findById(doc.el.document, 'p')!;
+  const q = findById(doc.el.document, 'q')!;
+  p.children.splice(p.children.indexOf(m), 1);
+  q.children.push(m);
+  m.parent = q;
+  doc.el.touchDocument([
+    markMove({
+      type: 'childList',
+      target: p,
+      addedNodes: [],
+      removedNodes: [m],
+    }),
+    markMove({
+      type: 'childList',
+      target: q,
+      addedNodes: [m],
+      removedNodes: [],
+    }),
+  ]);
+  await act();
+  const moved = doc.style('m').marginLeft as number;
+  assert.ok(moved > 100 && moved < 200, `still running: ${moved}`);
+  await doc.at(240);
+  assert.strictEqual(doc.style('m').marginLeft, 200);
 });
 
 test('a font size in transition is the size an em of the element measures, and a height in transition reaches the children that inherit it', async (t) => {

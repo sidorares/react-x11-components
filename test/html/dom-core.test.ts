@@ -714,6 +714,27 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
   ]);
 });
 
+test('moveBefore keeps an element’s CSS animation, where taking it out and putting it back starts another', async () => {
+  // DOM 4.2.3, "move": the removing steps, which cancel what runs, are
+  // not run for it (CSS Animations 1, 3)
+  const out = await inPage(
+    `var style = document.head.appendChild(document.createElement('style'));
+     style.textContent = '@keyframes k { from { opacity: 0.5 } to { opacity: 0.5 } }' +
+       ' .a { animation: k 10s linear infinite }';
+     var box = document.getElementById('box');
+     var to = box.appendChild(document.createElement('section'));
+     var el = box.appendChild(document.createElement('div'));
+     el.className = 'a';
+     var first = el.getAnimations()[0];
+     to.moveBefore(el, null);
+     var moved = el.getAnimations()[0];
+     box.insertBefore(el, null);
+     var put = el.getAnimations()[0];
+     return [!!first, moved === first, !!put, put === first];`,
+  );
+  assert.deepEqual(out, [true, true, true, false]);
+});
+
 test('a <base> whose URL is data: or javascript: is none, and the document’s own address stands', async () => {
   // HTML 2.4.1, "set the frozen base URL"; WPT the-base-element/base-data
   const out = await inPage(
