@@ -1884,6 +1884,8 @@ export function makeHtmlHandle(
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
+    isHovered: (element: Element) =>
+      nodeRef.current?.isHovered(element) ?? false,
     drawnAtViewport: (element: Element) =>
       nodeRef.current?.atViewport(element) ?? false,
     viewportMoves: (element: Element) =>

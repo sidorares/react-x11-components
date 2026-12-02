@@ -117,6 +117,7 @@ import {
   styleGateOf,
   isMove,
   isQuirksDocument,
+  userActionParentOf,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -12029,12 +12030,12 @@ export class HtmlViewNode extends Node {
     if (!cascade || !cascade.hoverSensitive) return false;
     // the element under the pointer and every element around it in the
     // flat tree (Selectors 4, 9.2): a host and a slot are hovered over
-    // what is drawn in them
+    // what is drawn in them, and nothing around one in the top layer is
     const chain: Element[] = [];
     let node = this._capturing ?? over ?? this._drawnAt(x, y);
     while (node) {
       chain.push(node);
-      node = flatParentOf(node);
+      node = userActionParentOf(node);
     }
     if (sameChain(chain, this._hovered)) return false;
     const was = this._hovered;
@@ -12055,7 +12056,7 @@ export class HtmlViewNode extends Node {
   setActive(el: Element | null, alone = false): boolean {
     const chain: Element[] = [];
     const add = (from: Element | null): void => {
-      for (let at = from; at; at = alone ? null : flatParentOf(at)) {
+      for (let at = from; at; at = alone ? null : userActionParentOf(at)) {
         if (!chain.includes(at)) chain.push(at);
       }
     };
@@ -12078,6 +12079,43 @@ export class HtmlViewNode extends Node {
   isActive(el: Element): boolean {
     return this._active.includes(el);
   }
+
+  /**
+   * Whether `:hover` matches an element, as a page's query asks: the
+   * element under the pointer and every element around it in the flat
+   * tree, up to one in the top layer (`setHover`), worked out as it is
+   * asked, since an element may have gone into the top layer since the
+   * pointer moved. Where no rule tests the pointer, no chain is kept for
+   * the cascade, and what is drawn under the pointer is looked for once a
+   * move or a layout.
+   */
+  isHovered(el: Element): boolean {
+    let under: Element | null;
+    if (this._cascade?.hoverSensitive) under = this._hovered[0] ?? null;
+    else if (this._capturing) under = this._capturing;
+    else {
+      const point = this._pointerPoint;
+      const kept = this._underPointer;
+      if (kept?.point !== point || kept.geometry !== this._geometry) {
+        this._underPointer = {
+          point,
+          geometry: this._geometry,
+          under: this.pointerDrawn(),
+        };
+      }
+      under = this._underPointer!.under;
+    }
+    for (let at = under; at; at = userActionParentOf(at)) {
+      if (at === el) return true;
+    }
+    return false;
+  }
+  /** What `isHovered` found under the pointer, while neither moved. */
+  private _underPointer: {
+    point: { x: number; y: number } | null;
+    geometry: number;
+    under: Element | null;
+  } | null = null;
 
   clearHover(): boolean {
     this._dropHeldHover();
@@ -12171,9 +12209,10 @@ export class HtmlViewNode extends Node {
     if (was.element === element && (!element || was.visible === visible)) {
       return false;
     }
-    // and every element around it in the flat tree (Selectors 4, 9.5)
+    // and every element around it in the flat tree (Selectors 4, 9.5), up
+    // to one in the top layer
     const within = new Set<Element>();
-    for (let at: Element | null = element; at; at = flatParentOf(at)) {
+    for (let at: Element | null = element; at; at = userActionParentOf(at)) {
       within.add(at);
     }
     const now: FocusState = element ? { element, visible, within } : NO_FOCUS;
