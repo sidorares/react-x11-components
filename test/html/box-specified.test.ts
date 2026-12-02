@@ -71,6 +71,28 @@ test('a side takes a length, a percentage and auto where its kind does', () => {
   }
 });
 
+test('a logical side or size takes a calculation of a length and no other', () => {
+  // as its physical twin does (CSS Logical Properties 1, 4): `calc(20deg)`
+  // was kept as written (WPT's `css-position/parsing/inset-invalid`)
+  for (const name of [
+    'inset-block-start',
+    'inset-inline-end',
+    'margin-block-end',
+    'padding-inline-start',
+    'min-inline-size',
+    'max-block-size',
+  ]) {
+    assert.equal(specifiedValue(name, 'calc(20deg)'), null, name);
+    assert.equal(
+      specifiedValue(name, 'calc(10% + 10px)'),
+      'calc(10% + 10px)',
+      name,
+    );
+  }
+  assert.equal(specifiedValue('inset-block', 'calc(20deg)'), null);
+  assert.equal(specifiedValue('inset-inline', '1px calc(2deg)'), null);
+});
+
 test('margin, padding and inset set their four sides, and read back as few as say them', () => {
   assert.deepEqual(longhandsOf('margin', '1px 2px 3px 4px'), {
     'margin-top': '1px',

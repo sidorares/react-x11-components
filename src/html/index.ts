@@ -2191,6 +2191,27 @@ function focusedNode(view: HtmlViewNode | null): DrawnNode | null {
 }
 
 /**
+ * Whether a press focuses a focusable area it lands in: not a link or a
+ * button with no `tabindex` of its own, which WebKit focuses on no press
+ * and Chrome and Firefox by the platform (`pressLanded`). Everything else,
+ * a `tabindex` element, a field, an editing host, a summary, it focuses, as
+ * every engine does.
+ */
+function pressFocuses(el: Element): boolean {
+  if (attr(el, 'tabindex') !== undefined) return true;
+  switch (tagOf(el)) {
+    case 'a':
+    case 'area':
+      return attr(el, 'href') === undefined;
+    case 'button':
+      return false;
+    case 'input':
+      return !/^(?:button|submit|reset|image)$/.test(inputType(el));
+  }
+  return true;
+}
+
+/**
  * The element's `interactive`: what the handle asks of the widgets and the
  * focus, through `live`, which every render sets — so one object, made
  * once, answers from the render the handle is called after.
@@ -2213,17 +2234,37 @@ function documentInteraction(
     // has it, which a page's `mousedown` may just have done: a button that
     // focuses itself there lost the focus again as the handler returned. Told
     // a microtask later, a blur put right here is one the page never hears.
+    // And it gives the focus to that area where it does not have it, as
+    // `mousedown`'s default action does in every engine: a stop is mounted
+    // for a few areas alone, and takes no press, so a click on a `tabindex`
+    // element focused nothing. But for a link or a button with no
+    // `tabindex` of its own (`pressFocuses`), which WebKit focuses on no
+    // press and Chrome and Firefox by the platform: the focus goes nowhere
+    // there, as it always did. A press lights no ring on what it focuses
+    // (`userInput('pointer')`), but where it takes the keys typed in it.
     pressLanded(at) {
       const now = live.current;
-      const held = view.current?.focusedElement;
-      if (!now || !held) return;
+      if (!now) return;
+      const held = view.current?.focusedElement ?? null;
+      let area = false;
       for (let el = at; el; el = flatParentOf(el)) {
         if (el === held) {
+          // and its ring as it was: a press that moves no focus changes
+          // nothing of whether it shows
+          const shows = !!view.current?.focusShows;
           this.focus(el);
+          if (shows) view.current?.setFocus(el, true);
           return;
         }
-        if (focusableElement(el)) break;
+        if (focusableElement(el)) {
+          area = true;
+          if (pressFocuses(el) && this.focus(el)) return;
+          break;
+        }
       }
+      // a press on a link or a button is one on what takes the focus, which a
+      // script's focus after it rings no more than after a press it focused
+      if (!area) now.forms.pressedNothing();
       // and a focus owed to something else is not what the press wanted
       if (now.forms.owed()) now.forms.letGo();
     },
