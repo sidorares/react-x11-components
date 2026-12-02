@@ -161,6 +161,13 @@ export interface ControlRect {
    *  text in and resolves `start` and `end` against, as the page's: inherited
    *  from the window it would be the application's. */
   direction?: 'ltr' | 'rtl';
+  /**
+   * A text field's `text-overflow`, where it cuts its line in a mark: core's
+   * `textOverflow`, `ellipsis` or the mark's string in quotes, which the
+   * widget draws at the end of a value or a placeholder wider than it while
+   * it is not being edited, as a browser's field does.
+   */
+  textOverflow?: 'ellipsis' | `"${string}"`;
   /** A text area's that draws no scrollbar: one whose `overflow-y` is
    *  `hidden` or `clip`, or whose `scrollbar-width` is `none`. Core's
    *  `<textarea>` draws its thumb wherever its text is taller than it is. */
@@ -399,6 +406,13 @@ export function controlRectsOf(
           box.style.unicodeBidi !== 'plaintext')) && {
         direction: box.style.direction,
       }),
+      ...(box.replaced === 'input' &&
+        box.style.textOverflow === 'ellipsis' && {
+          textOverflow:
+            box.style.textOverflowMark === '\u2026'
+              ? 'ellipsis'
+              : (JSON.stringify(box.style.textOverflowMark) as `"${string}"`),
+        }),
       ...(box.replaced === 'textarea' &&
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||

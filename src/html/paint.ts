@@ -41,6 +41,7 @@ import type {
   LaidLine,
   LaidRun,
   RuleInsets,
+  RuleKind,
 } from '../richtext/runs.js';
 import {
   autoInsetLength,
@@ -1174,6 +1175,14 @@ function boundsOf(
           const thick = Math.max(2, Math.ceil(span.underlineThickness ?? 0));
           top = Math.min(top, at);
           bottom = Math.max(bottom, at + thick);
+        }
+        // and an overline, which grows up from the top of the ascent
+        for (const run of natural.runs) {
+          const span = run.span;
+          if (!span?.overline) continue;
+          const thick = Math.max(1, Math.ceil(span.overlineThickness ?? 1));
+          const ascent = span.overlineAscent ?? natural.ascent ?? 0;
+          top = Math.min(top, baseline - ascent - 2 * thick - 1);
         }
       }
       if (top < line.y) {
@@ -20122,9 +20131,9 @@ function drawsUnderText(box: Box, visible: readonly LineBox[]): boolean {
       const natural = text.layout.lines[text.layoutLine];
       if (!natural) continue;
       for (const run of natural.runs) {
-        if ((run.span as { underline?: unknown } | undefined)?.underline) {
-          return true;
-        }
+        const span = run.span as
+          { underline?: unknown; overline?: unknown } | undefined;
+        if (span?.underline || span?.overline) return true;
       }
     }
   }
@@ -20626,8 +20635,8 @@ function paintTextShadows(
 /** Whether a run draws a decoration of its own. */
 function runDecorated(run: { span?: unknown }): boolean {
   const span = run.span as
-    { underline?: unknown; strike?: unknown } | undefined;
-  return !!(span && (span.underline || span.strike));
+    { underline?: unknown; strike?: unknown; overline?: unknown } | undefined;
+  return !!(span && (span.underline || span.strike || span.overline));
 }
 
 /** A layout whose runs do not all cast the same shadows. */
@@ -21328,9 +21337,13 @@ function ruleInsets(
   scale: number,
 ): RuleInsets {
   const spans = text.spans;
-  const word = (rule: 'under' | 'strike') =>
-    rule === 'under' ? 'underline' : 'line-through';
-  const owner = (r: LaidRun, rule: 'under' | 'strike'): Box | null =>
+  const word = (rule: RuleKind) =>
+    rule === 'under'
+      ? 'underline'
+      : rule === 'over'
+        ? 'overline'
+        : 'line-through';
+  const owner = (r: LaidRun, rule: RuleKind): Box | null =>
     decoratingBox(spans.boxAt?.(r.start) ?? null, word(rule));
   return {
     owner,
