@@ -90,6 +90,7 @@ import {
   isDisabled,
   isMultiple,
   labeledControl,
+  lengthLimited,
   optionDisabled,
   optionElements,
   optionValue,
@@ -2239,8 +2240,10 @@ const SELECTED_IN = new WeakSet<Element>();
  */
 const FIELD_BOX: Style = { width: '100%', height: '100%', outlineWidth: 0 };
 
-/** A field's `maxlength`, which the widget enforces as it is typed into. */
+/** A field's `maxlength`, which the widget enforces as it is typed into:
+ *  none where it does not apply, as to a number's (HTML 4.10.5). */
 function maxLength(el: Element): number | undefined {
+  if (!lengthLimited(el)) return undefined;
   const raw = attr(el, 'maxlength')?.trim();
   return raw && /^\d+$/.test(raw) ? Number(raw) : undefined;
 }
