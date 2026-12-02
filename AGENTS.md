@@ -8645,6 +8645,17 @@ forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
 
+**An `aspect-ratio` runs by the logarithm of its ratio, in both its
+fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which
+layout reads, and `aspectRatioWritten`, which a page does, each come to a
+number over 1, at either end as well, `auto` kept where both have it; a
+degenerate ratio, or `auto` on one side alone, goes over at the half-way
+point, and nothing adds to a ratio (`addField` keeps what is under it). Run
+number by number, `0.5` to `2` read `-0.25 / 1` past its start, which nothing
+showed while `getComputedStyle` had no `aspect-ratio` to read. **Anything new
+that keeps a property in two fields runs both the same way**, or what is
+drawn and what a page reads come apart.
+
 **A custom property a transition runs on is a field named for it**
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
