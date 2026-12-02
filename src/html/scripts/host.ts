@@ -5580,6 +5580,11 @@ export class DomHost {
   cssOwed(document: Document): void {
     this._cssOwing.add(document);
   }
+  /** The frames' documents this realm runs and draws, with no realm of
+   *  their own, whose last remembered sizes its resize step takes
+   *  (`rememberSizes`): their views take none at a paint, as a document
+   *  whose scripts run does not. */
+  readonly framesRun = new Set<Document>();
   /** Whether a document this realm runs owes CSS events. */
   get cssOwing(): boolean {
     return this._cssOwing.size > 0;
@@ -9452,6 +9457,15 @@ export class DomHost {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
+        // and the frames' documents it runs with no realm of their own,
+        // which no other realm's resize step reaches (WPT's
+        // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
+        for (const document of this.framesRun) {
+          const view = this._s.drawn.get(document) as
+            | (HtmlHandle & Partial<HandleInternals>)
+            | undefined;
+          view?.rememberSizes?.();
+        }
         return '';
       }
       case 'geometry': {
