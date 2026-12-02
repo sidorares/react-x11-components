@@ -879,6 +879,11 @@ const NOT_NEGATIVE = new Set([
   'rowGap',
   'flexGrow',
   'flexShrink',
+  // `contain-intrinsic-size` can be no less than nothing either (CSS
+  // Sizing 4, 5.1): it ran to -15px, which WPT's contain-intrinsic-size-
+  // interpolation saw once #2451 had the property compute
+  'containIntrinsicWidth',
+  'containIntrinsicHeight',
 ]);
 
 /**
