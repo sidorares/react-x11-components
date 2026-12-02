@@ -40,6 +40,7 @@ import {
   stretchHeight,
   selfFlips,
   FLEXED_HEIGHT,
+  LINE_HEIGHT,
   FLEX_ROOM,
   MIN_CONTENT_PROBE,
   STRETCHED_ACROSS,
@@ -550,6 +551,14 @@ export function layoutFlex(
       }
       ask();
       read();
+    }
+    // and along a row, a least or a greatest height of `stretch` is what
+    // an item's margins leave of its line, which is sized only now (CSS
+    // Sizing 4, 6.1; CSS Flexbox 9.4): a line of a box that wraps is as
+    // tall as its tallest item, and the one line of a box with no height
+    // of its own as tall as the box came to, within its limits
+    if (row && stretchLimitsOnLines(box.style, items, height, rowGap, root)) {
+      calculate();
     }
   } finally {
     ctx.flexDepth = depth;
@@ -1504,6 +1513,7 @@ function applyItem(
   const style = box.style;
   const own = Number.isFinite(definite);
   const row = box.parent?.style.flexDirection.startsWith('row') ?? true;
+  LINE_HEIGHT.delete(box);
   laid.stretch = containingWidth - box.marginLeft - box.marginRight;
   // an `auto` margin takes the free space on its side, which is how
   // `margin-left: auto` puts an item at the end of its row (CSS Flexbox
@@ -1634,8 +1644,13 @@ function applyItem(
     }
   }
   // and `stretch`'s, a border box: what the item's margins leave of that
-  // height (CSS Sizing 4, 6.1), and nothing where it is not definite
-  if (Number.isFinite(definite)) {
+  // height (CSS Sizing 4, 6.1), and nothing where it is not definite — but
+  // along a row that wraps, what they leave of the item's line, which
+  // `stretchLimitsOnLines` holds it to once the lines are sized
+  if (
+    Number.isFinite(definite) &&
+    !(row && box.parent?.style.flexWrap !== 'nowrap')
+  ) {
     const stretched = Math.max(
       box.verticalExtra,
       definite - box.marginTop - box.marginBottom,
@@ -4599,6 +4614,66 @@ function hasAutoMargin(style: ComputedStyle): boolean {
  * after all the lines is the others' to share. One a maximum holds short of
  * its line says no such thing, and counts for its content's height.
  */
+/**
+ * Holds each item of a row whose `min-height` or `max-height` is `stretch`
+ * to what its margins leave of the line it is on, where that is other than
+ * Yoga was told: the box's height where it has one and does not wrap was
+ * told already (`applyItem`), and a line of a box that wraps, or the one
+ * line of a box with no height, is sized only once its items are laid
+ * out. True where one was held anew, and the row is to be laid out again.
+ */
+function stretchLimitsOnLines(
+  style: ComputedStyle,
+  items: readonly { box: Box; node: FlexNode; laid: Laid }[],
+  /** The flex box's own content height, null where it has none. */
+  height: number | null,
+  rowGap: number,
+  root: FlexNode,
+): boolean {
+  if (
+    !items.some(
+      ({ box }) =>
+        box.style.minHeightKeyword === 'stretch' ||
+        box.style.maxHeightKeyword === 'stretch',
+    )
+  ) {
+    return false;
+  }
+  const lines = itemLines(style, items, true);
+  const content = height ?? root.getComputedHeight();
+  const sizes =
+    style.flexWrap !== 'nowrap'
+      ? rowLineSizes(style, lines as YogaItem[][], content, rowGap)
+      : null;
+  let moved = false;
+  lines.forEach((line, k) => {
+    const size = sizes ? sizes[k] : content;
+    for (const { box, node } of line) {
+      const own = box.style;
+      const least = own.minHeightKeyword === 'stretch';
+      const most = own.maxHeightKeyword === 'stretch';
+      if (!least && !most) continue;
+      // and the item laid out in it takes its `stretch` of it
+      // (`stretchHeight`)
+      LINE_HEIGHT.set(box, size);
+      const stretched = Math.max(
+        box.verticalExtra,
+        size - box.marginTop - box.marginBottom,
+      );
+      const tall = node.getComputedHeight();
+      if (least && tall < stretched - 0.01) {
+        node.setMinHeight(stretched);
+        moved = true;
+      }
+      if (most && tall > stretched + 0.01) {
+        node.setMaxHeight(stretched);
+        moved = true;
+      }
+    }
+  });
+  return moved;
+}
+
 function rowLineSizes(
   style: ComputedStyle,
   lines: readonly (readonly YogaItem[])[],

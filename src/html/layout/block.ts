@@ -6860,6 +6860,12 @@ function stretchReplaced(
  * collapse with the parent's.
  */
 export function stretchHeight(box: Box): number | null {
+  // a row's flex item, of the line it is on once that is sized
+  // (`stretchLimitsOnLines`)
+  const line = LINE_HEIGHT.get(box);
+  if (line !== undefined) {
+    return Math.max(box.verticalExtra, line - box.marginTop - box.marginBottom);
+  }
   const base = box.percentHeightBase;
   if (!Number.isFinite(base)) return null;
   const style = box.style;
@@ -6922,6 +6928,11 @@ export const USED_HEIGHT = new WeakMap<Box, number>();
  * while its widths are measured.
  */
 export const STRETCHED_ACROSS = new WeakSet<Box>();
+
+/** The height of the line a row's flex item is on, where its `min-height`
+ *  or `max-height` is `stretch`, which its own layout stretches to
+ *  (`stretchHeight`): set by the flex layout once the line is sized. */
+export const LINE_HEIGHT = new WeakMap<Box, number>();
 
 /**
  * Hand a box's children the height their percentages resolve against —
