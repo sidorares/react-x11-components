@@ -2723,6 +2723,19 @@ makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
 
+**A line breaks between the words a dictionary finds in Thai, Lao, Khmer
+and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
+`breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
+then as letters no line breaks between, and ntk cut such a run only where
+no line held it whole, a grapheme at a time. `Intl.Segmenter`'s words are
+ICU's dictionaries', which a browser breaks at, so a paragraph with such
+letters breaks its own way (`breaksOwnWay`, `layoutOwnBreaks`). Two things
+are load-bearing. **It is that path or none**: a paragraph the one-layout
+paths cannot take — an atomic, an inline box's edges, a float, `justify`,
+a line shorter than the strut, as a fallback face's Thai can make it — is
+laid out a line at a time by the engine's breaks, and loses the words. And
+**`keep-all` and `nowrap` add no word**, as they add no other place.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
