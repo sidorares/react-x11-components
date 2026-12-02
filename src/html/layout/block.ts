@@ -9908,7 +9908,14 @@ function sizeReplaced(
       // flex item 60 by 30 at a ratio of 2 (WPT's `svg-intrinsic-size-004`,
       // `replaced-element-transferred-size-flex`), where it took the
       // default object size, 300 wide
-      w = Math.max(minW, widthOf(minH));
+      // — but for a width that is a percentage of what waits on it, which
+      // comes to `auto` here and to its share once the box has its width:
+      // that is the default object width's, as Chromium and WebKit size
+      // an `<svg viewBox>` `width: 10%` in a box `width: max-content`, as
+      // 300px wide where it is 0 with no width (WPT's svg-intrinsic-size-006)
+      w = isPct(style.width)
+        ? Math.max(minW, own.width)
+        : Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
     [w, h] = constrained(w, h, minW, maxW, minH, maxH);
