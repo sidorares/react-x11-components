@@ -33734,16 +33734,32 @@ export function installDom(
   let timerLevel = 0;
   const timers = new Map<
     number,
-    { fn: Any; args: Any[]; repeat: boolean; level: number }
+    { fn: Any; args: Any[]; repeat: boolean; level: number; page: boolean }
   >();
-  const setTimer = (fn: Any, ms: Any, args: Any[], repeat: boolean): number => {
+  /**
+   * A task after `ms`: the page's `setTimeout` and `setInterval` where
+   * `page` says so, and otherwise one the user agent queues — a message
+   * delivered, an event fired, a frame — which is no timer task (HTML 8.6):
+   * it has no nesting level, is never clamped, and what the page sets from
+   * it is at the first level. Given the page's level, a port's message
+   * queued from five timers deep waited 4ms and came after the next one, and
+   * a shared worker's test results reached the page before the test had
+   * started.
+   */
+  const setTimer = (
+    fn: Any,
+    ms: Any,
+    args: Any[],
+    repeat: boolean,
+    page = false,
+  ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
     // task is one level deeper, and past five levels waits 4ms at least
-    const level = timerLevel + 1;
+    const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level });
+    timers.set(id, { fn, args, repeat, level, page });
     call('timer', id, timeout, repeat);
     return id;
   };
@@ -55825,11 +55841,13 @@ export function installDom(
         : str(fn);
   define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setTimeout');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+    return stringRefused(handler)
+      ? 0
+      : setTimer(handler, ms, args, false, true);
   });
   define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true, true);
   });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
@@ -57295,7 +57313,7 @@ export function installDom(
     // an interval's goes one deeper at each repeat
     const outer = timerLevel;
     timerLevel = timer.level;
-    if (timer.repeat) timer.level += 1;
+    if (timer.repeat && timer.page) timer.level += 1;
     try {
       runTimer(timer);
     } finally {

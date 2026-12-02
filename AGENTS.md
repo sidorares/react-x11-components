@@ -6565,6 +6565,14 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **Only the page's `setTimeout` and `setInterval` have a nesting level**
+  (`setTimer`'s `page`, HTML 8.6): a task the facade queues on the host's
+  clock — a message delivered, an event fired, a frame — is no timer task,
+  is never clamped to 4ms, and what the page sets from it is at the first
+  level. Given the page's level, a port's message queued from timers nested
+  past five came after the next one, and a shared worker's test results
+  reached the page before its tests had started. **Anything new the facade
+  queues for itself leaves `page` off.**
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
