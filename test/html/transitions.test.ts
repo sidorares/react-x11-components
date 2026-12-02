@@ -1174,6 +1174,34 @@ test('a registered custom property runs as its syntax, and a property reading it
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
 
+test('a custom property in transition from or to an attr() is attr()-tainted all the way, so an if() it chooses a URL by reaches none', async (t) => {
+  // CSS Values 5, 8.7.2; WPT's attr-security-transition and
+  // attr-security-transition-interpolated
+  const doc = await holding(
+    t,
+    '<style>@property --n { syntax: "<number>"; inherits: false; initial-value: 0 }' +
+      '#a, #b { --n: 0; transition: --n 160ms linear; height: 10px;' +
+      ' background-image: if(style(--n >= 1): url(x.png); else: none) }' +
+      '#a.on { --n: attr(data-n type(<number>)) } #b.on { --n: 42 }</style>' +
+      '<div id="a" data-n="42"></div><div id="b"></div>',
+  );
+  for (const id of ['a', 'b']) {
+    const el = findById(doc.el.document, id)!;
+    el.attribs.class = 'on';
+    doc.el.touchDocument([
+      { type: 'attributes', target: el, attributeName: 'class', oldValue: '' },
+    ]);
+  }
+  await doc.at(80);
+  const n = Number(doc.style('a').custom?.get('--n'));
+  assert.ok(n > 1 && n < 42, `running: ${n}`);
+  assert.strictEqual(doc.style('a').backgroundImage, null, 'tainted');
+  // the same run from a value written as it is chooses its URL
+  assert.ok(doc.style('b').backgroundImage, 'untainted');
+  await doc.at(176);
+  assert.strictEqual(doc.style('a').backgroundImage, null, 'at its end');
+});
+
 test('an element taken out of the document and put back, and a ::before that comes to generate no box, have no transition left', async (t) => {
   const doc = await holding(
     t,

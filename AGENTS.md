@@ -8660,6 +8660,14 @@ declaration there, since every `em`, `ex` and `lh` of the element, and a
 `rem` of the root's, measures the size drawn: `width: 1em` read the size the
 transition ran to. **Anything new a transition runs that other declarations
 measure in joins that second pass**, or what reads it reads its end.
+What it runs between may be attr()-tainted, and a value made from a tainted
+one is tainted (CSS Values 5, 8.7.2), so a transition notes whether an end
+of it is (`Transit.tainted`), and its value goes to that second pass as a
+declaration that says so (`Declaration.tainted`), which `customProperties`
+taints: written as the number it came to, it had no `attr()` left in it to
+say, and a URL an `if()` chose by it was fetched. **Anything new that hands
+the cascade a value an animation made carries the taint of what it was
+made from.**
 
 **What an animation changes reaches the children that take it as
 `inherit`**, whether the property is inherited or not
