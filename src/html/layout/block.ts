@@ -10818,7 +10818,9 @@ function anchorRect(anchor: Box, box: Box, ctx: LayoutContext): CbRect {
     rect.height = anchorStrip.height;
   }
   const moved = movedAnchorRect(rect, anchor, box);
-  if (ctx.anchorRoot) noteAnchorRead(ctx.anchorRoot, anchor);
+  if (ctx.anchorRoot) {
+    noteAnchorRead(ctx.anchorRoot, anchor, containingBlockFor(box));
+  }
   // and where the box's anchor references are taken at a displacement of
   // its default anchor, one scrolled with that seen moved back by it
   const shift = ctx.anchorShift;
