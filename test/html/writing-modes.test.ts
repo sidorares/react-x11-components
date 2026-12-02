@@ -1051,6 +1051,37 @@ metric(
 );
 
 metric(
+  'a vertical line with a cell set upright draws the glyphs on their sides at its ends as a line with none does',
+  async () => {
+    // `─` meets the edges of its advance, and the line starts at a
+    // fraction of a pixel: a clip of what is set sideways that ended at
+    // the line's start cut its glyph's first row there
+    const { result, node } = await render(
+      PAGE +
+        '<style>div{display:inline-block;vertical-align:top;' +
+        'writing-mode:vertical-rl;font:40px sans-serif;width:60px;' +
+        'height:160px;padding-top:30.4px}' +
+        'span{text-combine-upright:all}</style>' +
+        '<div id="a">\u2500\u2500<span>1</span></div>' +
+        '<div id="b">\u2500\u2500<b>1</b></div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = el as unknown as DrawnNode;
+    const start = (id: string) => {
+      const r = rectOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: abs.x + r.x,
+        y: abs.y + r.y,
+        width: r.width,
+        height: 60,
+      });
+    };
+    assert.strictEqual(bytesApart(await start('a'), await start('b')), 0);
+  },
+);
+
+metric(
   'an outside marker text-combine-upright combines is one upright cell at the content’s edge, its suffix in it',
   async () => {
     const { result, node } = await render(

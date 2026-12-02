@@ -4872,6 +4872,14 @@ export class DomHost {
     this._frameDone(frame);
   }
 
+  /** A frame's document of a realm of its own telling its `pageshow`,
+   *  after its frame's `load` and before it is completely loaded. */
+  frameShowing(frame: Element, on: boolean): void {
+    if (on) this._framesShowing.add(frame);
+    else this._framesShowing.delete(frame);
+  }
+  private _framesShowing = new Set<Element>();
+
   /** The frames whose document is on its way, which hold the page's own
    *  `load` until theirs (HTML 7.4.5, "delay the load event"). */
   private _framesLoading = new Set<Element>();
@@ -6117,6 +6125,13 @@ export class DomHost {
   /** The document a node is in (`_ownerOf`). */
   nodeDocument(node: AnyNode): Document {
     return this._ownerOf(node);
+  }
+
+  /** The encoding of the document `el` is in, as it was decoded: what a
+   *  classic script of it falls back to (HTML 4.12.1.1, "prepare the script
+   *  element"). A frame's document's is its own, not the page's. */
+  documentEncodingOf(el: Element): string {
+    return this._encodingOf(this._ownerOf(el));
   }
 
   inOrder(el: Element): boolean {
@@ -13428,13 +13443,20 @@ export class DomHost {
    * of the joint history, as the frame's own navigation would be
    * (`frameStepped`), since no session here sees the push (HTML 7.4.2.2,
    * "navigate": a push, but from the initial `about:blank`, and a replace
-   * where the address is the one it shows and of this document's origin).
+   * where the address is the one it shows and of this document's origin,
+   * or where the document it shows has not completely loaded).
    */
   private _attributeStep(frame: Element): void {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return;
     const doc = this._frames.get(frame);
     if (!doc || !this.entries || this._initialBlank.has(doc)) return;
     if (!this._s.realms.has(doc) && this._reaches(frame)) return;
+    // and one whose document has not completely loaded yet, through its
+    // `load` and its `pageshow`, is a replace, as every browser has it (WPT's
+    // replace-before-load)
+    if (this._framesLoading.has(frame) || this._framesShowing.has(frame)) {
+      return;
+    }
     const raw = (frame.attribs.src ?? '').trim();
     if (/^javascript:/i.test(raw)) return;
     const to =
@@ -17690,13 +17712,17 @@ export class DomHost {
       // secure page or a frame in one
       url = this.csp.upgrade(url);
       const mixed = this.prohibitsMixedContent();
-      if (mixed && insecureUrl(url)) url = upgradedUrl(url);
-      // and so is each hop a redirect makes (Mixed Content 2, 4.1: an
-      // upgradeable request is upgraded at every hop)
+      const upgraded = mixed && insecureUrl(url);
+      if (upgraded) url = upgradedUrl(url);
+      // and so is each hop a redirect makes of a request that was (Mixed
+      // Content 2, 4.1), as Chrome's and Firefox's WPT results have it: one
+      // that went out over `https:` and was sent to `http:` goes there as it
+      // is, which WPT's fetch/metadata element-audio and element-video hold
+      // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
-        if (mixed && insecureUrl(next)) next = upgradedUrl(next);
+        if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;

@@ -1185,7 +1185,14 @@ as before. It is one request on a connection of its own, closed after it,
 over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 (`fetchIsRuntimes`): **a fallback, never the way a request goes**, so nothing
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
-it. Its names go as `casedHeaders` writes them.
+it. Its names go as `casedHeaders` writes them. **And it reads no more than
+a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
+ends no line, a line ended otherwise than the status line, white space in
+the status line but one space either side of the code, white space before
+the first field and a field line with no colon or no token for a name are
+each a network error, as they were when llhttp refused them, and WPT's
+h1-parsing tests hold a browser to them. Anything new it reads leniently is
+checked against those tests first.
 
 ## Running someone else's program
 
@@ -2420,6 +2427,15 @@ part in the text, as CSS Containment 2, 4.1 says skipped content must not.
 page's own `display` won: a mega menu that keeps its closed panels so drew
 every panel at once.
 
+**What runs in it goes on, held** (`inSkipped`): it is in the document and
+displayed, so a pass that styles every element cancels no animation or
+transition of an element it holds, as it would under `display: none`, a
+frame passes over it (`_skipLifted`), and a read styles it, which starts
+what it made at once (`startPendingOf`), since no paint will.
+`content-visibility: auto` skipping a section off screen had cancelled
+every animation in it. **Anything new that ends what an element with no
+style in the tree runs asks `inSkipped` first.**
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
@@ -2966,6 +2982,16 @@ told as the boxes move (`_geometry`). **Anything new that answers a page from
 the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
+
+**So a host is told nothing from inside a layout that it may read the
+document back from** (`_reportViewport`, a microtask later). A read settles,
+and a settle in the middle of `_update` lays the document out again at
+`abs.width || 1`, which is a pixel on the pass before core has given the
+element a box; the measure that asked then answers the narrow layout's
+height. A frame's pane reads its root's `scrollbar-width` as it is told the
+viewport's overflow, and every frame's document came out as tall as its
+words set a line each, under a scroll bar. Anything new a host is handed
+from a layout is told after it, as `onViewportOverflow` is.
 
 **Joining it takes three things**, for an image's size or a sheet's rules
 as for a face (`_owe`). A change may wait where the document stays whole
@@ -6546,7 +6572,13 @@ closes a way out a DOM binding opens by accident:
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
-  (`loadDelayed`, a form's submission).
+  (`loadDelayed`, a form's submission). A frame sent on by its `src` is a
+  push told up the same way (`_attributeStep`), but before its document has
+  completely loaded, through its frame's `load` and its own `pageshow`
+  (`_framesLoading`, `frameShowing`), when it is a replace, as every browser
+  has it: **anything new that tells a frame's document has loaded keeps
+  `_framesLoading` true until its `load` is told**, or a page that sends a
+  frame on from its `onload` pushes an entry.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
@@ -6591,6 +6623,14 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **Only the page's `setTimeout` and `setInterval` have a nesting level**
+  (`setTimer`'s `page`, HTML 8.6): a task the facade queues on the host's
+  clock — a message delivered, an event fired, a frame — is no timer task,
+  is never clamped to 4ms, and what the page sets from it is at the first
+  level. Given the page's level, a port's message queued from timers nested
+  past five came after the next one, and a shared worker's test results
+  reached the page before its tests had started. **Anything new the facade
+  queues for itself leaves `page` off.**
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
@@ -6844,8 +6884,13 @@ list.
   too, carried across its thread as plain data (`TransportProxy` in the
   thread, `TransportRelay` in the page process, `transport-relay.ts`):
   **anything new on the seam is added to both and to the `wt` messages**,
-  or a worker's realm has a member that never answers. A session is held
-  to the document's `connect-src` before the seam is asked
+  or a worker's realm has a member that never answers. The relay carries
+  each ask in a message of its own, so what reached the seam in one run in
+  a window can be apart there by a turn of the page process's: **what one
+  of the page's tasks asks that a later ask of the same task can take back
+  waits for the task's end on the host's side**, as a close does for an
+  abort (`_finish`), where the FIN went out before the reset. A session is
+  held to the document's `connect-src` before the seam is asked
   (`connectAllowed`, `src/html/csp.ts`), its policies noted as a `<meta>`
   goes into the head (`_noteCsp`, from `_childList`) and kept after it
   goes: **anything new that opens a connection from a page asks
@@ -7402,6 +7447,15 @@ not before. Three things are load-bearing:
   that reads its size in `onload` read 0, and a click a script asks for there
   lands before what it clicks is drawn. What it is given once the parse is
   over loads at once, as nothing else would look.
+- **A frame's runner asks the page's seams, so it says which document it
+  asks for**: a classic script's response that names no encoding is decoded
+  in its element's document's (`documentEncodingOf`, `load`'s `encoding`),
+  which the host keeps for a frame's document as it sniffed it, where the
+  page's `charset` prop is the page's alone. Read from the prop, a UTF-8
+  frame in a windows-1252 page ran its scripts as windows-1252, and one with
+  an `integrity` ran nothing: every WPT test that puts a remote executor in a
+  frame of another origin timed out. **Anything new a frame's script asks of
+  the page's seams that differs by document is handed its document's.**
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`). Anything new
@@ -8939,13 +8993,16 @@ from its start select an anchor node from where the last layout placed the
 boxes (2.2): the first in tree order wholly in the scrollport less its
 `scroll-padding`, looked in where it is partly there, a scroll container's
 own content left to it, passing over `overflow-anchor: none`, fixed and
-sticky boxes, and an absolute box placed against something outside the
-scroller, and looking in a box that clips but in none a user scrolls. Only
-the block axis is anchored, and not at its start. Where the anchor is is
-kept from the scrollport's own corner, not from what its padding leaves
-(`_anchorPort`'s `startY`): the padding chooses the anchor and moves it
-nowhere, and kept from the padded corner, a change of `scroll-padding` alone
-was taken for a move of it. After the layout each scroller is scrolled by as far as its
+sticky boxes, an absolute box placed against something outside the
+scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
+as Blink's "occupies space"), and looking in a box that clips but in none a
+user scrolls. An empty block's edge moves with everything above it, so kept,
+it anchored the very margin an `overflow-anchor: none` box was taken out to
+leave alone. Only the block axis is anchored, and not at its start. Where
+the anchor is is kept from the scrollport's own corner, not from what its
+padding leaves (`_anchorPort`'s `startY`): the padding chooses the anchor and
+moves it nowhere, and kept from the padded corner, a change of
+`scroll-padding` alone was taken for a move of it. After the layout each scroller is scrolled by as far as its
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its

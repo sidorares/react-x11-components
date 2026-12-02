@@ -10889,12 +10889,12 @@ export function installDom(
         'NotSupportedError',
       );
     }
-    elementFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('elementFromPoint', 'ShadowRoot', a);
+    elementFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'ShadowRoot', arguments);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(...a: Any[]): Any[] {
-      const [x, y] = pointArgs('elementsFromPoint', 'ShadowRoot', a);
+    elementsFromPoint(_x: Any, _y: Any): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'ShadowRoot', arguments);
       return elementsFromPointIn(this, x, y);
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
@@ -11643,7 +11643,11 @@ export function installDom(
   /** A point's two `double`s, which WebIDL requires and holds finite
    *  (`elementFromPoint`, `caretPositionFromPoint`): a TypeError for either
    *  missing, or not a finite number. */
-  const pointArgs = (what: string, on: string, a: Any[]): [number, number] => {
+  const pointArgs = (
+    what: string,
+    on: string,
+    a: ArrayLike<Any>,
+  ): [number, number] => {
     if (a.length < 2) {
       throw new TypeError(
         `Failed to execute '${what}' on '${on}': 2 arguments required, but only ${a.length} present.`,
@@ -30158,12 +30162,12 @@ export function installDom(
       call('adoptNode', idOf(node), this._id);
       return node;
     }
-    elementFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('elementFromPoint', 'Document', a);
+    elementFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'Document', arguments);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(...a: Any[]): Any[] {
-      const [x, y] = pointArgs('elementsFromPoint', 'Document', a);
+    elementsFromPoint(_x: Any, _y: Any): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'Document', arguments);
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
@@ -30175,8 +30179,8 @@ export function installDom(
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): in the text the document draws there. */
-    caretPositionFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('caretPositionFromPoint', 'Document', a);
+    caretPositionFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('caretPositionFromPoint', 'Document', arguments);
       const at = String(call('textAt', x, y));
       if (!at) return null;
       const [id, offset] = at.split(',');
@@ -30185,7 +30189,7 @@ export function installDom(
     }
     // Chrome's, whose two are `optional long`s: 0 where missing, and
     // where not finite
-    caretRangeFromPoint(x?: Any, y?: Any): Any {
+    caretRangeFromPoint(x: Any = 0, y: Any = 0): Any {
       const long = (v: Any): number => {
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
@@ -33734,16 +33738,32 @@ export function installDom(
   let timerLevel = 0;
   const timers = new Map<
     number,
-    { fn: Any; args: Any[]; repeat: boolean; level: number }
+    { fn: Any; args: Any[]; repeat: boolean; level: number; page: boolean }
   >();
-  const setTimer = (fn: Any, ms: Any, args: Any[], repeat: boolean): number => {
+  /**
+   * A task after `ms`: the page's `setTimeout` and `setInterval` where
+   * `page` says so, and otherwise one the user agent queues — a message
+   * delivered, an event fired, a frame — which is no timer task (HTML 8.6):
+   * it has no nesting level, is never clamped, and what the page sets from
+   * it is at the first level. Given the page's level, a port's message
+   * queued from five timers deep waited 4ms and came after the next one, and
+   * a shared worker's test results reached the page before the test had
+   * started.
+   */
+  const setTimer = (
+    fn: Any,
+    ms: Any,
+    args: Any[],
+    repeat: boolean,
+    page = false,
+  ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
     // task is one level deeper, and past five levels waits 4ms at least
-    const level = timerLevel + 1;
+    const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level });
+    timers.set(id, { fn, args, repeat, level, page });
     call('timer', id, timeout, repeat);
     return id;
   };
@@ -38097,7 +38117,10 @@ export function installDom(
     } finally {
       const timed: EventTimed = {
         name: type,
-        target,
+        // the event's target as its dispatch left it: none where all it
+        // reached was in a shadow tree, which DOM clears (2.9,
+        // "clearTargets"), as a pointer moving within a closed one does
+        target: event._target === null ? null : target,
         startTime: event._timeStamp,
         processingStart,
         processingEnd: now(),
@@ -55414,13 +55437,15 @@ export function installDom(
   define('atob', atob);
   cssNamespace = {
     ...unitFactories,
-    escape: (...a: Any[]) => {
-      if (!a.length) {
+    // a method, so that its `length` is its one required argument's, as
+    // WebIDL has an operation's (#2412 made it 0 with a rest parameter)
+    escape(value: Any): string {
+      if (!arguments.length) {
         throw new TypeError(
           "Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.",
         );
       }
-      return cssEscape(str(a[0]));
+      return cssEscape(str(value));
     },
     highlights: highlightRegistry,
     registerProperty,
@@ -55825,11 +55850,13 @@ export function installDom(
         : str(fn);
   define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setTimeout');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, false);
+    return stringRefused(handler)
+      ? 0
+      : setTimer(handler, ms, args, false, true);
   });
   define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true);
+    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true, true);
   });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
@@ -57295,7 +57322,7 @@ export function installDom(
     // an interval's goes one deeper at each repeat
     const outer = timerLevel;
     timerLevel = timer.level;
-    if (timer.repeat) timer.level += 1;
+    if (timer.repeat && timer.page) timer.level += 1;
     try {
       runTimer(timer);
     } finally {

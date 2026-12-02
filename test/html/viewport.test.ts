@@ -5,6 +5,7 @@ import React from 'react';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
+import { useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlViewNode, ViewportOverflow } from '../../src/html/index.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -288,6 +289,55 @@ test('the host is told again where a build changes what the viewport has, and on
   assert.deepStrictEqual(reports.at(-1), { x: 'auto', y: 'auto' });
   assert.strictEqual(reports.length, 3);
 });
+
+metric(
+  "a host that reads the document as it is told of the viewport's overflow leaves it laid out at its width",
+  async () => {
+    // A frame's pane reads its document's root `scrollbar-width` as it is
+    // told the viewport's overflow. Told from inside the layout, on the pass
+    // before core had given the element a box, the read settled the document
+    // at `abs.width || 1`, a word to a line, and the measure core asked at the
+    // element's width answered that height: every frame's document was as tall
+    // as its words stacked, and its pane scrolled (WPT's body-margin-* and
+    // *-replaced-height-* reftests, once a frame with no doctype was in quirks
+    // mode and filled the window instead)
+    const source = page(
+      'body{margin:0}p{margin:0}',
+      '<p>one two three four five six seven eight nine ten</p>',
+    );
+    const heights: number[] = [];
+    for (const reads of [false, true]) {
+      let told = 0;
+      function Doc() {
+        const handle = useHtmlHandle();
+        return h(Html, {
+          source,
+          partial: false,
+          ref: handle.ref,
+          'data-testname': 'doc',
+          onViewportOverflow: () => {
+            told += 1;
+            if (!reads) return;
+            const root = handle.document?.children.find(
+              (n) => n.type === 'tag',
+            ) as Parameters<typeof handle.computedStyle>[0] | undefined;
+            if (root) handle.computedStyle(root, null);
+          },
+        });
+      }
+      await renderX11(
+        h('box', { style: { width: 300, flexDirection: 'column' } }, h(Doc)),
+        { width: 340, height: 600, fonts: FONTS! },
+      );
+      await act();
+      assert.strictEqual(told, 1, 'told once');
+      heights.push(view(screen.getByTestName('doc') as DrawnNode).abs.height);
+      cleanup();
+    }
+    assert.ok(heights[0]! < 40, `one line: ${heights[0]}`);
+    assert.strictEqual(heights[1], heights[0], 'read or not');
+  },
+);
 
 test('a body with no html around it takes its percentage height of the viewport', async () => {
   // The root box stands in for the `<html>` HTML implies around the body,

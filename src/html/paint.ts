@@ -19750,12 +19750,15 @@ function drawSideways(
     const bottom =
       y + line.y + line.height + (i === layout.lines.length - 1 ? reach : 0);
     const height = bottom - top;
-    let from = x + line.x;
+    // and along it, past its ends as far: only an upright cell is cut
+    // out, and a clip's edge where a glyph meets the line's start, a
+    // fraction of a pixel into it, cut that glyph's first row there
+    let from = x + line.x - reach;
     for (const cell of cells[i]) {
       if (x + cell.x > from) ctx.rect(from, top, x + cell.x - from, height);
       from = Math.max(from, x + cell.x + cell.width);
     }
-    const end = x + line.x + Math.max(line.width, line.advance ?? 0);
+    const end = x + line.x + Math.max(line.width, line.advance ?? 0) + reach;
     if (end > from) ctx.rect(from, top, end - from, height);
   }
   ctx.clip();
