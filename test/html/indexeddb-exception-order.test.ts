@@ -158,6 +158,52 @@ import { scriptedPage } from './harness.js';
 );
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  'an upgrade that committed or aborted is no upgrade by the time its complete or abort is told',
+  async () => {
+    const page = await scriptedPage(
+      '<script>' +
+        'var r = [];' +
+        'function threw(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'function heard(db, open, tx) {' +
+        '  r.push(open.transaction === tx,' +
+        '    threw(function () { db.createObjectStore("t"); }),' +
+        '    threw(function () { db.deleteObjectStore("s"); }));' +
+        '}' +
+        'function step(version, upgrade, then) {' +
+        '  var open = indexedDB.open("ends", version);' +
+        '  open.onupgradeneeded = function () { upgrade(open.result, open, open.transaction); };' +
+        '  open.onsuccess = function () { open.result.close(); then(); };' +
+        '  open.onerror = function (e) { e.preventDefault(); then(); };' +
+        '}' +
+        'step(1, function (db, open, tx) {' +
+        '  db.createObjectStore("s").add(1, 1);' +
+        '  tx.oncomplete = function () { heard(db, open, tx); };' +
+        '}, function () {' +
+        '  step(2, function (db, open, tx) {' +
+        '    tx.onabort = function () { heard(db, open, tx); };' +
+        '    tx.abort();' +
+        '    r.push(threw(function () { db.createObjectStore("t"); }));' +
+        '  }, function () {' +
+        '    step(3, function (db, open, tx) {' +
+        '      tx.onabort = function () { heard(db, open, tx); };' +
+        '      tx.objectStore("s").add(2, 1);' +
+        '    }, function () { console.log("out " + r.join("|")); });' +
+        '  });' +
+        '});' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'true|InvalidStateError|InvalidStateError',
+        'TransactionInactiveError|true|InvalidStateError|InvalidStateError',
+        'true|InvalidStateError|InvalidStateError',
+      ].join('|'),
+    );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'a transaction is inactive while a value is cloned for it, and a cursor’s update clones once',
   async () => {
     const page = await scriptedPage(
