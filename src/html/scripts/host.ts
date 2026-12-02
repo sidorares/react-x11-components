@@ -182,6 +182,7 @@ import {
   setQuirksDocument,
   styleIsCss,
   markMove,
+  forgetParsedForms,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -8191,6 +8192,15 @@ export class DomHost {
         for (const kid of kids) kid.parent = doc;
         this._documents.add(doc);
         markXmlDocument(doc, text(b));
+        // read with XML scripting support disabled (XHR 3.6.9, DOMParser),
+        // so its scripts are already started: none runs where it is moved
+        // into a document, nor does a copy of it (`_copiedScripts`)
+        for (const el of DomUtils.findAll(
+          (e) => localNameOf(e) === 'script' && isStyleOrScript(e),
+          kids,
+        )) {
+          this.inert.add(el);
+        }
         return this.idOf(doc);
       }
       case 'serializeXml':
@@ -12436,6 +12446,7 @@ export class DomHost {
     if (removed.length) {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
+      for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
@@ -17632,7 +17643,11 @@ export class DomHost {
       const response = this._imageDrawn(el)?.imageState?.(el)?.response;
       if (!response) return true;
       if (response.type) return response.type !== 'opaque';
-      return this._ownImage(response.url);
+      // every address it was asked for at, since a way that went through
+      // another origin is opaque, home again or not
+      return [...(response.through ?? []), response.url].every((url) =>
+        this._ownImage(url),
+      );
     }
     if (el.attribs.crossorigin !== undefined) return true;
     return this._ownImage(this._resolve(el.attribs.src ?? ''));

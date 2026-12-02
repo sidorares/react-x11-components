@@ -14922,6 +14922,23 @@ test("an input's value goes through a change of its type as its value modes say"
   );
 });
 
+test('a control the parser gave a form it is not in keeps it through a move with the form, and loses it taken away from it', async () => {
+  // HTML 4.10.17.3, the insertion and removing steps (WPT's
+  // form_owner_and_table_3)
+  const doc = await hosted(
+    '<table><form id="f"><tr><td><input id="i"></table><div id="d"></div>' +
+      '<p id="out"></p><script>' +
+      'var i = document.getElementById("i"), f = document.getElementById("f");' +
+      'var d = document.getElementById("d"), r = [i.form === f];' +
+      'd.appendChild(f.parentNode); r.push(i.form === f);' +
+      'd.appendChild(i); r.push(i.form);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true ');
+});
+
 metric(
   'a submit handler fills a field that is then sent, and one that cancels sends nothing',
   async () => {

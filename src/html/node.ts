@@ -4493,10 +4493,17 @@ export class HtmlViewNode extends Node {
     this._shadowKeys = shadowKeys;
     const shadowRead = new Map<string, SheetText[]>();
     const shadowOwn: [string, SheetText[]][] = [];
+    // the elements holding each tree's own, where a parse the trees share
+    // finds its root (`Cascade.bindShadows`)
+    const shadowOwners = new Map<ShadowRoot, (Element | null)[]>();
     for (const { root, sheets } of facts.shadows) {
       const own = this._readSheets(sheets);
       const key = this._sheetsKey(own);
       shadowKeys.set(root, key);
+      shadowOwners.set(
+        root,
+        own.map((each) => (each.constructed ? null : each.element)),
+      );
       if (own.length && !shadowRead.has(key)) shadowRead.set(key, own);
       if (own.length) shadowOwn.push([key, own]);
     }
@@ -4606,11 +4613,12 @@ export class HtmlViewNode extends Node {
           treeOrder += 1;
           tree.push(sheet);
         };
-        for (const each of own) {
+        for (let index = 0; index < own.length; index += 1) {
+          const each = own[index];
           const { text, encoding, element, base, media } = each;
           const under = media ? [media] : null;
           const sheet = this._parseSheet(text, treeLayers, base, under);
-          sheet.source = sourceOfSheet(each);
+          sheet.source = { ...sourceOfSheet(each), index };
           const seen: ImportRead[] = [];
           this._placeImports(
             sheet,
@@ -4698,7 +4706,7 @@ export class HtmlViewNode extends Node {
     }
     this._noteSheetsInForce(read, shadowOwn);
     // the trees as they are now, which a kept cascade was made for others of
-    this._cascade.bindShadows(shadowKeys);
+    this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
     // over the sheets as they were parsed, as a width across a breakpoint is
     const reducedMotion = props.reducedMotion ?? false;
@@ -4769,6 +4777,7 @@ export class HtmlViewNode extends Node {
       imported.source = {
         url: base ?? url,
         element: null,
+        owner: element,
         text: fetched.text,
       };
       chain.add(key);
@@ -16708,6 +16717,16 @@ export class HtmlViewNode extends Node {
         if (held & HELD_SHEET && !this._sheetsKept(change.target, scope)) {
           scope.sheets = true;
         }
+        // an implicit `@scope`'s root is the parent of its sheet's element,
+        // which came here or went from here: what it styles moved with it,
+        // though the sheets read as they did
+        if (
+          held & HELD_SHEET &&
+          this._cascade?.implicitScopes &&
+          isElement(change.target)
+        ) {
+          addFlatSubtree(change.target, scope.own);
+        }
         // a shadow tree that came with it is bound as the sheets are read
         if (held & HELD_TREE && nodes === change.addedNodes) {
           scope.sheets = true;
@@ -23305,8 +23324,40 @@ function inlineBands(
   if (box.kind === 'inline') {
     fragmentReach(box, bands);
     fragmentBoxes(box, bands, fonts);
+    // a fragment on a line is one rect: its text's bands and its edges'
+    // are made one where they meet, on the same line and no other. Left
+    // apart, a `<span>` padded across was two client rects on its one line,
+    // its text and its border box, and a page that read the first measured
+    // it without its padding (WPT's
+    // css-position/position-absolute-in-inline-dynamic)
+    out.push(...onLineMerged(bands));
+    return;
   }
   out.push(...bands);
+}
+
+/** Bands on one line that overlap or touch, made one: the same line is
+ *  the same top and height, which `fragmentHeights` gives every band of a
+ *  box on a line. */
+function onLineMerged(bands: Rect[]): Rect[] {
+  const out = bands.slice();
+  for (let i = 0; i < out.length; i += 1) {
+    for (let j = i + 1; j < out.length; j += 1) {
+      const a = out[i];
+      const b = out[j];
+      if (
+        Math.abs(a.y - b.y) < 0.01 &&
+        Math.abs(a.height - b.height) < 0.01 &&
+        a.x <= b.x + b.width + 0.01 &&
+        b.x <= a.x + a.width + 0.01
+      ) {
+        out[i] = unionRect(a, b);
+        out.splice(j, 1);
+        j = i;
+      }
+    }
+  }
+  return out;
 }
 
 /** An inline box's bands on its lines made its fragments' border boxes:

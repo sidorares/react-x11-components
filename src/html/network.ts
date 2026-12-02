@@ -1054,9 +1054,11 @@ export class HtmlNetwork {
           dispatcher: keepingFetchMode(own, fetchModeOf(sent.headers)),
         }
       : cached;
-    // HTTP/2 has its names in lower case; HTTP/1.1 sends them as written
-    const written = (headers: Record<string, string>) =>
-      http2 ? plainHeaders(headers) : casedHeaders(headers);
+    // HTTP/1.1 sends names as written, and HTTP/2 in lower case, which
+    // node's own `http2` makes of them: the fetch that may speak HTTP/2 asks
+    // for it, and a server that offers none, as WPT's is, is spoken to in
+    // HTTP/1.1 all the same, where lower-cased names lost the page's case
+    const written = (headers: Record<string, string>) => casedHeaders(headers);
     // what the runtime's `fetch` will not send, or could not read, a
     // browser does: such a request goes to `lenient-http.ts` instead, and a
     // safe one whose response failed to parse goes there again
@@ -3127,7 +3129,9 @@ export class HtmlNetwork {
           initiator: null,
         },
         false,
-        cors ? hops : null,
+        // the way it came, which a CORS request reads its tainting from and
+        // a canvas an image is drawn on is tainted by (`resourceResult`)
+        hops,
         cors ? { origin: cors.origin, credentials } : null,
         options.metadata ?? null,
         options.nextHop ?? null,
@@ -3678,6 +3682,9 @@ export function resourceResult(
     bytes: fetched.bytes,
     url: fetched.url,
     ...(fetched.headers && { headers: fetched.headers }),
+    // the way it came, which a canvas is tainted by where it left the
+    // page's origin, wherever it ended up
+    ...(fetched.through && { redirects: fetched.through }),
   };
 }
 

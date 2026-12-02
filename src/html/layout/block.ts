@@ -9850,7 +9850,20 @@ function sizeReplaced(
     if (tall !== null && ratio > 0) return widthOf(tall);
     // one of a ratio alone is as wide as its room, which is no limit
     if (iw === null && ih === null && ratio > 0) return none;
-    return iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    const natural = iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    if (!(ratio > 0)) return natural;
+    // and within what its ratio makes of its least and greatest heights,
+    // the least winning (CSS Sizing 4, 5.1): a canvas 100px square under
+    // `min-height: 200px; max-width: min-content` was held to 100 where
+    // it is 200 (WPT's css-sizing/aspect-ratio/
+    // replaced-element-intrinsic-contribution-transferred-min-width-001)
+    let out = natural;
+    const most = style.maxHeight === 'none' ? null : down(style.maxHeight);
+    if (most !== null && Number.isFinite(most))
+      out = Math.min(out, widthOf(most));
+    const least = down(style.minHeight);
+    if (least !== null && least > 0) out = Math.max(out, widthOf(least));
+    return out;
   };
   const contentHeight = (): number => {
     if (width !== null && ratio > 0) return heightOf(width);
@@ -12176,6 +12189,27 @@ function positionedIn(
   if (alignY) {
     top = alignY.startInset;
     bottom = alignY.endInset;
+  }
+  // insets that go past each other leave an inset-modified containing
+  // block of no size, at its start: the end's gives way, as `selfAligned`
+  // has it (CSS Position 3, 4.1). Read as they were, `inset: 12px` in a box
+  // 20px tall left -4px for `auto` margins to centre a box in, two pixels
+  // above where every engine centres it in none, and `margin: -10px` made a
+  // box 4px wide where it is 20 (WPT's
+  // position-absolute-with-negative-sized-imcb)
+  if (!alignX && left !== null && right !== null) {
+    const over = cbWidth - left - right;
+    if (over < 0) {
+      if (containing.style.direction === 'rtl') left += over;
+      else right += over;
+    }
+  }
+  if (!alignY && top !== null && bottom !== null) {
+    const over = cbHeight - top - bottom;
+    if (over < 0) {
+      if (reversedDown) top += over;
+      else bottom += over;
+    }
   }
   // what both offsets down and the margins leave of the containing block,
   // and NaN where it has no pair of them, or is aligned in what they leave

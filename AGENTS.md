@@ -1779,6 +1779,34 @@ selector with each `:scope` its start and each limit as itself and as what
 it holds: read as written, a class that made an element a root restyled
 nothing under it.
 
+**In a shadow tree the host is a root above the tree's top** (`SCOPE_HOST`,
+`ScopeTrees`, csswg-drafts#9025): a start's `:host` matches it, read with
+`readHost` as a `:host` rule's is, an implicit scope whose sheet the tree
+holds at its top or adopted has it for its root, and a combinator climbs
+from the top of the tree to it while it is the root, and no further. It is
+no element of its tree, so a scoped rule its host can be the subject of —
+its innermost root can be the host and its subject compound is `:scope`
+alone or in an `:is()`, which is all a featureless host matches — is also
+one of the tree's `:host` rules (`hostRooted`, `_addHostRooted`). Two
+things are load-bearing. **Anything new a scope's matcher asks of the
+element above another goes through its `parentOf`**, or a scope reaches
+past the host into the page. And **an implicit scope's root is found by
+the sheet's place among its tree's own** (`SheetSource.index`,
+`bindShadows`' owners): the trees whose sheets read alike share one parse,
+whose `source.element` is the first tree's, and read from there the second
+tree's scope was rooted in the first's.
+
+**The document is a root as well, and only a combinator reaches it**
+(`SCOPE_DOC`): an implicit scope in a sheet the document adopted, or one
+the application hands in, has the document for its root, and a sheet an
+`@import` brought in has the parent of the element whose sheet imported
+it (`SheetSource.owner`). The climbing adapter takes the document for an
+element while it is the root, with no name and no attribute, so `:scope`
+alone matches nothing and `> html` and `:scope .a` reach through it.
+**Nothing but the scope's own matchers is handed the document**: a start,
+a limit and a pseudo-class read an element's name and attributes, and the
+root walk passes it over for all three.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
@@ -3474,7 +3502,12 @@ anything goes by where the change is (`_cascadeChanged`), since a `<style>`
 is a sheet wherever it stands: what a script wrote to one a drawing was
 exported with, and what a stream's chunk cut inside one, went by way of the
 drawing and waited for a refresh that said nothing. **Anything new `_scopeOf`
-answers by where a change is goes after it.** Where the sheets do read
+answers by where a change is goes after it.** A kept cascade is not all a
+moved sheet's element leaves as it was: an implicit `@scope`'s root is the
+element's parent, so where a rule is in one (`Cascade.implicitScopes`), the
+element that one came to or went from is restyled with all it holds. A
+`<style>` moved back to where it was kept the sheets reading as they did,
+and its old parent kept its rules. Where the sheets do read
 otherwise, **the cascade made again takes the parses of the one before**
 (`_parseSheet`), each once, since `place` sets its rules' `order`: so
 anything new a parse comes to read besides its text, its base, the media
@@ -6594,6 +6627,11 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+  The address is every address a redirect took it through, too
+  (`ImageResponse.through`, from the result's `redirects`): a no-cors
+  response is opaque once its way leaves the origin, wherever it lands, so
+  **a host that follows an image's redirects says them**, as `HtmlNetwork`
+  does for every request now and did for a CORS one alone.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
