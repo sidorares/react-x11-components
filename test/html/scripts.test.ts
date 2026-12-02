@@ -23857,6 +23857,39 @@ test("a frame running its own realm tells its document's readystatechange, its f
   );
 });
 
+test("a frame running its own realm is completely loaded before the page's own load, so a location.href the page's onload sets pushes", async () => {
+  // HTML 8.4, "the end": the frame's document is shown and completely
+  // loaded before its container lets the page's `load` go. The page's
+  // `onload` ran first, and its `location.href` on the frame was taken for
+  // a navigation of a document still loading, which replaces its entry (WPT
+  // navigation-api/navigate-event/cross-window/location-*-crossorigin-
+  // sameorigindomain, whose frame sets `document.domain`)
+  const frame =
+    '<!doctype html><script>' +
+    'var r = [];' +
+    'onpageshow = function () { r.push("pageshow"); };' +
+    'navigation.onnavigate = function (e) {' +
+    '  r.push(e.navigationType, e.destination.sameDocument);' +
+    '  parent.document.getElementById("out").textContent = r.join("|");' +
+    '};' +
+    '</script><p>x</p>';
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'window.onload = function () { f.contentWindow.location.href = f.src + "#foo"; };' +
+      '</script>',
+    { 'a.html': frame },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'pageshow|push|true',
+    logs.join('\n'),
+  );
+});
+
 test('an object whose data is a javascript: URL hears no load', async () => {
   // HTML 4.8.7: an object's data is fetched, and a javascript: URL fetches
   // nothing (WPT's object-javascript-url)

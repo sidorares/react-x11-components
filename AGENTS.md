@@ -6536,6 +6536,16 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A frame's document in a realm of its own is shown before the page's
+  `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
+  frame's `load` in the page, then its `pageshow`, as every browser orders
+  them, and only then the page's own `load`, which the frame held. It is
+  completely loaded once `pageshow` is told, so a navigation its own
+  `pageshow` makes replaces its entry; anything that lets the page's `load`
+  go first has the page's `onload` navigate a frame still loading, which
+  replaces where every browser pushes. **Anything new that a frame's
+  document does as it finishes loading goes in `shown`**, before
+  `_frameDone`.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports

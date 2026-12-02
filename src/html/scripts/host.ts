@@ -4864,12 +4864,21 @@ export class DomHost {
     }, 0);
   }
 
-  /** A frame's document has come to the end of its load in its own realm
-   *  (`drawsFrames`): the frame's `load`, in this one. */
-  frameLoaded(frame: Element): void {
-    if (this._disposed || !this.entries) return;
-    this.entries.call('__fire', [this.idOf(frame), 'load']);
-    this._frameDone(frame);
+  /**
+   * A frame's document has come to the end of its load in its own realm
+   * (`drawsFrames`): the frame's `load`, in this one, then what the frame's
+   * realm does once it was heard (its `pageshow`, `shown`), and only then
+   * the page's own `load`, which the frame held.
+   * The frame's document is completely loaded by then, as HTML's "the end"
+   * has it before its container is told: run after the page's `load`, a
+   * `location.href` its handler set on the frame found the frame's document
+   * still loading, and replaced its entry where every browser pushes one.
+   */
+  frameLoaded(frame: Element, shown?: () => void): void {
+    const told = !this._disposed && this.entries !== null;
+    if (told) this.entries!.call('__fire', [this.idOf(frame), 'load']);
+    shown?.();
+    if (told && !this._disposed) this._frameDone(frame);
   }
 
   /** A frame's document of a realm of its own telling its `pageshow`,
