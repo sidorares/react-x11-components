@@ -36597,6 +36597,72 @@ export function installDom(
     return out;
   };
 
+  /** A `Document` an `XMLHttpRequest` sends (XHR 3.6.6, step 4): the
+   *  fragment serialization of what it holds, HTML's or, for an XML document,
+   *  XML's, UTF-8 encoded, a lone surrogate U+FFFD, and of the document's
+   *  type. Null for any other body. A document of another realm of the page
+   *  is handed across by `idOf`. */
+  const isDocumentBody = (body: Any): boolean =>
+    !!body &&
+    typeof body === 'object' &&
+    body.nodeType === 9 &&
+    typeof body._id === 'number';
+  const documentBody = (
+    body: Any,
+  ): { bytes: Uint8Array; stream: null; type: string } | null => {
+    if (!isDocumentBody(body)) return null;
+    const id = idOf(body);
+    // an XML document's `info` names its type after a NUL
+    const xml = str(call('info', id)).includes('\u0000');
+    return {
+      bytes: utf8Bytes(str(call('html', id, false))),
+      stream: null,
+      type: xml ? 'application/xml;charset=UTF-8' : 'text/html;charset=UTF-8',
+    };
+  };
+
+  /** What an `XMLHttpRequest` says its body is (XHR 3.6.6, step 4): the
+   *  type its body came with where the page set none, and where it set one
+   *  for a document or a string, that one with any charset it names made
+   *  `UTF-8`, which is what such a body is sent in. A type that does not
+   *  parse, names no charset or names UTF-8 goes as the page wrote it. */
+  const bodyContentType = (
+    headers: Any,
+    body: Any,
+    type: string | null,
+  ): void => {
+    const given = headers.get('content-type');
+    if (given === null) {
+      if (type) headers.set('content-type', type);
+      return;
+    }
+    const text =
+      isDocumentBody(body) ||
+      !(
+        body instanceof Blob ||
+        body instanceof ArrayBuffer ||
+        ArrayBuffer.isView(body) ||
+        body instanceof FormData ||
+        body instanceof URLSearchParams ||
+        body instanceof ReadableStream
+      );
+    if (!text) return;
+    const record = parseMime(str(given));
+    if (
+      !record ||
+      !record.params.some(
+        ([name, value]) =>
+          name === 'charset' && value.toLowerCase() !== 'utf-8',
+      )
+    ) {
+      return;
+    }
+    for (const param of record.params) {
+      if (param[0] === 'charset') param[1] = 'UTF-8';
+    }
+    headers.set('content-type', serializeMime(record));
+  };
+
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -36855,12 +36921,11 @@ export function installDom(
       if (!bodyless && body !== null && body !== undefined) {
         if (body instanceof ReadableStream) sending = body;
         else {
-          const extracted = extractBody(body, "Failed to execute 'send'");
+          const extracted =
+            documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
           sending = extracted.bytes ?? new Uint8Array(0);
           length = sending.length;
-          if (extracted.type && !headers.has('content-type')) {
-            headers.set('content-type', extracted.type);
-          }
+          bodyContentType(headers, body, extracted.type);
         }
       }
       // whether the upload object is listened to is decided as the request
@@ -37070,10 +37135,8 @@ export function installDom(
       const extracted =
         bodyless || body === null || body === undefined
           ? null
-          : extractBody(body);
-      if (extracted?.type && !headers.has('content-type')) {
-        headers.set('content-type', extracted.type);
-      }
+          : (documentBody(body) ?? extractBody(body));
+      if (extracted) bodyContentType(headers, body, extracted.type);
       const url = str(this._url);
       let response: Any = null;
       try {
