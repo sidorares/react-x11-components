@@ -54,6 +54,18 @@ test('a numeric value has the type its units make, and math values add and multi
   ]);
 });
 
+test('a value’s stringifier is an operation of no arguments, not Object.prototype.toString', async () => {
+  // Web IDL 3.7.6: the required counts were read off a plain object, where
+  // `toString` is every object's, so the stringifier's `length` was a function
+  const out = await inPage(
+    'typeof CSSStyleValue.prototype.toString.length',
+    'CSSStyleValue.prototype.toString.length',
+    'CSS.px(3).toString()',
+    'CSSStyleValue.prototype.toString.call({})',
+  );
+  assert.deepEqual(out, ['number', '0', '3px', '!TypeError']);
+});
+
 test('arithmetic simplifies what is all one unit, and leaves a math value made of the rest', async () => {
   const out = await inPage(
     'new CSSMathSum(CSS.number(1)).add(CSS.number(2), CSS.number(3))',

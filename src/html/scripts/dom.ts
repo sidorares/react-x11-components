@@ -7055,7 +7055,8 @@ export function installDom(
       const d = Object.getOwnPropertyDescriptor(proto, key);
       if (!d || typeof d.value !== 'function') continue;
       const own = d.value;
-      const n = required[key] ?? 0;
+      // by its own name: `toString` is every object's
+      const n = hasOwn.call(required, key) ? required[key] : 0;
       const named = Interface.name;
       // what it is called on is held to the interface first, then what it
       // is called with to its arguments (Web IDL 3.7.6)
@@ -7075,7 +7076,7 @@ export function installDom(
         },
       }[key];
       Object.defineProperty(value, 'length', {
-        value: required[key] ?? own.length,
+        value: hasOwn.call(required, key) ? required[key] : own.length,
       });
       Object.defineProperty(proto, key, { ...d, value, enumerable: true });
     }
@@ -28139,7 +28140,11 @@ export function installDom(
       const d = Object.getOwnPropertyDescriptor(proto, key);
       if (!d || typeof d.value !== 'function') continue;
       const fn = d.value;
-      const required = CSSOM_REQUIRED[key] ?? 0;
+      // by its own name: `toString` is every object's, and a stringifier's
+      // `length` was `Object.prototype.toString`
+      const required = hasOwn.call(CSSOM_REQUIRED, key)
+        ? CSSOM_REQUIRED[key]
+        : 0;
       const op = function (this: Any, ...args: Any[]): Any {
         if (!(this instanceof Interface)) {
           throw new TypeError('Illegal invocation');
@@ -28232,7 +28237,9 @@ export function installDom(
           ? 2
           : key === 'parseAll'
             ? 2
-            : (TYPED_OM_REQUIRED[key] ?? 0);
+            : hasOwn.call(TYPED_OM_REQUIRED, key)
+              ? TYPED_OM_REQUIRED[key]
+              : 0;
       const op = function (this: Any, ...args: Any[]): Any {
         if (args.length < required) {
           throw new TypeError(
