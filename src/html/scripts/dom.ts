@@ -28734,6 +28734,8 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSNamespaceRule,
+    CSSScopeRule,
+    CSSNestedDeclarations,
   ]) {
     cssomInterface(Interface);
   }
