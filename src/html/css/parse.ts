@@ -2434,9 +2434,10 @@ function followsElement(by: string, next: string): boolean {
 const USER_ACTIONS = /^(?:hover|active|focus|focus-visible|focus-within)$/i;
 
 /** The pseudo-elements that may follow `::part()` or `::slotted()`: the
- *  ones of an element that are in its box tree, or beside it. */
+ *  ones of an element that are in its box tree, or beside it, as a
+ *  `::backdrop` is in the top layer (CSS Position 4, 3.1). */
 const TREE_ABIDING =
-  /^(?:before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection)$/i;
+  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|first-line|first-letter|selection)$/i;
 
 /** The pseudo-classes that ask where an element is among its siblings,
  *  which no `::part()` may be followed by: a part is a part wherever it
