@@ -403,6 +403,9 @@ const CONDITIONAL = [
 
 /** The statuses whose responses have no body (Fetch, "null body status"). */
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
+/** How many responses a URL with no query keeps listed by the queries they
+ *  were asked with (`_searchVariants`). */
+const SEARCH_VARIANTS = 16;
 
 /** The reason phrases of a response kept without one (RFC 9110, 15). */
 const REASONS: Record<number, string> = {
@@ -744,6 +747,12 @@ export class HtmlNetwork {
   private _clearedAt = -Infinity;
   /** The keys a `stale-while-revalidate` revalidation is under way for. */
   private readonly _revalidating = new Set<string>();
+  /** The page's requests kept with a `No-Vary-Search`, by the key their URL
+   *  has with no query, each under its own key with the URL it was asked
+   *  for: where one answers a request whose query differs only in what it
+   *  says does not vary it (`_pageVariant`). This network's memory, beside a
+   *  store that is a profile's. */
+  private readonly _searchVariants = new Map<string, Map<string, string>>();
   private _sizes = new Map<string, number>();
   private _bytes = 0;
   private _limit: number;
@@ -1534,6 +1543,32 @@ export class HtmlNetwork {
     }
     if (!kept || kept.requestTime < this._clearedAt) return null;
     return varyMatches(kept, headers) ? kept : null;
+  }
+
+  /** A kept response a request with no response of its own under `key` is
+   *  answered with, or null: the latest of those its URL has with no query
+   *  whose `No-Vary-Search` makes its URL the same as `url`. */
+  private async _pageVariant(
+    searchless: string,
+    key: string,
+    url: string,
+    headers: Record<string, string>,
+  ): Promise<HtmlCachedResponse | null> {
+    const variants = this._searchVariants.get(searchless);
+    if (!variants) return null;
+    for (const [other, at] of [...variants].reverse()) {
+      if (other === key) continue;
+      const kept = await this._pageStored(other, headers);
+      if (!kept) {
+        variants.delete(other);
+        continue;
+      }
+      const variance = parseNoVarySearch(
+        headerOf(kept.headers, 'no-vary-search'),
+      );
+      if (sameModuloSearch(url, at, variance)) return kept;
+    }
+    return null;
   }
 
   /** A write to where a page's requests are kept, whose failure keeps
@@ -2584,9 +2619,16 @@ export class HtmlNetwork {
       (request.opaqueOrigin ? ' opaque' : '') +
       (request.credentials === 'omit' ? ' anonymous' : '');
     const asked = cacheControl(headers['cache-control'] ?? null);
+    // the key its URL has with no query, where a response kept with a
+    // `No-Vary-Search` is listed (`_searchVariants`)
+    const searchless =
+      this._cacheKey(request.url.replace(/\?[^#]*/, ''), page) +
+      (request.opaqueOrigin ? ' opaque' : '') +
+      (request.credentials === 'omit' ? ' anonymous' : '');
     const kept =
       caching && cache !== 'no-store' && cache !== 'reload'
-        ? await this._pageStored(key, headers)
+        ? ((await this._pageStored(key, headers)) ??
+          (await this._pageVariant(searchless, key, request.url, headers)))
         : null;
     const now = Date.now();
     if (
@@ -2775,7 +2817,23 @@ export class HtmlNetwork {
         },
         headers,
       );
-      if (response) void this._pageKeep((store) => store.put(key, response));
+      if (!response) return;
+      void this._pageKeep((store) => store.put(key, response));
+      // listed under its URL with no query where it says what of the query
+      // does not vary it (HTML's "URL search variance")
+      if (headerOf(entries, 'no-vary-search') !== null) {
+        let variants = this._searchVariants.get(searchless);
+        if (!variants) {
+          variants = new Map();
+          this._searchVariants.set(searchless, variants);
+        }
+        variants.delete(key);
+        variants.set(key, request.url);
+        // the latest few, as a browser keeps a handful of variants a URL
+        while (variants.size > SEARCH_VARIANTS) {
+          variants.delete(variants.keys().next().value as string);
+        }
+      }
     };
     // a body of nothing is kept as it comes: a page reads none of a 204's
     const empty = response.body === null || NULL_BODY.has(response.status);

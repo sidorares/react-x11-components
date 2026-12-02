@@ -708,6 +708,45 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
+test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.url ?? '');
+    res.writeHead(200, {
+      'cache-control': 'max-age=3600',
+      'no-vary-search': 'params=("a")',
+    });
+    res.end(`body ${seen.length}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${origin}/page`);
+  const get = async (query: string) => {
+    const response = await fetch(
+      {
+        url: `${origin}/r?${query}`,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'cors',
+      },
+      signal,
+    );
+    return response.body;
+  };
+  assert.equal(await get('a=1&b=2'), 'body 1');
+  // `a` does not vary it, and `b` does
+  assert.equal(await get('a=9&b=2'), 'body 1');
+  assert.equal(await get('a=1&b=3'), 'body 2');
+  assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
+});
+
 test('a body that keeps arriving is read to its end however long it takes, and one that stops arriving is given up', async (t) => {
   // The limit runs on a clock the test holds, and the time between two
   // chunks is frames of it taken after the first arrived. The server is on
