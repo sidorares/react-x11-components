@@ -24489,6 +24489,53 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
   assert.equal(page, '200|200|150|30|30', logs.join('\n'));
 });
 
+test("a quirks-mode frame's view is its frame's height, which its root fills, and not the window's", async () => {
+  // WPT custom-highlight-painting-iframe-001: the frame's document has no
+  // doctype, so its root fills its viewport (`quirkFill`). Core first asks
+  // its size before the frame's pane has a height, under the window's, and
+  // then at a pixel's width; the paint lays it out at the frame's width
+  // under the frame's height, and a view left as tall as the window
+  // scrolled in its frame
+  const frame =
+    '<span id="s">abc</span><script>' +
+    'onload = function () { parent.postMessage([document.compatMode, innerHeight, document.documentElement.offsetHeight].join(","), "*"); };' +
+    '</script>';
+  const { text, logs } = await hostedFrames(
+    '<!DOCTYPE html><iframe id="f" src="frame.html" style="height: 150px"></iframe><p id="out"></p><script>' +
+      'addEventListener("message", function (e) { document.getElementById("out").textContent = e.data; });' +
+      '</script>',
+    { 'frame.html': frame },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, 'BackCompat,150,150', logs.join('\n'));
+  const { screen } = await import('react-x11/test');
+  type View = { document?: { children?: unknown[] }; abs: { height: number } };
+  const holdsSpan = (nodes: unknown[] = []): boolean =>
+    nodes.some((n) => {
+      const el = n as {
+        attribs?: Record<string, string>;
+        children?: unknown[];
+      };
+      return el.attribs?.id === 's' || holdsSpan(el.children);
+    });
+  const frameView = () =>
+    String(
+      screen
+        .all((n) => n.kind === 'htmlview')
+        .map((n) => n as unknown as View)
+        .find((v) => holdsSpan(v.document?.children))?.abs.height,
+    );
+  assert.equal(
+    await until(frameView, (h) => h === '150'),
+    '150',
+    logs.join('\n'),
+  );
+});
+
 test('a link to a fragment in a scriptless frame is a fragment navigation of the frame: its window hears hashchange, and its history goes back to where it was scrolled', async () => {
   // HTML 7.4.2.3.3, "navigate to a fragment", of the frame's own session,
   // its link resolved against the frame's address; and a step back restores
