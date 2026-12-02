@@ -526,6 +526,18 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
   ]);
 });
 
+test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
+  // WPT's scope-rule-attr-with-colons: an attribute selector's value is
+  // text, and the rule stands
+  const out = await inPage(
+    '<style id="s">@scope ([data-x="::"]) { .a { color: red } }' +
+      ' @scope (div::before) { }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     return [rules.length, rules[0].constructor.name, rules[0].start];`,
+  );
+  assert.deepEqual(out, [1, 'CSSScopeRule', '[data-x="::"]']);
+});
+
 test('@scope is a CSSScopeRule, with its start and end, whose block takes declarations and whose rules are relative to its root', async () => {
   // CSS Cascade 6, 2.5 (WPT's scope-cssom and at-scope-parsing): an invalid
   // prelude is no rule

@@ -3294,7 +3294,7 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
     for (const parent of parents) {
       // `&` stands for no pseudo-element: a rule nested in one matches
       // nothing (CSS Nesting 1, 4)
-      if (PSEUDO_ELEMENT.test(parent)) continue;
+      if (namesPseudoElement(parent)) continue;
       const resolved =
         own[0] === '&' &&
         !hasNesting(own.slice(1)) &&
@@ -3354,7 +3354,7 @@ export function scopeRuleParts(
       .join(', ');
   if (read.start !== null) {
     const own = splitTopLevel(read.start, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (nested) {
       if (scopedList(read.start) === null) return null;
     } else if (
@@ -3366,7 +3366,7 @@ export function scopeRuleParts(
   }
   if (read.end !== null) {
     const own = splitTopLevel(read.end, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (scopedList(read.end) === null) return null;
   }
   return {
@@ -3459,6 +3459,17 @@ function hasInHas(selector: string): boolean {
 
 /** A pseudo-element in a selector, legacy single-colon ones as well. */
 const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)\b/i;
+
+/** Whether a selector names a pseudo-element (`PSEUDO_ELEMENT`), outside
+ *  its strings and attribute selectors: `[data-x="::"]` names none. */
+function namesPseudoElement(selector: string): boolean {
+  return PSEUDO_ELEMENT.test(
+    selector.replace(
+      /\[(?:[^\]"'\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')*\]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g,
+      '[]',
+    ),
+  );
+}
 
 /** Whether a selector has a `&` outside its strings and escapes. */
 function hasNesting(selector: string): boolean {
