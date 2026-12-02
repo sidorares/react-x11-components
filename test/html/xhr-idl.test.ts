@@ -121,3 +121,46 @@ test('a body of shared memory is no BufferSource: send(), a Response and a Reque
     'request:TypeError',
   ]);
 });
+
+test("open() throws where the request's window is a removed frame's", async () => {
+  // WPT's xhr/open-url-multi-window-2: an XMLHttpRequest of a frame's realm
+  // is its document's, which is fully active no more (XHR 3.6.1, step 1)
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        "var f = document.createElement('iframe');" +
+        "f.srcdoc = '<script>var made = 1<\\/script>';" +
+        'f.onload = function () {' +
+        '  var C = f.contentWindow.XMLHttpRequest, D = f.contentWindow.DOMException;' +
+        "  var x = new C(), y = new C(); x.open('GET', '/');" +
+        "  console.log('own:' + (C !== XMLHttpRequest));" +
+        '  f.remove();' +
+        "  try { y.open('GET', '/'); console.log('opened') }" +
+        "  catch (e) { console.log(e.name + ':' + (e instanceof D)) }" +
+        "  var z = new XMLHttpRequest(); z.open('GET', '/'); console.log('page:' + z.readyState);" +
+        "  console.log('done');" +
+        '};' +
+        'document.body.appendChild(f);' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('done') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, [
+    'own:true',
+    'InvalidStateError:true',
+    'page:1',
+    'done',
+  ]);
+});
