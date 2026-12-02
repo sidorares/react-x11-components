@@ -20240,12 +20240,17 @@ test("an <img>'s x and y are where layout put its box, and the point methods hol
       'r.push(throws(function () { document.caretPositionFromPoint("foo", 5); }));' +
       'r.push(throws(function () { CSS.escape(); }));' +
       'r.push(throws(function () { document.elementFromPoint(1, 1); }), document.caretRangeFromPoint() !== undefined);' +
+      // and each is as long as WebIDL's operation, its required arguments
+      'r.push(document.elementFromPoint.length, document.elementsFromPoint.length,' +
+      '  document.caretPositionFromPoint.length, document.caretRangeFromPoint.length,' +
+      '  ShadowRoot.prototype.elementFromPoint.length, ShadowRoot.prototype.elementsFromPoint.length,' +
+      '  CSS.escape.length);' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true',
+    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true|2|2|2|0|2|2|1',
     doc.logs.join('\n'),
   );
 });

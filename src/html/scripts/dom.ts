@@ -10889,12 +10889,12 @@ export function installDom(
         'NotSupportedError',
       );
     }
-    elementFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('elementFromPoint', 'ShadowRoot', a);
+    elementFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'ShadowRoot', arguments);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(...a: Any[]): Any[] {
-      const [x, y] = pointArgs('elementsFromPoint', 'ShadowRoot', a);
+    elementsFromPoint(_x: Any, _y: Any): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'ShadowRoot', arguments);
       return elementsFromPointIn(this, x, y);
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
@@ -11643,7 +11643,11 @@ export function installDom(
   /** A point's two `double`s, which WebIDL requires and holds finite
    *  (`elementFromPoint`, `caretPositionFromPoint`): a TypeError for either
    *  missing, or not a finite number. */
-  const pointArgs = (what: string, on: string, a: Any[]): [number, number] => {
+  const pointArgs = (
+    what: string,
+    on: string,
+    a: ArrayLike<Any>,
+  ): [number, number] => {
     if (a.length < 2) {
       throw new TypeError(
         `Failed to execute '${what}' on '${on}': 2 arguments required, but only ${a.length} present.`,
@@ -30158,12 +30162,12 @@ export function installDom(
       call('adoptNode', idOf(node), this._id);
       return node;
     }
-    elementFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('elementFromPoint', 'Document', a);
+    elementFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('elementFromPoint', 'Document', arguments);
       return elementFromPointIn(this, x, y);
     }
-    elementsFromPoint(...a: Any[]): Any[] {
-      const [x, y] = pointArgs('elementsFromPoint', 'Document', a);
+    elementsFromPoint(_x: Any, _y: Any): Any[] {
+      const [x, y] = pointArgs('elementsFromPoint', 'Document', arguments);
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
@@ -30175,8 +30179,8 @@ export function installDom(
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): in the text the document draws there. */
-    caretPositionFromPoint(...a: Any[]): Any {
-      const [x, y] = pointArgs('caretPositionFromPoint', 'Document', a);
+    caretPositionFromPoint(_x: Any, _y: Any): Any {
+      const [x, y] = pointArgs('caretPositionFromPoint', 'Document', arguments);
       const at = String(call('textAt', x, y));
       if (!at) return null;
       const [id, offset] = at.split(',');
@@ -30185,7 +30189,7 @@ export function installDom(
     }
     // Chrome's, whose two are `optional long`s: 0 where missing, and
     // where not finite
-    caretRangeFromPoint(x?: Any, y?: Any): Any {
+    caretRangeFromPoint(x: Any = 0, y: Any = 0): Any {
       const long = (v: Any): number => {
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
@@ -55414,13 +55418,15 @@ export function installDom(
   define('atob', atob);
   cssNamespace = {
     ...unitFactories,
-    escape: (...a: Any[]) => {
-      if (!a.length) {
+    // a method, so that its `length` is its one required argument's, as
+    // WebIDL has an operation's (#2412 made it 0 with a rest parameter)
+    escape(value: Any): string {
+      if (!arguments.length) {
         throw new TypeError(
           "Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.",
         );
       }
-      return cssEscape(str(a[0]));
+      return cssEscape(str(value));
     },
     highlights: highlightRegistry,
     registerProperty,
