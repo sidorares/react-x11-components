@@ -1147,7 +1147,11 @@ export interface HandleInternals {
    *  (`HtmlViewNode.checkVisibility`). */
   checkVisibility(
     element: Element,
-    asks: { opacity: boolean; visibility: boolean },
+    asks: {
+      opacity: boolean;
+      visibility: boolean;
+      contentVisibilityAuto?: boolean;
+    },
   ): boolean;
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
@@ -9753,7 +9757,11 @@ export class DomHost {
       case 'visible': {
         this.flush();
         const el = this._element(a);
-        const asks = { opacity: b === true, visibility: c === true };
+        const asks = {
+          opacity: b === true,
+          visibility: c === true,
+          contentVisibilityAuto: d === true,
+        };
         return (
           this._handle.checkVisibility?.(el, asks) ??
           !!this._handle.elementRect(el)

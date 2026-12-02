@@ -14999,6 +14999,23 @@ test('checkVisibility asks whether an element has a box, and where told to, its 
   );
 });
 
+test('what content-visibility: auto skips is visible to checkVisibility but where contentVisibilityAuto asks', async () => {
+  // CSSOM View 6.1, steps 1 to 3, as Chrome answers: what an element far
+  // from the viewport skips has no box and is drawn when it comes near
+  const doc = await hosted(
+    '<div style="height: 3000px"></div><div style="content-visibility: auto">' +
+      '<span id="a">a</span><span id="n" style="display: none">n</span>' +
+      '<span id="v" style="visibility: hidden">v</span></div><p id="out"></p><script>' +
+      "document.getElementById('out').textContent = ['a', 'n', 'v'].map(function (id) {" +
+      '  var e = document.getElementById(id);' +
+      '  return id + ":" + [e.checkVisibility(), e.checkVisibility({ contentVisibilityAuto: true }),' +
+      '    e.checkVisibility({ checkVisibilityCSS: true })].map(Number).join("");' +
+      "}).join(' ');" +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'a:101 n:000 v:100');
+});
+
 test('a display: contents element measures as no box, though the text it holds is drawn under its name', async () => {
   // as Chrome measures one: every rect zero, and its used size its own
   const doc = await hosted(

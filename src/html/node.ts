@@ -18095,18 +18095,37 @@ export class HtmlViewNode extends Node {
    * `content-visibility: hidden` box holds — and where `asks.opacity`,
    * neither it nor an element around it in the flat tree is at an opacity
    * of 0, and where `asks.visibility`, it is visible. Its style is the one
-   * it has at this moment, where an animation runs on it. Nothing here
-   * skips what `content-visibility: auto` holds, so an option to ask that
-   * finds nothing to refuse.
+   * it has at this moment, where an animation runs on it. What a
+   * `content-visibility: auto` element skips has no box and is drawn all
+   * the same as far as this asks, but where `asks.contentVisibilityAuto`
+   * (CSSOM View 6.1, steps 1 to 3); what `hidden` skips is not.
    */
   checkVisibility(
     element: Element,
-    asks: { opacity: boolean; visibility: boolean },
+    asks: {
+      opacity: boolean;
+      visibility: boolean;
+      contentVisibilityAuto?: boolean;
+    },
   ): boolean {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
     const style = this._styledNow(element);
-    if (!tree || !style || !this._ownBoxOf(tree, element)) return false;
+    if (!tree || !style) return false;
+    if (!this._ownBoxOf(tree, element)) {
+      if (asks.contentVisibilityAuto) return false;
+      const holder = this._skipperOf(tree, element);
+      if (!holder || this._styleOf(holder)?.contentVisibility !== 'auto') {
+        return false;
+      }
+      // and that is all that takes its box: not `display: none` on it or
+      // between, nor its own `contents`
+      if (style.display === 'contents') return false;
+      for (let at: Element | null = element; at && at !== holder;) {
+        if (this._styleOf(at)?.display === 'none') return false;
+        at = flatParentOf(at);
+      }
+    }
     if (asks.visibility && style.visibility !== 'visible') return false;
     if (asks.opacity) {
       for (let at: Element | null = element; at; at = flatParentOf(at)) {
