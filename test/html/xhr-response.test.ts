@@ -228,6 +228,21 @@ test("a text response is decoded by its byte order mark, its charset, or what an
   assert.equal(json, 'é');
 });
 
+test("a responseXML's scripts are already started: none runs where it, or a copy of it, is put in the page", async () => {
+  const got = await run(
+    GET +
+      'window.mark = 0;' +
+      'var svg = "data:text/xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><script>window.mark += 1;</scr" + "ipt></svg>";' +
+      'Promise.all([get(svg), get(svg)]).then(function (xs) {' +
+      '  document.body.appendChild(xs[0].responseXML.documentElement);' +
+      '  document.body.appendChild(document.importNode(xs[1].responseXML.documentElement, true));' +
+      '  var parsed = new DOMParser().parseFromString("<svg xmlns=\'http://www.w3.org/2000/svg\'><script>window.mark += 1;</scr" + "ipt></svg>", "image/svg+xml");' +
+      '  document.body.appendChild(document.adoptNode(parsed.documentElement));' +
+      '  setTimeout(function () { console.log("mark " + window.mark) }, 20) });',
+  );
+  assert.equal(got, 'mark 0');
+});
+
 test("a <template> is HTML's alone: in an XML document one in no namespace, or SVG's, holds its children as any element does", async () => {
   const got = await run(
     GET +
