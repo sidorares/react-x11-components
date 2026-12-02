@@ -455,6 +455,17 @@ export function specifiedValue(
     if (!axes) return null;
     return axes[0] === axes[1] ? axes[0] : axes.join(' ');
   }
+  // `size` is a width and a height, the height the width again where it
+  // is not given, and two that say the same are the one (CSS Sizing 4,
+  // 3.1): never one of `@page`'s page sizes, `a4` or `landscape`, which no
+  // width is (WPT's `css-sizing/parsing/size-*`)
+  if (name === 'size') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const sides = sizeSides(word);
+    if (!sides) return null;
+    return sides[0] === sides[1] ? sides[0] : sides.join(' ');
+  }
   // `overflow-clip-margin` is its box first, left out where it is the
   // padding box, and its length, left out where it is nothing beside
   // another box (CSS Overflow 4, 3.2, as Chromium writes it)
@@ -1568,6 +1579,16 @@ export function expandShorthand(
   if (grid) return grid;
   const align = alignLonghands(name, value, specifiedValue);
   if (align) return align;
+  if (name === 'size') {
+    const v = value.trim();
+    const sides = CSS_WIDE.test(v.toLowerCase())
+      ? ([v.toLowerCase(), v.toLowerCase()] as const)
+      : (sizeSides(v) ?? [value, value]);
+    return [
+      ['width', sides[0]],
+      ['height', sides[1]],
+    ];
+  }
   if (name === 'overflow') {
     const v = value.trim();
     const axes = CSS_WIDE.test(v.toLowerCase())
@@ -1714,6 +1735,14 @@ export function composeShorthand(
   if (align !== null) return align;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
+  if (name === 'size') {
+    const w = longhand('width');
+    const h = longhand('height');
+    if (w === null || h === null) return '';
+    if (/var\(/i.test(w) || /var\(/i.test(h)) return '';
+    if (CSS_WIDE.test(w) || CSS_WIDE.test(h)) return w === h ? w : '';
+    return w === h ? w : `${w} ${h}`;
+  }
   if (name === 'overflow') {
     const x = longhand('overflow-x');
     const y = longhand('overflow-y');
@@ -2214,4 +2243,22 @@ function rangeText(start: RangeWords, end: RangeWords | null): string {
   const named = RANGE_NAME.test(start[0]) ? start[0] : null;
   if (named ? b === named : b === 'normal' || b === '100%') return a;
   return `${a} ${b}`;
+}
+
+/** `size`'s width and height, each in the form its longhand keeps it, the
+ *  height the width where it is not given; null where either is no value
+ *  of its longhand's, or there are more than two. */
+function sizeSides(value: string): [string, string] | null {
+  const parts = splitValue(value);
+  if (!parts.length || parts.length > 2) return null;
+  const out = parts.map((part, i) => {
+    const longhand = i === 0 ? 'width' : 'height';
+    const said = specifiedValue(longhand, part);
+    if (said === null || CSS_WIDE.test(part.toLowerCase())) return null;
+    if (said !== undefined) return said;
+    return declarationTaken(longhand, part) === false ? null : part;
+  });
+  if (out.some((x) => x === null)) return null;
+  const [w, h = w] = out as string[];
+  return [w, h];
 }

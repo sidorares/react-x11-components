@@ -4807,6 +4807,21 @@ export function applyDeclaration(
       setInset(style, name, value, ctx);
       return;
     }
+    case 'size': {
+      // CSS Sizing 4, 3.1: a width and a height, the height the width
+      // again where it is not given, and not one of `@page`'s page sizes
+      const parts = splitValue(value);
+      if (!parts.length || parts.length > 2) return;
+      const [w, h = w] = parts;
+      const takes = (v: string, across: boolean): boolean =>
+        ANCHOR_SIZE.test(v) ||
+        /^calc-size\(/i.test(v) ||
+        takesSize(v, ctx, across, false);
+      if (!takes(w, true) || !takes(h, false)) return;
+      applyDeclaration(style, parent, 'width', w, ctx);
+      applyDeclaration(style, parent, 'height', h, ctx);
+      return;
+    }
     case 'inset': {
       const parts = splitValue(value);
       if (!parts.length || parts.length > 4) return;
@@ -12924,6 +12939,14 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'math-depth': ['mathDepth'],
   width: ['width', 'widthKeyword', 'widthSize'],
   height: ['height', 'heightKeyword', 'heightSize'],
+  size: [
+    'width',
+    'widthKeyword',
+    'widthSize',
+    'height',
+    'heightKeyword',
+    'heightSize',
+  ],
   'interpolate-size': ['interpolateSize'],
   'reading-flow': ['readingFlow'],
   'reading-order': ['readingOrder'],
