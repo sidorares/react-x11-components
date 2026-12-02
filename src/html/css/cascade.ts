@@ -35,6 +35,7 @@ import { isFirstLegend, isFormAssociated } from '../form.js';
 import {
   NON_RENDERED,
   ShadowRoot,
+  ATTRIBUTE_SPACES,
   anyXmlDocuments,
   assignedSlot,
   attr,
@@ -13295,11 +13296,16 @@ function attributeIn(
   const attribs = el?.attribs;
   if (!attribs) return undefined;
   // HTML's names are kept in ASCII's lower case, and XML's as written
-  // (CSS Values 5, 7.7)
+  // (CSS Values 5, 7.7), and only an attribute in no namespace answers:
+  // one `setAttributeNS` gave a namespace and no prefix is kept under its
+  // bare name (`ATTRIBUTE_SPACES`)
   if (!namespace) {
-    return inXmlDocument(el!)
-      ? attribs[name]
-      : (attribs[name] ?? attribs[asciiLower(name)]);
+    const key =
+      inXmlDocument(el!) || name in attribs ? name : asciiLower(name);
+    const value = attribs[key];
+    return value !== undefined && ATTRIBUTE_SPACES.get(el!)?.get(key)
+      ? undefined
+      : value;
   }
   const local = name.toLowerCase();
   for (const key in attribs) {
