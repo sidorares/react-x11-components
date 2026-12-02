@@ -5977,6 +5977,24 @@ test('calc-size() sizes every kind of box as Chromium does', async () => {
  */
 const APART_FROM_CHROMIUM = new Set(['text-overflow:"x"']);
 
+/**
+ * Whether a read is the value of the fixture written as this writes it on
+ * purpose. Chromium writes `order`, an <integer>, as a <number> of six
+ * significant figures, `1.23457e+06`; Firefox, WebKit, CSS Values 4 and
+ * WPT's `css-flexbox/parsing/order-computed` write it whole, as this does,
+ * which is the same number to six figures.
+ */
+const readsAsChromiumMeans = (
+  name: string,
+  value: string,
+  read: string | undefined,
+): boolean =>
+  name === 'order' &&
+  /e[+-]/.test(value) &&
+  read !== undefined &&
+  /^-?\d+$/.test(read) &&
+  Number(read).toPrecision(6) === Number(value).toPrecision(6);
+
 /** What of `expected` a computed style reads otherwise, one line a read. */
 function readsApart(
   label: string,
@@ -5985,7 +6003,10 @@ function readsApart(
 ): string[] {
   if (APART_FROM_CHROMIUM.has(label)) return [];
   return Object.entries(expected)
-    .filter(([name, value]) => read[name] !== value)
+    .filter(
+      ([name, value]) =>
+        read[name] !== value && !readsAsChromiumMeans(name, value, read[name]),
+    )
     .map(([name, value]) => `${label}: ${name} ${read[name]}, not ${value}`);
 }
 
