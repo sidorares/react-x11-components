@@ -964,6 +964,59 @@ function inSpace(plane: Plane, space: Space): Plane {
   return { data: out, space, tainted: plane.tainted };
 }
 
+/** The rows and columns of the region a subregion keeps (`clipTo`), from
+ *  the first to past the last. Null where the subregion is not on whole
+ *  pixels, which only `clipTo` cuts. */
+interface Span {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+function spanOf(
+  sub: DeviceRect,
+  region: DeviceRect,
+  W: number,
+  H: number,
+): Span | null {
+  const x = sub.x - region.x;
+  const y = sub.y - region.y;
+  if (
+    !Number.isInteger(x) ||
+    !Number.isInteger(y) ||
+    !Number.isInteger(sub.width) ||
+    !Number.isInteger(sub.height)
+  ) {
+    return null;
+  }
+  const x0 = Math.max(0, x);
+  const y0 = Math.max(0, y);
+  const x1 = Math.min(W, x + sub.width);
+  const y1 = Math.min(H, y + sub.height);
+  return { x0, y0, x1: Math.max(x0, x1), y1: Math.max(y0, y1) };
+}
+
+/**
+ * The primitives worked out within their subregion alone, where the rest is
+ * nothing (`spanOf`): each pixel of what they make is of that pixel of their
+ * inputs, or of the subregion alone, as `gaussian` reads it. Worked out over
+ * all of the region and cut to the subregion after, as every primitive was,
+ * a progressive blur in two bands of a sidebar — glisse's scroll edges, a
+ * band 100px tall at the top and one 64px at the foot, four blurs and a
+ * dozen composites each — ran each composite over the sidebar's whole height,
+ * some 400 ms of a paint at 2x, at every hover inside it.
+ */
+const WITHIN_SPAN = new Set([
+  'feflood',
+  'fegaussianblur',
+  'fecolormatrix',
+  'fecomponenttransfer',
+  'fecomposite',
+  'femerge',
+  'feimage',
+]);
+
 /** Everything outside `sub` set to nothing, in place. */
 function clipTo(
   data: Float32Array,
@@ -995,6 +1048,10 @@ export function runFilter(
   compiled: CompiledFilter,
   source: StraightPixels,
   hooks: FilterHooks = {},
+  /** Whether a primitive is worked out within its subregion alone where it
+   *  can be (`WITHIN_SPAN`): false works every one out over all of the
+   *  region, as a test holds the two to each other. */
+  spans = true,
 ): StraightPixels {
   const { region } = compiled;
   const W = region.width;
@@ -1041,8 +1098,13 @@ export function runFilter(
     return inSpace(plane, space);
   };
   for (const prim of compiled.primitives) {
-    const out = run(prim, compiled, input, W, H, hooks);
-    clipTo(out.data, W, H, prim.sub, region);
+    const span = spans ? spanOf(prim.sub, region, W, H) : null;
+    const out = run(prim, compiled, input, W, H, hooks, span);
+    // a primitive worked out within its subregion alone is nothing outside
+    // it already
+    if (!span || !WITHIN_SPAN.has(prim.kind)) {
+      clipTo(out.data, W, H, prim.sub, region);
+    }
     results.push(out);
   }
   const last = inSpace(results[results.length - 1], 'srgb');
@@ -1069,7 +1131,16 @@ function run(
   W: number,
   H: number,
   hooks: FilterHooks,
+  span: Span | null = null,
 ): Plane {
+  // the rows and columns its subregion has, where the primitive is one that
+  // works a pixel out of the same pixel of its inputs, or a blur, which
+  // reads only inside the subregion: all of the region where it is not
+  const within = span && WITHIN_SPAN.has(prim.kind) ? span : null;
+  const ys = within ? within.y0 : 0;
+  const ye = within ? within.y1 : H;
+  const xs = within ? within.x0 : 0;
+  const xe = within ? within.x1 : W;
   const p = prim.params;
   const space = prim.space;
   const n = W * H * 4;
@@ -1089,11 +1160,13 @@ function run(
       const r = conv(rgba[0]) * a;
       const g = conv(rgba[1]) * a;
       const b = conv(rgba[2]) * a;
-      for (let i = 0; i < n; i += 4) {
-        out[i] = r;
-        out[i + 1] = g;
-        out[i + 2] = b;
-        out[i + 3] = a;
+      for (let y = ys; y < ye; y += 1) {
+        for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+          out[i] = r;
+          out[i + 1] = g;
+          out[i + 2] = b;
+          out[i + 3] = a;
+        }
       }
       return made(out);
     }
@@ -1103,7 +1176,18 @@ function run(
       return made(shift(inputs[0].data, W, H, dx, dy));
     }
     case 'fegaussianblur': {
-      const out = inputs[0].data.slice();
+      // what is read is inside the subregion alone (`gaussian`)
+      const from = inputs[0].data;
+      let out: Float32Array;
+      if (within) {
+        out = new Float32Array(n);
+        for (let y = ys; y < ye; y += 1) {
+          out.set(
+            from.subarray((y * W + xs) * 4, (y * W + xe) * 4),
+            (y * W + xs) * 4,
+          );
+        }
+      } else out = from.slice();
       gaussian(
         out,
         W,
@@ -1160,41 +1244,47 @@ function run(
       const m = p.matrix as number[];
       const src = inputs[0].data;
       const out = new Float32Array(n);
-      for (let i = 0; i < n; i += 4) {
-        const a = src[i + 3];
-        const r = a > 0 ? src[i] / a : 0;
-        const g = a > 0 ? src[i + 1] / a : 0;
-        const b = a > 0 ? src[i + 2] / a : 0;
-        const r1 = clamp(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4]);
-        const g1 = clamp(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9]);
-        const b1 = clamp(m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14]);
-        const a1 = clamp(m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]);
-        out[i] = r1 * a1;
-        out[i + 1] = g1 * a1;
-        out[i + 2] = b1 * a1;
-        out[i + 3] = a1;
-      }
+      for (let y = ys; y < ye; y += 1)
+        for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+          const a = src[i + 3];
+          const r = a > 0 ? src[i] / a : 0;
+          const g = a > 0 ? src[i + 1] / a : 0;
+          const b = a > 0 ? src[i + 2] / a : 0;
+          const r1 = clamp(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4]);
+          const g1 = clamp(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9]);
+          const b1 = clamp(
+            m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14],
+          );
+          const a1 = clamp(
+            m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19],
+          );
+          out[i] = r1 * a1;
+          out[i + 1] = g1 * a1;
+          out[i + 2] = b1 * a1;
+          out[i + 3] = a1;
+        }
       return made(out);
     }
     case 'fecomponenttransfer': {
       const funcs = p.funcs as (TransferFunction | null)[];
       const src = inputs[0].data;
       const out = new Float32Array(n);
-      for (let i = 0; i < n; i += 4) {
-        const a = src[i + 3];
-        let r = a > 0 ? src[i] / a : 0;
-        let g = a > 0 ? src[i + 1] / a : 0;
-        let b = a > 0 ? src[i + 2] / a : 0;
-        let a1 = a;
-        if (funcs[0]) r = clamp(funcs[0](r));
-        if (funcs[1]) g = clamp(funcs[1](g));
-        if (funcs[2]) b = clamp(funcs[2](b));
-        if (funcs[3]) a1 = clamp(funcs[3](a));
-        out[i] = r * a1;
-        out[i + 1] = g * a1;
-        out[i + 2] = b * a1;
-        out[i + 3] = a1;
-      }
+      for (let y = ys; y < ye; y += 1)
+        for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+          const a = src[i + 3];
+          let r = a > 0 ? src[i] / a : 0;
+          let g = a > 0 ? src[i + 1] / a : 0;
+          let b = a > 0 ? src[i + 2] / a : 0;
+          let a1 = a;
+          if (funcs[0]) r = clamp(funcs[0](r));
+          if (funcs[1]) g = clamp(funcs[1](g));
+          if (funcs[2]) b = clamp(funcs[2](b));
+          if (funcs[3]) a1 = clamp(funcs[3](a));
+          out[i] = r * a1;
+          out[i + 1] = g * a1;
+          out[i + 2] = b * a1;
+          out[i + 3] = a1;
+        }
       return made(out);
     }
     case 'fecomposite':
@@ -1204,6 +1294,11 @@ function run(
           inputs[1].data,
           p.op as string,
           p.k as number[],
+          W,
+          ys,
+          ye,
+          xs,
+          xe,
         ),
       );
     case 'feblend':
@@ -1212,13 +1307,14 @@ function run(
       const out = new Float32Array(n);
       for (const plane of inputs) {
         const d = plane.data;
-        for (let i = 0; i < n; i += 4) {
-          const k = 1 - d[i + 3];
-          out[i] = d[i] + out[i] * k;
-          out[i + 1] = d[i + 1] + out[i + 1] * k;
-          out[i + 2] = d[i + 2] + out[i + 2] * k;
-          out[i + 3] = d[i + 3] + out[i + 3] * k;
-        }
+        for (let y = ys; y < ye; y += 1)
+          for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+            const k = 1 - d[i + 3];
+            out[i] = d[i] + out[i] * k;
+            out[i + 1] = d[i + 1] + out[i + 1] * k;
+            out[i + 2] = d[i + 2] + out[i + 2] * k;
+            out[i + 3] = d[i + 3] + out[i + 3] * k;
+          }
       }
       return made(out);
     }
@@ -1279,13 +1375,14 @@ function run(
       const out = new Float32Array(n);
       if (pic && pic.width === W && pic.height === H) {
         const d = pic.data;
-        for (let i = 0; i < n; i += 4) {
-          const a = d[i + 3] / 255;
-          out[i] = (d[i] / 255) * a;
-          out[i + 1] = (d[i + 1] / 255) * a;
-          out[i + 2] = (d[i + 2] / 255) * a;
-          out[i + 3] = a;
-        }
+        for (let y = ys; y < ye; y += 1)
+          for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+            const a = d[i + 3] / 255;
+            out[i] = (d[i] / 255) * a;
+            out[i + 1] = (d[i + 1] / 255) * a;
+            out[i + 2] = (d[i + 2] / 255) * a;
+            out[i + 3] = a;
+          }
       }
       return { data: out, space: 'srgb', tainted };
     }
@@ -1372,55 +1469,53 @@ function composite(
   b: Float32Array,
   op: string,
   k: number[],
+  W: number,
+  ys: number,
+  ye: number,
+  xs: number,
+  xe: number,
 ): Float32Array {
-  const n = a.length;
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i += 4) {
-    const aa = a[i + 3];
-    const ab = b[i + 3];
-    let fa: number;
-    let fb: number;
-    switch (op) {
-      case 'in':
-        fa = ab;
-        fb = 0;
-        break;
-      case 'out':
-        fa = 1 - ab;
-        fb = 0;
-        break;
-      case 'atop':
-        fa = ab;
-        fb = 1 - aa;
-        break;
-      case 'xor':
-        fa = 1 - ab;
-        fb = 1 - aa;
-        break;
-      case 'lighter':
-        fa = 1;
-        fb = 1;
-        break;
-      case 'arithmetic':
+  const out = new Float32Array(a.length);
+  // a loop for each operator, chosen once: a switch at every pixel was most
+  // of a composite's cost
+  if (op === 'arithmetic') {
+    const [k1, k2, k3, k4] = k;
+    for (let y = ys; y < ye; y += 1) {
+      for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
         for (let ch = 0; ch < 4; ch += 1) {
           out[i + ch] = clamp(
-            k[0] * a[i + ch] * b[i + ch] +
-              k[1] * a[i + ch] +
-              k[2] * b[i + ch] +
-              k[3],
+            k1 * a[i + ch] * b[i + ch] + k2 * a[i + ch] + k3 * b[i + ch] + k4,
           );
         }
         // premultiplied: no colour past its alpha
         for (let ch = 0; ch < 3; ch += 1) {
           if (out[i + ch] > out[i + 3]) out[i + ch] = out[i + 3];
         }
-        continue;
-      default:
-        fa = 1;
-        fb = 1 - aa;
+      }
     }
-    for (let ch = 0; ch < 4; ch += 1) {
-      out[i + ch] = Math.min(1, a[i + ch] * fa + b[i + ch] * fb);
+    return out;
+  }
+  // how much of each input the operator keeps (Compositing and Blending 1,
+  // 9): `a`'s is `fa0 + faB × b's alpha`, `b`'s `fb0 + fbA × a's alpha`
+  const [fa0, faB, fb0, fbA] =
+    op === 'in'
+      ? [0, 1, 0, 0]
+      : op === 'out'
+        ? [1, -1, 0, 0]
+        : op === 'atop'
+          ? [0, 1, 1, -1]
+          : op === 'xor'
+            ? [1, -1, 1, -1]
+            : op === 'lighter'
+              ? [1, 0, 1, 0]
+              : [1, 0, 1, -1];
+  for (let y = ys; y < ye; y += 1) {
+    for (let i = (y * W + xs) * 4, e = (y * W + xe) * 4; i < e; i += 4) {
+      const fa = fa0 + faB * b[i + 3];
+      const fb = fb0 + fbA * a[i + 3];
+      for (let ch = 0; ch < 4; ch += 1) {
+        out[i + ch] = Math.min(1, a[i + ch] * fa + b[i + ch] * fb);
+      }
     }
   }
   return out;
