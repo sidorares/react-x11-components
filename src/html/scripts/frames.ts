@@ -361,8 +361,12 @@ function FrameDocument({
     if (realm) return undefined;
     const { drawn } = host.shared;
     drawn.set(document, handle);
+    host.framesRun.add(document);
     return () => {
-      if (drawn.get(document) === handle) drawn.delete(document);
+      if (drawn.get(document) === handle) {
+        drawn.delete(document);
+        host.framesRun.delete(document);
+      }
     };
   }, [realm, host, document, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
@@ -490,6 +494,9 @@ function FrameDocument({
       document,
       partial: false,
       baseUrl: url,
+      // its own encoding, which a link's query and a form's are written in
+      // (URL's "encoding-parse"), where the page's view has the page's
+      charset: host.encodingOfDocument(document),
       ref: handle.ref,
       ...look,
       // what the frame's document asks for is the frame's: its `Referer`,

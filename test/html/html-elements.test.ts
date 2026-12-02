@@ -342,6 +342,30 @@ test('align places a table, and <center> or an aligned cell centres the blocks i
   assert.notStrictEqual(align, 'center', "the table's text is its own");
 });
 
+test('align is image alignment on an image button and an embedded object as on an image, abscenter among its keywords', async () => {
+  // HTML 15.4.3: `<input type=image align=right>` floats right, as an
+  // `<img>` does; it, an `<object>`, an `<embed>` and an `<iframe>` had no
+  // image alignment at all (input-align-right-1.html), and `abscenter` was
+  // no keyword of it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<input id="button" type="image" align="right" alt="x">' +
+      '<input id="text" align="right">' +
+      '<object id="object" align="left"></object>' +
+      '<embed id="embed" align="RIGHT">' +
+      '<iframe id="frame" align="left"></iframe>' +
+      '<img id="center" align="abscenter" width="5" height="5">',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('button').float, 'right');
+  assert.strictEqual(style('text').float, 'none', 'a text field has none');
+  assert.strictEqual(style('object').float, 'left');
+  assert.strictEqual(style('embed').float, 'right');
+  assert.strictEqual(style('frame').float, 'left');
+  assert.strictEqual(style('center')['vertical-align'], 'middle');
+});
+
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
   // HTML 15.3.3 and 15.3.8: the indents are lengths, not ems. At 2.5em, a
   // list in a 10px sidebar was indented 25px, and one in a 20px article 50
@@ -407,6 +431,31 @@ function contentBoxOf(el: HtmlViewNode, id: string): Box {
   assert.ok(box, `${id} has a ::details-content`);
   return box;
 }
+
+test("only a details' first summary is a list item, and what a details of display: contents holds is the items of the grid around it", async () => {
+  // HTML 15.3.4 (WPT's details-display.html, details-blockification.html):
+  // a summary that is no details' first, or in none, is a block, where
+  // every summary was a list item with a marker; and a details of
+  // `display: contents` in a grid, its ::details-content `contents` too,
+  // hands the grid what it holds, blockified as any item is
+  const { node } = await render(
+    '<style>details[open]::details-content{display:contents}</style>' +
+      '<details open><summary id="first">a</summary><p>b</p>' +
+      '<summary id="second">c</summary></details>' +
+      '<summary id="alone">d</summary>' +
+      '<div style="display:grid"><details style="display:contents" open>' +
+      '<summary style="display:inline" id="s">e</summary>' +
+      '<span id="held">f</span></details></div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.display;
+  assert.strictEqual(display('first'), 'list-item');
+  assert.strictEqual(display('second'), 'block');
+  assert.strictEqual(display('alone'), 'block');
+  assert.strictEqual(display('s'), 'block');
+  assert.strictEqual(display('held'), 'block', 'an item of the grid');
+});
 
 test('a details holds all but its summary in its ::details-content, and :open tells open from shut', async () => {
   const { node } = await render(

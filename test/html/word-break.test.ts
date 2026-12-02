@@ -120,6 +120,46 @@ metric(
   },
 );
 
+test('a line breaks between the words of Thai, Lao, Khmer and Myanmar a dictionary finds', () => {
+  // UAX #14 reads their letters as SA, then as letters a line breaks
+  // nowhere between: a browser breaks at the words ICU's dictionaries
+  // find, whatever the language tag says (WPT's word-break-normal-002)
+  const thai = 'ภาษาไทยภาษาไทย';
+  assert.deepEqual(places(thai, [rule(thai)]), [4, 7, 11, 14]);
+  const mixed = 'see กรุงเทพคือสวยงาม now';
+  assert.deepEqual(
+    places(mixed, [rule(mixed)]),
+    [4, 11, 14, 21, 24],
+    'and at UAX #14’s places around them',
+  );
+  // not where keep-all keeps letters together, nor in nowrap text, and
+  // not in a script that spaces its words
+  assert.deepEqual(places(thai, [rule(thai, { wordBreak: 'keep-all' })]), [14]);
+  assert.deepEqual(places(thai, [rule(thai, { wraps: false })]), [14]);
+  assert.deepEqual(places('hello', [rule('hello')]), [5]);
+});
+
+metric('a run of Thai wraps at its words, at no width too', async () => {
+  // where the engine found no word, cut a run only where no line held it
+  // whole, a grapheme at a time, and at no width left it whole
+  const thai = 'ภาษาไทยภาษาไทย';
+  const probe = await render(
+    `<div id="t" style="display:inline-block;font:20px/1 sans-serif">${thai}</div>`,
+    600,
+  );
+  const whole = linesOf(view(probe.node), 't')[0].width;
+  cleanup();
+  const { node } = await render(
+    '<style>div{font:20px/1 sans-serif}</style>' +
+      `<div id="a" lang="th" style="width:${whole - 1}px">${thai}</div>` +
+      `<div id="b" style="width:0">กรุงเทพคือสวยงาม</div>`,
+    600,
+  );
+  const el = view(node);
+  assert.deepEqual(lineTextsOf(el, 'a'), ['ภาษาไทยภาษา', 'ไทย']);
+  assert.deepEqual(lineTextsOf(el, 'b'), ['กรุงเทพ', 'คือ', 'สวยงาม']);
+});
+
 metric('keep-all moves a run of letters to the next line whole', async () => {
   const { node } = await render(
     '<div id="t" style="font:20px/1 sans-serif;word-break:keep-all;width:130px">한글이 한글이 한글이</div>',

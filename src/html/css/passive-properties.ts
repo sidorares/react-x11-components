@@ -12,6 +12,7 @@
 // its parent or the initial style changes neither.
 
 import { readString } from './grammars.js';
+import { parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { parseAngle } from './transform.js';
@@ -356,6 +357,33 @@ const limitCount = (word: string): string | null => {
     : null;
 };
 
+/** A math function that may stand for a number (CSS Values 4, 10). */
+const MATH_FUNCTION =
+  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
+
+/** `<integer [1,∞]>`: a whole number of 1 or more, or a math function that
+ *  comes to a number, kept as written for what it computes to. */
+const countFromOne = (v: string): string | null => {
+  const w = v.trim();
+  if (/^\+?\d+$/.test(w)) return Number(w) >= 1 ? String(Number(w)) : null;
+  // its lengths are the element's, so any will do to say it is a number
+  return MATH_FUNCTION.test(w) && parseMathNumberWith(w, () => 1) !== null
+    ? w
+    : null;
+};
+
+/** What `countFromOne` kept computes to: a math function's number rounded
+ *  to an integer and held to 1 or more, NaN coming to 1 (CSS Values 4,
+ *  10.9 and 10.12). */
+const countFromOneComputed = (v: string, ctx: UnitContext): string => {
+  if (!MATH_FUNCTION.test(v)) return v;
+  const n = parseMathNumberWith(v, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len / ctx.scale : null;
+  });
+  return String(Math.max(1, Math.round(n ?? 1)));
+};
+
 const BLEND_MODES = [
   'normal',
   'multiply',
@@ -454,6 +482,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       /^auto$/i.test(v.trim()) ? 'auto' : lengthOf(v.trim(), false, true),
     ),
     'column-wrap': own('auto', keyword('auto', 'nowrap', 'wrap')),
+    // CSS Flexbox 2, 6.1: how many lines `flex-wrap: balance` makes at
+    // least
+    'flex-line-count': {
+      ...own('1', countFromOne),
+      computed: countFromOneComputed,
+    },
     // whether a form control is sized by what it holds (CSS Basic UI 4,
     // 5.1): read as its box is built (`measureControl`), and again as what
     // it holds changes (`HtmlViewNode.fieldChanged`); a change of it builds
