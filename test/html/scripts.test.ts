@@ -14892,6 +14892,26 @@ test("an input's list finds its datalist in a tree no document holds", async () 
   assert.equal(doc.text('out'), 'true true');
 });
 
+test('a colour well reflects its alpha and its colour space', async () => {
+  // HTML 4.10.5.1.16 (WPT's color-attributes)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var i = document.createElement("input"); i.type = "color"; var r = [];' +
+      'i.setAttribute("alpha", "x"); r.push(i.alpha); i.alpha = false;' +
+      'r.push(i.hasAttribute("alpha"));' +
+      'r.push(i.colorSpace); i.colorSpace = "DISPLAY-P3";' +
+      'r.push(i.getAttribute("colorspace"), i.colorSpace);' +
+      'i.setAttribute("colorspace", "rec2020"); r.push(i.colorSpace);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true false limited-srgb DISPLAY-P3 display-p3 limited-srgb',
+  );
+});
+
 test("an input's value goes through a change of its type as its value modes say", async () => {
   // HTML 4.10.5, "the type attribute changes state" (WPT's
   // type-change-text-to-file-to-text and type-change-state)
@@ -24797,6 +24817,33 @@ test('a frame the parser made with nothing to load hears its load as it goes in,
       6000,
     ),
     '1 /dir/go.html',
+    logs.join('\n'),
+  );
+});
+
+test("a form submitted into a frame whose first javascript: URL has not run lets the URL go, and the frame hears only the submission's document", async () => {
+  // WPT's jsurl-navigation-then-form-submit, as every engine has it
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0, r = [];' +
+      'onload = function () {' +
+      '  var f = document.createElement("iframe"); f.name = "t";' +
+      '  f.onload = function () { r.push(f.contentDocument.location.pathname);' +
+      '    setTimeout(function () { document.getElementById("out").textContent =' +
+      '      r.join("|") + " " + ran; }, 50); };' +
+      '  var form = document.createElement("form"); form.target = "t";' +
+      '  form.action = "go.html"; document.body.appendChild(form);' +
+      '  f.src = "javascript:parent.ran++, false"; document.body.appendChild(f);' +
+      '  form.submit(); };' +
+      '</script>',
+    { 'go.html': '<title>t</title>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '/dir/go.html 0',
     logs.join('\n'),
   );
 });

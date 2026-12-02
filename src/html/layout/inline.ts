@@ -5273,6 +5273,9 @@ function levelled(
   const out: TextPlaced[] = [];
   let at = p.at;
   let lastRuns: TextRun[] = [];
+  /** The room the last piece takes past its layout's width: the white
+   *  space at its end, which the engine hangs. */
+  let lastHang = 0;
   /** Where each piece is in the fragment's segment. */
   const ranges: [number, number][] = [];
   const piece = (from: number, to: number, level: number): void => {
@@ -5344,6 +5347,7 @@ function levelled(
     const extent = Math.abs(
       layout.caretPosition(1 + points).x - layout.caretPosition(1).x,
     );
+    lastHang = Math.max(0, extent - (laid?.width ?? 0));
     at += Math.max(laid?.width ?? 0, extent);
   };
   let from = first;
@@ -5373,6 +5377,15 @@ function levelled(
   // the spaces `pre-wrap` keeps that the fragment ended on are its last
   // piece's, which the engine hangs as it hung them (`hangPreserved`)
   const tail = out[out.length - 1];
+  // and the collapsible ones it ended on where the line goes on after
+  // them, which the engine stripped from the piece as from the fragment,
+  // and which take the room the piece takes past its width all the same
+  // (`LineText.trail`): the last letter's run before the control that
+  // closes the piece is theirs
+  if (text.trail && text.trailRun && lastHang > 0) {
+    tail.item.trail = lastHang;
+    tail.item.trailRun = lastRuns[lastRuns.length - 2];
+  }
   if (text.hung) {
     const rtl = (tail.level! & 1) === 1;
     hangPreserved(tail.item, lastRuns, runStarts(lastRuns), line.fonts, rtl);
@@ -6087,9 +6100,12 @@ function alignmentLast(box: Box): number | null {
 
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell in the row, or where no cell in it has a line, the bottom
- * content edge of the row's lowest cell. Not the table's bottom: a table
- * of empty rows stands on its first one, and the rest hang below the line.
+ * line of a cell in the row, or where no cell in it has a line, one
+ * synthesized from the row's lowest cell: the bottom of its padding box,
+ * its padding below an empty cell's content taken in, as Chromium and
+ * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
+ * named the bottom of its content edge. Not the table's bottom: a table of
+ * empty rows stands on its first one, and the rest hang below the line.
  */
 function tableBaseline(table: Box, last = false): number | null {
   const { cells } = tableGrid(table);
@@ -6103,7 +6119,7 @@ function tableBaseline(table: Box, last = false): number | null {
     const found = firstBaselineIn(cell.box);
     if (found !== null) return found;
     const b = cell.box;
-    lowest = Math.max(lowest, b.y + b.height - b.padBottom - b.borderBottom);
+    lowest = Math.max(lowest, b.y + b.height - b.borderBottom);
   }
   return lowest === -Infinity ? null : lowest;
 }

@@ -26880,8 +26880,13 @@ export function installDom(
     set selectorText(v: Any) {
       const given = withoutComments(str(v)).trim();
       // and a compound that starts with a digit, which no selector does and
-      // css-select reads as a type
-      if (!given || /[{};]/.test(given) || /(^|[\s>+~,])-?\d/.test(given)) {
+      // css-select reads as a type: outside brackets, where an `An+B`'s
+      // `+1` and `0n + 0` are no compound
+      if (
+        !given ||
+        /[{};]/.test(given) ||
+        /(^|[\s>+~,])-?\d/.test(given.replace(/\([^()]*\)/g, '()'))
+      ) {
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
@@ -28220,7 +28225,12 @@ export function installDom(
     (/^@scope(?![\w-])/i.test(text) &&
       (blockStart(text) < 0 ||
         JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
-          null));
+          null)) ||
+    // a style rule's `:nth-child()` and its kin hold an `An+B` CSS reads
+    // (CSS Syntax 3, 6.2), which css-select reads more of
+    (text[0] !== '@' &&
+      /:nth-/i.test(text) &&
+      call('anPlusB', preludeOf(text)) !== true);
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
    *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). */
   class CSSLayerBlockRule extends CSSGroupingRule {
@@ -31620,6 +31630,12 @@ export function installDom(
         step: TEXT,
         // a checkbox drawn as a switch (HTML 4.10.5.1.15)
         switch: FLAG,
+        // a colour well's alpha and its colour space (HTML 4.10.5.1.16)
+        alpha: FLAG,
+        colorSpace: named(
+          'colorspace',
+          keyword(['limited-srgb', 'display-p3'], 'limited-srgb'),
+        ),
         type: keyword([...INPUT_TYPES], 'text'),
         width: computed(unsigned(0), (el) => inputImageSize(el, 'width')),
         defaultValue: named('value', TEXT),
@@ -37397,6 +37413,15 @@ export function installDom(
         arguments.length > 2 && password !== null && password !== undefined
           ? str(password)
           : null;
+      // a window's request is its document's, which has to be fully active:
+      // not a removed frame's, nor one its frame navigated away from (XHR
+      // 3.6.1, step 1)
+      if (!workerGlobal && !documentFullyActive(document)) {
+        throw new DOMException(
+          "Failed to execute 'open' on 'XMLHttpRequest': The document is not fully active.",
+          'InvalidStateError',
+        );
+      }
       if (sync) {
         this._syncWay = String(call('syncRequests'));
         if (!this._syncWay) {
@@ -50308,6 +50333,8 @@ export function installDom(
     };
     go(() => {
       cancelPlanned(s);
+      // and a frame's first `javascript:` URL still to run is let go
+      if (framed) call('framePlanned', framed.frame._id);
       call('loadDelayed', true);
       const plan: number = setTimer(
         () => {
