@@ -6586,6 +6586,11 @@ closes a way out a DOM binding opens by accident:
   went, and the time it was kept counts for nothing — WPT's
   `back-forward-cache/timers.html`. **Anything new the host arms for a page on
   the wall clock is paused with the document**, or it comes due early.
+- **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
+  order), so **no wait the runtime cannot take reaches it** (`_armClock`):
+  Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
+  event 1e300s away ran every timer the page had, the harness's own timeout
+  among them. A wait that long is armed a part at a time.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs

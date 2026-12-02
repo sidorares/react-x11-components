@@ -3250,6 +3250,10 @@ export class DomShared {
   }
 }
 
+/** The longest wait a runtime timer takes (2^31 - 1 ms): Node fires a
+ *  longer one after 1ms. */
+const LONGEST_WAIT = 2 ** 31 - 1;
+
 /**
  * The clock a page's timers run on: every `setTimeout` and `setInterval` the
  * page's realm makes comes to the `timer` op, and the op arms it here. One
@@ -5731,11 +5735,27 @@ export class DomHost {
       this._due.set(id, { at: 0, fire, seq: ++this._dueSeq });
       return;
     }
+    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
+    this._armClock(id, ms);
+  }
+
+  /**
+   * A timer on the runtime's clock, which arms no wait past `LONGEST_WAIT`:
+   * Node fires a longer one after 1ms, and `_runDue` would then run every
+   * timer due before its time, the harness's own timeout among them, where
+   * a page armed one 1e300ms away (WPT's `audioparam-large-endtime`, an
+   * automation event's). A wait that long is armed a part at a time.
+   */
+  private _armClock(id: number, ms: number): void {
     this._timers.set(
       id,
-      timerClock.arm(() => this._runDue(id), ms),
+      ms > LONGEST_WAIT
+        ? timerClock.arm(() => {
+            const due = this._due.get(id);
+            if (due) this._armClock(id, Math.max(0, due.at - timerClock.now()));
+          }, LONGEST_WAIT)
+        : timerClock.arm(() => this._runDue(id), ms),
     );
-    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
   }
 
   /** The order timers were armed in, which breaks a tie in when they are
