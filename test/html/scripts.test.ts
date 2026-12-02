@@ -14752,6 +14752,31 @@ metric(
 );
 
 metric(
+  'a form in no document submits nothing, and takes the place of no submission planned before it',
+  async () => {
+    // HTML 4.10.21.3, step 1: a form that is not connected cannot navigate
+    // (WPT's form-double-submit-preventdefault and submission-checks)
+    const doc = await hosted(
+      '<form id="f" action="/go"><input name="n" id="n" value="v1">' +
+        '<input type="submit" id="s" value="Go"></form>' +
+        '<form id="g" action="/to" target="other"></form><script>' +
+        "var f = document.getElementById('f'), n = document.getElementById('n');" +
+        "f.addEventListener('submit', function (e) { e.preventDefault();" +
+        "  n.value = 'v2'; f.submit(); n.value = 'v3'; f.remove(); f.submit();" +
+        "  document.body.appendChild(f); n.value = 'v4'; });" +
+        "document.getElementById('s').click();" +
+        "var g = document.getElementById('g'); g.remove(); g.submit();" +
+        '</script>',
+    );
+    await settle();
+    assert.deepEqual(
+      doc.submitted.map((s) => s.url),
+      ['https://example.test/go?n=v2'],
+    );
+  },
+);
+
+metric(
   "a submit() in a control's click gives way to the form's own submission whatever each is aimed at, and a box a listener made a submit button submits",
   async () => {
     // WPT's form-double-submit-to-different-origin-frame and
