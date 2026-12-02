@@ -9999,6 +9999,10 @@ function isControl(box: Box): boolean {
     case 'checkbox':
     case 'radio':
     case 'range':
+    // a `<progress>` and a `<meter>` too, which HTML's rendering section
+    // sizes as inline blocks whatever draws them (WPT's
+    // position-absolute-semi-replaced-stretch-other)
+    case 'gauge':
       return true;
     default:
       return false;
