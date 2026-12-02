@@ -9858,7 +9858,9 @@ export function installDom(
               ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
+            ? // by its local name, whatever prefix it was made with
+              (classOf(ELEMENT_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+              htmlKind(name.slice(name.indexOf(':') + 1)))
             : ns === SVG_NS
               ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
                 SVGElement)
@@ -25858,6 +25860,12 @@ export function installDom(
       return childrenNamed(this, ['caption'])[0] ?? null;
     }
     set caption(v: Any) {
+      // an `HTMLTableCaptionElement?`, which anything else is not (WebIDL)
+      if (v != null && !(v instanceof HTMLTableCaptionElement)) {
+        throw new TypeError(
+          'The value provided is not an HTMLTableCaptionElement.',
+        );
+      }
       this.deleteCaption();
       if (v) this.insertBefore(v, this.firstChild);
     }
@@ -25883,7 +25891,13 @@ export function installDom(
       );
     }
     _section(v: Any, name: string): void {
-      if (v !== null && v?.localName !== name) {
+      // an `HTMLTableSectionElement?` (WebIDL), and then the one it names
+      if (v != null && !(v instanceof HTMLTableSectionElement)) {
+        throw new TypeError(
+          'The value provided is not an HTMLTableSectionElement.',
+        );
+      }
+      if (v != null && v.localName !== name) {
         throw new DOMException(
           `The element provided is not a <${name}>.`,
           'HierarchyRequestError',
