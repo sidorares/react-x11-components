@@ -13297,6 +13297,32 @@ test('headers keep to their guard, a response is made as Fetch makes one, and a 
   assert.equal(doc.fetched.length, 0);
 });
 
+test("a data: URL's body ends at its fragment, its base64 is forgiving-base64's, its type is parsed as a MIME type, and a frame sent to one that holds nothing shows an error", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var text = function (u) { return fetch(u).then(function (r) { return r.text(); }, function (e) { return e.name; }); };' +
+      'var type = function (u) { return fetch(u).then(function (r) { return r.headers.get("content-type"); }); };' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'f.src = "data:text/html;base64,PGI+=";' +
+      'Promise.all([text("data:,X#X"), text("data:;base64,=="), text("data:;base64,YQ"), text("data:;base64,YQ="),' +
+      '  type("data:;charset=\\"x\\",X"), type("data:;charset =x,X")])' +
+      '.then(function (r) { document.getElementById("out").textContent = r.join("|"); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'X',
+      'TypeError',
+      'a',
+      'TypeError',
+      'text/plain;charset=x',
+      'text/plain',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("a page's Headers are a list as Fetch keeps one, and a Request is checked as Fetch checks it, before anything is sent", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -14845,6 +14871,54 @@ test('a form aimed at three frames in turn navigates each, and a location set af
     await settled(doc, 'out', (t) => t !== ''),
     't1:/dir/go.html|t2:/dir/go.html|t3:/dir/go.html|t4:/dir/there.html',
     doc.logs.join('\n'),
+  );
+});
+
+test('a colour well reflects its alpha and its colour space', async () => {
+  // HTML 4.10.5.1.16 (WPT's color-attributes)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var i = document.createElement("input"); i.type = "color"; var r = [];' +
+      'i.setAttribute("alpha", "x"); r.push(i.alpha); i.alpha = false;' +
+      'r.push(i.hasAttribute("alpha"));' +
+      'r.push(i.colorSpace); i.colorSpace = "DISPLAY-P3";' +
+      'r.push(i.getAttribute("colorspace"), i.colorSpace);' +
+      'i.setAttribute("colorspace", "rec2020"); r.push(i.colorSpace);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true false limited-srgb DISPLAY-P3 display-p3 limited-srgb',
+  );
+});
+
+test("an input's value goes through a change of its type as its value modes say", async () => {
+  // HTML 4.10.5, "the type attribute changes state" (WPT's
+  // type-change-text-to-file-to-text and type-change-state)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function make(attr) { var i = document.createElement("input");' +
+      '  if (attr !== undefined) i.setAttribute("value", attr); return i; }' +
+      'var r = [];' +
+      // to a file's and back: the attribute's, the field clean
+      'var a = make(); a.value = "foo"; a.type = "file"; a.type = "text"; r.push(a.value);' +
+      'var b = make("bar"); b.value = "foo"; b.type = "file"; b.type = "text"; r.push(b.value);' +
+      'var c = make(); c.value = "foo"; c.type = "file"; c.type = "text";' +
+      '  c.setAttribute("value", "baz"); r.push(c.value);' +
+      // to a default mode: kept in the attribute
+      'var d = make(); d.value = "kept"; d.type = "hidden";' +
+      '  r.push(d.getAttribute("value"), d.value);' +
+      // between two fields: as it was
+      'var e = make(); e.value = "same"; e.type = "search"; r.push(e.value);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    JSON.stringify(['', 'bar', 'baz', 'kept', 'kept', 'same']),
   );
 });
 
@@ -24729,6 +24803,33 @@ test('a frame the parser made with nothing to load hears its load as it goes in,
   );
 });
 
+test("a form submitted into a frame whose first javascript: URL has not run lets the URL go, and the frame hears only the submission's document", async () => {
+  // WPT's jsurl-navigation-then-form-submit, as every engine has it
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var ran = 0, r = [];' +
+      'onload = function () {' +
+      '  var f = document.createElement("iframe"); f.name = "t";' +
+      '  f.onload = function () { r.push(f.contentDocument.location.pathname);' +
+      '    setTimeout(function () { document.getElementById("out").textContent =' +
+      '      r.join("|") + " " + ran; }, 50); };' +
+      '  var form = document.createElement("form"); form.target = "t";' +
+      '  form.action = "go.html"; document.body.appendChild(form);' +
+      '  f.src = "javascript:parent.ran++, false"; document.body.appendChild(f);' +
+      '  form.submit(); };' +
+      '</script>',
+    { 'go.html': '<title>t</title>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '/dir/go.html 0',
+    logs.join('\n'),
+  );
+});
+
 test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
   // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
   // run, and the page's load waits for it (WPT's
@@ -25414,17 +25515,23 @@ test('a scriptless frame the page scrolls in its onload is not scrolled to its f
 test("a scriptless frame's root scrolls as its frame's viewport, which starts at its scroll-initial-target", async () => {
   // CSSOM View 7: the root's scrollTop is its viewport's, and for a frame's
   // document of the page realm that is the frame's view (CSS Scroll Snap
-  // 2, 3.1: first scrolled to its initial target)
+  // 2, 3.1: first scrolled to its initial target). The view scrolls to it
+  // once a pass has placed its pane (`_toInitialTargets`), which is the
+  // host's to draw and comes when it comes: the page reads once it has,
+  // where it read 200ms after the frame's load and a slow runner had not
+  // placed the view by then
   const { text, logs } = await hostedFrames(
     '<iframe id="f" src="frame.html" style="width: 300px; height: 150px"></iframe>' +
       '<p id="out"></p><script>' +
       'var f = document.getElementById("f");' +
-      'f.onload = function () { setTimeout(function () {' +
-      '  var d = f.contentDocument, root = d.documentElement, r = [];' +
-      '  r.push(root.scrollTop, d.scrollingElement.scrollTop, root.clientHeight);' +
-      '  root.scrollTop = 30;' +
-      '  r.push(root.scrollTop, f.contentWindow.scrollY);' +
-      '  document.getElementById("out").textContent = r.join("|"); }, 200); };' +
+      'f.onload = function () {' +
+      '  var d = f.contentDocument, root = d.documentElement;' +
+      '  (function read() {' +
+      '    if (root.scrollTop === 0) return setTimeout(read, 20);' +
+      '    var r = [root.scrollTop, d.scrollingElement.scrollTop, root.clientHeight];' +
+      '    root.scrollTop = 30;' +
+      '    r.push(root.scrollTop, f.contentWindow.scrollY);' +
+      '    document.getElementById("out").textContent = r.join("|"); })(); };' +
       '</script>',
     {
       // a document in no-quirks mode, whose root is what scrolls
@@ -25439,6 +25546,7 @@ test("a scriptless frame's root scrolls as its frame's viewport, which starts at
   const page = await until(
     () => text('page', 'out'),
     (t) => t !== '',
+    15000,
   );
   assert.equal(page, '200|200|150|30|30', logs.join('\n'));
 });

@@ -1545,9 +1545,18 @@ function applyItem(
   // a `content-box` length is the content's, and the item's padding and
   // border go on top of it
   const across = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
-  const down = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+  let down = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
   if (style.width !== AUTO) {
     laid.set = setLength(node, true, style.width, containingWidth, across);
+  }
+  // A table's flex sizes are its table box's, and down a column what is
+  // between its wrapper's edges and that box's content counts as its
+  // padding and border do (CSS Flexbox 1, 4): its captions go on top of a
+  // content box's length as its own edges do. Taken as the table box's
+  // alone, `flex: 0 0 50px` under a caption came to 50 in all, where it is
+  // 50 and the caption (WPT's table-as-item-inflexible-in-column-2)
+  if (down && !row && box.kind === 'table' && hasCaptions(box)) {
+    down += captionsDown(box, ctx, containingWidth, laid);
   }
   // Down a column, a basis of the content's — `content`, or a percentage
   // of a height that is not definite (CSS Flexbox 7.2.3) — is its content's
@@ -3241,6 +3250,39 @@ function rowWidthBefore(
   if (Number.isFinite(most)) width = Math.min(width, most);
   if (Number.isFinite(least)) width = Math.max(width, least);
   return width;
+}
+
+/** Whether a table has a caption. */
+function hasCaptions(box: Box): boolean {
+  for (const child of box.children) {
+    if (child.kind === 'table-caption') return true;
+  }
+  return false;
+}
+
+/** How tall a table item's captions are down a column, laid out at the
+ *  width the column gives it: its own, or the line's where it stretches
+ *  across it, or what it shrinks to in that room. */
+function captionsDown(
+  box: Box,
+  ctx: LayoutContext,
+  containingWidth: number,
+  laid: Laid,
+): number {
+  const room = Math.max(0, containingWidth - box.marginLeft - box.marginRight);
+  const width = Number.isFinite(laid.set)
+    ? laid.set
+    : contentSizedWidth(
+        box,
+        ctx,
+        box.parent && stretches(box, box.parent.style, false)
+          ? 'stretch'
+          : 'fit-content',
+        room,
+        containingWidth,
+      );
+  layoutNaturally(box, ctx, width, containingWidth, laid);
+  return box.captionTop + box.captionBottom;
 }
 
 /** Whether a least or a greatest size is a keyword of the content's, which

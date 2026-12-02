@@ -334,6 +334,38 @@ test('a grouping rule takes rules in and gives them up, and the page is styled b
   ]);
 });
 
+test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a sheet, insertRule and a query refuse n- 1 2', async () => {
+  // CSS Syntax 3, 6.2 (WPT's anb-parsing, anb-serialization and
+  // parse-anplusb): css-select reads more as one than CSS does
+  const out = await inPage(
+    '<style id="s">foo { color: blue } :nth-child(n- 1 2) { color: red }' +
+      ' :nth-of-type(+ 1n) { } :nth-child(n- 3) { }</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var rule = sheet.cssRules[0];
+     var r = [sheet.cssRules.length, sheet.cssRules[1].selectorText];
+     ['+1', '0n + 0', '5n -5', '-n- 1'].forEach(function (anb) {
+       rule.selectorText = 'foo';
+       rule.selectorText = ':nth-child(' + anb + ')';
+       r.push(rule.selectorText);
+     });
+     try { document.querySelector(':nth-child(12 n)'); r.push('queried'); }
+     catch (e) { r.push(e.name); }
+     try { sheet.insertRule(':nth-child(n-+1) {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    2,
+    ':nth-child(n-3)',
+    ':nth-child(1)',
+    ':nth-child(0)',
+    ':nth-child(5n-5)',
+    ':nth-child(-n-1)',
+    'SyntaxError',
+    'SyntaxError',
+  ]);
+});
+
 test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
   // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
   // layer-rule-invalid-name)
@@ -492,6 +524,18 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
     'HierarchyRequestError',
     'SyntaxError',
   ]);
+});
+
+test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
+  // WPT's scope-rule-attr-with-colons: an attribute selector's value is
+  // text, and the rule stands
+  const out = await inPage(
+    '<style id="s">@scope ([data-x="::"]) { .a { color: red } }' +
+      ' @scope (div::before) { }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     return [rules.length, rules[0].constructor.name, rules[0].start];`,
+  );
+  assert.deepEqual(out, [1, 'CSSScopeRule', '[data-x="::"]']);
 });
 
 test('@scope is a CSSScopeRule, with its start and end, whose block takes declarations and whose rules are relative to its root', async () => {

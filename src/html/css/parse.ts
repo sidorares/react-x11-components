@@ -1835,7 +1835,14 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
     // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2), and
     // a `:has()` holds no other (Selectors 4, 14.1)
     const selector = replaceNesting(trimSelector(piece), ':scope');
-    if (!selector || !isSelector(selector) || hasInHas(selector)) return false;
+    if (
+      !selector ||
+      !isSelector(selector) ||
+      hasInHas(selector) ||
+      !anPlusBValid(selector)
+    ) {
+      return false;
+    }
     out.push(selector);
     starts?.push(start + piece.length - piece.trimStart().length);
     return true;
@@ -3287,7 +3294,7 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
     for (const parent of parents) {
       // `&` stands for no pseudo-element: a rule nested in one matches
       // nothing (CSS Nesting 1, 4)
-      if (PSEUDO_ELEMENT.test(parent)) continue;
+      if (namesPseudoElement(parent)) continue;
       const resolved =
         own[0] === '&' &&
         !hasNesting(own.slice(1)) &&
@@ -3347,7 +3354,7 @@ export function scopeRuleParts(
       .join(', ');
   if (read.start !== null) {
     const own = splitTopLevel(read.start, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (nested) {
       if (scopedList(read.start) === null) return null;
     } else if (
@@ -3359,7 +3366,7 @@ export function scopeRuleParts(
   }
   if (read.end !== null) {
     const own = splitTopLevel(read.end, ',').map(trimSelector);
-    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (own.some((part) => !part || namesPseudoElement(part))) return null;
     if (scopedList(read.end) === null) return null;
   }
   return {
@@ -3387,6 +3394,38 @@ function scopedList(list: string): string | null {
     out.push(selector);
   }
   return out.join(', ');
+}
+
+/** An `An+B` as CSS Syntax 3, 6.2 reads one, white space where its tokens
+ *  allow it and nowhere else: `odd`, `even`, an integer, or `An` with an
+ *  integer after it, signed or after a sign of its own. `+ 1n`, `12 n` and
+ *  `n- 1 2` are none. */
+const AN_PLUS_B = /^(?:odd|even|[+-]?\d+|[+-]?\d*n(?:\s*[+-]\s*\d+)?)$/i;
+
+/**
+ * Whether each `:nth-child()`, `:nth-last-child()`, `:nth-of-type()` and
+ * `:nth-last-of-type()` in a selector holds an `An+B` (`AN_PLUS_B`), and
+ * the first two an `of` with a selector after it, as a sheet, `insertRule`
+ * and a page's query read one. css-select's own reading takes far more.
+ */
+export function anPlusBValid(selector: string): boolean {
+  const lower = selector.toLowerCase();
+  let at = lower.indexOf(':nth-');
+  while (at >= 0) {
+    const m = /^:nth-(?:last-)?(child|of-type)\(/.exec(lower.slice(at));
+    if (m) {
+      const open = at + m[0].length - 1;
+      const close = componentEnd(selector, open);
+      const arg = selector.slice(open + 1, close - 1);
+      // `of` after white space, and before anything that goes on no name:
+      // `2 of.a` and `2 of/* c */p` as much as `2 of p`
+      const parts = m[1] === 'child' ? arg.split(/\s+of(?![\w\\-])/i) : [arg];
+      if (!AN_PLUS_B.test(parts[0].trim())) return false;
+      if (parts.length > 1 && !parts.slice(1).join(' of ').trim()) return false;
+    }
+    at = lower.indexOf(':nth-', at + 5);
+  }
+  return true;
 }
 
 /** Whether a `:has()` holds another, which no selector may (Selectors 4,
@@ -3420,6 +3459,17 @@ function hasInHas(selector: string): boolean {
 
 /** A pseudo-element in a selector, legacy single-colon ones as well. */
 const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)\b/i;
+
+/** Whether a selector names a pseudo-element (`PSEUDO_ELEMENT`), outside
+ *  its strings and attribute selectors: `[data-x="::"]` names none. */
+function namesPseudoElement(selector: string): boolean {
+  return PSEUDO_ELEMENT.test(
+    selector.replace(
+      /\[(?:[^\]"'\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')*\]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g,
+      '[]',
+    ),
+  );
+}
 
 /** Whether a selector has a `&` outside its strings and escapes. */
 function hasNesting(selector: string): boolean {
