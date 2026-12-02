@@ -138,7 +138,7 @@ test('a point over a captured element is what is behind it, or the transition ov
   page.result.unmount();
 });
 
-test("a group follows its new element where a script turns it after the transition started", async () => {
+test('a group follows its new element where a script turns it after the transition started', async () => {
   // its group is placed where the element is at each rendering (7.8), not
   // where it was captured, where no animation of the group's says
   // otherwise (WPT's new-content-transform-change-001)
