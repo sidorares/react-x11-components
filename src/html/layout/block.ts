@@ -2650,6 +2650,7 @@ function collapsedTopMargin(
   floats: FloatContext | null = null,
   y = 0,
   pending: MarginStrut = NO_MARGIN,
+  ctx?: LayoutContext,
 ): MarginStrut {
   floatsPassed = false;
   floatsLeft = 0;
@@ -2659,7 +2660,60 @@ function collapsedTopMargin(
   walkFloats = floats;
   walkY = y;
   walkPending = pending;
+  walkCtx = ctx;
   return absorbChildren(box, containingWidth, marginStrut(box.marginTop));
+}
+
+/** What the walk measures a box of an intrinsic width with, where it has
+ *  one (`walkWidth`). */
+let walkCtx: LayoutContext | undefined;
+
+/**
+ * The border-box width the walk lays a box's children out in. A width of
+ * its content's — `fit-content` and its kin — is its content's, which a
+ * percentage of its children's padding is of: taken as the room, a child
+ * `padding-top: 100%` in a `width: fit-content` box of no content stopped
+ * the margin that collapses through it to 0px wide, so a block that clears
+ * a float took clearance it is past without (WPT's
+ * float-clearance-with-margin-collapse-and-fit-content-and-padding-percentage).
+ * Measuring it lays out what it holds, which walks margins too, so the
+ * walk's state is put back after.
+ */
+function walkWidth(at: Box, width: number): number {
+  const style = at.style;
+  if (
+    !walkCtx ||
+    style.width !== AUTO ||
+    !(style.widthKeyword || fitsContent(at))
+  ) {
+    return blockWidth(at, width);
+  }
+  const held = [
+    floatsPassed,
+    floatsLeft,
+    floatsRight,
+    passedLeft,
+    passedRight,
+    walkFloats,
+    walkY,
+    walkPending,
+    walkCtx,
+  ] as const;
+  try {
+    return blockWidth(at, width, width, walkCtx);
+  } finally {
+    [
+      floatsPassed,
+      floatsLeft,
+      floatsRight,
+      passedLeft,
+      passedRight,
+      walkFloats,
+      walkY,
+      walkPending,
+      walkCtx,
+    ] = held;
+  }
 }
 
 /** Whether the last `absorbChildren` went through every child in flow of
@@ -2740,7 +2794,7 @@ function absorbInto(at: Box, width: number, margin: MarginStrut): MarginStrut {
         whole = false;
         break;
       }
-      inner = Math.max(0, blockWidth(at, width) - at.horizontalExtra);
+      inner = Math.max(0, walkWidth(at, width) - at.horizontalExtra);
     }
     if (floated) {
       passFloat(child, inner);
@@ -3307,7 +3361,7 @@ function layoutChildren(
     if (absorbed !== 0 && !(open ??= topOpen(box))) absorbed = 0;
     let top = absorbed
       ? NO_MARGIN
-      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin);
+      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin, ctx);
     if (trimStart) {
       // the walk still marks what it took, which no layout adds again
       top = NO_MARGIN;
