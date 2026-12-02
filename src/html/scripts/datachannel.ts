@@ -34,8 +34,8 @@ export interface DataChannelsDeps {
   /** An `RTCErrorEvent` named `error`, for a channel that failed: made by
    *  `webrtc.ts`, which is installed after this. */
   errorEvent(detail: unknown, message: string): unknown;
-  /** Runs `fn` in a task of its own, after this one. */
-  later(fn: () => void): void;
+  /** Which task the page is in: one more at each entry the host makes. */
+  task(): number;
 }
 
 /** What `webrtc.ts` reaches data channels through. A connection is its
@@ -397,16 +397,16 @@ export function installDataChannels(
       binaryType: 'arraybuffer',
       opened: false,
       // a channel may be handed to a worker until the task that made it
-      // ends (WebRTC 1.0, 6.2, [[IsTransferable]])
+      // ends (WebRTC 1.0, 6.2, [[IsTransferable]]): by the task, and not a
+      // timer, since the host's answer to `setLocalDescription` can be a
+      // task that comes before a timer of 0 does
       transferable: true,
+      madeIn: D.task(),
       maxMessage: null as number | null,
     };
     apply(wmSet, slots, [channel, s]);
     channels.set(host, s);
     stateOf(pc).channels.add(s);
-    D.later(() => {
-      s.transferable = false;
-    });
     return channel;
   };
 
@@ -642,7 +642,9 @@ export function installDataChannels(
     },
     transferable(channel: Any) {
       const s = slotOf(channel, 'channel');
-      return s.transferable && s.readyState !== 'closed';
+      return (
+        s.transferable && s.madeIn === D.task() && s.readyState !== 'closed'
+      );
     },
     transferData(channel: Any) {
       const s = slotOf(channel, 'channel');

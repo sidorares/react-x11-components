@@ -3075,6 +3075,8 @@ what nothing around it declares. `document.evaluate`, `XPathEvaluator` and
 with the page's resolver asked for each prefix as the expression is compiled, not
 as it runs. `innerHTML` reads and writes XML in an XML document, a `SyntaxError`
 where what it is given is not well-formed, and XSLT is not here.
+`setHTMLUnsafe` and `setHTML` read HTML in any document, as HTML's fragment
+parsing algorithm is theirs whatever the document is.
 
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
