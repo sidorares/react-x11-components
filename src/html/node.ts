@@ -115,6 +115,7 @@ import {
   scriptTypeOf,
   scriptUrlOf,
   styleGateOf,
+  isMove,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -16064,14 +16065,16 @@ export class HtmlViewNode extends Node {
    * document does (CSS Transitions 1, 3; CSS Animations 1, 3) — a transition
    * of an element moved to another parent goes straight to its end. Noted
    * by the style the tree has for it (`_movedOut`), so the mark is gone once
-   * the element has been styled again.
+   * the element has been styled again. What a move takes out (`moveBefore`,
+   * DOM 4.2.3, `isMove`) is no such element: it keeps what it was running.
    */
   private _takenOut(changes: readonly HtmlChange[]): void {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
     for (const change of changes) {
-      if (change.type !== 'childList') continue;
+      // a move (`moveBefore`) keeps them, where it puts the node
+      if (change.type !== 'childList' || isMove(change)) continue;
       for (const node of change.removedNodes) {
         if (!isElement(node)) continue;
         const stack: Element[] = [node];
