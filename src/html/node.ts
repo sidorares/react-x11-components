@@ -13167,7 +13167,7 @@ export class HtmlViewNode extends Node {
       }
       const was = this._autoStates.get(el);
       if (initial && was !== undefined) continue;
-      const skipped = !this._relevantToUser(el, scroll, width, height);
+      const skipped = !this._relevantToUser(el, box, scroll, width, height);
       if (was === skipped) continue;
       this._autoStates.set(el, skipped);
       this._autoEvents.push({ el, skipped });
@@ -13181,6 +13181,7 @@ export class HtmlViewNode extends Node {
    *  (`_relevanceMoved`). */
   private _relevantToUser(
     el: Element,
+    box: Box,
     scroll: { x: number; y: number },
     width: number,
     height: number,
@@ -13195,8 +13196,13 @@ export class HtmlViewNode extends Node {
     const selected = this._pageSelection;
     if (selected && (within(selected.sc) || within(selected.ec))) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
-    const rect = this._rectOf(el);
-    if (!rect) return false;
+    const drawn = this._rectOf(el);
+    if (!drawn) return false;
+    // what it paints reaches its overflow clip edge, paint containment
+    // being the clip, which is how far Blink measures it from
+    // (`kUseOverflowClipEdge`): an `overflow-clip-margin` that reaches the
+    // viewport from far off makes it relevant
+    const rect = toClipEdge(drawn, box);
     const top = scroll.y - height / 2;
     const bottom = scroll.y + height * 1.5;
     const left = scroll.x - width / 2;
@@ -27699,6 +27705,33 @@ function rootOf(node: AnyNode): AnyNode {
   let at = node;
   while (at.parent) at = at.parent;
   return at;
+}
+
+/**
+ * A rect of a box's grown to the box's overflow clip edge where that is
+ * past it: the edge `overflow-clip-margin` names moved out by its length
+ * (CSS Overflow 4, 3.2), each side as far out as it reaches.
+ */
+function toClipEdge(rect: Rect, box: Box): Rect {
+  const style = box.style;
+  const margin = style.overflowClipMargin;
+  if (!(margin > 0)) return rect;
+  const inset = (border: number, pad: number): number =>
+    style.overflowClipBox === 'border-box'
+      ? 0
+      : style.overflowClipBox === 'content-box'
+        ? border + pad
+        : border;
+  const t = Math.max(0, margin - inset(box.borderTop, box.padTop));
+  const r = Math.max(0, margin - inset(box.borderRight, box.padRight));
+  const b = Math.max(0, margin - inset(box.borderBottom, box.padBottom));
+  const l = Math.max(0, margin - inset(box.borderLeft, box.padLeft));
+  return {
+    x: rect.x - l,
+    y: rect.y - t,
+    width: rect.width + l + r,
+    height: rect.height + t + b,
+  };
 }
 
 /** The node at the top of what holds `node`, out through each shadow root

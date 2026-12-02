@@ -1238,6 +1238,22 @@ test('content-visibility: auto skips what it holds far from the viewport, and la
   );
 });
 
+test('content-visibility: auto far from the viewport is relevant where its overflow-clip-margin reaches it, as Blink measures it from its clip edge', async () => {
+  // WPT's overflow-clip-margin-007 and -012: paint containment clips at
+  // the overflow clip edge, which is where what it paints can reach
+  const { node } = await render(
+    '<style>body{margin:0}.cv{content-visibility:auto;' +
+      'contain-intrinsic-size:50px 100px}i{display:block;height:10px}' +
+      '.spacer{height:3000px}#reach{overflow-clip-margin:2950px}</style>' +
+      '<div class="spacer"></div>' +
+      '<div id="far" class="cv"><i></i></div>' +
+      '<div id="reach" class="cv"><i></i></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'far').height, 100, 'skipped');
+  assert.strictEqual(boxOf(el, 'reach').height, 10, 'laid out');
+});
+
 scriptTest(
   'contain-intrinsic-size: auto stands for the last remembered size under size containment',
   async () => {
