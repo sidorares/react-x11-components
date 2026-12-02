@@ -25147,6 +25147,9 @@ function deepestAt(
     bounds: Rect | null,
   ): void => {
     const style = child.style;
+    // the flow it is in, which the inline box an inline box broke around it
+    // is painted in, wherever the block itself is layered (`BROKEN_BY`)
+    const flow = context;
     // What a `clip-path` cuts away of a box it cuts away of all the box
     // holds, whatever that is positioned from (CSS Masking 1, 5.1), and
     // nothing not drawn is under a pointer: a label a page hides for a
@@ -25229,7 +25232,12 @@ function deepestAt(
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
-    // box's, as Blink's block-in-inline and Gecko's anonymous block have them
+    // box's, as Blink's block-in-inline and Gecko's anonymous block have them.
+    // That fragment is painted in the flow the inline box is in, where the
+    // block may be painted in a layer under it: a block `z-index: -1` in a
+    // link took the link's place under the pointer with the layer's order,
+    // and the section around them was hit instead (WPT's css/CSS2/
+    // normal-flow/block-in-inline-hittest-relpos-zindex)
     const broken = clipped.length === 0 ? BROKEN_BY.get(child) : undefined;
     const around = child.parent;
     if (
@@ -25243,7 +25251,7 @@ function deepestAt(
       take(
         broken.el,
         broken.style,
-        [...context, HIT_BLOCK],
+        [...(broken.style.position === 'static' ? flow : context), HIT_BLOCK],
         false,
         null,
         broken,
