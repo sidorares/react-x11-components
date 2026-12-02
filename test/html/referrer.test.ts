@@ -64,6 +64,19 @@ test("a header's last policy it knows is the one, and a meta's old words are rea
     'unsafe-url',
   );
   assert.equal(referrerPolicyOfHeaders([['referrer-policy', 'nonsense']]), '');
+  // a member that is no token fails the whole list, every field of it
+  // (WPT referrer-policy/generic/multiple-headers-one-invalid)
+  assert.equal(
+    referrerPolicyOfHeaders([
+      ['Referrer-Policy', 'origin'],
+      ['Referrer-Policy', 'origin no-referrer'],
+    ]),
+    '',
+  );
+  assert.equal(
+    referrerPolicyOfHeaders([['referrer-policy', ' , origin ,']]),
+    'origin',
+  );
   assert.equal(referrerPolicyOfMeta(' Never '), 'no-referrer');
   assert.equal(referrerPolicyOfMeta('always'), 'unsafe-url');
   assert.equal(
