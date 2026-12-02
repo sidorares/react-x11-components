@@ -1941,6 +1941,14 @@ are load-bearing.
   percentage, a baseline it should see. `row-reverse`, `column-reverse`, `rtl`
   and anything that wraps are Yoga's, and are rare enough to stay so.
 
+**An item Yoga set at its flex box's far side ends where the box does**
+(`flushFar`). Yoga's lengths are float32s and the box's float64s, so the
+last item of a `space-between` line in a box `width: 40.1px` ended at
+40.099998474121094, a hair short of the box, which a page reads back.
+Its near side is 0 to both, so only the far side is moved, and only an
+item whose far side Yoga put there: **anything new that places an item
+from Yoga's answer goes through `placeItems`**, or it ends short.
+
 **Along such a line of a row, what Yoga is asked before the line settles
 is its widths** (`Laid.sizing`): the measure answers a height from what
 the item has rather than laying it out (`sizingHeight`), and once
