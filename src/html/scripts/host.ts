@@ -12362,16 +12362,15 @@ export class DomHost {
    *  left, and one written as no selector takes it is a syntax error
    *  (`highlightSelectorValid`). */
   private _withoutHighlights(given: string): string | null {
+    // asked before what ends in a pseudo-element is let go of, which
+    // `::highlight(foo)::after` does, and is no selector
+    const valid = highlightSelectorValid(given);
+    if (valid === false) {
+      throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
+    }
     const selector = withoutPseudoElements(given);
     if (selector === null) return null;
-    const valid = highlightSelectorValid(selector);
     if (valid === null) return selector;
-    if (!valid) {
-      throw new DomError(
-        'SyntaxError',
-        `'${selector}' is not a valid selector.`,
-      );
-    }
     const rest = withoutHighlights(selector);
     return rest.length ? rest.join(', ') : null;
   }
