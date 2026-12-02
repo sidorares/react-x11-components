@@ -1111,6 +1111,38 @@ metric(
   },
 );
 
+metric(
+  "a combined cell at a vertical line's ends draws nothing of its text on its side past them",
+  async () => {
+    // the controls an override stands for make the line one with something
+    // on its side, which the clip that reaches past the line's ends draws;
+    // the cell there took what is past them with it, as a line of upright
+    // cells alone draws nothing on its side at all
+    const { result, node } = await render(
+      PAGE +
+        '<style>div{display:inline-block;vertical-align:top;' +
+        'writing-mode:vertical-rl;font:40px sans-serif;width:60px;' +
+        'height:60px}span{text-combine-upright:all}' +
+        '.o{direction:rtl;unicode-bidi:bidi-override}</style>' +
+        '<div id="a"><span class="o">1111</span></div>' +
+        '<div id="b"><span>1111</span></div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = el as unknown as DrawnNode;
+    const drawn = (id: string) => {
+      const r = rectOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: abs.x + r.x,
+        y: abs.y + r.y,
+        width: r.width,
+        height: r.height,
+      });
+    };
+    assert.strictEqual(bytesApart(await drawn('a'), await drawn('b')), 0);
+  },
+);
+
 /** The ink a document of one vertical element draws, about the box. */
 async function inkOf(
   source: string,

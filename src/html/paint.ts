@@ -19716,6 +19716,10 @@ function paintLinePart(
   }
 }
 
+/** How near a line's end an upright cell is at that end (`drawSideways`):
+ *  a bidi control before it takes no room. */
+const CELL_AT_END = 0.5;
+
 /**
  * A layout of a vertical line's text without the characters it sets
  * upright (`paintUpright`): drawn whole, clipped to the runs it turns on
@@ -19752,13 +19756,22 @@ function drawSideways(
     const height = bottom - top;
     // and along it, past its ends as far: only an upright cell is cut
     // out, and a clip's edge where a glyph meets the line's start, a
-    // fraction of a pixel into it, cut that glyph's first row there
-    let from = x + line.x - reach;
+    // fraction of a pixel into it, cut that glyph's first row there. A
+    // cell at either end takes what is past that end with it: what the
+    // line draws there on its side is the cell's own text, which a
+    // combination's spacing can set past its em
+    const start = x + line.x;
+    const stop = start + Math.max(line.width, line.advance ?? 0);
+    let from = start - reach;
     for (const cell of cells[i]) {
-      if (x + cell.x > from) ctx.rect(from, top, x + cell.x - from, height);
-      from = Math.max(from, x + cell.x + cell.width);
+      let left = x + cell.x;
+      let right = left + cell.width;
+      if (left <= start + CELL_AT_END) left = start - reach;
+      if (right >= stop - CELL_AT_END) right = stop + reach;
+      if (left > from) ctx.rect(from, top, left - from, height);
+      from = Math.max(from, right);
     }
-    const end = x + line.x + Math.max(line.width, line.advance ?? 0) + reach;
+    const end = stop + reach;
     if (end > from) ctx.rect(from, top, end - from, height);
   }
   ctx.clip();
