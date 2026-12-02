@@ -14777,6 +14777,7 @@ export function installDom(
   // what Chromium's link types are (HTML 4.6.7)
   const LINK_TYPES = [
     'alternate',
+    'compression-dictionary',
     'dns-prefetch',
     'expect',
     'icon',
