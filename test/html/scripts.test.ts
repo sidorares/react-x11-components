@@ -11855,6 +11855,37 @@ test('a page that changes its history in a burst is held to 200 changes in 10 se
   );
 });
 
+test("a scriptless frame's view hears the fragment its document goes to, which :target follows", async () => {
+  // HTML 7.4.2.3.3: a fragment navigation changes the document's target
+  // element, and a frame's document with no realm of its own is drawn by a
+  // view of its own, which only the host can tell (`viewFragmentShown`):
+  // its boxes are laid out by its `:target`, as a snap container in it
+  // lines up the target
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="frame.html#t" style="width: 300px; height: 300px"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var h = function (id) { return d.getElementById(id).getBoundingClientRect().height; };' +
+      '  var seen = [h("t"), h("u")];' +
+      '  d.location.hash = "u"; seen.push(h("t"), h("u"));' +
+      '  d.location.hash = ""; seen.push(h("t"), h("u"));' +
+      '  document.getElementById("out").textContent = seen.join("|"); };' +
+      '</script>',
+    {
+      'frame.html#t':
+        '<style>p { margin: 0; height: 10px } p:target { height: 30px }' +
+        '</style><p id="t">t</p><p id="u">u</p>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
@@ -24682,37 +24713,6 @@ test('a scriptless frame is scrolled to its fragment, its scroll-margin taken of
     page = text('page', 'out');
   }
   assert.equal(page, '0|80|80', logs.join('\n'));
-});
-
-test("a scriptless frame's view hears the fragment its document goes to, which :target follows", async () => {
-  // HTML 7.4.2.3.3: a fragment navigation changes the document's target
-  // element, and a frame's document with no realm of its own is drawn by a
-  // view of its own, which only the host can tell (`viewFragmentShown`):
-  // its boxes are laid out by its `:target`, as a snap container in it
-  // lines up the target
-  const { text, logs } = await hostedFrames(
-    '<iframe id="f" src="frame.html#t" style="width: 300px; height: 300px"></iframe>' +
-      '<p id="out"></p><script>' +
-      'var f = document.getElementById("f");' +
-      'f.onload = function () { var d = f.contentDocument;' +
-      '  var h = function (id) { return d.getElementById(id).getBoundingClientRect().height; };' +
-      '  var seen = [h("t"), h("u")];' +
-      '  d.location.hash = "u"; seen.push(h("t"), h("u"));' +
-      '  d.location.hash = ""; seen.push(h("t"), h("u"));' +
-      '  document.getElementById("out").textContent = seen.join("|"); };' +
-      '</script>',
-    {
-      'frame.html#t':
-        '<style>p { margin: 0; height: 10px } p:target { height: 30px }' +
-        '</style><p id="t">t</p><p id="u">u</p>',
-    },
-    true,
-  );
-  const page = await until(
-    () => text('page', 'out'),
-    (t) => t !== '',
-  );
-  assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
 test("a scriptless frame's root scrolls as its frame's viewport, which starts at its scroll-initial-target", async () => {
