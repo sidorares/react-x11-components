@@ -17728,39 +17728,44 @@ export function installDom(
       }
       if (firingSubmission.has(this)) return;
       // what its `submit` listeners submit gives way to its own submission
-      holdingSubmissions(this, () => this._requestSubmit(submitter));
-    }
-    _requestSubmit(submitter: Any): void {
-      const id = submitter ? idOf(submitter) : 0;
-      firingSubmission.add(this);
-      let go: boolean;
+      const held = holdSubmissions(this);
       try {
-        // each control that is not valid is told so first, in tree order
-        // (HTML 4.10.21.3, "interactively validate the constraints"), and
-        // the host then shows the user what is wrong
-        const validating =
-          !this.hasAttribute('novalidate') &&
-          !submitter?.hasAttribute?.('formnovalidate');
-        let wrong = false;
-        if (validating) {
-          for (const el of Array.from(this.elements as Any[])) {
-            if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
-              wrong = true;
+        const id = submitter ? idOf(submitter) : 0;
+        firingSubmission.add(this);
+        let go: boolean;
+        try {
+          // each control that is not valid is told so first, in tree order
+          // (HTML 4.10.21.3, "interactively validate the constraints"), and
+          // the host then shows the user what is wrong
+          const validating =
+            !this.hasAttribute('novalidate') &&
+            !submitter?.hasAttribute?.('formnovalidate');
+          let wrong = false;
+          if (validating) {
+            for (const el of Array.from(this.elements as Any[])) {
+              if (
+                typeof el.checkValidity === 'function' &&
+                !el.checkValidity()
+              ) {
+                wrong = true;
+              }
             }
           }
+          if (!call('validate', this._id, id, true) || wrong) return;
+          const ev = new SubmitEvent('submit', {
+            bubbles: true,
+            cancelable: true,
+            submitter: submitter ?? null,
+          });
+          ev.isTrusted = true;
+          go = dispatch(this, ev);
+        } finally {
+          firingSubmission.delete(this);
         }
-        if (!call('validate', this._id, id, true) || wrong) return;
-        const ev = new SubmitEvent('submit', {
-          bubbles: true,
-          cancelable: true,
-          submitter: submitter ?? null,
-        });
-        ev.isTrusted = true;
-        go = dispatch(this, ev);
+        if (go) submitForm(this, submitter ?? null, false);
       } finally {
-        firingSubmission.delete(this);
+        releaseSubmissions(held);
       }
-      if (go) submitForm(this, submitter ?? null, false);
     }
     reset(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
@@ -28950,139 +28955,144 @@ export function installDom(
    *  one, a label's click on its control, and the rest — a link followed,
    *  a button pressed, a summary opening its details — the host's. A click
    *  on a form's control holds what the form submits until it is over
-   *  (`holdingSubmissions`), so its own submission takes the place of one
+   *  (`holdSubmissions`), so its own submission takes the place of one
    *  its listeners made. */
-  const activated = (target: Any, event: Any): boolean =>
-    holdingSubmissions(
+  const activated = (target: Any, event: Any): boolean => {
+    // inline, with no frame of its own, which would stand between a page's
+    // listener and the page's `click()` in an error's stack
+    const held = holdSubmissions(
       target instanceof HTMLInputElement || target instanceof HTMLButtonElement
         ? target.form
         : null,
-      () => activatedNow(target, event),
     );
-  const activatedNow = (target: Any, event: Any): boolean => {
-    const input = target instanceof HTMLInputElement ? target : null;
-    const checkable =
-      input &&
-      (input.type === 'checkbox' || input.type === 'radio') &&
-      !isDisabled(input);
-    const was = checkable ? input.checked : false;
-    // a box's click settles it, and a cancelled one leaves it as it was
-    // (HTML 4.10.5.1.15)
-    const mixed = checkable && input.type === 'checkbox' && input.indeterminate;
-    const radioWas: Any[] =
-      checkable && input.type === 'radio' && input.name
-        ? (Array.from(
-            document.querySelectorAll(
-              `input[type=radio][name="${cssEscape(input.name)}"]`,
-            ),
-          ).filter((r: Any) => r.checked && r.form === input.form) as Any[])
-        : [];
-    if (checkable) {
-      if (input.type === 'checkbox') {
-        input.indeterminate = false;
-        input.checked = !was;
-      } else input.checked = true;
-    }
-    const go = dispatch(target, event);
-    // a box a listener made something else activates as what it is now
-    // (HTML 4.10.5.5: an input's activation behavior is its state's as it
-    // runs), a submit button submitting its form, and is no box's to tell
-    // of a change
-    const stillCheckable =
-      checkable && (input.type === 'checkbox' || input.type === 'radio');
-    if (checkable && (!go || stillCheckable)) {
-      if (!go) {
-        input.checked = was;
-        if (mixed) input.indeterminate = true;
-        for (const r of radioWas) r.checked = true;
-      } else if (input.type === 'checkbox' || !was) {
-        const ev = new InputEvent('input', { bubbles: true, composed: true });
-        ev.isTrusted = true;
-        dispatch(input, ev);
-        const change = new Event('change', { bubbles: true });
-        change.isTrusted = true;
-        dispatch(input, change);
+    try {
+      const input = target instanceof HTMLInputElement ? target : null;
+      const checkable =
+        input &&
+        (input.type === 'checkbox' || input.type === 'radio') &&
+        !isDisabled(input);
+      const was = checkable ? input.checked : false;
+      // a box's click settles it, and a cancelled one leaves it as it was
+      // (HTML 4.10.5.1.15)
+      const mixed =
+        checkable && input.type === 'checkbox' && input.indeterminate;
+      const radioWas: Any[] =
+        checkable && input.type === 'radio' && input.name
+          ? (Array.from(
+              document.querySelectorAll(
+                `input[type=radio][name="${cssEscape(input.name)}"]`,
+              ),
+            ).filter((r: Any) => r.checked && r.form === input.form) as Any[])
+          : [];
+      if (checkable) {
+        if (input.type === 'checkbox') {
+          input.indeterminate = false;
+          input.checked = !was;
+        } else input.checked = true;
       }
-      return go;
-    }
-    if (!go) return false;
-    popoverActivation(target);
-    // a file input's picker, with a user's press or key behind it (HTML
-    // 6.5.5, "show the picker, if applicable"): what a page's own button
-    // calls `click()` for
-    if (input?.type === 'file') {
-      if (!isDisabled(input) && hasTransientActivation()) {
-        call('pickFiles', input._id);
-      }
-      return true;
-    }
-    // a submit button submits its form and a reset button resets it
-    // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
-    // moment ago is none `<Html>` has drawn yet
-    const role =
-      target instanceof HTMLButtonElement ||
-      (target instanceof HTMLInputElement &&
-        ['submit', 'image', 'reset'].includes(target.type))
-        ? target.type
-        : '';
-    if (role && !isDisabled(target)) {
-      const form = target.form;
-      if (form && role === 'reset') form.reset();
-      else if (form && role !== 'button') {
-        if (form.noValidate || target.hasAttribute('formnovalidate')) {
-          if (!firingSubmission.has(form)) {
-            const ev = new SubmitEvent('submit', {
-              bubbles: true,
-              cancelable: true,
-              submitter: target,
-            });
-            ev.isTrusted = true;
-            firingSubmission.add(form);
-            let go: boolean;
-            try {
-              go = dispatch(form, ev);
-            } finally {
-              firingSubmission.delete(form);
-            }
-            if (go) submitForm(form, target, false);
-          }
-        } else form.requestSubmit(target);
-      }
-      return true;
-    }
-    // the element whose activation it is: the target, or the nearest
-    // element around it that has one
-    for (let at: Any = target; at instanceof Element; at = at.parentNode) {
-      if (at instanceof HTMLLabelElement) {
-        const control = at.control;
-        if (control && control !== target && !control.contains(target)) {
-          control.click();
-          control.focus?.();
+      const go = dispatch(target, event);
+      // a box a listener made something else activates as what it is now
+      // (HTML 4.10.5.5: an input's activation behavior is its state's as it
+      // runs), a submit button submitting its form, and is no box's to tell
+      // of a change
+      const stillCheckable =
+        checkable && (input.type === 'checkbox' || input.type === 'radio');
+      if (checkable && (!go || stillCheckable)) {
+        if (!go) {
+          input.checked = was;
+          if (mixed) input.indeterminate = true;
+          for (const r of radioWas) r.checked = true;
+        } else if (input.type === 'checkbox' || !was) {
+          const ev = new InputEvent('input', { bubbles: true, composed: true });
+          ev.isTrusted = true;
+          dispatch(input, ev);
+          const change = new Event('change', { bubbles: true });
+          change.isTrusted = true;
+          dispatch(input, change);
         }
-        break;
+        return go;
       }
-      if (
-        (at instanceof HTMLAnchorElement ||
+      if (!go) return false;
+      popoverActivation(target);
+      // a file input's picker, with a user's press or key behind it (HTML
+      // 6.5.5, "show the picker, if applicable"): what a page's own button
+      // calls `click()` for
+      if (input?.type === 'file') {
+        if (!isDisabled(input) && hasTransientActivation()) {
+          call('pickFiles', input._id);
+        }
+        return true;
+      }
+      // a submit button submits its form and a reset button resets it
+      // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
+      // moment ago is none `<Html>` has drawn yet
+      const role =
+        target instanceof HTMLButtonElement ||
+        (target instanceof HTMLInputElement &&
+          ['submit', 'image', 'reset'].includes(target.type))
+          ? target.type
+          : '';
+      if (role && !isDisabled(target)) {
+        const form = target.form;
+        if (form && role === 'reset') form.reset();
+        else if (form && role !== 'button') {
+          if (form.noValidate || target.hasAttribute('formnovalidate')) {
+            if (!firingSubmission.has(form)) {
+              const ev = new SubmitEvent('submit', {
+                bubbles: true,
+                cancelable: true,
+                submitter: target,
+              });
+              ev.isTrusted = true;
+              firingSubmission.add(form);
+              let go: boolean;
+              try {
+                go = dispatch(form, ev);
+              } finally {
+                firingSubmission.delete(form);
+              }
+              if (go) submitForm(form, target, false);
+            }
+          } else form.requestSubmit(target);
+        }
+        return true;
+      }
+      // the element whose activation it is: the target, or the nearest
+      // element around it that has one
+      for (let at: Any = target; at instanceof Element; at = at.parentNode) {
+        if (at instanceof HTMLLabelElement) {
+          const control = at.control;
+          if (control && control !== target && !control.contains(target)) {
+            control.click();
+            control.focus?.();
+          }
+          break;
+        }
+        if (
+          (at instanceof HTMLAnchorElement ||
+            at instanceof HTMLAreaElement ||
+            at instanceof SVGAElement ||
+            at instanceof MathMLAnchorElement) &&
+          !followLink(at, false)
+        ) {
+          break;
+        }
+        if (call('activate', at._id)) break;
+        if (
+          at instanceof HTMLAnchorElement ||
           at instanceof HTMLAreaElement ||
           at instanceof SVGAElement ||
-          at instanceof MathMLAnchorElement) &&
-        !followLink(at, false)
-      ) {
-        break;
+          at instanceof MathMLAnchorElement ||
+          at instanceof HTMLButtonElement ||
+          at instanceof HTMLInputElement
+        ) {
+          break;
+        }
       }
-      if (call('activate', at._id)) break;
-      if (
-        at instanceof HTMLAnchorElement ||
-        at instanceof HTMLAreaElement ||
-        at instanceof SVGAElement ||
-        at instanceof MathMLAnchorElement ||
-        at instanceof HTMLButtonElement ||
-        at instanceof HTMLInputElement
-      ) {
-        break;
-      }
+      return true;
+    } finally {
+      releaseSubmissions(held);
     }
-    return true;
   };
 
   // --- the document's fonts -------------------------------------------------------
@@ -49456,17 +49466,21 @@ export function installDom(
    *  same one, as in every engine (WPT's
    *  `form-double-submit-to-different-origin-frame`). */
   const heldSubmissions = new Map<number, (() => void) | null>();
-  const holdingSubmissions = <T>(form: Any, run: () => T): T => {
+  /** Hold a form's submissions, where nothing holds them yet: its id, to
+   *  hand `releaseSubmissions` as what held them ends. */
+  const holdSubmissions = (form: Any): number | undefined => {
     const id: number | undefined = form?._id;
-    if (id === undefined || heldSubmissions.has(id)) return run();
+    if (id === undefined || heldSubmissions.has(id)) return undefined;
     heldSubmissions.set(id, null);
-    try {
-      return run();
-    } finally {
-      const held = heldSubmissions.get(id);
-      heldSubmissions.delete(id);
-      held?.();
-    }
+    return id;
+  };
+  /** What `holdSubmissions` held, let go: the last submission made, which
+   *  goes now. */
+  const releaseSubmissions = (id: number | undefined): void => {
+    if (id === undefined || !heldSubmissions.has(id)) return;
+    const held = heldSubmissions.get(id);
+    heldSubmissions.delete(id);
+    held?.();
   };
   const submitForm = (
     form: Any,

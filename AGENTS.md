@@ -4657,7 +4657,7 @@ so does that navigable's navigation to another document by anything else, a
 `location` set among them. A form's plan for another navigable stands, as in
 every engine: one form aimed at three frames in turn navigates all three.
 And a click on a form's control, or its `requestSubmit()`, holds what the
-form submits until it is over (`holdingSubmissions`, by the form's id, since
+form submits until it is over (`holdSubmissions`, by the form's id, since
 what submits holds its wrapper or the proxy over it), the last held going as
 it ends: so a `submit()` in a click handler gives way to the button's own
 whatever frame each is aimed at. **Anything new that submits a form goes
