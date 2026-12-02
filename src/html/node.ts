@@ -23851,6 +23851,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.follow?.x !== q.follow?.x ||
       p.follow?.y !== q.follow?.y ||
       p.range?.key !== q.range?.key ||
+      p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
       !sameBare(p.bare, q.bare)
     ) {

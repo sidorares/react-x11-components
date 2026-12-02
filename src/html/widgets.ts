@@ -104,6 +104,7 @@ import {
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import { isSummaryOf, tabIndexOf } from './focus.js';
 import { RangeWidget } from './range.js';
+import { SwitchWidget } from './switch.js';
 import { isDateFieldType } from './date-fields.js';
 import { DateField } from './date-picker.js';
 import { SB_AUTOMATIC, SB_FORMS } from './scripts/sandbox.js';
@@ -1501,6 +1502,19 @@ function renderControl(
   let widget: ReactNode;
   switch (rect.kind) {
     case 'checkbox':
+      if (rect.switchFlow) {
+        widget = h(SwitchWidget, {
+          element: el,
+          disabled,
+          flow: rect.switchFlow,
+          size: { width, height },
+          ...order,
+          ...(name && { 'aria-label': name }),
+          cursor,
+          onClick: () => ctx.setChecked(el, attr(el, 'checked') === undefined),
+        });
+        break;
+      }
       widget = h(Checkbox, {
         checked: attr(el, 'checked') !== undefined,
         disabled,

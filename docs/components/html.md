@@ -11373,6 +11373,20 @@ input and a colour well have no native look to give way: a file input's
 edges are the page's and its widget is in its content box, and a colour
 well is drawn by the document either way.
 
+**A checkbox with a `switch` attribute is a switch** (HTML 4.10.5.1.15): a
+track along its line, as thick as a checkbox and about twice as long, with
+its thumb at the inline start where it is off and at the end where it is
+on.
+The start is its own writing mode's and direction's, so a switch in a
+right-to-left line is off with its thumb at the right, and one in a
+vertical writing mode runs down the page, as in Safari.
+The track is the palette's border where it is off and its accent where it
+is on, and a disabled switch is faded, so each of the eight states is a
+look of its own.
+It is drawn here and not by core's `<Switch>`, which runs across alone and
+draws a disabled switch the same whether it is on or off.
+At `appearance: none` it is the page's box, as a checkbox is.
+
 **A page reads a control's border and ground as the web's.** A control the
 palette draws has the palette's border and ground in its style, none and
 transparent, which is how its box comes to the widget's size. Its

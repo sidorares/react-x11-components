@@ -171,6 +171,14 @@ export interface ControlRect {
   /** A `<meter>`'s or a `<progress>`'s: how full it is (`gaugeOf`). */
   gauge?: Gauge;
   /**
+   * A checkbox's with a `switch` attribute (HTML 4.10.5.1.15): the way its
+   * thumb goes as it is checked, from the inline start of its own writing
+   * mode and direction, as a gauge fills (`gaugeFlow`). A switch is drawn as
+   * a track with a thumb at the start where it is off and at the end where
+   * it is on.
+   */
+  switchFlow?: GaugeFlow;
+  /**
    * Set on a text field or a `<select>` whose own box the author styled —
    * gave it a border or a background (`styledField`). The document draws
    * that box, and the widget goes bare inside its content box, here, with
@@ -453,6 +461,9 @@ export function controlRectsOf(
     // no look of its own to give way, its edges are the page's in every
     // engine
     if (box.replaced === 'range') rect.range = rangeLook(box, scale, partOf);
+    if (box.replaced === 'checkbox' && isSwitch(box.el)) {
+      rect.switchFlow = gaugeFlow(box.style.writingMode, box.style.direction);
+    }
     if (box.replaced === 'gauge') {
       const flow = gaugeFlow(box.style.writingMode, box.style.direction);
       rect.gauge =
@@ -921,6 +932,15 @@ export function gaugeFlow(
   return reversed !== upward ? 'column-reverse' : 'column';
 }
 
+/** How long a switch's track is, in boxes of a checkbox: about Safari's. */
+const SWITCH_LENGTH = 1.8;
+
+/** Whether a checkbox is a switch: it has a `switch` attribute (HTML
+ *  4.10.5.1.15). */
+export function isSwitch(el: Element): boolean {
+  return attr(el, 'switch') !== undefined;
+}
+
 export function gaugeOf(el: Element): Gauge {
   const number = (name: string): number | null => {
     const raw = attr(el, name);
@@ -1003,6 +1023,11 @@ export function measureControl(
     case 'checkbox':
     case 'radio': {
       const box = Math.round(em * 0.95);
+      // a switch is a track along its line, its thumb as thick as a box
+      // (`isSwitch`), which `Builder._replaced` turns where it runs down
+      if (kind === 'checkbox' && isSwitch(el)) {
+        return { width: Math.round(box * SWITCH_LENGTH), height: box };
+      }
       return { width: box, height: box };
     }
     case 'button': {

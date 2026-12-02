@@ -2421,6 +2421,126 @@ metric(
 );
 
 metric(
+  'a switch is a track with its thumb at the start of its line where it is off, and each state is a look of its own',
+  async () => {
+    // A checkbox with a `switch` attribute (HTML 4.10.5.1.15), which was
+    // drawn as a checkbox: one off in a right-to-left line was what one
+    // off in a left-to-right line was, and WPT's
+    // input-checkbox-switch-states-* hold each state to a look of its own.
+    const states: [string, string][] = [
+      ['off', ''],
+      ['on', 'checked'],
+      ['offDis', 'disabled'],
+      ['onDis', 'checked disabled'],
+      ['rtl', 'dir=rtl'],
+      ['rtlOn', 'dir=rtl checked'],
+      ['rtlDis', 'dir=rtl disabled'],
+      ['rtlOnDis', 'dir=rtl checked disabled'],
+    ];
+    const { result, node } = await render(
+      '<style>body{margin:0} div{height:30px}</style>' +
+        states
+          .map(
+            ([id, attrs]) =>
+              `<div><input type=checkbox switch id=${id} ${attrs}></div>`,
+          )
+          .join('') +
+        '<div style="height:60px"><input type=checkbox switch id=down ' +
+        'style="writing-mode:vertical-lr"> <input type=checkbox switch ' +
+        'id=downRtl dir=rtl style="writing-mode:vertical-lr"></div>' +
+        '<div><input type=checkbox id=box></div>',
+    );
+    await act();
+    const el = view(node);
+    const at = (node as unknown as { abs: { x: number; y: number } }).abs;
+    const pixels = async (id: string) => {
+      const box = boxOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: at.x + Math.round(box.x),
+        y: at.y + Math.round(box.y),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+      });
+    };
+    const off = boxOf(el, 'off');
+    const square = boxOf(el, 'box');
+    assert.ok(
+      off.width > off.height * 1.5 && off.height === square.height,
+      `a track along its line, as thick as a checkbox: ${off.width}x${off.height}`,
+    );
+    const down = boxOf(el, 'down');
+    assert.deepStrictEqual(
+      [down.width, down.height],
+      [off.height, off.width],
+      'and down it in a vertical writing mode of its own',
+    );
+    // where the thumb is: the lighter end of the track, which is the
+    // palette's surface over its border or accent
+    const thumbAt = async (id: string) => {
+      const box = boxOf(el, id);
+      const px = await pixels(id);
+      const w = Math.round(box.width);
+      const h = Math.round(box.height);
+      const sum = (x: number, y: number) => {
+        const i = (y * w + x) * 4;
+        return px[i] + px[i + 1] + px[i + 2];
+      };
+      const mid = (n: number) => Math.floor(n / 2);
+      if (w > h) {
+        const a = sum(Math.floor(h / 2), mid(h));
+        const b = sum(w - 1 - Math.floor(h / 2), mid(h));
+        return a > b ? 'left' : 'right';
+      }
+      const a = sum(mid(w), Math.floor(w / 2));
+      const b = sum(mid(w), h - 1 - Math.floor(w / 2));
+      return a > b ? 'top' : 'bottom';
+    };
+    const sides: Record<string, string> = {};
+    for (const id of [...states.map(([id]) => id), 'down', 'downRtl']) {
+      sides[id] = await thumbAt(id);
+    }
+    assert.deepStrictEqual(sides, {
+      off: 'left',
+      on: 'right',
+      offDis: 'left',
+      onDis: 'right',
+      rtl: 'right',
+      rtlOn: 'left',
+      rtlDis: 'right',
+      rtlOnDis: 'left',
+      down: 'top',
+      downRtl: 'bottom',
+    });
+    const looks = new Map<string, string>();
+    for (const [id] of states) {
+      const look = Array.from(await pixels(id)).join(',');
+      const same = looks.get(look);
+      assert.ok(!same, `#${id} looks as #${same} does`);
+      looks.set(look, id);
+    }
+    // a press turns it on, and a script's change turns it back
+    const [widget] = screen.getAllByRole('switch') as DrawnNode[];
+    assert.strictEqual(
+      (widget as DrawnNode & Props).props['aria-checked'],
+      false,
+    );
+    await act(async () => {
+      fireEvent.click(widget);
+    });
+    await act();
+    assert.strictEqual(findById(el.document, 'off')!.attribs.checked, '');
+    assert.strictEqual(
+      (screen.getAllByRole('switch')[0] as DrawnNode & Props).props[
+        'aria-checked'
+      ],
+      true,
+      'and the widget shows it',
+    );
+    assert.strictEqual(await thumbAt('off'), 'right');
+  },
+);
+
+metric(
   'a box ticked restyles what tests it, and builds what is around it no more',
   async () => {
     type Internals = {
