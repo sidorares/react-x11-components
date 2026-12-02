@@ -8568,6 +8568,10 @@ as in all three browsers.
 A `clip-path` of a basic shape on such an element, from a rule, its `style` or
 the attribute, cuts it to the shape laid down in its reference box: its stroke
 box unless it names `fill-box` or `view-box`.
+In the attribute a bare number is a length in user units, as in a presentation
+attribute in all three browsers: `clip-path="inset(0 50 0 0)"` cuts 50 pixels,
+and so does the attribute on an `<svg>` the document lays out, whose
+`font-size`, `letter-spacing` and `word-spacing` attributes read the same way.
 Its `translate`, `rotate` and `scale` go before its `transform`, a `view-box`
 is the nearest `<svg>` it is in, and a `stroke-box` is its fill's box grown by
 half its stroke's width.
@@ -10988,10 +10992,12 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn in
-a pass of their own over the whole document, cut by the boxes that clip
-their container, so a box positioned over a container's edge is under its
-bar.
+a click, a link followed or an event of the page's. The bars are drawn at
+their container's place in the paint order, as Chrome draws them, cut by the
+boxes that clip it: over what it scrolls and the positioned boxes it holds,
+and under what is painted after it, a box positioned over its edge among it.
+A container in a positioned box that is no stacking context is painted with
+that box, and its bars with it, over the box's flow.
 
 **Scroll markers are built in phases: so far their boxes, where they go, and the buttons' boxes** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`

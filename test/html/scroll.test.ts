@@ -2009,6 +2009,31 @@ metric(
 );
 
 metric(
+  "a scroll container's bars in a positioned box are over what it scrolls and under what that box's layers paint after it",
+  async () => {
+    // a positioned box of z-index auto paints what it holds, the container
+    // among it, after its stacking context's flow, where the bars had
+    // gone: what the container scrolls was painted over them (WPT's
+    // anchor-scroll-chained-002, a scroller in a position: relative one)
+    const { result } = await renderScrolled(
+      '<style>body{margin:0}.s{overflow:auto;width:100px;height:100px}' +
+        '.tall{height:400px;background:#ff0000}</style>' +
+        '<div style="position:relative"><div class="s">' +
+        '<div class="tall"></div></div>' +
+        '<div style="position:absolute;left:0;top:0;width:100px;' +
+        'height:8px;background:#0000ff"></div></div>',
+      300,
+    );
+    await expectPixel(result.ctx, 95, 16, '#bf0000', {
+      message: 'the thumb over what it scrolls',
+    });
+    await expectPixel(result.ctx, 95, 4, '#0000ff', {
+      message: 'and under the box painted after it',
+    });
+  },
+);
+
+metric(
   "a page's rule hides a bar on the axis it names, and the other shows",
   async () => {
     const shown = async (rule: string) => {

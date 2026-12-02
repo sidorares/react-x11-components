@@ -18744,6 +18744,36 @@ metric(
 );
 
 metric(
+  "a highlight's underline leaves out the glyphs it crosses as the element's does, by the text's text-decoration-skip-ink",
+  async () => {
+    // WPT's custom-highlight-painting-019 and -text-decoration-001: the
+    // element's own underline broke under each descender, and the one a
+    // ::highlight() drew ran through them
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px serif } p { margin: 0 }' +
+        ' ::highlight(lines) { text-decoration: underline #008000 2px }' +
+        ' #r1, #r2 { text-decoration: underline #008000 2px }' +
+        ' #t2, #r2 { text-decoration-skip-ink: none }</style>' +
+        '<p id="t1">gypsy jumps</p><p id="r1">gypsy jumps</p>' +
+        '<p id="t2">gypsy jumps</p><p id="r2">gypsy jumps</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 11); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'cut by the glyphs');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'whole where none');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
   'a change that turns a ::highlight() rule on paints its text again in the new look',
   async () => {
     // the class tests only a highlight's rule, and restyles no element
