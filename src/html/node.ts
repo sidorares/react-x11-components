@@ -599,6 +599,7 @@ import {
   shownBy,
   sizedByContent,
   styledField,
+  textAreaContent,
 } from './controls.js';
 import {
   inertTest,
@@ -18277,6 +18278,37 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
+    let reachWidth = reach.width;
+    let reachHeight = reach.height;
+    // a text area's is what it holds, which its box holds none of: its
+    // lines, or its placeholder's, wrapped at its width, and a line where
+    // it holds nothing. One a vertical writing mode turns is measured as it
+    // was laid out, which is no width its lines wrap at.
+    const framed = !!this._tree?.vertical;
+    const turned = framed && turnedOnPage(box);
+    if (
+      box.replaced === 'textarea' &&
+      box.el &&
+      !(framed && turnedField(box))
+    ) {
+      const holds = textAreaContent(
+        box.el,
+        box.style,
+        this._fonts(),
+        this._deviceLook(),
+        this._scale,
+        this._partOf,
+        box.contentWidth,
+      );
+      reachWidth = Math.max(
+        reachWidth,
+        holds.width + box.padLeft + box.padRight,
+      );
+      reachHeight = Math.max(
+        reachHeight,
+        holds.height + box.padTop + box.padBottom,
+      );
+    }
     const top = box.y + box.captionTop;
     const border = {
       x: box.x,
@@ -18293,13 +18325,11 @@ export class HtmlViewNode extends Node {
     // in the page's axes where a frame of a vertical writing mode turns
     // the box's own, as `getBoundingClientRect` reads it: its borders on
     // the page's top and left, and its width the page's
-    const framed = !!this._tree?.vertical;
-    const turned = framed && turnedOnPage(box);
     const pageBorder = framed ? onPage(box, border) : border;
     const pagePadding = framed ? onPage(box, padding) : padding;
     return {
-      scrollWidth: (turned ? reach.height : reach.width) / s,
-      scrollHeight: (turned ? reach.width : reach.height) / s,
+      scrollWidth: (turned ? reachHeight : reachWidth) / s,
+      scrollHeight: (turned ? reachWidth : reachHeight) / s,
       width: pagePadding.width / s,
       height: pagePadding.height / s,
       top: (pagePadding.y - pageBorder.y) / s,

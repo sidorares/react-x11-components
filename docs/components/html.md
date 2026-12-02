@@ -4640,6 +4640,12 @@ the widget. The rest of what applies to a `::first-line`, and so to a
 shadow — is not drawn: core's `<textinput>` lays the hint out in the style
 it lays the value out in, and takes nothing else for it, so a rule that
 sets them sets the hint in the field's own font.
+A text area's `scrollWidth` and `scrollHeight` are what it holds: its
+lines, or its hint's, wrapped at its width where they wrap, and a line
+where it holds nothing, so one a page made a pixel tall still scrolls a
+line, and a hint of ten lines in a box of two scrolls.
+A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
+past a text area's side, and a field's scrolls nothing.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a

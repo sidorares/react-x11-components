@@ -1634,6 +1634,52 @@ test("field-sizing: content sets a placeholder in its ::placeholder's font, and 
   assert.ok(box('none').height < box('fixed').height, 'and not its size');
 });
 
+test("a text area scrolls what it holds: a line where it is empty, its placeholder's lines, and a placeholder kept whole past its side", async () => {
+  // WPT's textarea-scrollheight-empty.html, textarea-placeholder-scroll.html
+  // and placeholder-scroll.html: its scrolling area is its editor's, which
+  // its box, holding nothing the layout knows of, cannot say
+  const tenLines = Array.from({ length: 10 }, (_, i) => `line${i}`).join(
+    '&#10;',
+  );
+  const { node } = await render(
+    '<style>.nw::placeholder{white-space:nowrap}</style>' +
+      '<div><textarea id="flat" style="height:1px"></textarea>' +
+      '<textarea id="one" rows="1"></textarea></div>' +
+      `<div><textarea id="tall" rows="2" placeholder="${tenLines}"></textarea>` +
+      '<textarea id="short" rows="2" placeholder="one line"></textarea></div>' +
+      '<div><textarea id="kept" class="nw" ' +
+      'placeholder="something very very very very long"></textarea>' +
+      '<textarea id="wraps" ' +
+      'placeholder="something very very very very long"></textarea>' +
+      '<input id="field" class="nw" ' +
+      'placeholder="something very very very very long"></div>',
+  );
+  const el = view(node);
+  const box = (id: string) => el.clientBoxOf(findById(el.document, id)!)!;
+  assert.strictEqual(box('flat').height, 1, 'a pixel tall');
+  assert.strictEqual(
+    box('flat').scrollHeight,
+    box('one').scrollHeight,
+    'and a line to scroll',
+  );
+  assert.strictEqual(box('one').scrollHeight, box('one').height, 'its line');
+  assert.ok(
+    box('tall').scrollHeight > box('tall').height,
+    `ten lines in two: ${box('tall').scrollHeight} in ${box('tall').height}`,
+  );
+  assert.strictEqual(box('short').scrollHeight, box('short').height);
+  assert.ok(
+    box('kept').scrollWidth > box('kept').width,
+    `kept whole: ${box('kept').scrollWidth} in ${box('kept').width}`,
+  );
+  assert.strictEqual(box('wraps').scrollWidth, box('wraps').width, 'wraps');
+  assert.strictEqual(
+    box('field').scrollWidth,
+    box('field').width,
+    'a field scrolls nothing for it',
+  );
+});
+
 metric(
   'a field field-sizing: content sizes takes the size of what is typed in it, a script sets and the option chosen',
   async () => {
