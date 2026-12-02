@@ -640,7 +640,8 @@ export interface PaintOptions {
   noCanvas?: boolean;
   /** Fill the canvas in its scheme's `Canvas` colour under all of it: the
    *  root element's image in a view transition, which is opaque as a
-   *  browser's window is (CSS View Transitions 1, 3.5). */
+   *  browser's window is (CSS View Transitions 1, 3.5), but for a frame's
+   *  document, whose canvas is transparent. */
   groundCanvas?: boolean;
   /** The colour scheme of the element it is embedded in, where it is a
    *  frame's document (`groundScheme`). */

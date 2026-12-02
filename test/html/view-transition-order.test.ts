@@ -175,3 +175,32 @@ test('an element a live transition captured as its new state stays flattened onc
   assert.equal(await colourAt(page, 2, 2), '#00ff00');
   page.result.unmount();
 });
+
+test("a frame's view transition lets what is under the frame show where its document draws nothing", async () => {
+  // a frame's canvas is transparent, and so is its root's image: the root
+  // is no browser window, filled in its scheme's colour (WPT's
+  // transition-in-empty-iframe)
+  const inner =
+    '<style>body{margin:0}::view-transition-group(root){animation-duration:300s}</style>' +
+    '<script>onload=function(){document.startViewTransition().ready.then(function(){' +
+    'requestAnimationFrame(function(){parent.postMessage("ready","*");});});};</script>';
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none }
+       #under { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                background: #0000ff }
+       iframe { position: absolute; left: 0; top: 0; width: 120px; height: 100px;
+                border: 0 }
+     </style>
+     <div id="under"></div>
+     <script>
+       onmessage = function (e) { if (e.data === 'ready') console.log('ready'); };
+       var f = document.createElement('iframe');
+       f.srcdoc = ${JSON.stringify(inner).replace(/<\//g, '<\\/')};
+       document.body.appendChild(f);
+     </script>`,
+  );
+  await page.until('ready');
+  assert.equal(await colourAt(page, 50, 50), '#0000ff');
+  page.result.unmount();
+});
