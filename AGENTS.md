@@ -6592,7 +6592,13 @@ closes a way out a DOM binding opens by accident:
   (`_framesLoading`, `frameShowing`), when it is a replace, as every browser
   has it: **anything new that tells a frame's document has loaded keeps
   `_framesLoading` true until its `load` is told**, or a page that sends a
-  frame on from its `onload` pushes an entry.
+  frame on from its `onload` pushes an entry. **A step or a reload that loads
+  a frame's document again tells `navigateFrame` so** (`how`): an
+  `about:blank` takes the origin of the document that navigated it there
+  (`_blankInitiators`, HTML 7.4.2.2), and a step back to one is no such
+  navigation, so it keeps the origin it was made with (`_blankInitiated`).
+  Told as a navigation, a blank a page made was the origin of the frame that
+  called `history.back()`, and the page could not reach it.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
