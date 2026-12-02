@@ -102,6 +102,26 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
 
+test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
+  // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
+  // as well, which a size-contained canvas, of no natural size or ratio,
+  // is sized by (WPT's `css-flexbox/canvas-contain-size`)
+  const { node } = await render(
+    '<div style="display:flex;align-items:flex-start">' +
+      '<canvas id="a" width="20" height="20" style="contain:size;width:100px">' +
+      '</canvas></div>' +
+      '<div><canvas id="b" width="250" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>' +
+      '<div><canvas id="c" width="x" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>',
+  );
+  const el = view(node);
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => boxOf(el, id));
+  assert.deepStrictEqual([a.width, a.height], [100, 100], 'in a flex row');
+  assert.deepStrictEqual([b.width, b.height], [100, 40], 'in a block');
+  assert.strictEqual(c.height, 0, 'no ratio where an attribute is none');
+});
+
 metric('an image set display: block is a block', async () => {
   // mail writes `img { display: block }` to lose the gap under its images;
   // they stacked on one line as inline images, and one beside a float
