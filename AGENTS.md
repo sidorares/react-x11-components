@@ -2896,6 +2896,17 @@ a dedicated one's and a shared one's, went with the page's address as it
 was loaded and the default policy, whatever a `<meta>`, a header or
 `replaceState` said since.
 
+**A URL's credentials go beside the request, never in its URL**
+(`PageRequest.userinfo`, which `XMLHttpRequest` hands over from what
+`open()` was given): no `Request` takes a URL that has them, and no network
+seam is handed one. `_hops` sends them only where a 401 asks, once, as
+Fetch's authentication fetch does, and keeps what got past it as an
+authentication entry (`AUTH_ENTRIES`, in memory alone) that a request under
+the same directory with no credentials of its own sends from the start.
+**Anything new that sends a page's request with credentials of a URL hands
+them on as `userinfo`**, and a service worker hears none of them
+(`_forWorker`).
+
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
 goes through the application's seams — a script's source through
