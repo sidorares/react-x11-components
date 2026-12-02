@@ -717,6 +717,30 @@ interface Reach {
 }
 
 /**
+ * The out-of-flow boxes a box that clips holds that are positioned against
+ * something outside it, and so not clipped by it, each without what it
+ * holds. A walk of its children's lists: only an out-of-flow box asks
+ * where its containing block is.
+ */
+function unclippedIn(clipper: Box): Box[] {
+  let found: Box[] | null = null;
+  const stack: Box[] = [...clipper.children];
+  while (stack.length) {
+    const box = stack.pop()!;
+    if (box.kind === 'text' || box.kind === 'break') continue;
+    extentWalkedCount += 1;
+    if (box.outOfFlow && escapes(box, clipper)) {
+      (found ??= []).push(box);
+      continue;
+    }
+    for (const child of box.children) stack.push(child);
+  }
+  return found ?? NO_ESCAPERS;
+}
+
+const NO_ESCAPERS: Box[] = [];
+
+/**
  * How far `children` and `lines` reach, as CSS Overflow 3, 2.2's scrollable
  * overflow takes them, as Blink measures it: the in-flow children's margin
  * boxes, the boxes and lines in them, the out-of-flow boxes by their border
@@ -976,6 +1000,15 @@ function reachOf(
     // scroll lets show past its padding box, out to its overflow clip edge,
     // reaches the scroll container as what it holds would
     if (clipsOverflow(child)) {
+      // and what is in it positioned against something outside it is not
+      // cut by it (an overflow clip is of what has the box in its
+      // containing block chain), so it reaches as it would anywhere: an
+      // absolute box in a block `height: 0; overflow: hidden` scrolled its
+      // scroll container nowhere (WPT's position-absolute-under-non-
+      // containing-stacking-context)
+      for (const past of unclippedIn(child)) {
+        walk(past, outOfFlow, margins, dx, dy);
+      }
       const edge = clipEdgeOf(child);
       if (edge) {
         const inner = reachOf(

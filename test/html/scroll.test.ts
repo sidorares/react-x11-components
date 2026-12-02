@@ -2429,3 +2429,30 @@ test("a relatively offset item adds no padding past where its offset moved it, e
     assert.deepEqual([state.width, state.height], [80, 80], id);
   }
 });
+
+test('what is positioned against the scroll container inside a box that clips reaches the container past that box, which does not clip it', async () => {
+  // an overflow clip is of what has the box in its containing block chain:
+  // an absolute box in a block `height: 0; overflow: hidden` is the
+  // scroll container's, and reaches it whole (WPT's
+  // position-absolute-under-non-containing-stacking-context)
+  const box = (id: string, clip: string) =>
+    `<div id="${id}" style="width:200px;height:200px;overflow:auto;position:relative">` +
+    `<div style="height:0;${clip};margin:250px">` +
+    '<div style="width:100px;height:100px;position:absolute"></div>' +
+    '</div></div>';
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}</style>' +
+      box('hidden', 'overflow:hidden') +
+      box('clip', 'overflow:clip') +
+      // and one positioned against the box that clips is its own
+      box('own', 'overflow:hidden;position:relative'),
+    300,
+  );
+  for (const id of ['hidden', 'clip']) {
+    const state = node.scrollStateOf(el(node, id))!;
+    assert.deepEqual([state.width, state.height], [350, 350], id);
+  }
+  // the empty box that clips reaches no further than the scrollport
+  const own = node.scrollStateOf(el(node, 'own'))!;
+  assert.deepEqual([own.width, own.height], [200, 200]);
+});

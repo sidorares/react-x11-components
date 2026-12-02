@@ -35509,10 +35509,24 @@ export function installDom(
    * the stream it is, and the `Content-Type` it implies, or null — text's
    * and a form's are theirs, a `Blob`'s its type, a buffer's none.
    */
+  /** Whether a body is a shared memory or a view of one, which no
+   *  `BufferSource` without `[AllowShared]` takes (Web IDL 3.2.24): asked by
+   *  its tag, since `SharedArrayBuffer` may be no global here. */
+  const sharedBody = (init: Any): boolean =>
+    typeof init === 'object' &&
+    init !== null &&
+    Object.prototype.toString.call(
+      ArrayBuffer.isView(init) ? init.buffer : init,
+    ) === '[object SharedArrayBuffer]';
   const extractBody = (
     init: Any,
     on = "Failed to construct 'Response'",
   ): { bytes: Uint8Array | null; stream: Any; type: string | null } => {
+    if (sharedBody(init)) {
+      throw new TypeError(
+        `${on}: The provided ArrayBufferView value must not be shared.`,
+      );
+    }
     if (init instanceof ReadableStream) {
       // a stream a reader holds, or one read from, is no body (Fetch 5,
       // "extract a body")
@@ -37379,6 +37393,15 @@ export function installDom(
       this._headers.append(name, value);
     }
     send(body: Any = null): void {
+      // the body as Web IDL converts it to `(Document or
+      // XMLHttpRequestBodyInit)?`, before any step: no shared memory, and a
+      // stream, which is in no member of the union, is a string
+      if (sharedBody(body)) {
+        throw new TypeError(
+          "Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
+        );
+      }
+      if (body instanceof ReadableStream) body = str(body);
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
           "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.",
@@ -37401,14 +37424,11 @@ export function installDom(
         headers.append(name, value);
       }
       if (!bodyless && body !== null && body !== undefined) {
-        if (body instanceof ReadableStream) sending = body;
-        else {
-          const extracted =
-            documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
-          sending = extracted.bytes ?? new Uint8Array(0);
-          length = sending.length;
-          bodyContentType(headers, body, extracted.type);
-        }
+        const extracted =
+          documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
+        sending = extracted.bytes ?? new Uint8Array(0);
+        length = sending.length;
+        bodyContentType(headers, body, extracted.type);
       }
       // whether the upload object is listened to is decided as the request
       // is sent, and a listener added later hears nothing of it (XHR 3.6.6,
