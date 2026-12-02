@@ -2606,6 +2606,10 @@ function compileSelector(
  *  `:scope` is (`compileRule`): null for the document's root. Set around
  *  each call of a matcher, which is synchronous. */
 let SCOPE_ROOT: Element | null = null;
+/** The host of the shadow tree a scoped rule is being matched in, where it
+ *  can be a root of the rule's scope (`compileRule`): a combinator climbs
+ *  from the top of the tree to it while it is the root, and no further. */
+let SCOPE_HOST: Element | null = null;
 /** How many generations the last scoped match was from its root: its scope
  *  proximity (CSS Cascade 6, 6.2), which the cascade orders by. */
 let SCOPE_PROXIMITY = Infinity;
@@ -2615,6 +2619,17 @@ let SCOPE_PROXIMITY = Infinity;
 function scopeRooted(selector: string): string {
   return selector.replace(/:scope(?![\w-])/gi, ':-rx-scope-root');
 }
+
+/** What `compileRule` asks of the shadow trees a scoped rule is in: what
+ *  a selector's `:host` asks of a host, compiled (`Cascade._hostTest`), null
+ *  where it can match none; and the elements that hold the sheets of the
+ *  tree a host hosts, in order (`Cascade.bindShadows`). */
+interface ScopeTrees {
+  hostTest(terms: HostTerm[]): ((host: Element) => boolean) | null;
+  owners(host: Element): readonly (Element | null)[] | undefined;
+}
+
+const NO_MATCH = (_el: Element): boolean => false;
 
 /**
  * A rule's selector compiled to a matcher: `compileSelector`'s, and for a
@@ -2626,6 +2641,16 @@ function scopeRooted(selector: string): string {
  * matched from the nearest root it matches from, whose distance is the
  * match's proximity (`SCOPE_PROXIMITY`). None of it keeps answers: each
  * depends on the root it was asked from.
+ *
+ * In a shadow tree the host stands above the tree's top as a root, which a
+ * start's `:host` matches and an implicit scope's root is where the sheet
+ * is the tree's own (CSS Cascade 6, 2.5; csswg-drafts#9025), and a
+ * combinator climbs to it from the top of the tree while it is the root
+ * (`SCOPE_HOST`). `trees` reads a start's `:host`, and finds the element
+ * holding an implicit scope's sheet in the tree being matched; without it
+ * a start reads a `:host` as matching nothing, as the document's does.
+ * `asHost` matches the host itself, which is featureless there: only as a
+ * root.
  */
 function compileRule(
   rule: StyleRule,
@@ -2633,6 +2658,8 @@ function compileRule(
   pseudos: typeof PSEUDOS = PSEUDOS,
   cache = true,
   xmlMode = false,
+  trees?: ScopeTrees,
+  asHost = false,
 ): (el: Element) => boolean {
   if (!rule.scope) {
     return compileSelector(rule.selector, adapter, pseudos, cache, xmlMode);
@@ -2643,14 +2670,72 @@ function compileRule(
     '-rx-scope-root': (el: Element) =>
       SCOPE_ROOT === null ? root(el) : el === SCOPE_ROOT,
   } as typeof PSEUDOS;
+  // a combinator climbs from the tree's top to its host while the host is
+  // the root, and from the host nowhere
+  const climbing: CssSelectAdapter = trees
+    ? {
+        ...adapter,
+        getParent: (el) => {
+          if (el === SCOPE_HOST) return null;
+          const parent = adapter.getParent(el);
+          return SCOPE_HOST !== null &&
+            SCOPE_ROOT === SCOPE_HOST &&
+            parent instanceof ShadowRoot &&
+            parent.host === SCOPE_HOST
+            ? SCOPE_HOST
+            : parent;
+        },
+      }
+    : adapter;
   const make = (selector: string) =>
-    compileSelector(scopeRooted(selector), adapter, own, false, xmlMode);
-  const levels = rule.scope.map((level) => ({
-    start: level.start === null ? null : make(level.start),
-    end: level.end === null ? null : make(level.end),
-    sheet: level.sheet,
-  }));
+    compileSelector(scopeRooted(selector), climbing, own, false, xmlMode);
+  let hostable = false;
+  const levels = rule.scope.map((level) => {
+    let start: ((el: Element) => boolean) | null = null;
+    let host: ((host: Element) => boolean) | null = null;
+    if (level.start === null) hostable = true;
+    else {
+      const reading: HostReading = trees
+        ? readHost(level.start)
+        : { kind: 'none' };
+      if (reading.kind === 'none') start = make(level.start);
+      else {
+        hostable = true;
+        const ordinary = reading.ordinary ? make(level.start) : NO_MATCH;
+        if (reading.kind === 'never') start = ordinary;
+        else if (reading.kind === 'subject') {
+          start = ordinary;
+          host = trees!.hostTest(reading.host);
+        } else {
+          // `:host > .x`: the rest matched in the tree, with its host asked
+          const rest = make(reading.rest);
+          const test = trees!.hostTest(reading.host);
+          start = test
+            ? (el) =>
+                ordinary(el) ||
+                (SCOPE_HOST !== null && test(SCOPE_HOST) && rest(el))
+            : ordinary;
+        }
+      }
+    }
+    return {
+      start,
+      host,
+      end: level.end === null ? null : make(level.end),
+      sheet: level.sheet,
+    };
+  });
   const subject = make(rule.selector);
+  /** The element above `at` a root is looked for in: its parent, or the
+   *  tree's host above the tree's top, and none above the host. */
+  const parentOf = (at: Element): Element | null => {
+    if (at === SCOPE_HOST) return null;
+    const parent = at.parent;
+    if (parent instanceof ShadowRoot) {
+      return parent.host === SCOPE_HOST ? SCOPE_HOST : null;
+    }
+    return parent && isTag(parent as Element) ? (parent as Element) : null;
+  };
   /** Whether `el` is in the scope `root` and `end` make. */
   const within = (
     el: Element,
@@ -2658,7 +2743,7 @@ function compileRule(
     end: ((el: Element) => boolean) | null,
   ): boolean => {
     if (!end) return true;
-    for (let at: Element | null = el; at; at = elementParent(at)) {
+    for (let at: Element | null = el; at; at = parentOf(at)) {
       SCOPE_ROOT = root;
       if (end(at)) return false;
       if (at === root) break;
@@ -2673,50 +2758,125 @@ function compileRule(
     const out: Element[] = [];
     for (const outer of around) {
       if (level.start === null) {
-        const implicit = implicitScopeRoot(level.sheet);
+        const implicit = implicitScopeRoot(level.sheet, SCOPE_HOST, trees);
         if (!implicit) continue;
         let found = false;
-        for (let at: Element | null = el; at; at = elementParent(at)) {
+        for (let at: Element | null = el; at; at = parentOf(at)) {
           if (at === implicit) found = true;
           if (found || at === outer) break;
         }
         if (found && within(el, implicit, level.end)) out.push(implicit);
         continue;
       }
-      for (let at: Element | null = el; at; at = elementParent(at)) {
+      for (let at: Element | null = el; at; at = parentOf(at)) {
         SCOPE_ROOT = outer;
-        if (level.start(at) && within(el, at, level.end)) out.push(at);
+        const starts =
+          at === SCOPE_HOST
+            ? level.host !== null && level.host(at)
+            : level.start(at);
+        if (starts && within(el, at, level.end)) out.push(at);
         if (at === outer) break;
       }
     }
     return out;
   };
   return (el) => {
+    // the host a root can be: of the tree `el` is in, or `el` itself
+    SCOPE_HOST =
+      !hostable || !trees
+        ? null
+        : asHost
+          ? el
+          : (shadowRootAround(el)?.host ?? null);
     let best = Infinity;
-    for (const at of rootsAt(levels.length - 1, el)) {
-      let distance = 0;
-      for (
-        let up: Element | null = el;
-        up && up !== at;
-        up = elementParent(up)
-      ) {
-        distance += 1;
+    if (!asHost || SCOPE_HOST !== null) {
+      for (const at of rootsAt(levels.length - 1, el)) {
+        let distance = 0;
+        for (let up: Element | null = el; up && up !== at; up = parentOf(up)) {
+          distance += 1;
+        }
+        if (distance >= best) continue;
+        SCOPE_ROOT = at;
+        if (subject(el)) best = distance;
       }
-      if (distance >= best) continue;
-      SCOPE_ROOT = at;
-      if (subject(el)) best = distance;
     }
     SCOPE_ROOT = null;
+    SCOPE_HOST = null;
     SCOPE_PROXIMITY = best;
     return best !== Infinity;
   };
 }
 
 /** An implicit scope's root: the parent of the element that holds its
- *  sheet. */
-function implicitScopeRoot(sheet: Stylesheet | undefined): Element | null {
-  const owner = sheet?.source?.element;
-  return owner ? elementParent(owner) : null;
+ *  sheet, or the host of the shadow tree whose top holds it. A sheet no
+ *  element holds — one a shadow tree adopted — has the root of its tree,
+ *  the host `host` for a shadow tree's, and none for the document's. Trees
+ *  whose sheets read alike share one parse, whose source names one tree's
+ *  element, so in a shadow tree the element is the one at its place among
+ *  that tree's own (`SheetSource.index`). */
+function implicitScopeRoot(
+  sheet: Stylesheet | undefined,
+  host: Element | null,
+  trees: ScopeTrees | undefined,
+): Element | null {
+  const source = sheet?.source;
+  let owner = source?.element ?? null;
+  if (host && trees && source?.index !== undefined) {
+    const own = trees.owners(host);
+    if (own && source.index < own.length) owner = own[source.index];
+  }
+  if (!owner) return host;
+  const parent = owner.parent;
+  if (parent instanceof ShadowRoot) return parent.host;
+  return parent && isTag(parent as Element) ? (parent as Element) : null;
+}
+
+/**
+ * Whether the host of the shadow tree a scoped rule is in can be what it
+ * styles: where its innermost scope's root can be the host — a start that
+ * reads `:host`, or an implicit scope — and its subject can be that root,
+ * which the host is featureless as: `:scope`, and an `:is()` or a
+ * `:where()` with a `:scope` in its list (`scopeSubject`).
+ */
+function hostRooted(rule: StyleRule): boolean {
+  const scope = rule.scope;
+  if (!scope?.length) return false;
+  const start = scope[scope.length - 1].start;
+  if (start !== null && readHost(start).kind !== 'subject') return false;
+  const compounds = compoundsOf(rule.selector);
+  return scopeSubject(compounds[compounds.length - 1].text);
+}
+
+/** Whether a compound can match a scope's root that is a shadow host: it
+ *  is `:scope`, `*`, or an `:is()` or a `:where()` one of whose entries
+ *  is, and nothing else. */
+function scopeSubject(text: string): boolean {
+  let found = false;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '*') {
+      i += 1;
+      continue;
+    }
+    const m = /^:scope(?![\w-])/i.exec(text.slice(i));
+    if (m) {
+      found = true;
+      i += m[0].length;
+      continue;
+    }
+    const fn = /^:(is|where|matches)\(/i.exec(text.slice(i));
+    if (!fn) return false;
+    const open = i + fn[0].length - 1;
+    const close = closeOf(text, open);
+    const any = selectorsOf(text.slice(open + 1, close)).some((entry) => {
+      const one = entry.trim();
+      return one !== '' && compoundsOf(one).length === 1 && scopeSubject(one);
+    });
+    if (!any) return false;
+    found = true;
+    i = close + 1;
+  }
+  return found;
 }
 
 /**
@@ -5208,6 +5368,11 @@ export class Cascade {
   private _byKey = new Map<string, TreeRules>();
   private _nextTree = 1;
   private _bound = new Map<ShadowRoot, TreeRules>();
+  /** The elements that hold each shadow tree's sheets, in order, a null
+   *  for one it adopted (`bindShadows`): where an implicit `@scope` of a
+   *  parse trees share finds its root in each. */
+  private _owners: ReadonlyMap<ShadowRoot, readonly (Element | null)[]> =
+    new Map();
   /** What is known of each shadow tree (`_rootInfo`), and of the tree each
    *  element is in, for a build (`_treeInfo`). */
   private _roots = new Map<ShadowRoot, TreeInfo>();
@@ -6019,6 +6184,11 @@ export class Cascade {
         }
         // `:is(:host, aside) .x` is a rule of the tree's too
         if (scoped !== 'also') continue;
+      }
+      // `@scope (:host) { :scope { … } }`: a rule of the tree's that styles
+      // its host as well, as the root of its scope
+      if (rules !== this._document && hostRooted(rule)) {
+        this._addHostRooted(rule, rules, noted);
       }
       const transition = splitTransitionPart(rule);
       if (transition) {
@@ -7553,7 +7723,11 @@ export class Cascade {
    * since a cascade outlives the tree it was made for where the sheets read
    * the same.
    */
-  bindShadows(roots: ReadonlyMap<ShadowRoot, string>): void {
+  bindShadows(
+    roots: ReadonlyMap<ShadowRoot, string>,
+    owners: ReadonlyMap<ShadowRoot, readonly (Element | null)[]> = new Map(),
+  ): void {
+    this._owners = owners;
     this._bound.clear();
     this._roots.clear();
     this._trees = new WeakMap();
@@ -7735,6 +7909,57 @@ export class Cascade {
     return taken;
   }
 
+  /** What `compileRule` asks of the shadow trees: the owners through
+   *  `_current`, since a matcher outlives the cascade that compiled it. */
+  private readonly _scopeTrees: ScopeTrees = {
+    hostTest: (terms) => this._hostTest(terms),
+    owners: (host) => {
+      const root = shadowRootOf(host);
+      return root ? this._current.cascade._owners.get(root) : undefined;
+    },
+  };
+
+  /**
+   * A scoped rule of a shadow tree that its host can be the subject of, as
+   * the root of its scope (`hostRooted`), into the tree's `:host` rules as
+   * well as the indexes: the host is no element of its tree, which the
+   * indexes are asked about.
+   */
+  private _addHostRooted(
+    rule: StyleRule,
+    rules: TreeRules,
+    noted: boolean,
+  ): void {
+    let match: ((el: Element) => boolean) | null | undefined;
+    rules.host.push({
+      rule,
+      id: this._scopedId--,
+      pseudo: '',
+      host: (host) => {
+        if (match === undefined) {
+          try {
+            match = compileRule(
+              rule,
+              this._adapter,
+              this._pseudos,
+              false,
+              this.xml,
+              this._scopeTrees,
+              true,
+            );
+          } catch {
+            match = null;
+          }
+        }
+        return match !== null && match(host);
+      },
+    });
+    const probe = probeText(rule);
+    this._noteEdge(probe);
+    if (!noted) this._changeRules.noteEdge(probe, 0, rule.declarations);
+    this._outsideIndexes(rule);
+  }
+
   /**
    * A rule of a tree's edge that tests the pointer or the focus, or where
    * an element sits: what makes a restyle in place safe is asked of the
@@ -7862,7 +8087,9 @@ export class Cascade {
           continue;
         }
         matched?.push(r.id);
-        pushRule(out, r.rule, Origin.Author, inner.depth, shadow);
+        // a scoped rule's proximity, which its match has just said
+        const proximity = r.rule.scope ? SCOPE_PROXIMITY : Infinity;
+        pushRule(out, r.rule, Origin.Author, inner.depth, shadow, proximity);
       }
     }
     for (let slot = assignedSlot(el); slot; slot = assignedSlot(slot)) {
@@ -12270,6 +12497,7 @@ export class Cascade {
                 this._pseudos,
                 false,
                 this.xml,
+                this._scopeTrees,
               );
             } catch {
               indexed.inCopy = null;
@@ -12286,6 +12514,7 @@ export class Cascade {
                 this._pseudos,
                 true,
                 this.xml,
+                this._scopeTrees,
               );
             } catch {
               // A selector this matcher does not know (`::-moz-…`, a CSS4
