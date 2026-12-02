@@ -10699,7 +10699,10 @@ things are load-bearing.
   none fits. So the line breaker, the hit test and every offset see the
   text as it is. Its spacing comes to a hair _under_ an em, as an
   upright character's does. **Anything new that reads an upright cell's
-  glyph reads it as possibly wider than it is tall.**
+  glyph reads it as possibly wider than it is tall.** Under `digits <n>`
+  a text is cut at its runs of ASCII digits (`digitPieces`), and only a
+  run of no more than `n` is a cell: a longer one, and the text around
+  it, is set as text is.
 - **A frame is drawn on a surface in its own axes, whatever it holds**
   (`turnedFrame` in `paintThroughInside`). X RENDER samples a pixel 17
   across and 15 down, so an edge rasterized through the quarter turn comes
