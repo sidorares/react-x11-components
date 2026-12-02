@@ -26,6 +26,7 @@ import {
   colourFilter,
   filterOutsets,
   interpolateFilters,
+  runGraphRows,
   runSteps,
   stepsKey,
 } from '../../src/html/css/filter.js';
@@ -1913,6 +1914,77 @@ test('a primitive worked out within its subregion comes to what it does worked o
     }
     assert.strictEqual(apart, 0, `seed ${seed}: ${body}`);
   }
+});
+
+/** How many generated filters the row sweep runs, and the first one's
+ *  seed. */
+const ROW_SEEDS = Number(process.env.ROW_SEEDS ?? 40);
+const ROW_FROM = Number(process.env.ROW_FROM ?? 1);
+
+test('a filter run again over the rows that changed comes to what it does run over all of them', () => {
+  // a hover in glisse's sidebar changes a few rows between the two bands
+  // its scroll edges blur, and ran all of the filter again
+  const ops = ['over', 'in', 'out', 'atop', 'xor', 'lighter', 'arithmetic'];
+  const W = 100;
+  const H = 160;
+  let banded = 0;
+  for (let seed = ROW_FROM; seed < ROW_FROM + ROW_SEEDS; seed += 1) {
+    const rand = mulberry32(seed);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+    // bands at the top and the foot, as glisse's, and anywhere
+    const sub = () => {
+      const r = rand();
+      if (r < 0.2) return '';
+      const y = r < 0.5 ? -20 : r < 0.8 ? 100 : Math.floor(rand() * 140) - 20;
+      return ` x="-20" y="${y}" width="140" height="${10 + Math.floor(rand() * 60)}"`;
+    };
+    const names: string[] = ['SourceGraphic'];
+    let body = '';
+    for (let i = 0; i < 2 + Math.floor(rand() * 10); i += 1) {
+      const result = `r${i}`;
+      const a = pick(names);
+      const b = pick(names);
+      const kind = pick(['flood', 'composite', 'blur', 'matrix', 'offset']);
+      body +=
+        kind === 'flood'
+          ? `<feFlood flood-color="${pick(['#ff0000', '#123456'])}" flood-opacity="${rand().toFixed(2)}"${sub()} result="${result}"/>`
+          : kind === 'composite'
+            ? `<feComposite in="${a}" in2="${b}" operator="${pick(ops)}" k1="0" k2="1" k3="1" k4="0"${sub()} result="${result}"/>`
+            : kind === 'blur'
+              ? `<feGaussianBlur in="${a}" stdDeviation="${(rand() * 8).toFixed(1)}"${sub()} result="${result}"/>`
+              : kind === 'matrix'
+                ? `<feColorMatrix in="${a}" type="saturate" values="${rand().toFixed(2)}"${sub()} result="${result}"/>`
+                : `<feOffset in="${a}" dx="${Math.floor(rand() * 10) - 5}" dy="${Math.floor(rand() * 20) - 10}"${sub()} result="${result}"/>`;
+      names.push(result);
+    }
+    const { el, lookup } = filterIn(
+      `<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="${H + 20}" color-interpolation-filters="sRGB">${body}</filter>`,
+    );
+    const compiled = compileFilter(el, SPACE, lookup);
+    assert.ok(compiled && compiled !== 'none', `seed ${seed}`);
+    const step = { kind: 'graph' as const, filter: compiled, key: 'f' };
+    const before = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < before.length; i += 1) {
+      before[i] = Math.floor(rand() * 256);
+    }
+    // a few rows changed, somewhere
+    const after = before.slice();
+    const r0 = Math.floor(rand() * H);
+    const r1 = Math.min(H, r0 + 1 + Math.floor(rand() * 12));
+    for (let i = r0 * W * 4; i < r1 * W * 4; i += 1) {
+      after[i] = Math.floor(rand() * 256);
+    }
+    const out = before.slice();
+    runSteps(out, W, H, [step]);
+    const whole = after.slice();
+    runSteps(whole, W, H, [step]);
+    if (!runGraphRows(out, after, W, H, compiled, r0, r1)) continue;
+    banded += 1;
+    let apart = 0;
+    for (let i = 0; i < out.length; i += 1) if (out[i] !== whole[i]) apart += 1;
+    assert.strictEqual(apart, 0, `seed ${seed}, rows ${r0} to ${r1}: ${body}`);
+  }
+  assert.ok(banded > ROW_SEEDS / 4, `${banded} run over some rows alone`);
 });
 
 test('a negative stdDeviation is none on its axis, leaving the input as it was there, as every engine draws it', () => {

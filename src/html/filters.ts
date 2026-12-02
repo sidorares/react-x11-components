@@ -27,7 +27,13 @@
 // build makes every box again, and what was read for an element is what is
 // drawn for it until a read under its new boxes arrives.
 
-import { applyMatrices, blurPixels, runSteps, stepsKey } from './css/filter.js';
+import {
+  applyMatrices,
+  blurPixels,
+  runGraphRows,
+  runSteps,
+  stepsKey,
+} from './css/filter.js';
 import type { ColourMatrix, FilterStep } from './css/filter.js';
 import { newSurface } from './surfaces.js';
 import type { SurfaceLike } from './surfaces.js';
@@ -69,6 +75,11 @@ export interface Filtered {
   phaseY: number;
   /** Bumped each time `raw` changes, which the surface made of it names. */
   rawSerial: number;
+  /** The rows, from the first to past the last, in which `raw` differs from
+   *  the read before it, and the `rawSerial` that is of: what a filter has
+   *  to be run over again where it can be run over some rows
+   *  (`runGraphRows`). Null where the whole read is new. */
+  changedRows?: { serial: number; r0: number; r1: number } | null;
   /** Whether `raw` was read under `key`, and nothing the box draws changed
    *  since: no read is asked for while it is. */
   fresh: boolean;
@@ -340,19 +351,19 @@ export class FilterStore {
       }
       kept.fresh = kept.gen === gen;
       const was = kept.raw;
-      if (
-        was &&
-        kept.rawX === fx &&
-        kept.rawY === fy &&
-        samePixels(was, pixels)
-      ) {
-        return;
-      }
+      const rows =
+        was && kept.rawX === fx && kept.rawY === fy
+          ? changedRows(was, pixels)
+          : undefined;
+      if (rows === null) return;
       if (was) this.pixels -= was.width * was.height;
       kept.raw = pixels;
       kept.rawX = fx;
       kept.rawY = fy;
       kept.rawSerial += 1;
+      kept.changedRows = rows
+        ? { serial: kept.rawSerial, r0: rows[0], r1: rows[1] }
+        : null;
       this.pixels += width * height;
       this._trim(kept);
       // a box that is moving takes it up at its next frame, and is painted
@@ -775,7 +786,27 @@ export class FilterStore {
     }
     const ctx = kept.outCtx;
     if (typeof ctx?.putImageData !== 'function') return null;
-    if (steps) {
+    // a read that changed some rows of the last, under the filter the last
+    // output was made under, runs again over those rows alone where it can
+    const rows = kept.changedRows;
+    const only = steps?.length === 1 ? steps[0] : null;
+    if (
+      only?.kind === 'graph' &&
+      rows &&
+      rows.serial === kept.rawSerial &&
+      kept.outFor === `${kept.rawSerial - 1} ${matricesKey}` &&
+      runGraphRows(
+        scratch.data,
+        raw.data,
+        width,
+        height,
+        only.filter,
+        rows.r0,
+        rows.r1,
+      )
+    ) {
+      // what it made, as it was but for those rows
+    } else if (steps) {
       scratch.data.set(raw.data);
       runSteps(scratch.data, width, height, steps);
     } else {
@@ -893,17 +924,42 @@ function dropGroup(kept: Filtered): void {
 
 /** Whether two reads hold the same pixels: a read that brings nothing new
  *  repaints nothing. */
-function samePixels(a: Pixels, b: Pixels): boolean {
-  if (a.width !== b.width || a.height !== b.height) return false;
+/**
+ * The rows, from the first to past the last, in which `b` differs from `a`:
+ * null where it does not, undefined where they cannot be compared, being of
+ * other sizes.
+ */
+function changedRows(
+  a: Pixels,
+  b: Pixels,
+): [number, number] | null | undefined {
+  if (a.width !== b.width || a.height !== b.height) return undefined;
   const x = a.data;
   const y = b.data;
-  if (x.length !== y.length) return false;
+  if (x.length !== y.length) return undefined;
+  const row = a.width * 4;
+  let first = -1;
+  let last = -1;
   if (x.byteOffset % 4 === 0 && y.byteOffset % 4 === 0) {
     const p = new Uint32Array(x.buffer, x.byteOffset, x.length >> 2);
     const q = new Uint32Array(y.buffer, y.byteOffset, y.length >> 2);
-    for (let i = 0; i < p.length; i += 1) if (p[i] !== q[i]) return false;
-    return true;
+    const words = a.width;
+    for (let i = 0; i < p.length; i += 1) {
+      if (p[i] === q[i]) continue;
+      const r = Math.floor(i / words);
+      if (first < 0) first = r;
+      last = r;
+      // the rest of the row is in it whatever it holds
+      i = (r + 1) * words - 1;
+    }
+  } else {
+    for (let i = 0; i < x.length; i += 1) {
+      if (x[i] === y[i]) continue;
+      const r = Math.floor(i / row);
+      if (first < 0) first = r;
+      last = r;
+      i = (r + 1) * row - 1;
+    }
   }
-  for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return false;
-  return true;
+  return first < 0 ? null : [first, last + 1];
 }

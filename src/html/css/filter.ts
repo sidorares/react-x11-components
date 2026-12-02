@@ -23,7 +23,7 @@ import { rgbaOf } from './color.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import { splitValue } from './values.js';
-import { runFilter } from './svg-filter.js';
+import { bandFor, runFilter } from './svg-filter.js';
 import type { CompiledFilter, StraightPixels } from './svg-filter.js';
 
 /** A function of a `filter` list, as computed: an amount a number (a
@@ -850,6 +850,77 @@ function runGraph(
   }
 }
 
+/**
+ * `runGraph` again where rows `r0` to `r1` of the pixels it is run over
+ * changed, and nothing else of them since `out` was what it made of them:
+ * the rows of `out` the change can reach are made again, from `data`, and
+ * the rest kept. It runs the filter over the rows `bandFor` says those read,
+ * which come out as a run over all of the region makes them. A hover in glisse's sidebar changes a
+ * few rows between the two bands its scroll edges blur, and ran all 46 of
+ * the filter's primitives over all of its height. False where it cannot
+ * say, and the caller runs all of it: a primitive `bandFor` does not know,
+ * an `feImage` of an element, or a band most of the region tall.
+ */
+export function runGraphRows(
+  out: Uint8ClampedArray,
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  filter: CompiledFilter,
+  r0: number,
+  r1: number,
+): boolean {
+  if (filter.stacked?.length) return false;
+  const { x: rx, y: ry, width: rw, height: rh } = filter.region;
+  const o0 = Math.max(0, r0 - ry);
+  const o1 = Math.min(rh, r1 - ry);
+  // what changed is outside what the filter reads: nothing it makes moves
+  if (o1 <= o0) return true;
+  const reach = bandFor(filter, o0, o1);
+  if (!reach) return false;
+  const [m0, m1] = reach.rows;
+  // nothing it makes can move
+  if (m0 >= m1) return true;
+  const [b0, b1] = reach.band;
+  if ((b1 - b0) * 2 > rh) return false;
+  const band = { y0: b0, y1: b1 };
+  const bh = band.y1 - band.y0;
+  const source = new Uint8ClampedArray(rw * bh * 4);
+  for (let y = 0; y < bh; y += 1) {
+    const sy = ry + band.y0 + y;
+    if (sy < 0 || sy >= height) continue;
+    for (let x = 0; x < rw; x += 1) {
+      const sx = rx + x;
+      if (sx < 0 || sx >= width) continue;
+      const i = (y * rw + x) * 4;
+      const j = (sy * width + sx) * 4;
+      source[i] = data[j];
+      source[i + 1] = data[j + 1];
+      source[i + 2] = data[j + 2];
+      source[i + 3] = data[j + 3];
+    }
+  }
+  const made = runFilter(
+    { ...filter, region: { ...filter.region, y: ry + band.y0, height: bh } },
+    { width: rw, height: bh, data: source },
+  );
+  for (let y = m0; y < m1; y += 1) {
+    const sy = ry + y;
+    if (sy < 0 || sy >= height) continue;
+    for (let x = 0; x < rw; x += 1) {
+      const sx = rx + x;
+      if (sx < 0 || sx >= width) continue;
+      const i = ((y - band.y0) * rw + x) * 4;
+      const j = (sy * width + sx) * 4;
+      out[j] = made.data[i];
+      out[j + 1] = made.data[i + 1];
+      out[j + 2] = made.data[i + 2];
+      out[j + 3] = made.data[i + 3];
+    }
+  }
+  return true;
+}
+
 /** The blurred casts of `castShadow`, newest last, by what they were cast
  *  from. Read-only once made. */
 const CAST_KEPT = new Map<string, Float32Array>();
@@ -938,6 +1009,18 @@ export function castShadow(
  * `d` centred on the boundaries either side of the pixel and one of `d + 1`
  * centred on it.
  */
+/** How far a pass of `blurPass(sigma)` reaches along its line, each way:
+ *  what a pixel of what it makes is read from. */
+export function blurReach(sigma: number): number {
+  if (!(sigma > 0)) return 0;
+  if (sigma >= 2) {
+    const d = Math.floor((sigma * 3 * Math.sqrt(2 * Math.PI)) / 4 + 0.5);
+    // three box passes, each at most half the box past the pixel
+    return 3 * ((d >> 1) + 1);
+  }
+  return Math.ceil(3 * sigma);
+}
+
 export function blurPass(
   sigma: number,
 ): (line: Float64Array, spare: Float64Array, len: number) => Float64Array {
