@@ -21361,6 +21361,19 @@ function paintHighlightRules(
   for (const each of lit) {
     for (const line of lines) {
       for (const { text, laid } of highlightRuled(line, each, skip)) {
+        // an underline leaves out the glyphs it crosses as the element's
+        // own does, by the text's own `text-decoration-skip-ink`: drawn
+        // unbroken, it ran through every descender the element's skipped
+        const natural = text.layout.lines[text.layoutLine];
+        const gaps: InkGaps | undefined =
+          rules === 'under' && natural
+            ? (top, thickness, first, last) => {
+                const box = textBoxIn(text, first.start, last.end);
+                return !box || skipsInk(box)
+                  ? inkGapsOf(natural, top, thickness)
+                  : null;
+              }
+            : undefined;
         paintRunRules(
           ctx,
           laid,
@@ -21368,6 +21381,8 @@ function paintHighlightRules(
           text.drawY + dy,
           scale,
           rules,
+          undefined,
+          gaps,
         );
       }
     }

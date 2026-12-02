@@ -9824,6 +9824,13 @@ its four edges snapped to the pixel (`selectedIn`, `selectedBands`), as an
 inline box's background has: a width rounded up from a rounded left ran a
 column past the same text's background in a span, and every reftest that
 draws a highlight's reference as one failed by that column.
+A highlight's underline is the element's own in all but its style, so it
+leaves out the glyphs it crosses by the text's `text-decoration-skip-ink`
+(`paintHighlightRules` hands `paintRunRules` the gaps the element's rule
+has): drawn unbroken, it ran through every descender, and every reftest
+that draws a highlight's underline as an element's failed by them.
+**Anything new that draws a highlight's rules draws them as
+`paintTextRules` draws the element's.**
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
