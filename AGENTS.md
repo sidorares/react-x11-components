@@ -2296,10 +2296,13 @@ the handler returned. A browser keeps the focus where the nearest focusable
 area around the press has it. The blur is told a microtask later, so one put
 right here is one the page never hears. **And the nearest focusable area
 around a press takes the focus where it does not have it**, as `mousedown`'s
-default action gives it in every engine, a `<button>` as Chrome and Firefox
-focus one: a stop takes no press, and is mounted for a few areas alone, so a
-click on a `tabindex` element focused nothing, and WPT's focus-visible tests
-waited for a `focus` that never came. A press lights no ring, but on what
+default action gives it in every engine: a stop takes no press, and is
+mounted for a few areas alone, so a click on a `tabindex` element focused
+nothing, and WPT's focus-visible tests waited for a `focus` that never came.
+**But not a link or a button with no `tabindex` of its own**
+(`pressFocuses`): WebKit focuses neither on a press, and Chrome and Firefox
+by the platform, so a press there leaves the focus nowhere, as it always
+did, and `script-host.test.ts` holds it there. A press lights no ring, but on what
 takes the keys typed in it, and a press that moves no focus keeps the ring as
 it was. **A script's focus is ringed unless the last focus the user moved was
 a press's on what takes the focus** (`pressFocused`, `pressedNothing`): a

@@ -696,12 +696,9 @@ metric(
     // before any input, as a page that focuses something as it loads
     assert.strictEqual(await focus('a'), 'auto', 'no input yet: ringed');
     await press('menu');
-    assert.strictEqual(
-      el.focusedElement?.attribs.id,
-      'menu',
-      'the press focused the button',
-    );
-    assert.strictEqual(outlineOf(el, 'menu')[0], 'none', 'and rings nothing');
+    // a press focuses no button with no `tabindex` of its own, as WebKit
+    // focuses none, and is a press on what takes the focus all the same
+    assert.strictEqual(el.focusedElement, null, 'the press focused nothing');
     assert.strictEqual(await focus('b'), 'none', 'after a press on it: not');
     // a modifier alone is no keyboard input
     await userEvent.key(XK_SHIFT_L);
