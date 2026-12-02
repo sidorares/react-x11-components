@@ -1710,9 +1710,14 @@ export class HtmlViewNode extends Node {
     boxes: ReadonlySet<Box>;
   } | null = null;
   /** The animations that are not the document's clock's to run: an
-   *  element's own, or a pseudo-element's, on a layer of its own. */
+   *  element's own, or a pseudo-element's, on a layer of its own; and those
+   *  of an element in a subtree `content-visibility` skips, which go on,
+   *  held, with no frame of their own, and a read styles (`_styleOf`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
-    this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false;
+    (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
+    (!!this._tree &&
+      !this._tree.styles.has(el as Element) &&
+      inSkipped(this._tree, el));
   private _cascade: Cascade | null = null;
   private _tree: BoxTree | null = null;
   /** The faces `_warmFaces` has asked the font matcher for, and of which
@@ -6155,10 +6160,12 @@ export class HtmlViewNode extends Node {
             this._subtreeBuild(subtrees, options(), tails, parsed);
           apart = !!built;
           const tree = built || boxes();
-          timeline?.endPass();
+          // but for those `content-visibility` skips, which are displayed
+          const skipped = (el: object): boolean => inSkipped(tree, el);
+          timeline?.endPass(skipped);
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
-          if (kept) timeline?.endOutside(tree.styles);
+          if (kept) timeline?.endOutside(tree.styles, skipped);
           return tree;
         };
         this._lastMade = null;
@@ -10932,6 +10939,14 @@ export class HtmlViewNode extends Node {
     } finally {
       cascade.unrendered = false;
     }
+    // an animation this made, in a subtree `content-visibility` skips,
+    // starts now: it would wait for a paint that shows it, and none will
+    if (this._animating() && this._timeline.pendingSince !== Infinity) {
+      const now = animationClock.now();
+      for (const at of chain) {
+        if (inSkipped(tree, at)) this._timeline.startPendingOf(at, now);
+      }
+    }
     return style;
   }
 
@@ -14845,7 +14860,8 @@ export class HtmlViewNode extends Node {
    * inherited; and whether one is a `::before`'s or an `::after`'s, whose
    * box is restyled with its element's though the element's own style is
    * what it was. One whose style the tree does not hold — it is under
-   * `display: none` now — has no animation.
+   * `display: none` now — has no animation, but for one in a subtree
+   * `content-visibility` skips, which is displayed.
    */
   private _animationReach(tree: BoxTree): {
     reach: Set<Element>;
@@ -18690,6 +18706,9 @@ export class HtmlViewNode extends Node {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
     if (!tree || !this._animating()) return [];
+    // one a build does not style, which `content-visibility` skips, is
+    // styled for the read, which starts what it runs
+    if (element && !tree.styles.has(element)) this._styleOf(element);
     const s = this._scale;
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -18773,7 +18792,8 @@ export class HtmlViewNode extends Node {
       // `::after`'s, or a box of a view transition's tree
       const style =
         a.pseudo === ''
-          ? tree.styles.get(el)?.style
+          ? (tree.styles.get(el)?.style ??
+            (inSkipped(tree, el) ? this._styleOf(el) : undefined))
           : a.pseudo === 'before' || a.pseudo === 'after'
             ? generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo))
             : transitionBoxes.get(a)?.style;
@@ -26425,6 +26445,26 @@ const SIZE_FIELDS = [
   'maxHeightSize',
   'flexBasisSize',
 ];
+
+/**
+ * Whether an element a build gave no style is in a subtree
+ * `content-visibility` skips (CSS Containment 2, 4.1): still in the
+ * document and displayed, so its animations and transitions go on, held,
+ * where an element under `display: none` or out of the document has them
+ * cancelled. Its nearest element around it the build styled is the one
+ * that skips; under `display: none` inside one is taken for skipped too.
+ */
+function inSkipped(tree: BoxTree, el: object): boolean {
+  for (
+    let at = flatParentOf(el as Element);
+    at && isElement(at);
+    at = flatParentOf(at)
+  ) {
+    const kept = tree.styles.get(at);
+    if (kept) return kept.style.skipsContents;
+  }
+  return false;
+}
 
 /** Whether two styles of one element lay its box out otherwise. */
 function laidOutDiffers(was: ComputedStyle, now: ComputedStyle): boolean {
