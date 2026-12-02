@@ -24815,6 +24815,37 @@ test('a scriptless frame is scrolled to its fragment, its scroll-margin taken of
   assert.equal(page, '0|80|80', logs.join('\n'));
 });
 
+test('a scriptless frame the page scrolls in its onload is not scrolled to its fragment after', async () => {
+  // HTML 7.4.6.4: the scroll to the fragment waits until the user agent
+  // believes the user is no longer interested in it, and Chromium drops
+  // its fragment anchor at an explicit scroll: one the page made as it
+  // heard the frame's `load` stands (`_fragmentOwed`)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="frame.html#t" style="width: 300px; height: 300px"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { var s = f.contentDocument.getElementById("s");' +
+      '  s.scrollTop = 5;' +
+      '  setTimeout(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = String(s.scrollTop);' +
+      '  }, 20); }, 0); };' +
+      '</script>',
+    {
+      'frame.html#t':
+        '<style>html, body { margin: 0 } #s { height: 50px; overflow: auto }' +
+        ' div div { height: 40px }</style>' +
+        '<div id="s"><div></div><div></div><div></div><div></div>' +
+        '<div id="t"></div><div></div></div>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '5', logs.join('\n'));
+});
+
 test("a scriptless frame's root scrolls as its frame's viewport, which starts at its scroll-initial-target", async () => {
   // CSSOM View 7: the root's scrollTop is its viewport's, and for a frame's
   // document of the page realm that is the frame's view (CSS Scroll Snap
