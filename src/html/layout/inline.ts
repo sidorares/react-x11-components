@@ -8632,6 +8632,27 @@ function combinedItem(
   return { ...item, run };
 }
 
+/**
+ * A list item's marker as `text-combine-upright: all` sets it in a vertical
+ * item (CSS Writing Modes 4, 9.1): its text, the space it ends in among it,
+ * one upright cell of an em, as a combined text of a line is
+ * (`combinedItem`). An outside marker is laid out apart from the item's
+ * lines (`layoutMarker`), and inside one is an item of them already.
+ */
+export function combinedMarkerRun(
+  run: TextRun,
+  box: Box,
+  fonts: FontsLike,
+  style: ComputedStyle,
+): TextRun {
+  const text = run.text;
+  return combinedItem(
+    { kind: 'text', run, box, length: text.length, start: 0 },
+    fonts,
+    fontOf(style),
+  ).run;
+}
+
 /** A combined text laid out across the page as it is drawn, in the
  *  first of the face's width forms it fits an em in. Kept per face and
  *  text, as an upright character's glyph is. */

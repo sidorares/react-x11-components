@@ -174,6 +174,7 @@ import {
   UNFRAMED,
   uprightCells,
 } from './layout/writing.js';
+import type { UprightCell } from './layout/writing.js';
 import {
   BOX_RAISES,
   LINE_BOX_RAISES,
@@ -3299,35 +3300,42 @@ function paintUpright(
   const f = matrix[5] + oy - (b * ox + d * oy);
   const damage = options.damage;
   const stack: Box[] = [frame];
+  const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
+    for (const cell of cells ?? []) {
+      const glyph = cell.glyph;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
+      const y = y0 + cell.middle + options.originY;
+      const px = a * x + c * y + e - glyph.width / 2;
+      const py = b * x + d * y + f - glyph.height / 2;
+      if (
+        damage &&
+        (px > damage.x + damage.width ||
+          py > damage.y + damage.height ||
+          px + glyph.width < damage.x ||
+          py + glyph.height < damage.y)
+      ) {
+        continue;
+      }
+      glyph.draw(ctx, Math.round(px), Math.round(py));
+    }
+  };
   while (stack.length) {
     const box = stack.pop()!;
     for (const child of box.children) stack.push(child);
-    const lines = box.lines;
-    if (!lines || opacityOf(box) <= 0 || box.style.visibility !== 'visible') {
-      continue;
+    // and a list item's marker combined upright (`layoutMarker`)
+    const marker = box.marker?.layout && !box.marker.image ? box.marker : null;
+    if (!box.lines && !marker) continue;
+    if (opacityOf(box) <= 0 || box.style.visibility !== 'visible') continue;
+    if (marker) {
+      draw(uprightCells(marker.layout!)?.[0], marker.x, marker.y);
     }
-    for (const line of lines) {
+    for (const line of box.lines ?? []) {
       for (const text of line.texts) {
-        const cells = uprightCells(text.layout)?.[text.layoutLine];
-        if (!cells) continue;
-        for (const cell of cells) {
-          const glyph = cell.glyph;
-          const x =
-            text.drawX + cell.x + cell.width / 2 + cell.shift + options.originX;
-          const y = text.drawY + cell.middle + options.originY;
-          const px = a * x + c * y + e - glyph.width / 2;
-          const py = b * x + d * y + f - glyph.height / 2;
-          if (
-            damage &&
-            (px > damage.x + damage.width ||
-              py > damage.y + damage.height ||
-              px + glyph.width < damage.x ||
-              py + glyph.height < damage.y)
-          ) {
-            continue;
-          }
-          glyph.draw(ctx, Math.round(px), Math.round(py));
-        }
+        draw(
+          uprightCells(text.layout)?.[text.layoutLine],
+          text.drawX,
+          text.drawY,
+        );
       }
     }
   }
@@ -17790,7 +17798,9 @@ function paintMarker(
     }
     return;
   }
-  marker.layout?.draw(ctx, x, y);
+  // a combined one is drawn upright after the frame (`paintUpright`)
+  if (marker.layout && !allUpright(marker.layout))
+    marker.layout.draw(ctx, x, y);
 }
 
 /** The custom highlights over a replaced element (CSS Pseudo 4, 3.4,
