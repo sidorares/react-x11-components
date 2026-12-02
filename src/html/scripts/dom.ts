@@ -6820,6 +6820,15 @@ export function installDom(
       if (!(to - from > 0)) return null;
       return ((v.at - from) / (to - from)) * 100;
     }
+    /** Whether its source is scrolled to either end, as the document's
+     *  `_timelineProgress` says of it: an animation whose range ends there
+     *  holds its end in its active phase. Its snapshot is the view's, which
+     *  the scroll timeline's reads no scroll of. */
+    override _atEdge(): boolean {
+      const v = this._view();
+      if (!v) return false;
+      return v.at <= 0 || v.at >= v.max - 1e-6;
+    }
     /** Where its subject is in a named range of it, as a percentage of the
      *  range: its current time where no name is given, and null for a name
      *  that is no range's or an inactive timeline (Scroll-driven Animations
