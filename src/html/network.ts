@@ -121,6 +121,7 @@ import { parseNoVarySearch, sameModuloSearch } from './no-vary-search.js';
 import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import {
+  corpBlocked,
   corsCheck,
   locationText,
   redirectTainted,
@@ -1763,7 +1764,7 @@ export class HtmlNetwork {
             this._failed(id, 'status' in loaded ? loaded.status : 'refused');
         });
       }
-      return kept.loaded;
+      return this._corp(kept.loaded, cors, asker, page);
     }
     // a `data:` URL is its own body, read here rather than asked of a
     // network it never goes to (`readDataUrl`)
@@ -1841,7 +1842,38 @@ export class HtmlNetwork {
       },
     );
     this._cache.set(key, mine);
-    return mine.loaded;
+    return this._corp(mine.loaded, cors, asker, page);
+  }
+
+  /**
+   * What a document asked for with no CORS, held to the
+   * `Cross-Origin-Resource-Policy` its response came with (Fetch 3.7, "cross-
+   * origin resource policy check"): another origin's that names only its own
+   * origin or its own site is no answer to this document's request, as it
+   * is none to its script's `fetch` (`DomHost._hops`). Asked of what the
+   * memory keeps as well, since it keeps a response for every document of a
+   * site.
+   */
+  private _corp(
+    loaded: Promise<Loaded>,
+    cors: ResourceCors | undefined,
+    asker: ResourceAsker,
+    page: string,
+  ): Promise<Loaded> {
+    if (cors) return loaded;
+    const origin = asker.opaqueOrigin ? 'null' : originOf(asker.client ?? page);
+    return loaded.then((answer) =>
+      'fetched' in answer &&
+      answer.fetched.headers &&
+      corpBlocked(
+        origin,
+        answer.fetched.url,
+        answer.fetched.headers,
+        (host) => this._siteOf(`https://${host}/`) ?? host,
+      )
+        ? { refused: true }
+        : answer,
+    );
   }
 
   /** Put a body in the cache that arrived some other way — a document that

@@ -6602,8 +6602,10 @@ closes a way out a DOM binding opens by accident:
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
   Fetch 3.7), by the page's origin and never the tainted one a hop asks in.
-  What `<Html>` itself loads, an `<img>` or a `<script>`, is not held to it
-  yet.
+  What `<Html>` itself loads with no CORS, an `<img>` or a `<script>`, is held
+  to it by `HtmlNetwork.load` (`_corp`), of the response it landed at, and of
+  one the memory kept for another document of the site too; a host that
+  answers `onResource` itself holds its own.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
