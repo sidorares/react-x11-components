@@ -2650,6 +2650,7 @@ function collapsedTopMargin(
   floats: FloatContext | null = null,
   y = 0,
   pending: MarginStrut = NO_MARGIN,
+  ctx?: LayoutContext,
 ): MarginStrut {
   floatsPassed = false;
   floatsLeft = 0;
@@ -2659,7 +2660,60 @@ function collapsedTopMargin(
   walkFloats = floats;
   walkY = y;
   walkPending = pending;
+  walkCtx = ctx;
   return absorbChildren(box, containingWidth, marginStrut(box.marginTop));
+}
+
+/** What the walk measures a box of an intrinsic width with, where it has
+ *  one (`walkWidth`). */
+let walkCtx: LayoutContext | undefined;
+
+/**
+ * The border-box width the walk lays a box's children out in. A width of
+ * its content's — `fit-content` and its kin — is its content's, which a
+ * percentage of its children's padding is of: taken as the room, a child
+ * `padding-top: 100%` in a `width: fit-content` box of no content stopped
+ * the margin that collapses through it to 0px wide, so a block that clears
+ * a float took clearance it is past without (WPT's
+ * float-clearance-with-margin-collapse-and-fit-content-and-padding-percentage).
+ * Measuring it lays out what it holds, which walks margins too, so the
+ * walk's state is put back after.
+ */
+function walkWidth(at: Box, width: number): number {
+  const style = at.style;
+  if (
+    !walkCtx ||
+    style.width !== AUTO ||
+    !(style.widthKeyword || fitsContent(at))
+  ) {
+    return blockWidth(at, width);
+  }
+  const held = [
+    floatsPassed,
+    floatsLeft,
+    floatsRight,
+    passedLeft,
+    passedRight,
+    walkFloats,
+    walkY,
+    walkPending,
+    walkCtx,
+  ] as const;
+  try {
+    return blockWidth(at, width, width, walkCtx);
+  } finally {
+    [
+      floatsPassed,
+      floatsLeft,
+      floatsRight,
+      passedLeft,
+      passedRight,
+      walkFloats,
+      walkY,
+      walkPending,
+      walkCtx,
+    ] = held;
+  }
 }
 
 /** Whether the last `absorbChildren` went through every child in flow of
@@ -2740,7 +2794,7 @@ function absorbInto(at: Box, width: number, margin: MarginStrut): MarginStrut {
         whole = false;
         break;
       }
-      inner = Math.max(0, blockWidth(at, width) - at.horizontalExtra);
+      inner = Math.max(0, walkWidth(at, width) - at.horizontalExtra);
     }
     if (floated) {
       passFloat(child, inner);
@@ -3307,7 +3361,7 @@ function layoutChildren(
     if (absorbed !== 0 && !(open ??= topOpen(box))) absorbed = 0;
     let top = absorbed
       ? NO_MARGIN
-      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin);
+      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin, ctx);
     if (trimStart) {
       // the walk still marks what it took, which no layout adds again
       top = NO_MARGIN;
@@ -10022,6 +10076,11 @@ function isControl(box: Box): boolean {
     case 'checkbox':
     case 'radio':
     case 'range':
+    // a `<progress>`, a `<meter>` and a colour well too, which HTML's
+    // rendering section sizes as inline blocks whatever draws them (WPT's
+    // position-absolute-semi-replaced-stretch-other and -input)
+    case 'gauge':
+    case 'color':
       return true;
     default:
       return false;
@@ -15139,8 +15198,9 @@ export function relativeOffset(box: Box): [number, number] {
   const right = resolveOrNull(style.right, parentWidth);
   // a percentage down is of a height the containing block sets, as a
   // percentage height is, and `auto` where its content decides it
-  const top = resolveOrNull(style.top, box.percentHeightBase);
-  const bottom = resolveOrNull(style.bottom, box.percentHeightBase);
+  const down = relativeHeightBase(box);
+  const top = resolveOrNull(style.top, down);
+  const bottom = resolveOrNull(style.bottom, down);
   // both set is over-constrained, and the containing block's direction
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
@@ -15153,6 +15213,21 @@ export function relativeOffset(box: Box): [number, number] {
     bottom !== null && (top === null || (framed.any && putBackAcross(box)));
   const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
+}
+
+/**
+ * What a relative box's percentages down are of: the height its containing
+ * block sets. A table row's is its row group's own height, which a group
+ * taller for its rows does not change, as Chromium and Gecko have it (WPT's
+ * position-relative-011): a layout gives a row no height to take
+ * percentages of, where a row group has its table's.
+ */
+function relativeHeightBase(box: Box): number {
+  const group = box.kind === 'table-row' ? box.parent : null;
+  if (group?.kind === 'table-row-group') {
+    return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  return box.percentHeightBase;
 }
 
 /** An inset as `getComputedStyle` answers it: a length in device pixels,
@@ -15196,7 +15271,7 @@ export function resolvedInsets(
     const set = sides.map((len, i) =>
       written(len)
         ? null
-        : resolveOrNull(len, i % 2 ? across : box.percentHeightBase),
+        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content

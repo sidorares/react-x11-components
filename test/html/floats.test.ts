@@ -1080,3 +1080,33 @@ metric(
     );
   },
 );
+
+test('a cleared block whose margin collapses through a fit-content box of nothing is past the float with no clearance', async () => {
+  // a `width: fit-content` box of nothing is 0px wide, so a percentage of
+  // its padding is 0px and the margin under it collapses through it, with
+  // the cleared block's top: that puts the block past the float, or short
+  // of it by the clearance it takes (WPT's float-clearance-with-margin-
+  // collapse-and-fit-content-and-padding-percentage-001 to -003)
+  const holder = (id: string, inner: string) =>
+    `<div id="${id}" style="display:inline-block">` +
+    '<div style="width:100px;height:100px;float:left"></div>' +
+    inner +
+    '</div><br>';
+  const fit = (margin: number) =>
+    '<div style="width:fit-content">' +
+    `<div style="padding-top:100%;margin-bottom:${margin}px"></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      holder('past', `<div style="clear:both">${fit(100)}</div>`) +
+      holder('short', `<div style="clear:both">${fit(75)}</div>`) +
+      holder(
+        'own',
+        '<div style="clear:both;width:fit-content">' +
+          '<div style="padding-top:100%;margin-bottom:100px"></div></div>',
+      ),
+  );
+  const el = view(node);
+  for (const id of ['past', 'short', 'own']) {
+    assert.strictEqual(boxOf(el, id).height, 100, id);
+  }
+});
