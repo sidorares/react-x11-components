@@ -171,3 +171,41 @@ test('a group draws its new element in the perspective it is seen in', async () 
   assert.equal(await colourAt(page, 23, 34), '#ffffff');
   page.result.unmount();
 });
+
+test('an element a live transition captured as its new state stays flattened once its name goes', async () => {
+  // a child pushed back in an element that preserves 3D is seen smaller in
+  // the body's perspective; captured, the element is a grouping element for
+  // as long as the transition draws it, so its new image is drawn flat,
+  // the child over all of the element (WPT's
+  // element-is-grouping-during-animation)
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none }
+       body { margin: 0; perspective: 1000px; height: 300px }
+       #t { position: absolute; top: 0; left: 0; width: 100px; height: 100px;
+            background: #ff0000; transform-style: preserve-3d }
+       .named { view-transition-name: t }
+       #c { position: absolute; top: 0; left: 0; width: 100px; height: 100px;
+            background: #00ff00; transform: translateZ(-500px) }
+       #keep { width: 4px; height: 4px; view-transition-name: keep }
+       ::view-transition-group(keep) { animation-duration: 300s }
+       ::view-transition-group(t) { animation-duration: 0s }
+       ::view-transition-new(t) { animation: unset; opacity: 1 }
+       ::view-transition-old(t) { animation: unset; opacity: 0 }
+     </style>
+     <div id="t" class="named"><div id="c"></div></div><div id="keep"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () {
+             document.getElementById('t').classList.remove('named');
+             requestAnimationFrame(function () { console.log('ready'); });
+           });
+         });
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  assert.equal(await colourAt(page, 2, 2), '#00ff00');
+  page.result.unmount();
+});

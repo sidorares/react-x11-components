@@ -9853,6 +9853,11 @@ commits and tells the host the fragment it went to, directive and all
 long as the document is that one. **Anything new that moves the page's
 document to a fragment of itself tells `fragmentShown`**, or `:target` and
 `::target-text` stay at the fragment it was loaded with.
+The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
+3.3.1): where an author's rule sets the colour or the background, both of
+the UA's go (`highlightStyle`, at the root of the chain), so a background
+alone leaves the text in the colour of what is under it — a custom
+highlight's, or the element's — where `MarkText` drew over it.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -10635,6 +10640,11 @@ descendants, which another context paints — an inline one as well, which
 way an inset moves one: a capture of the block around it leaves its text
 out, and a capture of it paints that text alone. Its border box is its
 fragments' (`_borderRect`), since an inline box keeps no rect.
+**It is a grouping element as well**, which flattens its
+`preserve-3d` (`preserves3d`), and so is the element a live transition
+draws as its new state, whatever its name has come to since
+(`capturedAsNew`): a new image is one picture, and what it holds is not
+sorted into a 3D rendering context outside it.
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
@@ -10778,9 +10788,12 @@ document focuses it and core runs `defaultKeyDown` on the focused node
 alone: `scrollForKey` chains from the focused link or the last press out
 to the pane. And **a container's bars are painted at its place in the
 paint order** (`arrangeBars`): after the last of its stacking context's
-layers that it holds, or after that context's flow where it holds none,
-so the positioned boxes it holds are under them and what is painted after
-it is over them, as Chrome draws them. A container that is no stacking
+layers that it holds, or after that context's flow where it holds none —
+or after the flow of the layer it is in, a positioned box that is no
+stacking context, which paints it after the context's flow and painted what
+it scrolls over its bars there — so the positioned boxes it holds are under
+them and what is painted after it is over them, as Chrome draws them. A
+container that is no stacking
 context is painted in its context's flow passes, and nothing of its own
 paints after what it scrolls, which is why the place is worked out before
 the paint and not taken from it. One in a frame of a writing mode, in the

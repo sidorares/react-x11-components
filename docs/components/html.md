@@ -3075,6 +3075,8 @@ what nothing around it declares. `document.evaluate`, `XPathEvaluator` and
 with the page's resolver asked for each prefix as the expression is compiled, not
 as it runs. `innerHTML` reads and writes XML in an XML document, a `SyntaxError`
 where what it is given is not well-formed, and XSLT is not here.
+`setHTMLUnsafe` and `setHTML` read HTML in any document, as HTML's fragment
+parsing algorithm is theirs whatever the document is.
 
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
@@ -10992,10 +10994,12 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn in
-a pass of their own over the whole document, cut by the boxes that clip
-their container, so a box positioned over a container's edge is under its
-bar.
+a click, a link followed or an event of the page's. The bars are drawn at
+their container's place in the paint order, as Chrome draws them, cut by the
+boxes that clip it: over what it scrolls and the positioned boxes it holds,
+and under what is painted after it, a box positioned over its edge among it.
+A container in a positioned box that is no stacking context is painted with
+that box, and its bars with it, over the box's flow.
 
 **Scroll markers are built in phases: so far their boxes, where they go, and the buttons' boxes** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
