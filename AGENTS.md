@@ -1180,6 +1180,10 @@ read**: Node's zlib takes a dictionary for Zstandard and passes over the one
 it is handed for Brotli, so `dcb` is offered only where a probe finds Brotli
 reading one (`codings`), and a server's every `dcb` answer would otherwise
 be a network error. With no `URLPattern` (Node before 23.8) nothing is kept.
+A `<link rel=compression-dictionary>` is a request of the document's like
+any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
+brought is a dictionary only where the network keeps it as one, so nothing
+in the realm says what a dictionary is.
 
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
