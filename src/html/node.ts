@@ -117,6 +117,7 @@ import {
   styleGateOf,
   isMove,
   isQuirksDocument,
+  userActionParentOf,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -12069,12 +12070,12 @@ export class HtmlViewNode extends Node {
     if (!cascade || !cascade.hoverSensitive) return false;
     // the element under the pointer and every element around it in the
     // flat tree (Selectors 4, 9.2): a host and a slot are hovered over
-    // what is drawn in them
+    // what is drawn in them, and nothing around one in the top layer is
     const chain: Element[] = [];
     let node = this._capturing ?? over ?? this._drawnAt(x, y);
     while (node) {
       chain.push(node);
-      node = flatParentOf(node);
+      node = userActionParentOf(node);
     }
     if (sameChain(chain, this._hovered)) return false;
     const was = this._hovered;
@@ -12095,7 +12096,7 @@ export class HtmlViewNode extends Node {
   setActive(el: Element | null, alone = false): boolean {
     const chain: Element[] = [];
     const add = (from: Element | null): void => {
-      for (let at = from; at; at = alone ? null : flatParentOf(at)) {
+      for (let at = from; at; at = alone ? null : userActionParentOf(at)) {
         if (!chain.includes(at)) chain.push(at);
       }
     };
@@ -12118,6 +12119,43 @@ export class HtmlViewNode extends Node {
   isActive(el: Element): boolean {
     return this._active.includes(el);
   }
+
+  /**
+   * Whether `:hover` matches an element, as a page's query asks: the
+   * element under the pointer and every element around it in the flat
+   * tree, up to one in the top layer (`setHover`), worked out as it is
+   * asked, since an element may have gone into the top layer since the
+   * pointer moved. Where no rule tests the pointer, no chain is kept for
+   * the cascade, and what is drawn under the pointer is looked for once a
+   * move or a layout.
+   */
+  isHovered(el: Element): boolean {
+    let under: Element | null;
+    if (this._cascade?.hoverSensitive) under = this._hovered[0] ?? null;
+    else if (this._capturing) under = this._capturing;
+    else {
+      const point = this._pointerPoint;
+      const kept = this._underPointer;
+      if (kept?.point !== point || kept.geometry !== this._geometry) {
+        this._underPointer = {
+          point,
+          geometry: this._geometry,
+          under: this.pointerDrawn(),
+        };
+      }
+      under = this._underPointer!.under;
+    }
+    for (let at = under; at; at = userActionParentOf(at)) {
+      if (at === el) return true;
+    }
+    return false;
+  }
+  /** What `isHovered` found under the pointer, while neither moved. */
+  private _underPointer: {
+    point: { x: number; y: number } | null;
+    geometry: number;
+    under: Element | null;
+  } | null = null;
 
   clearHover(): boolean {
     this._dropHeldHover();
@@ -12211,9 +12249,10 @@ export class HtmlViewNode extends Node {
     if (was.element === element && (!element || was.visible === visible)) {
       return false;
     }
-    // and every element around it in the flat tree (Selectors 4, 9.5)
+    // and every element around it in the flat tree (Selectors 4, 9.5), up
+    // to one in the top layer
     const within = new Set<Element>();
-    for (let at: Element | null = element; at; at = flatParentOf(at)) {
+    for (let at: Element | null = element; at; at = userActionParentOf(at)) {
       within.add(at);
     }
     const now: FocusState = element ? { element, visible, within } : NO_FOCUS;
@@ -12622,6 +12661,9 @@ export class HtmlViewNode extends Node {
     /** The elements whose opacity changed, which an inline box's cannot
      *  here where blocks broke it: they took it (`FADED_BLOCKS`). */
     const fading = new Set<Element>();
+    /** The elements whose change their box has to say it can take where
+     *  it is (`takesInPlace`), with what changed. */
+    const asked = new Map<Element, HoverChange>();
     /** Whether a control's box was restyled: its widget is told. */
     let widgets = false;
     /** Whether a box was shown, hidden, made opaque or not, or moved among
@@ -12694,6 +12736,7 @@ export class HtmlViewNode extends Node {
           if (diff.order) reorders = true;
           if (diff.move) moving.add(el);
           if (diff.fade) fading.add(el);
+          if (diff.wills || diff.stacks) asked.set(el, diff);
         }
       }
       fresh.set(el, style);
@@ -12892,7 +12935,8 @@ export class HtmlViewNode extends Node {
           }
           resizedBoxes.push(box);
         }
-        if (diff.move && !movable(box, box.style, made)) return false;
+        if (diff.move && !movable(tree, box, box.style, made)) return false;
+        if (!takesInPlace(tree, box, box.style, made, diff)) return false;
         if (diff.fade && brokenAround(box)) return false;
         // how far it reaches, the order its layer paints in and where it
         // is are worked out again as they are for an element's box
@@ -12915,7 +12959,8 @@ export class HtmlViewNode extends Node {
         const diff = hoverChange(box.style, made);
         if (diff === false) return false;
         if (!diff) continue;
-        if (diff.move && !movable(box, box.style, made)) return false;
+        if (diff.move && !movable(tree, box, box.style, made)) return false;
+        if (!takesInPlace(tree, box, box.style, made, diff)) return false;
         if (diff.fade && brokenAround(box)) return false;
         if (diff.reach) reaches = true;
         if (diff.order) reorders = true;
@@ -12939,7 +12984,8 @@ export class HtmlViewNode extends Node {
         const diff = hoverChange(box.style, made);
         if (diff === false) return false;
         if (!diff) continue;
-        if (diff.move && !movable(box, box.style, made)) return false;
+        if (diff.move && !movable(tree, box, box.style, made)) return false;
+        if (!takesInPlace(tree, box, box.style, made, diff)) return false;
         if (diff.reach) reaches = true;
         if (diff.order) reorders = true;
         if (diff.move) movingBoxes.add(box);
@@ -12994,8 +13040,13 @@ export class HtmlViewNode extends Node {
           }
           widgets = true;
         }
-        if (moving.has(el) && !movable(box, kept, style)) return false;
+        if (moving.has(el) && !movable(tree, box, kept, style)) return false;
         if (fading.has(el) && brokenAround(box)) return false;
+        const asks = asked.get(el);
+        if (asks) {
+          if (!takesInPlace(tree, box, kept, style, asks)) return false;
+          if (asks.order) reorders = true;
+        }
         ink = !quiet.has(el);
       } else if (above) {
         // An anonymous box takes what its parent's style passes on
@@ -26601,6 +26652,14 @@ interface HoverChange {
    *  (`BOX_LENGTHS`, `FONT_LENGTHS`), which the layout that follows lays
    *  out. */
   lengths: number;
+  /** Whether what `will-change` names, or what the element's running
+   *  animations and transitions make of it, changed: what that decides is
+   *  the box's to answer (`takesInPlace`). */
+  wills: boolean;
+  /** Whether its `z-index` went between `auto` and a number, which is a
+   *  move among its context's layers only where the box is a stacking
+   *  context both times (`takesInPlace`). */
+  stacks: boolean;
 }
 
 /** A `HoverChange` of nothing yet, which `hoverChange` copies and fills. */
@@ -26611,6 +26670,8 @@ const NO_HOVER_CHANGE: HoverChange = {
   move: false,
   fade: false,
   lengths: 0,
+  wills: false,
+  stacks: false,
 };
 
 /** An element's `::before` and `::after`, each with its bit in the set
@@ -26932,8 +26993,13 @@ function hoverChange(
     }
     // what an element's animations and transitions leave is in its other
     // fields already (`Cascade._computeStyle`); the lists themselves draw
-    // nothing
-    if (key === 'animations' || key === 'transitions') {
+    // nothing, and nor do the names `will-change` lists, which a page reads
+    // back: what they make of the element is `willChange`
+    if (
+      key === 'animations' ||
+      key === 'transitions' ||
+      key === 'willChangeNames'
+    ) {
       if (!sameValue(a[key], b[key])) {
         change ??= { ...NO_HOVER_CHANGE };
       }
@@ -26992,13 +27058,26 @@ function hoverChange(
       change.reach = true;
       continue;
     }
+    // a stacking context, the containing block of what is out of the flow
+    // in it, a background fixed to the viewport or not, which is the box's
+    // to say (`takesInPlace`): a transition's run names what it runs from
+    // its start to its end (Web Animations 1, 5.6), so each start and end
+    // of one changed it, and built the boxes
+    if (key === 'willChange') {
+      change.wills = true;
+      continue;
+    }
     if (key === 'zIndex') {
       // one stacking context either way, with nothing hoisted below the
-      // flow (`hoistNegative`): only its place among its layers changes
-      const z0 = a[key];
-      const z1 = b[key];
-      if (typeof z0 !== 'number' || typeof z1 !== 'number') return false;
-      if (z0 < 0 || z1 < 0) return false;
+      // flow (`hoistNegative`): only its place among its layers changes —
+      // and between `auto` and a number, where the box is a stacking
+      // context both times, which `auto` paints in the slot 0 has
+      // (`takesInPlace`)
+      const z0 = was.zIndex;
+      const z1 = now.zIndex;
+      if (z0 !== 'auto' && z0 < 0) return false;
+      if (z1 !== 'auto' && z1 < 0) return false;
+      if (z0 === 'auto' || z1 === 'auto') change.stacks = true;
       change.order = true;
       continue;
     }
@@ -27027,15 +27106,26 @@ function holdsPoint(rect: Rect, at: { x: number; y: number }): boolean {
 
 /**
  * Whether a box can take a new translation where it is: a box of its own
- * rather than an inline one, whose text is what moves; and the same
- * containing block and stacking context for what is in it, which a
- * transform makes a box (CSS Transforms 1, 2) — so either transformed
- * before and after, or naming a transform in `will-change` before and
- * after, which a running animation of one does (Web Animations 1, 5.6), or
- * already positioned with a `z-index`, and holding nothing fixed, which
- * only a transform takes in.
+ * rather than an inline one, whose text is what moves. A transform the box
+ * gains or loses makes it a stacking context or stops it being one, which
+ * is an order (`hoverChange`): the layers are gathered again
+ * (`stackLayers`). And it makes it the containing block of what is out of
+ * the flow in it (CSS Transforms 1, 2), which a build places otherwise
+ * where it holds one (`containerMoves`) — but not where it names a
+ * transform in `will-change` before and after, which a running animation
+ * of one does (Web Animations 1, 5.6), and which makes it one either way.
+ * The background fixed to the viewport it holds scrolls with it, which
+ * the paint asks of its style (`fixedGround`). A button's hover lifts it
+ * with a transition of its transform, and the end of each, which takes the
+ * transform and what the run names in `will-change` away together, built
+ * the boxes.
  */
-function movable(box: Box, was: ComputedStyle, now: ComputedStyle): boolean {
+function movable(
+  tree: BoxTree,
+  box: Box,
+  was: ComputedStyle,
+  now: ComputedStyle,
+): boolean {
   if (box.kind === 'inline') return false;
   if (transformed(was) === transformed(now)) return true;
   if (
@@ -27044,34 +27134,106 @@ function movable(box: Box, was: ComputedStyle, now: ComputedStyle): boolean {
   ) {
     return true;
   }
-  if (was.position === 'static') return false;
-  // A positioned box with no `z-index` is painted in the slot a `z-index` of
-  // 0 has, so gaining or losing a transform moves it nowhere among its
-  // siblings; only what it holds that a `z-index` puts elsewhere would be
-  // held inside it (Webflow's split text sets a transform on each line and
-  // word, and rebuilt the whole document for every one).
-  const loose = was.zIndex === 'auto' || now.zIndex === 'auto';
-  if (
-    (typeof was.zIndex !== 'number' && was.zIndex !== 'auto') ||
-    (typeof now.zIndex !== 'number' && now.zIndex !== 'auto')
-  ) {
-    return false;
+  return !containerMoves(tree, box, was, now);
+}
+
+/**
+ * Whether a box can take what a `HoverChange` says of it where it is, as
+ * well as its style: what `will-change` makes of it (`wills`), and a
+ * `z-index` between `auto` and a number (`stacks`). Each is a question of
+ * the box as well as its two styles, so `hoverChange` leaves it here.
+ *
+ * - What `will-change` names — and a running animation or transition does
+ *   — makes a box a stacking context (`willStack`), the containing block of
+ *   what is out of the flow in it (`holdsOutOfFlow`), the box a background
+ *   fixed to the viewport in it scrolls with (`fixedGround`), and one an
+ *   inline box laid apart in it is painted with rather than as a layer
+ *   (`paintsApart`). The first is an order (`diff.order`), as a `z-index`
+ *   is: the layers are gathered again (`stackLayers`). A fixed background
+ *   is asked of the style at the paint, which repaints the box's ink with
+ *   all it holds. The rest are the boxes': where a containing block changes
+ *   for a box positioned in it (`containerMoves`), or it is an inline box,
+ *   they are built.
+ * - A `z-index` between `auto` and a number is its place among its
+ *   context's layers where it stacks what it holds both times, in the slot
+ *   0 has for `auto`. Where it does not, what it holds moves between its
+ *   context's lists and its own, which is left to a build; and an inline
+ *   box's text is laid out apart by it (`laidApart`), which a layout does.
+ */
+function takesInPlace(
+  tree: BoxTree,
+  box: Box,
+  was: ComputedStyle,
+  now: ComputedStyle,
+  diff: HoverChange,
+): boolean {
+  if (!diff.wills && !diff.stacks) return true;
+  if (box.kind === 'inline') return false;
+  const before = askedIn(box, was, stacksLayers);
+  const after = askedIn(box, now, stacksLayers);
+  if (diff.stacks && !(before && after)) return false;
+  if (!diff.wills) return true;
+  if (containerMoves(tree, box, was, now)) return false;
+  if (before !== after) diff.order = true;
+  return true;
+}
+
+/** What `ask` answers of `box` in `style` in place of its own: what a
+ *  restyle in place asks of the style a box had and of the one it is to
+ *  take, before either is its (`takesInPlace`). */
+function askedIn<T>(box: Box, style: ComputedStyle, ask: (box: Box) => T): T {
+  const own = box.style;
+  if (own === style) return ask(box);
+  box.style = style;
+  try {
+    return ask(box);
+  } finally {
+    box.style = own;
   }
-  const stack: Box[] = [...box.children];
+}
+
+/** Whether a box is the containing block of the fixed boxes in it, or of
+ *  the absolute ones, in one of two styles and not the other, and holds one
+ *  that would be placed against it in one and not the other
+ *  (`positionedIn`): what a build places against another box. */
+function containerMoves(
+  tree: BoxTree,
+  box: Box,
+  was: ComputedStyle,
+  now: ComputedStyle,
+): boolean {
+  for (const fixed of [true, false]) {
+    const ask = (b: Box) => containsOutOfFlow(b, fixed);
+    if (
+      askedIn(box, was, ask) !== askedIn(box, now, ask) &&
+      positionedIn(tree, box, fixed)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a box holds one positioned out of the flow — a fixed one, or an
+ * absolute one — that it could be the containing block of: one no box
+ * between them is the containing block of, as the boxes are styled now.
+ * What a restyle in place makes of one between is asked of that box
+ * itself, which holds it (`takesInPlace`). And what a drag's layout set
+ * aside for drawing nothing (`unseenIn`), which no list of the box's
+ * children holds.
+ */
+function positionedIn(tree: BoxTree, box: Box, fixed: boolean): boolean {
+  const kind = fixed ? 'fixed' : 'absolute';
+  const stack: Box[] = [...box.children, ...unseenIn(tree, box)];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.style.position === 'fixed') return false;
-    if (
-      loose &&
-      at.style.position !== 'static' &&
-      at.style.zIndex !== 'auto' &&
-      at.style.zIndex !== 0
-    ) {
-      return false;
-    }
+    if (at.style.position === kind) return true;
+    if (containsOutOfFlow(at, fixed)) continue;
     for (const child of at.children) stack.push(child);
+    for (const child of unseenIn(tree, at)) stack.push(child);
   }
-  return true;
+  return false;
 }
 
 /** What a sprite is of: an element, or a pseudo-element of one. */

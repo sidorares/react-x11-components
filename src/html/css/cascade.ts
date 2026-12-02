@@ -11171,6 +11171,20 @@ export class Cascade {
     if (own && el.name.length === 6 && isListBox(el)) {
       settleListBox(el, style, this._lineHeightOf(style), this.scale * zoom);
     }
+    // a drop-down at its native look sets its caption on its font's own
+    // line, whatever the page's `line-height`, which computes to `normal`,
+    // as Blink's theme makes it (`LayoutTheme::AdjustMenuListStyle`)
+    if (
+      own &&
+      el.name.length === 6 &&
+      !style.styledControl &&
+      style.appearance !== 'none' &&
+      tagOf(el) === 'select' &&
+      isDropDown(el)
+    ) {
+      style.lineHeight = 'normal';
+      style.lineHeightIsLength = false;
+    }
     // a button is laid out as one, whatever `display` it was given, and
     // so is an input button the page draws (`styledControl`)
     if (
