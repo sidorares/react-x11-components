@@ -14874,6 +14874,24 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test("an input's list finds its datalist in a tree no document holds", async () => {
+  // HTML 4.10.5.3.10, the first element of its tree with the ID (WPT's
+  // input-list-detached)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var root = document.createElement("div"), i = document.createElement("input");' +
+      'i.setAttribute("list", "s"); var d = document.createElement("datalist"); d.id = "s";' +
+      'var other = document.createElement("datalist"); other.id = "o";' +
+      'root.append(i, d, other);' +
+      'var lone = document.createElement("input"); lone.setAttribute("list", "s");' +
+      'document.getElementById("out").textContent =' +
+      '  [i.list === d, lone.list === null].join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true');
+});
+
 test('a colour well reflects its alpha and its colour space', async () => {
   // HTML 4.10.5.1.16 (WPT's color-attributes)
   const doc = await hosted(

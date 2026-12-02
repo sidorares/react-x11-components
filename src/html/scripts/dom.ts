@@ -16258,8 +16258,14 @@ export function installDom(
     get list(): Any {
       const id = this.getAttribute('list');
       if (id === null || NO_LIST_TYPES.has(this.type)) return null;
+      // the first element of its tree with the ID, a tree an element roots
+      // as much as a document's (HTML 4.10.5.3.10)
       const root = this.getRootNode();
-      const found = root.getElementById ? root.getElementById(id) : null;
+      const found = root.getElementById
+        ? root.getElementById(id)
+        : root.id === id
+          ? root
+          : root.querySelector?.(`[id="${cssEscape(id)}"]`);
       return found instanceof HTMLDataListElement ? found : null;
     }
     /** A checkedness goes with an input from type to type (HTML 4.10.5), and
