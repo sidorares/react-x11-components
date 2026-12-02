@@ -1797,6 +1797,11 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+An attribute whose value reads itself, through others or not, has no value,
+and nor has any attribute it reads itself through (`attrCycles`, kept while
+the outermost `attr()` is worked out): only an `attr()` outside the cycle
+takes its fallback, where the cycle had failed only where it closed and come
+to the fallback of the last `attr()` in it.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is

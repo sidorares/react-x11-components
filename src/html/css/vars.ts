@@ -833,6 +833,34 @@ function attrValue(
   env: IfEnvironment,
   calls: readonly string[],
 ): string | null {
+  // the attributes found in a cycle, for as long as the outermost `attr()`
+  // is being worked out
+  if (attrCycles) return attrValueIn(inner, get, env, calls);
+  attrCycles = new Set();
+  try {
+    return attrValueIn(inner, get, env, calls);
+  } finally {
+    attrCycles = null;
+  }
+}
+
+/**
+ * The attributes whose values read themselves, through others or not, as
+ * an `attr()` and all it substitutes is worked out: each from the one read
+ * again to the one that read it (CSS Values 5, 7.3, "cyclic substitution
+ * contexts"). Such an attribute's value fails, whatever fallbacks it holds,
+ * so only an `attr()` outside the cycle falls back: a cycle of three, each
+ * with a fallback, comes to the fallback of the `attr()` that entered it,
+ * where it came to the fallback of the last one in it.
+ */
+let attrCycles: Set<string> | null = null;
+
+function attrValueIn(
+  inner: string,
+  get: (name: string) => string | undefined,
+  env: IfEnvironment,
+  calls: readonly string[],
+): string | null {
   const comma = topLevelComma(inner);
   let headText = comma < 0 ? inner : inner.slice(0, comma);
   if (hasVar(headText)) headText = substitute(headText, get, env, calls) ?? '';
@@ -854,9 +882,14 @@ function attrValue(
   const raw = env.attribute!(unescapeName(name), namespace);
   if (raw === undefined) return fallback(typed);
   taints += 1;
-  // an attribute whose value reads itself, through others or not, has none
+  // an attribute whose value reads itself, through others or not, has none,
+  // and nor has any it reads itself through
   const key = `attr ${name.toLowerCase()}`;
-  if (calls.includes(key)) return null;
+  const on = calls.indexOf(key);
+  if (on >= 0) {
+    for (let i = on; i < calls.length; i += 1) attrCycles!.add(calls[i]);
+    return null;
+  }
   if (!typed) return cssString(raw);
   if (unit !== null || number) {
     const n = raw.trim();
@@ -869,7 +902,9 @@ function attrValue(
   const parsed = hasVar(raw)
     ? substitute(raw, get, env, [...calls, key])
     : raw.trim();
-  if (parsed === null || !parsed) return fallback(true);
+  if (parsed === null || !parsed || attrCycles!.has(key)) {
+    return fallback(true);
+  }
   if (!matchesSyntax(parsed, syntax!)) return fallback(true);
   // substituted as the value it was parsed as, which serializes a
   // dimension's unit in lowercase (CSS Values 4, 4.2): `3EM` is `3em`
