@@ -42892,8 +42892,17 @@ export function installDom(
       this._finished = true;
       this._persist();
       this._settle();
+      this._upgradeEnds();
       fireAt([this], new Event('complete'));
       this._onDone?.(true);
+    }
+    /** An upgrade is no longer its database's upgrade transaction in the
+     *  task that tells it ended, before `complete` or `abort` is fired
+     *  (IndexedDB 3, 5.4 and 5.5): a schema change in their listeners is
+     *  an `InvalidStateError`, where between `abort()` and the event it is
+     *  a `TransactionInactiveError`. */
+    _upgradeEnds(): void {
+      if (this._db._upgrade === this) this._db._upgrade = null;
     }
     /** No longer under way: a read of the database from the host may go
      *  ahead. */
@@ -43009,6 +43018,7 @@ export function installDom(
               new Event('error', { bubbles: true, cancelable: true }),
             );
           }
+          this._upgradeEnds();
           fireAt([this, this._db], new Event('abort', { bubbles: true }));
           this._onDone?.(false);
         },
