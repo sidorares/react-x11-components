@@ -5427,7 +5427,11 @@ closes a way out a DOM binding opens by accident:
   promise closed its tab though the engine listened too. The engine takes
   the listeners already there off and hands them every rejection that is
   not a page's. A test needs no setting node:test's listener aside: that
-  it fails no test is the check.
+  it fails no test is the check. Its `rejectionHandled` is told of a promise
+  the page handled in its own `unhandledrejection` as much as of one handled
+  later, so **what is outstanding is what the page left unhandled through the
+  event** (`rejected`, over the runtime's promise hooks, which see the handler
+  as a promise made from it), or the page hears `rejectionhandled` of it.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
