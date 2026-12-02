@@ -3705,6 +3705,20 @@ function layoutBesideFloats(
       // clips its overflow, in a 240px column beside a float that ends
       // left of the column, went under the float, 555px down.
       if (lo === -Infinity && hi === Infinity) fits = true;
+      // Beside a float, its negative margins are none (`besideFloats`)
+      // while they come to no more than the room the floats leave in the
+      // containing block, and past that it waits below them, where they
+      // are its own in full: so `margin-left: -17px` beside a float that
+      // leaves 16px of a 30px line is 47px wide under it, and `-16px`
+      // 16px wide beside it, as every engine has it (the suite's
+      // floats-wrap-bfc-with-margin-001 and -002)
+      else if (
+        !inRoom &&
+        -(Math.min(0, box.marginLeft) + Math.min(0, box.marginRight)) >
+          Math.min(band.right, right) - Math.max(band.left, contentLeft) + 0.01
+      ) {
+        fits = false;
+      }
       // What is too wide overflows at the end of the line, as far as a
       // negative margin there takes it, but no further into a float or
       // past the room; at the start it would run into the floats, and
