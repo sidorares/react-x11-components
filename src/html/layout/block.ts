@@ -287,6 +287,14 @@ import {
 } from './writing.js';
 import type { PhysicalSide } from './writing.js';
 import {
+  isFieldset,
+  LEGEND_PLACE,
+  legendsPlaced,
+  renderedLegend,
+  RENDERED_LEGENDS,
+} from './fieldset.js';
+import type { LegendPlace } from './fieldset.js';
+import {
   boundsAfterMove,
   clipsFor,
   inkOnly,
@@ -3189,8 +3197,12 @@ function layoutChildren(
     }
   }
 
+  // a fieldset's rendered legend, which its layout placed apart
+  // (`placeLegend`)
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index];
+    if (child === legend) continue;
     if (stopped) {
       // what is set aside, but for what holds a box placed against
       // something outside it, which is laid out to reach that box
@@ -4976,6 +4988,97 @@ function scrollerUntil(
   return scrolled + Math.min(until, shows + ctx.viewportHeight);
 }
 
+/** A fieldset's rendered legend this layout places (`placeLegend`): one in
+ *  a block container across the page, set in no columns. */
+function legendToPlace(box: Box): Box | null {
+  const style = box.style;
+  const legend =
+    box.kind === 'block' &&
+    style.writingMode === 'horizontal-tb' &&
+    !style.columns
+      ? renderedLegend(box)
+      : null;
+  // one whose legend a layout placed before, and none now: its border is
+  // its own again, which `resolveEdges` gave the room
+  if (!legend && legendsPlaced.any && LEGEND_PLACE.delete(box)) {
+    box.borderTop = usedBorderTop(style);
+  }
+  return legend;
+}
+
+/** A box's block-start border as its style gives it. */
+function usedBorderTop(style: ComputedStyle): number {
+  return style.borderTopStyle === 'none' || style.borderTopStyle === 'hidden'
+    ? 0
+    : style.borderTopWidth;
+}
+
+/**
+ * Lay a fieldset's rendered legend out and place it in the room the
+ * fieldset's block-start border takes (HTML 15.3.13): as wide as it needs
+ * across the fieldset's content box, placed there as a block is by its
+ * margins and `justify-self`, and down the page with its border box
+ * centred over the border, or at the top less its margin where it is
+ * taller. The room is the border's width or the legend's margin box,
+ * whichever reaches further, and the fieldset's content is laid out from
+ * there: the box's `borderTop` is that room until its next layout, which
+ * `resolveEdges` keeps for a layout kept from this one. The legend is laid
+ * out apart from its flow, which passes over it (`layoutChildren`), and
+ * what else the fieldset holds takes a percentage height of what is left
+ * of the fieldset's height past the legend.
+ */
+function placeLegend(
+  box: Box,
+  legend: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): LegendPlace {
+  const border = usedBorderTop(box.style);
+  legendsPlaced.any = true;
+  RENDERED_LEGENDS.add(legend);
+  resolveEdges(legend, contentWidth);
+  if (legend.kind === 'replaced') sizeReplaced(legend, contentWidth);
+  else layoutOwn(legend, ctx, shrinkToFitWidth(legend, ctx, contentWidth));
+  const free =
+    contentWidth - legend.width - legend.marginLeft - legend.marginRight;
+  const rtl = box.style.direction === 'rtl';
+  const autoLeft = legend.style.marginLeft === AUTO;
+  const autoRight = legend.style.marginRight === AUTO;
+  const along =
+    autoLeft && autoRight
+      ? 0.5
+      : autoLeft
+        ? 1
+        : autoRight
+          ? 0
+          : (blockJustify(legend) ?? (rtl ? 1 : 0));
+  const x =
+    box.contentX +
+    legend.marginLeft +
+    (free > 0 ? free * along : rtl ? free : 0);
+  let offset = legend.marginTop;
+  if (border > legend.height) offset += (border - legend.height) / 2;
+  moveTo(legend, x, box.y + offset);
+  const room = Math.max(border, offset + legend.height + legend.marginBottom);
+  const shift =
+    legend.height > border ? offset + (legend.height - border) / 2 : 0;
+  box.borderTop = room;
+  const place: LegendPlace = { legend, border, room, shift };
+  LEGEND_PLACE.set(box, place);
+  // what else it holds takes a percentage of what the legend leaves
+  const spill = room - border;
+  const base = legend.percentHeightBase;
+  if (spill > 0 && Number.isFinite(base)) {
+    const left = Math.max(0, base - spill);
+    for (const child of box.children) {
+      if (child === legend) continue;
+      child.percentHeightBase = left;
+      if (child.kind === 'inline') handPercentBase(child, left);
+    }
+  }
+  return place;
+}
+
 function layoutBoxAt(
   box: Box,
   ctx: LayoutContext,
@@ -4991,6 +5094,10 @@ function layoutBoxAt(
   box.y = y;
   box.width = borderBoxWidth;
   const contentWidth = box.contentWidth;
+  // a fieldset's rendered legend, placed in the room its block-start
+  // border takes (`placeLegend`): that border is its own width until then
+  const legend = legendToPlace(box);
+  if (legend) box.borderTop = usedBorderTop(box.style);
   givePercentBase(box, percentBaseInside(box));
 
   // a formula's root, or a MathML table's cell, laid out by MathML's
@@ -5022,6 +5129,8 @@ function layoutBoxAt(
       return;
     }
   }
+
+  const place = legend ? placeLegend(box, legend, ctx, contentWidth) : null;
 
   // A multicol container's content is laid out as one column, all of it,
   // and then set in the columns there are (`layoutColumns`)
@@ -5133,6 +5242,15 @@ function layoutBoxAt(
         ctx.fonts,
       ),
     );
+  } else if (place) {
+    // As tall as the legend's room and what it holds, where its height is
+    // its content's; one of its own is its border's and what it holds,
+    // the legend's room past its border taken from it, and no less than
+    // the room (HTML 15.3.13)
+    box.borderTop = place.border;
+    finishHeight(box, withFloats + place.room - place.border);
+    box.borderTop = place.room;
+    box.height = Math.max(box.height, box.verticalExtra);
   } else {
     if (box.style.columns) forgetColumns(box);
     finishHeight(box, withFloats);
@@ -14008,6 +14126,12 @@ export function resolveEdges(box: Box, containingWidth: number): void {
   box.marginBottom = edge(style.marginBottom, containingWidth);
   box.marginLeft = edge(style.marginLeft, containingWidth);
   box.bottomStrut = null;
+  // a fieldset's block-start border takes the room its legend's last
+  // layout made it (`placeLegend`), which a layout kept from that one keeps
+  if (legendsPlaced.any) {
+    const place = LEGEND_PLACE.get(box);
+    if (place && place.room > box.borderTop) box.borderTop = place.room;
+  }
   // a piece of a box a spanner breaks (`layoutRows`): its top edges in its
   // first row of columns and its bottom ones in its last (CSS
   // Fragmentation 3, `box-decoration-break: slice`)
@@ -14133,6 +14257,9 @@ export function establishesBFC(box: Box): boolean {
   // a button's content is in a formatting context of its own, the
   // anonymous button content box's (HTML 15.5.5), whatever its `display`
   if (isButtonBlock(box)) return true;
+  // and a fieldset is one, and so is its rendered legend (HTML 15.3.13)
+  if (isFieldset(box)) return true;
+  if (legendsPlaced.any && RENDERED_LEGENDS.has(box)) return true;
   // and so is a block container's that `align-content` aligns (CSS Box
   // Alignment 3, 5.1)
   if (contentAlignment(box)) return true;

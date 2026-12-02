@@ -150,6 +150,7 @@ import {
   isInlineLevel,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
+import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { gapSegments } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
@@ -7228,6 +7229,69 @@ function paintOwnBackground(
   }
 }
 
+/** A box's shadows, its background and its border, less what of the
+ *  border is behind a fieldset's rendered legend, where one is handed. */
+function paintEdges(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  legend: Box | null,
+): void {
+  const style = box.style;
+  // A range, a checkbox or a radio button the page left its look draws
+  // neither: Blink's theme paints it in their place, unlike a field's,
+  // which gives way to them.
+  const themed =
+    (box.replaced === 'range' ||
+      box.replaced === 'checkbox' ||
+      box.replaced === 'radio') &&
+    style.appearance !== 'none';
+  // an outer shadow counts on the box's opaque colour to hide what of it
+  // falls under the box, which neither of those paints there: a body
+  // whose background is the canvas's shows the canvas through
+  if (style.boxShadow) {
+    const bare = box === options.canvasSource || themed;
+    paintShadows(ctx, box, options, false, bare);
+  }
+  if (box !== options.canvasSource && !themed) {
+    paintLayers(ctx, box, options, frameImages(ctx, box, options));
+  }
+  if (style.boxShadow) paintShadows(ctx, box, options, true);
+  if (themed || box.bordersCollapsed) return;
+  const cut = legend && ctx.beginPath && ctx.rect && ctx.clip;
+  if (cut) {
+    // the border's block-start edge from its outer edge to the legend's
+    // margin box, whichever reaches further, across the legend's border
+    // box: what is left is to either side of that, and below it
+    const top = Math.min(legend.y - legend.marginTop, box.y);
+    const bottom = Math.max(
+      legend.y + legend.height + legend.marginBottom,
+      box.y + box.borderTop,
+    );
+    const ox = options.originX;
+    const oy = options.originY;
+    const left = box.x - 1;
+    const right = box.x + box.width + 1;
+    const end = box.y + box.height + 1;
+    ctx.save();
+    ctx.beginPath!();
+    ctx.rect!(left + ox, top - 1 + oy, legend.x - left, end - top + 1);
+    ctx.rect!(
+      legend.x + legend.width + ox,
+      top - 1 + oy,
+      right - legend.x - legend.width,
+      end - top + 1,
+    );
+    ctx.rect!(legend.x + ox, bottom + oy, legend.width, end - bottom);
+    ctx.clip!();
+  }
+  try {
+    if (!paintBorderImage(ctx, box, options)) paintBorders(ctx, box, options);
+  } finally {
+    if (cut) ctx.restore();
+  }
+}
+
 function paintBackgroundOf(
   ctx: PaintContext,
   box: Box,
@@ -7260,36 +7324,26 @@ function paintBackgroundOf(
       return;
     }
   }
-  if (style.borderShape && !box.bordersCollapsed) {
+  // A fieldset's border is drawn through the middle of a rendered legend
+  // taller than it, and its background from there down, with none of the
+  // border behind the legend (HTML 15.3.13): its box is drawn as one that
+  // starts there and has its own border, for its edges alone
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+  if (legend && legend.legend.parent === box && !style.borderShape) {
+    const { y, height, borderTop } = box;
+    box.y = y + legend.shift;
+    box.height = height - legend.shift;
+    box.borderTop = legend.border;
+    try {
+      paintEdges(ctx, box, options, legend.legend);
+    } finally {
+      box.y = y;
+      box.height = height;
+      box.borderTop = borderTop;
+    }
+  } else if (style.borderShape && !box.bordersCollapsed) {
     paintShapedBorder(ctx, box, options);
-  } else {
-    // A range, a checkbox or a radio button the page left its look draws
-    // neither: Blink's theme paints it in their place, unlike a field's,
-    // which gives way to them.
-    const themed =
-      (box.replaced === 'range' ||
-        box.replaced === 'checkbox' ||
-        box.replaced === 'radio') &&
-      style.appearance !== 'none';
-    // an outer shadow counts on the box's opaque colour to hide what of it
-    // falls under the box, which neither of those paints there: a body
-    // whose background is the canvas's shows the canvas through
-    if (style.boxShadow) {
-      const bare = box === options.canvasSource || themed;
-      paintShadows(ctx, box, options, false, bare);
-    }
-    if (box !== options.canvasSource && !themed) {
-      paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    }
-    if (style.boxShadow) paintShadows(ctx, box, options, true);
-    if (
-      !themed &&
-      !box.bordersCollapsed &&
-      !paintBorderImage(ctx, box, options)
-    ) {
-      paintBorders(ctx, box, options);
-    }
-  }
+  } else paintEdges(ctx, box, options, null);
   // just above the border, under everything the box holds
   if (ruled(style.columnRule) || ruled(style.rowRule)) {
     // in what it holds: cut to its padding box where it clips its
