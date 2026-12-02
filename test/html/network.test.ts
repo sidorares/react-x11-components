@@ -1571,6 +1571,13 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
 
   const sent = await get('/echo', [['X-Control', 'x\x01\x7fy']]);
   assert.equal(text(sent), 'x\x01\x7fy', 'a control byte is sent as it is');
+  // and white space a value ends with, as XHR combines an empty value
+  // after another (WPT's xhr/setrequestheader-combining), or starts with,
+  // which the runtime's `Headers` trims
+  const spaced = await get('/echo', [['X-Control', ', , x\tx, ']]);
+  assert.equal(text(spaced), ', , x\tx, ', 'a trailing space is sent');
+  const led = await get('/echo', [['X-Control', '\tlead']]);
+  assert.equal(text(led), '\tlead', 'a leading tab is sent');
   assert.match(seen.at(-1)!, /^GET \/echo HTTP\/1\.1\r\n/);
   assert.match(seen.at(-1)!, /\r\nConnection: close\r\n/);
 });
