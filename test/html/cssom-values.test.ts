@@ -385,6 +385,89 @@ test("a nested rule's selectorText says the & it is relative to", async () => {
   assert.deepEqual(out, ['& > .b', '& .c, &.d, .e &', '& .f']);
 });
 
+test('declarations after a nested rule are a CSSNestedDeclarations, and a style rule and a grouping rule serialize as CSSOM writes them', async () => {
+  // CSS Nesting 1, 3.2 and CSSOM 6.4.2 (WPT's nested-declarations-cssom and
+  // serialize-group-rules-with-decls): what a rule holds on a line of its
+  // own, as written, never indented again
+  const out = await inPage(
+    '<style id="s">.a { --a:1; & { --c:1 } --d:1; --e:1;' +
+      ' @media screen { color: red; .b { } } } @media print {}</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var a = sheet.cssRules[0], media = a.cssRules[2];
+     return [a.cssRules.length, a.cssRules[1].constructor.name,
+       a.cssRules[1].cssText, a.style.cssText, media.cssRules.length,
+       media.cssRules[0].constructor.name, media.cssRules[1].cssText,
+       a.cssText, sheet.cssRules[1].cssText];`,
+  );
+  assert.deepEqual(out, [
+    3,
+    'CSSNestedDeclarations',
+    '--d: 1; --e: 1;',
+    '--a: 1;',
+    2,
+    'CSSNestedDeclarations',
+    '& .b { }',
+    '.a {\n  --a: 1;\n  & { --c: 1; }\n  --d: 1; --e: 1;\n  @media screen {\n  color: red;\n  & .b { }\n}\n}',
+    '@media print {\n}',
+  ]);
+});
+
+test('a CSSNestedDeclarations edited or emptied is written back into the rule that holds it, and its parent after it', async () => {
+  // what a page edits of a nested rule is its parent's text too: a rule a
+  // sheet put back after an edit had let go of what it holds
+  const out = await inPage(
+    '',
+    `var s = new CSSStyleSheet();
+     s.replaceSync('.a { & { } left: 1px; & { } right: 1px; }');
+     var a = s.cssRules[0];
+     for (var child of a.cssRules) child.style = '';
+     var r = [a.cssText];
+     a.insertRule('top: 2px;', 2);
+     r.push(a.cssRules[2].constructor.name, a.cssText);
+     try { a.insertRule('xwidth: 1px;'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     try { a.insertRule('@font-face {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     try { a.insertRule('% {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '.a {\n  & { }\n  & { }\n}',
+    'CSSNestedDeclarations',
+    '.a {\n  & { }\n  & { }\n  top: 2px;\n}',
+    'SyntaxError',
+    'HierarchyRequestError',
+    'SyntaxError',
+  ]);
+});
+
+test('@scope is a CSSScopeRule, with its start and end, whose block takes declarations and whose rules are relative to its root', async () => {
+  // CSS Cascade 6, 2.5 (WPT's scope-cssom and at-scope-parsing): an invalid
+  // prelude is no rule
+  const out = await inPage(
+    '<style id="s">@scope (.a)to (.b) { color: red; div { display: block } }' +
+      ' @scope { } @scope (div::before) { } @scope (.a) to () { }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var scope = rules[0];
+     return [rules.length, scope.constructor.name,
+       scope instanceof CSSGroupingRule, scope.start, scope.end,
+       rules[1].start, scope.cssRules[1].selectorText, scope.cssText,
+       rules[1].cssText];`,
+  );
+  assert.deepEqual(out, [
+    2,
+    'CSSScopeRule',
+    true,
+    '.a',
+    '.b',
+    null,
+    'div',
+    '@scope (.a) to (.b) {\n  color: red;\n  div { display: block; }\n}',
+    '@scope {\n}',
+  ]);
+});
+
 test('getComputedStyle answers a unitless line-height as the length it comes to, as all three engines do (rida.dev sized its selection bands from it)', async () => {
   const out = await inPage(
     '<p id="a" style="line-height: 1.5; font-size: 16px">x</p>' +

@@ -1197,6 +1197,61 @@ test(':active is what a press holds down, all around it and a label’s control,
   assert.strictEqual(color('l'), plain);
 });
 
+metric(
+  "a held Space makes a checkbox :active through the press it becomes, a cancelled one does not, and a Tab lets a pointer's go",
+  async () => {
+    // Chromium's (WPT's checkable-active-onblur.html and its kin): core makes
+    // a held Space on a checkbox a press of the pointer, whose release took
+    // the key's `:active` back as soon as it was set; a Space the page
+    // cancelled set it all the same; and a Tab left a press's in place.
+    const { XK_SPACE, XK_TAB } = await import('react-x11/keysyms');
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<input type="checkbox" id="c"><input type="checkbox" id="k">' +
+            '<p id="p">press</p>',
+          partial: false,
+          'data-testname': 'doc',
+          // the page cancels a key at #k
+          onDomEvent: (ev: { type: string; target: DocElement }) =>
+            !(ev.type === 'keydown' && ev.target.attribs.id === 'k'),
+        }),
+      ),
+      { width: 340, height: 200, fonts: FONTS! },
+    );
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const by = (id: string) => findById(el.document, id)!;
+    const [c, k] = screen.getAllByRole('checkbox') as DrawnNode[];
+    await act(async () => {
+      c.focus();
+      fireEvent.key(XK_SPACE, { release: false });
+    });
+    assert.ok(el.isActive(by('c')), 'held');
+    await act(async () => {
+      fireEvent.key(XK_SPACE, { press: false });
+    });
+    assert.ok(!el.isActive(by('c')), 'let go');
+    await act(async () => {
+      k.focus();
+      fireEvent.key(XK_SPACE, { release: false });
+    });
+    assert.ok(!el.isActive(by('k')), 'a cancelled Space activates nothing');
+    await act(async () => {
+      fireEvent.key(XK_SPACE, { press: false });
+    });
+    // a press of the pointer's, and a Tab
+    el.setActive(by('p'));
+    await act(async () => {
+      fireEvent.key(XK_TAB, { release: false });
+    });
+    assert.ok(!el.isActive(by('p')), 'a Tab lets it go');
+  },
+);
+
 test('the focus names the elements it can restyle the way the pointer does', async () => {
   const { FOCUS_STATE, pointerCompounds } =
     await import('../../src/html/css/cascade.js');
