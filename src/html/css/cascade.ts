@@ -9458,6 +9458,15 @@ export class Cascade {
     // no more (CSS Pseudo 4, 3.5): matched on every element, it took the
     // place of what an author's `p::target-text` hands a `<span>` in it
     if (parent) candidates = candidates.filter((c) => !fromUserAgent(c.origin));
+    else if (candidates.some((c) => fromUserAgent(c.origin))) {
+      // and it is a paired default (3.3.1): an author's colour or
+      // background takes both of its values away, so a `::target-text`
+      // that sets only a background leaves the text the colour of what is
+      // under it, a custom highlight's, where `MarkText` drew over it
+      const author = candidates.filter((c) => !fromUserAgent(c.origin));
+      const sets = highlightSets(author);
+      if (sets.color || sets.background) candidates = author;
+    }
     candidates.sort(byCascade);
     const { color, background, decorated, shadowed } =
       highlightSets(candidates);

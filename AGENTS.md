@@ -9853,6 +9853,11 @@ commits and tells the host the fragment it went to, directive and all
 long as the document is that one. **Anything new that moves the page's
 document to a fragment of itself tells `fragmentShown`**, or `:target` and
 `::target-text` stay at the fragment it was loaded with.
+The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
+3.3.1): where an author's rule sets the colour or the background, both of
+the UA's go (`highlightStyle`, at the root of the chain), so a background
+alone leaves the text in the colour of what is under it — a custom
+highlight's, or the element's — where `MarkText` drew over it.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
