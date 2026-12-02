@@ -10720,6 +10720,10 @@ one's transition joins those params**, never a global of either realm. An
 outbound transition's `ready` is marked handled: its realm is torn down
 as it is skipped, and a rejection from a disposed realm reaches the
 host's own `unhandledRejection`.
+**A navigation that went by another origin on its way is told to the
+document it leaves as one to another origin** (`crossedOrigins`), with
+no activation and so no transition, wherever it lands: **anything new that
+makes a document's arrival hands `arriveAt` its redirects**.
 
 **A transition is of a scope, and there is one run per scope**
 (`HtmlViewNode._vt` for the document's, `_scopedVts` by element for those
