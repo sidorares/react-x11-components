@@ -5069,3 +5069,31 @@ test("down a column, a least or a greatest height of the content's is the item's
   assert.strictEqual(boxOf(el, 'least').height, 100);
   assert.strictEqual(boxOf(el, 'free').height, 200);
 });
+
+test('a flex or grid box of a height its content holds it to is laid out at what the limit leaves, its items in that', async () => {
+  // its content's height is the one it comes to with no height of its own,
+  // where laid out at its height its items filled it (CSS Sizing 3, 5.2)
+  const { node } = await render(
+    '<style>.f{border:5px solid;height:200px;width:100px}' +
+      '.f > div{border:5px solid;width:25px;height:25px}</style>' +
+      '<div id="row" class="f" style="display:flex;max-height:max-content">' +
+      '<div></div></div>' +
+      '<div id="col" class="f" style="display:flex;flex-direction:column;' +
+      'justify-content:flex-end;max-height:fit-content"><div id="end"></div>' +
+      '</div>' +
+      '<div id="grid" class="f" style="display:grid;max-height:min-content">' +
+      '<div></div></div>' +
+      '<div id="least" class="f" style="display:flex;height:0;' +
+      'min-height:max-content"><div></div></div>',
+  );
+  const el = view(node);
+  for (const id of ['row', 'col', 'grid', 'least']) {
+    assert.strictEqual(boxOf(el, id).height, 45, id);
+  }
+  // and its items placed in that height, not in its own
+  assert.strictEqual(
+    boxOf(el, 'end').y,
+    boxOf(el, 'col').y + 5,
+    'at the end of what is left',
+  );
+});

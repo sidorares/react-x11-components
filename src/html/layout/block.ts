@@ -5179,6 +5179,10 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    if (heldByItsContent(box)) {
+      layoutFlexHeld(box, ctx, contentWidth);
+      return;
+    }
     const height = layoutFlex(box, ctx, contentWidth);
     finishHeight(box, height);
     return;
@@ -6746,6 +6750,7 @@ function quirkFill(box: Box): number | null {
 const QUIRK_BASE = new WeakMap<Box, number>();
 
 export function percentBaseInside(box: Box): number {
+  if (box === unsized) return NaN;
   const flexed = FLEXED_HEIGHT.get(box);
   if (flexed !== undefined) return flexed;
   const inset = INSET_HEIGHT.get(box);
@@ -7655,6 +7660,58 @@ export function finishHeight(box: Box, contentHeight: number): void {
     const left = Math.max(0, box.height - row.consumed);
     box.height = row.last ? left : Math.min(content, left);
   }
+}
+
+/** The flex or grid box laid out as though it had no height of its own,
+ *  to find its content's (`layoutFlexHeld`). */
+let unsized: Box | null = null;
+
+/** Whether a flex or grid box has a height of its own that a least or a
+ *  greatest height of its content's holds, which no other layout has made
+ *  definite for it. */
+function heldByItsContent(box: Box): boolean {
+  return (
+    limitedByContent(box.style) &&
+    specifiedHeight(box) !== null &&
+    !FLEXED_HEIGHT.has(box) &&
+    !USED_HEIGHT.has(box) &&
+    !INSET_HEIGHT.has(box)
+  );
+}
+
+/**
+ * A flex or grid box whose own height a least or a greatest height of its
+ * content's holds — `height: 200px; max-height: max-content` — laid out
+ * twice: once as though it had no height, which is its content's height
+ * (CSS Sizing 3, 5.2), and then at the height the limit leaves of its own,
+ * which its items are placed and stretched in. Laid out once at its own
+ * height, its items filled that, and the content's height a limit read was
+ * that height again (WPT's flex-container-max-content-002.tentative, where
+ * a box 200px tall held to its content stayed 210 where it is 45).
+ */
+function layoutFlexHeld(
+  box: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): void {
+  unsized = box;
+  let content: number;
+  try {
+    givePercentBase(box, NaN);
+    content = layoutFlex(box, ctx, contentWidth);
+  } finally {
+    unsized = null;
+  }
+  finishHeight(box, content);
+  const held = Math.max(0, box.height - box.verticalExtra);
+  FLEXED_HEIGHT.set(box, held);
+  try {
+    givePercentBase(box, held);
+    layoutFlex(box, ctx, contentWidth);
+  } finally {
+    FLEXED_HEIGHT.delete(box);
+  }
+  finishHeight(box, content);
 }
 
 /** Whether a least or a greatest height is the content's: a keyword of
