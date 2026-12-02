@@ -5680,10 +5680,6 @@ export class HtmlViewNode extends Node {
       return;
     }
     this._geometry += 1;
-    // Nothing but the viewport: the size core laid this element out at came
-    // from a layout under the old one, and nothing else will tell it so.
-    const onlyViewport =
-      this._stale === Stale.Nothing && this._laidOutWidth === target;
     const wasWidth = this._documentWidth;
     const wasHeight = this._documentHeight;
     // What is at the top of what can be seen, where a layout at another
@@ -6366,9 +6362,15 @@ export class HtmlViewNode extends Node {
     // Read after core's layout pass — the viewport is the box around this
     // one, whose new height only that pass decides — so it is a paint that
     // finds it moved, and the next frame that measures this element again.
-    // Inside a measure the answer already is the new size.
+    // Inside a measure the answer already is the new size. A width that
+    // moved with it is no measure either: every size core was told came
+    // from a layout under the old viewport. A quirks-mode frame's root fills
+    // its viewport (`quirkFill`), which was the window's until the frame's
+    // pane had a height, and a paint at the frame's width after core's
+    // question at a pixel's width left the frame as tall as the window, and
+    // scrolling.
     if (
-      onlyViewport &&
+      viewportMoved &&
       !this._measuring &&
       (this._documentWidth !== wasWidth || this._documentHeight !== wasHeight)
     ) {

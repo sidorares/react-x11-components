@@ -1980,6 +1980,12 @@ decides _after_ the element was measured — so a document that reads it (a
 `vh`, the root's percentage height, a box against the initial containing
 block; `LayoutResult.readsViewportHeight`) finds the move at paint and asks
 to be measured again, which costs a frame per resize and only for those.
+**It asks whatever else moved with the viewport**: every size core was told
+came from a layout under the old one, a width core asked about as much as
+any. A quirks-mode frame's root fills its viewport, which is the window's
+until the frame's pane has a height, and core's last question before the
+paint was at a pixel's width: asked only where nothing but the viewport
+moved, the frame's view stayed as tall as the window, and scrolled.
 
 **A container query is the third exception, and it is answered after the
 layout.** A container's size is layout's, so the cascade answers an
