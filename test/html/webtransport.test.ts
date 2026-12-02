@@ -295,6 +295,9 @@ test('a reset and a stop carry the page’s codes, and the server’s reach the 
   assert.equal(await p.until('close aborted|'), 'true');
   assert.equal(await p.until('abort|'), 'true');
   assert.equal(s.streams[2].resetCode, 134);
+  // the close the abort overtook in its task is no FIN of the seam's: the
+  // stream ends in RESET_STREAM alone
+  assert.equal(s.streams[2].finished, false);
   s.streams[1].serverReset(4294967295);
   s.streams[1].serverStop(0);
   assert.equal(
@@ -615,6 +618,48 @@ test('a worker’s sessions are carried across its thread over the page’s seam
   // the worker's send group, mapped to the session's own number
   assert.equal(s.streams[1].priority.sendGroup, 1);
   assert.deepEqual(s.closedWith, { closeCode: 9, reason: 'bye' });
+});
+
+test('a worker’s stream closed and aborted in one task ends in RESET_STREAM alone, as a window’s does', async () => {
+  // WPT streams-close.https.any.serviceworker and .sharedworker, "Close and
+  // abort unidirectional stream": the relay carries a close and an abort in
+  // a message each, and the page process handed the seam the FIN before the
+  // reset reached it, which a real seam may send
+  const servers: FakeServer[] = [];
+  const transport = new FakeTransport((s) => {
+    s.accept();
+    servers.push(s);
+  });
+  const worker =
+    'var say = typeof postMessage === "function" ? function (m) { postMessage(m); } : null;' +
+    'onconnect = function (e) { var port = e.ports[0]; say = function (m) { port.postMessage(m); }; run(); };' +
+    'function run() {' +
+    '  var wt = new WebTransport("https://wt.test/");' +
+    '  wt.ready.then(async function () {' +
+    '    var c = await wt.createUnidirectionalStream(); var cw = c.getWriter();' +
+    '    await cw.write(new Uint8Array(64 * 1024));' +
+    '    var e = new WebTransportError({ streamErrorCode: 134 });' +
+    '    var closing = cw.close(); var aborting = cw.abort(e);' +
+    '    var r = await Promise.all([closing.catch(function (x) { return x === e; }), aborting.catch(function (x) { return x === e; })]);' +
+    '    say("done " + r.join(","));' +
+    '  });' +
+    '}' +
+    'if (say) run();';
+  const p = await page(
+    LOG +
+      `var source = ${JSON.stringify(worker)};` +
+      'var url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));' +
+      'new Worker(url).onmessage = function (e) { log("worker", e.data); };' +
+      'var shared = new SharedWorker(url); shared.port.onmessage = function (e) { log("shared", e.data); };',
+    transport,
+  );
+  assert.equal(await p.until('worker|done'), 'true,true');
+  assert.equal(await p.until('shared|done'), 'true,true');
+  assert.equal(servers.length, 2);
+  for (const s of servers) {
+    assert.equal(s.streams[0].resetCode, 134);
+    assert.equal(s.streams[0].finished, false);
+  }
 });
 
 test('a worker’s session fails as one with no network where the page has none, and its errors are its own', async () => {
