@@ -334,6 +334,33 @@ test('a grouping rule takes rules in and gives them up, and the page is styled b
   ]);
 });
 
+test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
+  // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
+  // layer-rule-invalid-name)
+  const out = await inPage(
+    '<style id="s">@layer outer.foo,  baz; @layer x { @layer y.z, w; }' +
+      ' @layer; @layer 123; @layer a . b; @layer a, b { } @layer - { }</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var rules = sheet.cssRules;
+     var r = [rules.length, rules[0].constructor.name,
+       JSON.stringify(rules[0].nameList), Object.isFrozen(rules[0].nameList),
+       rules[0].cssText, rules[1].name, rules[1].cssRules[0].nameList.join('|')];
+     try { sheet.insertRule('@layer;'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    2,
+    'CSSLayerStatementRule',
+    '["outer.foo","baz"]',
+    true,
+    '@layer outer.foo, baz;',
+    'x',
+    'y.z|w',
+    'SyntaxError',
+  ]);
+});
+
 test("a page's selector is closed where it ends open, its & is :scope, :is() and :where() forgive what they hold, and a :has() holds no :has()", async () => {
   // CSS Syntax 3, 4.3, CSS Nesting 1, 2 and Selectors 4, 4.2 and 14.1
   // (WPT's missing-right-token, unclosed-constructs, top-level-is-scope,

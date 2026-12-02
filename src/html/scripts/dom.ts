@@ -28159,6 +28159,8 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@layer` names its layers as it may (`layerPreludeValid`)
+    (/^@layer(?![\w-])/i.test(text) && !layerPreludeValid(text)) ||
     // an `@scope` has a start, an end, or both, each a list of selectors
     // with no pseudo-element (CSS Cascade 6, 2.5), and a block: asked as
     // one nested in a style rule would be, which may start relative to it,
@@ -28168,18 +28170,51 @@ export function installDom(
         JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
           null));
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
-   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
-   *  `@layer a, b;` has no block and an empty list. */
+   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). */
   class CSSLayerBlockRule extends CSSGroupingRule {
     get name(): string {
-      return preludeOf(this._text)
-        .replace(/^@(?:-[a-z]+-)?layer\s*/i, '')
-        .trim();
+      return layerNamesOf(this._text)[0] ?? '';
     }
     override _prelude(): string {
       return this.name ? `@layer ${this.name}` : '@layer';
     }
   }
+  /** `@layer a, b;` (CSS Cascade 5, 7.2): the layers it names, in order,
+   *  and its text as CSSOM serializes it. */
+  class CSSLayerStatementRule extends CSSRule {
+    _names: readonly string[] | null = null;
+    _namesOf = '';
+    get nameList(): readonly string[] {
+      if (!this._names || this._namesOf !== this._text) {
+        this._names = Object.freeze(layerNamesOf(this._text));
+        this._namesOf = this._text;
+      }
+      return this._names;
+    }
+    override get cssText(): string {
+      return `@layer ${this.nameList.join(', ')};`;
+    }
+    override set cssText(_v: Any) {}
+  }
+  /** The names an `@layer`'s prelude lists, each as written, its white
+   *  space taken off. */
+  const layerNamesOf = (text: string): string[] => {
+    const prelude = preludeOf(text)
+      .replace(/^@(?:-[a-z]+-)?layer/i, '')
+      .trim();
+    return prelude ? prelude.split(',').map((name) => name.trim()) : [];
+  };
+  /** A layer's name (CSS Cascade 5, 6.4.2): identifiers joined by dots,
+   *  with nothing between them. */
+  const LAYER_NAME =
+    /^(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*(?:\.(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*)*$/;
+  /** Whether an `@layer` names what it may: one layer or none for a block,
+   *  one or more for a statement, each a layer's name (CSS Cascade 5, 6.4). */
+  const layerPreludeValid = (text: string): boolean => {
+    const names = layerNamesOf(text);
+    if (!names.every((name) => LAYER_NAME.test(name))) return false;
+    return blockStart(text) >= 0 ? names.length <= 1 : names.length >= 1;
+  };
   /** `@starting-style { … }` (CSS Transitions 2, 3.1), which holds the
    *  rules a starting style is cascaded from, and serializes as a grouping
    *  rule does (CSSOM 6.4.2). */
@@ -28280,7 +28315,11 @@ export function installDom(
     }
     const at = /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text);
     const kind = at ? at[1].toLowerCase() : '';
-    const Rule = RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule);
+    // `@layer` with no block is a statement of the layers it names
+    const Rule =
+      kind === 'layer' && blockStart(text) < 0
+        ? CSSLayerStatementRule
+        : (RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule));
     const rule = new Rule(text, sheet);
     if (Rule === CSSRule) rule._type = AT_RULE_TYPES[kind] ?? 0;
     rule._parent = parent;
@@ -28614,7 +28653,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -28846,6 +28885,8 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSNamespaceRule,
+    CSSLayerBlockRule,
+    CSSLayerStatementRule,
     CSSScopeRule,
     CSSNestedDeclarations,
   ]) {
@@ -29179,7 +29220,18 @@ export function installDom(
   class HTMLFontElement extends HTMLElement {}
   class HTMLFrameSetElement extends HTMLElement {}
   reflectWindowHandlers(HTMLFrameSetElement.prototype);
-  class HTMLFrameElement extends HTMLElement {}
+  /** A `<frame>` holds a navigable as an `<iframe>` does, and has the
+   *  iframe's `contentDocument` and `contentWindow` (HTML's obsolete
+   *  features, "the frame element"): one outside a frameset among them,
+   *  which a page makes with `createElement`. */
+  class HTMLFrameElement extends HTMLElement {
+    get contentDocument(): Any {
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
+    }
+    get contentWindow(): Any {
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
+    }
+  }
   class HTMLMarqueeElement extends HTMLElement {
     start(): void {}
     stop(): void {}
@@ -37735,16 +37787,30 @@ export function installDom(
       }
     }
     getResponseHeader(name: Any): string | null {
+      // a `ByteString` (Web IDL 3.2.10), and then looked for in the header
+      // list, where a name no header can have is found nowhere (XHR 3.6.7)
+      const wanted = str(name);
+      if (/[^\u0000-\u00ff]/.test(wanted)) {
+        throw new TypeError(
+          "Failed to execute 'getResponseHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point.",
+        );
+      }
       if (this.readyState < 2 || !this._response) return null;
-      return this._response.headers.get(name);
+      if (!HEADER_NAME.test(wanted)) return null;
+      return this._response.headers.get(wanted);
     }
     getAllResponseHeaders(): string {
       if (this.readyState < 2 || !this._response) return '';
-      const lines: string[] = [];
+      // combined by name, and sorted by the names upper-cased, as XHR's
+      // legacy-uppercased byte order has them: `_` after the letters
+      const lines: [string, string][] = [];
       this._response.headers.forEach((value: string, name: string) => {
-        lines.push(`${name}: ${value}\r\n`);
+        lines.push([name.toUpperCase(), `${name}: ${value}\r\n`]);
       });
-      return lines.sort().join('');
+      return lines
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        .map(([, line]) => line)
+        .join('');
     }
     /** What `overrideMimeType` was handed, which the response's type gives
      *  way to (XHR 3.6.8). */
@@ -49987,6 +50053,11 @@ export function installDom(
     submitter: Any,
     userInitiated: boolean,
   ): void => {
+    // nothing from a form that cannot navigate: one in no document, or in
+    // one that is not fully active (HTML 4.10.21.3, steps 1 and 6.5), so a
+    // `submit()` of a form a listener took out takes the place of no
+    // submission made before it
+    if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
     // with the entry list the page made, where it made one, which its
@@ -55871,6 +55942,7 @@ export function installDom(
     CSSSupportsRule,
     CSSContainerRule,
     CSSLayerBlockRule,
+    CSSLayerStatementRule,
     CSSStartingStyleRule,
     CSSScopeRule,
     CSSNestedDeclarations,
