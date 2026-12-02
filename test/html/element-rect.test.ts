@@ -699,3 +699,19 @@ metric(
     assert.strictEqual(rect('h').width, 500);
   },
 );
+
+test('an inline element broken around a block reads its fragments in the order they are in the flow', async () => {
+  // CSSOM View 6.1: its first line's, then the block's, then its last
+  // line's (WPT's css-position/position-absolute-in-inline-002), where the
+  // block's came after every line's
+  const { node } = await render(
+    '<style>body{margin:0}</style><span id="s">before <div style="height:10px">' +
+      '</div> after</span>',
+  );
+  const el = view(node);
+  const rects = el.elementRects(findById(el.document, 's') as never)!;
+  assert.strictEqual(rects.length, 3);
+  const [first, block, last] = rects;
+  assert.ok(first.y < block.y && block.y < last.y, JSON.stringify(rects));
+  assert.strictEqual(block.height, 10);
+});

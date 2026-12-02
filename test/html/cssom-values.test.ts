@@ -372,6 +372,31 @@ test("a page's selector is closed where it ends open, its & is :scope, :is() and
   ]);
 });
 
+test('selectorText is serialized as CSSOM writes a selector: quoted attribute values, spaced combinators and lists, no comments, An+B clamped', async () => {
+  // CSSOM 6.6.4 (WPT's parse-attribute, parse-child, parse-is and
+  // attribute-case/cssom), and each An+B term an integer Chrome and WebKit
+  // hold (nth-child-large-anplusb-clamp)
+  const out = await inPage(
+    "<style id=\"s\">[att=val], span[class='e\\'x'] {} div ol>li+p~a {}" +
+      ' :is(ul,ol,.list) > [hidden] {} [foo="bar" /**/ I] /* after */ {}' +
+      ' :nth-child(100000000000000000000n+3) {}</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var r = [];
+     for (var i = 0; i < rules.length; i += 1) r.push(rules[i].selectorText);
+     rules[0].selectorText = '[a="b"/**/s]>x';
+     r.push(rules[0].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '[att="val"], span[class="e\'x"]',
+    'div ol > li + p ~ a',
+    ':is(ul, ol, .list) > [hidden]',
+    '[foo="bar" i]',
+    ':nth-child(2147483647n+3)',
+    '[a="b" s] > x',
+  ]);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)
