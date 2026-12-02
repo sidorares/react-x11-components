@@ -6202,6 +6202,13 @@ export class DomHost {
     return this._encodingOf(this._ownerOf(el));
   }
 
+  /** A document's encoding, as it was decoded (`_encodingOf`): what a view
+   *  of a frame's document resolves its links' and its forms' addresses
+   *  in. */
+  encodingOfDocument(doc: Document): string {
+    return this._encodingOf(doc);
+  }
+
   inOrder(el: Element): boolean {
     return this._forceAsync.get(el) === false && el.attribs.async === undefined;
   }
@@ -16138,8 +16145,9 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`
-      const own = node ? this._frameBase(node) : null;
+      // its own address, and its own `<base>`, and its own encoding
+      const doc = node ? this._frameDocumentOf(node) : null;
+      const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
       const key = `${this.url}\n${this._seams.handle.base ?? ''}`;
@@ -16150,7 +16158,7 @@ export class DomHost {
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
       // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(this.document));
+      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -16173,10 +16181,16 @@ export class DomHost {
    *  (`_documentBase`); null for the page's own document, or a node in
    *  none. */
   private _frameBase(node: AnyNode): string | null {
+    const doc = this._frameDocumentOf(node);
+    return doc ? this._documentBase(doc) : null;
+  }
+
+  /** The document of a frame's of this realm's a node is in, or null where
+   *  it is in the realm's own, or in none. */
+  private _frameDocumentOf(node: AnyNode): Document | null {
     let root: AnyNode = node;
     while (root.parent) root = root.parent as AnyNode;
-    if (!(root instanceof Document) || root === this.document) return null;
-    return this._documentBase(root);
+    return root instanceof Document && root !== this.document ? root : null;
   }
 
   /** The label `charset` last was and what it names, which `_resolve` asks
