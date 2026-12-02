@@ -9850,7 +9850,20 @@ function sizeReplaced(
     if (tall !== null && ratio > 0) return widthOf(tall);
     // one of a ratio alone is as wide as its room, which is no limit
     if (iw === null && ih === null && ratio > 0) return none;
-    return iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    const natural = iw ?? (ih !== null && ratio > 0 ? widthOf(ih) : own.width);
+    if (!(ratio > 0)) return natural;
+    // and within what its ratio makes of its least and greatest heights,
+    // the least winning (CSS Sizing 4, 5.1): a canvas 100px square under
+    // `min-height: 200px; max-width: min-content` was held to 100 where
+    // it is 200 (WPT's css-sizing/aspect-ratio/
+    // replaced-element-intrinsic-contribution-transferred-min-width-001)
+    let out = natural;
+    const most = style.maxHeight === 'none' ? null : down(style.maxHeight);
+    if (most !== null && Number.isFinite(most))
+      out = Math.min(out, widthOf(most));
+    const least = down(style.minHeight);
+    if (least !== null && least > 0) out = Math.max(out, widthOf(least));
+    return out;
   };
   const contentHeight = (): number => {
     if (width !== null && ratio > 0) return heightOf(width);
