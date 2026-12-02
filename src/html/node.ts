@@ -8675,7 +8675,20 @@ export class HtmlViewNode extends Node {
     const was = this._viewportOverflow;
     if (was && was.x === now.x && was.y === now.y) return;
     this._viewportOverflow = now;
-    report(now);
+    // told a microtask later, never from inside the layout that found it:
+    // a host that reads the document there — a frame's pane reads its root
+    // element's `scrollbar-width` — settles it in the middle of the layout,
+    // at `abs.width || 1`, which is a pixel on the pass before core has
+    // given the element a box. A frame's document was laid out a word to a
+    // line inside the measure core asked at its frame's width, and that
+    // measure answered the narrow layout's height, which the frame's pane
+    // scrolled
+    const tell = (): void => {
+      if (this.destroyed || this._viewportOverflow !== now) return;
+      this._props().onViewportOverflow?.(now);
+    };
+    if (timers.queueMicrotask) timers.queueMicrotask(tell);
+    else void Promise.resolve().then(tell);
   }
 
   private _reportStops(): void {
