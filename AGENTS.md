@@ -1810,6 +1810,12 @@ before it, so GitHub's search box had a square corner, and `column-count:
 var(--missing)` left a box with a `column-width` no multicol container.
 **Anything new that keeps two longhands in one field joins `FIELD_PARTS`**,
 and `INHERIT_TARGETS` goes on naming the whole field, for what animates it.
+`background-position-x` and `-y` had a `case` and neither, so `inherit` went
+nowhere and no transition named them ran. And where a style keeps one value
+twice — the first layer's position beside the list of every layer's — a
+transition runs on one of them and writes the other from it
+(`POSITION_MIRRORS`, `mirrorPositions`), or one change is two transitions and
+two `transitionend`s.
 
 **It goes back by the name it was declared under, through
 `applyDeclaration`**, which reads a logical property and `all` as what they

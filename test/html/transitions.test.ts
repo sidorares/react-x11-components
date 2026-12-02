@@ -163,6 +163,40 @@ test('letter-spacing runs as its length, one transition told as letter-spacing, 
   assert.ok(near(doc.style('a').letterSpacing, 10));
 });
 
+test('background-position-x runs, as the field of positions both axes share, and a child that inherits it follows', async (t) => {
+  // a longhand that keeps part of a field names the whole field for what
+  // animates it: with none, a transition named background-position-x ran
+  // nothing (WPT's css-transitions properties-value-inherit-001)
+  const doc = await holding(
+    t,
+    '<style>#a { width: 40px; height: 20px; background-position-x: 0px;' +
+      ' transition: background-position-x 160ms linear }' +
+      '#a:hover { background-position-x: 100px }' +
+      '#b { background-position-x: inherit }</style>' +
+      '<div id="a"><div id="b">ab</div></div>',
+  );
+  const read = (id: string) =>
+    doc.el.computedStyle(findById(doc.el.document, id)!)![
+      'background-position-x'
+    ];
+  doc.hover('a');
+  await act();
+  await doc.at(80);
+  assert.deepStrictEqual([read('a'), read('b')], ['50px', '50px']);
+  await doc.at(176);
+  assert.deepStrictEqual([read('a'), read('b')], ['100px', '100px']);
+  // one transition, though the style keeps the first layer's position
+  // beside the list of every layer's
+  const ends = doc.el
+    .takeCssEvents()
+    .filter((e) => e.type === 'transitionend')
+    .map(
+      (e) =>
+        `${(e.element as { attribs?: { id?: string } }).attribs?.id} ${e.name}`,
+    );
+  assert.deepStrictEqual(ends, ['a background-position-x']);
+});
+
 test('a transition a change starts runs where its element comes out as it was beside what is built', async (t) => {
   // named in `will-change`, its element's style at the first frame is the
   // style it has, and no seed: the frames are what carries it on
