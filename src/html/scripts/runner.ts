@@ -307,6 +307,8 @@ export class ScriptRunner {
   /** Stops the host's traversals among the document's own entries
    *  reaching it (`liveSession`). */
   private _unlive: (() => void) | null = null;
+  /** Stop hearing whether the page's window is hidden. */
+  private _unwatchVisibility: (() => void) | null = null;
 
   /**
    * A frame's document runs in a realm of its own, over the nodes the page's
@@ -507,6 +509,20 @@ export class ScriptRunner {
     // a kept document's timers wait what they had left once it is shown
     this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
+    // whether its window is hidden, as it starts and as that changes: told
+    // once the page's code is done, where it is running
+    const visibility = _options.visibility;
+    if (visibility) {
+      const tell = (): void => {
+        if (this._disposed) return;
+        this.engine.call('__visibility', [visibility.hidden()]);
+      };
+      if (visibility.hidden()) tell();
+      this._unwatchVisibility = visibility.watch(() => {
+        if (this.engine.running) queueMicrotask(tell);
+        else tell();
+      });
+    }
     if (arrival) {
       // told once the page's code is done, where it is running: the host
       // may ask from one of the seams the page's code reached
@@ -1711,6 +1727,7 @@ export class ScriptRunner {
     if (this._disposed) return;
     this.slot?.left(this);
     this._unlive?.();
+    this._unwatchVisibility?.();
     if (this._scrollsWake) clearTimeout(this._scrollsWake);
     if (this._cssWake) clearTimeout(this._cssWake);
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);

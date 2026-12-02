@@ -128,6 +128,9 @@ export function installDom(
   // strict, so that no page reads `caller` or `arguments` off a function of
   // this one's on its way up the stack
   'use strict';
+  /** Whether the window this realm's documents are shown in is hidden
+   *  (`__visibility`): a document made while it is starts hidden. */
+  let windowHidden = false;
   type Any = any;
   const G: Any = globalThis;
   /** The realm's own `Map`, which a clone of a page's map is made as, and
@@ -9836,7 +9839,7 @@ export function installDom(
       node._ready = 'loading';
       node._current = null;
       node._pageShowing = false;
-      node._hidden = false;
+      node._hidden = windowHidden;
       node._unloadCounter = 0;
       node._leaveChecked = false;
       node._unloaded = false;
@@ -58410,6 +58413,30 @@ export function installDom(
     completelyLoaded = true;
   };
 
+  // the window the documents are shown in was hidden or shown again
+  // (`HtmlScripts.visibility`): HTML's "update the visibility state" for
+  // each of them that is shown — a view transition under way skipped as it
+  // is hidden, then its `visibilitychange` — and none that has gone
+  entry('__visibility', () => {
+    const [hidden] = input() ?? [];
+    const now = !!hidden;
+    windowHidden = now;
+    for (const [d] of documentTree(document, windowTarget)) {
+      if (d._unloaded || d._hidden === now) continue;
+      d._hidden = now;
+      // one not shown yet is made in that state, and hears nothing of it
+      if (!d._pageShowing) continue;
+      const active = now ? activeOf(d) : null;
+      if (active) {
+        skipTransition(
+          active,
+          new DOMException('The document is hidden', 'InvalidStateError'),
+        );
+      }
+      dispatch(d, asTrusted(new Event('visibilitychange', { bubbles: true })));
+    }
+    return true;
+  });
   // the host is about to leave the document: whether it may
   // (`ScriptRunner.beforeUnload`)
   entry('__beforeUnload', () =>

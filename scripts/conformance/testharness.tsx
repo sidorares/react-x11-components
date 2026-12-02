@@ -327,7 +327,9 @@ const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
-  internal.minimize_window = function () { return Promise.resolve({}); };
+  // a minimized window's documents are hidden, and one whose rect is set
+  // again is shown (\`set_window_rect\` is how window_state_context restores)
+  internal.minimize_window = function () { return post('minimize', {}); };
   // no BiDi session: what a browser with no event subscriptions answers, in
   // the words the speculation rules tests read it by, which then wait out a
   // fixed time instead
@@ -336,7 +338,7 @@ const DRIVER = `(function () {
       return Promise.reject('error: Action bidi.session.subscribe not implemented');
     };
   }
-  internal.set_window_rect = function () { return Promise.resolve(); };
+  internal.set_window_rect = function () { return post('restore', {}).then(function () {}); };
 })();`;
 
 /** A WebDriver key value as an X keysym. */
@@ -435,6 +437,10 @@ interface Current {
   permissions: Record<string, HtmlPermissionState>;
   /** What hears a permission set. */
   watchers: Set<(name: string) => void>;
+  /** Whether its windows are minimized (`minimize_window`), and what hears
+   *  that change. */
+  hidden: boolean;
+  shownWatchers: Set<() => void>;
   /** The notifications it shows. */
   notifications: HtmlNotifications;
   /** The clipboard its page reaches, a fresh one for each test. */
@@ -917,6 +923,14 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // minimized by `minimize_window`, and shown again by `set_window_rect`
+      visibility: {
+        hidden: () => page.hidden,
+        watch: (listener) => {
+          page.shownWatchers.add(listener);
+          return () => page.shownWatchers.delete(listener);
+        },
+      },
       permissions: {
         state: (name) => page.permissions[name] ?? 'prompt',
         request: (name) => {
@@ -1154,6 +1168,16 @@ const MEDIA_PERMISSIONS: Record<string, 'camera' | 'microphone' | 'display'> = {
 };
 
 async function driver(what: string, body: string | null): Promise<string> {
+  if (what === 'minimize' || what === 'restore') {
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    const hidden = what === 'minimize';
+    if (current && current.hidden !== hidden) {
+      current.hidden = hidden;
+      for (const listener of current.shownWatchers) listener();
+    }
+    return '{}';
+  }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
     return '{}';
@@ -1540,6 +1564,8 @@ async function render(
     media: fakeMediaDevices({ permission: 'prompt' }),
     permissions: {},
     watchers: new Set(),
+    hidden: false,
+    shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
   };
@@ -1790,6 +1816,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     media: fakeMediaDevices({ permission: 'prompt' }),
     permissions: {},
     watchers: new Set(),
+    hidden: false,
+    shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
   };
