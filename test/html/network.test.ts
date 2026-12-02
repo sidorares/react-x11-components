@@ -1432,6 +1432,105 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
   assert.match(seen.at(-1)!, /\r\nConnection: close\r\n/);
 });
 
+test('a head the runtime refused is read leniently, and refused still where a browser refuses it', async (t) => {
+  // What llhttp refused goes to `lenient-http.ts`, which read a NUL, a CR
+  // that ends no line, a line ended otherwise than the others and a field
+  // line with no colon, all of which were network errors before it and are
+  // in a browser: WPT's h1-parsing, header-value-null-byte and lone-cr
+  const { parseResponseHead } = await import('../../src/html/lenient-http.js');
+  const refused: [string, string][] = [
+    ['a NUL in a value', 'HTTP/1.1 200 OK\r\nX: a\0b\r\n\r\n'],
+    ['a NUL in the reason', 'HTTP/1.1 200 O\0K\r\n\r\n'],
+    ['a CR that ends no line', 'HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n'],
+    ['a CR at the end', 'HTTP/1.1 200 OK\nX: a\n\r'],
+    ['a bare LF among CRLFs', 'HTTP/1.1 200 OK\r\nX: a\nY: b\r\n\r\n'],
+    ['a blank line of LF after CRLFs', 'HTTP/1.1 200 OK\r\n\n'],
+    ['a CRLF after an LF', 'HTTP/1.1 200 OK\nX: a\r\n\n'],
+    ['a tab after the version', 'HTTP/1.1\t200 OK\r\n\r\n'],
+    ['two spaces before the code', 'HTTP/1.1  200 OK\r\n\r\n'],
+    ['a tab after the code', 'HTTP/1.1 200\tOK\r\n\r\n'],
+    ['white space before the first field', 'HTTP/1.1 200 OK\r\n X: a\r\n\r\n'],
+    ['a line with no colon', 'HTTP/1.1 200 OK\r\nX-Frame\r\n\r\n'],
+    ['a name with a space', 'HTTP/1.1 200 OK\r\nX Frame: a\r\n\r\n'],
+    [
+      'a name with a space before its colon',
+      'HTTP/1.1 200 OK\r\nX : a\r\n\r\n',
+    ],
+    ['an empty name', 'HTTP/1.1 200 OK\r\n:X: a\r\n\r\n'],
+  ];
+  for (const [name, head] of refused) {
+    assert.equal(parseResponseHead(head), null, name);
+  }
+  const read = (head: string) => {
+    const parsed = parseResponseHead(head);
+    assert.ok(parsed, JSON.stringify(head));
+    return [parsed.status, parsed.statusText, [...parsed.headers.entries()]];
+  };
+  // every line ending in LF, and the connection's end for its blank line,
+  // as WPT's status-code.py answers
+  assert.deepEqual(read('HTTP/1.1 077 77\nheader-parsing: is sad\n'), [
+    77,
+    '77',
+    [['header-parsing', 'is sad']],
+  ]);
+  assert.deepEqual(read('HTTP/1.1 200\n'), [200, '', []]);
+  // a tab in the reason and around and in a value, and a control byte
+  assert.deepEqual(
+    read('HTTP/1.1 200 \tOK\t\r\nX:\tDE\tNY \r\nY: a\x01b\r\n\r\n'),
+    [
+      200,
+      '\tOK\t',
+      [
+        ['x', 'DE\tNY'],
+        ['y', 'a\x01b'],
+      ],
+    ],
+  );
+  // a line that starts with white space after a field continues it
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\nX: a\r\n b\r\n\r\n'), [
+    200,
+    'OK',
+    [['x', 'a b']],
+  ]);
+
+  // and through the network, which the runtime's parser sends here
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const path = head.split(' ')[1];
+      const answer =
+        path === '/nul'
+          ? 'HTTP/1.1 200 OK\r\nX: a\0b\r\nContent-Length: 2\r\n\r\nhi'
+          : path === '/mixed'
+            ? 'HTTP/1.1 200 OK\nX: a\r\n\nhi'
+            : 'HTTP/1.1 200 OK\nX: a\x01b\nContent-Length: 2\n\nhi';
+      socket.end(answer, 'latin1');
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  await assert.rejects(get('/nul'), 'a NUL is a network error');
+  await assert.rejects(get('/mixed'), 'line ends that differ are one');
+  const odd = await get('/odd');
+  assert.equal(
+    Buffer.from(odd.bytes ?? []).toString('latin1'),
+    'hi',
+    'a control byte in a head of bare LFs is read',
+  );
+});
+
 test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
   // whatwg/fetch#883, as every browser does it: WPT's
   // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
