@@ -15508,8 +15508,9 @@ export function installDom(
     reportValidity(): boolean {
       return this.checkValidity();
     }
+    // its line breaks normalized, a CR or a CRLF a line feed (HTML 4.10.20.3)
     setCustomValidity(message: Any): void {
-      call('customValidity', this._id, str(message));
+      call('customValidity', this._id, str(message).replace(/\r\n?/g, '\n'));
     }
   }
   /** What the host says is wrong with a control: every `ValidityState`
