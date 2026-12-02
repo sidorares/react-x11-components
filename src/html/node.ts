@@ -21465,6 +21465,16 @@ export class HtmlViewNode extends Node {
     return out;
   }
 
+  /** Whether the root element's image in a view transition is filled in
+   *  its scheme's `Canvas` colour under all of it (`groundCanvas`), as a
+   *  browser's window is opaque: not a frame's document's, whose canvas is
+   *  transparent, so what the page draws under the frame shows through its
+   *  images as it does through the document. */
+  private _groundsRoot(): boolean {
+    const props = this._props();
+    return !props.frameElement && !props.embedderScheme;
+  }
+
   /** Whether a view transition captured the root element, which its tree
    *  draws the canvas in. */
   private _rootCaptured(run: ViewTransitionRun): boolean {
@@ -21619,7 +21629,7 @@ export class HtmlViewNode extends Node {
         damage: { x: 0, y: 0, width: w, height: h },
         selection: null,
         captured: others,
-        groundCanvas: true,
+        groundCanvas: this._groundsRoot(),
       });
       return { surface, inkX: 0, inkY: 0, inkWidth: w, inkHeight: h };
     }
@@ -22023,7 +22033,7 @@ export class HtmlViewNode extends Node {
         viewport: { ...viewport, x, y },
         selection: null,
         captured: others,
-        groundCanvas: true,
+        groundCanvas: this._groundsRoot(),
       });
       return;
     }
