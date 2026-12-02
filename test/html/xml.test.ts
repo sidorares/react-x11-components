@@ -348,6 +348,23 @@ test('an attribute value may say the same thing twice', () => {
   assert.equal(xmlTree(`<a b="1" b="2"/>`).wellFormed, false);
 });
 
+test('what starts with <! is a comment, a CDATA section or the document type declaration, and nothing else', () => {
+  // XML 1.0, 2.5, 2.7 and 2.8; WPT's xhr/responsexml-non-well-formed
+  assert.equal(xmlTree('<x> <!CDATA[ foobar ]]></x>').wellFormed, false);
+  assert.equal(xmlTree('<x> <!foo></x>').wellFormed, false);
+  assert.equal(
+    xmlTree('<x> <![CDATA[ a > b ]]><!-- c --></x>').wellFormed,
+    true,
+  );
+  assert.equal(
+    xmlTree('<!DOCTYPE x [<!ENTITY e "y"> <!ATTLIST x a CDATA "b">]><x>&e;</x>')
+      .wellFormed,
+    true,
+    'an internal subset, whose declarations end in a >',
+  );
+  assert.equal(xmlTree('<!DOCTYPE x><x/>').wellFormed, true);
+});
+
 test('a document that is not well-formed is the error and nothing of it', async () => {
   const { node } = await xhtml(
     `<html xmlns="${XHTML}"><body><p id="p">kept?</b></body></html>`,

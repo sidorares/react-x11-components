@@ -7986,7 +7986,12 @@ parser's trees is not true here. Nine things are load-bearing.
   An attribute's value is no name: `ATTRIBUTE` scanned one for `name =`, and a
   CSS 2.1 test's `<meta content="… paragraph = 50px … paragraph = 50px …">` read as
   a repeated attribute, which took the page. Anything new it refuses is tried on
-  the CSS 2.1 suite first, since a wrong refusal is an empty document.
+  the CSS 2.1 suite first, since a wrong refusal is an empty document. What
+  starts with `<!` is a comment, a CDATA section or the doctype, its internal
+  subset and all (`DOCTYPE_DECL`), and anything else is refused: `<!CDATA[`
+  passed, which `responseXML` reads now (WPT's
+  `xhr/responsexml-non-well-formed`). None of CSS 2.1's 10,501 `.xht` files
+  has any other.
 - **A drawing at the top is drawn in its window.** `svg:root` fills it, and
   `drawingCut` cuts it to its box, since the overflow went to the viewport
   (`propagateOverflow`). `SvgView` takes the viewport from `naturalWidth`, 300 by
