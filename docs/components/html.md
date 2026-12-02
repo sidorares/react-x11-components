@@ -7820,6 +7820,15 @@ with a function in it going over half way.
   content where its room holds it, auto margins centring it; one as wide as
   its longest line, or as its longest word, whatever the room; a flex item of
   one not stretched across a column, and a row item not shrunk below it.
+- `field-sizing: content` (CSS Basic UI 4, 5.1) on a text field, a text area
+  and a drop-down: a field as wide as its value, its placeholder where it
+  holds none and a caret where it shows nothing; a text area as wide as its
+  longest line and as tall as its lines, wrapped at the width it is given; a
+  drop-down as wide as the option it shows. Each within its limits, `size`,
+  `cols` and `rows` saying nothing, and each following what is typed, what a
+  script sets and the option chosen, as Chromium sizes them.
+  A text area in a vertical writing mode, or in a frame of one, wraps its
+  lines nowhere, and is as long as its longest.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
@@ -11373,6 +11382,20 @@ assistive technology as a checkbox or a radio button with its state. A file
 input and a colour well have no native look to give way: a file input's
 edges are the page's and its widget is in its content box, and a colour
 well is drawn by the document either way.
+
+**A checkbox with a `switch` attribute is a switch** (HTML 4.10.5.1.15): a
+track along its line, as thick as a checkbox and about twice as long, with
+its thumb at the inline start where it is off and at the end where it is
+on.
+The start is its own writing mode's and direction's, so a switch in a
+right-to-left line is off with its thumb at the right, and one in a
+vertical writing mode runs down the page, as in Safari.
+The track is the palette's border where it is off and its accent where it
+is on, and a disabled switch is faded, so each of the eight states is a
+look of its own.
+It is drawn here and not by core's `<Switch>`, which runs across alone and
+draws a disabled switch the same whether it is on or off.
+At `appearance: none` it is the page's box, as a checkbox is.
 
 **A page reads a control's border and ground as the web's.** A control the
 palette draws has the palette's border and ground in its style, none and

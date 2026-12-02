@@ -31097,6 +31097,8 @@ export function installDom(
         size: unsigned(20, 'positive'),
         src: ADDRESS,
         step: TEXT,
+        // a checkbox drawn as a switch (HTML 4.10.5.1.15)
+        switch: FLAG,
         type: keyword([...INPUT_TYPES], 'text'),
         width: computed(unsigned(0), (el) => inputImageSize(el, 'width')),
         defaultValue: named('value', TEXT),
@@ -35838,6 +35840,37 @@ export function installDom(
   /** What made a request, which its resource timing entry says
    *  (`initiatorType`): `fetch` where nothing says other. No page has it. */
   const INITIATOR = Symbol('initiator');
+  /** The user name and password of a URL a request was made from, which no
+   *  `Request` takes: an `XMLHttpRequest`'s (Fetch 2.2.5, a request's
+   *  use-URL-credentials flag). No page has the key. */
+  const URL_CREDENTIALS = Symbol('urlCredentials');
+  /** A URL without its user name and password, and them, percent-decoded,
+   *  where it has any. */
+  const withoutCredentials = (
+    href: string,
+  ): [string, { username: string; password: string } | null] => {
+    let parsed: Any;
+    try {
+      parsed = new URL(href);
+    } catch {
+      return [href, null];
+    }
+    if (!parsed.username && !parsed.password) return [href, null];
+    const decoded = (part: string): string => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    };
+    const userinfo = {
+      username: decoded(str(parsed.username)),
+      password: decoded(str(parsed.password)),
+    };
+    parsed.username = '';
+    parsed.password = '';
+    return [str(parsed.href), userinfo];
+  };
   /** The destination of a request the user agent makes for an element, a
    *  `<track>`'s, which its policies hold it to (`media-src`) and its
    *  `Sec-Fetch-Dest` says. No page has the key. */
@@ -36037,6 +36070,9 @@ export function installDom(
             // the body is taken as it arrives
             stream: true,
             ...(init[UA_HEADERS] ? { uaHeaders: init[UA_HEADERS] } : null),
+            ...(init[URL_CREDENTIALS]
+              ? { userinfo: init[URL_CREDENTIALS] }
+              : null),
             initiator: init[INITIATOR] ?? 'fetch',
             // what the host checks another origin's answer against
             mode,
@@ -36738,8 +36774,28 @@ export function installDom(
      *  behind answers nothing. */
     _attempt = 0;
     _controller: Any = null;
-    open(method: Any, url: Any, async: Any = true): void {
+    open(
+      method: Any,
+      url: Any,
+      async: Any = true,
+      username: Any = null,
+      password: Any = null,
+    ): void {
+      // Web IDL converts every argument before a step runs, in order: a
+      // `ByteString`, a `USVString`, a `boolean`, which reads no `valueOf`,
+      // and two `USVString?`s, which `open()` with no `async` reads as null
+      // (XHR 3.6.1, step 7)
+      const written = str(method);
+      const given = str(url);
       const sync = arguments.length > 2 && !async;
+      const user =
+        arguments.length > 2 && username !== null && username !== undefined
+          ? str(username)
+          : null;
+      const pass =
+        arguments.length > 2 && password !== null && password !== undefined
+          ? str(password)
+          : null;
       if (sync) {
         this._syncWay = String(call('syncRequests'));
         if (!this._syncWay) {
@@ -36763,7 +36819,6 @@ export function installDom(
       this._controller?.abort();
       this._controller = null;
       // a method is a token, three are forbidden, and six are normalized
-      const written = str(method);
       if (!HEADER_NAME.test(written)) {
         throw new DOMException(
           `Failed to execute 'open' on 'XMLHttpRequest': '${written}' is not a valid HTTP method.`,
@@ -36783,12 +36838,22 @@ export function installDom(
       // step 5): `send()` goes through `fetch`, which parses its own in
       // UTF-8, so `?\u00e5` in a windows-1252 page asked for `%C3%A5`
       try {
-        this._url = encodingParse(str(url), str(document.baseURI));
+        this._url = encodingParse(given, str(document.baseURI));
       } catch {
         throw new DOMException(
           `Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`,
           'SyntaxError',
         );
+      }
+      // the user name and the password given are the URL's (step 8), which
+      // `send()` hands on as its credentials
+      if (user !== null || pass !== null) {
+        const parsed: Any = new URL(this._url);
+        if (parsed.host !== '') {
+          if (user !== null) parsed.username = user;
+          if (pass !== null) parsed.password = pass;
+          this._url = parsed.href;
+        }
       }
       this._headers = new Headers();
       this._response = null;
@@ -36889,7 +36954,10 @@ export function installDom(
       }
       this._armTimeout();
       xhrsUnderWay.add(this);
-      fetch(this._url, {
+      // a URL with credentials is no `Request`'s: they go beside it, as
+      // the request's use-URL-credentials (XHR 3.6.6, step 7)
+      const [target, userinfo] = withoutCredentials(this._url);
+      fetch(target, {
         method: this._method,
         // as pairs, which `fetch` copies in order, where a `Headers` it
         // copies through its iterator, which sorts
@@ -36898,6 +36966,7 @@ export function installDom(
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
+        ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
       }).then(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
@@ -37074,7 +37143,7 @@ export function installDom(
       if (extracted?.type && !headers.has('content-type')) {
         headers.set('content-type', extracted.type);
       }
-      const url = str(this._url);
+      const [url, userinfo] = withoutCredentials(str(this._url));
       let response: Any = null;
       try {
         const href = String(call('resolve', url));
@@ -37101,6 +37170,7 @@ export function installDom(
                     : { body: null }),
                   mode: 'cors',
                   credentials: this.withCredentials ? 'include' : 'same-origin',
+                  ...(userinfo && { userinfo }),
                 }),
                 this._timeout,
               ),

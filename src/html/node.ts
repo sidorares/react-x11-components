@@ -143,7 +143,12 @@ import {
   isTransparent,
 } from './css/values.js';
 import type { Len } from './css/values.js';
-import { cssomColor, cssomStyle, cssomTransform } from './computed.js';
+import {
+  cssomColor,
+  cssomStyle,
+  cssomTransform,
+  filterText,
+} from './computed.js';
 import { SVG_PROPERTIES, presentsProperty } from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
 import { substitute } from './css/vars.js';
@@ -590,6 +595,7 @@ import {
   measureControl,
   shiftedBack,
   shownBy,
+  sizedByContent,
   styledField,
 } from './controls.js';
 import {
@@ -6471,7 +6477,19 @@ export class HtmlViewNode extends Node {
         if (queried) for (const el of decided) queried.add(el);
         else queried = decided;
       }
-      if (!chose && !queried) break;
+      if (!chose && !queried) {
+        // and the text areas sized by their content, whose lines wrap at
+        // the widths the layout gave them (`_fieldsWrapped`)
+        if (
+          pass < CONTAINER_PASSES &&
+          !question &&
+          this._fieldsWrapped(this._tree)
+        ) {
+          this._stale = Stale.Layout;
+          continue;
+        }
+        break;
+      }
       this._stale = Stale.Boxes;
       restyleOnly = seededWith = queried ?? new Set<Element>();
       if (queried) follow = true;
@@ -7593,6 +7611,89 @@ export class HtmlViewNode extends Node {
         this.spritesChanged();
       }
     }
+  }
+
+  /**
+   * A control `field-sizing: content` sizes holds something else now — a
+   * keystroke, a script's `value`, an option chosen — so its box takes the
+   * size of what it holds in place, as an image's takes its image's, and
+   * the document is laid out again where that moved it (CSS Basic UI 4,
+   * 5.1). A text area's lines wrap where the layout gave it a width other
+   * than what it holds, which is the width they are guessed at here, and
+   * the layout after holds them to (`_fieldsWrapped`). A control of a
+   * vertical writing mode is built again, which turns its size as a build
+   * does (`Builder._replaced`).
+   */
+  fieldChanged(el: Element): void {
+    const tree = this._tree;
+    // asked at every keystroke in every field: the style first
+    const style = tree?.styles.get(el)?.style;
+    if (!tree || style?.passive['field-sizing'] !== 'content') return;
+    const box = this._firstBoxesOf(tree).get(el);
+    const kind = box?.kind === 'replaced' ? box.replaced : undefined;
+    if (!box || !kind || !box.intrinsic) return;
+    if (!sizedByContent(el, kind, box.style)) return;
+    if (turnedField(box)) {
+      const only = new Set([el]);
+      this._invalidate(Stale.Boxes, only, false, only);
+      return;
+    }
+    const was = box.intrinsic;
+    const laid = box.width - box.horizontalExtra;
+    // what the layout gave it of a width other than what it held, which a
+    // width of its own or a limit did, and holds what it holds now to
+    const held = kind === 'textarea' && Math.abs(laid - was.width) > 0.5;
+    const size = this._measureField(box, held ? laid : undefined);
+    const next = { ...was, width: size.width, height: size.height };
+    if (sameIntrinsic(was, next)) return;
+    box.intrinsic = next;
+    if (sizedAnyway(box)) return;
+    forgetSizes(box);
+    this._invalidate(Stale.Layout);
+  }
+
+  /** A control's size as `measureControl` has it, at `at` for a text area's
+   *  lines (`fieldChanged`). */
+  private _measureField(
+    box: Box,
+    at?: number,
+  ): { width: number; height: number } {
+    return measureControl(
+      box.el!,
+      box.replaced!,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      this._scale,
+      this._partOf,
+      at,
+    );
+  }
+
+  /**
+   * The text areas `field-sizing: content` sizes made as tall as their lines
+   * come to at the width the layout gave them: built, each is as tall as its
+   * lines wrapped nowhere, which is its height wherever it is as wide as
+   * what it holds, and in a narrower width its lines wrap, as a browser's
+   * do, and the document is laid out again (`_update`). Whether any moved.
+   * A width is no function of a height here, so one more layout settles it.
+   */
+  private _fieldsWrapped(tree: BoxTree): boolean {
+    let moved = false;
+    for (const box of tree.controls) {
+      const was = box.intrinsic;
+      if (box.replaced !== 'textarea' || !was) continue;
+      if (!sizedByContent(box.el!, 'textarea', box.style)) continue;
+      if (heldBack(tree, box) || turnedField(box)) continue;
+      const laid = box.width - box.horizontalExtra;
+      const height = this._measureField(box, laid).height;
+      if (Math.abs(height - was.height) < 0.5) continue;
+      box.intrinsic = { ...was, height };
+      if (sizedAnyway(box)) continue;
+      forgetSizes(box);
+      moved = true;
+    }
+    return moved;
   }
 
   /** The boxes of a tree's images, by element (`BoxTree.images`). */
@@ -12045,6 +12146,11 @@ export class HtmlViewNode extends Node {
   /** The element whose widget holds the focus, or null (`setFocus`). */
   get focusedElement(): Element | null {
     return this._focus.element;
+  }
+
+  /** Whether the focus shows, `:focus-visible` (`setFocus`). */
+  get focusShows(): boolean {
+    return !!this._focus.element && this._focus.visible;
   }
 
   /**
@@ -21241,7 +21347,8 @@ export class HtmlViewNode extends Node {
       const matrix = (at && nestedMatrix(old.matrix, at)) ?? old.matrix;
       const from =
         `width: ${cssPx(old.width, s)}; height: ${cssPx(old.height, s)}; ` +
-        `transform: ${groupTransform(matrix, old.width, old.height, s)}`;
+        `transform: ${groupTransform(matrix, old.width, old.height, s)}; ` +
+        `backdrop-filter: ${old.backdropFilter}`;
       const rule = parseStylesheet(`@keyframes ${name} { from { ${from} } }`)
         .keyframes?.[0];
       if (rule) {
@@ -21502,6 +21609,11 @@ export class HtmlViewNode extends Node {
       writingMode: box.style.writingMode,
       textOrientation: box.style.textOrientation,
       mixBlendMode: box.style.mixBlendMode,
+      backdropFilter: filterText(
+        box.style.backdropFilter,
+        box.style,
+        this._scale,
+      ),
       colorScheme: box.style.colorSchemeKeywords,
       borders: [0, 0, 0, 0],
       corners: '',
@@ -21562,6 +21674,11 @@ export class HtmlViewNode extends Node {
       writingMode: box.style.writingMode,
       textOrientation: box.style.textOrientation,
       mixBlendMode: box.style.mixBlendMode,
+      backdropFilter: filterText(
+        box.style.backdropFilter,
+        box.style,
+        this._scale,
+      ),
       colorScheme: box.style.colorSchemeKeywords,
       borders: [
         box.borderTop,
@@ -21863,6 +21980,7 @@ export class HtmlViewNode extends Node {
             `writing-mode: ${at.writingMode}; direction: ${at.direction}; ` +
             `text-orientation: ${at.textOrientation}; ` +
             `mix-blend-mode: ${at.mixBlendMode}; ` +
+            `backdrop-filter: ${at.backdropFilter}; ` +
             `color-scheme: ${at.colorScheme}` +
             (both && entry.anim ? `; animation-name: ${entry.anim}` : ''),
         ),
@@ -23765,6 +23883,14 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
   );
 }
 
+/** Whether a control is laid out in a frame of a writing mode, or is in one
+ *  of its own, whose size its build turns (`Builder._replaced`): what it
+ *  holds sizes it as it is built, and its lines wrap nowhere
+ *  (`fieldChanged`, `_fieldsWrapped`). */
+function turnedField(box: Box): boolean {
+  return verticalMode(box.style.writingMode) || frameOfBox(box) !== null;
+}
+
 /** Whether two intrinsic sizes are one. */
 function sameIntrinsic(a: Box['intrinsic'], b: Box['intrinsic']): boolean {
   return (
@@ -23851,6 +23977,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.follow?.x !== q.follow?.x ||
       p.follow?.y !== q.follow?.y ||
       p.range?.key !== q.range?.key ||
+      p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
       !sameBare(p.bare, q.bare)
     ) {
@@ -24442,13 +24569,21 @@ function lineBands(
         const rows = ink
           ? selectionRows(line, text, natural)
           : { y: line.y, height: line.height };
-        for (const band of bandsFor(
-          text.layout,
-          natural,
-          offsets,
-          layoutOffsetOf(text, a),
-          layoutOffsetOf(text, b, true),
-        )) {
+        // a range of nothing but the spaces the line hangs has no run to
+        // measure, and a line's bands answer one with a sliver at its
+        // start: they are the hung spaces' alone, below
+        const start = layoutOffsetOf(text, a);
+        const bands =
+          text.hung?.length && start >= text.hung[0].at
+            ? []
+            : bandsFor(
+                text.layout,
+                natural,
+                offsets,
+                start,
+                layoutOffsetOf(text, b, true),
+              );
+        for (const band of bands) {
           let left = band.x;
           let right = band.x + band.width;
           if (ends) {

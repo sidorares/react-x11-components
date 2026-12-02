@@ -1474,6 +1474,70 @@ metric(
   },
 );
 
+metric(
+  'an ideographic space a line ends on hangs, and is its box’s',
+  async () => {
+    // Other space separators at a line's end hang like white space, kept or
+    // collapsed (CSS Text 3, 4.1.3), and an engine hangs a space and a tab
+    // alone: `ああ<span>　</span>ああ` in two and a half ems broke
+    // after the first あ, the ideographic space taking room. `pre` and
+    // `break-spaces` keep it on the line. WPT's
+    // trailing-ideographic-space-003 to -016.
+    const probe = await render(
+      '<style>body{margin:0;font:20px monospace}</style>' +
+        '<span id="ab" style="white-space:pre">ab</span>' +
+        '<span id="i" style="white-space:pre">　</span>',
+    );
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+    const rectIn = (el: ReturnType<typeof view>, id: string) =>
+      el.elementRect(findById(el.document, id)!)!;
+    const ab = rectIn(view(probe.node), 'ab').width;
+    const ideographic = rectIn(view(probe.node), 'i').width;
+    const space = ab / 2;
+    cleanup();
+    assert.ok(ideographic > 0, `an ideographic space is ${ideographic} wide`);
+    // room for `ab` and half an ideographic space after it
+    const width = ab + ideographic / 2;
+    const { node } = await render(
+      `<style>body{margin:0;font:20px monospace}p{margin:0;width:${width}px}` +
+        'span{background:#0000ff}</style>' +
+        '<p id="n"><span id="ns">ab<i id="nb">　</i></span>cd</p>' +
+        '<p id="w" style="white-space:pre-wrap">ab<span id="wb">　</span>cd</p>' +
+        '<p id="l" style="white-space:pre-line">ab<span id="lb">　</span>cd</p>' +
+        // the spaces between them hang with them, as one sequence
+        '<p id="m">ab<span id="mb">　 　</span>cd</p>' +
+        '<p id="k" style="white-space:pre-wrap">ab<span id="kb">　 　 </span>cd</p>' +
+        '<p id="b" style="white-space:break-spaces">ab<span>　</span>cd</p>',
+    );
+    const el = view(node);
+    await act();
+    for (const [id, box, wide] of [
+      ['n', 'nb', ideographic],
+      ['w', 'wb', ideographic],
+      ['l', 'lb', ideographic],
+      ['m', 'mb', 2 * ideographic + space],
+      ['k', 'kb', 2 * ideographic + 2 * space],
+    ] as const) {
+      const lines = linesOf(el, id);
+      assert.strictEqual(lines.length, 2, `#${id}: ${lineTextsOf(el, id)}`);
+      assert.ok(
+        near(lines[0].width, ab),
+        `#${id}: the line is \`ab\`, ${lines[0].width} for ${ab}`,
+      );
+      const hung = rectIn(el, box);
+      assert.ok(
+        near(hung.x, ab) && near(hung.width, wide) && near(hung.y, lines[0].y),
+        `#${id}: hung after \`ab\`, its box over it: ${JSON.stringify(hung)}`,
+      );
+    }
+    // and where it is kept, it takes room on its line
+    assert.ok(
+      linesOf(el, 'b').some((line) => line.width > ab + ideographic - 0.5),
+      `break-spaces: ${linesOf(el, 'b').map((line) => line.width)}`,
+    );
+  },
+);
+
 test('text-wrap and white-space-collapse change their halves of white-space', async () => {
   const { node } = await render(
     '<div id="a" style="text-wrap:nowrap"></div>' +

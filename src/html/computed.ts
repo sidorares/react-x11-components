@@ -2053,7 +2053,7 @@ function originText(
 
 /** A `filter` list as Chrome writes it: an amount as a number, a turn in
  *  degrees, a shadow's colour first. */
-function filterText(
+export function filterText(
   list: readonly FilterFunction[] | null,
   style: ComputedStyle,
   scale: number,
