@@ -113,6 +113,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -6171,18 +6172,6 @@ export function firstBaselineIn(box: Box): number | null {
     if (child === legend) continue;
     const found = childBaseline(child, firstBaselineIn);
     if (found !== null) return heldIn(box, found);
-  }
-  return null;
-}
-
-/** A fieldset's rendered legend: its first child that is a `<legend>` in
- *  its flow, or null. */
-function renderedLegend(box: Box): Box | null {
-  const el = box.el;
-  if (!el || el.name.length !== 8 || tagOf(el) !== 'fieldset') return null;
-  for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat || !child.el) continue;
-    return tagOf(child.el) === 'legend' ? child : null;
   }
   return null;
 }

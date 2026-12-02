@@ -452,6 +452,19 @@ test('getComputedStyle keeps six significant digits of a length, as Chrome write
   assert.deepEqual(out, ['10.4375px 6.5px', '33.3333px', '0.3px']);
 });
 
+test('getComputedStyle writes an integer out whole, where a number takes six significant digits', async () => {
+  // `order` is an <integer> (CSS Flexbox 1, 5.4), which no exponent says
+  // (WPT's `css-flexbox/parsing/order-computed`)
+  const out = await inPage(
+    '<div id="a" style="order: 1234567; flex-grow: 1234567"></div>' +
+      '<div id="b" style="order: -1234567"></div>' +
+      '<div id="c" style="order: 2147483647"></div>',
+    `var at = function (id) { return getComputedStyle(document.getElementById(id)); };
+     return [at('a').order, at('a').flexGrow, at('b').order, at('c').order];`,
+  );
+  assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
+});
+
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
   const out = await inPage(
     '<div id="e"></div>',

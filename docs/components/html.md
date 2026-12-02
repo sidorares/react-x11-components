@@ -11348,7 +11348,27 @@ container the same way, as HTML's rendering section has it: `inline` and
 `inline-table` are an `inline-block`, and `list-item`, `table` and every
 part of a table a block. Its baselines are its content's, past its
 `<legend>`: aligned by its first baseline in a flex box or a grid, it
-stands by the first line after the legend. And a button's `width: auto` is
+stands by the first line after the legend.
+
+**A fieldset's legend is in its border** (HTML 15.3.13).
+Its rendered legend is its first `<legend>` child that neither floats nor is
+absolutely positioned, whatever comes before it.
+It is as wide as it needs, placed across the fieldset's content box by its
+margins and `justify-self` (`<legend align>`'s), and down the page with its
+border box centred over the block-start border, or at the top where it is
+taller.
+The fieldset is a formatting context of its own, its block-start border
+takes the legend's room where that is more, and what else it holds is laid
+out after it: a percentage height in it is of the fieldset's height less the
+legend's room past the border.
+The border is drawn through the middle of a legend taller than it, its
+background from there down, and none of the border behind the legend.
+Not yet: a fieldset that is a flex box or a grid lays its legend out as an
+item, one in a vertical writing mode or in columns lays it out in its flow,
+and inline content before the legend and after it is two anonymous blocks,
+where a browser wraps it as one.
+
+And a button's `width: auto` is
 `fit-content`, as the same layout has it: a button set `display: block`,
 `flex` or `grid` is as wide as its content and not as its containing block,
 within its `min-width` and `max-width` and the room its margins leave, and
