@@ -1048,8 +1048,13 @@ test('a worker runs only from its own origin, whatever the page tells the host',
 const IMAGE =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-/** A document that loads `src`, and hands `code` the image once it is in. */
-async function withImage(src: string, code: string): Promise<string[]> {
+/** A document that loads `src`, and hands `code` the image once it is in:
+ *  where the host says it came from (`from`), redirects and all. */
+async function withImage(
+  src: string,
+  code: string,
+  from: { url?: string; redirects?: string[] } = {},
+): Promise<string[]> {
   const logs: string[] = [];
   await renderX11(
     h(Html, {
@@ -1064,6 +1069,7 @@ async function withImage(src: string, code: string): Promise<string[]> {
       onResource: async () => ({
         kind: 'image' as const,
         bytes: Buffer.from(IMAGE, 'base64'),
+        ...from,
       }),
       style: { flexGrow: 1 },
     }),
@@ -1229,6 +1235,27 @@ test("the page's own image, and one asked for by CORS, leave a canvas its own", 
     assert.equal(await seen(logs, 'drawn'), '255,0,0,127');
     await cleanup();
   }
+});
+
+test('an image whose redirects went through another origin taints a canvas, though it came home', async () => {
+  // WPT's fetch/images/canvas-remote-read-remote-image-redirect: a no-cors
+  // response is opaque once its way leaves the origin (Fetch 4.1, "main
+  // fetch", response tainting), so the address it landed at says nothing
+  const draw = `${READS}
+    const x = document.createElement('canvas').getContext('2d');
+    x.drawImage(image, 0, 0);
+    read('pixels', () => x.getImageData(0, 0, 1, 1));`;
+  const away = await withImage(`${APP}p.png`, draw, {
+    url: `${APP}home.png`,
+    redirects: [`${APP}p.png`, `${OTHER}away.png`],
+  });
+  assert.equal(await seen(away, 'pixels'), 'SecurityError');
+  await cleanup();
+  const within = await withImage(`${APP}p.png`, draw, {
+    url: `${APP}home.png`,
+    redirects: [`${APP}p.png`, `${APP}next.png`],
+  });
+  assert.equal(await seen(within, 'pixels'), 'read');
 });
 
 test('an image taints a canvas by the response it came in, and one asked for by CORS is had only by the leave of its origin', async () => {

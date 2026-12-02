@@ -12177,6 +12177,27 @@ function positionedIn(
     top = alignY.startInset;
     bottom = alignY.endInset;
   }
+  // insets that go past each other leave an inset-modified containing
+  // block of no size, at its start: the end's gives way, as `selfAligned`
+  // has it (CSS Position 3, 4.1). Read as they were, `inset: 12px` in a box
+  // 20px tall left -4px for `auto` margins to centre a box in, two pixels
+  // above where every engine centres it in none, and `margin: -10px` made a
+  // box 4px wide where it is 20 (WPT's
+  // position-absolute-with-negative-sized-imcb)
+  if (!alignX && left !== null && right !== null) {
+    const over = cbWidth - left - right;
+    if (over < 0) {
+      if (containing.style.direction === 'rtl') left += over;
+      else right += over;
+    }
+  }
+  if (!alignY && top !== null && bottom !== null) {
+    const over = cbHeight - top - bottom;
+    if (over < 0) {
+      if (reversedDown) top += over;
+      else bottom += over;
+    }
+  }
   // what both offsets down and the margins leave of the containing block,
   // and NaN where it has no pair of them, or is aligned in what they leave
   // A table is not stretched by its insets where its alignment is

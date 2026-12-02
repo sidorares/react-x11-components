@@ -3133,7 +3133,9 @@ export class HtmlNetwork {
           initiator: null,
         },
         false,
-        cors ? hops : null,
+        // the way it came, which a CORS request reads its tainting from and
+        // a canvas an image is drawn on is tainted by (`resourceResult`)
+        hops,
         cors ? { origin: cors.origin, credentials } : null,
         options.metadata ?? null,
         options.nextHop ?? null,
@@ -3684,6 +3686,9 @@ export function resourceResult(
     bytes: fetched.bytes,
     url: fetched.url,
     ...(fetched.headers && { headers: fetched.headers }),
+    // the way it came, which a canvas is tainted by where it left the
+    // page's origin, wherever it ended up
+    ...(fetched.through && { redirects: fetched.through }),
   };
 }
 

@@ -2740,16 +2740,31 @@ export function escapeEnd(text: string, at: number): number {
 }
 
 function blockEnd(text: string, at: number): number {
-  const open = text.charCodeAt(at);
-  const close = open === 0x28 ? 0x29 : open === 0x5b ? 0x5d : 0x7d;
+  // the closing brackets awaited, innermost last: a block in a block is a
+  // step of this loop, never a frame, or a page's 60,000 open brackets are
+  // as many frames and the stack runs out (WPT's unclosed-open-brackets)
+  const closers = [closerOf(text.charCodeAt(at))];
   let i = at + 1;
   while (i < text.length) {
     const code = text.charCodeAt(i);
-    if (code === close) return i + 1;
-    // a closing bracket of another kind inside is only a token
-    i = opens(code) ? componentEnd(text, i) : i + 1;
+    if (code === closers[closers.length - 1]) {
+      closers.pop();
+      i += 1;
+      if (!closers.length) return i;
+    } else if (code === 0x28 || code === 0x5b || code === 0x7b) {
+      closers.push(closerOf(code));
+      i += 1;
+    } else {
+      // a closing bracket of another kind inside is only a token
+      i = opens(code) ? componentEnd(text, i) : i + 1;
+    }
   }
   return text.length;
+}
+
+/** The bracket that closes one that opens. */
+function closerOf(open: number): number {
+  return open === 0x28 ? 0x29 : open === 0x5b ? 0x5d : 0x7d;
 }
 
 /** Whether a character starts a component value longer than itself: a

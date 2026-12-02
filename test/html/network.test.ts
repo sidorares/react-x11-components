@@ -1787,3 +1787,26 @@ test('a redirect to a URL with a name in it is followed with no name in it, and 
   );
   assert.ok(!('fetched' in refused), 'refused');
 });
+
+test('an image asked for with no CORS says the way its redirects took it, for the canvas it is drawn on', async (t) => {
+  // WPT's fetch/images/canvas-remote-read-remote-image-redirect: the way
+  // was recorded for a CORS request alone, so an image that left the
+  // page's origin and came home read as the page's own
+  const server = createServer((req, res) => {
+    if (req.url === '/a.png') res.writeHead(302, { location: '/b.png' });
+    else res.writeHead(200, { 'content-type': 'image/png' });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const loaded = await network.load(`${origin}/a.png`, 'image', `${origin}/`);
+  assert.ok('fetched' in loaded);
+  assert.deepEqual(loaded.fetched.through, [`${origin}/a.png`]);
+  const result = resourceResult(loaded.fetched, 'image');
+  assert.equal(result?.kind, 'image');
+  assert.deepEqual(result && 'redirects' in result && result.redirects, [
+    `${origin}/a.png`,
+  ]);
+});

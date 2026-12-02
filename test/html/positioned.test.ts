@@ -1775,6 +1775,37 @@ test('an absolute box a max-width or max-height holds is centred by its auto mar
   );
 });
 
+test('insets that go past each other leave an absolute box an inset-modified containing block of no size, at its start', async () => {
+  // CSS Position 3, 4.1: where an axis's insets leave less than nothing,
+  // the end's gives way and the box is placed in none. `inset: 12px` in a
+  // box 20px square left -4px for `auto` margins to centre an 18px box in,
+  // where every engine centres it in none, and `margin: -10px` made a box
+  // that fills them 4px where it is 20 (WPT's
+  // position-absolute-with-negative-sized-imcb). Across, the start is the
+  // right where the containing block is right to left.
+  const cell = (id: string, style: string, rtl = false) =>
+    '<div style="position:relative;width:20px;height:20px' +
+    `${rtl ? ';direction:rtl' : ''}">` +
+    `<div id="${id}" style="position:absolute;${style}"></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('m', 'inset:12px;margin:auto;width:18px;height:18px') +
+      cell('r', 'inset:12px;margin:auto;width:18px;height:18px', true) +
+      cell('s', 'inset:18px;margin:auto;width:12px;height:12px') +
+      cell('f', 'inset:18px;margin:-10px'),
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id);
+    const parent = (box as LaidBox & { parent: LaidBox }).parent;
+    return [box.x - parent.x, box.y - parent.y, box.width, box.height];
+  };
+  assert.deepStrictEqual(at('m'), [12, 3, 18, 18], 'centred down in none');
+  assert.deepStrictEqual(at('r'), [-10, 3, 18, 18], 'from the right');
+  assert.deepStrictEqual(at('s'), [18, 12, 12, 12]);
+  assert.deepStrictEqual(at('f'), [8, 8, 20, 20], 'filling none less margins');
+});
+
 test('what is in an absolute box between two offsets takes its percentage heights of the height they leave', async () => {
   // CSS 2.1 10.6.4 makes the box as tall as `top` and `bottom` leave, and
   // CSS Sizing 3, 2.1 has that stretch-fit height definite, so `height:
