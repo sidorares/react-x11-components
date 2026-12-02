@@ -21240,7 +21240,7 @@ export class HtmlViewNode extends Node {
         entry.childrenAnim = kids;
       }
     }
-    run.phase = 'live';
+    run.goLive();
     run.release();
     run.started = animationClock.now();
     if (this._cascade) {
