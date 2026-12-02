@@ -3705,6 +3705,20 @@ function layoutBesideFloats(
       // clips its overflow, in a 240px column beside a float that ends
       // left of the column, went under the float, 555px down.
       if (lo === -Infinity && hi === Infinity) fits = true;
+      // Beside a float, its negative margins are none (`besideFloats`)
+      // while they come to no more than the room the floats leave in the
+      // containing block, and past that it waits below them, where they
+      // are its own in full: so `margin-left: -17px` beside a float that
+      // leaves 16px of a 30px line is 47px wide under it, and `-16px`
+      // 16px wide beside it, as every engine has it (the suite's
+      // floats-wrap-bfc-with-margin-001 and -002)
+      else if (
+        !inRoom &&
+        -(Math.min(0, box.marginLeft) + Math.min(0, box.marginRight)) >
+          Math.min(band.right, right) - Math.max(band.left, contentLeft) + 0.01
+      ) {
+        fits = false;
+      }
       // What is too wide overflows at the end of the line, as far as a
       // negative margin there takes it, but no further into a float or
       // past the room; at the start it would run into the floats, and
@@ -7534,6 +7548,15 @@ export function finishHeight(box: Box, contentHeight: number): void {
     const left = Math.max(0, box.height - row.consumed);
     box.height = row.last ? left : Math.min(content, left);
   }
+}
+
+/** Whether a least or a greatest height is the content's: a keyword of
+ *  it, `stretch` aside, which is the containing block's. */
+function limitedByContent(style: ComputedStyle): boolean {
+  return (
+    (style.minHeightKeyword !== null && style.minHeightKeyword !== 'stretch') ||
+    (style.maxHeightKeyword !== null && style.maxHeightKeyword !== 'stretch')
+  );
 }
 
 /**
@@ -12226,6 +12249,8 @@ function positionedIn(
   // height of its content's, `fit-content` and its kin, which a modal
   // dialog is between `inset-block: 0`, centred in the viewport by its
   // `auto` margins
+  // the height its content comes to, for a limit that is the content's
+  let content = NaN;
   const stretches =
     !Number.isNaN(fill) &&
     style.height === AUTO &&
@@ -12257,9 +12282,16 @@ function positionedIn(
     // Flexbox 9.2) — as `height: stretch` is laid out in it already
     // (`specifiedHeight`). Laid out first and stretched after, `inset: 4px;
     // display: grid; place-content: center` held its icon at the top.
+    // A least or a greatest height that is its content's, such as
+    // `max-height: fit-content`, is the height it comes to with none, so
+    // it is laid out so first, and that height limits the stretch
+    if (limitedByContent(style)) {
+      layoutOwn(box, ctx, width);
+      content = box.height;
+    }
     FLEXED_HEIGHT.set(
       box,
-      Math.max(0, clampHeight(box, fill) - box.verticalExtra),
+      Math.max(0, clampHeight(box, fill, content) - box.verticalExtra),
     );
     try {
       layoutOwn(box, ctx, width);
@@ -12349,7 +12381,7 @@ function positionedIn(
   let y: number;
   if (alignY) {
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     y =
@@ -12365,7 +12397,7 @@ function positionedIn(
     // `max-height` moves that, which makes it a height like one set, and
     // the rules run again with it (10.7)
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     if (!stretches || box.height !== fill) {
@@ -15107,8 +15139,9 @@ export function relativeOffset(box: Box): [number, number] {
   const right = resolveOrNull(style.right, parentWidth);
   // a percentage down is of a height the containing block sets, as a
   // percentage height is, and `auto` where its content decides it
-  const top = resolveOrNull(style.top, box.percentHeightBase);
-  const bottom = resolveOrNull(style.bottom, box.percentHeightBase);
+  const down = relativeHeightBase(box);
+  const top = resolveOrNull(style.top, down);
+  const bottom = resolveOrNull(style.bottom, down);
   // both set is over-constrained, and the containing block's direction
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
@@ -15121,6 +15154,21 @@ export function relativeOffset(box: Box): [number, number] {
     bottom !== null && (top === null || (framed.any && putBackAcross(box)));
   const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
+}
+
+/**
+ * What a relative box's percentages down are of: the height its containing
+ * block sets. A table row's is its row group's own height, which a group
+ * taller for its rows does not change, as Chromium and Gecko have it (WPT's
+ * position-relative-011): a layout gives a row no height to take
+ * percentages of, where a row group has its table's.
+ */
+function relativeHeightBase(box: Box): number {
+  const group = box.kind === 'table-row' ? box.parent : null;
+  if (group?.kind === 'table-row-group') {
+    return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  return box.percentHeightBase;
 }
 
 /** An inset as `getComputedStyle` answers it: a length in device pixels,
@@ -15164,7 +15212,7 @@ export function resolvedInsets(
     const set = sides.map((len, i) =>
       written(len)
         ? null
-        : resolveOrNull(len, i % 2 ? across : box.percentHeightBase),
+        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content

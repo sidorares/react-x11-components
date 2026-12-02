@@ -600,6 +600,7 @@ import {
   shownBy,
   sizedByContent,
   styledField,
+  textAreaContent,
 } from './controls.js';
 import {
   inertTest,
@@ -11373,10 +11374,18 @@ export class HtmlViewNode extends Node {
     // box, as a browser's has — Blink's block-in-inline, Gecko's split
     // inline's anonymous block. A list item made inline around a block
     // link measured as the empty edge after it
-    for (const piece of piecesOf(tree.root, box)) {
-      inlineBands(tree.root, piece, fonts, bands);
-    }
-    for (const block of (box.cut ? CUT_BLOCKS.get(box) : null) ?? []) {
+    // in the order they are in the flow: a piece's, then the block after it
+    // (CSSOM View 6.1's fragments in order), where every block's came after
+    // every piece's and a page's `getClientRects()[2]` was the block's
+    // (WPT's css-position/position-absolute-in-inline-002)
+    const cut = box.cut ? CUT_BLOCKS.get(box) : undefined;
+    const blocks = cut?.length ? new Set(cut) : undefined;
+    for (const at of piecesOf(tree.root, box, blocks)) {
+      if (!blocks?.has(at)) {
+        inlineBands(tree.root, at, fonts, bands);
+        continue;
+      }
+      const block = at;
       const around = block.parent;
       if (!around) continue;
       // from where clearance moved it down from, as Blink's line around
@@ -18328,6 +18337,37 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
+    let reachWidth = reach.width;
+    let reachHeight = reach.height;
+    // a text area's is what it holds, which its box holds none of: its
+    // lines, or its placeholder's, wrapped at its width, and a line where
+    // it holds nothing. One a vertical writing mode turns is measured as it
+    // was laid out, which is no width its lines wrap at.
+    const framed = !!this._tree?.vertical;
+    const turned = framed && turnedOnPage(box);
+    if (
+      box.replaced === 'textarea' &&
+      box.el &&
+      !(framed && turnedField(box))
+    ) {
+      const holds = textAreaContent(
+        box.el,
+        box.style,
+        this._fonts(),
+        this._deviceLook(),
+        this._scale,
+        this._partOf,
+        box.contentWidth,
+      );
+      reachWidth = Math.max(
+        reachWidth,
+        holds.width + box.padLeft + box.padRight,
+      );
+      reachHeight = Math.max(
+        reachHeight,
+        holds.height + box.padTop + box.padBottom,
+      );
+    }
     const top = box.y + box.captionTop;
     const border = {
       x: box.x,
@@ -18344,13 +18384,11 @@ export class HtmlViewNode extends Node {
     // in the page's axes where a frame of a vertical writing mode turns
     // the box's own, as `getBoundingClientRect` reads it: its borders on
     // the page's top and left, and its width the page's
-    const framed = !!this._tree?.vertical;
-    const turned = framed && turnedOnPage(box);
     const pageBorder = framed ? onPage(box, border) : border;
     const pagePadding = framed ? onPage(box, padding) : padding;
     return {
-      scrollWidth: (turned ? reach.height : reach.width) / s,
-      scrollHeight: (turned ? reach.width : reach.height) / s,
+      scrollWidth: (turned ? reachHeight : reachWidth) / s,
+      scrollHeight: (turned ? reachWidth : reachHeight) / s,
       width: pagePadding.width / s,
       height: pagePadding.height / s,
       top: (pagePadding.y - pageBorder.y) / s,
@@ -23200,14 +23238,24 @@ function boxFor(root: Box, element: Element): Box | null {
  * An inline element's boxes: the one it has, or where a block in it broke
  * it (`breakAround`), each piece, in document order.
  */
-function piecesOf(root: Box, first: Box): Box[] {
+function piecesOf(
+  root: Box,
+  first: Box,
+  /** The blocks it is broken around, each put among the pieces where it is
+   *  in the tree. */
+  blocks?: ReadonlySet<Box>,
+): Box[] {
   // the first piece is cut at its end where there are more
-  if (first.kind !== 'inline' || !(first.cut & 2)) return [first];
+  if (first.kind !== 'inline' || !(first.cut & 2)) {
+    return blocks ? [first, ...blocks] : [first];
+  }
   const pieces: Box[] = [];
   const stack: Box[] = [root];
   while (stack.length) {
     const box = stack.pop()!;
-    if (box.el === first.el && box.kind === 'inline') pieces.push(box);
+    if ((box.el === first.el && box.kind === 'inline') || blocks?.has(box)) {
+      pieces.push(box);
+    }
     for (let i = box.children.length - 1; i >= 0; i -= 1) {
       stack.push(box.children[i]);
     }
