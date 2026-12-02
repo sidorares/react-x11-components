@@ -9761,6 +9761,10 @@ function sizeReplaced(
   /** The room `stretch` fills: the containing block's width, or less of
    *  it beside floats (CSS Sizing 3, 4.2). */
   stretchRoom = containingWidth,
+  /** The width a block would fill here, which a ratio with no size takes:
+   *  the containing block's, or what an absolute box's insets leave of it
+   *  (CSS Position 3, 4.1). */
+  blockRoom = containingWidth,
 ): void {
   const style = box.style;
   const base = box.percentHeightBase;
@@ -9827,7 +9831,7 @@ function sizeReplaced(
   // an `hr`, whose whole appearance is its border across the line
   const room = (): number => {
     const w =
-      containingWidth - box.marginLeft - box.marginRight - box.horizontalExtra;
+      blockRoom - box.marginLeft - box.marginRight - box.horizontalExtra;
     return Number.isFinite(w) ? Math.max(0, w) : 0;
   };
 
@@ -12325,10 +12329,9 @@ function positionedIn(
   // the room a `stretch` width or limit fills: what its insets leave of
   // its containing block, an `auto` one none — or from its static
   // position, where it has neither (CSS Position 3, 4.1)
-  STRETCH_ROOM.set(
-    box,
-    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0),
-  );
+  const insetRoom =
+    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0);
+  STRETCH_ROOM.set(box, insetRoom);
   let width: number;
   let stretched = NaN;
   if (style.width !== AUTO) {
@@ -12427,7 +12430,10 @@ function positionedIn(
     box.kind !== 'table' &&
     !boxRatio(box);
   if (box.kind === 'replaced') {
-    sizeReplaced(box, cbWidth);
+    // a ratio with no size fills what its insets leave, as a block would
+    // (WPT's position-absolute-replaced-minmax, an `<svg viewBox>` between
+    // `left` and `right`)
+    sizeReplaced(box, cbWidth, cbWidth, insetRoom);
     stretchReplaced(
       box,
       style.widthKeyword === 'stretch' ||

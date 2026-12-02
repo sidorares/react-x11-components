@@ -1836,6 +1836,31 @@ test('what is in an absolute box between two offsets takes its percentage height
   assert.strictEqual(height('d'), 0, 'a percentage of nothing is auto');
 });
 
+test('an absolute replaced box with a ratio and no size fills what its insets leave, as a block would', async () => {
+  // CSS 2.1 leaves it to the width a block would have, which between two
+  // insets is what they leave of the containing block (CSS Position 3,
+  // 4.1), as Blink, Gecko and WebKit size an `<svg viewBox>` there
+  const { node } = await render(
+    '<style>.c{position:relative;width:400px;height:200px}' +
+      '.c > svg{position:absolute;bottom:0;margin:0 3px 0 9px;' +
+      'padding:10px}</style>' +
+      '<div class="c"><svg id="right" viewBox="0 0 100 10" ' +
+      'style="right:0"></svg></div>' +
+      '<div class="c"><svg id="both" viewBox="0 0 100 10" ' +
+      'style="left:100px;right:100px"></svg></div>' +
+      '<div class="c"><svg id="held" viewBox="0 0 100 10" ' +
+      'style="left:100px;right:100px;max-width:100px"></svg></div>',
+  );
+  const el = view(node);
+  const size = (id: string) =>
+    [boxOf(el, id).width, boxOf(el, id).height].map(
+      (n) => Math.round(n * 10) / 10,
+    );
+  assert.deepStrictEqual(size('right'), [388, 56.8], 'the whole block');
+  assert.deepStrictEqual(size('both'), [188, 36.8], 'what the insets leave');
+  assert.deepStrictEqual(size('held'), [120, 30], 'and within its limit');
+});
+
 test('an absolute form control with both offsets on an axis fills what they leave', async () => {
   // A form control is an inline block to CSS, whatever draws it (HTML's
   // rendering section), and Chrome sizes one positioned with both offsets
