@@ -1772,3 +1772,36 @@ test('an image asked for with no CORS says the way its redirects took it, for th
     `${origin}/a.png`,
   ]);
 });
+
+test("a document's no-cors load of another origin's resource is refused where its Cross-Origin-Resource-Policy names its own origin or site", async (t) => {
+  // WPT's fetch/cross-origin-resource-policy/image-loads and script-loads:
+  // only a page's own `fetch` was held to it
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, cors = false) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      cors ? { origin: other, mode: 'anonymous' } : undefined,
+    ));
+  assert.equal(await got(`${mine}/a?p=same-origin`), false, 'same-origin');
+  assert.equal(await got(`${mine}/b?p=same-site`), false, 'same-site');
+  assert.equal(await got(`${mine}/c?p=cross-origin`), true, 'cross-origin');
+  assert.equal(await got(`${mine}/d`), true, 'none said');
+  assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
+});
