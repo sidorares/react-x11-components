@@ -61,7 +61,12 @@ import {
 } from './css/transform3d.js';
 import type { Mat4 } from './css/transform3d.js';
 import { inkColor, resolve } from './css/values.js';
-import { perspectiveAround, placedMatrix } from './layout/block.js';
+import {
+  perspectiveAround,
+  placedMatrix,
+  preserves3d,
+  threeDParent,
+} from './layout/block.js';
 import { GENERATED_FROM } from './layout/boxes.js';
 import type { Box, BoxTree } from './layout/boxes.js';
 import {
@@ -447,6 +452,13 @@ function liftableBox(
   // others is a box of its own
   if (box.pseudo === 'first-letter' || !box.parent) return false;
   if (drawsAgainstViewport(box)) return false;
+  // nor one that holds a 3D rendering context or is sorted in one
+  // (`paint3d`): what is in a context is ordered by depth, and hides its
+  // back, by its transform accumulated through the context, and a layer is
+  // a flat picture of the box, painted unturned and turned whole. A card
+  // whose `preserve-3d` box turned round on one showed its front mirrored,
+  // its back face having been left undrawn in the picture
+  if (preserves3d(box) || threeDParent(box)) return false;
   // one turned out of the plane, or moved or scaled in depth, goes on a
   // layer of the window's, whose matrix carries the perspective it is seen
   // in: inside another part's, it would be seen in the other's plane,

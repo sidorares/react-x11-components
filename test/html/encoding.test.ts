@@ -4,6 +4,10 @@
 // (`encoding/`), where the suite cannot go for want of a server; what is here
 // is the rules a table says nothing of, and the page's half of it.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { Element } from 'domhandler';
 import { parseDocument } from 'htmlparser2';
@@ -232,6 +236,53 @@ test('a document that names no encoding is in what its bytes read best in, early
   );
   assert.equal(sniffEncoding(koi8, 'iso-8859-2'), 'ISO-8859-2');
   assert.equal(sniffEncoding(koi8, null, 'windows-1252'), 'windows-1252');
+});
+
+test('a local file that names no encoding and is UTF-8 is UTF-8, wherever its first byte past ASCII is', async (t) => {
+  // a page written by hand, with no <meta charset>, whose first arrow is in
+  // its first kilobyte: from the network it is windows-1252, as a browser has
+  // it, and from a file it is UTF-8, as Chrome and Firefox have it
+  const bytes = new TextEncoder().encode(
+    '<link rel="stylesheet" href="style.css"><label>Let\u2019s go \u2192</label>',
+  );
+  assert.equal(sniffEncoding(bytes), 'windows-1252');
+  assert.equal(
+    sniffEncoding(bytes, null, null, 'https://example.test/page.html'),
+    'windows-1252',
+  );
+  assert.equal(
+    sniffEncoding(bytes, null, null, 'file:///tmp/deck/index.html'),
+    'UTF-8',
+  );
+  // the head of a file may end in the middle of a character
+  assert.equal(
+    sniffEncoding(
+      bytes.subarray(0, bytes.length - 9),
+      null,
+      null,
+      'file:///a.html',
+    ),
+    'UTF-8',
+  );
+  // and what is not UTF-8 is detected as from anywhere else
+  assert.equal(
+    sniffEncoding(latin('caf\xe9'), null, null, 'file:///a.html'),
+    'windows-1252',
+  );
+  // what was declared, and a parent's encoding, come before it
+  assert.equal(
+    sniffEncoding(bytes, 'koi8-r', null, 'file:///a.html'),
+    'KOI8-R',
+  );
+  assert.equal(sniffEncoding(bytes, null, 'GBK', 'file:///a.html'), 'GBK');
+  // HtmlNetwork reads a file so, and says so
+  const dir = mkdtempSync(join(tmpdir(), 'rx-encoding-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'index.html');
+  writeFileSync(file, bytes);
+  const local = await new HtmlNetwork().html(pathToFileURL(file).href);
+  assert.equal(local.charset, 'UTF-8');
+  assert.ok(local.source.endsWith('Let\u2019s go \u2192</label>'));
 });
 
 test('a decoder reads what a runtime’s does not: UHC, HKSCS, gb18030’s ranges', () => {
