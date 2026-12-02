@@ -22005,6 +22005,35 @@ test('a named timeline is never one a removed element declared, while the docume
   );
 });
 
+test('a rate the page gave a CSS animation on the clock stays its own on a scroll timeline a style moves it to', async () => {
+  // Web Animations 1, 4.4.3: a new timeline changes no playback rate; the
+  // cascade's run on the scroll's timeline is told the page's (`carried`)
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow: hidden; width: 100px; height: 100px; scroll-timeline: --t }' +
+      ' #c { height: 500px } #t { height: 10px; animation: k 10s linear paused }' +
+      ' #t.on { animation-play-state: running; animation-timeline: --t; animation-duration: auto }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), t = document.getElementById("t");' +
+      'var a = t.getAnimations()[0];' +
+      'a.playbackRate = -1;' +
+      's.scrollTop = 100;' +
+      'requestAnimationFrame(function () {' +
+      '  t.classList.add("on");' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    setTimeout(function () {' +
+      '      document.getElementById("out").textContent = getComputedStyle(t).opacity;' +
+      '    }, 50); }); }); });' +
+      '</script>',
+  );
+  // a quarter of the way down, played backwards from its range's end
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0.75',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a page's rangeStart and rangeEnd on a CSS animation stand over its animation-range, and its start time follows a style changed since it was listed", async () => {
   const doc = await hosted(
     '<style>#s { overflow-y: scroll; width: 300px; height: 200px }' +
