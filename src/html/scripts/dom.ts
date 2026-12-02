@@ -26160,18 +26160,24 @@ export function installDom(
    * where it is the default one, or any where there is no default; a
    * universal selector left off before what else its compound holds; a
    * pseudo-class's argument trimmed, and an `An+B` in its canonical form.
-   * What is in brackets and strings is left as written.
+   * What is in brackets and strings is left as written, and so is a view
+   * transition pseudo-element's argument, whose `*` is a name pattern and
+   * no universal selector (CSS View Transitions 2, 3.2): `(*.class)` is
+   * not `(.class)`.
    */
   const serializeSelector = (text: string, sheet: Any): string => {
     const ns = sheetNamespaces(sheet);
     const kept: string[] = [];
     let v = text
       .trim()
-      .replace(/\[[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (m) => {
-        // an attribute in no namespace written `[|a]` is `[a]`
-        kept.push(m.replace(/^\[\s*\|(?!=)/, '['));
-        return `\u0000${kept.length - 1}\u0000`;
-      });
+      .replace(
+        /\[[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|::view-transition-[\w-]+\([^()]*\)/gi,
+        (m) => {
+          // an attribute in no namespace written `[|a]` is `[a]`
+          kept.push(m.replace(/^\[\s*\|(?!=)/, '['));
+          return `\u0000${kept.length - 1}\u0000`;
+        },
+      );
     const start = '(^|[\\s>+~,(])';
     v = v.replace(
       new RegExp(
