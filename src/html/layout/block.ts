@@ -7550,6 +7550,15 @@ export function finishHeight(box: Box, contentHeight: number): void {
   }
 }
 
+/** Whether a least or a greatest height is the content's: a keyword of
+ *  it, `stretch` aside, which is the containing block's. */
+function limitedByContent(style: ComputedStyle): boolean {
+  return (
+    (style.minHeightKeyword !== null && style.minHeightKeyword !== 'stretch') ||
+    (style.maxHeightKeyword !== null && style.maxHeightKeyword !== 'stretch')
+  );
+}
+
 /**
  * `height` within `min-height` and `max-height`, the minimum winning.
  * `content` is the box's content's height as a border box, which an
@@ -12240,6 +12249,8 @@ function positionedIn(
   // height of its content's, `fit-content` and its kin, which a modal
   // dialog is between `inset-block: 0`, centred in the viewport by its
   // `auto` margins
+  // the height its content comes to, for a limit that is the content's
+  let content = NaN;
   const stretches =
     !Number.isNaN(fill) &&
     style.height === AUTO &&
@@ -12271,9 +12282,16 @@ function positionedIn(
     // Flexbox 9.2) — as `height: stretch` is laid out in it already
     // (`specifiedHeight`). Laid out first and stretched after, `inset: 4px;
     // display: grid; place-content: center` held its icon at the top.
+    // A least or a greatest height that is its content's, such as
+    // `max-height: fit-content`, is the height it comes to with none, so
+    // it is laid out so first, and that height limits the stretch
+    if (limitedByContent(style)) {
+      layoutOwn(box, ctx, width);
+      content = box.height;
+    }
     FLEXED_HEIGHT.set(
       box,
-      Math.max(0, clampHeight(box, fill) - box.verticalExtra),
+      Math.max(0, clampHeight(box, fill, content) - box.verticalExtra),
     );
     try {
       layoutOwn(box, ctx, width);
@@ -12363,7 +12381,7 @@ function positionedIn(
   let y: number;
   if (alignY) {
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     y =
@@ -12379,7 +12397,7 @@ function positionedIn(
     // `max-height` moves that, which makes it a height like one set, and
     // the rules run again with it (10.7)
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     if (!stretches || box.height !== fill) {
