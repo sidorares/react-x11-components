@@ -1479,9 +1479,10 @@ export class ScriptRunner {
   private _paintSeen: ReturnType<typeof setTimeout> | null = null;
   /** What is under a still pointer is asked once the content has been still
    *  for `UNDER_REST_MS`: every frame of a scroll moves it, and a page whose
-   *  `mouseover` does anything would be held by each. */
+   *  `mouseover` does anything would be held by each. It is asked whether or
+   *  not a page listens, since what `:hover` matches follows it too. */
   private _askUnder(): void {
-    if (!this.host.movesHeard || this._underSoon) return;
+    if (this._underSoon) return;
     const left = this._scrolledAt + UNDER_REST_MS - Date.now();
     if (left <= 0) {
       this.host.askUnder();

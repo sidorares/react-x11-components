@@ -14749,6 +14749,48 @@ metric(
 );
 
 metric(
+  "what a page's script puts under a still pointer is hovered, though no listener hears the pointer",
+  async () => {
+    // A browser follows a layout under a still pointer with a fake move
+    // (Chrome's MouseEventManager), and `:hover` with it. Asked only where
+    // the page listened for pointer events, the new element went unhovered
+    // until the pointer moved: WPT's scope-hover puts each subtest's element
+    // where the last one was, and the driver's move to the same point is no
+    // motion to the X server.
+    const doc = await hosted(
+      `<style>.a:hover { z-index: 1 } .a { position: relative }</style>
+       <div id="old" class="a" style="width:100px;height:40px">old</div><p id="out"></p>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('old'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: rect.x + 5 - node.abs.width / 2,
+        dy: rect.y + 5 - node.abs.height / 2,
+      }),
+    );
+    await settle();
+    await act(() =>
+      doc.run(`
+        const made = document.createElement('div');
+        made.id = 'made';
+        made.className = 'a';
+        made.style.cssText = 'width:100px;height:40px';
+        old.replaceWith(made);
+        setInterval(() => {
+          out.textContent = getComputedStyle(made).zIndex;
+        }, 20);`),
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t === '1'),
+      '1',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's

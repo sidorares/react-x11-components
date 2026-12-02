@@ -5229,9 +5229,16 @@ export class DomHost {
    *  rendering") whether or not anything else asked for one. */
   /** The pointer did not move and what is under it may have: told as the
    *  boundary events it comes to, as a browser's fake move is
-   *  (`MouseEventManager`'s), and only where a page listens for them. */
+   *  (`MouseEventManager`'s), where a page listens for them, and `:hover`
+   *  moved with it whether or not one does. */
   askUnder(): void {
-    if (this._disposed || !this.entries || !this.movesHeard) return;
+    if (this._disposed || !this.entries) return;
+    // what `:hover` matches follows it whether or not a page listens, as a
+    // browser's hover follows a layout under a still pointer
+    if (!this.movesHeard) {
+      this._seams.handle.hoverAgain?.();
+      return;
+    }
     const el = this._seams.handle.pointerElement?.() ?? null;
     if (!el || el === this._under) return;
     this.dispatch({
