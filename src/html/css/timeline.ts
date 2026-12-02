@@ -44,6 +44,8 @@ import {
   animatedFields,
   propertyOfField,
   SPACING_PARTS,
+  POSITION_MIRRORS,
+  mirrorPositions,
   copyStyle,
   isInherited,
   transitionableFields,
@@ -231,6 +233,9 @@ interface Target {
   clocked?: boolean;
 }
 
+/** No element is in a skipped subtree (`endPass`). */
+const NONE_SKIPPED = (): boolean => false;
+
 export class AnimationTimeline {
   /** The time the styles are computed at: the clock's, set before each
    *  pass that computes any. */
@@ -318,7 +323,12 @@ export class AnimationTimeline {
     this._seenScripts = whole ? new Set() : null;
   }
 
-  endPass(): void {
+  endPass(
+    /** Whether an element the pass did not style is still displayed, in a
+     *  subtree `content-visibility` skips: its animations and transitions
+     *  go on, held, as a browser's do (CSS Containment 2, 4.1). */
+    skipped: (el: object) => boolean = NONE_SKIPPED,
+  ): void {
     const seen = this._seen;
     this._seen = null;
     const transits = this._seenTransits;
@@ -339,6 +349,7 @@ export class AnimationTimeline {
       // an element no longer styled is out of the document, or under
       // `display: none`: its transitions are over
       for (const [el, states] of this._transitions) {
+        if (skipped(el)) continue;
         for (const [pseudo, state] of states) {
           if (transits.has(state)) continue;
           for (const run of state.running.values()) {
@@ -351,6 +362,7 @@ export class AnimationTimeline {
     }
     if (!seen) return;
     for (const [el, targets] of this._targets) {
+      if (skipped(el)) continue;
       for (const [pseudo, target] of targets) {
         if (seen.has(target)) continue;
         for (const run of target.running) {
@@ -1406,6 +1418,7 @@ export class AnimationTimeline {
     // a transition is an animation, and what it runs acts as `will-change`
     // names it (Web Animations 1, 5.6)
     if (out) out.willChange |= willChange;
+    if (out) mirrorPositions(out, after);
     return out ?? after;
   }
 
@@ -1557,9 +1570,12 @@ export class AnimationTimeline {
   /** The transitions and animations of the elements `styled` does not
    *  hold are over, cancelled: they are out of the document (CSS
    *  Transitions 1, 3; CSS Animations 1, 3). */
-  endOutside(styled: ReadonlyMap<object, unknown>): void {
+  endOutside(
+    styled: ReadonlyMap<object, unknown>,
+    skipped: (el: object) => boolean = NONE_SKIPPED,
+  ): void {
     for (const [el, targets] of this._targets) {
-      if (styled.has(el)) continue;
+      if (styled.has(el) || skipped(el)) continue;
       for (const [pseudo, target] of targets) {
         for (const run of target.running) {
           if (run) this._animationCancelled(el, pseudo, run);
@@ -1568,7 +1584,7 @@ export class AnimationTimeline {
       this._targets.delete(el);
     }
     for (const [el, states] of this._transitions) {
-      if (styled.has(el)) continue;
+      if (styled.has(el) || skipped(el)) continue;
       for (const [pseudo, state] of states) {
         for (const run of state.running.values()) {
           this._cancelled(el, pseudo, run);
@@ -1699,6 +1715,19 @@ export class AnimationTimeline {
     if (!this.startsAtPaint) return {};
     this.pendingSince = Math.min(this.pendingSince, this.now);
     return { pending: true };
+  }
+
+  /** `startPending` for one element's animations alone: one no paint
+   *  will show, in a subtree `content-visibility` skips. */
+  startPendingOf(el: object, now: number): void {
+    for (const target of this._targets.get(el)?.values() ?? []) {
+      for (const run of target.running) {
+        if (!run?.pending) continue;
+        run.start = now - (run.hold ?? 0);
+        run.hold = null;
+        run.pending = false;
+      }
+    }
   }
 
   /**
@@ -2283,7 +2312,9 @@ function transitionFields(list: Transitions): ReadonlyMap<string, number> {
         ? transitionableFields()
         : isCustom(name)
           ? [name]
-          : (animatedFields(name) ?? []).filter((f) => !SPACING_PARTS.has(f));
+          : (animatedFields(name) ?? []).filter(
+              (f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f),
+            );
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);

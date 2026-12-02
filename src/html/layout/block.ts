@@ -235,6 +235,7 @@ import {
   widestWord,
   breaksBetweenLetters,
   quirkLines,
+  combinedMarkerRun,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
 import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
@@ -281,6 +282,7 @@ import {
   reflects,
   ROWS_MIRRORED,
   turnsUp,
+  uprightCells,
 } from './writing.js';
 import type { PhysicalSide } from './writing.js';
 import {
@@ -6341,9 +6343,35 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
   // shaped with its features, its digits as wide as one another where no
   // rule of its own says how they are set (`MARKER_NUMERIC`)
   const features = featuresOf(set, marker.style ? undefined : MARKER_NUMERIC);
-  const run = features
+  const plain = features
     ? { text: marker.text, ...face, features }
     : { text: marker.text, ...face };
+  // combined, in a vertical item, into one upright cell its spaces are in,
+  // which ends at the content's edge (CSS Writing Modes 4, 9.1)
+  const combined =
+    style.listStylePosition !== 'inside' &&
+    set.textCombineUpright === 'all' &&
+    (style.writingMode === 'vertical-rl' ||
+      style.writingMode === 'vertical-lr') &&
+    marker.text !== '';
+  // the space a number or a bullet is set apart by is in the composition,
+  // as its suffix's is in a browser's, and held there, as an outside
+  // marker's spaces are `pre` in Blink whatever its style says: a space a
+  // line ends in is no part of its width
+  const run = combined
+    ? combinedMarkerRun(
+        {
+          ...plain,
+          text: (marker.flush ? marker.text : `${marker.text} `).replace(
+            / /g,
+            '\u00a0',
+          ),
+        },
+        box,
+        fonts,
+        set,
+      )
+    : plain;
   const layout = fonts.layout([run], face, {
     lineHeight: lineHeightMultiplier(fonts, style),
     direction: style.direction,
@@ -6353,9 +6381,11 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
   // in, or its own text's — in its own face: a line measures without the
   // spaces it ends in, and with a no-break space, which `content: "1.\a0"`
   // writes and which was a second gap on top of its own
-  const trailing = marker.flush
-    ? (/[ \t\n\r\f]*$/.exec(marker.text)?.[0].length ?? 0)
-    : 1;
+  const trailing = combined
+    ? 0
+    : marker.flush
+      ? (/[ \t\n\r\f]*$/.exec(marker.text)?.[0].length ?? 0)
+      : 1;
   const gap = trailing ? trailing * markerGap(fonts, face) : 0;
   // The marker sits on the first line of the item's *content*, which is not
   // always the item's own: an `<li>` holding a paragraph, or one holding text
@@ -6372,12 +6402,17 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
   // padding, border or `text-indent` the content is set in by, as Chrome
   // places it (WPT's CSS2 text-indent-applies-to-003, whose reference sets
   // the content in by a padding where the test indents it)
+  // a combined one is as long as its cell, the spaces it ends in among
+  // it, which a line measures without
+  const along = combined
+    ? (uprightCells(layout)?.[0]?.[0]?.width ?? layout.width)
+    : layout.width;
   marker.x =
     style.listStylePosition === 'inside'
       ? box.contentX
       : style.direction === 'rtl'
         ? box.x + box.width + gap
-        : box.x - gap - layout.width;
+        : box.x - gap - along;
 }
 
 /**
@@ -6402,6 +6437,11 @@ export const quirkHeights = { any: false };
  * every such block container that is not absolutely positioned nor a table
  * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
  * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ *
+ * The walk that reaches a table cell is handed a value of the UA's (3.5,
+ * step 2), which every engine takes as none: so an `auto` block in a cell
+ * gives none either, however tall the cell (WPT's css-tables/percentages-
+ * grandchildren-quirks-mode-001, whose red `height: 100%` filled the cell).
  */
 function quirkBase(box: Box): number {
   const style = box.style;
@@ -6410,7 +6450,8 @@ function quirkBase(box: Box): number {
     style.height !== AUTO ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
-    style.display === 'table-cell'
+    style.display === 'table-cell' ||
+    box.parent?.style.display === 'table-cell'
   ) {
     return NaN;
   }
@@ -6426,17 +6467,25 @@ function quirkBase(box: Box): number {
  * a percentage or a `stretch` in the body is of it: `height: 100%` there is
  * the viewport's height less the body's margins, as in every engine. Null
  * for any other box.
+ *
+ * A flex or grid container is block-level as a block is, and fills as one
+ * (WPT's flexbox_quirks_body). A height an `aspect-ratio` makes of the
+ * width, or a `calc-size()`, is no `auto` one, and fills nothing, as in
+ * every engine (aspect-ratio/quirks-mode-001, calc-size-no-body-height-
+ * quirk-001): a body 100px square came to the viewport's height.
  */
 function quirkFill(box: Box): number | null {
   const style = box.style;
   const el = box.el;
   if (
     el === null ||
-    box.kind !== 'block' ||
+    (box.kind !== 'block' && box.kind !== 'flex') ||
     box.isFloat ||
     isInlineLevel(box) ||
     style.height !== AUTO ||
     style.heightKeyword !== null ||
+    style.heightSize !== null ||
+    boxRatio(box) !== null ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
     style.writingMode !== 'horizontal-tb'
@@ -10151,6 +10200,9 @@ function layoutPositioned(box: Box, containing: Box, ctx: LayoutContext): void {
       }
     }
     PLACED_STYLE.delete(box);
+    if (ctx.anchorRoot && !ctx.question) {
+      ANCHORS_FOUND.get(ctx.anchorRoot)?.delete(box);
+    }
     const placed = positionedIn(box, containing, ctx, null);
     // and `no-overflow` hides it where it overflows, anchored or not
     let root = ctx.anchorRoot ?? null;
@@ -10164,8 +10216,16 @@ function layoutPositioned(box: Box, containing: Box, ctx: LayoutContext): void {
     return;
   }
   forgetPaneShift(box);
+  // what it anchors to is noted afresh as it is placed
+  const anchorRoot = ctx.anchorRoot;
+  if (anchorRoot && !ctx.question) {
+    let found = ANCHORS_FOUND.get(anchorRoot);
+    if (!found) ANCHORS_FOUND.set(anchorRoot, (found = new Map()));
+    found.set(box, new Set());
+  }
   // what scrolls its default anchor and not it, and how far it has now
   const anchor = defaultAnchorBox(box, style, ctx);
+  noteAnchorFound(box, anchor, ctx);
   const cb = positionedContaining(box, containing, ctx);
   const options = style.positionTryFallbacks ?? [];
   const root = ctx.anchorRoot ?? null;
@@ -11028,9 +11088,40 @@ function referencedAnchor(
   name: string | null,
   ctx: LayoutContext,
 ): Box | null {
-  return name === null
-    ? defaultAnchorBox(box, style, ctx)
-    : anchorBoxFor(box, name, ctx, style.anchorFunctionsTree);
+  const found =
+    name === null
+      ? defaultAnchorBox(box, style, ctx)
+      : anchorBoxFor(box, name, ctx, style.anchorFunctionsTree);
+  noteAnchorFound(box, found, ctx);
+  return found;
+}
+
+/**
+ * The elements each anchored box's last placement found anchors in, any
+ * position option it tried among them, by the root of the tree it was laid
+ * out in: a `content-visibility: auto` element that holds one of them stays
+ * relevant to the user while the box is outside it (`_relevantToUser`), or
+ * skipping it would take the anchor away from the box, as Blink keeps it
+ * (WPT's content-visibility-anchor-positioning-004 to -007).
+ */
+const ANCHORS_FOUND = new WeakMap<Box, Map<Box, Set<Element>>>();
+
+/** What `ANCHORS_FOUND` has for a tree, by its root box. */
+export function anchorsFoundIn(
+  root: Box,
+): Map<Box, ReadonlySet<Element>> | undefined {
+  return ANCHORS_FOUND.get(root);
+}
+
+function noteAnchorFound(
+  box: Box,
+  found: Box | null,
+  ctx: LayoutContext,
+): void {
+  const el = found?.el;
+  const root = ctx.anchorRoot;
+  if (!el || !root || ctx.question) return;
+  ANCHORS_FOUND.get(root)?.get(box)?.add(el);
 }
 
 /**

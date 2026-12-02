@@ -43,3 +43,28 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'a <style type=module> makes no sheet, and a policy that refuses its text says so',
+  async () => {
+    // A declarative CSS module's text is held to style-src as a sheet's is
+    // (WPT's tentative style-element-csp-*), though it makes no sheet for
+    // the document: the scan had passed over it since a `<style>` of a type
+    // that is no CSS makes none (#2553), and the violation went untold
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-s'; script-src 'nonce-n'">`,
+      `<script nonce="n">
+         document.addEventListener('securitypolicyviolation', function (e) {
+           console.log('violated ' + e.violatedDirective);
+         });
+       </script>
+       <style id="m" type="module" specifier="foo">p { color: red }</style>
+       <script nonce="n">
+         console.log('sheets ' + document.styleSheets.length);
+       </script>`,
+    );
+    assert.equal(await page.until('sheets'), '0');
+    assert.match(await page.until('violated'), /^style-src/);
+    page.unmount();
+  },
+);

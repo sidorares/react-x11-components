@@ -116,6 +116,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  isQuirksDocument,
 } from './dom.js';
 import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
 import {
@@ -362,6 +363,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  anchorsFoundIn,
 } from './layout/block.js';
 import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
@@ -1710,9 +1712,14 @@ export class HtmlViewNode extends Node {
     boxes: ReadonlySet<Box>;
   } | null = null;
   /** The animations that are not the document's clock's to run: an
-   *  element's own, or a pseudo-element's, on a layer of its own. */
+   *  element's own, or a pseudo-element's, on a layer of its own; and those
+   *  of an element in a subtree `content-visibility` skips, which go on,
+   *  held, with no frame of their own, and a read styles (`_styleOf`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
-    this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false;
+    (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
+    (!!this._tree &&
+      !this._tree.styles.has(el as Element) &&
+      inSkipped(this._tree, el));
   private _cascade: Cascade | null = null;
   private _tree: BoxTree | null = null;
   /** The faces `_warmFaces` has asked the font matcher for, and of which
@@ -2056,6 +2063,11 @@ export class HtmlViewNode extends Node {
   constructor(props: Record<string, unknown>, app: NtkApp) {
     super(ELEMENT, props, app);
     const ask = (request: ResourceRequest) => {
+      // a sheet a quirks-mode document asks for says so: its type is the
+      // network's to judge, and the network knows no document
+      if (request.kind === 'stylesheet' && isQuirksDocument(this.document)) {
+        request = { ...request, quirks: true };
+      }
       const named = this._sheetNamed.get(request.url);
       return (
         this._props().onResource?.(
@@ -5269,6 +5281,25 @@ export class HtmlViewNode extends Node {
     this._followViewport();
   }
 
+  /** The height of the box a frame's document is mounted in at or above
+   *  `node`, where it is the next viewport up, as its style writes it:
+   *  what a frame's viewport is before core has laid it out. 0 for none. */
+  private _frameViewportAbove(node: Node): number {
+    for (let at: Node | null = node; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) {
+        const height = at.style.height;
+        return typeof height === 'number' ? height * at.scale : 0;
+      }
+      if (
+        at !== node &&
+        (at as { isScroller?: () => boolean }).isScroller?.()
+      ) {
+        return 0;
+      }
+    }
+    return 0;
+  }
+
   private _viewportHeight(): number {
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
@@ -5284,6 +5315,13 @@ export class HtmlViewNode extends Node {
       if (!scroller.isScroller?.() && !FRAME_VIEWPORTS.has(node)) continue;
       const height = node.contentBox().height;
       if (height > 0) return height;
+      // a frame's, before core has laid its pane out: the height the frame
+      // is, which its box is written at. Taken from the window instead, a
+      // frame's document that reads its viewport's height — the root of a
+      // quirks-mode one fills it — was first laid out the window tall, and
+      // its pane drew a scroll bar for it
+      const frame = this._frameViewportAbove(node);
+      if (frame > 0) return frame;
       break;
     }
     const root = this.root;
@@ -6129,10 +6167,12 @@ export class HtmlViewNode extends Node {
             this._subtreeBuild(subtrees, options(), tails, parsed);
           apart = !!built;
           const tree = built || boxes();
-          timeline?.endPass();
+          // but for those `content-visibility` skips, which are displayed
+          const skipped = (el: object): boolean => inSkipped(tree, el);
+          timeline?.endPass(skipped);
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
-          if (kept) timeline?.endOutside(tree.styles);
+          if (kept) timeline?.endOutside(tree.styles, skipped);
           return tree;
         };
         this._lastMade = null;
@@ -6841,7 +6881,10 @@ export class HtmlViewNode extends Node {
         continue;
       }
       const rect = this._anchorRect(tree, child);
-      if (!rect) continue;
+      // what takes no room is no candidate, as Blink has it: an empty
+      // block's edge moves with whatever is above it, and keeping it kept
+      // the margin of a box `overflow-anchor: none` took out
+      if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
       if (
         rect.y + rect.height <= port.top ||
         rect.y >= port.bottom ||
@@ -8734,7 +8777,20 @@ export class HtmlViewNode extends Node {
     const was = this._viewportOverflow;
     if (was && was.x === now.x && was.y === now.y) return;
     this._viewportOverflow = now;
-    report(now);
+    // told a microtask later, never from inside the layout that found it:
+    // a host that reads the document there — a frame's pane reads its root
+    // element's `scrollbar-width` — settles it in the middle of the layout,
+    // at `abs.width || 1`, which is a pixel on the pass before core has
+    // given the element a box. A frame's document was laid out a word to a
+    // line inside the measure core asked at its frame's width, and that
+    // measure answered the narrow layout's height, which the frame's pane
+    // scrolled
+    const tell = (): void => {
+      if (this.destroyed || this._viewportOverflow !== now) return;
+      this._props().onViewportOverflow?.(now);
+    };
+    if (timers.queueMicrotask) timers.queueMicrotask(tell);
+    else void Promise.resolve().then(tell);
   }
 
   private _reportStops(): void {
@@ -10889,6 +10945,14 @@ export class HtmlViewNode extends Node {
       }
     } finally {
       cascade.unrendered = false;
+    }
+    // an animation this made, in a subtree `content-visibility` skips,
+    // starts now: it would wait for a paint that shows it, and none will
+    if (this._animating() && this._timeline.pendingSince !== Infinity) {
+      const now = animationClock.now();
+      for (const at of chain) {
+        if (inSkipped(tree, at)) this._timeline.startPendingOf(at, now);
+      }
     }
     return style;
   }
@@ -13177,6 +13241,29 @@ export class HtmlViewNode extends Node {
     return moved;
   }
 
+  /** Whether an element holds an anchor that a positioned box outside it,
+   *  still the tree's, found as it was last placed (`anchorsFoundIn`). */
+  private _holdsAnchorInUse(
+    el: Element,
+    within: (node: AnyNode | null | undefined) => boolean,
+  ): boolean {
+    const tree = this._tree;
+    const found = tree?.anchors ? anchorsFoundIn(tree.root) : undefined;
+    if (!tree || !found?.size) return false;
+    for (const [box, anchors] of found) {
+      const owner = box.el;
+      if (!anchors.size || !owner || within(owner)) continue;
+      // a box a build has since let go of, or one taken out of the
+      // document, anchors nothing now
+      if (this._firstBoxesOf(tree).get(owner) !== box) {
+        found.delete(box);
+        continue;
+      }
+      for (const anchor of anchors) if (within(anchor)) return true;
+    }
+    return false;
+  }
+
   /** Whether a `content-visibility: auto` element is relevant to the user
    *  (`_relevanceMoved`). */
   private _relevantToUser(
@@ -13196,6 +13283,9 @@ export class HtmlViewNode extends Node {
     const selected = this._pageSelection;
     if (selected && (within(selected.sc) || within(selected.ec))) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
+    // and while it holds an anchor a box outside it was last placed by,
+    // which skipping it would take away (`anchorsFoundIn`)
+    if (this._holdsAnchorInUse(el, within)) return true;
     const drawn = this._rectOf(el);
     if (!drawn) return false;
     // what it paints reaches its overflow clip edge, paint containment
@@ -14803,7 +14893,8 @@ export class HtmlViewNode extends Node {
    * inherited; and whether one is a `::before`'s or an `::after`'s, whose
    * box is restyled with its element's though the element's own style is
    * what it was. One whose style the tree does not hold — it is under
-   * `display: none` now — has no animation.
+   * `display: none` now — has no animation, but for one in a subtree
+   * `content-visibility` skips, which is displayed.
    */
   private _animationReach(tree: BoxTree): {
     reach: Set<Element>;
@@ -17832,12 +17923,17 @@ export class HtmlViewNode extends Node {
    * One without a box keeps what it had, through a `display: none`. Asked
    * at each frame of a page's rendering update, before its resize
    * observers, and after each paint, for a document that runs no frames.
+   * The step lays the document out, as HTML's rendering update does before
+   * it, and leaves what waits waiting, as a resize observer's does: set
+   * again at every frame, owed text was never owed in any document of a
+   * process that had once computed a `content-visibility: auto`, which
+   * `INTRINSIC_AUTO.seen` remembers for the process.
    */
-  rememberSizes(settle = true): void {
+  rememberSizes(layOut = true): void {
     if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
     for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
     if (!this._tree) return;
-    if (settle) this._settle();
+    if (layOut) this._prepare(this.abs.width || 1);
     else if (this._stale !== Stale.Nothing) return;
     const tree = this._tree;
     if (!tree) return;
@@ -18667,6 +18763,9 @@ export class HtmlViewNode extends Node {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
     if (!tree || !this._animating()) return [];
+    // one a build does not style, which `content-visibility` skips, is
+    // styled for the read, which starts what it runs
+    if (element && !tree.styles.has(element)) this._styleOf(element);
     const s = this._scale;
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -18750,7 +18849,8 @@ export class HtmlViewNode extends Node {
       // `::after`'s, or a box of a view transition's tree
       const style =
         a.pseudo === ''
-          ? tree.styles.get(el)?.style
+          ? (tree.styles.get(el)?.style ??
+            (inSkipped(tree, el) ? this._styleOf(el) : undefined))
           : a.pseudo === 'before' || a.pseudo === 'after'
             ? generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo))
             : transitionBoxes.get(a)?.style;
@@ -26402,6 +26502,26 @@ const SIZE_FIELDS = [
   'maxHeightSize',
   'flexBasisSize',
 ];
+
+/**
+ * Whether an element a build gave no style is in a subtree
+ * `content-visibility` skips (CSS Containment 2, 4.1): still in the
+ * document and displayed, so its animations and transitions go on, held,
+ * where an element under `display: none` or out of the document has them
+ * cancelled. Its nearest element around it the build styled is the one
+ * that skips; under `display: none` inside one is taken for skipped too.
+ */
+function inSkipped(tree: BoxTree, el: object): boolean {
+  for (
+    let at = flatParentOf(el as Element);
+    at && isElement(at);
+    at = flatParentOf(at)
+  ) {
+    const kept = tree.styles.get(at);
+    if (kept) return kept.style.skipsContents;
+  }
+  return false;
+}
 
 /** Whether two styles of one element lay its box out otherwise. */
 function laidOutDiffers(was: ComputedStyle, now: ComputedStyle): boolean {

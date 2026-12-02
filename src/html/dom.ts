@@ -3045,6 +3045,20 @@ function scanElements(
       trees.push(tree);
     }
     const tag = tagOf(el);
+    // A `<style type=module>` is no CSS for the document, and makes no
+    // sheet here; it is a declarative CSS module's, whose text is still its
+    // policies' to allow, and a refusal is reported (WPT's tentative
+    // style-element-csp-*, which went quiet once #2553 left every type
+    // but CSS out of the scan)
+    if (
+      tag === 'style' &&
+      scanGate &&
+      isStyleOrScript(el) &&
+      !styleIsCss(el) &&
+      (attr(el, 'type') ?? '').toLowerCase() === 'module'
+    ) {
+      scanGate.sheet(el, rawTextOf(el));
+    }
     if (tag === 'style' && isStyleOrScript(el) && styleIsCss(el)) {
       // A sheet whose `media` can hold nowhere here, `print`, is left
       // out; any other is under it, as though an `@media` block of it

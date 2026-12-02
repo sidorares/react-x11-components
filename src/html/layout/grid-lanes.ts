@@ -79,6 +79,8 @@ import {
   layoutAcross,
   layoutItem,
   leadingTracks,
+  flexibleTrack,
+  greatestHeight,
   leastHeight,
   leastWidth,
   leastWidthInside,
@@ -481,6 +483,16 @@ export function layoutGridLanes(
     for (const size of list) out += size;
     return out;
   };
+  // and flexible row lanes that would make the container taller than its
+  // greatest height are shared that height instead, as a grid's rows are
+  // (CSS Grid 1, 12.7.1): WPT's grid-lanes-flex-sizing-rows-min-max-height-001
+  // is a grid's reftest, and came to the grid's rows where it was not
+  if (rows && !own && !fromAbove && kept.some(flexibleTrack)) {
+    const most = greatestHeight(box);
+    if (most !== null && sum(sizes, gridGap) > most + 1e-6) {
+      sizes = sizeLanes(definite, Math.max(most, least), least);
+    }
+  }
   let used = sum(sizes, gridGap);
   // Row lanes with no height of their own are as tall as their rows come
   // to with their percentages `auto`, and the percentages are of that, as

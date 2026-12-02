@@ -221,6 +221,36 @@ metric(
   },
 );
 
+test('background-position-x and -y take inherit, initial and unset, the other axis of each layer kept', async () => {
+  // a longhand that keeps part of a field takes that part alone: with no
+  // FIELD_PARTS entry, `inherit` and its kin went nowhere, and a child
+  // inheriting 10px read 0% (WPT's css-transitions
+  // properties-value-inherit-001)
+  const { node } = await render(
+    '<div id="p" style="background-position:10px 20px, 30px 40px">' +
+      '<div id="x" style="background-position:1px 2px, 3px 4px;background-position-x:inherit"></div>' +
+      '<div id="y" style="background-position:1px 2px, 3px 4px;background-position-y:inherit"></div>' +
+      '<div id="i" style="background-position:1px 2px;background-position-x:initial"></div>' +
+      '<div id="u" style="background-position:1px 2px;background-position-y:unset"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const read = (id: string, name: string) =>
+    el.computedStyle(findById(el.document, id)!)![name];
+  assert.deepStrictEqual(
+    ['x', 'y', 'i', 'u'].map((id) => [
+      read(id, 'background-position-x'),
+      read(id, 'background-position-y'),
+    ]),
+    [
+      ['10px, 30px', '2px, 4px'],
+      ['1px, 3px', '20px, 40px'],
+      ['0%', '2px'],
+      ['1px', '0%'],
+    ],
+  );
+});
+
 metric("the root's background covers the whole canvas", async () => {
   // CSS 2.1 14.2: <body>'s background, where <html> has none, is the
   // canvas's — the margin round the body included — as an email's

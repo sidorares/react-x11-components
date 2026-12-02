@@ -307,13 +307,21 @@ function FrameDocument({
     },
     reload: () => {
       session.reload();
-      host.navigateFrame(frame, session.current?.url ?? url, null);
+      host.navigateFrame(
+        frame,
+        session.current?.url ?? url,
+        null,
+        '',
+        'reload',
+      );
     },
     // a step past this document's own entries loads the entry's document
     // into the frame; one among them the engine traverses itself
     go: (delta) => {
       const to = session.go(delta);
-      if (to) host.navigateFrame(frame, to.url, null);
+      // a step to another document's entry, which keeps what that entry was
+      // made with: a blank's origin is not the stepping document's
+      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
     },
     // nothing of the window it is in is a frame's
     popup: null,

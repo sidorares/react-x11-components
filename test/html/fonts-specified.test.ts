@@ -44,6 +44,18 @@ test('a longhand is kept in its canonical form', () => {
   assert.equal(kept('font-feature-settings', '"liga" off'), '"liga" 0');
 });
 
+test('a font-language-override is a string of one to four printable ASCII characters, its trailing spaces left out', () => {
+  // CSS Fonts 4, 3.8: an OpenType language tag
+  assert.equal(kept('font-language-override', '"KSW"'), '"KSW"');
+  assert.equal(kept('font-language-override', '"en  "'), '"en"');
+  assert.equal(kept('font-language-override', '" en "'), '" en"');
+  assert.equal(kept('font-language-override', '"1 %"'), '"1 %"');
+  assert.equal(kept('font-language-override', '"turkish"'), '');
+  assert.equal(kept('font-language-override', '"xøx"'), '');
+  assert.equal(kept('font-language-override', '""'), '');
+  assert.equal(kept('font-language-override', '"ENG  "'), '');
+});
+
 test('a family is quoted only where its words would not read back as it', () => {
   assert.equal(kept('font-family', 'Serif'), 'serif');
   assert.equal(kept('font-family', '"Serif"'), '"Serif"');

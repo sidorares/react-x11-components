@@ -89,3 +89,67 @@ test('a frame whose documents run in realms of their own pushes an entry as its 
 test('a frame of the page’s origin sent to the address it shows replaces its entry', async () => {
   assert.deepEqual(await lengths('/c1.html', '/c1.html', '<p>c'), ['1', '1']);
 });
+
+/** `history.length` once a frame whose document sends it on by its `src`,
+ *  from `when` in that document, has shown where it was sent. */
+async function sentOnFrom(when: string): Promise<string[]> {
+  const logs: string[] = [];
+  const bodies: Record<string, string> = {
+    '/c1.html':
+      '<p>c1<script>' +
+      `${when}(function () {` +
+      ' parent.document.querySelector("iframe").src = "/c2.html"; });' +
+      '</script>',
+    '/c2.html': '<p>c2<script>name = "c2"</script>',
+  };
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var i = document.createElement("iframe");' +
+        'i.src = "/c1.html"; document.body.appendChild(i);' +
+        'i.addEventListener("load", function () {' +
+        '  if (!/c2/.test(i.contentWindow.location.href)) return;' +
+        '  setTimeout(function () {' +
+        '    console.log(String(history.length)); }, 50); });' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        session: new HtmlSessionHistory(),
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: bodies[new URL(request.url).pathname] ?? '',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 1 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs;
+}
+
+test('a frame sent on by its src before its document has completely loaded replaces its entry, through its load and its pageshow', async () => {
+  // as every browser has it (WPT's replace-before-load/iframe-src-during-
+  // load and -during-pageshow); once it has, it pushes one
+  const on = (type: string) => `addEventListener.bind(null, "${type}")`;
+  assert.deepEqual(await sentOnFrom(on('load')), ['1'], 'its load');
+  assert.deepEqual(await sentOnFrom(on('pageshow')), ['1'], 'its pageshow');
+  assert.deepEqual(
+    await sentOnFrom(
+      '(function (f) { addEventListener("pageshow", function () {' +
+        ' setTimeout(f, 0); }); })',
+    ),
+    ['2'],
+    'after it',
+  );
+});

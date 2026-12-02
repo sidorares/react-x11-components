@@ -1185,7 +1185,14 @@ as before. It is one request on a connection of its own, closed after it,
 over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 (`fetchIsRuntimes`): **a fallback, never the way a request goes**, so nothing
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
-it. Its names go as `casedHeaders` writes them.
+it. Its names go as `casedHeaders` writes them. **And it reads no more than
+a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
+ends no line, a line ended otherwise than the status line, white space in
+the status line but one space either side of the code, white space before
+the first field and a field line with no colon or no token for a name are
+each a network error, as they were when llhttp refused them, and WPT's
+h1-parsing tests hold a browser to them. Anything new it reads leniently is
+checked against those tests first.
 
 ## Running someone else's program
 
@@ -1803,6 +1810,12 @@ before it, so GitHub's search box had a square corner, and `column-count:
 var(--missing)` left a box with a `column-width` no multicol container.
 **Anything new that keeps two longhands in one field joins `FIELD_PARTS`**,
 and `INHERIT_TARGETS` goes on naming the whole field, for what animates it.
+`background-position-x` and `-y` had a `case` and neither, so `inherit` went
+nowhere and no transition named them ran. And where a style keeps one value
+twice — the first layer's position beside the list of every layer's — a
+transition runs on one of them and writes the other from it
+(`POSITION_MIRRORS`, `mirrorPositions`), or one change is two transitions and
+two `transitionend`s.
 
 **It goes back by the name it was declared under, through
 `applyDeclaration`**, which reads a logical property and `all` as what they
@@ -2420,6 +2433,24 @@ part in the text, as CSS Containment 2, 4.1 says skipped content must not.
 page's own `display` won: a mega menu that keeps its closed panels so drew
 every panel at once.
 
+**What runs in it goes on, held** (`inSkipped`): it is in the document and
+displayed, so a pass that styles every element cancels no animation or
+transition of an element it holds, as it would under `display: none`, a
+frame passes over it (`_skipLifted`), and a read styles it, which starts
+what it made at once (`startPendingOf`), since no paint will.
+`content-visibility: auto` skipping a section off screen had cancelled
+every animation in it. **Anything new that ends what an element with no
+style in the tree runs asks `inSkipped` first.**
+
+**`content-visibility: auto` keeps an anchor a box outside it is placed
+by** (`anchorsFoundIn`, in `_relevantToUser`): each anchored box notes the
+elements its last placement found anchors in, any option it tried among
+them, and an element that holds one is relevant to the user while the box
+is outside it, as Blink has it. Skipped as it scrolled away, the anchor
+went, and the box with it. **Anything new that finds an anchor for a box
+goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
+holding that anchor is skipped from under it.
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
@@ -2962,10 +2993,26 @@ blocks nobody could see. **Anything new `cssomAt` reads from a box joins
 what is drawn, and a pointer move must settle nothing, which is why the
 handle's `elementAtPoint` settles and the node's does not.
 `IntersectionObserver`s and `ResizeObserver`s do not settle either: they are
-told as the boxes move (`_geometry`). **Anything new that answers a page from
+told as the boxes move (`_geometry`). Nor does the rendering update's step
+of last remembered sizes (`rememberSizes`), which lays the document out and
+nothing more: it ran at every frame of every page in a process that had once
+computed a `content-visibility: auto` (`INTRINSIC_AUTO.seen` is the
+process's), and settling there, it left no text owed anywhere. **Anything
+the rendering update asks at every frame lays out at most, never
+`_settle`s.** **Anything new that answers a page from
 the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
+
+**So a host is told nothing from inside a layout that it may read the
+document back from** (`_reportViewport`, a microtask later). A read settles,
+and a settle in the middle of `_update` lays the document out again at
+`abs.width || 1`, which is a pixel on the pass before core has given the
+element a box; the measure that asked then answers the narrow layout's
+height. A frame's pane reads its root's `scrollbar-width` as it is told the
+viewport's overflow, and every frame's document came out as tall as its
+words set a line each, under a scroll bar. Anything new a host is handed
+from a layout is told after it, as `onViewportOverflow` is.
 
 **Joining it takes three things**, for an image's size or a sheet's rules
 as for a face (`_owe`). A change may wait where the document stays whole
@@ -5401,7 +5448,11 @@ closes a way out a DOM binding opens by accident:
   promise closed its tab though the engine listened too. The engine takes
   the listeners already there off and hands them every rejection that is
   not a page's. A test needs no setting node:test's listener aside: that
-  it fails no test is the check.
+  it fails no test is the check. Its `rejectionHandled` is told of a promise
+  the page handled in its own `unhandledrejection` as much as of one handled
+  later, so **what is outstanding is what the page left unhandled through the
+  event** (`rejected`, over the runtime's promise hooks, which see the handler
+  as a promise made from it), or the page hears `rejectionhandled` of it.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
@@ -5712,7 +5763,12 @@ closes a way out a DOM binding opens by accident:
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
-  standards document's.
+  standards document's. A stylesheet a quirks document asks for says so
+  (`ResourceRequest.quirks`), since the network that judges a sheet's type
+  knows no document: one of the page's own origin is a sheet whatever its
+  type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a
+  host is to judge differently in quirks mode is said on the request the
+  same way.**
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
@@ -6155,7 +6211,12 @@ closes a way out a DOM binding opens by accident:
   on the next line sees it. **The wait stops short of the watchdog** (`waitLeft`):
   it counts the sleep and nothing pauses it, and a task it cuts takes the page's
   script with it, where a timeout is one exception. And **a test's server cannot
-  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`).
+  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`). **The thread
+  moves an answer's bytes only where they are a buffer of their own**
+  (`send`): a body read in one piece may be a view on Node's shared pool, as
+  the lenient reader's is, which no `postMessage` moves, and the throw left
+  the page asleep until its timeout. Anything new the thread hands the page
+  is answered, as a failure if it must be, and never not at all.
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global
@@ -6505,6 +6566,16 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A frame's document in a realm of its own is shown before the page's
+  `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
+  frame's `load` in the page, then its `pageshow`, as every browser orders
+  them, and only then the page's own `load`, which the frame held. It is
+  completely loaded once `pageshow` is told, so a navigation its own
+  `pageshow` makes replaces its entry; anything that lets the page's `load`
+  go first has the page's `onload` navigate a frame still loading, which
+  replaces where every browser pushes. **Anything new that a frame's
+  document does as it finishes loading goes in `shown`**, before
+  `_frameDone`.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
@@ -6541,7 +6612,20 @@ closes a way out a DOM binding opens by accident:
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
-  (`loadDelayed`, a form's submission).
+  (`loadDelayed`, a form's submission). A frame sent on by its `src` is a
+  push told up the same way (`_attributeStep`), but before its document has
+  completely loaded, through its frame's `load` and its own `pageshow`
+  (`_framesLoading`, which `frameLoaded` leaves after `shown`), when it is a
+  replace, as every browser has it: **anything new that tells a frame's
+  document has loaded keeps `_framesLoading` true until its `pageshow` is
+  told**, or a page that sends a frame on from its `onload` pushes an
+  entry. **A step or a reload that loads a frame's document again tells
+  `navigateFrame` so** (`how`): an `about:blank` takes the origin of the
+  document that navigated it there (`_blankInitiators`, HTML 7.4.2.2), and a
+  step back to one is no such navigation, so it keeps the origin it was made
+  with (`_blankInitiated`). Told as a navigation, a blank a page made was the
+  origin of the frame that called `history.back()`, and the page could not
+  reach it.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
@@ -6586,6 +6670,14 @@ closes a way out a DOM binding opens by accident:
   that navigates a session, steps it or writes an entry counts against
   `rateLimited` once its own checks pass**, or a page looping on it grows the
   history without end.
+- **Only the page's `setTimeout` and `setInterval` have a nesting level**
+  (`setTimer`'s `page`, HTML 8.6): a task the facade queues on the host's
+  clock — a message delivered, an event fired, a frame — is no timer task,
+  is never clamped to 4ms, and what the page sets from it is at the first
+  level. Given the page's level, a port's message queued from timers nested
+  past five came after the next one, and a shared worker's test results
+  reached the page before its tests had started. **Anything new the facade
+  queues for itself leaves `page` off.**
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
@@ -6839,8 +6931,13 @@ list.
   too, carried across its thread as plain data (`TransportProxy` in the
   thread, `TransportRelay` in the page process, `transport-relay.ts`):
   **anything new on the seam is added to both and to the `wt` messages**,
-  or a worker's realm has a member that never answers. A session is held
-  to the document's `connect-src` before the seam is asked
+  or a worker's realm has a member that never answers. The relay carries
+  each ask in a message of its own, so what reached the seam in one run in
+  a window can be apart there by a turn of the page process's: **what one
+  of the page's tasks asks that a later ask of the same task can take back
+  waits for the task's end on the host's side**, as a close does for an
+  abort (`_finish`), where the FIN went out before the reset. A session is
+  held to the document's `connect-src` before the seam is asked
   (`connectAllowed`, `src/html/csp.ts`), its policies noted as a `<meta>`
   goes into the head (`_noteCsp`, from `_childList`) and kept after it
   goes: **anything new that opens a connection from a page asks
@@ -7397,6 +7494,15 @@ not before. Three things are load-bearing:
   that reads its size in `onload` read 0, and a click a script asks for there
   lands before what it clicks is drawn. What it is given once the parse is
   over loads at once, as nothing else would look.
+- **A frame's runner asks the page's seams, so it says which document it
+  asks for**: a classic script's response that names no encoding is decoded
+  in its element's document's (`documentEncodingOf`, `load`'s `encoding`),
+  which the host keeps for a frame's document as it sniffed it, where the
+  page's `charset` prop is the page's alone. Read from the prop, a UTF-8
+  frame in a windows-1252 page ran its scripts as windows-1252, and one with
+  an `integrity` ran nothing: every WPT test that puts a remote executor in a
+  frame of another origin timed out. **Anything new a frame's script asks of
+  the page's seams that differs by document is handed its document's.**
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`). Anything new
@@ -7986,7 +8092,12 @@ parser's trees is not true here. Nine things are load-bearing.
   An attribute's value is no name: `ATTRIBUTE` scanned one for `name =`, and a
   CSS 2.1 test's `<meta content="… paragraph = 50px … paragraph = 50px …">` read as
   a repeated attribute, which took the page. Anything new it refuses is tried on
-  the CSS 2.1 suite first, since a wrong refusal is an empty document.
+  the CSS 2.1 suite first, since a wrong refusal is an empty document. What
+  starts with `<!` is a comment, a CDATA section or the doctype, its internal
+  subset and all (`DOCTYPE_DECL`), and anything else is refused: `<!CDATA[`
+  passed, which `responseXML` reads now (WPT's
+  `xhr/responsexml-non-well-formed`). None of CSS 2.1's 10,501 `.xht` files
+  has any other.
 - **A drawing at the top is drawn in its window.** `svg:root` fills it, and
   `drawingCut` cuts it to its box, since the overflow went to the viewport
   (`propagateOverflow`). `SvgView` takes the viewport from `naturalWidth`, 300 by
@@ -8502,6 +8613,12 @@ bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
 fall back to the box's own flattened transform. Two planes that cross are
 drawn one over the other, where a browser splits them.
+The root paints a sorted box past the boxes it is in, so their overflow
+clips are pushed for it first, each in its own plane (`pushContextClips`):
+`overflow: clip` and paint containment are no grouping properties, and a
+root that clips still sorts what it holds. **Anything new that cuts what a
+box holds, and that leaves a context whole, is pushed there too**, or a box
+moved out of the plane is drawn past it.
 
 **An animation is a style that changes as time passes, and runs as one.**
 `css/timeline.ts` keeps when each element's animations started — by
@@ -8928,13 +9045,16 @@ from its start select an anchor node from where the last layout placed the
 boxes (2.2): the first in tree order wholly in the scrollport less its
 `scroll-padding`, looked in where it is partly there, a scroll container's
 own content left to it, passing over `overflow-anchor: none`, fixed and
-sticky boxes, and an absolute box placed against something outside the
-scroller, and looking in a box that clips but in none a user scrolls. Only
-the block axis is anchored, and not at its start. Where the anchor is is
-kept from the scrollport's own corner, not from what its padding leaves
-(`_anchorPort`'s `startY`): the padding chooses the anchor and moves it
-nowhere, and kept from the padded corner, a change of `scroll-padding` alone
-was taken for a move of it. After the layout each scroller is scrolled by as far as its
+sticky boxes, an absolute box placed against something outside the
+scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
+as Blink's "occupies space"), and looking in a box that clips but in none a
+user scrolls. An empty block's edge moves with everything above it, so kept,
+it anchored the very margin an `overflow-anchor: none` box was taken out to
+leave alone. Only the block axis is anchored, and not at its start. Where
+the anchor is is kept from the scrollport's own corner, not from what its
+padding leaves (`_anchorPort`'s `startY`): the padding chooses the anchor and
+moves it nowhere, and kept from the padded corner, a change of
+`scroll-padding` alone was taken for a move of it. After the layout each scroller is scrolled by as far as its
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
@@ -9107,6 +9227,9 @@ the box (`showsReplacedOverflow`), border radius and all, and the ink goes
 as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
 replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
 a page's `overflow: visible` is cut all the same.
+Paint containment cuts the picture whatever its `overflow` (CSS Containment
+2, 3.4), so `showsReplacedOverflow` asks it, and a view transition's image
+asks `showsReplacedOverflow` as an `<img>` does.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
@@ -10097,7 +10220,11 @@ frame's links and sent its forms itself. **A frame's document has the frame for 
 marked, and `_viewportHeight` takes it as it takes a scroll pane, so a `vh`
 in a frame's document is of the frame and not the window. **Anything new
 that mounts a document for an element marks its box with
-`markFrameViewport`.**
+`markFrameViewport`.** Before core has laid out the pane a frame's document
+scrolls in, the pane is no height, and the viewport is the height the frame's
+box is written at (`_frameViewportAbove`), never the window's: the root of a
+quirks-mode frame fills its viewport, so its first layout was the window
+tall, and its pane drew a scroll bar for it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
@@ -10776,6 +10903,13 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **An outside marker is no item of a line, so it is combined where it is
+  laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
+  the composition, held as a no-break space, since Blink sets an outside
+  marker's spaces `pre` whatever its style and a space a line ends in is
+  no part of its width. `paintMarker` leaves its cell out and
+  `paintUpright` draws it, so **anything new that draws upright cells
+  outside a line's texts goes through `paintUpright` too**.
 - **`vertical-lr` is laid out as `vertical-rl` and put back across**
   (`reflectFrame`): its lines and blocks moved, each whole and none
   mirrored, to where they are laid out from the other end, so its glyphs

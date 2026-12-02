@@ -2537,6 +2537,25 @@ test("a scroll container's end padding is past where the flow has a relatively o
   assert.strictEqual(state('across')?.width, 260);
 });
 
+test("a scroll container's end padding is past where the flow has a relatively offset child that a translation moved back", async () => {
+  // Where the flow has a box is where neither its relative offset nor its
+  // transform's translation put it: a float whose `top` took it 550px up
+  // and a `translateY` 575px down sits 25px into its scroller, which does
+  // not scroll. Taken back by its offset alone, it was 575px down, and the
+  // scroller had that much past it (WPT's css-overflow/float-with-relpos-
+  // and-transform)
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}</style>' +
+      '<div id="s" style="width:100px;height:100px;overflow:auto">' +
+      '<div style="float:left;position:relative;width:50px;height:50px;' +
+      'top:calc(50% - 100vh);transform:translateY(-50%) translateY(100vh)">' +
+      '</div></div>',
+    300,
+  );
+  const state = el.scrollStateOf(findById(el.document, 's')!);
+  assert.strictEqual(state?.height, 100);
+});
+
 metric(
   'under a vertical-rl root a fixed box is placed in the viewport as the pane has it scrolled, and takes the option that fits there',
   async () => {

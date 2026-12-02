@@ -17,8 +17,10 @@ import {
   fillsOf,
   findById,
   metric,
+  paneOf,
   pixelsIn,
   render,
+  renderScrolled,
   renderWithBytes,
   scriptedPage,
   view,
@@ -1254,6 +1256,28 @@ test('content-visibility: auto far from the viewport is relevant where its overf
   assert.strictEqual(boxOf(el, 'reach').height, 10, 'laid out');
 });
 
+test('content-visibility: auto keeps what it holds while a positioned box outside it is anchored there', async () => {
+  // CSS Containment 2, 4.1, as Blink has it and WPT's
+  // content-visibility-anchor-positioning-004 to -007 hold: skipping the
+  // section as it scrolls away would take the anchor from the box
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#c{position:relative;height:3000px}' +
+      '#lock{height:50px;width:50px;content-visibility:auto}' +
+      '#anchor{anchor-name:--a;position:absolute;left:20px;width:10px;height:10px}' +
+      '#p{position:absolute;position-anchor:--a;left:anchor(right);top:0;' +
+      'width:5px;height:5px}</style>' +
+      '<div id="c"><div id="lock"><div id="anchor"></div></div>' +
+      '<div id="p"></div></div>',
+    200,
+  );
+  assert.strictEqual(boxOf(el, 'p').x, 30, 'anchored');
+  paneOf(el).scrollTo({ y: 2500 });
+  for (let i = 0; i < 6; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.strictEqual(boxOf(el, 'p').x, 30, 'still anchored');
+});
+
 scriptTest(
   'contain-intrinsic-size: auto stands for the last remembered size under size containment',
   async () => {
@@ -1302,6 +1326,55 @@ scriptTest(
       await page.until('out'),
       '1x2 100x50 100x50 50x100 100x50 0x0 1x2',
     );
+    page.result.unmount();
+  },
+);
+
+scriptTest(
+  'a CSS animation in what content-visibility: auto skips goes on: listed, sought into its style, and started where it was made there',
+  async () => {
+    // CSS Containment 2, 4.1: what is skipped is still in the document and
+    // displayed, so its animations are not cancelled as under
+    // `display: none`, as WPT's content-visibility-animation-in-auto-subtree
+    // holds; one made in it starts, with no paint to start it
+    const page = await scriptedPage(
+      `<style>#c{content-visibility:auto}
+      @keyframes f{from{opacity:1}to{opacity:0}}
+      .a{animation:f 1s linear 2 alternate;height:10px}</style>
+    <div id="s"></div><div id="c"></div>
+    <script>
+      const frames = (n) => new Promise((r) => {
+        const f = () => (--n <= 0 ? r() : requestAnimationFrame(f));
+        requestAnimationFrame(f);
+      });
+      (async () => {
+        const c = document.getElementById('c');
+        const s = document.getElementById('s');
+        const t = document.createElement('div');
+        t.className = 'a';
+        c.appendChild(t);
+        const a = t.getAnimations()[0];
+        await a.ready;
+        await frames(1);
+        s.style.height = '300vh';
+        await frames(1);
+        const out = [t.getAnimations().length];
+        a.currentTime = 1500;
+        out.push(getComputedStyle(t).opacity);
+        await frames(2);
+        out.push(t.getAnimations().length);
+        const u = document.createElement('div');
+        u.className = 'a';
+        c.appendChild(u);
+        const b = u.getAnimations()[0];
+        out.push(!!b);
+        await b.ready;
+        out.push(b.playState);
+        console.log('out ' + out.join(' '));
+      })();
+    </script>`,
+    );
+    assert.strictEqual(await page.until('out'), '1 0.5 1 true running');
     page.result.unmount();
   },
 );

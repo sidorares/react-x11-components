@@ -4868,12 +4868,21 @@ export class DomHost {
     }, 0);
   }
 
-  /** A frame's document has come to the end of its load in its own realm
-   *  (`drawsFrames`): the frame's `load`, in this one. */
-  frameLoaded(frame: Element): void {
-    if (this._disposed || !this.entries) return;
-    this.entries.call('__fire', [this.idOf(frame), 'load']);
-    this._frameDone(frame);
+  /**
+   * A frame's document has come to the end of its load in its own realm
+   * (`drawsFrames`): the frame's `load`, in this one, then what the frame's
+   * realm does once it was heard (its `pageshow`, `shown`), and only then
+   * the page's own `load`, which the frame held.
+   * The frame's document is completely loaded by then, as HTML's "the end"
+   * has it before its container is told: run after the page's `load`, a
+   * `location.href` its handler set on the frame found the frame's document
+   * still loading, and replaced its entry where every browser pushes one.
+   */
+  frameLoaded(frame: Element, shown?: () => void): void {
+    const told = !this._disposed && this.entries !== null;
+    if (told) this.entries!.call('__fire', [this.idOf(frame), 'load']);
+    shown?.();
+    if (told && !this._disposed) this._frameDone(frame);
   }
 
   /** The frames whose document is on its way, which hold the page's own
@@ -6121,6 +6130,13 @@ export class DomHost {
   /** The document a node is in (`_ownerOf`). */
   nodeDocument(node: AnyNode): Document {
     return this._ownerOf(node);
+  }
+
+  /** The encoding of the document `el` is in, as it was decoded: what a
+   *  classic script of it falls back to (HTML 4.12.1.1, "prepare the script
+   *  element"). A frame's document's is its own, not the page's. */
+  documentEncodingOf(el: Element): string {
+    return this._encodingOf(this._ownerOf(el));
   }
 
   inOrder(el: Element): boolean {
@@ -13170,7 +13186,15 @@ export class DomHost {
     // the initiator origin snapshot and the about base URL): the frame's own
     // document, else that of the realm whose code is running, which may be
     // another window's that reached into this one's frames
-    if (/^about:blank(?:[?#]|$)/i.test(url)) {
+    if (/^about:blank(?:[?#]|$)/i.test(url) && how) {
+      // a reload of a blank, or a step back to one, is of the origin it
+      // was navigated to with (HTML 7.4.6.2: the entry's document state
+      // keeps it), not of whichever realm's code asked for the step: a
+      // frame of another origin's `history.back()` made the blank its own
+      const kept = this._blankInitiated.get(frame);
+      if (kept) this._blankInitiators.set(frame, kept);
+      else this._blankInitiators.delete(frame);
+    } else if (/^about:blank(?:[?#]|$)/i.test(url)) {
       const by =
         source instanceof Document
           ? { host: this as DomHost, doc: source }
@@ -13179,11 +13203,13 @@ export class DomHost {
               const host = (running && ENTRY_HOSTS.get(running)) || this;
               return { host, doc: host.document };
             })();
-      this._blankInitiators.set(frame, {
+      const initiator = {
         origin: by.host._originOfDocument(by.doc),
         base: by.host._documentBase(by.doc),
         root: by.host._originRoot(by.doc),
-      });
+      };
+      this._blankInitiators.set(frame, initiator);
+      this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
     this._loadFrame(frame, true, post);
   }
@@ -13436,13 +13462,19 @@ export class DomHost {
    * of the joint history, as the frame's own navigation would be
    * (`frameStepped`), since no session here sees the push (HTML 7.4.2.2,
    * "navigate": a push, but from the initial `about:blank`, and a replace
-   * where the address is the one it shows and of this document's origin).
+   * where the address is the one it shows and of this document's origin,
+   * or where the document it shows has not completely loaded).
    */
   private _attributeStep(frame: Element): void {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return;
     const doc = this._frames.get(frame);
     if (!doc || !this.entries || this._initialBlank.has(doc)) return;
     if (!this._s.realms.has(doc) && this._reaches(frame)) return;
+    // and one whose document has not completely loaded yet, through its
+    // `load` and its `pageshow`, which `frameLoaded` tells before the frame
+    // leaves `_framesLoading`, is a replace, as every browser has it (WPT's
+    // replace-before-load)
+    if (this._framesLoading.has(frame)) return;
     const raw = (frame.attribs.src ?? '').trim();
     if (/^javascript:/i.test(raw)) return;
     const to =
@@ -13603,6 +13635,9 @@ export class DomHost {
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
   private _blankInitiators = new WeakMap<Element, BlankInitiator>();
+  /** What a frame's last navigation to `about:blank` took of its
+   *  initiator, which a reload of the blank and a step back to it keep. */
+  private _blankInitiated = new WeakMap<Element, BlankInitiator>();
 
   /** A frame given a new `about:blank` document: its first, or where it
    *  is sent to that address. */
@@ -14143,7 +14178,13 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
-        if (shownAs) this._s.mediaTypes.set(doc, shownAs);
+        if (shownAs) {
+          this._s.mediaTypes.set(doc, shownAs);
+          // in no-quirks mode, whatever the markup it is made of says to its
+          // parser (HTML 7.5.5, 7.5.6): laid out in quirks mode, a JSON 404's
+          // `<pre>` overflowed its frame
+          setQuirksDocument(doc, false);
+        }
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
@@ -17698,13 +17739,17 @@ export class DomHost {
       // secure page or a frame in one
       url = this.csp.upgrade(url);
       const mixed = this.prohibitsMixedContent();
-      if (mixed && insecureUrl(url)) url = upgradedUrl(url);
-      // and so is each hop a redirect makes (Mixed Content 2, 4.1: an
-      // upgradeable request is upgraded at every hop)
+      const upgraded = mixed && insecureUrl(url);
+      if (upgraded) url = upgradedUrl(url);
+      // and so is each hop a redirect makes of a request that was (Mixed
+      // Content 2, 4.1), as Chrome's and Firefox's WPT results have it: one
+      // that went out over `https:` and was sent to `http:` goes there as it
+      // is, which WPT's fetch/metadata element-audio and element-video hold
+      // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
-        if (mixed && insecureUrl(next)) next = upgradedUrl(next);
+        if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;

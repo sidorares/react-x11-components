@@ -541,6 +541,34 @@ metric(
   },
 );
 
+metric(
+  "a slot a reading flow container holds is no scope of Tab's, and what it is assigned goes in the container's reading order",
+  async () => {
+    // HTML 6.6.3, with CSS Display 4, 4.1: the slotted links are items of
+    // the grid as the shadow tree's own are, read by `order` among them, as
+    // WPT's reading-flow/grid-order-with-slots has it
+    const { focused } = await renderBetween(
+      '<span id="host"><template shadowrootmode="open">' +
+        '<div style="display:grid;reading-flow:grid-order">' +
+        '<a id="o4" href="#" style="order:4">o4</a>' +
+        '<slot style="order:10"></slot>' +
+        '<a id="o2" href="#" style="order:2">o2</a></div></template>' +
+        '<a id="o5" href="#" style="order:5">o5</a>' +
+        '<a id="o1" href="#" style="order:1">o1</a>' +
+        '<a id="o3" href="#" style="order:3">o3</a></span>',
+    );
+    assert.deepStrictEqual(await tabs(7, focused), [
+      'before',
+      'o1',
+      'o2',
+      'o3',
+      'o4',
+      'o5',
+      'after',
+    ]);
+  },
+);
+
 /** A laid-out box's outline, as the cascade left it. */
 type Outlined = LaidBox & {
   style: {

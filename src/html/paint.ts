@@ -174,6 +174,7 @@ import {
   UNFRAMED,
   uprightCells,
 } from './layout/writing.js';
+import type { UprightCell } from './layout/writing.js';
 import {
   BOX_RAISES,
   LINE_BOX_RAISES,
@@ -3299,35 +3300,42 @@ function paintUpright(
   const f = matrix[5] + oy - (b * ox + d * oy);
   const damage = options.damage;
   const stack: Box[] = [frame];
+  const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
+    for (const cell of cells ?? []) {
+      const glyph = cell.glyph;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
+      const y = y0 + cell.middle + options.originY;
+      const px = a * x + c * y + e - glyph.width / 2;
+      const py = b * x + d * y + f - glyph.height / 2;
+      if (
+        damage &&
+        (px > damage.x + damage.width ||
+          py > damage.y + damage.height ||
+          px + glyph.width < damage.x ||
+          py + glyph.height < damage.y)
+      ) {
+        continue;
+      }
+      glyph.draw(ctx, Math.round(px), Math.round(py));
+    }
+  };
   while (stack.length) {
     const box = stack.pop()!;
     for (const child of box.children) stack.push(child);
-    const lines = box.lines;
-    if (!lines || opacityOf(box) <= 0 || box.style.visibility !== 'visible') {
-      continue;
+    // and a list item's marker combined upright (`layoutMarker`)
+    const marker = box.marker?.layout && !box.marker.image ? box.marker : null;
+    if (!box.lines && !marker) continue;
+    if (opacityOf(box) <= 0 || box.style.visibility !== 'visible') continue;
+    if (marker) {
+      draw(uprightCells(marker.layout!)?.[0], marker.x, marker.y);
     }
-    for (const line of lines) {
+    for (const line of box.lines ?? []) {
       for (const text of line.texts) {
-        const cells = uprightCells(text.layout)?.[text.layoutLine];
-        if (!cells) continue;
-        for (const cell of cells) {
-          const glyph = cell.glyph;
-          const x =
-            text.drawX + cell.x + cell.width / 2 + cell.shift + options.originX;
-          const y = text.drawY + cell.middle + options.originY;
-          const px = a * x + c * y + e - glyph.width / 2;
-          const py = b * x + d * y + f - glyph.height / 2;
-          if (
-            damage &&
-            (px > damage.x + damage.width ||
-              py > damage.y + damage.height ||
-              px + glyph.width < damage.x ||
-              py + glyph.height < damage.y)
-          ) {
-            continue;
-          }
-          glyph.draw(ctx, Math.round(px), Math.round(py));
-        }
+        draw(
+          uprightCells(text.layout)?.[text.layoutLine],
+          text.drawX,
+          text.drawY,
+        );
       }
     }
   }
@@ -9824,10 +9832,86 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
       continue;
     }
     const matrix = placed3d(box);
-    if (!matrix) paintBox(ctx, box, within);
-    else if (typeof ctx.transform !== 'function') continue;
-    else paintThrough(ctx, box, within, matrix, null);
+    if (matrix && typeof ctx.transform !== 'function') continue;
+    // painted by the root, past the boxes it is in, so cut by what of
+    // theirs would have cut it there
+    const pushed = pushContextClips(ctx, box, root, within);
+    try {
+      if (!matrix) paintBox(ctx, box, within);
+      else paintThrough(ctx, box, within, matrix, null);
+    } finally {
+      for (let i = 0; i < pushed; i += 1) ctx.restore();
+    }
   }
+}
+
+/**
+ * Push the overflow clips of the boxes a box of a 3D rendering context is
+ * in, up to its root and the root's own, each where its own plane draws it
+ * (`placed3d`): the root paints the box past them (`paint3d`), and
+ * `overflow: clip`, which is no grouping property (CSS Transforms 2, 6),
+ * leaves the context whole and still cuts what it holds (WPT's
+ * corner-shape-bevel-overflow-composite, a bevelled clip at the root). A
+ * positioned box is cut from its containing block up. A clip drawn through
+ * a projection, or edge on, is left out. How many saves it pushed, for the
+ * caller to restore.
+ */
+function pushContextClips(
+  ctx: PaintContext,
+  box: Box,
+  root: Box,
+  options: PaintOptions,
+): number {
+  if (typeof ctx.transform !== 'function' || !canClip(ctx)) return 0;
+  const position = box.style.position;
+  let at: Box | null =
+    position === 'absolute' || position === 'fixed'
+      ? containingBlockOf(box)
+      : box.parent;
+  if (!at || !holds(root, at)) return 0;
+  let pushed = 0;
+  for (; at; at = at.parent) {
+    if (clipsOverflow(at)) {
+      // the root is drawn through its own matrix (`paint3d`), and the
+      // boxes it sorts through theirs, none where they have none
+      const matrix =
+        at === root ? (turns(root) ? placedMatrix(root) : null) : placed3d(at);
+      if (!matrix) {
+        if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+      } else if (matrix.length === 6) {
+        const through = throughOf(at, options, matrix);
+        const back = invert(through);
+        if (back) {
+          ctx.save();
+          pushed += 1;
+          ctx.transform!(...through);
+          if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+          ctx.transform!(...back);
+        }
+      }
+    }
+    if (at === root) break;
+  }
+  return pushed;
+}
+
+/** A matrix of the plane a box is drawn through, in the window's
+ *  coordinates, about its corner snapped to the pixel grid, as
+ *  `paintThrough` draws it. */
+function throughOf(box: Box, options: PaintOptions, matrix: Matrix): Matrix {
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
+  const [a, b, c, d] = matrix;
+  return [
+    a,
+    b,
+    c,
+    d,
+    matrix[4] + ox - (a * ox + c * oy),
+    matrix[5] + oy - (b * ox + d * oy),
+  ];
 }
 
 /** Whether a box of a 3D rendering context is out of the plane of the box
@@ -17790,7 +17874,9 @@ function paintMarker(
     }
     return;
   }
-  marker.layout?.draw(ctx, x, y);
+  // a combined one is drawn upright after the frame (`paintUpright`)
+  if (marker.layout && !allUpright(marker.layout))
+    marker.layout.draw(ctx, x, y);
 }
 
 /** The custom highlights over a replaced element (CSS Pseudo 4, 3.4,
@@ -17898,9 +17984,15 @@ const METER_VALUES = {
 
 /** Whether a replaced box shows what its picture draws past its content
  *  box: `overflow: visible` both ways, over the sheet's `overflow: clip`
- *  for the replaced elements, as Blink's and WebKit's sheets have it. */
+ *  for the replaced elements, as Blink's and WebKit's sheets have it, and
+ *  no paint containment, which cuts it at the overflow clip edge as it
+ *  cuts what any box holds (CSS Containment 2, 3.4). */
 function showsReplacedOverflow(box: Box): boolean {
-  return box.style.overflowX === 'visible' && box.style.overflowY === 'visible';
+  return (
+    box.style.overflowX === 'visible' &&
+    box.style.overflowY === 'visible' &&
+    !contained(box, CONTAIN_PAINT)
+  );
 }
 
 /** Where a picture that shows its overflow draws past its box
@@ -18105,9 +18197,7 @@ function paintTransitionImage(
     at.y = y;
   }
   const style = box.style;
-  const clips =
-    (style.overflowX !== 'visible' || style.overflowY !== 'visible') &&
-    !!ctx.save;
+  const clips = !showsReplacedOverflow(box) && !!ctx.save;
   // the whole edge, its corners and all: what the picture draws past the
   // box is in no bounds of the box's, which `squaredFor` reads
   const pushed = clips && pushEdgeClip(ctx, clipEdge(box, options));
@@ -19630,6 +19720,10 @@ function paintLinePart(
   }
 }
 
+/** How near a line's end an upright cell is at that end (`drawSideways`):
+ *  a bidi control before it takes no room. */
+const CELL_AT_END = 0.5;
+
 /**
  * A layout of a vertical line's text without the characters it sets
  * upright (`paintUpright`): drawn whole, clipped to the runs it turns on
@@ -19664,12 +19758,24 @@ function drawSideways(
     const bottom =
       y + line.y + line.height + (i === layout.lines.length - 1 ? reach : 0);
     const height = bottom - top;
-    let from = x + line.x;
+    // and along it, past its ends as far: only an upright cell is cut
+    // out, and a clip's edge where a glyph meets the line's start, a
+    // fraction of a pixel into it, cut that glyph's first row there. A
+    // cell at either end takes what is past that end with it: what the
+    // line draws there on its side is the cell's own text, which a
+    // combination's spacing can set past its em
+    const start = x + line.x;
+    const stop = start + Math.max(line.width, line.advance ?? 0);
+    let from = start - reach;
     for (const cell of cells[i]) {
-      if (x + cell.x > from) ctx.rect(from, top, x + cell.x - from, height);
-      from = Math.max(from, x + cell.x + cell.width);
+      let left = x + cell.x;
+      let right = left + cell.width;
+      if (left <= start + CELL_AT_END) left = start - reach;
+      if (right >= stop - CELL_AT_END) right = stop + reach;
+      if (left > from) ctx.rect(from, top, left - from, height);
+      from = Math.max(from, right);
     }
-    const end = x + line.x + Math.max(line.width, line.advance ?? 0);
+    const end = stop + reach;
     if (end > from) ctx.rect(from, top, end - from, height);
   }
   ctx.clip();

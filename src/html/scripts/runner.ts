@@ -133,6 +133,10 @@ export interface ScriptsOptions extends Omit<
     cors?: ResourceCors,
     type?: ValueModule,
     asker?: ResourceAsker,
+    /** The encoding of the document `element` is in, which a classic
+     *  script its response names none for is decoded in
+     *  (`HtmlScripts.load`). */
+    encoding?: string,
   ): Promise<LoadedScript | null>;
   /** The headers of the response the document came in
    *  (`HtmlScripts.headers`). */
@@ -1942,6 +1946,7 @@ export class ScriptRunner {
         cors,
         type === 'javascript' ? undefined : type,
         nextHop ? { ...asker, nextHop } : asker,
+        element ? this.host.documentEncodingOf(element) : undefined,
       )
       .catch(() => null);
     const through = laterHops(sent, loaded);
@@ -1988,10 +1993,13 @@ export class ScriptRunner {
     const framed = state === 'complete' && !!this._link;
     this.engine.call('__ready', [state, framed]);
     // a frame's document loaded: the frame's `load`, in the page, and then
-    // the document's `pageshow`, as every browser tells the two
+    // the document's `pageshow`, as every browser tells the two, both before
+    // the page's own `load` the frame held (`frameLoaded`); the frame is
+    // completely loaded only after its `pageshow` (HTML 8.4.1)
     if (framed && this._link) {
-      this._link.parent.host.frameLoaded(this._link.frame);
-      if (!this._disposed) this.engine.call('__shown', null);
+      this._link.parent.host.frameLoaded(this._link.frame, () => {
+        if (!this._disposed) this.engine.call('__shown', null);
+      });
     }
   }
 }

@@ -3790,6 +3790,30 @@ test('an aspect-ratio runs by the logarithm of its ratio, a degenerate one goes 
   );
 });
 
+test('contain-intrinsic-size runs to no less than nothing', () => {
+  // CSS Sizing 4, 5.1: WPT's contain-intrinsic-size-interpolation, which
+  // #2451 had read the property once it computed, ran 0px to 10px at -0.3
+  // to -3px, and 50px 60px to 20px 10px at 1.5 to -15px
+  assert.strictEqual(interpolateField('containIntrinsicWidth', 0, 10, -0.3), 0);
+  assert.strictEqual(
+    interpolateField('containIntrinsicHeight', 60, 10, 1.5),
+    0,
+  );
+  assert.strictEqual(interpolateField('containIntrinsicWidth', 50, 20, 1.5), 5);
+});
+
+test("overflow-clip-margin's length goes over at the half-way point, as its box does", () => {
+  // WPT's css-overflow/overflow-no-interpolation, which passed while
+  // getComputedStyle read the property as nothing: every engine has the
+  // length step, and it ran from 0 to 123px through 36.9px
+  assert.strictEqual(
+    interpolateField('overflowClipMargin', 0, 123, 0.3),
+    undefined,
+  );
+  assert.strictEqual(interpolateField('overflowClipMargin', 0, 123, 0), 0);
+  assert.strictEqual(interpolateField('overflowClipMargin', 0, 123, 1), 123);
+});
+
 test('translate, rotate and scale between, out of the plane', () => {
   const close = (a: readonly number[], b: readonly number[]) =>
     a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9);

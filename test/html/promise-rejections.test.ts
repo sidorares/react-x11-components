@@ -50,3 +50,43 @@ test('a rejection handled after the page was told of it is rejectionhandled, and
     'onerror e2',
   ]);
 });
+
+test('a rejection the page handles in its own unhandledrejection is never rejectionhandled', async () => {
+  // HTML 8.1.6.3: a promise is outstanding only where it is still unhandled
+  // once `unhandledrejection` has been heard. The runtime tells
+  // `rejectionHandled` of one handled in the event all the same, and the
+  // page heard `rejectionhandled` (WPT's promise-rejection-events-attached-
+  // in-event and disallow-crossorigin). One handled in a later task still is
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var inEvent = Promise.reject(new Error("a"));' +
+        'var later = Promise.reject(new Error("b"));' +
+        'window.onunhandledrejection = function (e) {' +
+        '  if (e.promise === inEvent) { console.log("unhandled a"); inEvent.catch(function () {}); }' +
+        '  else { console.log("unhandled b"); setTimeout(function () { later.catch(function () {}); }, 0); }' +
+        '};' +
+        'window.onrejectionhandled = function (e) {' +
+        '  console.log("handled " + (e.promise === inEvent ? "a" : "b")); };' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('handled b') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  // and a few turns more, for a `rejectionhandled` of `a` to come if it would
+  for (let i = 0; i < 5; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['unhandled a', 'unhandled b', 'handled b']);
+});

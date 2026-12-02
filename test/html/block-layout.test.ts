@@ -1108,3 +1108,33 @@ test("a quirks document's root element fills the viewport and its body the root 
   const standard = await heights('<!DOCTYPE html>', '', 'height:10px');
   assert.ok(standard[0] < 600, `a standards document: ${standard}`);
 });
+
+test("a quirks document's flex or grid body fills the root element, and one an aspect-ratio or a calc-size() sizes does not", async () => {
+  // Quirks Mode Standard 3.7 asks only that the body be block-level, which a
+  // flex or a grid container is (WPT's flexbox_quirks_body), and a height
+  // an `aspect-ratio` makes of the width, or a `calc-size()`, is no `auto`
+  // one (aspect-ratio/quirks-mode-001, calc-size-no-body-height-quirk-001):
+  // the first was as tall as its content, the other two the viewport less
+  // the body's margins
+  const body = async (style: string) => {
+    const { node } = await render(
+      `<html id="h"><body id="b" style="margin:8px;${style}">a</body></html>`,
+      400,
+      { scripting: true },
+    );
+    const height = Math.round(boxOf(view(node), 'b').height);
+    cleanup();
+    return height;
+  };
+  assert.equal(await body('display:flex'), 584, 'a flex body');
+  assert.equal(await body('display:grid'), 584, 'a grid body');
+  assert.equal(
+    await body('width:100px;aspect-ratio:1/1;min-height:0'),
+    100,
+    'a ratio',
+  );
+  assert.ok(
+    (await body('height:calc-size(auto, size)')) < 100,
+    'a calc-size()',
+  );
+});

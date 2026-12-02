@@ -231,6 +231,42 @@ test('a JSON and a text module are asked of onResource with their type, and are 
   );
 });
 
+test("a frame's classic script whose response names no encoding is decoded in the frame's document's, not the page's", async (t) => {
+  // HTML 4.12.1.1, "prepare the script element": its document's encoding.
+  // The page is windows-1252 and the frame's document UTF-8, as WPT's
+  // cross-origin remote executors are, whose dispatcher.js has box-drawing
+  // characters and an integrity that a windows-1252 reading fails
+  if (!(await preloadHtmlScripts())) return t.skip();
+  const page = await shown(
+    '<p id="out"></p><iframe src="https://example.test/f.html"></iframe>',
+    {
+      charset: 'windows-1252',
+      onResource: (request) =>
+        request.kind === 'script'
+          ? {
+              kind: 'script',
+              bytes: new TextEncoder().encode(
+                "parent.document.getElementById('out').textContent =" +
+                  " String('\u00e9'.length) + ' ' + '\u00e9'.length;",
+              ),
+              headers: [['content-type', 'text/javascript']],
+            }
+          : null,
+      scripts: {
+        fetch: async (request) => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: '<meta charset="utf-8"><script src="/s.js"></script>',
+        }),
+      },
+    },
+  );
+  assert.equal(await until(page, 'out', (s) => s !== ''), '1 1');
+});
+
 test("what a module imports is asked for under its graph's fetch options, referred from the module that imports it", async (t) => {
   if (!(await preloadHtmlScripts())) return t.skip();
   const asked: ResourceRequest[] = [];
