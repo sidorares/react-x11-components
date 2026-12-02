@@ -6,13 +6,16 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, fireEvent, waitFor } from 'react-x11/test';
-import { act, pixelAt } from 'react-x11/test';
+import { act, pixelAt, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { Html, useHtmlHandle } from '../../src/html/index.js';
 import {
+  FONTS,
   boxOf,
   edgesOf,
   findById,
+  h,
   linesOf,
   metric,
   pixelsIn,
@@ -1758,6 +1761,56 @@ test('an orthogonal flow in a block of no height but a max-height is as long as 
   const v = boxOf(view(node), 'v');
   assert.ok(v.height <= 100, `${v.height} no taller than the max-height`);
   assert.ok(v.height > 50, `${v.height} as tall as it lets it be`);
+});
+
+test("an orthogonal flow's percentages down it are of its root's width while it is measured, and again where that width moves", async () => {
+  // what a vertical box holds takes its percentages down its frame of the
+  // box's width where that is definite, as the frame is laid out; measured
+  // at none, a canvas `width: 100%` in a box its insets made 100 wide came
+  // to its own pixel, and the box, as long as what it holds, was a pixel
+  // long (WPT's css-sizing/intrinsic-percent-replaced-008 and
+  // -dynamic-008). And measured at the width it had, a box whose
+  // containing block narrowed kept the length of the width before.
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const box = (id: string, right: string) =>
+    `<div id="${id}" style="writing-mode:vertical-lr;position:absolute;left:0;right:${right}">` +
+    `<canvas id="${id}c" width="1" height="1" style="width:100%;display:block"></canvas></div>`;
+  const source =
+    '<style>body{margin:0}</style>' +
+    `<div id="p" style="position:relative;width:200px;height:300px">${box('t', '0')}</div>` +
+    `<div style="position:relative;width:200px;height:300px">${box('u', '80px')}</div>`;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 440, height: 600, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  const node = screen.getByTestName('doc') as DrawnNode;
+  const el = view(node);
+  const size = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.width, b.height];
+  };
+  assert.deepStrictEqual(size('t'), [200, 200], 'as long as its width');
+  assert.deepStrictEqual(size('tc'), [200, 200]);
+  assert.deepStrictEqual(size('u'), [120, 120]);
+  const target = findById(el.document, 'p')!;
+  target.attribs.style = 'position:relative;width:100px;height:300px';
+  await act(() =>
+    handle!.refresh([{ type: 'attributes', target, attributeName: 'style' }]),
+  );
+  await act();
+  assert.deepStrictEqual(size('t'), [100, 100], 'and of the width it moved to');
+  assert.deepStrictEqual(size('tc'), [100, 100]);
 });
 
 metric(

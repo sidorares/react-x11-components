@@ -242,3 +242,16 @@ test("a responseXML's scripts are already started: none runs where it, or a copy
   );
   assert.equal(got, 'mark 0');
 });
+
+test("a <template> is HTML's alone: in an XML document one in no namespace, or SVG's, holds its children as any element does", async () => {
+  const got = await run(
+    GET +
+      'var x = "data:text/xml,";' +
+      'Promise.all([get(x + "<template xmlns=\'http://www.w3.org/1999/xhtml\'><test/></template>"),' +
+      '  get(x + "<template><test/></template>"),' +
+      '  get(x + "<template xmlns=\'http://www.w3.org/2000/svg\'><test/></template>")])' +
+      '.then(function (xs) { console.log(xs.map(function (x) { var t = x.responseXML.documentElement;' +
+      '  return t.childElementCount + ":" + (t.content ? t.content.firstChild.localName : "-") }).join(" ")) });',
+  );
+  assert.equal(got, '0:test 1:- 1:-');
+});

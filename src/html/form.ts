@@ -1371,6 +1371,12 @@ const EMAIL =
 /** The kinds of field `pattern`, `minlength` and `maxlength` apply to. */
 const TEXTUAL = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
 
+/** Whether `minlength` and `maxlength` apply to a control (HTML 4.10.5):
+ *  a text area, and a field of a textual kind, never a number's. */
+export function lengthLimited(el: Element): boolean {
+  return tagOf(el) === 'textarea' || TEXTUAL.has(inputType(el));
+}
+
 interface UrlCtor {
   new (url: string): unknown;
 }
@@ -1829,6 +1835,14 @@ export function chosenFiles(el: Element): readonly HtmlFile[] {
 export function chooseFiles(el: Element, files: readonly HtmlFile[]): void {
   if (files.length) CHOSEN.set(el, files);
   else CHOSEN.delete(el);
+}
+
+/** A field's value made its markup's again, its dirty value flag false (HTML
+ *  4.10.5, as its type comes to a value mode from another): what was typed
+ *  or set forgotten. Whether it held any. */
+export function forgetValue(el: Element): boolean {
+  SET_BY_SCRIPT.delete(el);
+  return TYPED.delete(el);
 }
 
 export class FormState {

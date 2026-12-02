@@ -5740,6 +5740,48 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
     const held = intrinsicContained(box, 'height') ?? 0;
     return clampHeight(box, held + box.verticalExtra) - box.verticalExtra;
   }
+  // What it holds takes its percentages down the frame of the root's width
+  // where that is definite, as the frame is laid out (`layFrame`), and is
+  // measured at that, and again where that moves: measured at none, a
+  // canvas `width: 100%` in a vertical box its insets size came to its own
+  // pixel, and the box was a pixel long (WPT's css-sizing/
+  // intrinsic-percent-replaced-dynamic-008)
+  const along = acrossDefinite(box) ? box.contentWidth : NaN;
+  if (!Object.is(MEASURED_ACROSS.get(frame) ?? NaN, along)) {
+    frame.intrinsicMaxContent = -1;
+    frame.intrinsicMinContent = -1;
+  }
+  MEASURED_ACROSS.set(frame, along);
+  const kept = frame.percentHeightBase;
+  frame.percentHeightBase = along;
+  try {
+    return measuredInlineSize(box, frame, ctx, available);
+  } finally {
+    frame.percentHeightBase = kept;
+  }
+}
+
+/** The root's width each frame was last measured with what it holds
+ *  taking its percentages of (`frameInlineSize`), NaN for none. */
+const MEASURED_ACROSS = new WeakMap<Box, number>();
+
+/** Whether an orthogonal flow's root has a width before its frame is laid
+ *  out: one of its own, or what an absolute box's offsets across leave. */
+function acrossDefinite(box: Box): boolean {
+  const style = box.style;
+  if (style.widthKeyword) return false;
+  if (style.width !== AUTO) return true;
+  return box.outOfFlow && style.left !== AUTO && style.right !== AUTO;
+}
+
+/** `frameInlineSize` from what the frame holds: at its widest within the
+ *  room, and no narrower than at its narrowest. */
+function measuredInlineSize(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  available: number,
+): number {
   if (frame.intrinsicMaxContent < 0) {
     frame.intrinsicMaxContent = measureIntrinsicWidth(frame, ctx, Infinity);
   }
@@ -9908,7 +9950,14 @@ function sizeReplaced(
       // flex item 60 by 30 at a ratio of 2 (WPT's `svg-intrinsic-size-004`,
       // `replaced-element-transferred-size-flex`), where it took the
       // default object size, 300 wide
-      w = Math.max(minW, widthOf(minH));
+      // — but for a width that is a percentage of what waits on it, which
+      // comes to `auto` here and to its share once the box has its width:
+      // that is the default object width's, as Chromium and WebKit size
+      // an `<svg viewBox>` `width: 10%` in a box `width: max-content`, as
+      // 300px wide where it is 0 with no width (WPT's svg-intrinsic-size-006)
+      w = isPct(style.width)
+        ? Math.max(minW, own.width)
+        : Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
     [w, h] = constrained(w, h, minW, maxW, minH, maxH);

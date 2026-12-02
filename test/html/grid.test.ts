@@ -2124,6 +2124,33 @@ test("a grid's columns are sized again from its rows, which a ratio makes widths
   });
 });
 
+test("a grid item not stretched across is as wide as its content at the height its row gives it, a ratio's in it", async () => {
+  // A box a ratio in it makes wide at the height its area gives it: the
+  // columns were sized again for that, and the item itself was as wide as
+  // its content measured with no height, which was nothing. So
+  // `justify-self: center` in a column the child made 100 wide drew no box
+  // at all (WPT's grid-aspect-ratio-041), and in a wider column it sat in
+  // the middle of it as a line.
+  const item = (id: string, justify: string) =>
+    `<div id="${id}" style="height:100%;justify-self:${justify}">` +
+    '<div style="height:100%;aspect-ratio:1"></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      `<div style="display:grid;width:0;height:100px">${item('c', 'center')}</div>` +
+      `<div style="display:grid;width:0;height:100px">${item('s', 'start')}</div>` +
+      '<div style="display:grid;width:300px;height:100px;' +
+      `grid-template-columns:200px">${item('w', 'center')}</div>`,
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.x, box.width, box.height];
+  };
+  assert.deepStrictEqual(at('c'), [0, 100, 100], 'its column as wide as it');
+  assert.deepStrictEqual(at('s'), [0, 100, 100]);
+  assert.deepStrictEqual(at('w'), [50, 100, 100], 'centred in a wider one');
+});
+
 test('a row of a height a grid has is as tall as what a ratio is stretched down', async () => {
   // every width is Chromium's
   const ratio = '<div style="aspect-ratio:2"></div>';

@@ -92,6 +92,20 @@ test('a FormData refuses null, takes a filename only with a blob, keeps a fileâ€
   ]);
 });
 
+test('a FormData whose submitter is an image button has its point, in tree order, at where a click on it was', async () => {
+  const logs = await logged(
+    "document.body.innerHTML = '<form id=f><input name=a value=1>" +
+      '<input type=image name=i style="display:block;width:40px;height:30px"><input name=b value=2></form>\';' +
+      'var f = document.getElementById("f"), i = f.querySelector("[type=image]");' +
+      'var r = i.getBoundingClientRect();' +
+      'f.addEventListener("submit", function (e) { e.preventDefault();' +
+      '  console.log(Array.from(new FormData(f, i)).map(function (p) { return p.join("=") }).join("&")) });' +
+      'i.dispatchEvent(new MouseEvent("click", { clientX: r.left + 7.6, clientY: r.top + 12 }));' +
+      'i.click()',
+  );
+  assert.deepEqual(logs, ['a=1&i.x=7&i.y=12&b=2', 'a=1&i.x=0&i.y=0&b=2']);
+});
+
 test('a body of shared memory is no BufferSource: send(), a Response and a Request throw on it, as the argument is converted', async () => {
   const logs = await logged(
     THROWS +
@@ -105,5 +119,48 @@ test('a body of shared memory is no BufferSource: send(), a Response and a Reque
     'send:TypeError:TypeError:1',
     'response:TypeError',
     'request:TypeError',
+  ]);
+});
+
+test("open() throws where the request's window is a removed frame's", async () => {
+  // WPT's xhr/open-url-multi-window-2: an XMLHttpRequest of a frame's realm
+  // is its document's, which is fully active no more (XHR 3.6.1, step 1)
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        "var f = document.createElement('iframe');" +
+        "f.srcdoc = '<script>var made = 1<\\/script>';" +
+        'f.onload = function () {' +
+        '  var C = f.contentWindow.XMLHttpRequest, D = f.contentWindow.DOMException;' +
+        "  var x = new C(), y = new C(); x.open('GET', '/');" +
+        "  console.log('own:' + (C !== XMLHttpRequest));" +
+        '  f.remove();' +
+        "  try { y.open('GET', '/'); console.log('opened') }" +
+        "  catch (e) { console.log(e.name + ':' + (e instanceof D)) }" +
+        "  var z = new XMLHttpRequest(); z.open('GET', '/'); console.log('page:' + z.readyState);" +
+        "  console.log('done');" +
+        '};' +
+        'document.body.appendChild(f);' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('done') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, [
+    'own:true',
+    'InvalidStateError:true',
+    'page:1',
+    'done',
   ]);
 });

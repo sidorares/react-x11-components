@@ -251,6 +251,7 @@ import {
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
+  anPlusBValid,
   blockParts,
   mediaMatches,
   parseDeclarations,
@@ -312,6 +313,7 @@ import {
   checkedDefault,
   controlChange,
   controlsMoved,
+  forgetValue,
   indeterminateSet,
   isDisabled,
   markFormAssociated,
@@ -1836,9 +1838,15 @@ const NAMED_BY_NAME = new Set([
 const DOCUMENT_NAMED = new Set(['embed', 'form', 'iframe', 'img', 'object']);
 
 /** Whether a node is a `<template>`, whose children are its content's
- *  and no part of the tree a page walks (HTML 4.12.3). */
+ *  and no part of the tree a page walks (HTML 4.12.3): HTML's alone, so a
+ *  `template` an XML document has in no namespace, or SVG's, holds its
+ *  children as any element does. */
 function isTemplate(node: AnyNode): boolean {
-  return node instanceof Element && node.name === 'template';
+  return (
+    node instanceof Element &&
+    node.name === 'template' &&
+    namespaceOf(node) === XHTML_NS
+  );
 }
 
 /** Each `<template>`'s content, once a page has asked for it, and the
@@ -5067,6 +5075,9 @@ export class DomHost {
     }
     return this._framesLoading.size > 0 || this._mediaDelaying.size > 0;
   }
+  /** The frames whose first `javascript:` URL is still to run, by the load
+   *  it was sent with (`framePlanned`). */
+  private readonly _javascriptFirst = new WeakMap<Element, number>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
@@ -8269,7 +8280,8 @@ export class DomHost {
               (TWO_HAS.test(prelude) &&
                 forgivenSelector(prelude, () => true) === null) ||
               // an argument css-select takes as any text, as a query's
-              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude))))
+              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude)) ||
+              !anPlusBValid(prelude)))
         ) {
           throw new DomError(
             'SyntaxError',
@@ -8960,6 +8972,9 @@ export class DomHost {
       // a sheet's text with its `url()`s resolved against a base of its own
       case 'cssAbsolute':
         return absoluteUrls(text(a), text(b));
+      // whether a selector's `An+B`s are what CSS reads as one
+      case 'anPlusB':
+        return anPlusBValid(text(a));
       case 'cssRules': {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };
@@ -10593,6 +10608,31 @@ export class DomHost {
       }
       case 'willValidate':
         return validated(this._element(a));
+      // a form's submission planned for a frame whose first `javascript:`
+      // URL has not run: the URL's run, and the `load` its `about:blank`
+      // tells, are let go, as every engine lets them go (WPT's
+      // jsurl-navigation-then-form-submit), and the frame hears only the
+      // document the submission brings
+      case 'framePlanned': {
+        const frame = this._element(a);
+        const serial = this._frameLoads.get(frame);
+        if (
+          serial !== undefined &&
+          this._javascriptFirst.get(frame) === serial
+        ) {
+          this._javascriptFirst.delete(frame);
+          this._frameLoads.set(frame, serial + 1);
+          this._frameDone(frame);
+        }
+        return null;
+      }
+      // a field's value its markup's again, as its type comes back to a
+      // value mode (HTML 4.10.5)
+      case 'cleanValue': {
+        const el = this._element(a);
+        if (forgetValue(el)) this._tell(el, controlChange(el));
+        return null;
+      }
       case 'customValidity': {
         const el = this._element(a);
         if (setCustomError(el, text(b))) this._tell(el, controlChange(el));
@@ -12763,10 +12803,11 @@ export class DomHost {
       return types;
     }
     // an argument css-select takes as any text is the parser's to refuse, as
-    // a sheet's is
+    // a sheet's is, and an `An+B` css-select reads more of than CSS does
     if (TAKES_AN_IDENT.test(selector) && !selectorList(selector)) {
       throw new Error('a pseudo-class given what it does not take');
     }
+    if (!anPlusBValid(selector)) throw new Error('no An+B');
     // no namespace is declared for a query, so a prefix makes it none
     const qualified = qualifiedSelector(selector);
     if (qualified === null) throw new Error('an undeclared namespace prefix');
@@ -13698,12 +13739,16 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
+    // and none where a form's submission planned for the frame since takes
+    // its place (`framePlanned`)
+    const serial = this._frameLoads.get(frame);
     // never from inside the op that sent it, and before the document's
     // `load`, which waits for it (`navigateToJavascript`)
     this.onLoadDelayed?.(true);
     setTimeout(() => {
       try {
         if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (this._frameLoads.get(frame) !== serial) return;
         if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
         else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
       } finally {
@@ -14190,6 +14235,7 @@ export class DomHost {
       this._frames.has(frame)
     ) {
       this._javascriptSent(frame, this._resolve(raw.trim()));
+      this._javascriptFirst.set(frame, serial);
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -14322,7 +14368,10 @@ export class DomHost {
         ? Promise.resolve(blob)
         : Promise.reject(new TypeError('A blob: URL that holds nothing.'))
       : /^data:/i.test(src)
-        ? Promise.resolve(this._dataResponse(src))
+        ? // read in the chain, so a URL that holds nothing is a network
+          // error the frame shows, and not a throw out of the op that set
+          // its `src`
+          Promise.resolve(src).then((url) => this._dataResponse(url))
         : this._navigationFetch(
             {
               ...(post

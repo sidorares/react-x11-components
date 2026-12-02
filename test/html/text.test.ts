@@ -592,6 +592,50 @@ metric(
 );
 
 metric(
+  'an inline box’s background goes on under the space it ends on where its line goes on, in a piece an embedding reorders too',
+  async () => {
+    // a piece of a line that ends on a collapsible space is laid out as a
+    // line, and the engine strips the space: it takes room all the same
+    // (`LineText.trail`), and the background of the box it is in stopped
+    // at the last letter, a space short of what comes after it, where no
+    // padding of the box's own end reached over the gap. A line
+    // with an embedding is laid out again a level at a time, and the
+    // piece that ended on the space lost it (WPT's
+    // clone-nowrap-intrinsic-size-bidi)
+    const { node } = await render(
+      '<style>body{margin:0;font:10px/1 monospace}p{margin:0}' +
+        'span{padding:0 4px;background:#ffff00}' +
+        'b{display:inline-block;width:10px;height:10px;background:#0000ff}' +
+        'i{padding-left:4px;background:#00ff00}</style>' +
+        '<p><span style="padding:0">bc </span><b></b></p>' +
+        '<p style="white-space:nowrap"><span>&#x202e;a&#x202d;bc </span>' +
+        '<i>d</i></p>',
+    );
+    const el = view(node);
+    await act();
+    const fills = await fillsOf(el);
+    const of = (color: string) =>
+      fills.filter((f) => f.style === parseColor(color));
+    const [after] = of('#0000ff');
+    const [next] = of('#00ff00');
+    assert.ok(after && next, 'the box after each span is drawn');
+    const reaches = (line: number, x: number): boolean =>
+      of('#ffff00').some(
+        (f) =>
+          Math.abs(f.y - line) < 5 && Math.abs(f.x + f.w - x) < 0.5 && f.w > 0,
+      );
+    assert.ok(
+      reaches(after.y, after.x),
+      `under the space, to the inline block: ${JSON.stringify(of('#ffff00'))} to ${after.x}`,
+    );
+    assert.ok(
+      reaches(next.y, next.x),
+      `and in the piece the embedding made: ${JSON.stringify(of('#ffff00'))} to ${next.x}`,
+    );
+  },
+);
+
+metric(
   'an overline is drawn over the text, on the ascent of the element that set it',
   async () => {
     // `overline` drew nothing. It is the decorating box's, on its face's
