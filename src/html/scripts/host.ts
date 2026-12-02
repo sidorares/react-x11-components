@@ -16177,14 +16177,6 @@ export class DomHost {
     }
   }
 
-  /** The base URL of a frame's document of this realm's a node is in
-   *  (`_documentBase`); null for the page's own document, or a node in
-   *  none. */
-  private _frameBase(node: AnyNode): string | null {
-    const doc = this._frameDocumentOf(node);
-    return doc ? this._documentBase(doc) : null;
-  }
-
   /** The document of a frame's of this realm's a node is in, or null where
    *  it is in the realm's own, or in none. */
   private _frameDocumentOf(node: AnyNode): Document | null {
