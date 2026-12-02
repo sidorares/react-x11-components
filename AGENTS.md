@@ -433,10 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^2.58.1 || ^3.0.0` — what a consumer must
-  supply.
-- `devDependencies.react-x11` is `^2.58.1 || ^3.0.0` — what the suite runs
-  against, and the lockfile resolves it to the newest major's release.
+- `peerDependencies.react-x11` is `^3.5.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.5.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -918,6 +916,17 @@ it up. **The floor is a running one and moves often** — every move since
   leaves the range.** The same release adds `visibility: 'hidden'`
   (react-x11#1052), which nothing here uses yet. The suite runs on 3, as the
   lockfile has it: a 2.x-only fault is no longer one CI finds.
+- `^3.5.0` — `invalidateMeasure(reason, { claim: false })` (react-x11#1074):
+  an element measured again without core repainting all of it, whose rects
+  claimed from inside the layout pass land where the element did. `<Html>`'s
+  compared build is owed to the frame's layout pass with it
+  (`_buildCompared`, `_claimCompared`), so the changes a frame's tasks tell
+  are built and compared once, where each of the first three was built as it
+  was told and the rest repainted the whole element. On a core without the
+  option the measure claims all of the element, so the floor moves with the
+  feature. 2.x leaves the range with it, and `useDismissOnWindowBlur` with
+  2.x: core 3 dismisses a grabbing popup when its window loses the keyboard
+  (react-x11#1051).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
