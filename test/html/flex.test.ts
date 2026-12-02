@@ -4896,3 +4896,19 @@ test('what is aligned `safe` starts where its room does when it runs past it', a
   assert.deepStrictEqual(at('i'), [0, 600]);
   assert.deepStrictEqual(at('j'), [0, 670]);
 });
+
+test('a replaced item of no natural height and no ratio is held down a column at no more than the default object height', async () => {
+  // CSS Flexbox 4.5's content size suggestion is CSS Sizing 3's 150px for
+  // such a box, and its automatic minimum the lesser of that and a height
+  // of its own (WPT's `flex-aspect-ratio-img-column-017`), where it was
+  // held at its own
+  const column = 'display:flex;flex-direction:column;height:0;width:150px';
+  const { el } = await renderWithBytes(
+    `<div style="${column}"><img id="a" src="s.svg" style="height:200px">` +
+      `</div><div style="${column}"><img id="b" src="s.svg" ` +
+      'style="height:100px"></div>',
+    { 's.svg': svgBytes(`<svg ${SVG_NS}/>`) },
+  );
+  await waitFor(() => assert.strictEqual(boxOf(el, 'a').height, 150));
+  assert.strictEqual(boxOf(el, 'b').height, 100, 'its own, where less');
+});
