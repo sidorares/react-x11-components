@@ -26,6 +26,7 @@ import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled } from '../scroll-buttons.js';
+import { scrollMarkerState } from '../scroll-target-group.js';
 import { directionOf } from '../direction.js';
 import {
   addRegistered,
@@ -783,6 +784,10 @@ class RuleIndex {
   /** …and whether one tests `:target`, for the document's URL taking
    *  another fragment (`Cascade.setTarget`). */
   targetSensitive = false;
+  /** …and whether one tests `:target-current`, `:target-before` or
+   *  `:target-after`, for which the element view works a scroll marker
+   *  group's active marker out (`noteScrollMarkers`). */
+  markerSensitive = false;
   /** The rules that test `:hover` or the focus, in buckets of their own:
    *  the ones whose answers a pointer move or a focus change can change,
    *  which is all that is asked to know whether an element's did
@@ -914,6 +919,7 @@ class RuleIndex {
     const focus = FOCUS.test(probe);
     if (focus) this.focusSensitive = true;
     if (TARGET_PSEUDO.test(probe)) this.targetSensitive = true;
+    if (MARKER_PSEUDO.test(probe)) this.markerSensitive = true;
     // and one under `@container`, whose answer is the container's an
     // element finds above it, which no sharing key says; and one in an
     // `@scope`, whose root is an element above it
@@ -2263,6 +2269,10 @@ const STATE_PSEUDO = /:(?:hover|active|focus(?:-visible|-within)?)(?![\w-])/i;
 
 /** `:target` anywhere in a selector, and not `::target-text`. */
 const TARGET_PSEUDO = /:target(?![\w-])/i;
+
+/** `:target-current`, `:target-before` or `:target-after` anywhere in a
+ *  selector: a scroll marker's state (CSS Overflow 5, 3.1.7). */
+const MARKER_PSEUDO = /:target-(?:current|before|after)(?![\w-])/i;
 
 /** A selector whose matcher keeps answers (`cacheResults`): css-select
  *  keeps what a `:has()`, a `:contains()` or an `:icontains()` answered for
@@ -4041,6 +4051,12 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   open: ['a:open', 'a:-rx-picker-open'],
   closed: ['a:open', 'a:-rx-picker-open', 'a:multiple', 'a:size'],
   'popover-open': ['a:popover', 'a:-rx-popover-open'],
+  // a scroll marker active, or before or after the one that is, which the
+  // element view tells as a change of this attribute nothing has
+  // (`noteScrollMarkers`)
+  'target-current': ['a:-rx-scroll-marker'],
+  'target-before': ['a:-rx-scroll-marker'],
+  'target-after': ['a:-rx-scroll-marker'],
   // a view transition begun, ended or given other types, which the script
   // engine tells as a change of this attribute nothing has (`vtActive`)
   'active-view-transition': ['a:-rx-view-transition'],
@@ -6368,6 +6384,16 @@ export class Cascade {
     );
   }
 
+  /** Whether a rule tests a scroll marker's state, `:target-current` and
+   *  its kin: whether the element view works out the active marker of each
+   *  scroll marker group (`noteScrollMarkers`). */
+  get markerSensitive(): boolean {
+    return (
+      this._index.markerSensitive ||
+      Object.values(this._pseudo).some((index) => index.markerSensitive)
+    );
+  }
+
   /** Whether a pointer move can be restyled where it happened
    *  (`HtmlViewNode._hoverInPlace`): false where a selector tests the
    *  pointer inside a functional pseudo-class, which reaches elements no
@@ -7956,6 +7982,7 @@ export class Cascade {
       this._index.focusSensitive = true;
     }
     if (TARGET_PSEUDO.test(rule.selector)) this._index.targetSensitive = true;
+    if (MARKER_PSEUDO.test(rule.selector)) this._index.markerSensitive = true;
     this._hoverRules.note(rule.selector);
     this._focusRules.note(rule.selector);
     if (UNSHAREABLE.test(rule.selector)) this._index.ownStyleEverywhere = true;
@@ -8029,6 +8056,7 @@ export class Cascade {
       this._focusRules.noteEdge(selector);
     }
     if (TARGET_PSEUDO.test(selector)) this._index.targetSensitive = true;
+    if (MARKER_PSEUDO.test(selector)) this._index.markerSensitive = true;
     if (UNSHAREABLE.test(selector)) this._index.ownStyleEverywhere = true;
   }
 
@@ -13429,6 +13457,12 @@ const PSEUDOS = {
   focus: (_el: Element) => false,
   'focus-visible': (_el: Element) => false,
   'focus-within': (_el: Element) => false,
+  // a scroll marker the active one of its group, or before or after it in
+  // the group's order (CSS Overflow 5, 3.1.7): what the element view
+  // worked out of where its scroller is (`noteScrollMarkers`)
+  'target-current': (el: Element) => scrollMarkerState(el) === 'current',
+  'target-before': (el: Element) => scrollMarkerState(el) === 'before',
+  'target-after': (el: Element) => scrollMarkerState(el) === 'after',
   // css-select has none, and threw on one, so `:not(:target)` matched
   // nothing; the element the URL's fragment names is the cascade's to say
   // (`setTarget`)
