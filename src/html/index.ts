@@ -2850,10 +2850,13 @@ function useDocumentEvents(
       const node = view.current;
       if (finger.current && fingerMoved(ev)) return;
       node?.notePointer(ev.x, ev.y);
-      // over a control's widget, or a frame's mount, the pointer is over its
-      // element, which the document hovers with all around it: the node
-      // hears only the moves over what it draws (`pointerBeside`)
-      if (node && ev.target !== (node as unknown)) {
+      // over what the document draws, `:hover` moves before the page hears
+      // the move (`pointerMoved`); over a control's widget, or a frame's
+      // mount, the pointer is over its element, which the document hovers
+      // with all around it: the node hears only the moves over what it
+      // draws (`pointerBeside`)
+      if (node && ev.target === (node as unknown)) node.pointerMoved(ev);
+      else if (node) {
         const target = ev.target as DrawnNode;
         node.pointerBeside(
           ev.x,
