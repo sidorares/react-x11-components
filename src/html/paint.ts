@@ -21726,15 +21726,35 @@ function trailOf<L extends LineText['layout']['lines'][number]>(
   text: LineText,
   natural: L,
 ): L | null {
-  if (!text.trail || !text.trailRun) return null;
-  const last = natural.runs[natural.runs.length - 1];
-  if (!last || last.run?.direction === 'rtl') return null;
+  const last = trailMark(text, natural);
+  if (!last) return null;
   return {
     ...natural,
     runs: [
       { ...last, x: natural.width, width: text.trail, span: text.trailRun },
     ],
   };
+}
+
+/** The run of a text's layout that the spaces it ends on are the end of
+ *  (`LineText.trail`), where it has them: its last, or the one its
+ *  `trailRun` was laid out as. Null where it has none, or reads right to
+ *  left, whose spaces the engine hangs at the other end. */
+function trailMark<L extends LineText['layout']['lines'][number]>(
+  text: LineText,
+  natural: L,
+): L['runs'][number] | null {
+  if (!text.trail || !text.trailRun) return null;
+  const runs = natural.runs;
+  let last = runs[runs.length - 1];
+  for (let k = runs.length - 1; k >= 0; k -= 1) {
+    if (runs[k].span === text.trailRun) {
+      last = runs[k];
+      break;
+    }
+  }
+  if (!last || last.run?.direction === 'rtl') return null;
+  return last;
 }
 
 /**
@@ -21882,6 +21902,24 @@ function fragmentsOn(
         t: i,
         c: run.start,
       });
+    }
+    // and the collapsible spaces it ends on where the line goes on after
+    // them (`LineText.trail`), which the engine stripped from the piece it
+    // laid out as a line: they take room, and are their box's, under its
+    // background as under its underline (`trailOf`)
+    const trail = trailMark(text, natural);
+    if (trail) {
+      const owner = boxAt.call(text.spans, trail.start);
+      if (owner) {
+        marks.push({
+          left: x + natural.width,
+          right: x + natural.width + text.trail!,
+          boxes: decoratedAncestors(owner),
+          place,
+          t: i,
+          c: trail.start,
+        });
+      }
     }
     // and the spaces `pre-wrap` keeps that the line ends on, which hang
     // past it and are their box's all the same (`LineText.hung`)

@@ -1371,6 +1371,12 @@ const EMAIL =
 /** The kinds of field `pattern`, `minlength` and `maxlength` apply to. */
 const TEXTUAL = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
 
+/** Whether `minlength` and `maxlength` apply to a control (HTML 4.10.5):
+ *  a text area, and a field of a textual kind, never a number's. */
+export function lengthLimited(el: Element): boolean {
+  return tagOf(el) === 'textarea' || TEXTUAL.has(inputType(el));
+}
+
 interface UrlCtor {
   new (url: string): unknown;
 }
