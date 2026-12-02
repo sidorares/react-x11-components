@@ -1881,6 +1881,7 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imagePixels: (element) => nodeRef.current?.imagePixels(element) ?? null,
+    sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
         complete: true,

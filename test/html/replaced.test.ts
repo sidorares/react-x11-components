@@ -3539,6 +3539,31 @@ test('a box sized by its content measures it with its own percentage padding tak
   }
 });
 
+test("a replaced box's content width is its natural width within what its least and greatest heights make of it", async () => {
+  // a canvas 100px square under `min-height: 200px` is 200 wide through its
+  // ratio, and a limit of its content's is that, not its own 100 (CSS
+  // Sizing 4, 5.1; WPT's css-sizing/aspect-ratio/
+  // replaced-element-intrinsic-contribution-transferred-min-width-001):
+  // the float around it was 100 wide
+  const float = (id: string, style: string) =>
+    `<div id="${id}" style="float:left;clear:left">` +
+    `<canvas width="100" height="100" style="min-height:200px;${style}">` +
+    '</canvas></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      float('px', 'max-width:50px') +
+      float('min', 'max-width:min-content') +
+      float('max', 'max-width:max-content') +
+      float('most', 'max-height:50px;max-width:min-content'),
+  );
+  const el = view(node);
+  const width = (id: string) => boxOf(el, id).width;
+  assert.strictEqual(width('px'), 50, 'a length of its own');
+  assert.strictEqual(width('min'), 200, 'its least height through its ratio');
+  assert.strictEqual(width('max'), 200);
+  assert.strictEqual(width('most'), 200, 'the least winning');
+});
+
 test('a percentage of a size compresses a control along its line, and a canvas no keyword limit', async () => {
   // its narrowest is nothing (CSS Sizing 3, 5.2.2), and a range has no least
   // size across its line; every width and height is Chromium's

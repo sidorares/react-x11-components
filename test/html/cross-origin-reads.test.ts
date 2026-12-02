@@ -347,6 +347,50 @@ test('a request made from another has a body stream of its own, and the old one 
   assert.equal(await seen(logs, 'done'), 'true true true abc');
 });
 
+test("another origin's Access-Control-Expose-Headers exposes nothing where one of its names is no token", async () => {
+  // WPT's cors/access-control-expose-headers-parsing: a list is extracted
+  // whole or not at all (Fetch, "extract header list values")
+  const lists: Record<string, string> = {
+    plain: 'BB-8',
+    junk: 'bb-8,,@#$#%%&^&^*()()11!',
+    spaced: 'bb-8, no no',
+    quoted: '"bb-8",bb-8',
+    apostrophe: "'bb-8',bb-8",
+    empty: ',bb-8',
+    feed: 'bb-8\f',
+  };
+  const pages: Record<string, Page> = {};
+  for (const [name, list] of Object.entries(lists)) {
+    pages[`${OTHER}${name}`] = {
+      headers: [
+        ...ANY,
+        ['bb-8', 'hey'],
+        ['access-control-expose-headers', list],
+      ],
+    };
+  }
+  const { logs } = await scene(
+    `(async () => {
+      for (const name of ${JSON.stringify(Object.keys(lists))}) {
+        const r = await fetch('${OTHER}' + name);
+        console.log(name, r.headers.get('bb-8'));
+      }
+    })();`,
+    { pages },
+  );
+  for (const [name, want] of [
+    ['plain', 'hey'],
+    ['junk', 'null'],
+    ['spaced', 'null'],
+    ['quoted', 'null'],
+    ['apostrophe', 'hey'],
+    ['empty', 'hey'],
+    ['feed', 'null'],
+  ]) {
+    assert.equal(await seen(logs, name), want, name);
+  }
+});
+
 test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and sites it names', async () => {
   // Fetch 3.7: no header, a value it does not know and `cross-origin` keep
   // nothing; `same-origin` keeps it from every other origin; `same-site`
@@ -994,6 +1038,20 @@ test('what a hop owes is worked out as Fetch has it', () => {
   assert.throws(() =>
     nextHop({ ...hop, streamedBody: true }, '/b', 307, 1, null),
   );
+  // a URL with a name in it goes on with none, where it may go on: a CORS
+  // request's to its own origin, and any other request's anywhere (WPT's
+  // fetch/security/redirect-to-url-with-credentials)
+  assert.equal(
+    nextHop(hop, 'https://a:b@app.test/c', 307, 1, {
+      origin: 'https://app.test',
+      tainting: false,
+    }).url,
+    'https://app.test/c',
+  );
+  assert.equal(
+    nextHop(hop, 'https://a:b@other.test/c', 307, 1, null).url,
+    'https://other.test/c',
+  );
   assert.equal(
     redirectTainted([`${APP}a`, `${OTHER}b`], 'https://app.test'),
     false,
@@ -1034,8 +1092,13 @@ test('a worker runs only from its own origin, whatever the page tells the host',
 const IMAGE =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-/** A document that loads `src`, and hands `code` the image once it is in. */
-async function withImage(src: string, code: string): Promise<string[]> {
+/** A document that loads `src`, and hands `code` the image once it is in:
+ *  where the host says it came from (`from`), redirects and all. */
+async function withImage(
+  src: string,
+  code: string,
+  from: { url?: string; redirects?: string[] } = {},
+): Promise<string[]> {
   const logs: string[] = [];
   await renderX11(
     h(Html, {
@@ -1050,6 +1113,7 @@ async function withImage(src: string, code: string): Promise<string[]> {
       onResource: async () => ({
         kind: 'image' as const,
         bytes: Buffer.from(IMAGE, 'base64'),
+        ...from,
       }),
       style: { flexGrow: 1 },
     }),
@@ -1215,6 +1279,27 @@ test("the page's own image, and one asked for by CORS, leave a canvas its own", 
     assert.equal(await seen(logs, 'drawn'), '255,0,0,127');
     await cleanup();
   }
+});
+
+test('an image whose redirects went through another origin taints a canvas, though it came home', async () => {
+  // WPT's fetch/images/canvas-remote-read-remote-image-redirect: a no-cors
+  // response is opaque once its way leaves the origin (Fetch 4.1, "main
+  // fetch", response tainting), so the address it landed at says nothing
+  const draw = `${READS}
+    const x = document.createElement('canvas').getContext('2d');
+    x.drawImage(image, 0, 0);
+    read('pixels', () => x.getImageData(0, 0, 1, 1));`;
+  const away = await withImage(`${APP}p.png`, draw, {
+    url: `${APP}home.png`,
+    redirects: [`${APP}p.png`, `${OTHER}away.png`],
+  });
+  assert.equal(await seen(away, 'pixels'), 'SecurityError');
+  await cleanup();
+  const within = await withImage(`${APP}p.png`, draw, {
+    url: `${APP}home.png`,
+    redirects: [`${APP}p.png`, `${APP}next.png`],
+  });
+  assert.equal(await seen(within, 'pixels'), 'read');
 });
 
 test('an image taints a canvas by the response it came in, and one asked for by CORS is had only by the leave of its origin', async () => {
@@ -1606,3 +1691,59 @@ metric(
     });
   },
 );
+
+test("a stylesheet's rules are the page's to read by where the sheet came from, and not by the address the link names", async () => {
+  // WPT's fetch/security/stylesheet-cssrules-serviceworker-passthrough-
+  // redirect: a sheet that went through another origin and came home is
+  // opaque, and one a service worker answered says its own type
+  const answers: Record<
+    string,
+    { redirects?: string[]; type?: 'basic' | 'cors' | 'opaque' }
+  > = {
+    [`${APP}home.css`]: { redirects: [`${APP}home.css`, `${OTHER}hop.css`] },
+    [`${APP}stayed.css`]: { redirects: [`${APP}stayed.css`] },
+    [`${APP}worker.css`]: { type: 'opaque' },
+    [`${OTHER}let.css`]: { type: 'cors' },
+    [`${OTHER}said.css`]: {},
+  };
+  const logs: string[] = [];
+  const names = Object.keys(answers);
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><head>${names
+        .map((href) => `<link rel=stylesheet href="${href}">`)
+        .join('')}</head><body><script>
+        // the sheets before it hold it until they are in
+        for (const link of document.querySelectorAll('link')) {
+          let read;
+          try { read = link.sheet.cssRules.length; } catch (e) { read = e.name; }
+          console.log(link.href.split('/').pop(), read);
+        }
+        console.log('done');
+      </script></body>`,
+      partial: false,
+      baseUrl: APP,
+      scripts: { log: (level, text) => void logs.push(`${level}: ${text}`) },
+      onResource: async (r: ResourceRequest) =>
+        r.kind === 'stylesheet' && answers[r.url]
+          ? {
+              kind: 'stylesheet' as const,
+              text: 'p { color: red }',
+              url: r.url,
+              ...answers[r.url],
+            }
+          : null,
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  await seen(logs, 'done');
+  assert.equal(await seen(logs, 'home.css'), 'SecurityError');
+  assert.equal(await seen(logs, 'stayed.css'), '1');
+  assert.equal(await seen(logs, 'worker.css'), 'SecurityError');
+  assert.equal(await seen(logs, 'let.css'), '1');
+  // where nothing says, by the address it was asked for at
+  assert.equal(await seen(logs, 'said.css'), 'SecurityError');
+});

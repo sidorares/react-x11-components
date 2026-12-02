@@ -4184,6 +4184,24 @@ test('fields between: lengths, integers, a visibility, what cannot be', () => {
   );
 });
 
+test('a visibility of collapse runs to visible as hidden does, and to hidden not at all', () => {
+  const at = (q: number) =>
+    interpolateField('visibility', 'collapse', 'visible', q);
+  assert.strictEqual(at(-1), 'collapse', 'the nearer end, before it');
+  assert.strictEqual(at(0), 'collapse', 'and at it');
+  assert.strictEqual(at(0.1), 'visible', 'visible all the way between');
+  assert.strictEqual(
+    interpolateField('visibility', 'visible', 'collapse', 1),
+    'collapse',
+    'and at the other end',
+  );
+  assert.strictEqual(
+    interpolateField('visibility', 'collapse', 'hidden', 0.5),
+    undefined,
+    'neither end visible: no interpolation',
+  );
+});
+
 /** A number to the precision a test says it in. */
 const round = (n: number) => Math.round(n * 1e9) / 1e9;
 
