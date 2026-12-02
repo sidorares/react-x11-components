@@ -21342,9 +21342,9 @@ function wholeWidth(
 /**
  * The lines a custom highlight's `text-decoration` draws (CSS Pseudo 4,
  * 3.6), over the stretch of each run it lights, the lowest priority's
- * first: its underline under the glyphs and its line through over them,
- * as the element's own are (`paintRules`), each where the element's would
- * be with the same style.
+ * first and a `::selection`'s last: its underline under the glyphs and its
+ * line through over them, as the element's own are (`paintRules`), each
+ * where the element's would be with the same style.
  */
 function paintHighlightRules(
   ctx: PaintContext,
@@ -21356,9 +21356,11 @@ function paintHighlightRules(
   skip?: ReadonlySet<unknown>,
 ): void {
   const lit = highlightOptions(options);
-  if (!lit.length) return;
+  // and the selection's, which is over them all
+  const all = options.selectionStyler ? [...lit, options] : lit;
+  if (!all.length) return;
   const scale = options.scale ?? 1;
-  for (const each of lit) {
+  for (const each of all) {
     for (const line of lines) {
       for (const { text, laid } of highlightRuled(line, each, skip)) {
         paintRunRules(
@@ -22351,7 +22353,10 @@ function paintSelection(
   skip?: ReadonlySet<unknown>,
 ): void {
   for (const band of selectedBands(line, options, skip)) {
-    const fill = band.style ? band.style.background : options.selectionColor;
+    const fill =
+      band.style && !band.style.palette
+        ? band.style.background
+        : options.selectionColor;
     if (!fill || isTransparent(fill) || band.fade <= 0) continue;
     ctx.fillStyle = fadeColor(fill, band.fade);
     ctx.fillRect(band.x, band.y, band.width, band.height);
