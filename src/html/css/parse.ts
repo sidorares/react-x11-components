@@ -1832,9 +1832,10 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
   let i = 0;
   const push = (end: number): boolean => {
     const piece = prelude.slice(start, end);
-    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2)
+    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2), and
+    // a `:has()` holds no other (Selectors 4, 14.1)
     const selector = replaceNesting(trimSelector(piece), ':scope');
-    if (!selector || !isSelector(selector)) return false;
+    if (!selector || !isSelector(selector) || hasInHas(selector)) return false;
     out.push(selector);
     starts?.push(start + piece.length - piece.trimStart().length);
     return true;
@@ -3155,7 +3156,7 @@ const MAX_NESTING = 16;
 
 /** What a rule's block holds besides declarations, `at` and `blockAt`
  *  saying where it and its block start in the block. */
-type Nested = { at: number; blockAt: number } & (
+type Nested = { at: number; blockAt: number; end: number } & (
   | { kind: 'rule'; prelude: string; body: string }
   /** Declarations after a nested rule, which are a rule of their own in
    *  its place (CSS Nesting 1, 3.2, `CSSNestedDeclarations`). */
@@ -3192,6 +3193,7 @@ function splitNested(body: string): {
         block: at.block,
         at: i,
         blockAt: at.blockAt,
+        end: at.end,
       });
       i = at.end;
       continue;
@@ -3210,6 +3212,7 @@ function splitNested(body: string): {
         body: block.body,
         at: i,
         blockAt: brace + 1,
+        end: block.end,
       });
       i = block.end;
       continue;
@@ -3217,18 +3220,43 @@ function splitNested(body: string): {
     const declaration = `${body.slice(i, semi)};`;
     const last = nested[nested.length - 1];
     if (!last) declarations += declaration;
-    else if (last.kind === 'declarations') last.text += declaration;
-    else {
+    else if (last.kind === 'declarations') {
+      last.text += declaration;
+      last.end = semi + 1;
+    } else {
       nested.push({
         kind: 'declarations',
         text: declaration,
         at: i,
         blockAt: i,
+        end: semi + 1,
       });
     }
     i = semi + 1;
   }
   return { declarations, nested };
+}
+
+/**
+ * A block CSS Nesting reads, as CSSOM lists it (CSS Nesting 1, 3.2): the
+ * declarations it opens with, and then each rule nested in it, as written,
+ * and each run of declarations after one, a `CSSNestedDeclarations` of its
+ * own. A style rule's own declarations are the first; a group rule nested
+ * in a style rule, and an `@scope`, makes them its first run.
+ */
+export function blockParts(body: string): {
+  own: string;
+  items: { declarations: boolean; text: string }[];
+} {
+  const { declarations, nested } = splitNested(body);
+  return {
+    own: declarations,
+    items: nested.map((item) =>
+      item.kind === 'declarations'
+        ? { declarations: true, text: item.text }
+        : { declarations: false, text: body.slice(item.at, item.end).trim() },
+    ),
+  };
 }
 
 const CUSTOM_DECLARATION = /^\s*--[\w-]*\s*:/;
@@ -3313,6 +3341,46 @@ function scopePrelude(
   const end = rest.slice(open + 1, close - 1).trim();
   if (!end) return null;
   return { start, end };
+}
+
+/**
+ * An `@scope` rule's start and end as CSSOM reads them (`CSSScopeRule`), each
+ * as written, or null where the prelude is none (CSS Cascade 6, 2.5): a list
+ * of selectors in each, none ending in a pseudo-element, and a start at the
+ * top of a sheet that is not relative. A rule nested in a style rule may
+ * start relative to it.
+ */
+export function scopeRuleParts(
+  prelude: string,
+  nested: boolean,
+): { start: string | null; end: string | null } | null {
+  const read = scopePrelude(prelude);
+  if (!read) return null;
+  const tidy = (list: string): string =>
+    splitTopLevel(list, ',')
+      .map((part) => trimSelector(part).replace(/\s+/g, ' '))
+      .join(', ');
+  if (read.start !== null) {
+    const own = splitTopLevel(read.start, ',').map(trimSelector);
+    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (nested) {
+      if (scopedList(read.start) === null) return null;
+    } else if (
+      own.some((part) => /^[>+~]/.test(part)) ||
+      !rawSelectors(read.start)
+    ) {
+      return null;
+    }
+  }
+  if (read.end !== null) {
+    const own = splitTopLevel(read.end, ',').map(trimSelector);
+    if (own.some((part) => !part || PSEUDO_ELEMENT.test(part))) return null;
+    if (scopedList(read.end) === null) return null;
+  }
+  return {
+    start: read.start === null ? null : tidy(read.start),
+    end: read.end === null ? null : tidy(read.end),
+  };
 }
 
 /** A list of selectors in an `@scope` made absolute: one that starts with a

@@ -133,6 +133,47 @@ const DIALOG =
   '</form></dialog>';
 
 metric(
+  'what is in an element in the top layer makes nothing around it :hover, :active or :focus-within',
+  async () => {
+    // WPT's hover-toplayer, active-toplayer and focus-within-toplayer
+    // tests: Chrome and WebKit stop each at the top-layer element
+    const p = await page(
+      '<style>#outer:hover{color:#ff0000}' +
+        '#outer:focus-within{background-color:#ff0000}' +
+        '#outer:active{outline:2px solid #ff0000}</style>' +
+        '<button id="open" type="button" commandfor="d" command="show-modal" style="width:80px;height:30px">open</button>' +
+        '<div id="outer"><dialog id="d" style="width:200px;height:100px;padding:0">' +
+        '<button id="b" style="display:block;width:80px;height:30px">b</button>' +
+        '</dialog></div>',
+    );
+    await p.press('open');
+    const outer = p.byId('outer');
+    const d = p.byId('d');
+    const b = p.byId('b');
+    assert.ok(isModal(d), 'the dialog is modal');
+    assert.equal(p.el.focusedElement, b, 'the dialog focused its button');
+    const style = () => p.el.computedStyle(outer)!;
+    assert.equal(style()['background-color'], 'rgba(0, 0, 0, 0)');
+    const rect = p.el.elementRect(b)!;
+    const t = p.el as unknown as DrawnNode;
+    const at = {
+      dx: rect.x + 5 - t.abs.width / 2,
+      dy: rect.y + 5 - t.abs.height / 2,
+    };
+    await act(async () => fireEvent.mouseMove(t, at));
+    assert.ok(p.el.isHovered(b), 'the button is hovered');
+    assert.ok(p.el.isHovered(d), 'and the dialog');
+    assert.ok(!p.el.isHovered(outer), 'and nothing around it');
+    assert.notEqual(style().color, 'rgb(255, 0, 0)');
+    await act(async () => fireEvent.mouseDown(t, at));
+    assert.ok(p.el.isActive(d), 'the press activates the dialog');
+    assert.ok(!p.el.isActive(outer), 'and nothing around it');
+    assert.equal(style()['outline-style'], 'none');
+    await act(async () => fireEvent.mouseUp(t, at));
+  },
+);
+
+metric(
   'a button’s command opens a dialog as a modal one, focused at the first thing Tab reaches, and closes it with its value',
   async () => {
     const p = await page(DIALOG);

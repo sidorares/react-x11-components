@@ -2650,6 +2650,7 @@ function collapsedTopMargin(
   floats: FloatContext | null = null,
   y = 0,
   pending: MarginStrut = NO_MARGIN,
+  ctx?: LayoutContext,
 ): MarginStrut {
   floatsPassed = false;
   floatsLeft = 0;
@@ -2659,7 +2660,60 @@ function collapsedTopMargin(
   walkFloats = floats;
   walkY = y;
   walkPending = pending;
+  walkCtx = ctx;
   return absorbChildren(box, containingWidth, marginStrut(box.marginTop));
+}
+
+/** What the walk measures a box of an intrinsic width with, where it has
+ *  one (`walkWidth`). */
+let walkCtx: LayoutContext | undefined;
+
+/**
+ * The border-box width the walk lays a box's children out in. A width of
+ * its content's — `fit-content` and its kin — is its content's, which a
+ * percentage of its children's padding is of: taken as the room, a child
+ * `padding-top: 100%` in a `width: fit-content` box of no content stopped
+ * the margin that collapses through it to 0px wide, so a block that clears
+ * a float took clearance it is past without (WPT's
+ * float-clearance-with-margin-collapse-and-fit-content-and-padding-percentage).
+ * Measuring it lays out what it holds, which walks margins too, so the
+ * walk's state is put back after.
+ */
+function walkWidth(at: Box, width: number): number {
+  const style = at.style;
+  if (
+    !walkCtx ||
+    style.width !== AUTO ||
+    !(style.widthKeyword || fitsContent(at))
+  ) {
+    return blockWidth(at, width);
+  }
+  const held = [
+    floatsPassed,
+    floatsLeft,
+    floatsRight,
+    passedLeft,
+    passedRight,
+    walkFloats,
+    walkY,
+    walkPending,
+    walkCtx,
+  ] as const;
+  try {
+    return blockWidth(at, width, width, walkCtx);
+  } finally {
+    [
+      floatsPassed,
+      floatsLeft,
+      floatsRight,
+      passedLeft,
+      passedRight,
+      walkFloats,
+      walkY,
+      walkPending,
+      walkCtx,
+    ] = held;
+  }
 }
 
 /** Whether the last `absorbChildren` went through every child in flow of
@@ -2740,7 +2794,7 @@ function absorbInto(at: Box, width: number, margin: MarginStrut): MarginStrut {
         whole = false;
         break;
       }
-      inner = Math.max(0, blockWidth(at, width) - at.horizontalExtra);
+      inner = Math.max(0, walkWidth(at, width) - at.horizontalExtra);
     }
     if (floated) {
       passFloat(child, inner);
@@ -3307,7 +3361,7 @@ function layoutChildren(
     if (absorbed !== 0 && !(open ??= topOpen(box))) absorbed = 0;
     let top = absorbed
       ? NO_MARGIN
-      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin);
+      : collapsedTopMargin(child, contentWidth, floats, y, pendingMargin, ctx);
     if (trimStart) {
       // the walk still marks what it took, which no layout adds again
       top = NO_MARGIN;
@@ -3705,6 +3759,20 @@ function layoutBesideFloats(
       // clips its overflow, in a 240px column beside a float that ends
       // left of the column, went under the float, 555px down.
       if (lo === -Infinity && hi === Infinity) fits = true;
+      // Beside a float, its negative margins are none (`besideFloats`)
+      // while they come to no more than the room the floats leave in the
+      // containing block, and past that it waits below them, where they
+      // are its own in full: so `margin-left: -17px` beside a float that
+      // leaves 16px of a 30px line is 47px wide under it, and `-16px`
+      // 16px wide beside it, as every engine has it (the suite's
+      // floats-wrap-bfc-with-margin-001 and -002)
+      else if (
+        !inRoom &&
+        -(Math.min(0, box.marginLeft) + Math.min(0, box.marginRight)) >
+          Math.min(band.right, right) - Math.max(band.left, contentLeft) + 0.01
+      ) {
+        fits = false;
+      }
       // What is too wide overflows at the end of the line, as far as a
       // negative margin there takes it, but no further into a float or
       // past the room; at the start it would run into the floats, and
@@ -7536,6 +7604,15 @@ export function finishHeight(box: Box, contentHeight: number): void {
   }
 }
 
+/** Whether a least or a greatest height is the content's: a keyword of
+ *  it, `stretch` aside, which is the containing block's. */
+function limitedByContent(style: ComputedStyle): boolean {
+  return (
+    (style.minHeightKeyword !== null && style.minHeightKeyword !== 'stretch') ||
+    (style.maxHeightKeyword !== null && style.maxHeightKeyword !== 'stretch')
+  );
+}
+
 /**
  * `height` within `min-height` and `max-height`, the minimum winning.
  * `content` is the box's content's height as a border box, which an
@@ -9818,11 +9895,20 @@ function sizeReplaced(
     } else if (ih !== null) {
       h = ih;
       w = widthOf(ih);
-    } else {
+    } else if (Number.isFinite(containingWidth)) {
       // a ratio and no size: CSS 2.1 leaves it undefined and suggests the
-      // width a block would have, which is what browsers do — or, where the
-      // containing block waits on this box, the default object size
-      w = Number.isFinite(containingWidth) ? room() : own.width;
+      // width a block would have, which is what browsers do
+      w = room();
+      h = heightOf(w);
+    } else {
+      // and where the containing block waits on this box, it has no size
+      // to give it but what its least sizes ask for through its ratio, as
+      // all three engines have it: an `<svg viewBox>` alone in a box
+      // `width: max-content` is 0 by 0, and one `min-height: 30px` in a
+      // flex item 60 by 30 at a ratio of 2 (WPT's `svg-intrinsic-size-004`,
+      // `replaced-element-transferred-size-flex`), where it took the
+      // default object size, 300 wide
+      w = Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
     [w, h] = constrained(w, h, minW, maxW, minH, maxH);
@@ -9835,6 +9921,26 @@ function sizeReplaced(
     else if (usedHeight !== null && ratio > 0) w = widthOf(usedHeight);
     else w = own.width;
     w = clamp(w, minW, maxW);
+    // A control is an inline block to CSS and no replaced element (HTML's
+    // rendering section), so where a ratio of the page's makes its width
+    // of its height, its automatic minimum width is its content's, as a
+    // block's is (CSS Sizing 4, 5.2): a `<select>` 50px tall at 1/1 is as
+    // wide as the option it shows (WPT's select-element-001), and a scroll
+    // container has none, a `<textarea>` in every engine
+    if (
+      width === null &&
+      usedHeight !== null &&
+      pages &&
+      ratio > 0 &&
+      iw !== null &&
+      style.minWidth === AUTO &&
+      !style.minWidthKeyword &&
+      isControl(box) &&
+      box.replaced !== 'textarea' &&
+      !scrolls(style)
+    ) {
+      w = Math.max(w, Math.min(iw, maxW));
+    }
     if (usedHeight !== null) h = usedHeight;
     else if (ratio > 0) h = clamp(heightOf(w), minH, maxH);
     else h = clamp(own.height, minH, maxH);
@@ -9990,6 +10096,11 @@ function isControl(box: Box): boolean {
     case 'checkbox':
     case 'radio':
     case 'range':
+    // a `<progress>`, a `<meter>` and a colour well too, which HTML's
+    // rendering section sizes as inline blocks whatever draws them (WPT's
+    // position-absolute-semi-replaced-stretch-other and -input)
+    case 'gauge':
+    case 'color':
       return true;
     default:
       return false;
@@ -12217,6 +12328,8 @@ function positionedIn(
   // height of its content's, `fit-content` and its kin, which a modal
   // dialog is between `inset-block: 0`, centred in the viewport by its
   // `auto` margins
+  // the height its content comes to, for a limit that is the content's
+  let content = NaN;
   const stretches =
     !Number.isNaN(fill) &&
     style.height === AUTO &&
@@ -12248,9 +12361,16 @@ function positionedIn(
     // Flexbox 9.2) — as `height: stretch` is laid out in it already
     // (`specifiedHeight`). Laid out first and stretched after, `inset: 4px;
     // display: grid; place-content: center` held its icon at the top.
+    // A least or a greatest height that is its content's, such as
+    // `max-height: fit-content`, is the height it comes to with none, so
+    // it is laid out so first, and that height limits the stretch
+    if (limitedByContent(style)) {
+      layoutOwn(box, ctx, width);
+      content = box.height;
+    }
     FLEXED_HEIGHT.set(
       box,
-      Math.max(0, clampHeight(box, fill) - box.verticalExtra),
+      Math.max(0, clampHeight(box, fill, content) - box.verticalExtra),
     );
     try {
       layoutOwn(box, ctx, width);
@@ -12340,7 +12460,7 @@ function positionedIn(
   let y: number;
   if (alignY) {
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     y =
@@ -12356,7 +12476,7 @@ function positionedIn(
     // `max-height` moves that, which makes it a height like one set, and
     // the rules run again with it (10.7)
     if (stretches) {
-      box.height = clampHeight(box, fill);
+      box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
     if (!stretches || box.height !== fill) {
@@ -15098,8 +15218,9 @@ export function relativeOffset(box: Box): [number, number] {
   const right = resolveOrNull(style.right, parentWidth);
   // a percentage down is of a height the containing block sets, as a
   // percentage height is, and `auto` where its content decides it
-  const top = resolveOrNull(style.top, box.percentHeightBase);
-  const bottom = resolveOrNull(style.bottom, box.percentHeightBase);
+  const down = relativeHeightBase(box);
+  const top = resolveOrNull(style.top, down);
+  const bottom = resolveOrNull(style.bottom, down);
   // both set is over-constrained, and the containing block's direction
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
@@ -15112,6 +15233,21 @@ export function relativeOffset(box: Box): [number, number] {
     bottom !== null && (top === null || (framed.any && putBackAcross(box)));
   const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
+}
+
+/**
+ * What a relative box's percentages down are of: the height its containing
+ * block sets. A table row's is its row group's own height, which a group
+ * taller for its rows does not change, as Chromium and Gecko have it (WPT's
+ * position-relative-011): a layout gives a row no height to take
+ * percentages of, where a row group has its table's.
+ */
+function relativeHeightBase(box: Box): number {
+  const group = box.kind === 'table-row' ? box.parent : null;
+  if (group?.kind === 'table-row-group') {
+    return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  return box.percentHeightBase;
 }
 
 /** An inset as `getComputedStyle` answers it: a length in device pixels,
@@ -15155,7 +15291,7 @@ export function resolvedInsets(
     const set = sides.map((len, i) =>
       written(len)
         ? null
-        : resolveOrNull(len, i % 2 ? across : box.percentHeightBase),
+        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content
