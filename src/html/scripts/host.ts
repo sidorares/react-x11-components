@@ -9506,8 +9506,7 @@ export class DomHost {
         // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
         for (const document of this.framesRun) {
           const view = this._s.drawn.get(document) as
-            | (HtmlHandle & Partial<HandleInternals>)
-            | undefined;
+            (HtmlHandle & Partial<HandleInternals>) | undefined;
           view?.rememberSizes?.();
         }
         return '';
