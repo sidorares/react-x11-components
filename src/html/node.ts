@@ -3959,6 +3959,21 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** Where a `<link>`'s stylesheet came from, once it has come
+   *  (`ResourceStore.stylesheetResponse`): what a page may read its rules
+   *  by. Null where it is no sheet of the document's, or has not come. */
+  sheetResponse(el: Element): ImageResponse | null {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.stylesheetResponse(ref.href);
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
@@ -4777,6 +4792,7 @@ export class HtmlViewNode extends Node {
       imported.source = {
         url: base ?? url,
         element: null,
+        owner: element,
         text: fetched.text,
       };
       chain.add(key);
@@ -16716,6 +16732,16 @@ export class HtmlViewNode extends Node {
         if (held & HELD_SHEET && !this._sheetsKept(change.target, scope)) {
           scope.sheets = true;
         }
+        // an implicit `@scope`'s root is the parent of its sheet's element,
+        // which came here or went from here: what it styles moved with it,
+        // though the sheets read as they did
+        if (
+          held & HELD_SHEET &&
+          this._cascade?.implicitScopes &&
+          isElement(change.target)
+        ) {
+          addFlatSubtree(change.target, scope.own);
+        }
         // a shadow tree that came with it is bound as the sheets are read
         if (held & HELD_TREE && nodes === change.addedNodes) {
           scope.sheets = true;
@@ -23313,8 +23339,40 @@ function inlineBands(
   if (box.kind === 'inline') {
     fragmentReach(box, bands);
     fragmentBoxes(box, bands, fonts);
+    // a fragment on a line is one rect: its text's bands and its edges'
+    // are made one where they meet, on the same line and no other. Left
+    // apart, a `<span>` padded across was two client rects on its one line,
+    // its text and its border box, and a page that read the first measured
+    // it without its padding (WPT's
+    // css-position/position-absolute-in-inline-dynamic)
+    out.push(...onLineMerged(bands));
+    return;
   }
   out.push(...bands);
+}
+
+/** Bands on one line that overlap or touch, made one: the same line is
+ *  the same top and height, which `fragmentHeights` gives every band of a
+ *  box on a line. */
+function onLineMerged(bands: Rect[]): Rect[] {
+  const out = bands.slice();
+  for (let i = 0; i < out.length; i += 1) {
+    for (let j = i + 1; j < out.length; j += 1) {
+      const a = out[i];
+      const b = out[j];
+      if (
+        Math.abs(a.y - b.y) < 0.01 &&
+        Math.abs(a.height - b.height) < 0.01 &&
+        a.x <= b.x + b.width + 0.01 &&
+        b.x <= a.x + a.width + 0.01
+      ) {
+        out[i] = unionRect(a, b);
+        out.splice(j, 1);
+        j = i;
+      }
+    }
+  }
+  return out;
 }
 
 /** An inline box's bands on its lines made its fragments' border boxes:
@@ -25104,6 +25162,9 @@ function deepestAt(
     bounds: Rect | null,
   ): void => {
     const style = child.style;
+    // the flow it is in, which the inline box an inline box broke around it
+    // is painted in, wherever the block itself is layered (`BROKEN_BY`)
+    const flow = context;
     // What a `clip-path` cuts away of a box it cuts away of all the box
     // holds, whatever that is positioned from (CSS Masking 1, 5.1), and
     // nothing not drawn is under a pointer: a label a page hides for a
@@ -25186,7 +25247,12 @@ function deepestAt(
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
-    // box's, as Blink's block-in-inline and Gecko's anonymous block have them
+    // box's, as Blink's block-in-inline and Gecko's anonymous block have them.
+    // That fragment is painted in the flow the inline box is in, where the
+    // block may be painted in a layer under it: a block `z-index: -1` in a
+    // link took the link's place under the pointer with the layer's order,
+    // and the section around them was hit instead (WPT's css/CSS2/
+    // normal-flow/block-in-inline-hittest-relpos-zindex)
     const broken = clipped.length === 0 ? BROKEN_BY.get(child) : undefined;
     const around = child.parent;
     if (
@@ -25200,7 +25266,7 @@ function deepestAt(
       take(
         broken.el,
         broken.style,
-        [...context, HIT_BLOCK],
+        [...(broken.style.position === 'static' ? flow : context), HIT_BLOCK],
         false,
         null,
         broken,

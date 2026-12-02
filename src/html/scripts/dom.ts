@@ -10224,6 +10224,25 @@ export function installDom(
       return state.named(state, str(name)) ?? null;
     }
   }
+  /** HTML's `HTMLAllCollection` (4.3.2.4): the interface, which a page
+   *  names and reads the prototype of. Its one instance is `document.all`,
+   *  which is `NaN` here (`Document.all`): no script can make an object that
+   *  reads as undefined, so there is none of this class, and each member is
+   *  an illegal invocation. */
+  class HTMLAllCollection {
+    constructor() {
+      throw new TypeError('Illegal constructor');
+    }
+    get length(): number {
+      throw new TypeError('Illegal invocation');
+    }
+    item(): Any {
+      throw new TypeError('Illegal invocation');
+    }
+    namedItem(): Any {
+      throw new TypeError('Illegal invocation');
+    }
+  }
   /** `getClientRects()`'s (CSSOM View 7), which only a rectangle goes in. */
   class DOMRectList {
     constructor() {
@@ -16258,8 +16277,14 @@ export function installDom(
     get list(): Any {
       const id = this.getAttribute('list');
       if (id === null || NO_LIST_TYPES.has(this.type)) return null;
+      // the first element of its tree with the ID, a tree an element roots
+      // as much as a document's (HTML 4.10.5.3.10)
       const root = this.getRootNode();
-      const found = root.getElementById ? root.getElementById(id) : null;
+      const found = root.getElementById
+        ? root.getElementById(id)
+        : root.id === id
+          ? root
+          : root.querySelector?.(`[id="${cssEscape(id)}"]`);
       return found instanceof HTMLDataListElement ? found : null;
     }
     /** A checkedness goes with an input from type to type (HTML 4.10.5), and
@@ -17909,6 +17934,22 @@ export function installDom(
   /** The globals a frame's window shares that are getters on this one. */
   const SHARED_GETTERS = new Set(['localStorage', 'sessionStorage']);
   let realmGetters: [string, () => Any][] = [];
+  /** The page's navigator's own members, as they were before any page code
+   *  ran, which each frame's navigator has too. Taken with `realmGlobals`. */
+  let navigatorOwn: PropertyDescriptorMap = {};
+  /** A frame's window's `Navigator` (HTML 8.9.1), one a window: what the
+   *  page's has, and the frame's document for what its operations ask of
+   *  their window (`NAVIGATOR_DOCS`). */
+  const frameNavigators = new WeakMap<object, Any>();
+  const frameNavigatorOf = (win: object, doc: () => Any): Any => {
+    let made = frameNavigators.get(win);
+    if (!made) {
+      made = Object.create(Object.getPrototypeOf(navigator), navigatorOwn);
+      NAVIGATOR_DOCS.set(made, doc);
+      frameNavigators.set(win, made);
+    }
+    return made;
+  };
   /** The page's `CSS` namespace, which a frame's window copies with its
    *  own `highlights` (`frameWindowOf`). Made where `CSS` is defined. */
   let cssNamespace: Any = null;
@@ -17948,6 +17989,9 @@ export function installDom(
     'cancelAnimationFrame',
     // its document's selection (`selectionOf`)
     'getSelection',
+    // its own `Navigator`, whose beacons are its document's
+    // (`frameNavigatorOf`)
+    'navigator',
   ]);
   const crossOrigin = (): Any =>
     new DOMException(
@@ -18476,6 +18520,7 @@ export function installDom(
       devicePixelRatio: () => viewport().dpr,
       visualViewport: () => visualOf(view),
       crypto: () => crypto,
+      navigator: () => frameNavigatorOf(win, () => current),
       isSecureContext: () => call('secureContext') === true,
       // its document's origin, serialized (HTML 7.2.2): the host's to say,
       // since a sandbox's is none whatever its address
@@ -28645,13 +28690,17 @@ export function installDom(
     get cssRules(): Any {
       const owner = this._owner;
       if (owner instanceof HTMLLinkElement) {
+        // by where the sheet came from, which the host knows once it has
+        // come (`sheetClean`): a redirect through another origin taints it
+        // wherever it lands; else by the address the link names
+        const clean = call('sheetClean', owner._id);
         let origin = '';
         try {
           origin = new URL((owner as Any).href).origin;
         } catch {
           // no address: no origin
         }
-        if (origin !== location.origin) {
+        if (clean === false || (clean !== true && origin !== location.origin)) {
           throw new DOMException(
             "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules",
             'SecurityError',
@@ -30316,6 +30365,9 @@ export function installDom(
     /** Made by `createDocument`, `createHTMLDocument` or `new Document()`,
      *  whose URL is `about:blank` (DOM 4.5), its base the page's still. */
     declare _blank?: boolean;
+    /** What an XMLHttpRequest's document was last modified, by its
+     *  response's header (`_documentResponse`). */
+    declare _lastModified?: number;
     _ready = 'loading';
     _current: Any = null;
     /** An XML document's content type; null for an HTML one. */
@@ -30423,7 +30475,8 @@ export function installDom(
     /** When the document was last modified, in local time as
      *  `MM/DD/YYYY hh:mm:ss` (HTML 3.1.2). */
     get lastModified(): string {
-      const told = Number(call('lastModified', this._id));
+      // an XMLHttpRequest's document's is its response's (`_documentResponse`)
+      const told = this._lastModified ?? Number(call('lastModified', this._id));
       const at = new Date(told >= 0 ? told : Date.now());
       const two = (n: number) => (n < 10 ? `0${n}` : `${n}`);
       return `${two(at.getMonth() + 1)}/${two(at.getDate())}/${at.getFullYear()} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
@@ -36149,10 +36202,22 @@ export function installDom(
   // `fetch`: the request is the host's, which keeps the browser's network
   // policy and CORS (`_fetchFor`)
   let fetchSeq = 0;
-  /** The bytes of keepalive requests' bodies in flight, which may not come
-   *  to more than `KEEPALIVE_QUOTA` (Fetch 4.1). */
-  let keepaliveInFlight = 0;
+  /** The bytes of keepalive requests' bodies in flight, by fetch group, which
+   *  may not come to more than `KEEPALIVE_QUOTA` in any one (Fetch 4.1). A
+   *  frame's document is a fetch group of its own, which only its beacons
+   *  reach here (`KEEPALIVE_GROUP`): its `fetch` is the page's. */
   const KEEPALIVE_QUOTA = 65536;
+  const pageKeepalive = { inFlight: 0 };
+  const keepaliveGroups = new WeakMap<object, { inFlight: number }>();
+  const keepaliveGroupOf = (doc: Any): { inFlight: number } => {
+    if (!doc || doc === document) return pageKeepalive;
+    let group = keepaliveGroups.get(doc);
+    if (!group) keepaliveGroups.set(doc, (group = { inFlight: 0 }));
+    return group;
+  };
+  /** The fetch group a request counts against, where it is not the page's.
+   *  No page has the key. */
+  const KEEPALIVE_GROUP = Symbol('keepaliveGroup');
   /** What gives back a keepalive request's quota whose body is still
    *  arriving, by its fetch: its fetch is not done until the body is in
    *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
@@ -36525,7 +36590,8 @@ export function installDom(
       // promise settles, or as its body is in where that is still arriving
       if (probe._keepalive && extracted?.bytes) {
         const size = extracted.bytes.length;
-        if (keepaliveInFlight + size > KEEPALIVE_QUOTA) {
+        const group = init[KEEPALIVE_GROUP] ?? pageKeepalive;
+        if (group.inFlight + size > KEEPALIVE_QUOTA) {
           reject(
             new TypeError(
               'Failed to fetch: a keepalive request is over the quota for keepalive requests in flight.',
@@ -36533,10 +36599,10 @@ export function installDom(
           );
           return;
         }
-        keepaliveInFlight += size;
+        group.inFlight += size;
         let held = size;
         const release = (): void => {
-          keepaliveInFlight -= held;
+          group.inFlight -= held;
           held = 0;
         };
         const settled = resolve;
@@ -37526,7 +37592,24 @@ export function installDom(
           "Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
         );
       }
-      if (body instanceof ReadableStream) body = str(body);
+      // anything else, a stream among them, is converted to a string here,
+      // which may run the page's code: an `open()`, an `abort()` or a
+      // `send()` it calls is what the steps after it find
+      if (
+        body !== null &&
+        body !== undefined &&
+        typeof body !== 'string' &&
+        !isDocumentBody(body) &&
+        !(
+          body instanceof Blob ||
+          body instanceof ArrayBuffer ||
+          ArrayBuffer.isView(body) ||
+          body instanceof FormData ||
+          body instanceof URLSearchParams
+        )
+      ) {
+        body = str(body);
+      }
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
           "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.",
@@ -38048,11 +38131,22 @@ export function installDom(
         mime.subtype.endsWith('+xml');
       if (!html && !xml) return null;
       if (html && this.responseType === '') return null;
-      if (html) return wrap(Number(call('parseDocument', this._text)));
-      const id = call('parseXml', this._text, essence, 'strict');
-      if (id === null || id === undefined || id === '') return null;
-      const made = wrap(Number(id));
-      Object.setPrototypeOf(made, XMLDocument.prototype);
+      let made: Any;
+      if (html) made = wrap(Number(call('parseDocument', this._text)));
+      else {
+        const id = call('parseXml', this._text, essence, 'strict');
+        if (id === null || id === undefined || id === '') return null;
+        made = wrap(Number(id));
+        Object.setPrototypeOf(made, XMLDocument.prototype);
+      }
+      // at the response's URL, loaded, and last modified as its header says
+      // (XHR 3.6.9, "document response")
+      made._ownUrl = this._responseURL || this._url;
+      made._ready = 'complete';
+      const modified = Date.parse(
+        this._response.headers.get('last-modified') ?? '',
+      );
+      if (Number.isFinite(modified)) made._lastModified = modified;
       return made;
     }
     /** The request failed, timed out or was aborted: XHR 3.6.6's "request
@@ -47446,48 +47540,15 @@ export function installDom(
     // `clipboard` and `serviceWorker` are left out rather than undefined:
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
-    // a POST the page does not wait for (Beacon, 3.2): `keepalive`, with
-    // its cookies, and by CORS only where its body's type is not one a form
-    // could send
-    sendBeacon(url: Any, data: Any = null): boolean {
-      if (arguments.length < 1) {
-        throw new TypeError(
-          "Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.",
-        );
-      }
-      let target: string;
-      try {
-        target = new URL(str(url), document.baseURI).href;
-      } catch {
-        throw new TypeError(
-          `Failed to execute 'sendBeacon' on 'Navigator': Invalid URL`,
-        );
-      }
-      if (!/^https?:/i.test(target)) {
-        throw new TypeError(
-          "Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).",
-        );
-      }
-      const type = data instanceof Blob ? str(data.type).toLowerCase() : '';
-      const plain =
-        !type ||
-        /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/.test(
-          type,
-        );
-      void fetch(target, {
-        method: 'POST',
-        body: data ?? null,
-        keepalive: true,
-        credentials: 'include',
-        mode: plain ? 'no-cors' : 'cors',
-        [INITIATOR]: 'beacon',
-      }).catch(() => {});
-      return true;
-    },
     javaEnabled: () => false,
     userActivation: new UserActivation(ACTIVATION_KEY),
     permissions: madePermissions(),
   };
+  /** Each window's navigator, and the document it is that window's for: the
+   *  page's, and each frame's in this realm (`frameNavigatorOf`). What is on
+   *  `Navigator.prototype` asks it whose navigator it is called on. */
+  const NAVIGATOR_DOCS = new WeakMap<object, () => Any>();
+  NAVIGATOR_DOCS.set(navigator, () => document);
   // a secure context's alone, and only where the host has one to give
   if (call('secureContext') === true && hasClipboard()) {
     Object.defineProperty(navigator, 'clipboard', {
@@ -55920,6 +55981,7 @@ export function installDom(
     RadioNodeList,
     ValidityState,
     HTMLCollection,
+    HTMLAllCollection,
     HTMLOptionsCollection,
     HTMLFormControlsCollection,
     DOMRectList,
@@ -56365,7 +56427,7 @@ export function installDom(
     if (!storageSecure) return;
     const target = proto === Object.prototype ? navigator : proto;
     const get = function (this: Any) {
-      if (this !== navigator) throw new TypeError('Illegal invocation');
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
       return STORAGE.storage();
     };
     Object.defineProperty(get, 'name', { value: 'get storage' });
@@ -56826,6 +56888,86 @@ export function installDom(
   }
   // `storage` is `Navigator`'s attribute, on the prototype it has now
   placeStorage();
+  // A POST the page does not wait for (Beacon, 3.2), an operation of
+  // `Navigator`'s: `keepalive`, with its cookies, and by CORS only where its
+  // body's type is not one a form could send. Its URL is its window's
+  // document's, and its body counts against that document's keepalive quota
+  // as it is queued, so a body over what is left is `false` at once.
+  {
+    const sendBeacon = function (this: Any, url: Any, data: Any = null) {
+      const docOf = NAVIGATOR_DOCS.get(this);
+      if (!docOf) {
+        throw new TypeError(
+          "Failed to execute 'sendBeacon' on 'Navigator': Illegal invocation",
+        );
+      }
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.",
+        );
+      }
+      const doc = docOf();
+      let target: string;
+      try {
+        target = new URL(str(url), str(doc?.baseURI ?? document.baseURI)).href;
+      } catch {
+        throw new TypeError(
+          `Failed to execute 'sendBeacon' on 'Navigator': Invalid URL`,
+        );
+      }
+      if (!/^https?:/i.test(target)) {
+        throw new TypeError(
+          "Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).",
+        );
+      }
+      const group = keepaliveGroupOf(doc);
+      const headers: [string, string][] = [];
+      let body: Uint8Array | null = null;
+      let mode = 'no-cors';
+      if (data !== null && data !== undefined) {
+        // extracted with the keepalive flag set, which takes no stream
+        // (Fetch 5, "extract a body")
+        const extracted = extractBody(
+          data,
+          "Failed to execute 'sendBeacon' on 'Navigator'",
+        );
+        if (extracted.stream) {
+          throw new TypeError(
+            "Failed to execute 'sendBeacon' on 'Navigator': keepalive cannot be set for a request with a streaming body.",
+          );
+        }
+        body = extracted.bytes ?? new Uint8Array(0);
+        if (group.inFlight + body.length > KEEPALIVE_QUOTA) return false;
+        if (extracted.type !== null) {
+          if (!noCorsSafelisted('content-type', extracted.type)) {
+            mode = 'cors';
+          }
+          headers.push(['content-type', extracted.type]);
+        }
+      }
+      // a request a secure document may not make (Mixed Content 4.3), which
+      // a browser does not queue: what it says is that nothing was sent
+      if (call('mixedContentBlocked', target) === true) return false;
+      void fetch(target, {
+        method: 'POST',
+        headers,
+        body,
+        keepalive: true,
+        credentials: 'include',
+        mode,
+        [INITIATOR]: 'beacon',
+        [KEEPALIVE_GROUP]: group,
+      }).catch(() => {});
+      return true;
+    };
+    Object.defineProperty(sendBeacon, 'name', { value: 'sendBeacon' });
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'sendBeacon', {
+      value: sendBeacon,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   getter('innerWidth', () => windowSize?.[0] ?? viewport().width);
   getter('innerHeight', () => windowSize?.[1] ?? viewport().height);
   getter('outerWidth', () => windowSize?.[0] ?? viewport().width);
@@ -57768,7 +57910,9 @@ export function installDom(
       // an attribute of `Navigator`'s, as Web IDL has one: on its prototype,
       // and called on anything but this navigator a `TypeError`
       const get = function (this: Any) {
-        if (this !== navigator) throw new TypeError('Illegal invocation');
+        if (!NAVIGATOR_DOCS.has(this)) {
+          throw new TypeError('Illegal invocation');
+        }
         return media.mediaDevices;
       };
       Object.defineProperty(get, 'name', { value: 'get mediaDevices' });
@@ -57797,6 +57941,7 @@ export function installDom(
   }) as [string, Any][];
   // and its storage, a getter so that a sandbox's throws: a frame the page
   // can reach is of its origin, and so of its store
+  navigatorOwn = Object.getOwnPropertyDescriptors(navigator);
   realmGetters = [...SHARED_GETTERS].flatMap((name) => {
     const found = Object.getOwnPropertyDescriptor(G, name);
     return found?.get ? [[name, found.get]] : [];
@@ -58788,6 +58933,8 @@ export function installDom(
     {
       const was = Object.getPrototypeOf(navigator);
       delete was.storage;
+      // a window's alone (`[Exposed=Window]`, Beacon 3.1)
+      delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
         throw new TypeError('Illegal constructor');
       } as Any;

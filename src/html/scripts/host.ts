@@ -1183,6 +1183,9 @@ export interface HandleInternals {
     /** Where what it shows came from (`ResourceStore.response`). */
     response?: ImageResponse | null;
   };
+  /** Where a `<link>`'s stylesheet came from (`HtmlViewNode.sheetResponse`),
+   *  which a page reads its rules by. */
+  sheetResponse?(element: Element): ImageResponse | null;
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
@@ -1767,6 +1770,31 @@ const IMAGE_ATTRIBUTES = new Set([
   'crossorigin',
   'referrerpolicy',
 ]);
+
+/** What a `<source>` in a `<picture>` says of the image the `<img>` after
+ *  it shows (HTML 4.8.4.3.8, "relevant mutations"). */
+const SOURCE_ATTRIBUTES = new Set([
+  'srcset',
+  'sizes',
+  'media',
+  'type',
+  'width',
+  'height',
+]);
+
+/** The `<img>` a `<source>` in a `<picture>` is before, whose image it may
+ *  say: null where it is in no `<picture>`, or none comes after it. */
+function pictureImageAfter(source: Element): Element | null {
+  if (tagOf(source) !== 'source') return null;
+  const picture = source.parent;
+  if (!(picture instanceof Element) || tagOf(picture) !== 'picture') {
+    return null;
+  }
+  for (let next = source.next; next; next = next.next) {
+    if (next instanceof Element && tagOf(next) === 'img') return next;
+  }
+  return null;
+}
 
 /** Whether an `<img>`'s attribute changing from `was` to `now` is one of
  *  its relevant mutations: its `src`, `srcset` and `sizes` whatever they
@@ -5204,9 +5232,16 @@ export class DomHost {
    *  rendering") whether or not anything else asked for one. */
   /** The pointer did not move and what is under it may have: told as the
    *  boundary events it comes to, as a browser's fake move is
-   *  (`MouseEventManager`'s), and only where a page listens for them. */
+   *  (`MouseEventManager`'s), where a page listens for them, and `:hover`
+   *  moved with it whether or not one does. */
   askUnder(): void {
-    if (this._disposed || !this.entries || !this.movesHeard) return;
+    if (this._disposed || !this.entries) return;
+    // what `:hover` matches follows it whether or not a page listens, as a
+    // browser's hover follows a layout under a still pointer
+    if (!this.movesHeard) {
+      this._seams.handle.hoverAgain?.();
+      return;
+    }
     const el = this._seams.handle.pointerElement?.() ?? null;
     if (!el || el === this._under) return;
     this.dispatch({
@@ -8192,6 +8227,15 @@ export class DomHost {
         for (const kid of kids) kid.parent = doc;
         this._documents.add(doc);
         markXmlDocument(doc, text(b));
+        // read with XML scripting support disabled (XHR 3.6.9, DOMParser),
+        // so its scripts are already started: none runs where it is moved
+        // into a document, nor does a copy of it (`_copiedScripts`)
+        for (const el of DomUtils.findAll(
+          (e) => localNameOf(e) === 'script' && isStyleOrScript(e),
+          kids,
+        )) {
+          this.inert.add(el);
+        }
         return this.idOf(doc);
       }
       case 'serializeXml':
@@ -8243,6 +8287,19 @@ export class DomHost {
 
       // --- the sheets
       // a `<style>`'s rules, where they are not the edit the page has
+      // whether a page may read a `<link>`'s rules (CSSOM 6.1, origin
+      // -clean), by where its sheet came from: null where nothing says yet
+      case 'sheetClean': {
+        const el = this._element(a);
+        const response = this._imageDrawn(el)?.sheetResponse?.(el);
+        if (!response) return null;
+        if (response.type) return response.type !== 'opaque';
+        // every address of the way, since a sheet that went through another
+        // origin is opaque, home again or not
+        return [...(response.through ?? []), response.url].every((url) =>
+          this._ownImage(url),
+        );
+      }
       case 'sheetRules': {
         const state = this._sheetOf(this._element(a));
         return state.version === b
@@ -11604,6 +11661,14 @@ export class DomHost {
         return crypto.randomUUID();
       case 'secureContext':
         return this._secureContext();
+      // whether a request of this document's to a URL is blocked as mixed
+      // content at its first hop, after the document's policies upgrade it,
+      // as `_hops` decides it: a beacon says so as it is queued
+      case 'mixedContentBlocked': {
+        this.cspScan();
+        const url = this.csp.upgrades ? this.csp.upgrade(text(a)) : text(a);
+        return this.prohibitsMixedContent() && insecureUrl(url);
+      }
       // a file input: which selection it holds, what is in it, a piece of
       // one file's bytes, its picker, and what a script set
       case 'fileList':
@@ -12056,6 +12121,13 @@ export class DomHost {
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
+      }
+      // a `<source>` before an `<img>` in a `<picture>` says which image it
+      // shows, so its attributes are the `<img>`'s relevant mutations too
+      // (HTML 4.8.4.3.8), connected or not
+      if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
+        const img = pictureImageAfter(target);
+        if (img) this._imageDrawn(img)?.askImage?.(img);
       }
       // a script given a `src` it did not have, connected and not started,
       // is prepared (HTML 4.12.1, "has a src attribute set where
@@ -18648,7 +18720,10 @@ export class DomHost {
         location!,
         response.status,
         urls.length,
-        tainting === 'opaque'
+        // a URL with a name in it ends a CORS request's way where another
+        // origin's (Fetch 4.4, "HTTP-redirect fetch", step 8), and no
+        // other request's
+        tainting === 'opaque' || request.mode !== 'cors'
           ? null
           : { origin: page, tainting: tainting === 'cors' },
       );
@@ -19080,9 +19155,12 @@ export class DomHost {
       throw error;
     }
     const include = request.credentials === 'include';
-    const exposed = listOf(
-      headerOf(response.headers, 'access-control-expose-headers'),
-    );
+    // a list one element of which is no token exposes nothing (Fetch 4.1,
+    // "main fetch": "extract header list values" fails)
+    const exposed =
+      tokenListOf(
+        headerOf(response.headers, 'access-control-expose-headers'),
+      ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
     return {
       ...response,

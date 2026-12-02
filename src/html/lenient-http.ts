@@ -224,12 +224,16 @@ export function parseFailed(error: unknown): boolean {
   );
 }
 
-/** Whether a request's headers hold a byte the runtime's `fetch` will not
- *  send and Fetch lets a page send: a control byte but NUL, CR and LF, or
- *  DEL. */
+/** Whether a request's headers hold what the runtime's `fetch` will not
+ *  send as it is and Fetch lets a page send: a control byte but NUL, CR and
+ *  LF, or DEL; or white space a value starts or ends with, which `Headers`
+ *  trims there, and a combined one keeps (XHR's `setRequestHeader`, a value
+ *  combined with an empty one after it, `x, `). */
 export function unsendable(headers: Iterable<[string, string]>): boolean {
   for (const [, value] of headers) {
-    if (/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) return true;
+    if (/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]|^[ \t]|[ \t]$/.test(value)) {
+      return true;
+    }
   }
   return false;
 }

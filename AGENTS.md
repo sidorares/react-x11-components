@@ -1796,6 +1796,17 @@ the sheet's place among its tree's own** (`SheetSource.index`,
 whose `source.element` is the first tree's, and read from there the second
 tree's scope was rooted in the first's.
 
+**The document is a root as well, and only a combinator reaches it**
+(`SCOPE_DOC`): an implicit scope in a sheet the document adopted, or one
+the application hands in, has the document for its root, and a sheet an
+`@import` brought in has the parent of the element whose sheet imported
+it (`SheetSource.owner`). The climbing adapter takes the document for an
+element while it is the root, with no name and no attribute, so `:scope`
+alone matches nothing and `> html` and `:scope .a` reach through it.
+**Nothing but the scope's own matchers is handed the document**: a start,
+a limit and a pseudo-class read an element's name and attributes, and the
+root walk passes it over for all three.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
@@ -1929,6 +1940,14 @@ are load-bearing.
   out of `onOneLine`**: an aspect ratio, an overflow, a limit that is a
   percentage, a baseline it should see. `row-reverse`, `column-reverse`, `rtl`
   and anything that wraps are Yoga's, and are rare enough to stay so.
+
+**An item Yoga set at its flex box's far side ends where the box does**
+(`flushFar`). Yoga's lengths are float32s and the box's float64s, so the
+last item of a `space-between` line in a box `width: 40.1px` ended at
+40.099998474121094, a hair short of the box, which a page reads back.
+Its near side is 0 to both, so only the far side is moved, and only an
+item whose far side Yoga put there: **anything new that places an item
+from Yoga's answer goes through `placeItems`**, or it ends short.
 
 **Along such a line of a row, what Yoga is asked before the line settles
 is its widths** (`Laid.sizing`): the measure answers a height from what
@@ -3491,7 +3510,12 @@ anything goes by where the change is (`_cascadeChanged`), since a `<style>`
 is a sheet wherever it stands: what a script wrote to one a drawing was
 exported with, and what a stream's chunk cut inside one, went by way of the
 drawing and waited for a refresh that said nothing. **Anything new `_scopeOf`
-answers by where a change is goes after it.** Where the sheets do read
+answers by where a change is goes after it.** A kept cascade is not all a
+moved sheet's element leaves as it was: an implicit `@scope`'s root is the
+element's parent, so where a rule is in one (`Cascade.implicitScopes`), the
+element that one came to or went from is restyled with all it holds. A
+`<style>` moved back to where it was kept the sheets reading as they did,
+and its old parent kept its rules. Where the sheets do read
 otherwise, **the cascade made again takes the parses of the one before**
 (`_parseSheet`), each once, since `place` sets its rules' `order`: so
 anything new a parse comes to read besides its text, its base, the media
@@ -5682,6 +5706,12 @@ closes a way out a DOM binding opens by accident:
   hands out is the page's own, so a script that changes what it took from
   a frame changes the page: a frame's script that is written into it never
   runs (core-js's would empty `Object.prototype`).
+  Its `navigator` is its own all the same (`frameNavigatorOf`), the page's
+  members over the same prototype, since a beacon is its document's: sent
+  to that document's base, against that document's keepalive quota
+  (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
+  `NAVIGATOR_DOCS` whose navigator it is called on**, never
+  `this === navigator`, or a frame's navigator throws `Illegal invocation`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -6586,8 +6616,10 @@ closes a way out a DOM binding opens by accident:
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
   Fetch 3.7), by the page's origin and never the tainted one a hop asks in.
-  What `<Html>` itself loads, an `<img>` or a `<script>`, is not held to it
-  yet.
+  What `<Html>` itself loads with no CORS, an `<img>` or a `<script>`, is held
+  to it by `HtmlNetwork.load` (`_corp`), of the response it landed at, and of
+  one the memory kept for another document of the site too; a host that
+  answers `onResource` itself holds its own.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
@@ -8057,7 +8089,12 @@ still a tenth of a second (`hoverClock`), because a page whose hover
 rebuilt scrolled at 4 frames a second under a parked pointer. That is a
 hold and not a throttle on purpose, and it is the document's and not
 core's: a `:hover` on a node is a flag, and only a drawn element knows what
-answering costs it. `pointerCompounds` is where a selector is read for what
+answering costs it. What a page's script puts under a still pointer is
+hovered after the paint that draws it, once nothing has scrolled for
+`UNDER_REST_MS` (`ScriptRunner._askUnder`, `DomHost.askUnder`), whether or
+not the page listens for pointer events, as a browser's fake move follows
+a layout: a move to the point the pointer is at is no motion to the X
+server, and nothing else asks. `pointerCompounds` is where a selector is read for what
 a hover in it can reach; Tailwind 4 writes `:hover` inside `:is()` and
 `:where()` as a matter of course, so "nested" there means a function it
 cannot read a selector list in, and nothing more. A compound that leads

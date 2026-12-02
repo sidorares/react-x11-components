@@ -130,3 +130,15 @@ test("a Content-Type the request makes is named as HTTP writes it, and a URLSear
   assert.equal(bare, 'application/xml');
   assert.deepEqual(typeNames, ['Content-Type', 'Content-Type', 'Content-Type']);
 });
+
+test('send() converts its argument before any step, so a send() the conversion calls is what the steps find', async () => {
+  // WPT's xhr/send-data-unexpected-tostring
+  const got = await run(
+    'var x = new XMLHttpRequest(), said = [];' +
+      'x.open("POST", "echo");' +
+      'x.onload = function () { said.push(x.responseText.split("\\n")[1]); console.log(said.join(" ")); };' +
+      'try { x.send({ toString: function () { x.send("bomb!"); return "late"; } }); }' +
+      'catch (e) { said.push(e.name); }',
+  );
+  assert.equal(got, 'InvalidStateError bomb!');
+});

@@ -488,6 +488,32 @@ test("::part() reaches a shadow tree's parts from outside, over the tree's own r
   assert.notStrictEqual(styleOf(el, 'hidden').color, '#ff0000');
 });
 
+test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {
+  // CSS Cascade 6, 2.5 and CSS Shadow Parts 1: the host compound of
+  // `:scope::part(a)` was compiled as no scoped rule's, so its `:scope` was
+  // the document's root and no host's part matched it
+  const tree =
+    '<template shadowrootmode="open"><slot></slot>' +
+    '<b id="__a" part="a">a</b><b id="__b" part="b">b</b></template>';
+  const card = (id: string, inside = '') =>
+    `<x-card id="${id}">${tree.replace(/__/g, id)}${inside}</x-card>`;
+  const style = (color: string) =>
+    `<style>@scope { :scope::part(a) { color: ${color} } }</style>`;
+  const { node } = await render(
+    card('one', style('#00ff00')) +
+      card('outer', style('#ff0000') + card('inner', style('#00ff00'))) +
+      card('plain'),
+  );
+  const el = view(node);
+  assert.strictEqual(styleOf(el, 'onea').color, '#00ff00');
+  assert.notStrictEqual(styleOf(el, 'oneb').color, '#00ff00');
+  // the inner scope is nearer the inner host, and the outer reaches its own
+  assert.strictEqual(styleOf(el, 'innera').color, '#00ff00');
+  assert.strictEqual(styleOf(el, 'outera').color, '#ff0000');
+  assert.notStrictEqual(styleOf(el, 'plaina').color, '#00ff00');
+  assert.notStrictEqual(styleOf(el, 'plaina').color, '#ff0000');
+});
+
 test('a name in animation-name is looked for in the tree whose rule named it, then the trees around it', async () => {
   const anim = (id: string) =>
     `<div id="${id}" class="anim" style="animation-fill-mode: both"></div>`;

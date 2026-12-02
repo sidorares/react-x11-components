@@ -906,6 +906,37 @@ test("an absolute box's stretch limits fill what its insets, or its static posit
   assert.deepStrictEqual(size('past'), [0, 0]);
 });
 
+test("an explicit stretch fills what an absolute box's insets leave, its ratio or its own size the other way", async () => {
+  // `normal` stretches no box with a ratio, and no replaced one, between two
+  // insets; `stretch` does (CSS Box Alignment 3, 6.1): stretched down and
+  // not across it is its ratio's width of the height, and stretched both
+  // ways it fills both (WPT's css-align/abspos/stretch-intrinsic-size-*)
+  const cell = (id: string, align: string, canvas = false) =>
+    '<div style="position:relative;width:60px;height:60px">' +
+    (canvas
+      ? `<canvas id="${id}" width="10" height="10" style="position:absolute;inset:5px 10px;${align}"></canvas>`
+      : `<div id="${id}" style="position:absolute;inset:5px 10px;aspect-ratio:1;min-width:20px;${align}"></div>`) +
+    '</div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('start', 'justify-self:start;align-self:start') +
+      cell('down', 'justify-self:start;align-self:stretch') +
+      cell('both', 'justify-self:stretch;align-self:stretch') +
+      cell('canvasAcross', 'justify-self:stretch;align-self:start', true) +
+      cell('canvasDown', 'justify-self:start;align-self:stretch', true),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('start'), [20, 20], 'its least');
+  assert.deepStrictEqual(size('down'), [50, 50], 'its ratio of the height');
+  assert.deepStrictEqual(size('both'), [40, 50], 'both filled');
+  assert.deepStrictEqual(size('canvasAcross'), [40, 40]);
+  assert.deepStrictEqual(size('canvasDown'), [50, 50]);
+});
+
 test('an over-constrained absolute box in a vertical-lr block keeps its block-start inset', async () => {
   // its block axis runs left to right, and of `left` and `right` both set
   // with a width the block end's gives way (CSS Position 3, 4.1), as
@@ -1834,6 +1865,31 @@ test('what is in an absolute box between two offsets takes its percentage height
   assert.strictEqual(height('b'), 42, 'all of it inside the padding');
   assert.strictEqual(height('c'), 40, 'half of its min-height');
   assert.strictEqual(height('d'), 0, 'a percentage of nothing is auto');
+});
+
+test('an absolute replaced box with a ratio and no size fills what its insets leave, as a block would', async () => {
+  // CSS 2.1 leaves it to the width a block would have, which between two
+  // insets is what they leave of the containing block (CSS Position 3,
+  // 4.1), as Blink, Gecko and WebKit size an `<svg viewBox>` there
+  const { node } = await render(
+    '<style>.c{position:relative;width:400px;height:200px}' +
+      '.c > svg{position:absolute;bottom:0;margin:0 3px 0 9px;' +
+      'padding:10px}</style>' +
+      '<div class="c"><svg id="right" viewBox="0 0 100 10" ' +
+      'style="right:0"></svg></div>' +
+      '<div class="c"><svg id="both" viewBox="0 0 100 10" ' +
+      'style="left:100px;right:100px"></svg></div>' +
+      '<div class="c"><svg id="held" viewBox="0 0 100 10" ' +
+      'style="left:100px;right:100px;max-width:100px"></svg></div>',
+  );
+  const el = view(node);
+  const size = (id: string) =>
+    [boxOf(el, id).width, boxOf(el, id).height].map(
+      (n) => Math.round(n * 10) / 10,
+    );
+  assert.deepStrictEqual(size('right'), [388, 56.8], 'the whole block');
+  assert.deepStrictEqual(size('both'), [188, 36.8], 'what the insets leave');
+  assert.deepStrictEqual(size('held'), [120, 30], 'and within its limit');
 });
 
 test('an absolute form control with both offsets on an axis fills what they leave', async () => {
