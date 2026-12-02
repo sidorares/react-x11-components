@@ -994,6 +994,20 @@ test('what a hop owes is worked out as Fetch has it', () => {
   assert.throws(() =>
     nextHop({ ...hop, streamedBody: true }, '/b', 307, 1, null),
   );
+  // a URL with a name in it goes on with none, where it may go on: a CORS
+  // request's to its own origin, and any other request's anywhere (WPT's
+  // fetch/security/redirect-to-url-with-credentials)
+  assert.equal(
+    nextHop(hop, 'https://a:b@app.test/c', 307, 1, {
+      origin: 'https://app.test',
+      tainting: false,
+    }).url,
+    'https://app.test/c',
+  );
+  assert.equal(
+    nextHop(hop, 'https://a:b@other.test/c', 307, 1, null).url,
+    'https://other.test/c',
+  );
   assert.equal(
     redirectTainted([`${APP}a`, `${OTHER}b`], 'https://app.test'),
     false,

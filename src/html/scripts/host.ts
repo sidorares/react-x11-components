@@ -18642,7 +18642,10 @@ export class DomHost {
         location!,
         response.status,
         urls.length,
-        tainting === 'opaque'
+        // a URL with a name in it ends a CORS request's way where another
+        // origin's (Fetch 4.4, "HTTP-redirect fetch", step 8), and no
+        // other request's
+        tainting === 'opaque' || request.mode !== 'cors'
           ? null
           : { origin: page, tainting: tainting === 'cors' },
       );
