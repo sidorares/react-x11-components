@@ -7558,6 +7558,9 @@ export function installDom(
     // a finished promise, a ready one — and the events it queued: "update
     // animations and send events" checkpoints before them (Web Animations
     // 1, 4.4.19), and microtasks run here only as a task ends
+    // — the videos' frame callbacks first, at the same time (WICG's
+    // video-rvfc: "before the animation frame callbacks")
+    const videoDue = videoFramesDue(time);
     const callbacks = [...frameCallbacks.values()];
     frameCallbacks.clear();
     // and each frame's after the page's, in tree order (HTML 8.1.7.3:
@@ -7567,7 +7570,7 @@ export function installDom(
       callbacks.push(...v.callbacks.values());
       v.callbacks.clear();
     }
-    if (callbacks.length) {
+    if (callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
       // update queued, so the events they tell come first
       frameTimer = -1;
@@ -7578,6 +7581,24 @@ export function installDom(
             // the frame's time, as the timeline read it
             taskTime = time;
             taskTimeEpoch = taskEpoch;
+            for (const run of videoDue) {
+              try {
+                run();
+              } catch (error) {
+                report(error);
+              }
+            }
+            // what they asked of the animation frame runs in this update,
+            // since its callbacks are taken after theirs run
+            if (videoDue.length) {
+              callbacks.push(...frameCallbacks.values());
+              frameCallbacks.clear();
+              for (const v of shown) {
+                if (v === ownViewport || !v.callbacks.size) continue;
+                callbacks.push(...v.callbacks.values());
+                v.callbacks.clear();
+              }
+            }
             for (const fn of callbacks) {
               try {
                 fn(time);
@@ -7617,6 +7638,10 @@ export function installDom(
       wantFrame();
     } else if (scrollLinked.size) {
       frameTimer = setTimer(runFrame, quietFrames > 30 ? 100 : 16, [], false);
+    } else if (videosWaiting.size) {
+      // a frame as often as one may be presented, and seldom where
+      // nothing plays: a paused video's callback waits for a play
+      frameTimer = setTimer(runFrame, videoFramesSoon() ? 16 : 250, [], false);
     }
   };
   const requestFrame = (fn: Any): number => {
@@ -25266,7 +25291,155 @@ export function installDom(
     get videoHeight(): number {
       return askOf(this).ready > 0 ? askOf(this).height : 0;
     }
+    /** WICG's video-rvfc: `callback` is called in the next rendering
+     *  update that finds a frame presented (`videoFramesDue`). */
+    requestVideoFrameCallback(callback: Any): number {
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          arguments.length
+            ? "Failed to execute 'requestVideoFrameCallback' on 'HTMLVideoElement': The callback provided as parameter 1 is not a function."
+            : "Failed to execute 'requestVideoFrameCallback' on 'HTMLVideoElement': 1 argument required, but only 0 present.",
+        );
+      }
+      const requests = videoRequestsOf(this);
+      const id = ++requests.seq;
+      requests.callbacks.set(id, callback);
+      videosWaiting.add(this);
+      wantFrame();
+      return id;
+    }
+    /** A handle no callback has is no error: nothing is cancelled. */
+    cancelVideoFrameCallback(handle: Any): void {
+      if (!arguments.length) {
+        throw new TypeError(
+          "Failed to execute 'cancelVideoFrameCallback' on 'HTMLVideoElement': 1 argument required, but only 0 present.",
+        );
+      }
+      const id = unsignedLong(handle);
+      const requests = videoFrameRequests.get(this);
+      if (!requests) return;
+      requests.callbacks.delete(id);
+      // one taken for this update and not run yet is not run
+      requests.taken.delete(id);
+      if (!requests.callbacks.size) videosWaiting.delete(this);
+    }
   }
+  /**
+   * WICG's video-rvfc. A `<video>`'s frame callbacks run in the rendering
+   * update that finds a frame presented since they last ran, in the task
+   * the animation frame callbacks run in, before them and at their time.
+   * What counts as presented: a stream's, each frame its video source
+   * hands out while it plays (`mdFrames`), and its first; any other
+   * video's, its first frame and then its clock moving, or a new load —
+   * no player says what it shows, so a playing video presents a frame at
+   * every rendering update.
+   */
+  interface VideoFrameRequests {
+    seq: number;
+    callbacks: Map<number, Any>;
+    /** Those this rendering update took, until each runs. */
+    taken: Map<number, Any>;
+    /** The frames counted as presented, and the count the callbacks last
+     *  ran at. */
+    presented: number;
+    ranAt: number;
+    /** What the count was last read from: a stream's source and its
+     *  frames, any other video's load and time. */
+    source: number;
+    frames: number;
+    clock: string;
+  }
+  const videoFrameRequests = new WeakMap<Any, VideoFrameRequests>();
+  /** The videos a callback waits on. */
+  const videosWaiting = new Set<Any>();
+  const videoRequestsOf = (el: Any): VideoFrameRequests => {
+    let requests = videoFrameRequests.get(el);
+    if (!requests) {
+      requests = {
+        seq: 0,
+        callbacks: new Map(),
+        taken: new Map(),
+        presented: 0,
+        ranAt: 0,
+        source: 0,
+        frames: 0,
+        clock: '',
+      };
+      videoFrameRequests.set(el, requests);
+    }
+    return requests;
+  };
+  /** The frames `el` has presented, brought up to date. */
+  const presentedOf = (el: Any, r: VideoFrameRequests): number => {
+    const ask = askOf(el);
+    // nothing shown before its current data
+    if (ask.ready < 2) return r.presented;
+    const first = r.presented === 0;
+    if (ask.sized) {
+      const frames = Math.max(
+        0,
+        Number(call('mdFrames', ask.sized)) - ask.framesBefore,
+      );
+      const was = r.source === ask.sized ? r.frames : 0;
+      r.source = ask.sized;
+      r.frames = frames;
+      if (frames > was && (first || ask.since !== null)) {
+        r.presented += first ? 1 : frames - was;
+      }
+      return r.presented;
+    }
+    // an audio stream presents no frame
+    if (ask.stream) return r.presented;
+    const clock = `${ask.load}:${mediaTime(ask)}`;
+    if (clock !== r.clock) {
+      r.clock = clock;
+      r.presented += 1;
+    }
+    return r.presented;
+  };
+  /** Whether a waiting video may present a frame soon: one that plays, or
+   *  is loading what it will show. */
+  const videoFramesSoon = (): boolean => {
+    for (const el of videosWaiting) {
+      const ask = askOf(el);
+      if (ask.since !== null || (ask.ready < 2 && ask.network === 2)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  /** The frame callbacks this rendering update runs, as thunks, each
+   *  video's taken from it as it is found to have presented a frame; a
+   *  callback one of them asks for runs at a later update. */
+  const videoFramesDue = (time: number): (() => void)[] => {
+    const due: (() => void)[] = [];
+    for (const el of [...videosWaiting]) {
+      if (!documentFullyActive(el.ownerDocument)) continue;
+      const r = videoRequestsOf(el);
+      const presented = presentedOf(el, r);
+      if (presented <= r.ranAt) continue;
+      r.ranAt = presented;
+      const taken = (r.taken = r.callbacks);
+      r.callbacks = new Map();
+      videosWaiting.delete(el);
+      const ask = askOf(el);
+      const metadata = {
+        presentationTime: time,
+        expectedDisplayTime: time + 1000 / 60,
+        width: ask.width,
+        height: ask.height,
+        mediaTime: mediaTime(ask),
+        presentedFrames: presented,
+      };
+      for (const [id, fn] of taken) {
+        due.push(() => {
+          if (!taken.delete(id)) return;
+          fn(time, metadata);
+        });
+      }
+    }
+    return due;
+  };
   class HTMLAudioElement extends HTMLMediaElement {}
   /** A media element's list of tracks: none, since nothing loads. */
   class TrackList extends EventTarget {
