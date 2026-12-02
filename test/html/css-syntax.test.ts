@@ -43,6 +43,17 @@ test('declarations survive semicolons, comments and !important', () => {
   );
 });
 
+test('a value with tens of thousands of open brackets parses, with no frame a bracket', () => {
+  // WPT's css-syntax/crashtests/unclosed-open-brackets: a `style` of 60,000
+  // open brackets ran the stack out, and the error took the page with it
+  const value = '('.repeat(60000) + '";';
+  const decls = parseDeclarations(`content: ${value} color: red`);
+  assert.strictEqual(decls.length, 1);
+  assert.strictEqual(decls[0].prop, 'content');
+  const sheet = parseStylesheet(`p { content: ${'['.repeat(60000)} }`);
+  assert.ok(Array.isArray(sheet.rules));
+});
+
 test('the end of a declaration block closes the brackets its last value leaves open', () => {
   // CSS Syntax 3, 5.4.8: a `style` attribute ending inside a function
   assert.deepStrictEqual(
