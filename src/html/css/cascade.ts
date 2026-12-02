@@ -13301,7 +13301,9 @@ function attributeIn(
   // bare name (`ATTRIBUTE_SPACES`)
   if (!namespace) {
     const key =
-      inXmlDocument(el!) || name in attribs ? name : asciiLower(name);
+      inXmlDocument(el!) || attribs[name] !== undefined
+        ? name
+        : asciiLower(name);
     const value = attribs[key];
     return value !== undefined && ATTRIBUTE_SPACES.get(el!)?.get(key)
       ? undefined

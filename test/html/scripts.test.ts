@@ -13256,6 +13256,32 @@ test('CSS.registerProperty registers as @property does, checking what it is give
   );
 });
 
+test('an attr() reads the attribute in no namespace, and none setAttributeNS put in one, whatever it was set over', async () => {
+  // CSS Values 5, 7.7: WPT's attr-null-namespace. One a script set in a
+  // namespace and with no prefix is kept under its bare name, and an attr()
+  // of that name read it; set again in no namespace, it is in none
+  const doc = await hosted(
+    '<style>#t { --w: attr(data-w type(*), fallback);' +
+      ' --z: attr(data-z type(*), fallback) }</style>' +
+      '<p id="out"></p><div id="t"></div><script>' +
+      'var t = document.getElementById("t"); var r = [];' +
+      'function v(n) { return getComputedStyle(t).getPropertyValue(n); }' +
+      't.setAttributeNS("http://a.test", "data-w", "a");' +
+      't.setAttributeNS("http://b.test", "data-w", "b");' +
+      'r.push(v("--w"));' +
+      't.setAttributeNS("http://a.test", "data-z", "a");' +
+      't.setAttributeNS(null, "data-z", "none");' +
+      'r.push(v("--z"));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'fallback|none',
+    doc.logs.join('\n'),
+  );
+});
+
 /** An MP4 of `seconds` and `width` by `height` whose `moov` is first, as
  *  a web video's is, and `data` bytes of media after it. */
 function mp4(seconds: number, width: number, height: number, data: number) {
