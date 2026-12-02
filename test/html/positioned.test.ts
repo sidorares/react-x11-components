@@ -4172,6 +4172,46 @@ test("an element laid out in a vertical writing mode's frame is offset as the pa
   assert.deepStrictEqual([a.x, a.y, a.width, a.height], [260, 5, 30, 40]);
 });
 
+test("a box in a vertical writing mode's scroll container is offset where it was laid out, whichever way it is scrolled", async () => {
+  // CSSOM View 7: the offset attributes measure a box where layout put it,
+  // before any scroll; the scroll moved the frame with what it holds down
+  // the page, which the frame's turn has across (`laidOutOnPage`)
+  const { node } = await render(
+    '<style>body{margin:0}.s{position:relative;overflow:scroll;' +
+      'width:200px;height:200px}.b{position:absolute;width:50px;height:50px}' +
+      '.space{width:1000px;height:1000px}</style>' +
+      '<div class="s" id="lr" style="writing-mode:vertical-lr">' +
+      '<div class="b" id="a" style="left:0;top:150px"></div>' +
+      '<div class="b" id="b" style="left:120px;top:30px"></div>' +
+      '<div class="space"></div></div>' +
+      '<div class="s" id="rl" style="writing-mode:vertical-rl">' +
+      '<div class="b" id="c" style="left:0;top:150px"></div>' +
+      '<div class="space"></div></div>',
+  );
+  const el = view(node);
+  const offset = (id: string) => {
+    const r = el.offsetRect(findById(el.document, id)!)!;
+    return [r.x, r.y];
+  };
+  const before = [offset('a'), offset('b'), offset('c')];
+  assert.deepStrictEqual(before.slice(0, 2), [
+    [0, 150],
+    [120, 30],
+  ]);
+  await act(() => {
+    el.scrollElementTo(findById(el.document, 'lr')!, { x: 40, y: 150 });
+    el.scrollElementTo(findById(el.document, 'rl')!, { y: 150 });
+  });
+  assert.deepStrictEqual(
+    [offset('a'), offset('b'), offset('c')],
+    before,
+    'the offsets are where layout put the boxes',
+  );
+  // and the boxes were moved, which getBoundingClientRect reads
+  const a = el.elementRect(findById(el.document, 'a')!)!;
+  assert.deepStrictEqual([a.x, a.y], [-40, 0]);
+});
+
 test('a box placed by a position option has its style, which getComputedStyle reads, a ::before too', async () => {
   // CSS Anchor Positioning 1, 6.2: the option's styles are the box's
   // computed style, its tactics applied
