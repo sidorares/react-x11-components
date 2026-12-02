@@ -5675,12 +5675,18 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle` answers too (`computedOverflowOf`): the style holds
   `visible` once the value went to the viewport (`propagateOverflow`), so
   **anything that answers a page a root's or a body's `overflow` reads
-  `computedOverflowOf`**, never the field. A quirks document's tree says
-  so (`BoxTree.quirks`), and its percentage heights take the percentage
-  height calculation quirk (Quirks Mode Standard 3.5, `quirkBase`): a box
-  whose `height` is a percentage, in an `auto` block container, resolves
-  it against the first containing block up with a height, kept beside
-  `percentHeightBase` (`QUIRK_BASE`) since only such a box takes it.
+  `computedOverflowOf`**, never the field. And so **anything that asks
+  whether a style came out as it was asks `sameComputedOverflow` beside
+  its fields**, as `sameStyle` and `hoverChange` do: a sheet a head's
+  scripts came before gave the `<html>` `overflow: scroll`, its fields read
+  `visible` before and after, and the build kept the old style, so the
+  viewport kept the overflow it had and `scrollingElement` was the body.
+  A quirks document's tree says so (`BoxTree.quirks`), and its percentage
+  heights take the percentage height calculation quirk (Quirks Mode
+  Standard 3.5, `quirkBase`): a box whose `height` is a percentage, in an
+  `auto` block container, resolves it against the first containing block
+  up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
+  only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
