@@ -447,11 +447,10 @@ import {
   invert,
   mapPoint,
   mapRect,
-  multiply,
   outOfPlane,
   transformed,
 } from './css/transform.js';
-import type { Matrix } from './css/transform.js';
+import type { Placed } from './css/transform.js';
 import { areaAt as imageAreaAt } from './image-map.js';
 import {
   ViewTransitionRun,
@@ -463,6 +462,7 @@ import {
   groupTransform,
   nestedMatrix,
   parentOf,
+  placedAfter,
   samePlacement,
 } from './transition.js';
 import type { OldImage, Placement, TransitionEntry } from './transition.js';
@@ -15826,15 +15826,22 @@ export class HtmlViewNode extends Node {
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
     const { reach, generated } = this._animationReach(tree);
-    if (
-      reach.size &&
-      !this._restyleInPlace(
-        reach,
-        (el) => this._timeline.isLive(el),
-        generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
-      )
-    ) {
-      this._rebuildFrame(reach);
+    // the one pass whose scroll-driven timelines are where the layout has
+    // them, which decides what their animations owe the page
+    this._timeline.framing = true;
+    try {
+      if (
+        reach.size &&
+        !this._restyleInPlace(
+          reach,
+          (el) => this._timeline.isLive(el),
+          generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
+        )
+      ) {
+        this._rebuildFrame(reach);
+      }
+    } finally {
+      this._timeline.framing = false;
     }
     if (this._claims !== claims && this._owedSince < 0) {
       this._owedSince = animationClock.now();
@@ -21458,6 +21465,16 @@ export class HtmlViewNode extends Node {
     return out;
   }
 
+  /** Whether the root element's image in a view transition is filled in
+   *  its scheme's `Canvas` colour under all of it (`groundCanvas`), as a
+   *  browser's window is opaque: not a frame's document's, whose canvas is
+   *  transparent, so what the page draws under the frame shows through its
+   *  images as it does through the document. */
+  private _groundsRoot(): boolean {
+    const props = this._props();
+    return !props.frameElement && !props.embedderScheme;
+  }
+
   /** Whether a view transition captured the root element, which its tree
    *  draws the canvas in. */
   private _rootCaptured(run: ViewTransitionRun): boolean {
@@ -21497,18 +21514,20 @@ export class HtmlViewNode extends Node {
   private _placementOf(box: Box, scope: Box | null = null): Placement {
     const laid = this._borderRect(box);
     const own = this._tree?.vertical ? onPage(box, laid) : laid;
-    let m: Matrix = [1, 0, 0, 1, own.x, own.y];
+    let m: Placed = [1, 0, 0, 1, own.x, own.y];
     for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
       // a scope's transition places its elements from its padding box,
       // which its tree is drawn in, through the transforms between
       if (at === scope) break;
       // the frame's turn is already in `own` via `onPage`
       if (FRAMES.has(at) || FRAME_ROOTS.has(at)) continue;
+      // and through a perspective as it is drawn in one, which its group's
+      // `matrix3d()` carries (`groupTransform`)
       const placed = placedMatrix(at);
-      if (placed && placed.length === 6) m = multiply(placed as Matrix, m);
+      if (placed) m = placedAfter(placed, m);
     }
     if (scope) {
-      m = multiply(
+      m = placedAfter(
         [
           1,
           0,
@@ -21524,7 +21543,7 @@ export class HtmlViewNode extends Node {
       // in the frame of a page's `scrollTo`, before a pass has moved `abs`
       const viewport = this._viewport() ?? this.abs;
       const origin = this._scrolledOrigin();
-      m = multiply(
+      m = placedAfter(
         [1, 0, 0, 1, origin.x - viewport.x, origin.y - viewport.y],
         m,
       );
@@ -21610,7 +21629,7 @@ export class HtmlViewNode extends Node {
         damage: { x: 0, y: 0, width: w, height: h },
         selection: null,
         captured: others,
-        groundCanvas: true,
+        groundCanvas: this._groundsRoot(),
       });
       return { surface, inkX: 0, inkY: 0, inkWidth: w, inkHeight: h };
     }
@@ -22028,7 +22047,7 @@ export class HtmlViewNode extends Node {
         viewport: { ...viewport, x, y },
         selection: null,
         captured: others,
-        groundCanvas: true,
+        groundCanvas: this._groundsRoot(),
       });
       return;
     }

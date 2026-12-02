@@ -935,7 +935,7 @@ export class ScriptRunner {
           seedSession(session, given.entries, given.replace);
         }
       }
-      const arrival = session ? arriveAt(session, url) : null;
+      const arrival = session ? arriveAt(session, url, seams.redirects) : null;
       seat = Object.assign(made, {
         runner: new ScriptRunner(
           document,

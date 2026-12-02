@@ -138,6 +138,40 @@ test('a point over a captured element is what is behind it, or the transition ov
   page.result.unmount();
 });
 
+test('a group draws its new element in the perspective it is seen in', async () => {
+  // turned about x in a perspective of its own, the element's bottom edge
+  // comes toward the viewer and is drawn wider than its box (WPT's
+  // 3d-transform-incoming)
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none; background: #ffffff }
+       body { margin: 0 }
+       #t { margin: 20px; width: 100px; height: 100px; background: #00ff00;
+            transform: perspective(100px) rotateX(20deg);
+            view-transition-name: t }
+       #keep { width: 4px; height: 4px; view-transition-name: keep }
+       ::view-transition-group(keep) { animation-duration: 300s }
+       ::view-transition-group(t) { animation: unset }
+       ::view-transition-new(t) { animation: unset; opacity: 1 }
+       ::view-transition-old(t) { animation: unset; opacity: 0 }
+     </style>
+     <div id="t"></div><div id="keep"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () { console.log('ready'); });
+         });
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  // past the box's right edge, toward its bottom, where the near edge is
+  assert.equal(await colourAt(page, 122, 100), '#00ff00');
+  // and inside its top corner, where the far edge is drawn narrower
+  assert.equal(await colourAt(page, 23, 34), '#ffffff');
+  page.result.unmount();
+});
+
 test('a group follows its new element where a script turns it after the transition started', async () => {
   // its group is placed where the element is at each rendering (7.8), not
   // where it was captured, where no animation of the group's says
@@ -260,4 +294,33 @@ test("the root's new image is the viewport and no more, where a group moved off 
   assert.equal(await at(20, 25), '#00ff00');
   // and under it none of the blue below the viewport
   assert.notEqual(await at(20, 75), '#0000ff');
+});
+
+test("a frame's view transition lets what is under the frame show where its document draws nothing", async () => {
+  // a frame's canvas is transparent, and so is its root's image: the root
+  // is no browser window, filled in its scheme's colour (WPT's
+  // transition-in-empty-iframe)
+  const inner =
+    '<style>body{margin:0}::view-transition-group(root){animation-duration:300s}</style>' +
+    '<script>onload=function(){document.startViewTransition().ready.then(function(){' +
+    'requestAnimationFrame(function(){parent.postMessage("ready","*");});});};</script>';
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none }
+       #under { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                background: #0000ff }
+       iframe { position: absolute; left: 0; top: 0; width: 120px; height: 100px;
+                border: 0 }
+     </style>
+     <div id="under"></div>
+     <script>
+       onmessage = function (e) { if (e.data === 'ready') console.log('ready'); };
+       var f = document.createElement('iframe');
+       f.srcdoc = ${JSON.stringify(inner).replace(/<\//g, '<\\/')};
+       document.body.appendChild(f);
+     </script>`,
+  );
+  await page.until('ready');
+  assert.equal(await colourAt(page, 50, 50), '#0000ff');
+  page.result.unmount();
 });

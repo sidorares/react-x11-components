@@ -507,6 +507,9 @@ export function seedSession(
 export function arriveAt(
   session: HtmlSessionHistory,
   url: string,
+  /** Where the responses that redirected the document here came from,
+   *  first first (`HtmlScripts.redirects`). */
+  redirects: readonly { url: string }[] = [],
 ): SessionArrival {
   const state = stateOf(session);
   const plan = state.plan;
@@ -570,9 +573,28 @@ export function arriveAt(
   }
   const leaving = state.live;
   state.live = null;
-  swapOut(state, leaving, entry, type);
+  swapOut(state, leaving, entry, type, crossedOrigins(redirects, address));
   changed(state);
   return arrival;
+}
+
+/**
+ * Whether a navigation went from one origin to another on its way, at any
+ * redirect (HTML's navigation params, "has cross-origin redirects"): the
+ * document it leaves is then told only that it goes, as for another
+ * origin's, with no activation and no view transition (CSS View
+ * Transitions 2, "can navigation trigger a cross-document
+ * view-transition?"), whatever origin it lands at.
+ */
+function crossedOrigins(
+  redirects: readonly { url: string }[],
+  final: string,
+): boolean {
+  const urls = [...redirects.map((hop) => hop.url), final];
+  for (let i = 1; i < urls.length; i += 1) {
+    if (originOf(urls[i]) !== originOf(urls[i - 1])) return true;
+  }
+  return false;
 }
 
 /**
@@ -611,11 +633,14 @@ function swapOut(
   leaving: Live | null,
   entry: SessionRecord,
   type: HtmlNavigationType,
+  crossed = false,
 ): void {
   if (!leaving) return;
   // what the document that goes is told of the one shown in its place: the
-  // entry, where it is of its origin, and else only that it goes
-  const near = originOf(leaving.arrival.entry.url) === originOf(entry.url);
+  // entry, where it is of its origin and came by no other on its way, and
+  // else only that it goes
+  const near =
+    !crossed && originOf(leaving.arrival.entry.url) === originOf(entry.url);
   const doc = leaving.arrival.doc;
   const keep =
     state.cache > 0 &&
