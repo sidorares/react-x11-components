@@ -137,22 +137,36 @@ export interface LenientHead {
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /**
- * A response's head — its status line and header fields — read leniently:
- * lines end in CRLF or LF, a line with no colon or a name that is no token
- * is passed over, a line that starts with white space continues the field
- * before it, and a value loses the spaces and tabs around it and keeps every
- * other byte. Null where the status line is not one.
+ * A response's head — its status line and header fields, up to and with the
+ * blank line that ends it, or all there was where the connection ended
+ * first — read leniently: lines end in LF as well as CRLF, a line that
+ * starts with white space continues the field before it, and a value loses
+ * the spaces and tabs around it and keeps every other byte, control bytes
+ * among them.
+ *
+ * And no more leniently than that, since what the runtime's parser refused
+ * comes here: null, a network error, for a NUL anywhere (RFC 9110, 5.5), a
+ * CR that ends no line (RFC 9112, 2.2), a line that ends otherwise than the
+ * status line does, a status line with anything but one space either side
+ * of its code, white space before the first field, and a field line with no
+ * colon or a name that is no token. Each was llhttp's network error before
+ * this reader took over, and WPT's h1-parsing tests hold a browser to it.
  */
 export function parseResponseHead(text: string): LenientHead | null {
-  const lines = text.split(/\r?\n/);
-  const status = /^HTTP\/\d(?:\.\d)?[ \t]+(\d{1,3})(?:[ \t]+(.*)|[ \t]*)$/.exec(
-    lines[0] ?? '',
-  );
+  if (text.includes('\0')) return null;
+  const first = text.indexOf('\n');
+  const crlf = first > 0 && text[first - 1] === '\r';
+  if (crlf ? /\r(?!\n)|(?<!\r)\n/.test(text) : text.includes('\r')) {
+    return null;
+  }
+  const lines = text.split(crlf ? '\r\n' : '\n');
+  const status = /^HTTP\/\d(?:\.\d)? (\d{1,3})(?: (.*))?$/.exec(lines[0] ?? '');
   if (!status) return null;
   const fields: [string, string][] = [];
   for (const line of lines.slice(1)) {
-    if (line === '') continue;
-    if ((line[0] === ' ' || line[0] === '\t') && fields.length) {
+    if (line === '') break;
+    if (line[0] === ' ' || line[0] === '\t') {
+      if (!fields.length) return null;
       const last = fields[fields.length - 1]!;
       last[1] = (last[1] + ' ' + line.replace(/^[ \t]+|[ \t]+$/g, '')).replace(
         /^[ \t]+|[ \t]+$/g,
@@ -161,9 +175,9 @@ export function parseResponseHead(text: string): LenientHead | null {
       continue;
     }
     const colon = line.indexOf(':');
-    if (colon <= 0) continue;
+    if (colon <= 0) return null;
     const name = line.slice(0, colon);
-    if (!TOKEN.test(name)) continue;
+    if (!TOKEN.test(name)) return null;
     fields.push([
       name.toLowerCase(),
       line.slice(colon + 1).replace(/^[ \t]+|[ \t]+$/g, ''),
@@ -542,8 +556,9 @@ async function exchange(
         if (headText.length > 256 * 1024) fail(networkError('head too long'));
         return;
       }
+      // with the blank line, whose line ends are the head's as well
       const parsed = parseResponseHead(
-        end ? headText.slice(0, end.head) : headText,
+        end ? headText.slice(0, end.body) : headText,
       );
       if (!parsed) {
         fail(networkError('not an HTTP response'));

@@ -73,6 +73,34 @@ async function run(job: SyncJob): Promise<SyncAnswer> {
   }
 }
 
+/**
+ * An answer to the page, its bytes moved where they are a buffer of their
+ * own and copied first where they are not: a body read in one piece may be
+ * a view on Node's shared pool, which no `postMessage` moves, and the lenient
+ * reader's is (`lenient-http.ts`). The throw, in a promise nobody waited on,
+ * sent nothing, and the page slept until its timeout, holding every request
+ * after it. Whatever else fails is answered as a failure, never not at all.
+ */
+function send(answer: SyncAnswer): void {
+  try {
+    let bytes = answer.answer?.bytes;
+    if (
+      bytes &&
+      (bytes.byteOffset !== 0 || bytes.byteLength !== bytes.buffer.byteLength)
+    ) {
+      // a copy: `Buffer`'s `slice` is a view on the same pool
+      bytes = new Uint8Array(bytes);
+      answer = { ...answer, answer: { ...answer.answer!, bytes } };
+    }
+    port.postMessage(answer, bytes ? [bytes.buffer as ArrayBuffer] : []);
+  } catch (error) {
+    port.postMessage({
+      id: answer.id,
+      failed: String((error as Error)?.message ?? error),
+    });
+  }
+}
+
 port.on('message', (message: unknown) => {
   const m = message as SyncJob | { abort: number };
   if ('abort' in m) {
@@ -81,8 +109,7 @@ port.on('message', (message: unknown) => {
   }
   void run(m).then((answer) => {
     if (running?.id === answer.id) running = null;
-    const bytes = answer.answer?.bytes;
-    port.postMessage(answer, bytes ? [bytes.buffer as ArrayBuffer] : []);
+    send(answer);
     Atomics.store(word, 0, answer.id);
     Atomics.notify(word, 0);
   });

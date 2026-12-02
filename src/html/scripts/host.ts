@@ -4881,6 +4881,14 @@ export class DomHost {
     if (told && !this._disposed) this._frameDone(frame);
   }
 
+  /** A frame's document of a realm of its own telling its `pageshow`,
+   *  after its frame's `load` and before it is completely loaded. */
+  frameShowing(frame: Element, on: boolean): void {
+    if (on) this._framesShowing.add(frame);
+    else this._framesShowing.delete(frame);
+  }
+  private _framesShowing = new Set<Element>();
+
   /** The frames whose document is on its way, which hold the page's own
    *  `load` until theirs (HTML 7.4.5, "delay the load event"). */
   private _framesLoading = new Set<Element>();
@@ -13437,13 +13445,20 @@ export class DomHost {
    * of the joint history, as the frame's own navigation would be
    * (`frameStepped`), since no session here sees the push (HTML 7.4.2.2,
    * "navigate": a push, but from the initial `about:blank`, and a replace
-   * where the address is the one it shows and of this document's origin).
+   * where the address is the one it shows and of this document's origin,
+   * or where the document it shows has not completely loaded).
    */
   private _attributeStep(frame: Element): void {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return;
     const doc = this._frames.get(frame);
     if (!doc || !this.entries || this._initialBlank.has(doc)) return;
     if (!this._s.realms.has(doc) && this._reaches(frame)) return;
+    // and one whose document has not completely loaded yet, through its
+    // `load` and its `pageshow`, is a replace, as every browser has it (WPT's
+    // replace-before-load)
+    if (this._framesLoading.has(frame) || this._framesShowing.has(frame)) {
+      return;
+    }
     const raw = (frame.attribs.src ?? '').trim();
     if (/^javascript:/i.test(raw)) return;
     const to =
