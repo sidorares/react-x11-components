@@ -14874,6 +14874,34 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test("an input's value goes through a change of its type as its value modes say", async () => {
+  // HTML 4.10.5, "the type attribute changes state" (WPT's
+  // type-change-text-to-file-to-text and type-change-state)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function make(attr) { var i = document.createElement("input");' +
+      '  if (attr !== undefined) i.setAttribute("value", attr); return i; }' +
+      'var r = [];' +
+      // to a file's and back: the attribute's, the field clean
+      'var a = make(); a.value = "foo"; a.type = "file"; a.type = "text"; r.push(a.value);' +
+      'var b = make("bar"); b.value = "foo"; b.type = "file"; b.type = "text"; r.push(b.value);' +
+      'var c = make(); c.value = "foo"; c.type = "file"; c.type = "text";' +
+      '  c.setAttribute("value", "baz"); r.push(c.value);' +
+      // to a default mode: kept in the attribute
+      'var d = make(); d.value = "kept"; d.type = "hidden";' +
+      '  r.push(d.getAttribute("value"), d.value);' +
+      // between two fields: as it was
+      'var e = make(); e.value = "same"; e.type = "search"; r.push(e.value);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    JSON.stringify(['', 'bar', 'baz', 'kept', 'kept', 'same']),
+  );
+});
+
 metric(
   'a submit handler fills a field that is then sent, and one that cancels sends nothing',
   async () => {

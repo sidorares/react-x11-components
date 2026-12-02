@@ -16248,9 +16248,22 @@ export function installDom(
         super._setAttr(n, value);
         return;
       }
+      const before = valueModeOf(this.type);
+      const was = before === 'value' ? this.value : '';
       const wasBox = BOX_TYPES.has(this.type);
       const checked = wasBox ? this.checked : this._checkedness;
       super._setAttr(n, value);
+      // its value through the change of its value mode (HTML 4.10.5, "the
+      // type attribute changes state"): kept in the attribute where it
+      // comes to a default mode, no file where it comes to a file's, and
+      // the attribute's, the field clean, where it comes back to a field's
+      const after = valueModeOf(this.type);
+      if (before !== after) {
+        if (before === 'value' && was !== '' && after !== 'filename') {
+          super._setAttr('value', was);
+        } else if (after === 'filename') call('setFiles', this._id, '[]');
+        else if (after === 'value') call('cleanValue', this._id);
+      }
       if (wasBox === BOX_TYPES.has(this.type)) return;
       this._checkedness = wasBox ? checked : undefined;
       if (!wasBox && checked !== undefined) {
@@ -16481,6 +16494,15 @@ export function installDom(
     'reset',
     'button',
   ]);
+  /** An input type's value mode (HTML 4.10.5.4). */
+  const valueModeOf = (type: string): string =>
+    type === 'checkbox' || type === 'radio'
+      ? 'default/on'
+      : DEFAULT_MODE.has(type)
+        ? 'default'
+        : type === 'file'
+          ? 'filename'
+          : 'value';
   const INPUT_TYPES = new Set([
     'hidden',
     'text',

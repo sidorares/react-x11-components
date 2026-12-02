@@ -312,6 +312,7 @@ import {
   checkedDefault,
   controlChange,
   controlsMoved,
+  forgetValue,
   indeterminateSet,
   isDisabled,
   markFormAssociated,
@@ -10584,6 +10585,13 @@ export class DomHost {
       }
       case 'willValidate':
         return validated(this._element(a));
+      // a field's value its markup's again, as its type comes back to a
+      // value mode (HTML 4.10.5)
+      case 'cleanValue': {
+        const el = this._element(a);
+        if (forgetValue(el)) this._tell(el, controlChange(el));
+        return null;
+      }
       case 'customValidity': {
         const el = this._element(a);
         if (setCustomError(el, text(b))) this._tell(el, controlChange(el));
