@@ -11171,6 +11171,20 @@ export class Cascade {
     if (own && el.name.length === 6 && isListBox(el)) {
       settleListBox(el, style, this._lineHeightOf(style), this.scale * zoom);
     }
+    // a drop-down at its native look sets its caption on its font's own
+    // line, whatever the page's `line-height`, which computes to `normal`,
+    // as Blink's theme makes it (`LayoutTheme::AdjustMenuListStyle`)
+    if (
+      own &&
+      el.name.length === 6 &&
+      !style.styledControl &&
+      style.appearance !== 'none' &&
+      tagOf(el) === 'select' &&
+      isDropDown(el)
+    ) {
+      style.lineHeight = 'normal';
+      style.lineHeightIsLength = false;
+    }
     // a button is laid out as one, whatever `display` it was given, and
     // so is an input button the page draws (`styledControl`)
     if (
@@ -12453,6 +12467,9 @@ function settleListBox(
   if (style.height !== 'auto' || style.heightKeyword || style.heightSize) {
     return;
   }
+  // as tall as its rows, all of them, where it is sized by its content
+  // (CSS Basic UI 4, 5.1): its `size` says nothing
+  if (style.passive['field-sizing'] === 'content') return;
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 1 ? size : 4;
   const row = Math.max(line, style.fontSize * 1.2) + scale;
@@ -14165,9 +14182,17 @@ function presentationHints(
   if (align) {
     const v = align.toLowerCase();
     const side = v === 'middle' ? 'center' : v;
-    if ((tag === 'img' || tag === 'table') && (v === 'left' || v === 'right')) {
+    // image alignment (HTML 15.4.3): an image's, an image button's and an
+    // embedded object's, a frame's among them
+    const image =
+      tag === 'img' ||
+      tag === 'object' ||
+      tag === 'embed' ||
+      tag === 'iframe' ||
+      (tag === 'input' && attr(el, 'type')?.trim().toLowerCase() === 'image');
+    if ((image || tag === 'table') && (v === 'left' || v === 'right')) {
       push('float', v);
-    } else if (tag === 'img') {
+    } else if (image) {
       // an image's other alignments are its line's
       const va = IMAGE_ALIGN[v];
       if (va) push('vertical-align', va);
@@ -14516,6 +14541,7 @@ const IMAGE_ALIGN: Record<string, string> = {
   texttop: 'text-top',
   middle: 'middle',
   absmiddle: 'middle',
+  abscenter: 'middle',
   center: 'middle',
   bottom: 'baseline',
   baseline: 'baseline',

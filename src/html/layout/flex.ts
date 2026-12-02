@@ -1768,6 +1768,30 @@ function applyItem(
     // one a row of a definite height stretches it to (CSS Flexbox 9.2, 9.8)
     laid.basis = replacedOwn;
     node.setFlexBasis(laid.basis);
+  } else if (row && style.flexBasisKeyword) {
+    // a keyword basis is the size of its content it names along the row,
+    // whatever the item's own width says (CSS Flexbox 7.2.3): `width: 50px;
+    // flex-basis: min-content` was 50 wide (WPT's
+    // `flex-basis-min-content-dynamic-001`, `flex-basis-intrinsics-001`)
+    const room = Math.max(
+      0,
+      containingWidth - box.marginLeft - box.marginRight,
+    );
+    laid.basis = contentSizedWidth(
+      box,
+      ctx,
+      style.flexBasisKeyword,
+      room,
+      containingWidth,
+    );
+    node.setFlexBasis(laid.basis);
+  } else if (
+    !row &&
+    style.flexBasisKeyword &&
+    style.flexBasisKeyword !== 'stretch'
+  ) {
+    // and down a column, its content's height, whatever its own says
+    ownSize(true);
   } else if (style.flexBasis === 'content' || style.flexBasis === AUTO) {
     // Yoga's own
     ownSize(style.flexBasis === 'content');

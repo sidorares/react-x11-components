@@ -2348,6 +2348,37 @@ test('a ::before of display: contents reads as it was written', async () => {
   assert.strictEqual(read('c').float, 'left');
 });
 
+test("a ::first-line's and a ::first-letter's computed style are what their rules give them, as getComputedStyle reads them", async () => {
+  // WPT's css3-modsel-38 and 39: read as the element's own, the letter's
+  // lime was its paragraph's black
+  const { node } = await render(
+    '<style>p{color:#000}' +
+      '#l::first-line{background-color:#00ff00}' +
+      '#t::first-letter{color:#00ff00;font-size:xx-large;display:block;position:absolute}' +
+      '#t::before{content:"T";color:#ff0000}</style>' +
+      '<p id="l">a line</p><p id="t">his paragraph</p><p id="n">none</p>',
+  );
+  const el = view(node);
+  const read = (id: string, which: 'first-line' | 'first-letter') =>
+    el.computedStyle(findById(el.document, id)!, which)!;
+  assert.strictEqual(
+    read('l', 'first-line')['background-color'],
+    'rgb(0, 255, 0)',
+  );
+  assert.strictEqual(read('l', 'first-letter').color, 'rgb(0, 0, 0)');
+  const letter = read('t', 'first-letter');
+  assert.strictEqual(letter.color, 'rgb(0, 255, 0)');
+  // an inline box or a float whatever the rules say (CSS 2.1 5.12.2)
+  assert.strictEqual(letter.display, 'inline');
+  assert.strictEqual(letter.position, 'static');
+  // and one no rule reaches is its element's, inherited
+  assert.strictEqual(
+    read('n', 'first-line')['background-color'],
+    'rgba(0, 0, 0, 0)',
+  );
+  assert.strictEqual(read('n', 'first-letter').color, 'rgb(0, 0, 0)');
+});
+
 metric(
   'an image a ::before of display: contents names is an item, or on the line',
   async () => {
