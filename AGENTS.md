@@ -10776,6 +10776,13 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **An outside marker is no item of a line, so it is combined where it is
+  laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
+  the composition, held as a no-break space, since Blink sets an outside
+  marker's spaces `pre` whatever its style and a space a line ends in is
+  no part of its width. `paintMarker` leaves its cell out and
+  `paintUpright` draws it, so **anything new that draws upright cells
+  outside a line's texts goes through `paintUpright` too**.
 - **`vertical-lr` is laid out as `vertical-rl` and put back across**
   (`reflectFrame`): its lines and blocks moved, each whole and none
   mirrored, to where they are laid out from the other end, so its glyphs
