@@ -7150,6 +7150,14 @@ function wordSpaced(
  * keeps them. Not down a vertical line, where a space is turned and an
  * ideographic space set upright (`uprightItems`), nor in a run set at a
  * half-width alternate (`spacingTrimmed`).
+ *
+ * `break-spaces` treats them as it treats spaces (4.1.3): they take room
+ * at a line's end and a line may break after each, which its own way of
+ * laying out finds of spaces alone (`layoutBreakSpaces`, and a place after
+ * each in `breakOpportunities`), so they are spaces to it too — each run
+ * of them alone, as wide as each is, since a line may break between two.
+ * A run of them took room as a word, and a line broke before the ideograph
+ * it followed (WPT's trailing-ideographic-space-break-spaces-001).
  */
 function hangIdeographic(items: Item[], fonts: FontsLike): void {
   for (let i = 0; i < items.length; i += 1) {
@@ -7159,7 +7167,7 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     const text = run.text;
     if (!text.includes('\u3000') || item.length !== text.length) continue;
     const style = item.box.style;
-    if (style.breakSpaces || style.whiteSpace === 'pre') continue;
+    if (style.whiteSpace === 'pre') continue;
     if (run.features?.halt || run.features?.vhal) continue;
     const face = run as Face;
     const extra =
@@ -7177,8 +7185,11 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     };
     // a space that collapses at a line's end goes (4.1.3), and is no part
     // of what hangs
-    const spaces =
-      style.whiteSpace === 'pre-wrap' ? KEPT_IDEOGRAPHIC : IDEOGRAPHIC_SPACES;
+    const spaces = style.breakSpaces
+      ? BREAK_IDEOGRAPHIC
+      : style.whiteSpace === 'pre-wrap'
+        ? KEPT_IDEOGRAPHIC
+        : IDEOGRAPHIC_SPACES;
     let from = 0;
     for (const m of text.matchAll(spaces)) {
       const start = m.index;
@@ -7212,6 +7223,8 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
 const IDEOGRAPHIC_SPACES = /\u3000(?:[ \u3000]*\u3000)?/g;
 /** And the spaces either side of them, where white space is kept. */
 const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
+/** Ideographic spaces alone, where `break-spaces` breaks after each. */
+const BREAK_IDEOGRAPHIC = /\u3000+/g;
 
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
  *  the Han, Hiragana, Katakana or Bopomofo scripts. */

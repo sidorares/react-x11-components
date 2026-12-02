@@ -2753,7 +2753,10 @@ a run's text for U+3000 reads it before `linesOf` swaps it**, as
 `spacingTrimmed` and `autospaced` do, and what reads hung spaces after it
 asks the mark (`keptAtEnd`), since they hang whatever the white space. And
 **the swap is the engine's alone**: the box's text, which a copy and a
-selection read, keeps the ideographic spaces.
+selection read, keeps the ideographic spaces. `break-spaces` takes them as
+it takes spaces, on the line and a place to break after each, which its
+own way of laying out finds of spaces alone (`layoutBreakSpaces`), so they
+are swapped there too, each run of them apart from the spaces beside it.
 
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
