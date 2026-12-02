@@ -6114,6 +6114,8 @@ after a page still loading is laid out, so `focus()` tells `focusin` and
 the first render that mounts a widget for it hands the focus over. A focus
 sent elsewhere first, or a `blur()`, takes that back. A page goes by what it
 was told: Monaco, told it had the focus, asks for nothing when it is pressed.
+After a `blur()` the document keeps the keys, and a key is told at its body,
+as a browser tells one once the focus is the viewport's.
 
 **A checkbox, a `<select>` and a button's widget tell no `focusin`.** Core's
 widgets take an `onFocus` that replaces their own rather than one beside it,

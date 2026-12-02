@@ -2279,13 +2279,21 @@ function documentInteraction(
       if (el) void (now!.forms.focusControl(el) || now!.stops.focus(el));
     },
     blur: () => {
-      const forms = live.current?.forms;
+      const now = live.current;
+      const forms = now?.forms;
       if (forms?.owed()) {
         forms.letGo();
         return;
       }
       const node = focusedNode(view.current);
-      if (node && owner(node)) node.blur();
+      if (node && owner(node)) {
+        node.blur();
+        // the document keeps the keys, told at its body, as a browser's does
+        // once what had the focus lets it go to the viewport (HTML 6.6.4):
+        // with no focused node core sends a key to the window, past the
+        // page, and an Escape after a `blur()` closed no dialog
+        now?.stops.hold();
+      }
       // and the page hears it before `blur()` returns (HTML 6.6.4, the
       // unfocusing steps), where core's blur is told a microtask later for a
       // move between two fields: a `focus()` straight after it found the
