@@ -12137,8 +12137,14 @@ function positionedIn(
   }
   // what both offsets down and the margins leave of the containing block,
   // and NaN where it has no pair of them, or is aligned in what they leave
+  // A table is not stretched by its insets where its alignment is
+  // `normal`: its automatic size is its content's on both axes (CSS
+  // Position 3, 4.1: a table's is `fit-content`), and `auto` margins
+  // centre it in what they leave, as all three engines have it (WPT's
+  // position-absolute-fit-content-auto-margin); `stretch` says otherwise
+  const fits = box.kind === 'table';
   const between =
-    top !== null && bottom !== null && (!alignY || alignY.stretch)
+    top !== null && bottom !== null && (alignY ? alignY.stretch : !fits)
       ? Math.max(0, cbHeight - top - bottom - box.marginTop - box.marginBottom)
       : NaN;
   // and what a `calc-size()` of `auto` or `stretch` makes of that
@@ -12268,9 +12274,9 @@ function positionedIn(
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
-  } else if (alignX && !alignX.stretch) {
+  } else if (alignX ? !alignX.stretch : fits) {
     // aligned, it is as wide as its content in what its insets leave, which
-    // they do not stretch it to (CSS Position 3, 4.1)
+    // they do not stretch it to (CSS Position 3, 4.1), and so is a table
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
   } else if (
     boxRatio(box) &&
@@ -12698,7 +12704,15 @@ function selfAligned(
     const [ma, mb] = down
       ? [style.marginTop, style.marginBottom]
       : [style.marginLeft, style.marginRight];
-    if (ma === AUTO || mb === AUTO) return null;
+    // `auto` margins take the room the box leaves in what its insets do,
+    // and its alignment none, but it is still sized as its alignment says,
+    // to its content (CSS Position 3, 4.1 and 4.4): `inset: 0; margin:
+    // auto; align-self: start` centres a box as tall as its content, where
+    // it stretched to the insets (WPT's
+    // position-absolute-fit-content-auto-margin)
+    if (ma === AUTO || mb === AUTO) {
+      along = ma === AUTO && mb === AUTO ? 0.5 : ma === AUTO ? 1 : 0;
+    }
   }
   let a = start ?? 0;
   let b = end ?? 0;

@@ -11313,7 +11313,10 @@ widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
 colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read. The other controls are core's components, which keep their focus
+not read.
+Its `text-indent` starts its line that far in, at its start side, as that
+much padding there would, which is how the engines draw it; a negative one,
+a page hiding the text, is left as it is. The other controls are core's components, which keep their focus
 to themselves and draw their own ring: a `<select>`, a checkbox, a radio or
 an `<input type=submit>` is never `:focus`. Focus moving restyles what it reaches
 where it is, as a hover does ([Performance](#performance)) — a click into a search field is no

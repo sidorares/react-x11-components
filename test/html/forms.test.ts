@@ -768,6 +768,55 @@ test("a checkbox's native look takes none of the page's padding or border", asyn
   );
 });
 
+test("a text field's text-indent starts its widget that far in, at its start side", async () => {
+  // WPT's input-text-indent: the field set as one with that much padding
+  // at its start, as the engines draw it
+  const { node } = await render(
+    '<style>input{box-sizing:border-box;width:150px;border:1px solid;' +
+      'padding:0;margin:0}</style>' +
+      '<div><input id="plain" value="XXX"></div>' +
+      '<div><input id="on" value="XXX" style="text-indent:10px"></div>' +
+      '<div><input id="pct" value="XXX" style="text-indent:10%"></div>' +
+      '<div dir="rtl"><input id="rtl" value="XXX" style="text-indent:10px"></div>' +
+      '<div dir="rtl"><input id="rtlPlain" value="XXX"></div>' +
+      '<div><input id="out" value="XXX" style="text-indent:-99px"></div>',
+  );
+  const el = view(node);
+  const rects = (
+    el as unknown as {
+      _controls: {
+        element: { attribs: Record<string, string> };
+        bare?: { x: number; width: number } | null;
+      }[];
+    }
+  )._controls;
+  const bare = (id: string) =>
+    rects.find((r) => r.element.attribs.id === id)!.bare!;
+  const plain = bare('plain');
+  assert.deepEqual(
+    [bare('on').x - plain.x, plain.width - bare('on').width],
+    [10, 10],
+    'in by its indent',
+  );
+  assert.ok(
+    Math.abs(plain.width - bare('pct').width - plain.width / 10) < 1e-6,
+    'a percentage of its width',
+  );
+  assert.deepEqual(
+    [
+      bare('rtl').x - bare('rtlPlain').x,
+      bare('rtlPlain').width - bare('rtl').width,
+    ],
+    [0, 10],
+    'from its right where it runs right to left',
+  );
+  assert.deepEqual(
+    [bare('out').x, bare('out').width],
+    [plain.x, plain.width],
+    'and a negative one left as it is',
+  );
+});
+
 test("a field set to appearance: none is the page's to draw", async () => {
   // `appearance: none` says a field's native look is off whether or not
   // the page gave it a border or a background — and it is how a design
