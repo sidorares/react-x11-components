@@ -2408,7 +2408,18 @@ navigation to another document that nothing kept. A form's submission is
 planned as a task, as a browser plans it, and fires `navigate` there —
 its submitter or the form the `sourceElement`, a POST's entries the
 `formData`, a GET's URL the action with the entries for its query — and
-the host submits it only where the page let it go. An address assigned, or
+the host submits it only where the page let it go.
+A submission planned for a navigable takes the place of one planned for it
+before, from any form, and so does its navigation to another document by
+anything else: a `location` set after a `submit()` aimed at a frame is where
+the frame goes, and one form aimed at three frames in turn navigates all
+three, as in every engine.
+Inside a click on a form's control, or its `requestSubmit()`, the last
+submission made is the one that goes, as the click ends, so a `submit()` in a
+submit button's click handler gives way to the button's own, whatever frame
+each is aimed at; and a box a click listener made a submit button submits
+its form as one.
+An address assigned, or
 a form submitted by a script, while the document is not completely loaded
 — its `load` not yet told — replaces its entry, as HTML's navigate has it
 with no user activation. `navigation.transition` is the
@@ -4640,6 +4651,12 @@ the widget. The rest of what applies to a `::first-line`, and so to a
 shadow — is not drawn: core's `<textinput>` lays the hint out in the style
 it lays the value out in, and takes nothing else for it, so a rule that
 sets them sets the hint in the field's own font.
+A text area's `scrollWidth` and `scrollHeight` are what it holds: its
+lines, or its hint's, wrapped at its width where they wrap, and a line
+where it holds nothing, so one a page made a pixel tall still scrolls a
+line, and a hint of ten lines in a box of two scrolls.
+A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
+past a text area's side, and a field's scrolls nothing.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -11296,7 +11313,10 @@ widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
 colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read. The other controls are core's components, which keep their focus
+not read.
+Its `text-indent` starts its line that far in, at its start side, as that
+much padding there would, which is how the engines draw it; a negative one,
+a page hiding the text, is left as it is. The other controls are core's components, which keep their focus
 to themselves and draw their own ring: a `<select>`, a checkbox, a radio or
 an `<input type=submit>` is never `:focus`. Focus moving restyles what it reaches
 where it is, as a hover does ([Performance](#performance)) — a click into a search field is no

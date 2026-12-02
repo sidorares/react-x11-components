@@ -17740,36 +17740,45 @@ export function installDom(
         }
       }
       if (firingSubmission.has(this)) return;
-      const id = submitter ? idOf(submitter) : 0;
-      firingSubmission.add(this);
-      let go: boolean;
+      // what its `submit` listeners submit gives way to its own submission
+      const held = holdSubmissions(this);
       try {
-        // each control that is not valid is told so first, in tree order
-        // (HTML 4.10.21.3, "interactively validate the constraints"), and
-        // the host then shows the user what is wrong
-        const validating =
-          !this.hasAttribute('novalidate') &&
-          !submitter?.hasAttribute?.('formnovalidate');
-        let wrong = false;
-        if (validating) {
-          for (const el of Array.from(this.elements as Any[])) {
-            if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
-              wrong = true;
+        const id = submitter ? idOf(submitter) : 0;
+        firingSubmission.add(this);
+        let go: boolean;
+        try {
+          // each control that is not valid is told so first, in tree order
+          // (HTML 4.10.21.3, "interactively validate the constraints"), and
+          // the host then shows the user what is wrong
+          const validating =
+            !this.hasAttribute('novalidate') &&
+            !submitter?.hasAttribute?.('formnovalidate');
+          let wrong = false;
+          if (validating) {
+            for (const el of Array.from(this.elements as Any[])) {
+              if (
+                typeof el.checkValidity === 'function' &&
+                !el.checkValidity()
+              ) {
+                wrong = true;
+              }
             }
           }
+          if (!call('validate', this._id, id, true) || wrong) return;
+          const ev = new SubmitEvent('submit', {
+            bubbles: true,
+            cancelable: true,
+            submitter: submitter ?? null,
+          });
+          ev.isTrusted = true;
+          go = dispatch(this, ev);
+        } finally {
+          firingSubmission.delete(this);
         }
-        if (!call('validate', this._id, id, true) || wrong) return;
-        const ev = new SubmitEvent('submit', {
-          bubbles: true,
-          cancelable: true,
-          submitter: submitter ?? null,
-        });
-        ev.isTrusted = true;
-        go = dispatch(this, ev);
+        if (go) submitForm(this, submitter ?? null, false);
       } finally {
-        firingSubmission.delete(this);
+        releaseSubmissions(held);
       }
-      if (go) submitForm(this, submitter ?? null, false);
     }
     reset(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
@@ -26114,8 +26123,12 @@ export function installDom(
       const c = text[i];
       if (c === '\\') i += 1;
       else if (c === '"' || c === "'") {
-        const end = text.indexOf(c, i + 1);
-        if (end < 0) return -1;
+        // to its closing quote, past what a backslash escapes
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        if (end >= text.length) return -1;
         i = end;
       } else if (c === '(' || c === '[') depth += 1;
       else if (c === ')' || c === ']') depth -= 1;
@@ -26579,16 +26592,65 @@ export function installDom(
     const v = text.replace(/\s+/g, '').toLowerCase();
     if (v === 'even') return '2n';
     if (v === 'odd') return '2n+1';
+    // each term an integer an engine holds, clamped to 32 bits as Chrome and
+    // WebKit clamp it (WPT's nth-child-large-anplusb-clamp)
+    const int = (n: number): number =>
+      Math.max(-2147483648, Math.min(2147483647, n));
     const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(v);
     if (m) {
-      const a =
-        m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : Number(m[1]);
-      const b = m[2] ? Number(m[2]) : 0;
+      const a = int(
+        m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : Number(m[1]),
+      );
+      const b = int(m[2] ? Number(m[2]) : 0);
       if (a === 0) return String(b);
       const an = a === 1 ? 'n' : a === -1 ? '-n' : `${a}n`;
       return b > 0 ? `${an}+${b}` : b < 0 ? `${an}${b}` : an;
     }
-    return /^[+-]?\d+$/.test(v) ? String(Number(v)) : null;
+    return /^[+-]?\d+$/.test(v) ? String(int(Number(v))) : null;
+  };
+  /** A selector's text with its comments made what they are, a separator
+   *  (CSS Syntax 3, 4.3.2), past strings. */
+  const withoutComments = (text: string): string => {
+    if (!text.includes('/*')) return text;
+    let out = '';
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (c === '\\') {
+        out += c + (text[i + 1] ?? '');
+        i += 1;
+      } else if (c === '"' || c === "'") {
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        out += text.slice(i, end + 1);
+        i = end;
+      } else if (c === '/' && text[i + 1] === '*') {
+        const close = text.indexOf('*/', i + 2);
+        out += ' ';
+        i = close < 0 ? text.length : close + 1;
+      } else out += c;
+    }
+    return out;
+  };
+  /** An attribute selector as CSSOM serializes it (6.6.4): its name, its
+   *  matcher and its value as a string in double quotes, and a case flag
+   *  after a space. One that reads as none is left as written. */
+  const attributeSelectorText = (text: string): string => {
+    const m =
+      /^\[\s*((?:[\w-]*|\*)\|(?!=))?\s*((?:[^\s~|^$*=\]\\]|\\.)+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^\s\]"'\\]|\\.)+)\s*([a-zA-Z])?\s*)?\]$/.exec(
+        text,
+      );
+    if (!m) return text;
+    const [, ns = '', name, matcher, value, flag] = m;
+    if (!matcher) return `[${ns}${name}]`;
+    const inner =
+      value[0] === '"'
+        ? value.slice(1, -1)
+        : value[0] === "'"
+          ? value.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')
+          : value;
+    return `[${ns}${name}${matcher}"${inner}"${flag ? ` ${flag.toLowerCase()}` : ''}]`;
   };
   /**
    * A selector as CSSOM serializes it (6.6.4): a type's namespace left off
@@ -26603,15 +26665,21 @@ export function installDom(
   const serializeSelector = (text: string, sheet: Any): string => {
     const ns = sheetNamespaces(sheet);
     const kept: string[] = [];
-    let v = text
+    const keep = (part: string): string => {
+      kept.push(part);
+      return `\u0000${kept.length - 1}\u0000`;
+    };
+    let v = withoutComments(text)
       .trim()
       .replace(
-        /\[[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|::view-transition-[\w-]+\([^()]*\)/gi,
-        (m) => {
-          // an attribute in no namespace written `[|a]` is `[a]`
-          kept.push(m.replace(/^\[\s*\|(?!=)/, '['));
-          return `\u0000${kept.length - 1}\u0000`;
-        },
+        /\[(?:[^\]"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|::view-transition-[\w-]+\([^()]*\)/gi,
+        (m) =>
+          keep(
+            m[0] === '['
+              ? // an attribute in no namespace written `[|a]` is `[a]`
+                attributeSelectorText(m.replace(/^\[\s*\|(?!=)/, '['))
+              : m,
+          ),
       );
     const start = '(^|[\\s>+~,(])';
     v = v.replace(
@@ -26638,13 +26706,22 @@ export function installDom(
         const [first, ...rest] = arg.split(/\s+of\s+/i);
         const canon = anPlusB(first);
         if (canon === null) return all;
-        return `:${name.toLowerCase()}(${canon}${rest.length ? ` of ${rest.join(' of ')}` : ''})`;
+        // kept from the combinators' spacing, whose `+` is none of them
+        return keep(
+          `:${name.toLowerCase()}(${canon}${rest.length ? ` of ${rest.join(' of ')}` : ''})`,
+        );
       },
     );
-    v = v.replace(
-      /:(lang|not|is|where|has|dir|host|host-context)\(\s*([^()]*?)\s*\)/gi,
-      (_, name: string, arg: string) => `:${name}(${arg})`,
-    );
+    // a combinator with a space either side and a list's comma with one
+    // after it, inside a pseudo-class as at the top (6.6.4), and no space
+    // just inside its brackets
+    v = v
+      .replace(/\s*(?<!\\)([>+~])\s*/g, ' $1 ')
+      .replace(/\s*(?<!\\),\s*/g, ', ')
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+      .trim();
     return v.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]);
   };
   /** A selector list's selectors, at the commas no bracket or string
@@ -26749,7 +26826,7 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = str(v).trim();
+      const given = withoutComments(str(v)).trim();
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type
       if (!given || /[{};]/.test(given) || /(^|[\s>+~,])-?\d/.test(given)) {
@@ -28082,6 +28159,8 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@layer` names its layers as it may (`layerPreludeValid`)
+    (/^@layer(?![\w-])/i.test(text) && !layerPreludeValid(text)) ||
     // an `@scope` has a start, an end, or both, each a list of selectors
     // with no pseudo-element (CSS Cascade 6, 2.5), and a block: asked as
     // one nested in a style rule would be, which may start relative to it,
@@ -28091,18 +28170,51 @@ export function installDom(
         JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
           null));
   /** `@layer name { … }` as a grouping rule so nested `@view-transition`
-   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). A statement
-   *  `@layer a, b;` has no block and an empty list. */
+   *  (and the rest) are in `cssRules` (CSS Cascade 5, 3.1). */
   class CSSLayerBlockRule extends CSSGroupingRule {
     get name(): string {
-      return preludeOf(this._text)
-        .replace(/^@(?:-[a-z]+-)?layer\s*/i, '')
-        .trim();
+      return layerNamesOf(this._text)[0] ?? '';
     }
     override _prelude(): string {
       return this.name ? `@layer ${this.name}` : '@layer';
     }
   }
+  /** `@layer a, b;` (CSS Cascade 5, 7.2): the layers it names, in order,
+   *  and its text as CSSOM serializes it. */
+  class CSSLayerStatementRule extends CSSRule {
+    _names: readonly string[] | null = null;
+    _namesOf = '';
+    get nameList(): readonly string[] {
+      if (!this._names || this._namesOf !== this._text) {
+        this._names = Object.freeze(layerNamesOf(this._text));
+        this._namesOf = this._text;
+      }
+      return this._names;
+    }
+    override get cssText(): string {
+      return `@layer ${this.nameList.join(', ')};`;
+    }
+    override set cssText(_v: Any) {}
+  }
+  /** The names an `@layer`'s prelude lists, each as written, its white
+   *  space taken off. */
+  const layerNamesOf = (text: string): string[] => {
+    const prelude = preludeOf(text)
+      .replace(/^@(?:-[a-z]+-)?layer/i, '')
+      .trim();
+    return prelude ? prelude.split(',').map((name) => name.trim()) : [];
+  };
+  /** A layer's name (CSS Cascade 5, 6.4.2): identifiers joined by dots,
+   *  with nothing between them. */
+  const LAYER_NAME =
+    /^(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*(?:\.(?:-?(?:[a-zA-Z_\u0080-\uffff]|\\[\s\S])|--)(?:[\w\u0080-\uffff-]|\\[\s\S])*)*$/;
+  /** Whether an `@layer` names what it may: one layer or none for a block,
+   *  one or more for a statement, each a layer's name (CSS Cascade 5, 6.4). */
+  const layerPreludeValid = (text: string): boolean => {
+    const names = layerNamesOf(text);
+    if (!names.every((name) => LAYER_NAME.test(name))) return false;
+    return blockStart(text) >= 0 ? names.length <= 1 : names.length >= 1;
+  };
   /** `@starting-style { … }` (CSS Transitions 2, 3.1), which holds the
    *  rules a starting style is cascaded from, and serializes as a grouping
    *  rule does (CSSOM 6.4.2). */
@@ -28203,7 +28315,11 @@ export function installDom(
     }
     const at = /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text);
     const kind = at ? at[1].toLowerCase() : '';
-    const Rule = RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule);
+    // `@layer` with no block is a statement of the layers it names
+    const Rule =
+      kind === 'layer' && blockStart(text) < 0
+        ? CSSLayerStatementRule
+        : (RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule));
     const rule = new Rule(text, sheet);
     if (Rule === CSSRule) rule._type = AT_RULE_TYPES[kind] ?? 0;
     rule._parent = parent;
@@ -28537,7 +28653,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         )
       ) {
@@ -28769,6 +28885,8 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSNamespaceRule,
+    CSSLayerBlockRule,
+    CSSLayerStatementRule,
     CSSScopeRule,
     CSSNestedDeclarations,
   ]) {
@@ -29102,7 +29220,18 @@ export function installDom(
   class HTMLFontElement extends HTMLElement {}
   class HTMLFrameSetElement extends HTMLElement {}
   reflectWindowHandlers(HTMLFrameSetElement.prototype);
-  class HTMLFrameElement extends HTMLElement {}
+  /** A `<frame>` holds a navigable as an `<iframe>` does, and has the
+   *  iframe's `contentDocument` and `contentWindow` (HTML's obsolete
+   *  features, "the frame element"): one outside a frameset among them,
+   *  which a page makes with `createElement`. */
+  class HTMLFrameElement extends HTMLElement {
+    get contentDocument(): Any {
+      return holdsNavigable(this) ? heldDocumentOf(this) : null;
+    }
+    get contentWindow(): Any {
+      return holdsNavigable(this) ? frameProxyOf(this) : null;
+    }
+  }
   class HTMLMarqueeElement extends HTMLElement {
     start(): void {}
     stop(): void {}
@@ -29262,125 +29391,146 @@ export function installDom(
   /** What a click does once it was not cancelled (HTML 6.5.4, activation):
    *  a box ticked before it is asked about and put back after a cancelled
    *  one, a label's click on its control, and the rest — a link followed,
-   *  a button pressed, a summary opening its details — the host's. */
+   *  a button pressed, a summary opening its details — the host's. A click
+   *  on a form's control holds what the form submits until it is over
+   *  (`holdSubmissions`), so its own submission takes the place of one
+   *  its listeners made. */
   const activated = (target: Any, event: Any): boolean => {
-    const input = target instanceof HTMLInputElement ? target : null;
-    const checkable =
-      input &&
-      (input.type === 'checkbox' || input.type === 'radio') &&
-      !isDisabled(input);
-    const was = checkable ? input.checked : false;
-    // a box's click settles it, and a cancelled one leaves it as it was
-    // (HTML 4.10.5.1.15)
-    const mixed = checkable && input.type === 'checkbox' && input.indeterminate;
-    const radioWas: Any[] =
-      checkable && input.type === 'radio' && input.name
-        ? (Array.from(
-            document.querySelectorAll(
-              `input[type=radio][name="${cssEscape(input.name)}"]`,
-            ),
-          ).filter((r: Any) => r.checked && r.form === input.form) as Any[])
-        : [];
-    if (checkable) {
-      if (input.type === 'checkbox') {
-        input.indeterminate = false;
-        input.checked = !was;
-      } else input.checked = true;
-    }
-    const go = dispatch(target, event);
-    if (checkable) {
-      if (!go) {
-        input.checked = was;
-        if (mixed) input.indeterminate = true;
-        for (const r of radioWas) r.checked = true;
-      } else if (input.type === 'checkbox' || !was) {
-        const ev = new InputEvent('input', { bubbles: true, composed: true });
-        ev.isTrusted = true;
-        dispatch(input, ev);
-        const change = new Event('change', { bubbles: true });
-        change.isTrusted = true;
-        dispatch(input, change);
+    // inline, with no frame of its own, which would stand between a page's
+    // listener and the page's `click()` in an error's stack
+    const held = holdSubmissions(
+      target instanceof HTMLInputElement || target instanceof HTMLButtonElement
+        ? target.form
+        : null,
+    );
+    try {
+      const input = target instanceof HTMLInputElement ? target : null;
+      const checkable =
+        input &&
+        (input.type === 'checkbox' || input.type === 'radio') &&
+        !isDisabled(input);
+      const was = checkable ? input.checked : false;
+      // a box's click settles it, and a cancelled one leaves it as it was
+      // (HTML 4.10.5.1.15)
+      const mixed =
+        checkable && input.type === 'checkbox' && input.indeterminate;
+      const radioWas: Any[] =
+        checkable && input.type === 'radio' && input.name
+          ? (Array.from(
+              document.querySelectorAll(
+                `input[type=radio][name="${cssEscape(input.name)}"]`,
+              ),
+            ).filter((r: Any) => r.checked && r.form === input.form) as Any[])
+          : [];
+      if (checkable) {
+        if (input.type === 'checkbox') {
+          input.indeterminate = false;
+          input.checked = !was;
+        } else input.checked = true;
       }
-      return go;
-    }
-    if (!go) return false;
-    popoverActivation(target);
-    // a file input's picker, with a user's press or key behind it (HTML
-    // 6.5.5, "show the picker, if applicable"): what a page's own button
-    // calls `click()` for
-    if (input?.type === 'file') {
-      if (!isDisabled(input) && hasTransientActivation()) {
-        call('pickFiles', input._id);
-      }
-      return true;
-    }
-    // a submit button submits its form and a reset button resets it
-    // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
-    // moment ago is none `<Html>` has drawn yet
-    const role =
-      target instanceof HTMLButtonElement ||
-      (target instanceof HTMLInputElement &&
-        ['submit', 'image', 'reset'].includes(target.type))
-        ? target.type
-        : '';
-    if (role && !isDisabled(target)) {
-      const form = target.form;
-      if (form && role === 'reset') form.reset();
-      else if (form && role !== 'button') {
-        if (form.noValidate || target.hasAttribute('formnovalidate')) {
-          if (!firingSubmission.has(form)) {
-            const ev = new SubmitEvent('submit', {
-              bubbles: true,
-              cancelable: true,
-              submitter: target,
-            });
-            ev.isTrusted = true;
-            firingSubmission.add(form);
-            let go: boolean;
-            try {
-              go = dispatch(form, ev);
-            } finally {
-              firingSubmission.delete(form);
-            }
-            if (go) submitForm(form, target, false);
-          }
-        } else form.requestSubmit(target);
-      }
-      return true;
-    }
-    // the element whose activation it is: the target, or the nearest
-    // element around it that has one
-    for (let at: Any = target; at instanceof Element; at = at.parentNode) {
-      if (at instanceof HTMLLabelElement) {
-        const control = at.control;
-        if (control && control !== target && !control.contains(target)) {
-          control.click();
-          control.focus?.();
+      const go = dispatch(target, event);
+      // a box a listener made something else activates as what it is now
+      // (HTML 4.10.5.5: an input's activation behavior is its state's as it
+      // runs), a submit button submitting its form, and is no box's to tell
+      // of a change
+      const stillCheckable =
+        checkable && (input.type === 'checkbox' || input.type === 'radio');
+      if (checkable && (!go || stillCheckable)) {
+        if (!go) {
+          input.checked = was;
+          if (mixed) input.indeterminate = true;
+          for (const r of radioWas) r.checked = true;
+        } else if (input.type === 'checkbox' || !was) {
+          const ev = new InputEvent('input', { bubbles: true, composed: true });
+          ev.isTrusted = true;
+          dispatch(input, ev);
+          const change = new Event('change', { bubbles: true });
+          change.isTrusted = true;
+          dispatch(input, change);
         }
-        break;
+        return go;
       }
-      if (
-        (at instanceof HTMLAnchorElement ||
+      if (!go) return false;
+      popoverActivation(target);
+      // a file input's picker, with a user's press or key behind it (HTML
+      // 6.5.5, "show the picker, if applicable"): what a page's own button
+      // calls `click()` for
+      if (input?.type === 'file') {
+        if (!isDisabled(input) && hasTransientActivation()) {
+          call('pickFiles', input._id);
+        }
+        return true;
+      }
+      // a submit button submits its form and a reset button resets it
+      // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
+      // moment ago is none `<Html>` has drawn yet
+      const role =
+        target instanceof HTMLButtonElement ||
+        (target instanceof HTMLInputElement &&
+          ['submit', 'image', 'reset'].includes(target.type))
+          ? target.type
+          : '';
+      if (role && !isDisabled(target)) {
+        const form = target.form;
+        if (form && role === 'reset') form.reset();
+        else if (form && role !== 'button') {
+          if (form.noValidate || target.hasAttribute('formnovalidate')) {
+            if (!firingSubmission.has(form)) {
+              const ev = new SubmitEvent('submit', {
+                bubbles: true,
+                cancelable: true,
+                submitter: target,
+              });
+              ev.isTrusted = true;
+              firingSubmission.add(form);
+              let go: boolean;
+              try {
+                go = dispatch(form, ev);
+              } finally {
+                firingSubmission.delete(form);
+              }
+              if (go) submitForm(form, target, false);
+            }
+          } else form.requestSubmit(target);
+        }
+        return true;
+      }
+      // the element whose activation it is: the target, or the nearest
+      // element around it that has one
+      for (let at: Any = target; at instanceof Element; at = at.parentNode) {
+        if (at instanceof HTMLLabelElement) {
+          const control = at.control;
+          if (control && control !== target && !control.contains(target)) {
+            control.click();
+            control.focus?.();
+          }
+          break;
+        }
+        if (
+          (at instanceof HTMLAnchorElement ||
+            at instanceof HTMLAreaElement ||
+            at instanceof SVGAElement ||
+            at instanceof MathMLAnchorElement) &&
+          !followLink(at, false)
+        ) {
+          break;
+        }
+        if (call('activate', at._id)) break;
+        if (
+          at instanceof HTMLAnchorElement ||
           at instanceof HTMLAreaElement ||
           at instanceof SVGAElement ||
-          at instanceof MathMLAnchorElement) &&
-        !followLink(at, false)
-      ) {
-        break;
+          at instanceof MathMLAnchorElement ||
+          at instanceof HTMLButtonElement ||
+          at instanceof HTMLInputElement
+        ) {
+          break;
+        }
       }
-      if (call('activate', at._id)) break;
-      if (
-        at instanceof HTMLAnchorElement ||
-        at instanceof HTMLAreaElement ||
-        at instanceof SVGAElement ||
-        at instanceof MathMLAnchorElement ||
-        at instanceof HTMLButtonElement ||
-        at instanceof HTMLInputElement
-      ) {
-        break;
-      }
+      return true;
+    } finally {
+      releaseSubmissions(held);
     }
-    return true;
   };
 
   // --- the document's fonts -------------------------------------------------------
@@ -35411,10 +35561,24 @@ export function installDom(
    * the stream it is, and the `Content-Type` it implies, or null — text's
    * and a form's are theirs, a `Blob`'s its type, a buffer's none.
    */
+  /** Whether a body is a shared memory or a view of one, which no
+   *  `BufferSource` without `[AllowShared]` takes (Web IDL 3.2.24): asked by
+   *  its tag, since `SharedArrayBuffer` may be no global here. */
+  const sharedBody = (init: Any): boolean =>
+    typeof init === 'object' &&
+    init !== null &&
+    Object.prototype.toString.call(
+      ArrayBuffer.isView(init) ? init.buffer : init,
+    ) === '[object SharedArrayBuffer]';
   const extractBody = (
     init: Any,
     on = "Failed to construct 'Response'",
   ): { bytes: Uint8Array | null; stream: Any; type: string | null } => {
+    if (sharedBody(init)) {
+      throw new TypeError(
+        `${on}: The provided ArrayBufferView value must not be shared.`,
+      );
+    }
     if (init instanceof ReadableStream) {
       // a stream a reader holds, or one read from, is no body (Fetch 5,
       // "extract a body")
@@ -37281,6 +37445,15 @@ export function installDom(
       this._headers.append(name, value);
     }
     send(body: Any = null): void {
+      // the body as Web IDL converts it to `(Document or
+      // XMLHttpRequestBodyInit)?`, before any step: no shared memory, and a
+      // stream, which is in no member of the union, is a string
+      if (sharedBody(body)) {
+        throw new TypeError(
+          "Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
+        );
+      }
+      if (body instanceof ReadableStream) body = str(body);
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
           "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.",
@@ -37303,14 +37476,11 @@ export function installDom(
         headers.append(name, value);
       }
       if (!bodyless && body !== null && body !== undefined) {
-        if (body instanceof ReadableStream) sending = body;
-        else {
-          const extracted =
-            documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
-          sending = extracted.bytes ?? new Uint8Array(0);
-          length = sending.length;
-          bodyContentType(headers, body, extracted.type);
-        }
+        const extracted =
+          documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
+        sending = extracted.bytes ?? new Uint8Array(0);
+        length = sending.length;
+        bodyContentType(headers, body, extracted.type);
       }
       // whether the upload object is listened to is decided as the request
       // is sent, and a listener added later hears nothing of it (XHR 3.6.6,
@@ -37622,16 +37792,30 @@ export function installDom(
       }
     }
     getResponseHeader(name: Any): string | null {
+      // a `ByteString` (Web IDL 3.2.10), and then looked for in the header
+      // list, where a name no header can have is found nowhere (XHR 3.6.7)
+      const wanted = str(name);
+      if (/[^\u0000-\u00ff]/.test(wanted)) {
+        throw new TypeError(
+          "Failed to execute 'getResponseHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point.",
+        );
+      }
       if (this.readyState < 2 || !this._response) return null;
-      return this._response.headers.get(name);
+      if (!HEADER_NAME.test(wanted)) return null;
+      return this._response.headers.get(wanted);
     }
     getAllResponseHeaders(): string {
       if (this.readyState < 2 || !this._response) return '';
-      const lines: string[] = [];
+      // combined by name, and sorted by the names upper-cased, as XHR's
+      // legacy-uppercased byte order has them: `_` after the letters
+      const lines: [string, string][] = [];
       this._response.headers.forEach((value: string, name: string) => {
-        lines.push(`${name}: ${value}\r\n`);
+        lines.push([name.toUpperCase(), `${name}: ${value}\r\n`]);
       });
-      return lines.sort().join('');
+      return lines
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        .map(([, line]) => line)
+        .join('');
     }
     /** What `overrideMimeType` was handed, which the response's type gives
      *  way to (XHR 3.6.8). */
@@ -37680,8 +37864,10 @@ export function installDom(
       if (this.readyState !== 4) return null;
       return this._responseObject(() => {
         if (type === 'json') {
+          // parsed from its bytes as UTF-8 whatever its charset says, a
+          // UTF-8 byte order mark dropped (XHR 3.6.9, "JSON response")
           try {
-            return JSON.parse(this._text);
+            return JSON.parse(new TextDecoder().decode(this._raw));
           } catch {
             return null;
           }
@@ -37705,6 +37891,16 @@ export function installDom(
      *  is UTF-8. `replacement` is no `TextDecoder`'s, so this is the host's
      *  wherever a label is given. */
     _decode(bytes: Uint8Array): string {
+      // a byte order mark wins (Encoding's "decode"), and is no text
+      const bom =
+        bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+          ? 'utf-8'
+          : bytes[0] === 0xfe && bytes[1] === 0xff
+            ? 'utf-16be'
+            : bytes[0] === 0xff && bytes[1] === 0xfe
+              ? 'utf-16le'
+              : null;
+      if (bom) return new TextDecoder(bom).decode(bytes);
       const named = (type: Any): string | undefined =>
         /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type ?? '')?.[1];
       // an override that is no MIME type says nothing of its charset
@@ -37713,9 +37909,33 @@ export function installDom(
         : null;
       const charset =
         named(override) ?? named(this._response?.headers.get('content-type'));
-      if (!charset) return new TextDecoder().decode(bytes);
+      // where none is named, an XML body says its own in its declaration
+      // for `responseText` and a document, and an HTML one in a `<meta>`
+      // for a document alone (XHR 3.6.9, "text response" and "document
+      // response")
+      let sniff = '';
+      if (
+        !charset &&
+        (this._responseType === '' || this._responseType === 'document')
+      ) {
+        const mime = this._finalMime();
+        if (
+          mime.subtype.endsWith('+xml') ||
+          (mime.subtype === 'xml' &&
+            (mime.type === 'text' || mime.type === 'application'))
+        ) {
+          sniff = 'xml';
+        } else if (
+          this._responseType === 'document' &&
+          mime.type === 'text' &&
+          mime.subtype === 'html'
+        ) {
+          sniff = 'html';
+        }
+      }
+      if (!charset && !sniff) return new TextDecoder().decode(bytes);
       return String(
-        call('decodeResponse', base64OfBytes(bytes), charset),
+        call('decodeResponse', base64OfBytes(bytes), charset ?? '', sniff),
       ).slice(1);
     }
     get responseXML(): Any {
@@ -49479,6 +49699,11 @@ export function installDom(
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
+    // a navigation to another document takes the place of a form's planned
+    // for the same navigable (`plannedNavigations`): a `location` set after
+    // a `submit()` aimed at a frame is where the frame goes, as every
+    // engine has it
+    if (!fragment && !downloading) cancelPlanned(s);
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
@@ -49787,15 +50012,57 @@ export function installDom(
    *  it goes to another document and the page let it. One aimed at another
    *  window, or a dialog's, is no navigation of this one's, and goes to
    *  the host at once. */
-  /** Each form's planned navigation, a timer, which a submission of the
-   *  form planned before it runs cancels: by the form's id, since what
-   *  plans it may hold its wrapper or the proxy over it. */
-  const plannedNavigations = new Map<number, number>();
+  /** The planned navigation of each navigable a form's submission goes to
+   *  (HTML 4.10.21.3, "plan to navigate"), a timer, by its session: another
+   *  submission planned for it before it runs takes its place, from any
+   *  form, and so does its navigation to another document by anything
+   *  else, a `location` set among them. A form's plan for another navigable
+   *  stands, as every engine has it: one form aimed at three frames in turn
+   *  navigates all three. */
+  const plannedNavigations = new Map<Session, number>();
+  /** A navigable's planned form navigation let go of, where it has one. */
+  const cancelPlanned = (s: Session): void => {
+    const planned = plannedNavigations.get(s);
+    if (planned === undefined) return;
+    plannedNavigations.delete(s);
+    clearTimer(planned);
+    call('loadDelayed', false);
+  };
+  /** The forms whose control's click, or whose `requestSubmit()`, is under
+   *  way, by id, each with the last submission made inside it, which runs
+   *  as it ends: what a listener submits gives way to the form's own
+   *  submission, whatever frame each goes to, and goes where nothing takes
+   *  its place. A `submit()` in a submit button's click handler is
+   *  superseded by the button's, aimed at another frame as much as at the
+   *  same one, as in every engine (WPT's
+   *  `form-double-submit-to-different-origin-frame`). */
+  const heldSubmissions = new Map<number, (() => void) | null>();
+  /** Hold a form's submissions, where nothing holds them yet: its id, to
+   *  hand `releaseSubmissions` as what held them ends. */
+  const holdSubmissions = (form: Any): number | undefined => {
+    const id: number | undefined = form?._id;
+    if (id === undefined || heldSubmissions.has(id)) return undefined;
+    heldSubmissions.set(id, null);
+    return id;
+  };
+  /** What `holdSubmissions` held, let go: the last submission made, which
+   *  goes now. */
+  const releaseSubmissions = (id: number | undefined): void => {
+    if (id === undefined || !heldSubmissions.has(id)) return;
+    const held = heldSubmissions.get(id);
+    heldSubmissions.delete(id);
+    held?.();
+  };
   const submitForm = (
     form: Any,
     submitter: Any,
     userInitiated: boolean,
   ): void => {
+    // nothing from a form that cannot navigate: one in no document, or in
+    // one that is not fully active (HTML 4.10.21.3, steps 1 and 6.5), so a
+    // `submit()` of a form a listener took out takes the place of no
+    // submission made before it
+    if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
     // with the entry list the page made, where it made one, which its
@@ -49862,11 +50129,32 @@ export function installDom(
       closeDialog(dialog, result);
       return;
     }
+    // held where the form's control is being activated, as everything
+    // below is
+    const go = (run: () => void): void => {
+      if (heldSubmissions.has(form._id)) heldSubmissions.set(form._id, run);
+      else run();
+    };
     if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
-      // a new window is made for one to `_blank`, which spends the
-      // activation of the window the form is in, as a popup does
-      if (/^_blank$/i.test(target)) consumeActivation();
-      submit();
+      // its entry list as it is now, where it is held: what a listener sets
+      // after its submit() is in no entry of it. An image button's point is
+      // the host's to add.
+      const held =
+        heldSubmissions.has(form._id) &&
+        !(submitter instanceof HTMLInputElement && submitter.type === 'image')
+          ? new FormData(
+              form,
+              submitter && isSubmitButton(submitter) && submitter.form === form
+                ? submitter
+                : null,
+            )
+          : undefined;
+      go(() => {
+        // a new window is made for one to `_blank`, which spends the
+        // activation of the window the form is in, as a popup does
+        if (/^_blank$/i.test(target)) consumeActivation();
+        submit(held);
+      });
       return;
     }
     // the submitter where it stands among the controls, its `dirname` with
@@ -49917,49 +50205,48 @@ export function installDom(
     // planned as a task the document's `load` comes after, as a browser
     // queues them: one that goes to another document aborts it first
     // (`loadDelayed`)
-    // and a form planned again before it runs replaces it (HTML 4.10.21.3,
-    // "plan to navigate"): a submit() in a click handler gives way to the
-    // button's own, and the last of a submit handler's wins
-    const planned = plannedNavigations.get(form._id);
-    if (planned !== undefined) {
-      clearTimer(planned);
-      call('loadDelayed', false);
-    }
-    call('loadDelayed', true);
-    const plan: number = setTimer(
-      () => {
-        if (plannedNavigations.get(form._id) === plan) {
-          plannedNavigations.delete(form._id);
+    // and one planned for the same navigable before it runs takes its place
+    // (HTML 4.10.21.3, "plan to navigate"): the last of a submit handler's
+    // wins
+    const s = framed ? framed.session : pageSession.session;
+    const navigate = (): void => {
+      try {
+        const type =
+          (!framed && loading) || (!post && url === currentOf(s).url)
+            ? 'replace'
+            : 'push';
+        const went = navigateTo(s, url, type, {
+          userInitiated,
+          sourceElement: submitter ?? form,
+          // a GET into a frame its session sends there; a POST, the host
+          hostFollows: !framed || post,
+          form: { formData: post ? formData : null },
+        });
+        // an image button's entries are the point it was pressed at,
+        // which only the host has
+        const image =
+          submitter instanceof HTMLInputElement && submitter.type === 'image';
+        if (went === 'other' && (!framed || post)) {
+          submit(image ? undefined : formData);
         }
-        try {
-          const s = framed ? framed.session : pageSession.session;
-          const type =
-            (!framed && loading) || (!post && url === currentOf(s).url)
-              ? 'replace'
-              : 'push';
-          const went = navigateTo(s, url, type, {
-            userInitiated,
-            sourceElement: submitter ?? form,
-            // a GET into a frame its session sends there; a POST, the host
-            hostFollows: !framed || post,
-            form: { formData: post ? formData : null },
-          });
-          // an image button's entries are the point it was pressed at,
-          // which only the host has
-          const image =
-            submitter instanceof HTMLInputElement && submitter.type === 'image';
-          if (went === 'other' && (!framed || post)) {
-            submit(image ? undefined : formData);
-          }
-        } finally {
-          call('loadDelayed', false);
-        }
-      },
-      0,
-      [],
-      false,
-    );
-    plannedNavigations.set(form._id, plan);
+      } finally {
+        call('loadDelayed', false);
+      }
+    };
+    go(() => {
+      cancelPlanned(s);
+      call('loadDelayed', true);
+      const plan: number = setTimer(
+        () => {
+          if (plannedNavigations.get(s) === plan) plannedNavigations.delete(s);
+          navigate();
+        },
+        0,
+        [],
+        false,
+      );
+      plannedNavigations.set(s, plan);
+    });
   };
 
   /** Go to another of the window's entries (HTML 7.2.6.4, "perform a
@@ -55660,6 +55947,7 @@ export function installDom(
     CSSSupportsRule,
     CSSContainerRule,
     CSSLayerBlockRule,
+    CSSLayerStatementRule,
     CSSStartingStyleRule,
     CSSScopeRule,
     CSSNestedDeclarations,

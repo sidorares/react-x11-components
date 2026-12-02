@@ -108,3 +108,122 @@ test('responseXML throws for a responseType that is no document', async () => {
   );
   assert.equal(got, 'InvalidStateError');
 });
+
+test('getResponseHeader() finds nothing for a name no header can have, and getAllResponseHeaders() sorts by the names upper-cased', async () => {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var x = new XMLHttpRequest(); x.open("GET", "h");' +
+        'x.onload = function () { console.log(JSON.stringify([x.getResponseHeader("x-a "), x.getResponseHeader("x-a:"),' +
+        '  x.getResponseHeader("x\\u00be"), x.getResponseHeader("X-A"), x.getAllResponseHeaders()])) };' +
+        'x.send();' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['__custom', 'token'],
+            ['x-a', '1'],
+            ['ewok', 'lego'],
+          ],
+          body: '',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(JSON.parse(logs[0] ?? 'null'), [
+    null,
+    null,
+    null,
+    '1',
+    'ewok: lego\r\nx-a: 1\r\n__custom: token\r\n',
+  ]);
+});
+
+/** Bodies of bytes, by name: a type and what follows it. */
+const latin = (text: string): number[] => [...text].map((c) => c.charCodeAt(0));
+const ENCODED: Record<string, [string, number[]]> = {
+  bom16: ['text/plain', [0xff, 0xfe, 0x50, 0x00]],
+  xmldecl: [
+    'application/xml',
+    [
+      ...latin("<?xml version='1.0' encoding='windows-1252'?><x>"),
+      0xe6,
+      0xa9,
+      0x9f,
+      ...latin('</x>'),
+    ],
+  ],
+  meta: [
+    'text/html',
+    [...latin('<meta charset=windows-1252><x>'), 0xe6, 0xa9, 0x9f],
+  ],
+  json: ['application/json;charset=windows-1252', [0x22, 0xc3, 0xa9, 0x22]],
+};
+
+test("a text response is decoded by its byte order mark, its charset, or what an XML or a document's HTML says of itself, and JSON as UTF-8", async () => {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        GET +
+        'Promise.all([get("bom16"), get("xmldecl"), get("xmldecl", "text"), get("xmldecl", "document"),' +
+        '  get("meta"), get("meta", "document"), get("json", "json")])' +
+        '.then(function (x) { console.log(JSON.stringify([x[0].responseText, x[1].responseText, x[2].responseText,' +
+        '  x[3].response.querySelector("x").textContent, x[4].responseText,' +
+        '  x[5].response.querySelector("x").textContent, x[6].response])) });' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          const [type, bytes] = ENCODED[request.url.split('/').pop()!];
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', type]],
+            body: '',
+            bytes: new Uint8Array(bytes),
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const [bom, xml, xmlText, xmlDoc, html, htmlDoc, json] = JSON.parse(
+    logs[0] ?? '[]',
+  ) as string[];
+  assert.equal(bom, 'P');
+  // windows-1252, as the declaration says, where `responseType` is ''
+  assert.ok(xml.endsWith('<x>æ©Ÿ</x>'), xml);
+  // and UTF-8 for `text`, which looks at nothing
+  assert.ok(xmlText.endsWith('<x>機</x>'), xmlText);
+  assert.equal(xmlDoc, 'æ©Ÿ');
+  // an HTML `responseText` is no document, and its `<meta>` says nothing
+  assert.ok(html.endsWith('<x>機'), html);
+  assert.equal(htmlDoc, 'æ©Ÿ');
+  assert.equal(json, 'é');
+});

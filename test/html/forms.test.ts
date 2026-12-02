@@ -793,6 +793,55 @@ test('maxlength holds a textual field and a text area, and never a number', asyn
   );
 });
 
+test("a text field's text-indent starts its widget that far in, at its start side", async () => {
+  // WPT's input-text-indent: the field set as one with that much padding
+  // at its start, as the engines draw it
+  const { node } = await render(
+    '<style>input{box-sizing:border-box;width:150px;border:1px solid;' +
+      'padding:0;margin:0}</style>' +
+      '<div><input id="plain" value="XXX"></div>' +
+      '<div><input id="on" value="XXX" style="text-indent:10px"></div>' +
+      '<div><input id="pct" value="XXX" style="text-indent:10%"></div>' +
+      '<div dir="rtl"><input id="rtl" value="XXX" style="text-indent:10px"></div>' +
+      '<div dir="rtl"><input id="rtlPlain" value="XXX"></div>' +
+      '<div><input id="out" value="XXX" style="text-indent:-99px"></div>',
+  );
+  const el = view(node);
+  const rects = (
+    el as unknown as {
+      _controls: {
+        element: { attribs: Record<string, string> };
+        bare?: { x: number; width: number } | null;
+      }[];
+    }
+  )._controls;
+  const bare = (id: string) =>
+    rects.find((r) => r.element.attribs.id === id)!.bare!;
+  const plain = bare('plain');
+  assert.deepEqual(
+    [bare('on').x - plain.x, plain.width - bare('on').width],
+    [10, 10],
+    'in by its indent',
+  );
+  assert.ok(
+    Math.abs(plain.width - bare('pct').width - plain.width / 10) < 1e-6,
+    'a percentage of its width',
+  );
+  assert.deepEqual(
+    [
+      bare('rtl').x - bare('rtlPlain').x,
+      bare('rtlPlain').width - bare('rtl').width,
+    ],
+    [0, 10],
+    'from its right where it runs right to left',
+  );
+  assert.deepEqual(
+    [bare('out').x, bare('out').width],
+    [plain.x, plain.width],
+    'and a negative one left as it is',
+  );
+});
+
 test("a field set to appearance: none is the page's to draw", async () => {
   // `appearance: none` says a field's native look is off whether or not
   // the page gave it a border or a background — and it is how a design
@@ -1702,6 +1751,52 @@ test("field-sizing: content sets a placeholder in its ::placeholder's font, and 
   assert.ok(box('area').height > box('bigNone').height, 'a text area too');
   assert.ok(box('list').height > box('one').height, 'a list box its rows');
   assert.ok(box('none').height < box('fixed').height, 'and not its size');
+});
+
+test("a text area scrolls what it holds: a line where it is empty, its placeholder's lines, and a placeholder kept whole past its side", async () => {
+  // WPT's textarea-scrollheight-empty.html, textarea-placeholder-scroll.html
+  // and placeholder-scroll.html: its scrolling area is its editor's, which
+  // its box, holding nothing the layout knows of, cannot say
+  const tenLines = Array.from({ length: 10 }, (_, i) => `line${i}`).join(
+    '&#10;',
+  );
+  const { node } = await render(
+    '<style>.nw::placeholder{white-space:nowrap}</style>' +
+      '<div><textarea id="flat" style="height:1px"></textarea>' +
+      '<textarea id="one" rows="1"></textarea></div>' +
+      `<div><textarea id="tall" rows="2" placeholder="${tenLines}"></textarea>` +
+      '<textarea id="short" rows="2" placeholder="one line"></textarea></div>' +
+      '<div><textarea id="kept" class="nw" ' +
+      'placeholder="something very very very very long"></textarea>' +
+      '<textarea id="wraps" ' +
+      'placeholder="something very very very very long"></textarea>' +
+      '<input id="field" class="nw" ' +
+      'placeholder="something very very very very long"></div>',
+  );
+  const el = view(node);
+  const box = (id: string) => el.clientBoxOf(findById(el.document, id)!)!;
+  assert.strictEqual(box('flat').height, 1, 'a pixel tall');
+  assert.strictEqual(
+    box('flat').scrollHeight,
+    box('one').scrollHeight,
+    'and a line to scroll',
+  );
+  assert.strictEqual(box('one').scrollHeight, box('one').height, 'its line');
+  assert.ok(
+    box('tall').scrollHeight > box('tall').height,
+    `ten lines in two: ${box('tall').scrollHeight} in ${box('tall').height}`,
+  );
+  assert.strictEqual(box('short').scrollHeight, box('short').height);
+  assert.ok(
+    box('kept').scrollWidth > box('kept').width,
+    `kept whole: ${box('kept').scrollWidth} in ${box('kept').width}`,
+  );
+  assert.strictEqual(box('wraps').scrollWidth, box('wraps').width, 'wraps');
+  assert.strictEqual(
+    box('field').scrollWidth,
+    box('field').width,
+    'a field scrolls nothing for it',
+  );
 });
 
 metric(

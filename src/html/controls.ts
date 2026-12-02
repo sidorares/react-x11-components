@@ -46,7 +46,7 @@ import type {
   SegmentValues,
 } from './date-fields.js';
 import { fadeColor, rgbaOf } from './css/color.js';
-import { cursorKeyword, inkColor } from './css/values.js';
+import { cursorKeyword, inkColor, resolve } from './css/values.js';
 import { CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
@@ -503,6 +503,19 @@ export function controlRectsOf(
             width: box.contentWidth,
             height: box.contentHeight,
           };
+      // a text field's `text-indent` starts its one line that far in, which
+      // its widget, setting the line where it is mounted, has from a box
+      // that starts there: what a field's padding at its start does, as the
+      // engines draw the one as the other. A negative one is the page
+      // hiding its text, which the widget's own clip does not reach, and is
+      // left as it is.
+      if (box.replaced === 'input' && !turn) {
+        const indent = fieldIndent(box.style, content.width);
+        if (indent > 0) {
+          if (box.style.direction !== 'rtl') content.x += indent;
+          content.width = Math.max(0, content.width - indent);
+        }
+      }
       rect.bare = {
         ...content,
         color: box.style.color,
@@ -1137,37 +1150,8 @@ export function measureControl(
     // and its lines are as tall as its `line-height` makes them
     case 'textarea': {
       if (byContent) {
-        const styled = styledField(kind, style);
-        const frame = styled ? 0 : padding * 2 + chrome;
-        const shown = contentShown(el);
-        // its placeholder in its `::placeholder`'s font, where it shows it
-        const set = hintShown(el) ? hintStyle(el, style, partOf) : style;
-        const line = Math.max(
-          styled ? fieldLine(style, fonts) : lineHeight,
-          set === style
-            ? 0
-            : styled
-              ? fieldLine(set, fonts)
-              : Math.round(set.fontSize * 1.35),
-        );
-        const lines = shown.split('\n');
-        // as wide as its longest line, and a caret where it shows nothing
-        const widest = Math.max(
-          ...lines.map((text) => textWidth(text, set, fonts, ch)),
-        );
-        const inner = shown ? Math.ceil(widest) : caretWidth(style, scale);
-        // and as tall as its lines, wrapped where they are laid out
-        const room = at === undefined ? Infinity : Math.max(0, at - frame);
-        let count = 0;
-        for (const text of lines) {
-          count += wrappedLines(text, room, set, fonts, ch);
-        }
-        // rounded up: the widget sets its lines that far apart, in a box
-        // of whole pixels, and scrolls by what one rounded down leaves out
-        return {
-          width: inner + frame,
-          height: Math.ceil(line * count) + (styled ? 0 : chrome),
-        };
+        const held = textAreaLines(el, style, fonts, look, scale, partOf, at);
+        return { width: held.inner + held.frame, height: held.height };
       }
       // HTML's defaults, where it says none or none that is a number above
       // 0 (4.10.11): 20 characters of 2 lines
@@ -1244,6 +1228,96 @@ export function measureControl(
 }
 
 /**
+ * What a text area holds comes to, in device pixels: its text, or its
+ * placeholder where it holds nothing, in the font that is set in, its lines
+ * wrapped at `at` — its content width — where that wraps (none for no
+ * width), and at least a line, where the caret is. `inner` is its widest
+ * line, or a caret, and `frame` and `height` take in what the palette's
+ * widget draws round it, which a text area the page styled has none of.
+ */
+function textAreaLines(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  look: ControlChrome,
+  scale: number,
+  partOf: PartStyles | undefined,
+  at: number | undefined,
+): {
+  inner: number;
+  frame: number;
+  room: number;
+  wraps: boolean;
+  height: number;
+} {
+  const em = style.fontSize;
+  const ch = charWidth(style, fonts);
+  const lineHeight = Math.round(em * 1.35);
+  const padding = Math.round(em * 0.5);
+  const chrome = look.controlPadY * 2 + look.controlBorder * 2;
+  const styled = styledField('textarea', style);
+  const frame = styled ? 0 : padding * 2 + chrome;
+  const shown = contentShown(el);
+  // its placeholder in its `::placeholder`'s font, where it shows it
+  const set = hintShown(el) ? hintStyle(el, style, partOf) : style;
+  const line = Math.max(
+    styled ? fieldLine(style, fonts) : lineHeight,
+    set === style
+      ? 0
+      : styled
+        ? fieldLine(set, fonts)
+        : Math.round(set.fontSize * 1.35),
+  );
+  const lines = shown.split('\n');
+  // as wide as its longest line, and a caret where it shows nothing
+  const widest = Math.max(
+    ...lines.map((text) => textWidth(text, set, fonts, ch)),
+  );
+  const inner = shown ? Math.ceil(widest) : caretWidth(style, scale);
+  // and as tall as its lines, wrapped where they are laid out, unless what
+  // they are set in keeps them whole: a `::placeholder` of `white-space:
+  // nowrap` reaches past a text area's side
+  const wraps = set.whiteSpace !== 'nowrap' && set.whiteSpace !== 'pre';
+  const room = at === undefined || !wraps ? Infinity : Math.max(0, at - frame);
+  let count = 0;
+  for (const text of lines) {
+    count += wrappedLines(text, room, set, fonts, ch);
+  }
+  // rounded up: the widget sets its lines that far apart, in a box of whole
+  // pixels, and scrolls by what one rounded down leaves out
+  return {
+    inner,
+    frame,
+    room,
+    wraps,
+    height: Math.ceil(line * count) + (styled ? 0 : chrome),
+  };
+}
+
+/**
+ * How far what a text area holds reaches from its content box's corner,
+ * across and down, in device pixels: its scrolling area, less its padding
+ * (CSSOM View 6, `scrollWidth` and `scrollHeight`), which its box, which
+ * holds nothing the layout knows of, cannot say. Its lines wrapped at its
+ * content width `at`, as the widget wraps them, and at least a line, so an
+ * empty text area a page made a pixel tall still scrolls a line, as one is
+ * in every engine; and no wider than that width where its lines wrap.
+ */
+export function textAreaContent(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  look: ControlChrome,
+  scale: number,
+  partOf: PartStyles | undefined,
+  at: number,
+): { width: number; height: number } {
+  const held = textAreaLines(el, style, fonts, look, scale, partOf, at);
+  const inner = held.wraps ? Math.min(held.inner, held.room) : held.inner;
+  return { width: inner + held.frame, height: held.height };
+}
+
+/**
  * How thick the page's rules make a range, in device pixels, or null where
  * they leave it the widget's. Blink's box holds its track and the track its
  * thumb, so it is as thick as the track says, and else, at `appearance: none`,
@@ -1310,6 +1384,15 @@ const CONTENT_SIZED_TYPES = new Set([
   'password',
   'number',
 ]);
+
+/** A text field's `text-indent` in device pixels, a percentage of its
+ *  content width. */
+function fieldIndent(style: ComputedStyle, width: number): number {
+  const indent = style.textIndent;
+  if (typeof indent === 'number') return indent;
+  if (indent === 'auto') return 0;
+  return resolve(indent, width);
+}
 
 /**
  * Whether a control is as large as what it holds (CSS Basic UI 4, 5.1,

@@ -9,6 +9,7 @@ import {
   naturalLayoutsMade,
 } from '../../src/html/layout/flex.js';
 import { boxLayoutsMade, standsMade } from '../../src/html/layout/block.js';
+import { stackingOf } from '../../src/html/paint.js';
 import {
   appendChild,
   createHtmlElement,
@@ -4897,6 +4898,22 @@ test('what is aligned `safe` starts where its room does when it runs past it', a
   assert.deepStrictEqual(at('j'), [0, 670]);
 });
 
+test('a replaced item of no natural height and no ratio is held down a column at no more than the default object height', async () => {
+  // CSS Flexbox 4.5's content size suggestion is CSS Sizing 3's 150px for
+  // such a box, and its automatic minimum the lesser of that and a height
+  // of its own (WPT's `flex-aspect-ratio-img-column-017`), where it was
+  // held at its own
+  const column = 'display:flex;flex-direction:column;height:0;width:150px';
+  const { el } = await renderWithBytes(
+    `<div style="${column}"><img id="a" src="s.svg" style="height:200px">` +
+      `</div><div style="${column}"><img id="b" src="s.svg" ` +
+      'style="height:100px"></div>',
+    { 's.svg': svgBytes(`<svg ${SVG_NS}/>`) },
+  );
+  await waitFor(() => assert.strictEqual(boxOf(el, 'a').height, 150));
+  assert.strictEqual(boxOf(el, 'b').height, 100, 'its own, where less');
+});
+
 test('min-height: stretch down a column of no definite height is nothing, and no automatic minimum', async () => {
   // CSS Sizing 4, 6.1 (WPT's `css-sizing/stretch/indefinite-4`): the item
   // takes no height from its content for it, where it was held at its text
@@ -4953,4 +4970,49 @@ test("a keyword flex basis is the size of the item's content it names, whatever 
   );
   el.layoutNow();
   assert.strictEqual(boxOf(el, 'item').width, 200);
+});
+
+test('items of one negative z-index are painted below the flow in order-modified document order', async () => {
+  // CSS Flexbox 5.4: `order` orders the painting of items as it does their
+  // places, under the flow as over it (WPT's flexbox-paint-ordering-002)
+  const { node } = await render(
+    '<div id="c" style="display:flex;position:relative;z-index:0">' +
+      '<div id="a" style="order:1;z-index:-1;width:10px;height:10px"></div>' +
+      '<div id="b" style="z-index:-1;width:10px;height:10px"></div>' +
+      '<div id="d" style="order:1;z-index:-2;width:10px;height:10px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const below = stackingOf(boxOf(el, 'c') as never).below.map(
+    (box) => box.el?.attribs.id,
+  );
+  assert.deepStrictEqual(below, ['d', 'b', 'a']);
+});
+
+test("down a column, an item's flex basis of its content is its content's height, not the least height that holds it", async () => {
+  // CSS Flexbox 9.2.3, E: `min-height` limits the hypothetical main size
+  // and not the flex base size, so each item grows from its content (WPT's
+  // table-as-item-min-height-1), and is no shorter than its least after
+  const item = (id: string, display: string) =>
+    '<div style="display:flex;flex-direction:column;height:200px">' +
+    `<div id="${id}" style="display:${display};min-height:80px;flex:1 0 auto;width:100px">` +
+    (display === 'table'
+      ? '<div style="display:table-cell"><div style="height:1px"></div></div>'
+      : '<div style="height:1px"></div>') +
+    '</div><div style="flex:1 0 1px"></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      item('table', 'table') +
+      item('block', 'block') +
+      item('flex', 'flex') +
+      // held by its least, which it grows to no more than
+      '<div style="display:flex;flex-direction:column;height:100px">' +
+      '<div id="held" style="min-height:80px;flex:1 0 auto"><div style="height:1px"></div></div>' +
+      '<div style="flex:1 0 1px"></div></div>',
+  );
+  const el = view(node);
+  for (const id of ['table', 'block', 'flex']) {
+    assert.strictEqual(boxOf(el, id).height, 100, id);
+  }
+  assert.strictEqual(boxOf(el, 'held').height, 80);
 });
