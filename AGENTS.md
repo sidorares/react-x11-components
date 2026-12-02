@@ -5126,7 +5126,10 @@ runtime's parse, and only one with something past it asks the codecs.
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
 facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
-page's own `URL` and `fetch` are UTF-8's whatever the document is in.
+page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
+is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
+which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
+is encoding-parsed only where the spec's step says so.
 
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written

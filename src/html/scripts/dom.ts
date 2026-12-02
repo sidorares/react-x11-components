@@ -47757,7 +47757,9 @@ export function installDom(
       const s = this._session;
       let to: string;
       try {
-        to = encodingParse(str(url), s.ctx.base());
+        // the Navigation API parses as UTF-8, whatever the document's
+        // encoding: no encoding-parse (whatwg/html#9756)
+        to = new URL(str(url), s.ctx.base()).href;
       } catch {
         throw new DOMException(
           `Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${str(url)}'.`,
@@ -49505,7 +49507,9 @@ export function installDom(
       const s = this._s;
       let href: string;
       try {
-        href = encodingParse(str(url), s.ctx.base());
+        // "parsing a URL", UTF-8 whatever the document's encoding, where
+        // `pushState` encoding-parses (whatwg/html#9756)
+        href = new URL(str(url), s.ctx.base()).href;
       } catch {
         return earlyError(
           new DOMException(
