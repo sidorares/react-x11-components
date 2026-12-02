@@ -47,7 +47,6 @@ import {
 } from 'react-x11/keysyms';
 
 import { afterLayout, cancelAfterLayout } from '../internal/timers.js';
-import { useDismissOnWindowBlur } from '../internal/widget.js';
 import { hx } from './hx.js';
 
 const h = React.createElement;
@@ -1055,8 +1054,9 @@ function menuSheet(
  * the keyboard** and hands the menu its keys, the way `<DatePicker>`'s
  * trigger does: Down/Up open it and walk it, Enter and Space commit, Escape
  * shuts it. A press elsewhere in the window blurs the button and that shuts
- * it too, and `useDismissOnWindowBlur` covers the one case a blur cannot —
- * the *window* going to the background, which leaves the button focused.
+ * it too, and core dismisses a grabbing popup in the one case a blur cannot
+ * — the *window* going to the background, which leaves the button focused
+ * (react-x11#1051).
  */
 function TabsMore(props: {
   items: readonly OverflowItem[];
@@ -1085,7 +1085,6 @@ function TabsMore(props: {
   const holds = chosen >= 0;
 
   const close = (): void => setOpen(false);
-  useDismissOnWindowBlur(moreRef, open, close);
 
   // The menu is drawn from the tabs the strip could not fit, and that set
   // moves under it — a resize while it is open can take one back. Keeping

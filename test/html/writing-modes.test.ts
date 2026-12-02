@@ -1049,6 +1049,37 @@ metric(
   },
 );
 
+metric(
+  'text-combine-upright: digits combines a run of no more digits than it says, and leaves a longer one and other text as they are',
+  async () => {
+    const { node } = await render(
+      PAGE +
+        '<style>span{display:inline-block;writing-mode:vertical-rl;' +
+        'font-size:20px}</style>' +
+        '<span id="two" style="text-combine-upright:digits 2">12</span>' +
+        '<span id="three" style="text-combine-upright:digits 2">123</span>' +
+        '<span id="plain">123</span>' +
+        '<span id="mixed" style="text-combine-upright:digits 3">x123x4567</span>' +
+        '<span id="each">x123x4567</span>',
+    );
+    const el = view(node);
+    const height = (id: string) => rectOf(el, id).height;
+    // two digits under `digits 2` are one cell an em tall, and three are
+    // not combined at all: three digits set down the line as any text is
+    assert.ok(Math.abs(height('two') - 20) < 0.2, `${height('two')}`);
+    assert.ok(
+      Math.abs(height('three') - height('plain')) < 0.2,
+      `${height('three')} ${height('plain')}`,
+    );
+    assert.ok(height('three') > 25, `${height('three')}`);
+    // in the middle of other text, only the run short enough is: an em for
+    // 123, where the letters keep theirs and 4567 is set as it is
+    const digits = height('each') - height('mixed');
+    const run = height('plain');
+    assert.ok(Math.abs(digits - (run - 20)) < 0.2, `${digits} ${run}`);
+  },
+);
+
 /** The ink a document of one vertical element draws, about the box. */
 async function inkOf(
   source: string,

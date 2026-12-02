@@ -1086,6 +1086,23 @@ export type HtmlChange =
   | { type: 'characterData'; target: AnyNode }
   | { type: 'shadowRoot'; target: Element };
 
+/** The `childList` records of a move (DOM 4.2.3, "move", `moveBefore`):
+ *  what they take out keeps its transitions and its animations, where a
+ *  removal cancels them (`HtmlViewNode._takenOut`). Kept beside a record
+ *  rather than on it, since a record has a `MutationRecord`'s shape. */
+const MOVES = new WeakSet<HtmlChange>();
+
+/** Says `change` is one of a move's records. */
+export function markMove(change: HtmlChange): HtmlChange {
+  MOVES.add(change);
+  return change;
+}
+
+/** Whether `change` is one of a move's records (`markMove`). */
+export function isMove(change: HtmlChange): boolean {
+  return MOVES.has(change);
+}
+
 /**
  * A sheet a page's script constructed, as the shadow trees that adopted it
  * have it: one object for all of them, so an edit is one string whichever

@@ -712,6 +712,28 @@ scripted(
 );
 
 scripted(
+  'the Navigation API parses a URL as UTF-8 in a windows-1252 document, where `pushState` encoding-parses',
+  async () => {
+    const p = await page(
+      LOG +
+        'var n = 0; navigation.addEventListener("navigate", function (e) {' +
+        '  n++; log("dest" + n, e.destination.url);' +
+        '  if (n === 1) e.preventDefault();' +
+        '  else e.intercept({ precommitHandler: function (c) { c.redirect("?r=\\u00e5"); } });' +
+        '});' +
+        'navigation.navigate("?n=\\u00e5").finished.catch(function () {});' +
+        'navigation.navigate("?i").committed.then(function () { log("committed", location.search); });',
+      { charset: 'windows-1252' },
+    );
+    assert.equal(
+      await p.until('dest1|'),
+      'https://example.test/page.html?n=%C3%A5',
+    );
+    assert.equal(await p.until('committed|'), '?r=%C3%A5');
+  },
+);
+
+scripted(
   'a frame’s document a script wrote keeps its encoding for a `<base>`’s query',
   async () => {
     const p = await page(

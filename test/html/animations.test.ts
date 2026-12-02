@@ -3732,6 +3732,64 @@ test('two transform lists between, out of the plane', () => {
   );
 });
 
+test('an aspect-ratio runs by the logarithm of its ratio, a degenerate one goes over, and none adds', () => {
+  // CSS Values 4, 5.9.1, "combination of <ratio>"
+  const written = (width: number, height: number, auto = false) => ({
+    auto,
+    width,
+    height,
+  });
+  const close = (value: unknown, width: number, auto = false) => {
+    const r = value as { auto: boolean; width: number; height: number };
+    assert.strictEqual(r.auto, auto);
+    assert.strictEqual(r.height, 1);
+    assert.ok(Math.abs(r.width - width) < 1e-9, `${r.width} for ${width}`);
+  };
+  const half = written(1, 2);
+  const two = written(2, 1);
+  close(interpolateField('aspectRatioWritten', half, two, -0.5), 0.25);
+  close(interpolateField('aspectRatioWritten', half, two, 0), 0.5);
+  close(interpolateField('aspectRatioWritten', half, two, 0.5), 1);
+  close(interpolateField('aspectRatioWritten', half, two, 1.5), 4);
+  close(
+    interpolateField(
+      'aspectRatioWritten',
+      written(1, 2, true),
+      written(2, 1, true),
+      0.5,
+    ),
+    1,
+    true,
+  );
+  // what layout reads runs the same way
+  const ratio = interpolateField(
+    'aspectRatio',
+    { ratio: 0.5, auto: false },
+    { ratio: 2, auto: false },
+    -0.5,
+  ) as { ratio: number; auto: boolean };
+  assert.ok(Math.abs(ratio.ratio - 0.25) < 1e-9, `${ratio.ratio}`);
+  // a number of 0 or none, `auto` on one side alone, or `auto` alone,
+  // goes over at the half-way point
+  for (const [a, b] of [
+    [written(0, 1), written(1, 0)],
+    [written(0, 1), two],
+    [two, written(1, 0)],
+    [written(1, 1, true), two],
+    [null, two],
+  ]) {
+    assert.strictEqual(
+      interpolateField('aspectRatioWritten', a, b, 0.25),
+      undefined,
+    );
+  }
+  // a ratio adds nothing to what is under it
+  assert.deepStrictEqual(
+    addField('aspectRatioWritten', two, written(1, 1), false),
+    two,
+  );
+});
+
 test('translate, rotate and scale between, out of the plane', () => {
   const close = (a: readonly number[], b: readonly number[]) =>
     a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9);

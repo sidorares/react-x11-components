@@ -19,7 +19,6 @@ import type {
 import { XK_DOWN, XK_ESCAPE, XK_RETURN, XK_UP } from 'react-x11/keysyms';
 
 import { hx } from '../internal/hx.js';
-import { useDismissOnWindowBlur } from '../internal/widget.js';
 import {
   ColorPicker,
   COLOR_PICKER_WIDTH,
@@ -179,7 +178,6 @@ export function ColorField(props: ColorFieldProps): ReactElement {
   const toggle = (): void => (open ? close() : openSheet());
 
   useAnchorTracking(triggerRef, open, anchorOptions, setAnchor, close);
-  useDismissOnWindowBlur(triggerRef, open, close);
 
   const handleChange = (ev: ColorChangeEvent): void => {
     if (value === undefined) setOwnValue(ev.value);
