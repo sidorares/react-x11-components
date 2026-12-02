@@ -10200,6 +10200,9 @@ function layoutPositioned(box: Box, containing: Box, ctx: LayoutContext): void {
       }
     }
     PLACED_STYLE.delete(box);
+    if (ctx.anchorRoot && !ctx.question) {
+      ANCHORS_FOUND.get(ctx.anchorRoot)?.delete(box);
+    }
     const placed = positionedIn(box, containing, ctx, null);
     // and `no-overflow` hides it where it overflows, anchored or not
     let root = ctx.anchorRoot ?? null;
@@ -10213,8 +10216,16 @@ function layoutPositioned(box: Box, containing: Box, ctx: LayoutContext): void {
     return;
   }
   forgetPaneShift(box);
+  // what it anchors to is noted afresh as it is placed
+  const anchorRoot = ctx.anchorRoot;
+  if (anchorRoot && !ctx.question) {
+    let found = ANCHORS_FOUND.get(anchorRoot);
+    if (!found) ANCHORS_FOUND.set(anchorRoot, (found = new Map()));
+    found.set(box, new Set());
+  }
   // what scrolls its default anchor and not it, and how far it has now
   const anchor = defaultAnchorBox(box, style, ctx);
+  noteAnchorFound(box, anchor, ctx);
   const cb = positionedContaining(box, containing, ctx);
   const options = style.positionTryFallbacks ?? [];
   const root = ctx.anchorRoot ?? null;
@@ -11077,9 +11088,40 @@ function referencedAnchor(
   name: string | null,
   ctx: LayoutContext,
 ): Box | null {
-  return name === null
-    ? defaultAnchorBox(box, style, ctx)
-    : anchorBoxFor(box, name, ctx, style.anchorFunctionsTree);
+  const found =
+    name === null
+      ? defaultAnchorBox(box, style, ctx)
+      : anchorBoxFor(box, name, ctx, style.anchorFunctionsTree);
+  noteAnchorFound(box, found, ctx);
+  return found;
+}
+
+/**
+ * The elements each anchored box's last placement found anchors in, any
+ * position option it tried among them, by the root of the tree it was laid
+ * out in: a `content-visibility: auto` element that holds one of them stays
+ * relevant to the user while the box is outside it (`_relevantToUser`), or
+ * skipping it would take the anchor away from the box, as Blink keeps it
+ * (WPT's content-visibility-anchor-positioning-004 to -007).
+ */
+const ANCHORS_FOUND = new WeakMap<Box, Map<Box, Set<Element>>>();
+
+/** What `ANCHORS_FOUND` has for a tree, by its root box. */
+export function anchorsFoundIn(
+  root: Box,
+): Map<Box, ReadonlySet<Element>> | undefined {
+  return ANCHORS_FOUND.get(root);
+}
+
+function noteAnchorFound(
+  box: Box,
+  found: Box | null,
+  ctx: LayoutContext,
+): void {
+  const el = found?.el;
+  const root = ctx.anchorRoot;
+  if (!el || !root || ctx.question) return;
+  ANCHORS_FOUND.get(root)?.get(box)?.add(el);
 }
 
 /**

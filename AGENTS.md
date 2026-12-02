@@ -2436,6 +2436,15 @@ what it made at once (`startPendingOf`), since no paint will.
 every animation in it. **Anything new that ends what an element with no
 style in the tree runs asks `inSkipped` first.**
 
+**`content-visibility: auto` keeps an anchor a box outside it is placed
+by** (`anchorsFoundIn`, in `_relevantToUser`): each anchored box notes the
+elements its last placement found anchors in, any option it tried among
+them, and an element that holds one is relevant to the user while the box
+is outside it, as Blink has it. Skipped as it scrolled away, the anchor
+went, and the box with it. **Anything new that finds an anchor for a box
+goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
+holding that anchor is skipped from under it.
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
