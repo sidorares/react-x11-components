@@ -102,6 +102,11 @@ const INVALID: [string, string][] = [
   ['border-inline-end-color', 'rgb(1,2,3,4,5)'],
   ['inset-block-start', 'red'],
   ['margin-inline', '1px 2px 3px'],
+  // `all` takes a CSS-wide keyword alone (WPT's css-cascade/parsing/all-invalid)
+  ['all', 'auto'],
+  ['all', 'none'],
+  ['all', 'unset inherit'],
+  ['all', 'opacity transform'],
 ];
 
 const VALID: [string, string][] = [
@@ -163,6 +168,8 @@ const VALID: [string, string][] = [
   ['border-block-end-color', 'currentcolor'],
   ['inset-inline', 'auto 10%'],
   ['margin-block', 'auto'],
+  ['all', 'initial'],
+  ['all', 'revert-layer'],
 ];
 
 test('a value its property does not take is refused alike by the setter, setProperty, cssText and CSS.supports()', async () => {
