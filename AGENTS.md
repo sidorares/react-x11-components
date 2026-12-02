@@ -1796,6 +1796,17 @@ the sheet's place among its tree's own** (`SheetSource.index`,
 whose `source.element` is the first tree's, and read from there the second
 tree's scope was rooted in the first's.
 
+**The document is a root as well, and only a combinator reaches it**
+(`SCOPE_DOC`): an implicit scope in a sheet the document adopted, or one
+the application hands in, has the document for its root, and a sheet an
+`@import` brought in has the parent of the element whose sheet imported
+it (`SheetSource.owner`). The climbing adapter takes the document for an
+element while it is the root, with no name and no attribute, so `:scope`
+alone matches nothing and `> html` and `:scope .a` reach through it.
+**Nothing but the scope's own matchers is handed the document**: a start,
+a limit and a pseudo-class read an element's name and attributes, and the
+root walk passes it over for all three.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
