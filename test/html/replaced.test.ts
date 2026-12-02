@@ -6166,3 +6166,26 @@ for (const scale of [1, 2]) {
     },
   );
 }
+
+test('an svg with a ratio and a percentage width gives a box that waits on it the default object width', async () => {
+  // the percentage comes to `auto` while the box it is of is sized, and so
+  // to the default object width, where a width of `auto` with a ratio and
+  // no size comes to nothing; then it is its share (WPT's
+  // svg-intrinsic-size-006, as Chromium and WebKit size it)
+  const box = (id: string, svg: string) =>
+    `<div id="${id}" style="width:max-content;line-height:0">${svg}</div>`;
+  const { node } = await render(
+    '<style>body{margin:0}svg{vertical-align:top}</style>' +
+      box('pct', '<svg id="s" viewBox="0 0 1 1" style="width:10%"></svg>') +
+      box('ratio', '<svg style="width:10%;aspect-ratio:1/1"></svg>') +
+      box('none', '<svg viewBox="0 0 1 1"></svg>'),
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'pct').width, 300);
+  assert.deepStrictEqual(
+    [boxOf(el, 's').width, boxOf(el, 's').height],
+    [30, 30],
+  );
+  assert.strictEqual(boxOf(el, 'ratio').width, 300);
+  assert.strictEqual(boxOf(el, 'none').width, 0, 'with no width, nothing');
+});
