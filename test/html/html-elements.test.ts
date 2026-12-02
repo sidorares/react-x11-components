@@ -256,6 +256,31 @@ test('align places a table, and <center> or an aligned cell centres the blocks i
   assert.notStrictEqual(align, 'center', "the table's text is its own");
 });
 
+test("align is image alignment on an image button and an embedded object as on an image, abscenter among its keywords", async () => {
+  // HTML 15.4.3: `<input type=image align=right>` floats right, as an
+  // `<img>` does; it, an `<object>`, an `<embed>` and an `<iframe>` had no
+  // image alignment at all (input-align-right-1.html), and `abscenter` was
+  // no keyword of it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<input id="button" type="image" align="right" alt="x">' +
+      '<input id="text" align="right">' +
+      '<object id="object" align="left"></object>' +
+      '<embed id="embed" align="RIGHT">' +
+      '<iframe id="frame" align="left"></iframe>' +
+      '<img id="center" align="abscenter" width="5" height="5">',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('button').float, 'right');
+  assert.strictEqual(style('text').float, 'none', 'a text field has none');
+  assert.strictEqual(style('object').float, 'left');
+  assert.strictEqual(style('embed').float, 'right');
+  assert.strictEqual(style('frame').float, 'left');
+  assert.strictEqual(style('center')['vertical-align'], 'middle');
+});
+
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
   // HTML 15.3.3 and 15.3.8: the indents are lengths, not ems. At 2.5em, a
   // list in a 10px sidebar was indented 25px, and one in a 20px article 50
