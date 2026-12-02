@@ -8173,6 +8173,7 @@ export class Cascade {
         this._pseudos,
         false,
         this.xml,
+        this._scopeTrees,
       );
     } catch {
       return null;
