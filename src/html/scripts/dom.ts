@@ -49545,6 +49545,9 @@ export function installDom(
       return;
     }
     if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
+      // a new window is made for one to `_blank`, which spends the
+      // activation of the window the form is in, as a popup does
+      if (/^_blank$/i.test(target)) consumeActivation();
       submit();
       return;
     }
