@@ -879,6 +879,10 @@ export interface HandleInternals {
   documentSize(): { width: number; height: number };
   /** What is under the pointer now, where it is over the document. */
   pointerElement(): Element | null;
+  /** The element of the document's that has the focus as the cascade has
+   *  it, and whether its focus shows, `:focus-visible`
+   *  (`HtmlViewNode.focusedElement`, `focusShows`). */
+  focusState(): { element: Element | null; visible: boolean };
   /** What was under the pointer as the document was last laid out. */
   pointerDrawn(): Element | null;
   /** Whether an `<embed>` may hold a document, by what the document renders
@@ -12386,10 +12390,28 @@ export class DomHost {
   private _selectOptions(): { pseudos: Pseudos } {
     if (this._pseudos) return this._pseudos;
     const handle = () => this._seams.handle;
-    const focused = (el: Element): boolean =>
-      matchesFocus(el, handle().activeElement as Element | null);
-    // `:focus-visible` is the focused element's alone, not its hosts'
-    const visible = (el: Element): boolean => handle().activeElement === el;
+    // what the page has been told has the focus, as `activeElement` answers
+    // it: an element a script focused before its widget or its stop was
+    // there is told it has it at once (`_focusing`), and a `focus` listener
+    // that asks `querySelector(':focus')` finds it, as WPT's
+    // focus-in-focus-event tests ask
+    const focusedNow = (): Element | null => {
+      const waiting = this._focusing;
+      return waiting?.parent
+        ? waiting
+        : (handle().activeElement as Element | null);
+    };
+    const focused = (el: Element): boolean => matchesFocus(el, focusedNow());
+    // `:focus-visible` is the focused element's alone, not its hosts', and
+    // only where its focus shows, which the cascade knows before the page
+    // hears of the focus (`Forms.focused`): what a press focused draws no
+    // ring and matches none. A focus the view has yet to take shows as a
+    // script's does, which the view says once it takes it.
+    const visible = (el: Element): boolean => {
+      if (focusedNow() !== el) return false;
+      const state = handle().focusState?.();
+      return !state || state.element !== el || state.visible;
+    };
     const nothing = (_el: Element): boolean => false;
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
@@ -12412,7 +12434,7 @@ export class DomHost {
       focus: focused,
       'focus-visible': visible,
       'focus-within': (el) => {
-        let at: AnyNode | null = handle().activeElement as AnyNode | null;
+        let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
           at = at instanceof ShadowRoot ? at.host : at.parent;

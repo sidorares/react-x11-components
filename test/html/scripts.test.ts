@@ -10643,6 +10643,25 @@ test('a field a script focuses before its widget is mounted has the focus from t
   assert.ok(doc.text('out').endsWith('| x'), doc.text('out'));
 });
 
+test("a focus listener's :focus, :focus-visible and :focus-within queries find a field focused before its widget is mounted", async () => {
+  // the page is told at once, and asks the document what has the focus as
+  // it hears it: WPT's focus-in-focus-event tests, whose input is focused
+  // by the script that follows it, before anything is mounted for it
+  const doc = await hosted(LATE_FIELD);
+  await settle();
+  await withWidgetHeld(
+    doc,
+    `const i = late();
+     i.addEventListener('focus', () => {
+       const at = (s) => { const e = document.querySelector(s); return e ? e.id || e.nodeName : 'none'; };
+       say([at(':focus'), at(':focus-visible'), at(':focus-within'),
+         document.querySelectorAll(':focus-visible').length].join(' '));
+     });
+     i.focus();`,
+  );
+  assert.equal(doc.text('out'), 'late late HTML 1 | in late');
+});
+
 test('a focus that went elsewhere before the widget was mounted stays there, and the widget does not take it back', async () => {
   const doc = await hosted(LATE_FIELD);
   await settle();
