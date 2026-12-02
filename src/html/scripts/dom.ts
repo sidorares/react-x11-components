@@ -36323,6 +36323,10 @@ export function installDom(
   /** What made a request, which its resource timing entry says
    *  (`initiatorType`): `fetch` where nothing says other. No page has it. */
   const INITIATOR = Symbol('initiator');
+  /** That a request is preflighted where CORS reads it whatever its method
+   *  and headers (Fetch 2.2.5, a request's use-CORS-preflight flag): an
+   *  `XMLHttpRequest`'s whose upload is listened to. No page has the key. */
+  const USE_PREFLIGHT = Symbol('usePreflight');
   /** The user name and password of a URL a request was made from, which no
    *  `Request` takes: an `XMLHttpRequest`'s (Fetch 2.2.5, a request's
    *  use-URL-credentials flag). No page has the key. */
@@ -36553,6 +36557,7 @@ export function installDom(
             // the body is taken as it arrives
             stream: true,
             ...(init[UA_HEADERS] ? { uaHeaders: init[UA_HEADERS] } : null),
+            ...(init[USE_PREFLIGHT] ? { preflight: true } : null),
             ...(init[URL_CREDENTIALS]
               ? { userinfo: init[URL_CREDENTIALS] }
               : null),
@@ -37521,6 +37526,10 @@ export function installDom(
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
+        // an upload that is listened to as `send()` begins makes another
+        // origin's server say first that it takes the request (XHR 3.6.6,
+        // step 6), which it may not want to hear of at all
+        ...(this._uploadHeard && { [USE_PREFLIGHT]: true }),
       }).then(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
