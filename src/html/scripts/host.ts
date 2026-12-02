@@ -8177,6 +8177,15 @@ export class DomHost {
         for (const kid of kids) kid.parent = doc;
         this._documents.add(doc);
         markXmlDocument(doc, text(b));
+        // read with XML scripting support disabled (XHR 3.6.9, DOMParser),
+        // so its scripts are already started: none runs where it is moved
+        // into a document, nor does a copy of it (`_copiedScripts`)
+        for (const el of DomUtils.findAll(
+          (e) => localNameOf(e) === 'script' && isStyleOrScript(e),
+          kids,
+        )) {
+          this.inert.add(el);
+        }
         return this.idOf(doc);
       }
       case 'serializeXml':
