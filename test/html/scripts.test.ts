@@ -25424,6 +25424,35 @@ test('a worklet adds a module graph its scope runs, an audio worklet’s process
   );
 });
 
+test('an offline context’s sources its render reaches the end of hear ended, in the order they end and before complete, connected or not', async () => {
+  // WPT's webaudio constant-source-onended*.html and audiobuffersource-ended:
+  // a source's own timer came after the render's 0ms one, which timers run
+  // in the order they are due, and found the context closed
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var ctx = new OfflineAudioContext(1, 512, 44100);' +
+      'var b = new ConstantSourceNode(ctx);' +
+      'var a = new ConstantSourceNode(ctx); a.connect(ctx.destination);' +
+      'var late = new ConstantSourceNode(ctx);' +
+      'a.onended = function () { r.push("a"); };' +
+      'b.onended = function () { r.push("b"); };' +
+      'late.onended = function () { r.push("late"); };' +
+      'ctx.oncomplete = function () { r.push("complete"); };' +
+      'b.start(); b.stop(64 / 44100); a.start(); a.stop(32 / 44100);' +
+      'late.start(); late.stop(1);' +
+      'ctx.startRendering().then(function () {' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 50);' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'a|b|complete',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worklet’s module is the document’s to fetch, held to its policies, and its eval refused where theirs is', async () => {
   const doc = await hosted(
     '<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'unsafe-inline\'">' +

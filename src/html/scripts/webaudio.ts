@@ -705,15 +705,40 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           scheduleEnd(n);
           return;
         }
-        n.ended = true;
-        c.scheduled.delete(n);
-        // what it was connected to no longer hears it, nor keeps it
-        for (const link of n.connections) link.to.inputs?.delete(n);
-        graphChanged(c);
-        fire(n.self, new Event('ended'));
+        endSource(n);
       },
       max(0, due),
     );
+  };
+  /** A source's end comes: it plays no more, and hears `ended`. */
+  const endSource = (n: Any): void => {
+    const c = n.context;
+    n.ended = true;
+    c.scheduled.delete(n);
+    // what it was connected to no longer hears it, nor keeps it
+    for (const link of n.connections) link.to.inputs?.delete(n);
+    graphChanged(c);
+    fire(n.self, new Event('ended'));
+  };
+  /** An offline context's render is done (`startRendering`): each source
+   *  whose end it reached ends, ahead of `complete`. The source's own
+   *  timer may come after the render's 0ms one, which timers run in the
+   *  order they are due, and finds the context closed. */
+  const endRendered = (c: Any): void => {
+    const reached: [Any, number][] = [];
+    for (const n of c.scheduled) {
+      if (n.ended || n.start === null) continue;
+      const end = n.stop ?? n.natural?.();
+      if (end !== null && end !== undefined && end <= c.time + 1e-9) {
+        reached.push([n, end]);
+      }
+    }
+    // in the order they ended, as the render came to each
+    reached.sort((x, y) => x[1] - y[1]);
+    for (const [n] of reached) {
+      n.serial += 1;
+      endSource(n);
+    }
   };
 
   class AudioScheduledSourceNode extends AudioNode {
@@ -2854,6 +2879,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
             sampleRate: c.sampleRate,
           });
           c.time = c.length / c.sampleRate;
+          endRendered(c);
           setState(c, 'closed');
           resolve(buffer);
           fire(
