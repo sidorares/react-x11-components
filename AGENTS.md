@@ -6217,6 +6217,14 @@ closes a way out a DOM binding opens by accident:
   the lenient reader's is, which no `postMessage` moves, and the throw left
   the page asleep until its timeout. Anything new the thread hands the page
   is answered, as a failure if it must be, and never not at all.
+- **A worker's `close()` is a flag in its thread, and the page hears of it
+  once the task under way is over** (`closing` in `worker-thread.ts`, HTML
+  10.2.4's closing flag). The page ends the thread as it hears, so told at
+  once it ended it before what that task posted or threw after `close()`,
+  which were lost whenever the thread went first. From the flag on, the
+  thread's timers are paused for good and a message posted to it is
+  dropped. **Anything new the thread is told that runs the worker's code
+  asks `closing` first.**
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global

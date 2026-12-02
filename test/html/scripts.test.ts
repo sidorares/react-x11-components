@@ -3174,6 +3174,68 @@ test('a worker whose script does not parse is a plain error at its Worker, and o
   );
 });
 
+test('a worker that closes itself finishes the task under way, what it posts and throws in it told, and hears nothing after it', async (t) => {
+  // WPT's WorkerGlobalScope-close: close() sets the closing flag (HTML
+  // 10.2.4), which discards the tasks after this one, a message posted to
+  // it and its own timer among them; what this task posts and throws still
+  // reaches the Worker. The page ends the worker as it hears that it
+  // closed, and heard it before them, so they were lost whenever the
+  // thread was gone first
+  const heard: string[] = [];
+  type Heard = (id: number, running: unknown, m: { kind: string }) => void;
+  const workers = PageWorkers.prototype as unknown as { _heard: Heard };
+  const hear = workers._heard;
+  t.mock.method(
+    workers,
+    '_heard',
+    function (this: unknown, ...args: Parameters<Heard>) {
+      const kind = args[2].kind;
+      if (kind === 'message' || kind === 'error' || kind === 'close') {
+        heard.push(kind);
+      }
+      return hear.apply(this, args);
+    },
+  );
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var w = new Worker("closing.js");' +
+      'var r = [];' +
+      'w.onmessage = function (e) { r.push(e.data); };' +
+      'w.onerror = function (e) {' +
+      '  e.preventDefault(); r.push("error " + /nonExistent/.test(e.message));' +
+      '  w.postMessage("ping");' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 300);' +
+      '};' +
+      'w.postMessage("go");' +
+      '</script>',
+    {
+      answer: (request) =>
+        request.url.endsWith('/closing.js')
+          ? {
+              url: request.url,
+              status: 200,
+              statusText: 'OK',
+              redirected: false,
+              headers: [['content-type', 'text/javascript']],
+              body:
+                'onmessage = function (e) {' +
+                '  if (e.data !== "go") { postMessage("pong"); return; }' +
+                '  setTimeout(function () { postMessage("timer"); }, 0);' +
+                '  postMessage("before"); close(); postMessage("after"); nonExistent();' +
+                '};',
+            }
+          : null,
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'before|after|error true',
+    doc.logs.join('\n'),
+  );
+  // the page heard it close after all of it
+  assert.deepEqual(heard, ['message', 'message', 'error', 'close']);
+});
+
 test('a worker starts a worker of its own, which posts to it and is terminated by it', async () => {
   const inner =
     'onmessage = function (e) { postMessage("inner heard " + e.data); };';

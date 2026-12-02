@@ -45,6 +45,7 @@ import type { CanvasText } from '../canvas-text.js';
 import type { FontFaceInit } from '../css/parse.js';
 
 declare const AbortController: AbortControllerClass;
+declare const setImmediate: (fn: () => void) => unknown;
 declare const performance: { now(): number };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
@@ -635,9 +636,22 @@ const importScript = (
   }
   return answer?.source ?? null;
 };
+/** Whether the worker's `close()` has run (HTML 10.2.4, the closing flag):
+ *  its event loop discards every task from then on, a message the page
+ *  posts and a timer of its own among them. */
+let closing = false;
 host.workerScope = {
   post: (data) => tell({ kind: 'message', data }),
-  close: () => tell({ kind: 'close' }),
+  close: () => {
+    if (closing) return;
+    closing = true;
+    host.pauseTimers();
+    // and the page ends it once the task under way is over, so what that
+    // task posts or reports reaches the page first: told at once, the page
+    // ended the thread before the error a script threw after `close()` came
+    // (WPT's WorkerGlobalScope-close)
+    setImmediate(() => tell({ kind: 'close' }));
+  },
   importScript,
   importedUrl: () => importedFrom,
   error: (message, filename, line, column, failed) =>
@@ -805,7 +819,9 @@ let unheard: unknown[] | null = init.type === 'module' ? [] : null;
 const hearHeld = (): void => {
   const held = unheard;
   unheard = null;
-  for (const data of held ?? []) engine.call('__workerMessage', [0, data]);
+  for (const data of held ?? []) {
+    if (!closing) engine.call('__workerMessage', [0, data]);
+  }
 };
 
 port.on('message', (m: ToWorker) => {
@@ -813,6 +829,7 @@ port.on('message', (m: ToWorker) => {
     for (const context of [...localContexts]) context.dispose();
     tell({ kind: 'gpuGone' });
   } else if (m.kind === 'message') {
+    if (closing) return;
     if (unheard) unheard.push(m.data);
     else engine.call('__workerMessage', [0, m.data]);
   } else if (m.kind === 'service') {
