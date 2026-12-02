@@ -7341,6 +7341,12 @@ export function heightInArea(
   normalStretches: boolean,
 ): number | null {
   const style = box.style;
+  // a least or a greatest height of the content's is what is replaced's
+  // own height, which it has before it is laid out: left out, a canvas
+  // `height: 0; min-height: max-content` in a grid was no height, and its
+  // ratio made it no width (WPT's css-sizing/
+  // keyword-sizes-for-intrinsic-contributions-002)
+  const content = box.kind === 'replaced' ? ownContentHeight(box) : NaN;
   const own = resolveOrNull(style.height, room);
   if (own !== null && Number.isFinite(own)) {
     return clampHeight(
@@ -7348,6 +7354,7 @@ export function heightInArea(
       style.boxSizing === 'border-box'
         ? Math.max(own, box.verticalExtra)
         : own + box.verticalExtra,
+      content,
     );
   }
   if (stretchedDown(box, normalStretches) && Number.isFinite(room)) {
@@ -7359,9 +7366,17 @@ export function heightInArea(
       sized
         ? sizedBy(sized, height, box.verticalExtra, style.boxSizing, room)
         : height,
+      content,
     );
   }
   return null;
+}
+
+/** What is replaced's own height as a border box, where it has one: its
+ *  content's, which a keyword of it is. NaN where it has none. */
+function ownContentHeight(box: Box): number {
+  const own = ownIntrinsic(box);
+  return own && !(own.missing & 2) ? own.height + box.verticalExtra : NaN;
 }
 
 /** Whether an item stretches down what holds it (`heightInArea`): by its
