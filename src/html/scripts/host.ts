@@ -248,11 +248,13 @@ import {
 } from '../css/counter-styles.js';
 import {
   absoluteUrls,
+  blockParts,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
   qualifiedSelector,
+  scopeRuleParts,
   scriptFontFace,
   selectorList,
   supportsCondition,
@@ -8868,6 +8870,14 @@ export class DomHost {
         const rules = cssRulesOf(text(a), b === true ? dropped : undefined);
         return JSON.stringify(dropped.any ? [] : rules);
       }
+      // a block CSS Nesting reads: its own declarations, then its rules and
+      // the runs of declarations after them (`CSSNestedDeclarations`)
+      case 'blockParts':
+        return JSON.stringify(blockParts(text(a)));
+      // an `@scope` rule's start and end (`CSSScopeRule`), or null where its
+      // prelude is none; `b` where it is nested in a style rule
+      case 'scopeRule':
+        return JSON.stringify(scopeRuleParts(text(a), b === true));
       // the document's sheets, in tree order: its `<style>`s and the
       // `<link>`s that are a stylesheet
       case 'sheets': {
@@ -18354,6 +18364,9 @@ export class DomHost {
           ? { cache: request.cache }
           : {}),
         referrer: sent,
+        // and the policy it is under, which says what `Origin` it sends
+        // outside CORS (Fetch 3.1)
+        referrerPolicy: policy,
       };
       let response: FetchResponse = yield asked;
       // a 401 asks for the URL's credentials, which go again as an
