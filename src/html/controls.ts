@@ -25,6 +25,7 @@ import type { Element } from 'domhandler';
 import { attr, blockedByModal, tagOf } from './dom.js';
 import {
   controlValue,
+  inputType,
   optionElements,
   optionShown,
   optionValue,
@@ -990,6 +991,10 @@ export function measureControl(
   /** The document's device pixels to a CSS one. */
   scale = 1,
   partOf?: PartStyles,
+  /** The content width a text area `field-sizing: content` sizes is laid
+   *  out at, which its lines wrap in: none for its natural size, which
+   *  wraps them nowhere (`HtmlViewNode._fieldsWrapped`). */
+  at?: number,
 ): { width: number; height: number } {
   const em = style.fontSize;
   const ch = charWidth(style, fonts);
@@ -998,6 +1003,9 @@ export function measureControl(
   // The widget's own vertical chrome, so the reserved box and the mounted
   // widget agree rather than the widget overflowing the hole left for it.
   const chrome = look.controlPadY * 2 + look.controlBorder * 2;
+  // what a control `field-sizing: content` sizes holds, which it is as
+  // large as (CSS Basic UI 4, 5.1)
+  const byContent = sizedByContent(el, kind, style);
 
   switch (kind) {
     case 'checkbox':
@@ -1035,6 +1043,24 @@ export function measureControl(
       // under size containment, as though it had no options: its arrow, and
       // its line (CSS Containment 2, 3.2)
       const empty = (style.contain & CONTAIN_SIZE) !== 0;
+      // sized by its content, it is as wide as the option it shows, as
+      // Chromium's is, and not its widest
+      if (byContent && !empty) {
+        const [option] = selectedOptions(el);
+        const label = option ? optionShown(option) : '';
+        const text = textWidth(label, style, fonts, ch);
+        if (styledField(kind, style)) {
+          const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
+          return {
+            width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
+            height: lineHeight,
+          };
+        }
+        return {
+          width: Math.ceil(text + padding * 2 + em + chrome),
+          height: lineHeight + chrome,
+        };
+      }
       const widest = optionWidths(empty ? [] : optionsOf(el));
       // a select the page styled is its widest option and its arrow, and
       // the room around them is the page's: the arrow's is Blink's, some
@@ -1064,6 +1090,30 @@ export function measureControl(
     // browser's is: the room around it is the author's border and padding,
     // and its lines are as tall as its `line-height` makes them
     case 'textarea': {
+      if (byContent) {
+        const styled = styledField(kind, style);
+        const frame = styled ? 0 : padding * 2 + chrome;
+        const shown = contentShown(el);
+        const line = styled ? fieldLine(style, fonts) : lineHeight;
+        const lines = shown.split('\n');
+        // as wide as its longest line, and a caret where it shows nothing
+        const widest = Math.max(
+          ...lines.map((text) => textWidth(text, style, fonts, ch)),
+        );
+        const inner = shown ? Math.ceil(widest) : caretWidth(style, scale);
+        // and as tall as its lines, wrapped where they are laid out
+        const room = at === undefined ? Infinity : Math.max(0, at - frame);
+        let count = 0;
+        for (const text of lines) {
+          count += wrappedLines(text, room, style, fonts, ch);
+        }
+        // rounded up: the widget sets its lines that far apart, in a box
+        // of whole pixels, and scrolls by what one rounded down leaves out
+        return {
+          width: inner + frame,
+          height: Math.ceil(line * count) + (styled ? 0 : chrome),
+        };
+      }
       const cols = numberAttr(el, 'cols') ?? 30;
       const rows = numberAttr(el, 'rows') ?? 3;
       if (styledField(kind, style)) {
@@ -1090,6 +1140,20 @@ export function measureControl(
           ? { width: inner, height: Math.round(fieldLine(style, fonts)) }
           : {
               width: Math.round(inner + DATE_FIELD_PAD * 2 * scale + chrome),
+              height: lineHeight + chrome,
+            };
+      }
+      // as wide as what it shows, and a caret where it shows nothing: its
+      // value, its placeholder where it holds none
+      if (byContent) {
+        const shown = contentShown(el);
+        const inner = shown
+          ? Math.ceil(textWidth(shown, style, fonts, ch))
+          : caretWidth(style, scale);
+        return styledField(kind, style)
+          ? { width: inner, height: Math.round(fieldLine(style, fonts)) }
+          : {
+              width: Math.round(inner + padding * 2 + chrome),
               height: lineHeight + chrome,
             };
       }
@@ -1165,6 +1229,104 @@ function fieldLine(style: ComputedStyle, fonts: FontsLike | null): number {
     : style.lineHeight * style.fontSize;
 }
 
+/** The text fields `field-sizing: content` sizes by what they hold: those
+ *  a user types a line in (HTML 4.10.5.1), a date's and a time's being a
+ *  row of segments of their own (`date-fields.ts`). */
+const CONTENT_SIZED_TYPES = new Set([
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'number',
+]);
+
+/**
+ * Whether a control is as large as what it holds (CSS Basic UI 4, 5.1,
+ * `field-sizing: content`): a text field, a text area or a drop-down box.
+ * The rest are sized as they were: a button is its label's size already,
+ * and a box, a range or a date's segments hold no text of the user's.
+ */
+export function sizedByContent(
+  el: Element,
+  kind: ReplacedKind,
+  style: ComputedStyle,
+): boolean {
+  if (style.passive['field-sizing'] !== 'content') return false;
+  if (kind === 'textarea' || kind === 'select') return true;
+  return kind === 'input' && CONTENT_SIZED_TYPES.has(inputType(el));
+}
+
+/** What a text control sized by its content is as large as: what it holds,
+ *  a password's as the bullets its widget draws, or its placeholder where
+ *  it holds nothing, whose line breaks only a text area's keeps. */
+function contentShown(el: Element): string {
+  const value = controlValue(el, typedText);
+  const area = tagOf(el) === 'textarea';
+  if (!value) {
+    const hint = attr(el, 'placeholder') ?? '';
+    return area ? hint.replace(/\r\n?/g, '\n') : hint.replace(/[\r\n]/g, '');
+  }
+  return !area && inputType(el) === 'password'
+    ? '\u2022'.repeat([...value].length)
+    : value;
+}
+
+/** A caret's width, a CSS pixel, which is all an empty field sized by its
+ *  content holds (Chromium's). */
+function caretWidth(style: ComputedStyle, scale: number): number {
+  return scale * style.effectiveZoom;
+}
+
+/** How wide a line of a field's text is set in its font, its spaces kept, as
+ *  a field keeps them: an engine leaves out of a line's width the white
+ *  space it ends on. */
+function textWidth(
+  text: string,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  ch: number,
+): number {
+  if (!text) return 0;
+  const kept = text.replace(/ /g, '\u00a0');
+  return widestOf([kept], style, fonts) ?? ch * [...text].length;
+}
+
+/** How many lines a line of a text area's text wraps to in `room`, as a
+ *  text area breaks a word too long for its line (its `overflow-wrap`). */
+function wrappedLines(
+  text: string,
+  room: number,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  ch: number,
+): number {
+  if (!text || textWidth(text, style, fonts, ch) <= room) return 1;
+  if (!fonts) return Math.ceil((ch * [...text].length) / Math.max(room, ch));
+  const run = runOf(style);
+  try {
+    const layout = fonts.layout([{ text, ...run }], run, {
+      maxWidth: room,
+      overflowWrap: 'break-word',
+    });
+    return Math.max(1, layout.lines.length);
+  } catch {
+    return 1;
+  }
+}
+
+/** The run a control's text is set in, in its font. */
+function runOf(style: ComputedStyle) {
+  return {
+    family: style.fontFamily,
+    size: style.fontSize,
+    weight: style.fontWeight,
+    style: style.fontStyle === 'normal' ? 'normal' : 'italic',
+    stretch: style.fontStretch,
+  } as const;
+}
+
 /** The label a `<button>` or an `<input type=submit>` shows. */
 export function buttonLabel(el: Element): string {
   if (tagOf(el) === 'button') {
@@ -1229,13 +1391,7 @@ function widestOf(
   fonts: FontsLike | null,
 ): number | null {
   if (!fonts) return null;
-  const run = {
-    family: style.fontFamily,
-    size: style.fontSize,
-    weight: style.fontWeight,
-    style: style.fontStyle === 'normal' ? 'normal' : 'italic',
-    stretch: style.fontStretch,
-  } as const;
+  const run = runOf(style);
   try {
     let widest = 0;
     for (const text of texts) {

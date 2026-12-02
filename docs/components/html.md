@@ -7819,6 +7819,15 @@ with a function in it going over half way.
   content where its room holds it, auto margins centring it; one as wide as
   its longest line, or as its longest word, whatever the room; a flex item of
   one not stretched across a column, and a row item not shrunk below it.
+- `field-sizing: content` (CSS Basic UI 4, 5.1) on a text field, a text area
+  and a drop-down: a field as wide as its value, its placeholder where it
+  holds none and a caret where it shows nothing; a text area as wide as its
+  longest line and as tall as its lines, wrapped at the width it is given; a
+  drop-down as wide as the option it shows. Each within its limits, `size`,
+  `cols` and `rows` saying nothing, and each following what is typed, what a
+  script sets and the option chosen, as Chromium sizes them.
+  A text area in a vertical writing mode, or in a frame of one, wraps its
+  lines nowhere, and is as long as its longest.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.

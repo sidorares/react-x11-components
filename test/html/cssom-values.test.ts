@@ -664,3 +664,40 @@ test("a rule list is the same object across edits, and a rule taken out is no sh
     null,
   ]);
 });
+
+test('field-sizing is a property a page asks for, reads and sets, as Chrome has it', async () => {
+  // CSS Basic UI 4, 5.1: `fixed` or `content`, not inherited
+  const out = await inPage(
+    '<style>.c{field-sizing:content}</style>' +
+      '<form class="c"><input id="a"></form><textarea id="b" class="c"></textarea>',
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+     var out = [
+       CSS.supports('field-sizing: content'),
+       CSS.supports('field-sizing', 'fixed'),
+       CSS.supports('field-sizing: auto'),
+       CSS.supports('field-sizing: content fixed'),
+       getComputedStyle(a).fieldSizing,
+       getComputedStyle(b).getPropertyValue('field-sizing'),
+     ];
+     a.style.fieldSizing = 'CONTENT';
+     out.push(a.style.fieldSizing, a.style.cssText, getComputedStyle(a).fieldSizing);
+     a.style.fieldSizing = 'auto';
+     out.push(a.style.fieldSizing);
+     a.style.fieldSizing = 'inherit';
+     out.push(getComputedStyle(a).fieldSizing);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    false,
+    false,
+    'fixed',
+    'content',
+    'content',
+    'field-sizing: content;',
+    'content',
+    'content',
+    'content',
+  ]);
+});

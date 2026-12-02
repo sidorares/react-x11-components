@@ -2119,6 +2119,19 @@ widget draws in reads its colours from the theme in force, or from
 `fieldChrome`'s scheme**, never from `look` directly, and the UA sheet's
 control rules name system colours rather than the look's values, so a
 control the page styles builds on its scheme's colours as well.
+**A control `field-sizing: content` sizes is measured from what it holds**
+(`sizedByContent`, CSS Basic UI 4, 5.1): a field's value or its placeholder,
+a text area's lines, the option a drop-down shows. What is typed lives in
+`FormState` and changes no box, so the box takes the new size in place
+(`HtmlViewNode.fieldChanged`, as an image takes its image's) and the document
+is laid out again. Two things are load-bearing. **Anything new that sets a
+field's text calls `answersMoved` after it**, which is what tells
+`fieldChanged`, or a field sized by its content keeps the size of what it
+held. And **a text area's height is its lines at the width the layout gave
+it**, which no build knows: built, it is as tall as its lines wrapped
+nowhere, and after a layout `_fieldsWrapped` wraps them at the width it came
+to and lays the document out once more where that moved it.
+
 **A widget shows the cursor its element computes to** (`ControlRect.cursor`).
 Core shows the deepest node's cursor, and every widget names its own, the
 pointer or the I-beam, so what a control computed and what it showed came

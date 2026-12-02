@@ -454,6 +454,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       /^auto$/i.test(v.trim()) ? 'auto' : lengthOf(v.trim(), false, true),
     ),
     'column-wrap': own('auto', keyword('auto', 'nowrap', 'wrap')),
+    // whether a form control is sized by what it holds (CSS Basic UI 4,
+    // 5.1): read as its box is built (`measureControl`), and again as what
+    // it holds changes (`HtmlViewNode.fieldChanged`); a change of it builds
+    // the box again, as a change of any passive property does
+    'field-sizing': own('fixed', keyword('fixed', 'content')),
     'scroll-marker-group': own('none', keyword('none', 'before', 'after')),
     'font-palette': inherited('normal', (v) => {
       const w = v.trim();
