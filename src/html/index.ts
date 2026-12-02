@@ -2343,11 +2343,19 @@ function documentInteraction(
     blur: () => {
       const now = live.current;
       const forms = now?.forms;
+      const node = focusedNode(view.current);
       if (forms?.owed()) {
         forms.letGo();
+        // and core's focus, where it went into the element's widget all the
+        // same: core's button, box and radio keep their focus to themselves
+        // and tell nothing of taking it, so the debt stays, and a widget
+        // left holding it answered for the element after its `blur()`
+        if (node && owner(node)) {
+          node.blur();
+          now?.stops.hold();
+        }
         return;
       }
-      const node = focusedNode(view.current);
       if (node && owner(node)) {
         node.blur();
         // the document keeps the keys, told at its body, as a browser's does
