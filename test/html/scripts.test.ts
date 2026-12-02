@@ -20974,6 +20974,36 @@ test('a Highlight is a set of ranges and CSS.highlights a map of them, whatever 
   );
 });
 
+test('a page that freezes a Map.prototype of broken methods breaks none of the tables its timers, events and clones are kept in', async () => {
+  // WPT's maplike tampered-prototype test freezes `Map.prototype` so and
+  // never puts it back, and the facade's own timers and wrappers were
+  // `Map`s: the harness's `clearTimeout` threw, and the test timed out
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var m = new Map([[1, "a"]]); var entries = Map.prototype.entries;' +
+      'var p = Map.prototype; delete p.size;' +
+      'p.get = "x"; p.set = 3; p.has = 0; p.delete = ""; p.clear = false;' +
+      'p.entries = null; p.keys = 1; p.values = 1; p.forEach = undefined;' +
+      'p[Symbol.iterator] = true; Object.freeze(p);' +
+      'var r = [];' +
+      'var copy = structuredClone(m);' +
+      'r.push(Object.getPrototypeOf(copy) === Map.prototype,' +
+      '  Array.from(entries.call(copy)).join());' +
+      'clearTimeout(setTimeout(function () { r.push("cleared"); }, 0));' +
+      'document.body.addEventListener("x", function () { r.push("heard"); });' +
+      'document.body.dispatchEvent(new Event("x"));' +
+      'setTimeout(function () {' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '}, 10);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 1,a heard',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a fade a script starts is drawn, and filling forwards it holds its last frame once it has finished',
   async () => {
