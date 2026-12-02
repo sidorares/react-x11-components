@@ -17,6 +17,28 @@ const GAP_ALIASES: Record<string, string> = Object.assign(Object.create(null), {
   'grid-column-gap': 'column-gap',
 });
 
+/** The legacy name aliases of these properties, each the name a
+ *  declaration block keeps it by (CSS Cascade 5, 3.3): the grid gaps' old
+ *  names (CSS Box Alignment 3, 8.4) and the `-webkit-` names of box
+ *  alignment and flex layout (CSS Flexbox 1, 12.1; WPT's `webkit-aliases`
+ *  and `legacy-gap-aliases-001`). Set under either name, a block reads it
+ *  back under both and writes it under the standard one. */
+export const ALIGN_LEGACY_NAMES: Readonly<Record<string, string>> =
+  Object.assign(Object.create(null), GAP_ALIASES, {
+    '-webkit-align-content': 'align-content',
+    '-webkit-align-items': 'align-items',
+    '-webkit-align-self': 'align-self',
+    '-webkit-flex': 'flex',
+    '-webkit-flex-basis': 'flex-basis',
+    '-webkit-flex-direction': 'flex-direction',
+    '-webkit-flex-flow': 'flex-flow',
+    '-webkit-flex-grow': 'flex-grow',
+    '-webkit-flex-shrink': 'flex-shrink',
+    '-webkit-flex-wrap': 'flex-wrap',
+    '-webkit-justify-content': 'justify-content',
+    '-webkit-order': 'order',
+  });
+
 /** The properties this answers for. */
 export const ALIGN_SPECIFIED = new Set([
   'align-content',

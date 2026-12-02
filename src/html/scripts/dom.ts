@@ -31097,6 +31097,8 @@ export function installDom(
         size: unsigned(20, 'positive'),
         src: ADDRESS,
         step: TEXT,
+        // a checkbox drawn as a switch (HTML 4.10.5.1.15)
+        switch: FLAG,
         type: keyword([...INPUT_TYPES], 'text'),
         width: computed(unsigned(0), (el) => inputImageSize(el, 'width')),
         defaultValue: named('value', TEXT),

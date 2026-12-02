@@ -2736,6 +2736,21 @@ makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
 
+**An ideographic space a line may end on is a space to the engine**
+(`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
+end hang as white space does, but for `pre` and `break-spaces`, and an
+engine hangs a space and a tab alone, so a line of ideographs broke before
+the U+3000 it ends with. Each run of them, with the spaces between them, is
+handed over as spaces in a run of its own, letter spaced to come to their
+width, and marked (`IdeographicRun`). Three things are load-bearing. **The
+whole sequence is one run**: an engine hangs the white space of a line's
+last run alone, and spaces of another spacing are a run apart. **What reads
+a run's text for U+3000 reads it before `linesOf` swaps it**, as
+`spacingTrimmed` and `autospaced` do, and what reads hung spaces after it
+asks the mark (`keptAtEnd`), since they hang whatever the white space. And
+**the swap is the engine's alone**: the box's text, which a copy and a
+selection read, keeps the ideographic spaces.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
