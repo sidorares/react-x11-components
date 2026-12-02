@@ -99,3 +99,40 @@ test('a frame sent to text is the text still, and to an image the image, and eac
     'a.txt complete text/plain PRE',
   ]);
 });
+
+test('a frame sent to text is laid out in no-quirks mode, as it says it is', async () => {
+  // WPT's scroll-initial-target-with-hash-fragment-navigation, whose frame
+  // is sent to a JSON 404: its `<pre>` was laid out in quirks mode, its
+  // body filling the frame, and the document overflowed it. Laid out, not
+  // only answered: `compatMode` said no-quirks all along
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body>' +
+        '<iframe id="f" src="a.json" style="width:200px;height:150px" onload="' +
+        "var d = this.contentDocument; console.log(d.compatMode + ' ' + (d.body.offsetHeight < 100));" +
+        '"></iframe></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 404,
+          statusText: 'Not Found',
+          redirected: false,
+          headers: [['content-type', 'application/json']],
+          body: '{"error": {"code": 404, "message": "404"}}',
+        }),
+      },
+    }),
+    { width: 400, height: 300 },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['CSS1Compat true']);
+});

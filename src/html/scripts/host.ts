@@ -14135,7 +14135,13 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
-        if (shownAs) this._s.mediaTypes.set(doc, shownAs);
+        if (shownAs) {
+          this._s.mediaTypes.set(doc, shownAs);
+          // in no-quirks mode, whatever the markup it is made of says to its
+          // parser (HTML 7.5.5, 7.5.6): laid out in quirks mode, a JSON 404's
+          // `<pre>` overflowed its frame
+          setQuirksDocument(doc, false);
+        }
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
