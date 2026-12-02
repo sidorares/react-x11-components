@@ -7548,8 +7548,17 @@ export function installDom(
     // every animation (Web Animations 1, 4.4.19); the cascade draws them
     for (const css of cssAnimationObjects.values()) {
       // one waiting for its first paint, or under a pause or a play its
-      // style began, takes what the cascade made of it since
-      if (css._waiting || css._styleTask) followStyle(css);
+      // style began, takes what the cascade made of it since — and one on
+      // the document's timeline at a rate the page gave it, which a style
+      // may move to a scroll's whose run has not heard of it
+      // (`applyCssInfo`'s `carried`)
+      if (
+        css._waiting ||
+        css._styleTask ||
+        (css._rate !== 1 && !css._finite() && css.playState !== 'idle')
+      ) {
+        followStyle(css);
+      }
       if (css._finite() && css.playState !== 'idle') css._frameScrolled();
     }
     let moved = false;
@@ -8709,6 +8718,9 @@ export function installDom(
    */
   class CSSAnimation extends Animation {
     _name = '';
+    /** Whether the cascade's run it was last brought to was on a scroll's
+     *  timeline (`applyCssInfo`). */
+    _onScroll = false;
     /** Its run's key, which the cascade knows it by. */
     _key = 0;
     /** What its style did as it was last read (`applyCss`): whether its
@@ -9257,11 +9269,22 @@ export function installDom(
       // start time a page gave it, or where its range starts — or ends,
       // played backwards — and at the rate the page gave it
       const scroll = info.scroll ?? { at: null, start: null, rate: 1 };
-      a._rate = scroll.rate;
+      // a rate the page gave it on the document's timeline stays its own
+      // on a scroll's that a style moved it to, whose run has not heard of
+      // it: it is kept, and told the run (Web Animations 1, 4.4.3 changes no
+      // playback rate with the timeline)
+      const carried =
+        !a._onScroll &&
+        scroll.start === null &&
+        scroll.rate === 1 &&
+        a._rate !== 1;
+      const rate = carried ? a._rate : scroll.rate;
+      a._onScroll = true;
+      a._rate = rate;
       a._pendingRate = null;
       a._autoAlign = scroll.start === null;
       const [from, to] = a._range();
-      a._start = scroll.start ?? (scroll.rate < 0 ? to : from);
+      a._start = scroll.start ?? (rate < 0 ? to : from);
       a._hold = null;
       if (info.paused) {
         a._hold = scroll.at ?? a._cur();
@@ -9275,10 +9298,13 @@ export function installDom(
         a._previous = null;
         a._updateFinished(false, false);
       }
+      if (carried) a._tellScrolled();
     } else if (info.paused) {
+      a._onScroll = false;
       a._start = null;
       a._hold = info.currentTime;
     } else {
+      a._onScroll = false;
       a._hold = null;
       a._start = a._timeline._time() - info.currentTime;
     }
