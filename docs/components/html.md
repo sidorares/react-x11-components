@@ -2408,7 +2408,18 @@ navigation to another document that nothing kept. A form's submission is
 planned as a task, as a browser plans it, and fires `navigate` there —
 its submitter or the form the `sourceElement`, a POST's entries the
 `formData`, a GET's URL the action with the entries for its query — and
-the host submits it only where the page let it go. An address assigned, or
+the host submits it only where the page let it go.
+A submission planned for a navigable takes the place of one planned for it
+before, from any form, and so does its navigation to another document by
+anything else: a `location` set after a `submit()` aimed at a frame is where
+the frame goes, and one form aimed at three frames in turn navigates all
+three, as in every engine.
+Inside a click on a form's control, or its `requestSubmit()`, the last
+submission made is the one that goes, as the click ends, so a `submit()` in a
+submit button's click handler gives way to the button's own, whatever frame
+each is aimed at; and a box a click listener made a submit button submits
+its form as one.
+An address assigned, or
 a form submitted by a script, while the document is not completely loaded
 — its `load` not yet told — replaces its entry, as HTML's navigate has it
 with no user activation. `navigation.transition` is the

@@ -17727,6 +17727,10 @@ export function installDom(
         }
       }
       if (firingSubmission.has(this)) return;
+      // what its `submit` listeners submit gives way to its own submission
+      holdingSubmissions(this, () => this._requestSubmit(submitter));
+    }
+    _requestSubmit(submitter: Any): void {
       const id = submitter ? idOf(submitter) : 0;
       firingSubmission.add(this);
       let go: boolean;
@@ -28944,8 +28948,18 @@ export function installDom(
   /** What a click does once it was not cancelled (HTML 6.5.4, activation):
    *  a box ticked before it is asked about and put back after a cancelled
    *  one, a label's click on its control, and the rest — a link followed,
-   *  a button pressed, a summary opening its details — the host's. */
-  const activated = (target: Any, event: Any): boolean => {
+   *  a button pressed, a summary opening its details — the host's. A click
+   *  on a form's control holds what the form submits until it is over
+   *  (`holdingSubmissions`), so its own submission takes the place of one
+   *  its listeners made. */
+  const activated = (target: Any, event: Any): boolean =>
+    holdingSubmissions(
+      target instanceof HTMLInputElement || target instanceof HTMLButtonElement
+        ? target.form
+        : null,
+      () => activatedNow(target, event),
+    );
+  const activatedNow = (target: Any, event: Any): boolean => {
     const input = target instanceof HTMLInputElement ? target : null;
     const checkable =
       input &&
@@ -28970,7 +28984,13 @@ export function installDom(
       } else input.checked = true;
     }
     const go = dispatch(target, event);
-    if (checkable) {
+    // a box a listener made something else activates as what it is now
+    // (HTML 4.10.5.5: an input's activation behavior is its state's as it
+    // runs), a submit button submitting its form, and is no box's to tell
+    // of a change
+    const stillCheckable =
+      checkable && (input.type === 'checkbox' || input.type === 'radio');
+    if (checkable && (!go || stillCheckable)) {
       if (!go) {
         input.checked = was;
         if (mixed) input.indeterminate = true;
@@ -49098,6 +49118,11 @@ export function installDom(
     // a download is never a same-document navigation (HTML, "fire a
     // download request `navigate` event")
     const downloading = options.downloadRequest !== undefined;
+    // a navigation to another document takes the place of a form's planned
+    // for the same navigable (`plannedNavigations`): a `location` set after
+    // a `submit()` aimed at a frame is where the frame goes, as every
+    // engine has it
+    if (!fragment && !downloading) cancelPlanned(s);
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
@@ -49406,10 +49431,43 @@ export function installDom(
    *  it goes to another document and the page let it. One aimed at another
    *  window, or a dialog's, is no navigation of this one's, and goes to
    *  the host at once. */
-  /** Each form's planned navigation, a timer, which a submission of the
-   *  form planned before it runs cancels: by the form's id, since what
-   *  plans it may hold its wrapper or the proxy over it. */
-  const plannedNavigations = new Map<number, number>();
+  /** The planned navigation of each navigable a form's submission goes to
+   *  (HTML 4.10.21.3, "plan to navigate"), a timer, by its session: another
+   *  submission planned for it before it runs takes its place, from any
+   *  form, and so does its navigation to another document by anything
+   *  else, a `location` set among them. A form's plan for another navigable
+   *  stands, as every engine has it: one form aimed at three frames in turn
+   *  navigates all three. */
+  const plannedNavigations = new Map<Session, number>();
+  /** A navigable's planned form navigation let go of, where it has one. */
+  const cancelPlanned = (s: Session): void => {
+    const planned = plannedNavigations.get(s);
+    if (planned === undefined) return;
+    plannedNavigations.delete(s);
+    clearTimer(planned);
+    call('loadDelayed', false);
+  };
+  /** The forms whose control's click, or whose `requestSubmit()`, is under
+   *  way, by id, each with the last submission made inside it, which runs
+   *  as it ends: what a listener submits gives way to the form's own
+   *  submission, whatever frame each goes to, and goes where nothing takes
+   *  its place. A `submit()` in a submit button's click handler is
+   *  superseded by the button's, aimed at another frame as much as at the
+   *  same one, as in every engine (WPT's
+   *  `form-double-submit-to-different-origin-frame`). */
+  const heldSubmissions = new Map<number, (() => void) | null>();
+  const holdingSubmissions = <T>(form: Any, run: () => T): T => {
+    const id: number | undefined = form?._id;
+    if (id === undefined || heldSubmissions.has(id)) return run();
+    heldSubmissions.set(id, null);
+    try {
+      return run();
+    } finally {
+      const held = heldSubmissions.get(id);
+      heldSubmissions.delete(id);
+      held?.();
+    }
+  };
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -49481,8 +49539,27 @@ export function installDom(
       closeDialog(dialog, result);
       return;
     }
+    // held where the form's control is being activated, as everything
+    // below is
+    const go = (run: () => void): void => {
+      if (heldSubmissions.has(form._id)) heldSubmissions.set(form._id, run);
+      else run();
+    };
     if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
-      submit();
+      // its entry list as it is now, where it is held: what a listener sets
+      // after its submit() is in no entry of it. An image button's point is
+      // the host's to add.
+      const held =
+        heldSubmissions.has(form._id) &&
+        !(submitter instanceof HTMLInputElement && submitter.type === 'image')
+          ? new FormData(
+              form,
+              submitter && isSubmitButton(submitter) && submitter.form === form
+                ? submitter
+                : null,
+            )
+          : undefined;
+      go(() => submit(held));
       return;
     }
     // the submitter where it stands among the controls, its `dirname` with
@@ -49533,49 +49610,48 @@ export function installDom(
     // planned as a task the document's `load` comes after, as a browser
     // queues them: one that goes to another document aborts it first
     // (`loadDelayed`)
-    // and a form planned again before it runs replaces it (HTML 4.10.21.3,
-    // "plan to navigate"): a submit() in a click handler gives way to the
-    // button's own, and the last of a submit handler's wins
-    const planned = plannedNavigations.get(form._id);
-    if (planned !== undefined) {
-      clearTimer(planned);
-      call('loadDelayed', false);
-    }
-    call('loadDelayed', true);
-    const plan: number = setTimer(
-      () => {
-        if (plannedNavigations.get(form._id) === plan) {
-          plannedNavigations.delete(form._id);
+    // and one planned for the same navigable before it runs takes its place
+    // (HTML 4.10.21.3, "plan to navigate"): the last of a submit handler's
+    // wins
+    const s = framed ? framed.session : pageSession.session;
+    const navigate = (): void => {
+      try {
+        const type =
+          (!framed && loading) || (!post && url === currentOf(s).url)
+            ? 'replace'
+            : 'push';
+        const went = navigateTo(s, url, type, {
+          userInitiated,
+          sourceElement: submitter ?? form,
+          // a GET into a frame its session sends there; a POST, the host
+          hostFollows: !framed || post,
+          form: { formData: post ? formData : null },
+        });
+        // an image button's entries are the point it was pressed at,
+        // which only the host has
+        const image =
+          submitter instanceof HTMLInputElement && submitter.type === 'image';
+        if (went === 'other' && (!framed || post)) {
+          submit(image ? undefined : formData);
         }
-        try {
-          const s = framed ? framed.session : pageSession.session;
-          const type =
-            (!framed && loading) || (!post && url === currentOf(s).url)
-              ? 'replace'
-              : 'push';
-          const went = navigateTo(s, url, type, {
-            userInitiated,
-            sourceElement: submitter ?? form,
-            // a GET into a frame its session sends there; a POST, the host
-            hostFollows: !framed || post,
-            form: { formData: post ? formData : null },
-          });
-          // an image button's entries are the point it was pressed at,
-          // which only the host has
-          const image =
-            submitter instanceof HTMLInputElement && submitter.type === 'image';
-          if (went === 'other' && (!framed || post)) {
-            submit(image ? undefined : formData);
-          }
-        } finally {
-          call('loadDelayed', false);
-        }
-      },
-      0,
-      [],
-      false,
-    );
-    plannedNavigations.set(form._id, plan);
+      } finally {
+        call('loadDelayed', false);
+      }
+    };
+    go(() => {
+      cancelPlanned(s);
+      call('loadDelayed', true);
+      const plan: number = setTimer(
+        () => {
+          if (plannedNavigations.get(s) === plan) plannedNavigations.delete(s);
+          navigate();
+        },
+        0,
+        [],
+        false,
+      );
+      plannedNavigations.set(s, plan);
+    });
   };
 
   /** Go to another of the window's entries (HTML 7.2.6.4, "perform a
