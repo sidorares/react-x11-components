@@ -4897,6 +4897,38 @@ test('what is aligned `safe` starts where its room does when it runs past it', a
   assert.deepStrictEqual(at('j'), [0, 670]);
 });
 
+test('a replaced item of no natural height and no ratio is held down a column at no more than the default object height', async () => {
+  // CSS Flexbox 4.5's content size suggestion is CSS Sizing 3's 150px for
+  // such a box, and its automatic minimum the lesser of that and a height
+  // of its own (WPT's `flex-aspect-ratio-img-column-017`), where it was
+  // held at its own
+  const column = 'display:flex;flex-direction:column;height:0;width:150px';
+  const { el } = await renderWithBytes(
+    `<div style="${column}"><img id="a" src="s.svg" style="height:200px">` +
+      `</div><div style="${column}"><img id="b" src="s.svg" ` +
+      'style="height:100px"></div>',
+    { 's.svg': svgBytes(`<svg ${SVG_NS}/>`) },
+  );
+  await waitFor(() => assert.strictEqual(boxOf(el, 'a').height, 150));
+  assert.strictEqual(boxOf(el, 'b').height, 100, 'its own, where less');
+});
+
+test('min-height: stretch down a column of no definite height is nothing, and no automatic minimum', async () => {
+  // CSS Sizing 4, 6.1 (WPT's `css-sizing/stretch/indefinite-4`): the item
+  // takes no height from its content for it, where it was held at its text
+  const { node } = await render(
+    '<div style="display:flex;flex-direction:column;min-height:100px;' +
+      'width:200px"><div id="a" style="min-height:stretch;flex-basis:0">' +
+      'lorem ipsum</div></div>' +
+      '<div style="display:flex;flex-direction:column;height:100px;' +
+      'width:200px"><div id="b" style="min-height:stretch;flex-basis:0;' +
+      'margin-bottom:10px">lorem ipsum</div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').height, 0);
+  assert.strictEqual(boxOf(el, 'b').height, 90, 'of a definite height');
+});
+
 test("a keyword flex basis is the size of the item's content it names, whatever its width says", async () => {
   // CSS Flexbox 7.2.3: `width: 50px; flex-basis: min-content` was 50
   // wide, and `width: 300px; flex-basis: max-content` 300 (WPT's
