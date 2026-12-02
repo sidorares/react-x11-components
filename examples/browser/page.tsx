@@ -2400,7 +2400,7 @@ async function loadDocument(
   }
   const charset = isXmlType(response.type)
     ? sniffXmlEncoding(head, response.charset)
-    : await sniffDocumentEncoding(head, response.charset);
+    : await sniffDocumentEncoding(head, response.charset, null, response.url);
   const at = landedAt(response.url, target);
   const decoder = await htmlTextDecoder(charset);
   if (signal.aborted) return;

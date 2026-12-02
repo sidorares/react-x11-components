@@ -703,6 +703,11 @@ A page that names no encoding and is in UTF-8 is UTF-8 only where its first
 byte past ASCII is past its first kilobyte, as every browser has it: one that
 is not ASCII from the start is shown as windows-1252, which the standard asks
 for, since a user agent should not detect UTF-8.
+A local file is the exception, as in Chrome and Firefox: a `file:` document
+that is valid UTF-8 is UTF-8 wherever its first byte past ASCII is, since a
+page written by hand with no `<meta charset>` is nearly always UTF-8.
+A host hands the document's URL to `sniffEncoding` or `sniffDocumentEncoding`
+for this, as `HtmlNetwork.html` does.
 A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
 The detection answers nothing where nothing reads better than windows-1252
 does, so one stray character is never taken for Cyrillic.
@@ -7956,10 +7961,13 @@ macOS an animation a layer can carry runs in the render server").
 transform does.
 Under `backface-visibility: hidden` a box its transform turns to face away is
 not drawn, so a card that flips shows its front at rest.
-`transform-style: preserve-3d` is not read: what a box holds is flattened into
-its plane, so boxes do not meet in depth, a card that flips by turning the box
-its two faces are in shows its front mirrored, and `backface-visibility` is
-asked of a box's own turn alone.
+`transform-style: preserve-3d` makes a 3D rendering context: its root paints
+what is in it through each box's transform accumulated through the context,
+the furthest first, and `backface-visibility` is asked of that accumulated
+turn, so a card that flips by turning the box its two faces are in shows its
+back.
+Two planes that cross are drawn one over the other, where a browser splits
+them.
 `transform-box` does nothing.
 A form control in a turned or scaled box is mounted where the box was laid
 out, as it is: a widget is a node of its own, which no matrix of the
@@ -8424,6 +8432,10 @@ through a matrix of the plane — in no perspective, or turned in none — which
 costs the document no more than any other; and not one inside another element
 on a layer, whose plane it would be seen in, where it is drawn in that layer's
 raster.
+Nor a box that holds a 3D rendering context or is sorted in one: a layer is a
+flat picture of the box, turned whole, which neither sorts what it holds by
+depth nor hides a back its turn shows, and a card flipped on one showed its
+front mirrored.
 An element animating inside a still one goes in its layer, as in any other's.
 What the document paints over a box out of the plane goes on a layer of its
 own too, with no animation, so that both can — as a browser gives an
