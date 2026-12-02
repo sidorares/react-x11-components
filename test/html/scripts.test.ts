@@ -14833,6 +14833,26 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test('a colour well reflects its alpha and its colour space', async () => {
+  // HTML 4.10.5.1.16 (WPT's color-attributes)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var i = document.createElement("input"); i.type = "color"; var r = [];' +
+      'i.setAttribute("alpha", "x"); r.push(i.alpha); i.alpha = false;' +
+      'r.push(i.hasAttribute("alpha"));' +
+      'r.push(i.colorSpace); i.colorSpace = "DISPLAY-P3";' +
+      'r.push(i.getAttribute("colorspace"), i.colorSpace);' +
+      'i.setAttribute("colorspace", "rec2020"); r.push(i.colorSpace);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true false limited-srgb DISPLAY-P3 display-p3 limited-srgb',
+  );
+});
+
 metric(
   'a submit handler fills a field that is then sent, and one that cancels sends nothing',
   async () => {
