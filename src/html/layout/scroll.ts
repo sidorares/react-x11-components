@@ -708,6 +708,10 @@ interface Reach {
   outBottom: number;
   leftmost: number;
   topmost: number;
+  /** And of what the start padding goes past no further, as `plainRight`
+   *  is of the end. */
+  plainLeftmost: number;
+  plainTopmost: number;
   outLeftmost: number;
   outTopmost: number;
 }
@@ -749,6 +753,8 @@ function reachOf(
   // scrolls from an origin at the right or the bottom (`endOrigins`)
   let leftmost = Infinity;
   let topmost = Infinity;
+  let plainLeftmost = Infinity;
+  let plainTopmost = Infinity;
   let outLeftmost = Infinity;
   let outTopmost = Infinity;
   const take = (
@@ -769,12 +775,14 @@ function reachOf(
       if (plain) {
         plainRight = Math.max(plainRight, x2);
         plainBottom = Math.max(plainBottom, y2);
+        plainLeftmost = Math.min(plainLeftmost, x1);
+        plainTopmost = Math.min(plainTopmost, y1);
       } else {
         right = Math.max(right, x2);
         bottom = Math.max(bottom, y2);
+        leftmost = Math.min(leftmost, x1);
+        topmost = Math.min(topmost, y1);
       }
-      leftmost = Math.min(leftmost, x1);
-      topmost = Math.min(topmost, y1);
     }
   };
   // `dx` and `dy` take a sticky box, and what is in it, back to where the
@@ -854,8 +862,16 @@ function reachOf(
       const m = placedMatrix(child);
       if (m) {
         const inner = reachOf(left, null, [child], escaping, null, 0, child);
-        const x1 = Math.min(inner.leftmost, inner.outLeftmost);
-        const y1 = Math.min(inner.topmost, inner.outTopmost);
+        const x1 = Math.min(
+          inner.leftmost,
+          inner.plainLeftmost,
+          inner.outLeftmost,
+        );
+        const y1 = Math.min(
+          inner.topmost,
+          inner.plainTopmost,
+          inner.outTopmost,
+        );
         const x2 = Math.max(inner.right, inner.plainRight, inner.outRight);
         const y2 = Math.max(inner.bottom, inner.plainBottom, inner.outBottom);
         if (x2 > x1 && y2 > y1) {
@@ -883,13 +899,25 @@ function reachOf(
       const y2 = child.y + dy + child.height;
       if (margins) {
         // its margin box, an end margin as it is: what the padding is past
-        take(
-          child.x + dx - Math.max(0, child.marginLeft),
-          child.y + dy - Math.max(0, child.marginTop),
-          x2 + child.marginRight,
-          y2 + child.marginBottom,
-          false,
-        );
+        // — but where a relative offset moved it, in a scroll container's
+        // own walk, the padding is past where the flow has it (below), and
+        // where the offset has it, it is overflow as any box is, its border
+        // box with no padding past it (css-flexbox/overflow-area-003)
+        const moved =
+          holder !== null &&
+          child.style.position === 'relative' &&
+          child.kind !== 'inline' &&
+          relativeOffset(child).some((d) => d !== 0);
+        if (moved) take(child.x + dx, child.y + dy, x2, y2, false, true);
+        else {
+          take(
+            child.x + dx - Math.max(0, child.marginLeft),
+            child.y + dy - Math.max(0, child.marginTop),
+            x2 + child.marginRight,
+            y2 + child.marginBottom,
+            false,
+          );
+        }
         // and its border box, where a negative one ends that inside it
         if (child.marginRight < 0 || child.marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
@@ -960,9 +988,12 @@ function reachOf(
         );
         const x1 = Math.max(
           edge.x1,
-          Math.min(inner.leftmost, inner.outLeftmost),
+          Math.min(inner.leftmost, inner.plainLeftmost, inner.outLeftmost),
         );
-        const y1 = Math.max(edge.y1, Math.min(inner.topmost, inner.outTopmost));
+        const y1 = Math.max(
+          edge.y1,
+          Math.min(inner.topmost, inner.plainTopmost, inner.outTopmost),
+        );
         const x2 = Math.min(
           edge.x2,
           Math.max(inner.right, inner.plainRight, inner.outRight),
@@ -1015,6 +1046,8 @@ function reachOf(
     outBottom,
     leftmost,
     topmost,
+    plainLeftmost,
+    plainTopmost,
     outLeftmost,
     outTopmost,
   };
@@ -1033,21 +1066,25 @@ export function scrollableRect(
   box: Box,
   padding: { x: number; y: number; width: number; height: number },
 ): { x: number; y: number; width: number; height: number } {
-  const { right, bottom, plainRight, plainBottom, leftmost, topmost } = reachOf(
-    padding.x,
-    box.lines,
-    box.children,
-    () => true,
-    null,
-    0,
-  );
+  const {
+    right,
+    bottom,
+    plainRight,
+    plainBottom,
+    leftmost,
+    topmost,
+    plainLeftmost,
+    plainTopmost,
+  } = reachOf(padding.x, box.lines, box.children, () => true, null, 0);
   const x1 = Math.min(
     padding.x,
     leftmost === Infinity ? padding.x : leftmost - box.padLeft,
+    plainLeftmost,
   );
   const y1 = Math.min(
     padding.y,
     topmost === Infinity ? padding.y : topmost - box.padTop,
+    plainTopmost,
   );
   const x2 = Math.max(
     padding.x + padding.width,
@@ -1094,11 +1131,13 @@ export function viewportReach(root: Box): {
     left: Math.max(
       0,
       reach.leftmost === Infinity ? 0 : -reach.leftmost,
+      reach.plainLeftmost === Infinity ? 0 : -reach.plainLeftmost,
       reach.outLeftmost === Infinity ? 0 : -reach.outLeftmost,
     ),
     top: Math.max(
       0,
       reach.topmost === Infinity ? 0 : -reach.topmost,
+      reach.plainTopmost === Infinity ? 0 : -reach.plainTopmost,
       reach.outTopmost === Infinity ? 0 : -reach.outTopmost,
     ),
     bottom: Math.max(
@@ -1121,6 +1160,8 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     outTopmost,
     plainRight,
     plainBottom,
+    plainLeftmost,
+    plainTopmost,
     ...inFlow
   } = reachOf(
     left,
@@ -1158,6 +1199,7 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
   const spill = (
     edge: number,
     least: number,
+    plainLeast: number,
     outLeast: number,
     pad: number,
     by: number,
@@ -1165,13 +1207,21 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     Math.max(
       0,
       least === Infinity ? 0 : edge - (least + by - pad),
+      plainLeast === Infinity ? 0 : edge - (plainLeast + by),
       outLeast === Infinity ? 0 : edge - (outLeast + by),
     );
   extent = {
     width,
     height,
-    left: spill(left, leftmost, outLeftmost, box.padLeft, shift.x),
-    top: spill(top, topmost, outTopmost, box.padTop, shift.y),
+    left: spill(
+      left,
+      leftmost,
+      plainLeftmost,
+      outLeftmost,
+      box.padLeft,
+      shift.x,
+    ),
+    top: spill(top, topmost, plainTopmost, outTopmost, box.padTop, shift.y),
   };
   extents.set(box, extent);
   return extent;
