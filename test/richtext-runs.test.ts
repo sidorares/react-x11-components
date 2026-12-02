@@ -369,6 +369,48 @@ test('a thick dotted rule is round dots spread over it, where the context has a 
   ]);
 });
 
+test('an overline sits on the top of the ascent and grows up from it', () => {
+  // `overline` drew nothing. Its bottom is the top of its face's ascent
+  // and a thick one grows away from the glyphs, as WPT's text-decoration
+  // -thickness-overline-001 has it; the ascent is the element's that set
+  // it where the run says (`overlineAscent`), and the run's own where not.
+  // It is drawn with the underline, under the glyphs.
+  const face = { metrics: () => ({ ascent: 9, descent: 3 }) };
+  const over = (span: Record<string, unknown>, rules?: 'under' | 'over') => {
+    const { ctx, fills } = recorder();
+    paintRunRules(
+      ctx,
+      line([
+        {
+          x: 4,
+          width: 40,
+          start: 0,
+          end: 4,
+          span: { text: 'over', overline: '#0a0', ...span },
+          run: { font: face, size: 12 },
+        },
+      ]),
+      0,
+      0,
+      1,
+      rules,
+    );
+    return fills.map((f) => f.slice(1));
+  };
+  // the baseline is 12 down and the ascent 9: the rule's bottom at 3
+  assert.deepStrictEqual(over({}), [[4, 2, 40, 1]]);
+  assert.deepStrictEqual(over({ overlineThickness: 4 }), [[4, -1, 40, 4]]);
+  assert.deepStrictEqual(over({ overlineAscent: 11 }), [[4, 0, 40, 1]]);
+  // a double rule's lines a pixel apart, the lower one on the ascent
+  assert.deepStrictEqual(over({ overlineStyle: 'double' }), [
+    [4, 0, 40, 1],
+    [4, 2, 40, 1],
+  ]);
+  // with the underline, under the glyphs: none in the pass over them
+  assert.deepStrictEqual(over({}, 'under'), [[4, 2, 40, 1]]);
+  assert.deepStrictEqual(over({}, 'over'), []);
+});
+
 test('a line through is as thick as its run says, about a third of the ascent up', () => {
   // A line through was a pixel thick and solid whatever was asked of it.
   // `strikeThickness` makes it thicker, its middle a third of the run's

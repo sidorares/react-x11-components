@@ -334,6 +334,31 @@ test('a grouping rule takes rules in and gives them up, and the page is styled b
   ]);
 });
 
+test('selectorText is serialized as CSSOM writes a selector: quoted attribute values, spaced combinators and lists, no comments, An+B clamped', async () => {
+  // CSSOM 6.6.4 (WPT's parse-attribute, parse-child, parse-is and
+  // attribute-case/cssom), and each An+B term an integer Chrome and WebKit
+  // hold (nth-child-large-anplusb-clamp)
+  const out = await inPage(
+    "<style id=\"s\">[att=val], span[class='e\\'x'] {} div ol>li+p~a {}" +
+      ' :is(ul,ol,.list) > [hidden] {} [foo="bar" /**/ I] /* after */ {}' +
+      ' :nth-child(100000000000000000000n+3) {}</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var r = [];
+     for (var i = 0; i < rules.length; i += 1) r.push(rules[i].selectorText);
+     rules[0].selectorText = '[a="b"/**/s]>x';
+     r.push(rules[0].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '[att="val"], span[class="e\'x"]',
+    'div ol > li + p ~ a',
+    ':is(ul, ol, .list) > [hidden]',
+    '[foo="bar" i]',
+    ':nth-child(2147483647n+3)',
+    '[a="b" s] > x',
+  ]);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)
@@ -345,6 +370,89 @@ test("a nested rule's selectorText says the & it is relative to", async () => {
        rules[2].cssRules[0].selectorText];`,
   );
   assert.deepEqual(out, ['& > .b', '& .c, &.d, .e &', '& .f']);
+});
+
+test('declarations after a nested rule are a CSSNestedDeclarations, and a style rule and a grouping rule serialize as CSSOM writes them', async () => {
+  // CSS Nesting 1, 3.2 and CSSOM 6.4.2 (WPT's nested-declarations-cssom and
+  // serialize-group-rules-with-decls): what a rule holds on a line of its
+  // own, as written, never indented again
+  const out = await inPage(
+    '<style id="s">.a { --a:1; & { --c:1 } --d:1; --e:1;' +
+      ' @media screen { color: red; .b { } } } @media print {}</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var a = sheet.cssRules[0], media = a.cssRules[2];
+     return [a.cssRules.length, a.cssRules[1].constructor.name,
+       a.cssRules[1].cssText, a.style.cssText, media.cssRules.length,
+       media.cssRules[0].constructor.name, media.cssRules[1].cssText,
+       a.cssText, sheet.cssRules[1].cssText];`,
+  );
+  assert.deepEqual(out, [
+    3,
+    'CSSNestedDeclarations',
+    '--d: 1; --e: 1;',
+    '--a: 1;',
+    2,
+    'CSSNestedDeclarations',
+    '& .b { }',
+    '.a {\n  --a: 1;\n  & { --c: 1; }\n  --d: 1; --e: 1;\n  @media screen {\n  color: red;\n  & .b { }\n}\n}',
+    '@media print {\n}',
+  ]);
+});
+
+test('a CSSNestedDeclarations edited or emptied is written back into the rule that holds it, and its parent after it', async () => {
+  // what a page edits of a nested rule is its parent's text too: a rule a
+  // sheet put back after an edit had let go of what it holds
+  const out = await inPage(
+    '',
+    `var s = new CSSStyleSheet();
+     s.replaceSync('.a { & { } left: 1px; & { } right: 1px; }');
+     var a = s.cssRules[0];
+     for (var child of a.cssRules) child.style = '';
+     var r = [a.cssText];
+     a.insertRule('top: 2px;', 2);
+     r.push(a.cssRules[2].constructor.name, a.cssText);
+     try { a.insertRule('xwidth: 1px;'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     try { a.insertRule('@font-face {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     try { a.insertRule('% {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '.a {\n  & { }\n  & { }\n}',
+    'CSSNestedDeclarations',
+    '.a {\n  & { }\n  & { }\n  top: 2px;\n}',
+    'SyntaxError',
+    'HierarchyRequestError',
+    'SyntaxError',
+  ]);
+});
+
+test('@scope is a CSSScopeRule, with its start and end, whose block takes declarations and whose rules are relative to its root', async () => {
+  // CSS Cascade 6, 2.5 (WPT's scope-cssom and at-scope-parsing): an invalid
+  // prelude is no rule
+  const out = await inPage(
+    '<style id="s">@scope (.a)to (.b) { color: red; div { display: block } }' +
+      ' @scope { } @scope (div::before) { } @scope (.a) to () { }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var scope = rules[0];
+     return [rules.length, scope.constructor.name,
+       scope instanceof CSSGroupingRule, scope.start, scope.end,
+       rules[1].start, scope.cssRules[1].selectorText, scope.cssText,
+       rules[1].cssText];`,
+  );
+  assert.deepEqual(out, [
+    2,
+    'CSSScopeRule',
+    true,
+    '.a',
+    '.b',
+    null,
+    'div',
+    '@scope (.a) to (.b) {\n  color: red;\n  div { display: block; }\n}',
+    '@scope {\n}',
+  ]);
 });
 
 test('getComputedStyle answers a unitless line-height as the length it comes to, as all three engines do (rida.dev sized its selection bands from it)', async () => {
@@ -380,6 +488,20 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
      return [at('a').order, at('a').flexGrow, at('b').order, at('c').order];`,
   );
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
+});
+
+test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
+  // CSS Viewport 1, 5: a button `min-width: 200px` under `zoom: 2` is
+  // 200 wide to a page (WPT's `css-sizing/button-min-width`), where it
+  // was 400
+  const out = await inPage(
+    '<div style="margin:0;zoom:2"><div id="a" style="width:30px;height:10px;' +
+      'margin-left:5px"></div></div><div id="b" style="width:30px;height:10px"></div>',
+    `var a = document.getElementById('a');
+     var b = document.getElementById('b');
+     return [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.offsetHeight];`,
+  );
+  assert.deepEqual(out, [30, 10, 30, 10]);
 });
 
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {

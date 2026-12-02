@@ -489,7 +489,9 @@ input[type=image i]:enabled, area[href] { cursor: pointer; }
 /* no margin: the rendering section of HTML gives a details none, and nor
    do Chrome, Firefox or Safari — with half an em above and below it, the
    accordions in GitHub's pricing cards were 16px taller than a browser's */
-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+/* a details' first summary is its marker's list item, and any other summary
+   a block (HTML 15.3.4) */
+details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 /* what a details holds but its summary is in a box of its own (HTML 15.3.4,
    CSS Pseudo 4), which a closed one keeps and hides, so that a page can

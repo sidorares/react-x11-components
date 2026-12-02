@@ -63,8 +63,10 @@ import {
   adoptEncodings,
   decodeInEncoding,
   encodingOf,
+  metaEncoding,
   outputEncoding,
   sniffEncoding,
+  xmlEncoding,
   sniffXmlEncoding,
 } from '../encoding.js';
 import * as DomUtils from 'domutils';
@@ -117,6 +119,7 @@ import {
   hostPreload,
   preloadKind,
   inActiveTransition,
+  inTopLayer,
   isModal,
   setActiveTransition,
   isDropDown,
@@ -247,11 +250,13 @@ import {
 } from '../css/counter-styles.js';
 import {
   absoluteUrls,
+  blockParts,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
   qualifiedSelector,
+  scopeRuleParts,
   scriptFontFace,
   selectorList,
   supportsCondition,
@@ -1218,6 +1223,10 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `:hover` matches an element: the pointer is over it or what
+   *  it holds, up to an element in the top layer
+   *  (`HtmlViewNode.isHovered`). */
+  isHovered?(element: Element): boolean;
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
@@ -1631,14 +1640,29 @@ const MAX_FRAME_DEPTH = 32;
 const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
- *  or an `::after`, and the highlights (`highlightKey`). */
+ *  or an `::after`, a block's first line and letter, and the highlights
+ *  (`highlightKey`). */
 type ComputedPseudo =
-  'before' | 'after' | 'backdrop' | 'marker' | HighlightPseudo | null;
+  | 'before'
+  | 'after'
+  | 'backdrop'
+  | 'marker'
+  | 'first-line'
+  | 'first-letter'
+  | HighlightPseudo
+  | null;
 
 /** What `computed` and `customProperty` are asked of, as the facade names
  *  it (`getComputedStyle`): any other name is the element's own. */
 function computedPseudo(b: Primitive): ComputedPseudo {
-  if (b === 'before' || b === 'after' || b === 'backdrop' || b === 'marker')
+  if (
+    b === 'before' ||
+    b === 'after' ||
+    b === 'backdrop' ||
+    b === 'marker' ||
+    b === 'first-line' ||
+    b === 'first-letter'
+  )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
@@ -4730,6 +4754,14 @@ export class DomHost {
     // script put in is: the first time, all of them before the scripts
     this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
     this._linksSwept = true;
+    // and the frames it made with nothing to load hear their `load` as they
+    // go in, before the script after them (`_parsedBlankFrames`)
+    if (this._seams.drawsFrames) {
+      this._parsedBlankFrames(
+        this._framesSwept ? (made ?? []) : this.document.children,
+      );
+      this._framesSwept = true;
+    }
     if (this._disposed) return null;
     if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
@@ -4801,6 +4833,40 @@ export class DomHost {
    *  asked for (`parserInserted`). */
   private _linksSwept = false;
   private readonly _linksAsked = new WeakSet<Element>();
+
+  /** Whether the frames the parser made before the scripts began have been
+   *  looked at (`parserInserted`). */
+  private _framesSwept = false;
+
+  /**
+   * Each `<iframe>` in what the parser made that has nothing to load, given
+   * its `about:blank` and its `load` there and then, as a script's is as it
+   * goes in (HTML 4.8.5, "process the iframe attributes" with
+   * initialInsertion): before the script after it runs, so one that sets
+   * the frame's `onload` hears only what a navigation brings it, as in
+   * every engine (WPT's `form-double-submit-multiple-targets`), and an
+   * `onload` attribute has run by then. A frame with something to load is
+   * loaded once the parse has ended (`loadFrames`), as a document that
+   * comes over a network comes after the scripts the parser meets.
+   */
+  private _parsedBlankFrames(nodes: readonly AnyNode[]): void {
+    for (const node of nodes) {
+      if (this._disposed) return;
+      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (node.name !== 'iframe' || isForeign(node)) {
+        this._parsedBlankFrames(node.children);
+        continue;
+      }
+      const src = node.attribs.src?.trim();
+      if (
+        !this._frames.has(node) &&
+        node.attribs.srcdoc === undefined &&
+        (!src || /^about:blank(?:[?#]|$)/i.test(src))
+      ) {
+        this._frameIn(node);
+      }
+    }
+  }
 
   /** Each `<link>` in what the parser made, asked for as one a script puts
    *  in is (`_preloadLink`); a template's content is in no document. */
@@ -5627,6 +5693,11 @@ export class DomHost {
   cssOwed(document: Document): void {
     this._cssOwing.add(document);
   }
+  /** The frames' documents this realm runs and draws, with no realm of
+   *  their own, whose last remembered sizes its resize step takes
+   *  (`rememberSizes`): their views take none at a paint, as a document
+   *  whose scripts run does not. */
+  readonly framesRun = new Set<Document>();
   /** Whether a document this realm runs owes CSS events. */
   get cssOwing(): boolean {
     return this._cssOwing.size > 0;
@@ -6203,6 +6274,13 @@ export class DomHost {
    *  element"). A frame's document's is its own, not the page's. */
   documentEncodingOf(el: Element): string {
     return this._encodingOf(this._ownerOf(el));
+  }
+
+  /** A document's encoding, as it was decoded (`_encodingOf`): what a view
+   *  of a frame's document resolves its links' and its forms' addresses
+   *  in. */
+  encodingOfDocument(doc: Document): string {
+    return this._encodingOf(doc);
   }
 
   inOrder(el: Element): boolean {
@@ -8839,6 +8917,14 @@ export class DomHost {
         const rules = cssRulesOf(text(a), b === true ? dropped : undefined);
         return JSON.stringify(dropped.any ? [] : rules);
       }
+      // a block CSS Nesting reads: its own declarations, then its rules and
+      // the runs of declarations after them (`CSSNestedDeclarations`)
+      case 'blockParts':
+        return JSON.stringify(blockParts(text(a)));
+      // an `@scope` rule's start and end (`CSSScopeRule`), or null where its
+      // prelude is none; `b` where it is nested in a style rule
+      case 'scopeRule':
+        return JSON.stringify(scopeRuleParts(text(a), b === true));
       // the document's sheets, in tree order: its `<style>`s and the
       // `<link>`s that are a stylesheet
       case 'sheets': {
@@ -9499,6 +9585,14 @@ export class DomHost {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
+        // and the frames' documents it runs with no realm of their own,
+        // which no other realm's resize step reaches (WPT's
+        // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
+        for (const document of this.framesRun) {
+          const view = this._s.drawn.get(document) as
+            (HtmlHandle & Partial<HandleInternals>) | undefined;
+          view?.rememberSizes?.();
+        }
         return '';
       }
       case 'geometry': {
@@ -9615,11 +9709,14 @@ export class DomHost {
         }
         return JSON.stringify(out);
       }
+      // and the element's effective zoom, which its offsets are read
+      // without (`unzoomedOffset`)
       case 'offset': {
         this.flush();
-        const r = this._handle.offsetRect(this._element(a));
+        const element = this._element(a);
+        const r = this._handle.offsetRect(element);
         return r
-          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`
+          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY},${this._handle.effectiveZoom?.(element) ?? 1}`
           : '';
       }
       // every name a style has an attribute for, a computed style's list
@@ -10824,12 +10921,20 @@ export class DomHost {
         return this._urlPattern(text(a), text(b));
       case 'textDecode':
         return this._textDecode(Number(a), text(b), text(c), Number(d));
-      case 'decodeResponse':
-        // marked, as `_textDecode`'s is
-        return `=${decodeInEncoding(
-          new Uint8Array(Buffer.from(text(a), 'base64')),
-          text(b),
-        )}`;
+      case 'decodeResponse': {
+        // by the charset it was handed, else what the bytes say of their
+        // own where `c` asks: an XML declaration's, or a `<meta>`'s in the
+        // first kilobyte (XHR 3.6.9), else UTF-8; marked, as `_textDecode`'s
+        // is
+        const bytes = new Uint8Array(Buffer.from(text(a), 'base64'));
+        const sniffed =
+          text(c) === 'xml'
+            ? xmlEncoding(bytes)
+            : text(c) === 'html'
+              ? metaEncoding(bytes)
+              : null;
+        return `=${decodeInEncoding(bytes, text(b) || sniffed)}`;
+      }
       case 'formEncoding':
         return formEncoding(this._element(a), this._encodingOf(this.document));
       case 'formQuery':
@@ -12494,10 +12599,13 @@ export class DomHost {
       },
       focus: focused,
       'focus-visible': visible,
+      // up to an element in the top layer, which passes it on to nothing
+      // around it (`userActionParentOf`)
       'focus-within': (el) => {
         let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
+          if (at instanceof Element && inTopLayer(at)) return false;
           at = at instanceof ShadowRoot ? at.host : at.parent;
         }
         return false;
@@ -12547,7 +12655,10 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
+    adapter: typeof QUERY_ADAPTER & {
+      isActive(el: Element): boolean;
+      isHovered(el: Element): boolean;
+    };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
@@ -12556,6 +12667,9 @@ export class DomHost {
         ...QUERY_ADAPTER,
         // what a press is activating, as the document styles it
         isActive: (el: Element) => this._handle.isActive?.(el) === true,
+        // what the pointer is over, as the document styles it: css-select
+        // answers `:hover` false with no such method
+        isHovered: (el: Element) => this._handle.isHovered?.(el) === true,
       },
     });
   }
@@ -16141,8 +16255,9 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`
-      const own = node ? this._frameBase(node) : null;
+      // its own address, and its own `<base>`, and its own encoding
+      const doc = node ? this._frameDocumentOf(node) : null;
+      const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
       const key = `${this.url}\n${this._seams.handle.base ?? ''}`;
@@ -16153,7 +16268,7 @@ export class DomHost {
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
       // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(this.document));
+      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -16172,14 +16287,12 @@ export class DomHost {
     }
   }
 
-  /** The base URL of a frame's document of this realm's a node is in
-   *  (`_documentBase`); null for the page's own document, or a node in
-   *  none. */
-  private _frameBase(node: AnyNode): string | null {
+  /** The document of a frame's of this realm's a node is in, or null where
+   *  it is in the realm's own, or in none. */
+  private _frameDocumentOf(node: AnyNode): Document | null {
     let root: AnyNode = node;
     while (root.parent) root = root.parent as AnyNode;
-    if (!(root instanceof Document) || root === this.document) return null;
-    return this._documentBase(root);
+    return root instanceof Document && root !== this.document ? root : null;
   }
 
   /** The label `charset` last was and what it names, which `_resolve` asks
@@ -18311,6 +18424,9 @@ export class DomHost {
           ? { cache: request.cache }
           : {}),
         referrer: sent,
+        // and the policy it is under, which says what `Origin` it sends
+        // outside CORS (Fetch 3.1)
+        referrerPolicy: policy,
       };
       let response: FetchResponse = yield asked;
       // a 401 asks for the URL's credentials, which go again as an

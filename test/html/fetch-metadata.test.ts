@@ -250,7 +250,7 @@ test('a request a redirect through another origin tainted is still of its origin
       headers: [],
       body: null,
       mode: 'no-cors',
-      // `Origin: null` from here on, as Fetch has it
+      // tainted from here on, as Fetch has it
       opaqueOrigin: true,
       origin: 'https://a.example',
       through: ['https://a.example/x', 'https://www.a.example/r'],
@@ -259,7 +259,8 @@ test('a request a redirect through another origin tainted is still of its origin
     new AbortController().signal,
   );
   const back = seen.get('https://a.example/back')!;
-  assert.equal(back.origin, 'null');
+  // a GET outside CORS says no `Origin` at all (Fetch 3.1)
+  assert.equal(back.origin, undefined);
   assert.equal(back['sec-fetch-site'], 'same-site');
   assert.equal(back['sec-fetch-mode'], 'no-cors');
 });

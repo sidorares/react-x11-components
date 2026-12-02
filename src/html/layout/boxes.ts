@@ -4518,7 +4518,9 @@ class Builder {
       if (!isElement(child)) continue;
       this._element(child, into, parentStyle, inFlex, parentKey, onlyColumns);
     }
-    if (held?.length) this._detailsContent(owner!, held, into, parentStyle);
+    if (held?.length) {
+      this._detailsContent(owner!, held, into, parentStyle, inFlex);
+    }
   }
 
   /**
@@ -4536,6 +4538,8 @@ class Builder {
     held: ChildNode[],
     into: Box,
     detailsStyle: ComputedStyle,
+    /** Whether what the details holds is a flex or grid box's items. */
+    itemsOf: boolean,
   ): void {
     const cascade = this._options.cascade;
     const style = cascade.detailsContentStyleFor(details, detailsStyle);
@@ -4544,11 +4548,11 @@ class Builder {
     // flow around it, inheriting from it (CSS Display 3, 2.5): shut as well,
     // since the `content-visibility: hidden` that hides it has no box to
     // apply to, which is what Chromium, Firefox and WebKit draw
+    // — the items of the flex box or grid the details is, or is in where it
+    // is `display: contents` itself
     if (style.display === 'contents') {
       const key = cascade.freshShareKey();
-      const inFlex =
-        detailsStyle.display === 'flex' ||
-        detailsStyle.display === 'inline-flex';
+      const inFlex = itemsOf;
       for (const child of held) {
         if (isText(child)) {
           const start = this._length;
