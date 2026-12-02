@@ -2053,7 +2053,7 @@ export class HtmlViewNode extends Node {
     };
     this._resources = new ResourceStore(
       ask,
-      (what, layout, lazily) => {
+      (what, layout, lazily, painters) => {
         // A late stylesheet is a new cascade: its rules, what it imports,
         // the faces it declares. A late image changes intrinsic sizes, so
         // the box tree is what has to be rebuilt — not merely repainted —
@@ -2077,7 +2077,7 @@ export class HtmlViewNode extends Node {
           // nothing to restyle, but a first rendering may have waited on it
           if (!this._tree) this._invalidate(Stale.Style);
         } else if ((what === 'image' || what === 'resized') && !layout) {
-          this._imagePainted();
+          this._imagePainted(what === 'image' ? painters : null);
         } else if (what === 'image') this._imageArrived(true, lazily);
         else if (what === 'sized') this._imageArrived(false, lazily);
         else if (what === 'resized') this._invalidate(Stale.Boxes, EMPTY_SET);
@@ -4032,7 +4032,8 @@ export class HtmlViewNode extends Node {
    * layers lifted from them, made again in a frame asked for, since a
    * lifted box's hole claims no damage.
    */
-  private _imagePainted(): void {
+  private _imagePainted(painters?: ReadonlySet<Element> | null): void {
+    if (painters && this._paintedFor(painters)) return;
     this._sprites?.clear();
     this._filtered?.staleAll();
     if (this._lifted.size) {
@@ -4040,6 +4041,46 @@ export class HtmlViewNode extends Node {
       this.spritesChanged();
     }
     this.invalidate(false, this, 'content');
+  }
+
+  /**
+   * An image only the paints of `painters` asked for arrived, and only what
+   * they draw is painted again: the ink of each one's box, and the surfaces
+   * kept around them. A page that makes an image for each size a box comes
+   * to — glisse's menus write a rim and a highlight a frame as they open,
+   * each a data URL — repainted the whole document at every arrival. False
+   * where that cannot be said, and the caller repaints the whole element:
+   * an element with no box, or one drawn in pieces (an inline box), the
+   * root and the body, whose background may be the canvas's, or where a
+   * build is owed.
+   */
+  private _paintedFor(painters: ReadonlySet<Element>): boolean {
+    const tree = this._tree;
+    if (!tree || this._stale !== Stale.Nothing || !painters.size) return false;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    const found: Box[] = [];
+    for (const el of painters) {
+      // the root's background, and the body's it takes, is the canvas's,
+      // which is all of the element (CSS Backgrounds 3, 2.11.2)
+      if (isRootElement(el) || tagOf(el) === 'body') return false;
+      const box = boxes.get(el);
+      if (!box || box.kind === 'inline') return false;
+      found.push(box);
+    }
+    let lifted = false;
+    for (const box of found) {
+      this._dropSprites(box, true);
+      if (this._lifted.size && this._insideLifted(box)) lifted = true;
+      const ink = this._inkOf(box);
+      if (ink) inks.push(ink);
+    }
+    if (lifted) {
+      this._spriteGen += 1;
+      this.spritesChanged();
+    }
+    this._repaintInk(inks);
+    return true;
   }
 
   /**
@@ -16374,7 +16415,11 @@ export class HtmlViewNode extends Node {
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)
       const turned = name === '-rx-dir' && cascade.directionHinted;
-      const quiet = !turned && (stops || STYLE_ONLY_ATTRIBUTE.test(name));
+      const quiet =
+        !turned &&
+        (stops ||
+          STYLE_ONLY_ATTRIBUTE.test(name) ||
+          defaultValueOnly(el, name));
       if (!quiet) scope.always.add(el);
       if (!quiet) bits |= CHANGES_SELF | CHANGES_BELOW;
       else if (name === 'style') bits |= CHANGES_SELF;
@@ -17268,16 +17313,217 @@ export class HtmlViewNode extends Node {
         return;
       }
     }
+    const seeds = seedsOf(scope);
+    const tails = scope.tails ?? endsOf(scope);
+    const pseudo = Math.max(scope.pseudo, scope.treePseudo) as 0 | 1 | 2;
+    if (
+      !scope.tails &&
+      seeds &&
+      this._buildCompared(scope.own, seeds, tails, scope.always, pseudo)
+    ) {
+      return;
+    }
     this._invalidate(
       Stale.Boxes,
       scope.own,
       true,
-      seedsOf(scope),
-      scope.tails ?? endsOf(scope),
+      seeds,
+      tails,
       !!scope.tails,
       scope.always,
-      Math.max(scope.pseudo, scope.treePseudo) as 0 | 1 | 2,
+      pseudo,
     );
+  }
+
+  /**
+   * A build of the subtrees a change reached, made and laid out at once, and
+   * the boxes compared with what they were: where the document is the size
+   * it was, what is repainted is what each box that is new, gone, moved,
+   * resized, restyled or grew another ink drew before and draws now, the
+   * outermost of them, and not the whole element. A page that writes a
+   * label's text at every step of a slider's drag — glisse's "160" beside
+   * its Size slider — repainted the whole window at every step, glass and
+   * all, for a few glyphs. It is made as the change is told, for the first
+   * few of a frame's changes (`COMPARED_PER_FRAME`): the rest wait for the
+   * frame, which builds them together as before, and so do those after one
+   * that repainted the whole element. False where it is not tried, and the
+   * caller asks for the build as before: a frame past its few, a build
+   * already owed, a layer lifted or a
+   * view transition live, boxes set aside, or more than the tree's boxes
+   * this walks first (`COMPARED_BUILD_MOST`); and once it has run, it is
+   * the whole element that is repainted where it cannot say.
+   */
+  /** How many compared builds ran since the last paint: past
+   *  `COMPARED_PER_FRAME` a change before it is owed to the frame's build,
+   *  as one was, so that the changes of a frame's many tasks are built once
+   *  (`_buildCompared`). */
+  private _comparedThisFrame = 0;
+
+  private _buildCompared(
+    own: ReadonlySet<Element>,
+    seeds: ReadonlySet<Element>,
+    tails: ReadonlyMap<ParentNode, ChildNode | null> | null,
+    always: ReadonlySet<Element> | null,
+    pseudo: 0 | 1 | 2,
+  ): boolean {
+    const before = this._tree;
+    if (
+      !before ||
+      this._comparedThisFrame >= COMPARED_PER_FRAME ||
+      this._stale !== Stale.Nothing ||
+      this._laidOutWidth < 0 ||
+      this._lifted.size !== 0 ||
+      this._shadowsLifted.size !== 0 ||
+      this._anyLive() ||
+      asideIn(before)
+    ) {
+      return false;
+    }
+    // where each box was, what it reached and in what style
+    const was = new Map<Box, ComparedBox>();
+    const stack: Box[] = [before.root];
+    while (stack.length) {
+      const box = stack.pop()!;
+      was.set(box, {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        boundsX: box.boundsX,
+        boundsY: box.boundsY,
+        boundsWidth: box.boundsWidth,
+        boundsHeight: box.boundsHeight,
+        style: box.style,
+        parent: box.parent,
+      });
+      if (was.size > COMPARED_BUILD_MOST) return false;
+      for (let i = box.children.length - 1; i >= 0; i -= 1) {
+        stack.push(box.children[i]);
+      }
+    }
+    const width = this._laidOutWidth;
+    const size = [this._documentWidth, this._documentHeight];
+    this._comparedThisFrame += 1;
+    this._geometry += 1;
+    this._onlyFaces = false;
+    this._stale = Stale.Boxes;
+    this._restyleOnly = new Set(own);
+    this._restyleFollows = true;
+    this._buildSeeds = new Set(seeds);
+    this._buildAlways = new Set(always ?? seeds);
+    this._buildPseudo = pseudo;
+    this._buildTails = tails && tails.size ? new Map(tails) : null;
+    this._buildParsed = false;
+    this._prepare(width);
+    const after = this._tree;
+    const whole = (): true => {
+      // the rest of the frame's changes wait for its build: all of it is
+      // repainted anyway
+      this._comparedThisFrame = COMPARED_PER_FRAME;
+      this.invalidateMeasure('content');
+      this.invalidate(true, this, 'props');
+      return true;
+    };
+    if (
+      !after ||
+      after.root !== before.root ||
+      (this._stale as Stale) !== Stale.Nothing ||
+      this._laidOutWidth !== width ||
+      this._documentWidth !== size[0] ||
+      this._documentHeight !== size[1] ||
+      this._lifted.size !== 0 ||
+      asideIn(after)
+    ) {
+      return whole();
+    }
+    const inks: Rect[] = [];
+    // what a box drew and draws, where it is drawn: its bounds through the
+    // matrices around it, which are what they were, since no box around one
+    // claimed here changed
+    const drawnFrom = (
+      box: Box,
+      at: ComparedBox | Box,
+      parent: Box | null,
+    ): Rect | null => {
+      if (at.boundsY === Infinity) return null;
+      if (!(at.boundsWidth > 0 && at.boundsHeight > 0)) return null;
+      const ink = throughTransforms(
+        {
+          x: at.boundsX,
+          y: at.boundsY,
+          width: at.boundsWidth,
+          height: at.boundsHeight,
+        },
+        parent,
+      );
+      if (!ink) return null;
+      // a glyph's overhang and its edge's antialiasing reach a pixel or so
+      // past the box's bounds
+      const pad = COMPARED_PAD * this._scale;
+      const padded = {
+        x: ink.x - pad,
+        y: ink.y - pad,
+        width: ink.width + 2 * pad,
+        height: ink.height + 2 * pad,
+      };
+      const shift = this._fixedShift();
+      if (!shift || !drawnAtViewport(box)) return padded;
+      return { ...padded, x: padded.x + shift.x, y: padded.y + shift.y };
+    };
+    /** A box that changed, or the box with a rect around it, whose ink takes
+     *  in a run of text's or an inline box's. */
+    const claim = (box: Box): boolean => {
+      let at: Box | null = box;
+      while (
+        at &&
+        (at.kind === 'text' || at.kind === 'break' || !hasRect(at))
+      ) {
+        at = at.parent;
+      }
+      if (!at) return false;
+      const old = was.get(at);
+      if (old) {
+        const ink = drawnFrom(at, old, old.parent);
+        if (ink) inks.push(ink);
+      }
+      const ink = drawnFrom(at, at, at.parent);
+      if (ink) inks.push(ink);
+      return inks.length <= COMPARED_INKS_MOST;
+    };
+    const seen = new Set<Box>();
+    const walked = new Set<Box>();
+    const walk: Box[] = [after.root];
+    while (walk.length) {
+      const box = walk.pop()!;
+      seen.add(box);
+      const old = was.get(box);
+      if (
+        !old ||
+        old.style !== box.style ||
+        old.x !== box.x ||
+        old.y !== box.y ||
+        old.width !== box.width ||
+        old.height !== box.height ||
+        old.boundsX !== box.boundsX ||
+        old.boundsY !== box.boundsY ||
+        old.boundsWidth !== box.boundsWidth ||
+        old.boundsHeight !== box.boundsHeight
+      ) {
+        if (box === after.root || !claim(box)) return whole();
+        continue;
+      }
+      walked.add(box);
+      for (const child of box.children) walk.push(child);
+    }
+    // what went, where what held it stayed
+    for (const [box, old] of was) {
+      if (seen.has(box) || !old.parent || !walked.has(old.parent)) continue;
+      const ink = drawnFrom(box, old, old.parent);
+      if (ink) inks.push(ink);
+      if (inks.length > COMPARED_INKS_MOST) return whole();
+    }
+    this._repaintInk(inks);
+    return true;
   }
 
   /**
@@ -20182,6 +20428,7 @@ export class HtmlViewNode extends Node {
   // --- paint ----------------------------------------------------------------
 
   override paint(ctx: Context2D): void {
+    this._comparedThisFrame = 0;
     this._notePlaced();
     super.paint(ctx); // background, border, clip to `abs`
     const held = this._vt?.phase === 'old' ? this._vt.held : null;
@@ -24693,6 +24940,78 @@ function isSheetLink(el: Element): boolean {
  *  a text turned (`controlsReached`). */
 const STYLE_ONLY_ATTRIBUTE =
   /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
+
+/** Where a box was, what it reached and in what style, before a build
+ *  that is compared with it (`_buildCompared`). */
+interface ComparedBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  boundsX: number;
+  boundsY: number;
+  boundsWidth: number;
+  boundsHeight: number;
+  style: ComputedStyle;
+  /** What held it, which a build that let it go no longer says. */
+  parent: Box | null;
+}
+
+/** The most boxes a tree may have for a build to be compared with it, past
+ *  which walking them costs more than the repaint it saves. */
+const COMPARED_BUILD_MOST = 40_000;
+
+/** How many of a frame's changes are built as they are told
+ *  (`_buildCompared`), past which they wait for the frame's one build: a
+ *  slider dragged faster than the window paints told two or three before
+ *  each paint, and each after the first repainted the whole window. */
+const COMPARED_PER_FRAME = 3;
+
+/** The most rects a compared build repaints, past which it repaints the
+ *  whole element. */
+const COMPARED_INKS_MOST = 48;
+
+/** How far past its bounds, in CSS pixels, a compared build repaints a box
+ *  that changed: what a glyph overhangs, and its antialiased edge. */
+const COMPARED_PAD = 2;
+
+/** The types of `<input>` whose value is a value of their own once it is
+ *  dirty (HTML 4.10.5, the "value" mode), whatever their `value` attribute
+ *  says. */
+const VALUE_MODE_TYPES = new Set([
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'number',
+  'range',
+  'color',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+]);
+
+/**
+ * Whether a change of `name` on `el` is an `<input>`'s `value` attribute
+ * while its value is dirty, which then is its default and no more (HTML
+ * 4.10.5.4): nothing drawn reads it, and only a selector can tell, which the
+ * cascade's reach of the change follows. React writes a controlled input's
+ * value back to its attribute at every change, so a range a page drags —
+ * glisse's slider — built the boxes and repainted the whole document at
+ * every step of the drag.
+ */
+function defaultValueOnly(el: Element, name: string): boolean {
+  return (
+    name === 'value' &&
+    tagOf(el) === 'input' &&
+    typedText(el) !== undefined &&
+    VALUE_MODE_TYPES.has(inputType(el))
+  );
+}
 
 /** The node a change to an element's text starts from, for what its text
  *  decides: where a text was written or what holds what came or went, and

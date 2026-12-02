@@ -319,6 +319,28 @@ interface Entry {
    *  parse has yet to make: what it comes to is told to nobody, since
    *  nothing reads it. The element finds it here when it asks. */
   quiet?: boolean;
+  /** The elements whose paint asked for an image only it paints — a
+   *  background, a border image, a mask: what its arrival repaints, and no
+   *  more, where that is all that asked (`ResourceChanged`'s `painters`).
+   *  Null once more asked than are kept, or something asked that lays it
+   *  out. */
+  painters?: Set<Element> | null;
+}
+
+/** The most elements an image keeps as what its arrival repaints, past
+ *  which it repaints the document. */
+const PAINTERS_KEPT = 16;
+
+/** Note `element` among those an image only paints for (`Entry.painters`). */
+function notePainter(entry: Entry, element: Element | undefined): void {
+  if (entry.painters === null) return;
+  if (!element || entry.layout) {
+    entry.painters = null;
+    return;
+  }
+  const painters = (entry.painters ??= new Set());
+  painters.add(element);
+  if (painters.size > PAINTERS_KEPT) entry.painters = null;
 }
 
 /** The ntk `Image` slice this uses. Structural, as everywhere else here. */
@@ -342,6 +364,7 @@ export class ResourceStore {
     what: ResourceChange,
     layout: boolean,
     lazily?: string,
+    painters?: ReadonlySet<Element> | null,
   ) => void;
   private _urls: UrlResolver | null;
   private _destroyed = false;
@@ -371,7 +394,14 @@ export class ResourceStore {
     ask: (
       request: ResourceRequest,
     ) => Promise<ResourceResult | null> | ResourceResult | null,
-    changed: (what: ResourceChange, layout: boolean, lazily?: string) => void,
+    changed: (
+      what: ResourceChange,
+      layout: boolean,
+      lazily?: string,
+      /** For an image only a paint asked for, the elements that asked:
+       *  null where that is not known. */
+      painters?: ReadonlySet<Element> | null,
+    ) => void,
     urls: UrlResolver | null = null,
   ) {
     this._ask = ask;
@@ -439,6 +469,7 @@ export class ResourceStore {
       if (!lazily) known.lazily = false;
       if (!request.speculative) known.quiet = false;
       if (paintOnly && request.kind === 'image') known.paints = true;
+      if (!request.speculative) notePainter(known, request.element);
       return;
     }
     const entry: Entry = {
@@ -448,6 +479,7 @@ export class ResourceStore {
       quiet: !!request.speculative,
       paints: paintOnly && request.kind === 'image',
     };
+    if (!request.speculative) notePainter(entry, request.element);
     this._entries.set(url, entry);
     // the host is asked for the URL, by CORS where the key says so
     const { url: asked, mode } = corsOfKey(url);
@@ -651,7 +683,9 @@ export class ResourceStore {
     lazily?: string,
   ): void {
     this.arrivals += 1;
-    if (!entry.quiet) this._changed(what, layout, lazily);
+    if (!entry.quiet) {
+      this._changed(what, layout, lazily, layout ? null : entry.painters);
+    }
   }
 
   /**

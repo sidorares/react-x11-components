@@ -285,6 +285,42 @@ function filterChain(
   return chain;
 }
 
+/**
+ * What a `<filter>` compiles from, as text: the elements of its chain of
+ * `href`s, every element they hold, and what a primitive names by `#id`,
+ * each with its attributes and text. Two filters with one signature compile
+ * alike for one box, which a cache of what a filter made keys on, rather
+ * than on the document's whole tree: a page that changes anything at all at
+ * every frame had every filtered box run its graph again at every paint.
+ */
+export function filterSignature(
+  filter: Element,
+  lookup: (id: string) => Element | null,
+): string {
+  const parts: string[] = [];
+  const seen = new Set<Element>();
+  const write = (el: Element): void => {
+    if (seen.has(el)) return;
+    seen.add(el);
+    parts.push('<', el.name);
+    for (const name in el.attribs) parts.push(' ', name, '=', el.attribs[name]);
+    parts.push('>');
+    for (const c of el.children) {
+      const node = c as Element & { data?: string };
+      if (node.type === 'tag' || node.type === 'script') write(node);
+      else if (typeof node.data === 'string') parts.push(node.data);
+    }
+    parts.push('/');
+    const href = el.attribs.href ?? el.attribs['xlink:href'];
+    if (href && href.trim().startsWith('#') && tagOf(el) !== 'filter') {
+      const at = lookup(href.trim().slice(1));
+      if (at) write(at);
+    }
+  };
+  for (const el of filterChain(filter, lookup)) write(el);
+  return parts.join('');
+}
+
 function chainAttr(chain: Element[], name: string): string | undefined {
   for (const el of chain) {
     const v = attr(el, name);

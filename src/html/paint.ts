@@ -271,7 +271,11 @@ import {
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
-import { compileFilter, shiftedFilter } from './css/svg-filter.js';
+import {
+  compileFilter,
+  filterSignature,
+  shiftedFilter,
+} from './css/svg-filter.js';
 import type { CompiledFilter } from './css/svg-filter.js';
 
 export interface Rect {
@@ -4487,6 +4491,37 @@ function filterGraphsOf(
   return out;
 }
 
+/** What each `<filter>` came to, by its signature, as of a tree
+ *  generation (`filterVersion`). */
+const FILTER_VERSIONS = new WeakMap<
+  Element,
+  { generation: number; text: string; version: number }
+>();
+let filterVersions = 0;
+
+/**
+ * A number that moves only where what `filter` compiles from moves
+ * (`filterSignature`): what a cache of a filter's output keys on. Keyed on
+ * the tree's generation, any change anywhere in the document ran every
+ * filtered box's graph again at its next paint, and a page that touches its
+ * tree at every frame of a scroll — glisse's docs — ran a displacement map
+ * over its whole glass sidebar at every frame.
+ */
+function filterVersion(box: Box, filter: Element): number {
+  const generation = treeGeneration();
+  const kept = FILTER_VERSIONS.get(filter);
+  if (kept?.generation === generation) return kept.version;
+  const ids = documentIds(box);
+  const text = filterSignature(filter, (id) => ids?.get(id) ?? null);
+  if (kept && kept.text === text) {
+    kept.generation = generation;
+    return kept.version;
+  }
+  const version = ++filterVersions;
+  FILTER_VERSIONS.set(filter, { generation, text, version });
+  return version;
+}
+
 /** A list's steps with each `url()` compiled for the box as it is drawn on
  *  a surface with its border box's corner at (`ex`, `ey`): null where one
  *  names no `<filter>`, which has the whole list ignored (Filter Effects 1,
@@ -4498,7 +4533,6 @@ function graphStepsFor(
   ey: number,
 ): FilterStep[] | null | 'none' {
   const out: FilterStep[] = [];
-  const generation = treeGeneration();
   for (const step of steps) {
     if (step.kind !== 'svg') {
       out.push(step);
@@ -4507,10 +4541,11 @@ function graphStepsFor(
     const made = compileFor(box, step.url, step.scale, ex, ey);
     if (made === null) return null;
     if (made === 'none') return 'none';
+    const version = filterVersion(box, filterElementOf(box, step.url)!);
     out.push({
       kind: 'graph',
       filter: made,
-      key: `${step.url} ${made.key} ${generation} ${box.style.color}`,
+      key: `${step.url} ${made.key} ${version} ${box.style.color}`,
     });
   }
   return out;
