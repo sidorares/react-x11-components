@@ -1515,7 +1515,12 @@ function withTestRendered(source: string, type: string): string {
     "if(document.readyState==='complete')setTimeout(fonts,0);" +
     "else addEventListener('load',function(){setTimeout(fonts,0);},{once:true});" +
     '})();';
-  if (!isXmlType(type)) return `${source}<script>${script}</script>`;
+  // after a tag the source leaves open at its end, which a parser drops at
+  // the end of the input and would read the script into: css-position's
+  // position-change.html ends with `</html`, and the script was its text,
+  // drawn under the test and never run
+  const open = /<\/?[a-z][^>]*$/i.test(source) ? '>' : '';
+  if (!isXmlType(type)) return `${source}${open}<script>${script}</script>`;
   const end = source.lastIndexOf('</');
   return `${source.slice(0, end)}<script xmlns="http://www.w3.org/1999/xhtml"><![CDATA[${script}]]></script>${source.slice(end)}`;
 }

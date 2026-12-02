@@ -134,3 +134,17 @@ test('flex-flow says what is not its initial value, and the flex longhands take 
   );
   assert.equal(specifiedValue('align-content', 'safe normal'), null);
 });
+
+test('a flex factor that counts siblings is kept as written in its place, and the shorthand sets its longhands', () => {
+  // a tree-counting function is a number, not a substitution (CSS Values 5,
+  // 13): `flex: sign(1em - 1px) sibling-index()` is grow, shrink and a
+  // basis of 0% (WPT's `flex-shorthand-calc`), where it was kept whole
+  assert.deepEqual(longhandsOf('flex', 'sign(1em - 1px) sibling-index()'), {
+    'flex-grow': 'sign(1em - 1px)',
+    'flex-shrink': 'sibling-index()',
+    'flex-basis': '0%',
+  });
+  assert.equal(specifiedValue('flex-shrink', 'sibling-index()'), undefined);
+  assert.equal(specifiedValue('align-items', 'sibling-index()'), null);
+  assert.equal(specifiedValue('flex', 'var(--x) sibling-index()'), undefined);
+});

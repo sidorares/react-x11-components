@@ -297,6 +297,10 @@ export const RUN_FIELDS = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
+  'overlineAscent',
   'href',
   'features',
   'nowrap',
@@ -345,6 +349,10 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.strike === b.strike &&
     a.strikeStyle === b.strikeStyle &&
     a.strikeThickness === b.strikeThickness &&
+    a.overline === b.overline &&
+    a.overlineStyle === b.overlineStyle &&
+    a.overlineThickness === b.overlineThickness &&
+    a.overlineAscent === b.overlineAscent &&
     a.href === b.href &&
     a.features === b.features &&
     a.shapeApart === b.shapeApart &&
@@ -382,6 +390,10 @@ function sameStyle(
     a.strike === b.strike &&
     a.strikeStyle === b.strikeStyle &&
     a.strikeThickness === b.strikeThickness &&
+    a.overline === b.overline &&
+    a.overlineStyle === b.overlineStyle &&
+    a.overlineThickness === b.overlineThickness &&
+    a.overlineAscent === b.overlineAscent &&
     a.href === b.href &&
     a.features === b.features &&
     a.nowrap === b.nowrap &&
