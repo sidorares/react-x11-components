@@ -15027,6 +15027,26 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test('a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update', async () => {
+  // HTML's focus fixup, as every engine has it (WPT's disabled-003)
+  const doc = await hosted(
+    '<fieldset id="fs"><fieldset><input id="a"></fieldset></fieldset>' +
+      '<input id="b"><p id="out"></p><script>' +
+      'var r = [], a = document.getElementById("a"), b = document.getElementById("b");' +
+      'a.addEventListener("blur", function () { r.push("blur"); });' +
+      'requestAnimationFrame(function () { a.focus(); r.push(document.activeElement.id);' +
+      '  document.getElementById("fs").disabled = true;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement.tagName);' +
+      '    b.focus(); b.disabled = true;' +
+      '    requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '      r.push(document.activeElement.tagName);' +
+      '      document.getElementById("out").textContent = r.join(" "); }); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'a blur BODY BODY');
+});
+
 test("an input's list finds its datalist in a tree no document holds", async () => {
   // HTML 4.10.5.3.10, the first element of its tree with the ID (WPT's
   // input-list-detached)

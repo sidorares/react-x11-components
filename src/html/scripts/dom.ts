@@ -7696,6 +7696,7 @@ export function installDom(
               }
             }
             updateResizeObservers();
+            focusFixup();
             updateIntersections(time);
             runAfterFrame();
             nextFrame();
@@ -7709,9 +7710,18 @@ export function installDom(
     }
     frameTimer = 0;
     updateResizeObservers();
+    focusFixup();
     updateIntersections(time);
     runAfterFrame();
     nextFrame();
+  };
+  /** The focus fixup of a rendering update (HTML 8.1.7.3): a focused
+   *  control that has come to be disabled, its own `disabled` or a
+   *  fieldset's around it, is no focusable area, and the focus goes to the
+   *  viewport, its blur told, as every engine has it (WPT's disabled-003). */
+  const focusFixup = (): void => {
+    const el = focusedIn(document);
+    if (el && isDisabled(el)) el.blur();
   };
   /** The next frame, where something waits for one. */
   const nextFrame = (): void => {
