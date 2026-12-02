@@ -12089,6 +12089,9 @@ export function installDom(
     }
     /** The namespaces `setAttributeNS` gave what the tree keeps none for. */
     declare _attrSpaces: Map<string, string> | undefined;
+    /** The names with no prefix `setAttributeNS` gave a namespace, which the
+     *  host was told (`attrSpace`). */
+    declare _unprefixedSpaces: Set<string> | undefined;
     getAttributeNS(ns: Any, name: Any): string | null {
       const key = this._attrNS(ns, name);
       const v = key === null ? null : call('attr', this._id, key);
@@ -12176,7 +12179,14 @@ export function installDom(
       const held = this._attrNS(ns, qualified.slice(colon + 1));
       const key = held ?? (ns ? qualified : qualified.slice(colon + 1));
       if (ns && colon >= 0) (this._attrSpaces ??= new Map()).set(key, str(ns));
-      if (ns) call('attrSpace', this._id, key, str(ns));
+      if (ns) {
+        call('attrSpace', this._id, key, str(ns));
+        if (colon < 0) (this._unprefixedSpaces ??= new Set()).add(key);
+      } else if (this._unprefixedSpaces?.delete(key)) {
+        // the name a namespace was set under, set in none: in none now, or
+        // an `attr()` takes it for an attribute of another namespace's
+        call('attrSpace', this._id, key, '');
+      }
       const was = settingInNamespace;
       settingInNamespace = !!ns;
       try {
