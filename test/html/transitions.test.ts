@@ -609,6 +609,37 @@ test('a stylesheet that arrives later starts no transition: the change it makes 
   assert.strictEqual(styleOf(node, 'p').color, '#ff0000', 'at once');
 });
 
+test('a sheet a script writes is a change like any: an element’s own change in the same refresh still runs, and so does what the sheet changes', async (t) => {
+  const doc = await holding(
+    t,
+    '<style id="s">#b { width: 40px }</style>' +
+      '<style>div { height: 10px; transition: width 160ms linear }' +
+      '#a { width: 40px }</style><div id="a"></div><div id="b"></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  await after(16);
+  // as WPT's interpolation harness does: an element's end set, and then
+  // a `<style>` of keyframes written before anything is styled again
+  const a = findById(doc.el.document, 'a')!;
+  a.attribs.style = 'width: 80px';
+  const text = findById(doc.el.document, 's')!.children[0] as {
+    data: string;
+  };
+  text.data = '#b { width: 80px } @keyframes k { to { opacity: 0 } }';
+  doc.el.touchDocument([
+    { type: 'attributes', target: a, attributeName: 'style', oldValue: null },
+    { type: 'characterData', target: text as never },
+  ]);
+  await after(80);
+  for (const id of ['a', 'b']) {
+    const width = doc.style(id).width as unknown as number;
+    assert.ok(width > 45 && width < 75, `${id}: ${width}`);
+  }
+  await after(160);
+  assert.strictEqual(doc.style('a').width, 80);
+  assert.strictEqual(doc.style('b').width, 80);
+});
+
 test('one under way: turned back, it runs back as far as it came; given a new end, it runs on from where it is; no longer named, it is at its new value at once', () => {
   const base = initialStyle(LOOK, 1);
   base.transitions = parseTransition('opacity 100ms linear')!;
