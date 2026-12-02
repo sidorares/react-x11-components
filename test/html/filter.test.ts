@@ -32,6 +32,7 @@ import {
 import { addField, interpolateField } from '../../src/html/css/interpolate.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { holdClock } from '../held-clock.js';
+import { mulberry32 } from '../mulberry32.js';
 import {
   FONTS,
   findById,
@@ -1809,6 +1810,109 @@ test('a primitive reads the result it names, the one before for a name nothing m
   assert.ok(composed && composed !== 'none');
   assert.deepStrictEqual(composed.at(10, 50), [255, 0, 0, 255]);
   assert.deepStrictEqual(composed.at(40, 50), [0, 0, 0, 0], 'out of the flood');
+});
+
+test("feComposite's operators keep of each input what Compositing and Blending says", () => {
+  // half-transparent blue over half-transparent red, in sRGB: each
+  // operator's share of each worked out by hand
+  const of = (op: string, k = '') =>
+    filtered(
+      '<filter id="f" color-interpolation-filters="sRGB">' +
+        '<feFlood flood-color="#ff0000" flood-opacity=".5" result="r"/>' +
+        '<feFlood flood-color="#0000ff" flood-opacity=".5" result="b"/>' +
+        `<feComposite in="b" in2="r" operator="${op}" ${k}/></filter>`,
+    );
+  const at = (op: string, k = '') => {
+    const run = of(op, k);
+    assert.ok(run && run !== 'none');
+    return run.at(50, 50);
+  };
+  // straight colour of a premultiplied result, rounded as the pass rounds it
+  assert.deepStrictEqual(at('over'), [85, 0, 170, 191]);
+  assert.deepStrictEqual(at('in'), [0, 0, 255, 64]);
+  assert.deepStrictEqual(at('out'), [0, 0, 255, 64]);
+  assert.deepStrictEqual(at('atop'), [128, 0, 128, 128]);
+  assert.deepStrictEqual(at('xor'), [128, 0, 128, 128]);
+  assert.deepStrictEqual(at('lighter'), [128, 0, 128, 255]);
+  assert.deepStrictEqual(
+    at('arithmetic', 'k1="0" k2="1" k3="1" k4="0"'),
+    [128, 0, 128, 255],
+  );
+});
+
+/** How many generated filters the subregion sweep runs, and the first
+ *  one's seed. */
+const SPAN_SEEDS = Number(process.env.SPAN_SEEDS ?? 40);
+const SPAN_FROM = Number(process.env.SPAN_FROM ?? 1);
+
+test('a primitive worked out within its subregion comes to what it does worked out over all of the region', () => {
+  // glisse's scroll edges are four blurs and a dozen composites in a band
+  // at the top and one at the foot of a sidebar, each worked out over all
+  // of the sidebar's height and cut to its band after
+  const ops = ['over', 'in', 'out', 'atop', 'xor', 'lighter', 'arithmetic'];
+  for (let seed = SPAN_FROM; seed < SPAN_FROM + SPAN_SEEDS; seed += 1) {
+    const rand = mulberry32(seed);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+    const sub = () =>
+      rand() < 0.3
+        ? ''
+        : ` x="${Math.floor(rand() * 60) - 10}" y="${Math.floor(rand() * 60) - 10}"` +
+          ` width="${1 + Math.floor(rand() * 80)}" height="${1 + Math.floor(rand() * 80)}"`;
+    const names: string[] = ['SourceGraphic'];
+    let body = '';
+    for (let i = 0; i < 2 + Math.floor(rand() * 8); i += 1) {
+      const result = `r${i}`;
+      const a = pick(names);
+      const b = pick(names);
+      const kind = pick([
+        'flood',
+        'composite',
+        'blur',
+        'matrix',
+        'transfer',
+        'merge',
+        'offset',
+      ]);
+      body +=
+        kind === 'flood'
+          ? `<feFlood flood-color="${pick(['#ff0000', '#00ff00', '#123456'])}" flood-opacity="${rand().toFixed(2)}"${sub()} result="${result}"/>`
+          : kind === 'composite'
+            ? `<feComposite in="${a}" in2="${b}" operator="${pick(ops)}" k1="${rand().toFixed(2)}" k2="${rand().toFixed(2)}" k3="${rand().toFixed(2)}" k4="${(rand() - 0.5).toFixed(2)}"${sub()} result="${result}"/>`
+            : kind === 'blur'
+              ? `<feGaussianBlur in="${a}" stdDeviation="${(rand() * 6).toFixed(1)}"${sub()} result="${result}"/>`
+              : kind === 'matrix'
+                ? `<feColorMatrix in="${a}" type="saturate" values="${rand().toFixed(2)}"${sub()} result="${result}"/>`
+                : kind === 'transfer'
+                  ? `<feComponentTransfer in="${a}"${sub()} result="${result}"><feFuncA type="linear" slope="${rand().toFixed(2)}" intercept="${(rand() / 2).toFixed(2)}"/></feComponentTransfer>`
+                  : kind === 'merge'
+                    ? `<feMerge${sub()} result="${result}"><feMergeNode in="${a}"/><feMergeNode in="${b}"/></feMerge>`
+                    : `<feOffset in="${a}" dx="${Math.floor(rand() * 20) - 10}" dy="${Math.floor(rand() * 20) - 10}"${sub()} result="${result}"/>`;
+      names.push(result);
+    }
+    const space = pick(['sRGB', 'linearRGB']);
+    const { el, lookup } = filterIn(
+      `<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140" color-interpolation-filters="${space}">${body}</filter>`,
+    );
+    const compiled = compileFilter(el, SPACE, lookup);
+    assert.ok(compiled && compiled !== 'none', `seed ${seed}`);
+    const { width: W, height: H } = compiled.region;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 1) {
+      data[i] = Math.floor(rand() * 256);
+    }
+    const within = runFilter(compiled, { width: W, height: H, data }).data;
+    const whole = runFilter(
+      compiled,
+      { width: W, height: H, data },
+      {},
+      false,
+    ).data;
+    let apart = 0;
+    for (let i = 0; i < within.length; i += 1) {
+      if (within[i] !== whole[i]) apart += 1;
+    }
+    assert.strictEqual(apart, 0, `seed ${seed}: ${body}`);
+  }
 });
 
 test('a negative stdDeviation is none on its axis, leaving the input as it was there, as every engine draws it', () => {
