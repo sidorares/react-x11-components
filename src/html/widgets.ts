@@ -102,7 +102,7 @@ import {
   setUserValidity,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
-import { isSummaryOf, tabIndexOf } from './focus.js';
+import { isEditingHost, isSummaryOf, tabIndexOf } from './focus.js';
 import { RangeWidget } from './range.js';
 import { SwitchWidget } from './switch.js';
 import { isDateFieldType } from './date-fields.js';
@@ -195,13 +195,17 @@ export interface Forms {
   /** What the user last did in the document, heard before anything else
    *  hears it: a press, or a key that is not a modifier's or a chord's. */
   userInput(kind: 'pointer' | 'keyboard'): void;
+  /** The press under way landed on nothing that takes the focus: a
+   *  script's focus after it shows, as one after no input does. */
+  pressedNothing(): void;
   /**
    * A script asks for `el` to take the focus (`HtmlHandle.focus`), or,
    * given null, takes back an ask that came to nothing. The focus it gives
-   * shows, `:focus-visible`, where the user's last input in the document
-   * was not a press, as Chrome, Firefox and WebKit decide it: a menu a
-   * click opens and a script focuses the first link of draws no ring
-   * round it, where Tab and Enter, or no input at all, draw one.
+   * shows, `:focus-visible`, where the last focus the user moved was not a
+   * press's on something that takes the focus, as Chrome, Firefox and
+   * WebKit decide it: a menu a click opens and a script focuses the first
+   * link of draws no ring round it, where Tab and Enter, a click on the
+   * page's background, or no input at all, draw one.
    */
   scriptFocus(el: Element | null): void;
   /** What a control holds, as a script reads `value` or `checked`: typed
@@ -396,6 +400,11 @@ export function useForms(options: FormsOptions): Forms {
   // the user's last input in the document, and the element a script last
   // asked to focus with whether its focus shows (`scriptFocus`)
   const lastInput = React.useRef<'pointer' | 'keyboard' | null>(null);
+  // whether the last focus the user moved, or kept, was a press's on a
+  // focusable area: a script's focus after it shows no ring, where one
+  // after a press on nothing that takes the focus shows one, as Chrome,
+  // Firefox and WebKit decide it (WPT's focus-visible-script-focus tests)
+  const pressFocused = React.useRef(false);
   const asked = React.useRef<{ el: Element; visible: boolean } | null>(null);
   const leave = (el: Element, to: Element | null) => {
     // what the user typed in it shows from here: while they type, a field
@@ -427,6 +436,7 @@ export function useForms(options: FormsOptions): Forms {
         const visible =
           isTextField(el) ||
           isDateField(el) ||
+          isEditingHost(el) ||
           (ask?.el === el
             ? ask.visible
             : !isRange(el) || lastInput.current !== 'pointer');
@@ -1157,11 +1167,22 @@ export function useForms(options: FormsOptions): Forms {
     owed: () => (owedTo.current?.parent ? owedTo.current : null),
     userInput: (kind) => {
       lastInput.current = kind;
+      // a press is taken to land on what takes the focus until
+      // `pressedNothing` says it did not
+      pressFocused.current = kind === 'pointer';
+      // and the keyboard used while something has the focus shows it
+      // (Selectors 4, 9.4): a ring comes round a field a press focused
+      // once a key is typed in it
+      const node = view.current;
+      const el = node?.focusedElement;
+      if (kind === 'keyboard' && el && !node.focusShows)
+        node.setFocus(el, true);
+    },
+    pressedNothing: () => {
+      pressFocused.current = false;
     },
     scriptFocus: (el) => {
-      asked.current = el
-        ? { el, visible: lastInput.current !== 'pointer' }
-        : null;
+      asked.current = el ? { el, visible: !pressFocused.current } : null;
     },
   };
 }

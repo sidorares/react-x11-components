@@ -1520,27 +1520,47 @@ function clippedAway(anchor: Box, box: Box): boolean {
   return false;
 }
 
-/** Every anchor a placement read where it was, by the root of its tree:
- *  what a transform that changes in place moves out from under the boxes
- *  placed against it (`movesAnchors`). */
-const READ_ANCHORS = new WeakMap<Box, Set<Box>>();
+/** Every anchor a placement read where it was, with the containing block
+ *  of each box placed against it, by the root of its tree: what a
+ *  transform that changes in place moves out from under the boxes placed
+ *  against it (`movesAnchors`). */
+const READ_ANCHORS = new WeakMap<Box, Map<Box, Set<Box | null>>>();
 
 /** Layout placed a box against `anchor` where it was then. */
-export function noteAnchorRead(root: Box, anchor: Box): void {
-  let set = READ_ANCHORS.get(root);
-  if (!set) READ_ANCHORS.set(root, (set = new Set()));
-  set.add(anchor);
+export function noteAnchorRead(
+  root: Box,
+  anchor: Box,
+  containing: Box | null,
+): void {
+  let map = READ_ANCHORS.get(root);
+  if (!map) READ_ANCHORS.set(root, (map = new Map()));
+  let blocks = map.get(anchor);
+  if (!blocks) map.set(anchor, (blocks = new Set()));
+  blocks.add(containing);
 }
 
-/** Whether `box` is, or holds, an anchor some placement read — whose
- *  transform moving it moves where the boxes placed against it go (CSS
- *  Anchor Positioning 1, 2: an anchor's position includes transforms). */
+/**
+ * Whether `box` is, or holds, an anchor some placement read, and is inside
+ * the containing block of the box placed against it — whose transform
+ * moving it moves where that box goes (CSS Anchor Positioning 1, 2: an
+ * anchor's position includes its transforms, and those of the boxes around
+ * it up to that containing block, `movedAnchorRect`). One at or around the
+ * containing block moves the anchor and what is placed against it as one:
+ * a slide deck slides in a slide that holds a demonstration of anchors,
+ * and every frame of the slide laid the whole document out.
+ */
 export function movesAnchors(root: Box, box: Box): boolean {
-  const set = READ_ANCHORS.get(root);
-  if (!set) return false;
-  for (const anchor of set) {
-    for (let at: Box | null = anchor; at; at = at.parent) {
-      if (at === box) return true;
+  const map = READ_ANCHORS.get(root);
+  if (!map) return false;
+  for (const [anchor, blocks] of map) {
+    for (const containing of blocks) {
+      for (
+        let at: Box | null = anchor;
+        at && at !== containing;
+        at = at.parent
+      ) {
+        if (at === box) return true;
+      }
     }
   }
   return false;

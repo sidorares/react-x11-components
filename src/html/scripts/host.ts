@@ -15326,13 +15326,54 @@ export class DomHost {
     const { rel, href } = el.attribs;
     if (!rel || !href || isForeign(el) || preloadKind(el)) return;
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
-    if (!prefetch && !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)) {
+    const dictionary = /(?:^|\s)compression-dictionary(?:\s|$)/i.test(rel);
+    if (
+      !prefetch &&
+      !dictionary &&
+      !/(?:^|\s)(?:preload|modulepreload)(?:\s|$)/i.test(rel)
+    ) {
       return;
     }
     const id = this.idOf(el);
     const tell = (type: string) => {
       if (!this._disposed) this.entries?.call('__fire', [id, type]);
     };
+    if (dictionary) {
+      // a dictionary, fetched for a later response to be coded against
+      // (RFC 9842, 3; HTML's `compression-dictionary` link type): in CORS,
+      // whatever its `type`, under its `referrerpolicy`, and with no
+      // integrity. The network keeps it where its response says
+      // `Use-As-Dictionary`, once its body is in, and it is heard of by its
+      // `load` or `error`. One whose URL does not parse asks for nothing
+      // and is told nothing, against its own document's base
+      const url = this._resolve(href, el, true);
+      if (!url) return;
+      const cors = el.attribs.crossorigin;
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'cors',
+        credentials:
+          cors !== undefined && cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        destination: '',
+        initiator: 'link',
+        ...(el.attribs.referrerpolicy !== undefined && {
+          referrerPolicy: el.attribs.referrerpolicy,
+        }),
+      }).then(
+        (response) => {
+          release(response);
+          const { status } = response;
+          tell(status >= 200 && status < 300 ? 'load' : 'error');
+        },
+        () => tell('error'),
+      );
+      return;
+    }
     if (prefetch) {
       // a prefetch is the document's own request, held to its policies and
       // to Mixed Content at each hop as a `fetch` is (HTML 4.6.7.15; Fetch's
