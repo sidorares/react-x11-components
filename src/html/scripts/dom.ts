@@ -37524,7 +37524,24 @@ export function installDom(
           "Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
         );
       }
-      if (body instanceof ReadableStream) body = str(body);
+      // anything else, a stream among them, is converted to a string here,
+      // which may run the page's code: an `open()`, an `abort()` or a
+      // `send()` it calls is what the steps after it find
+      if (
+        body !== null &&
+        body !== undefined &&
+        typeof body !== 'string' &&
+        !isDocumentBody(body) &&
+        !(
+          body instanceof Blob ||
+          body instanceof ArrayBuffer ||
+          ArrayBuffer.isView(body) ||
+          body instanceof FormData ||
+          body instanceof URLSearchParams
+        )
+      ) {
+        body = str(body);
+      }
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
           "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.",
