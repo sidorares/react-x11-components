@@ -3930,8 +3930,9 @@ test('anchor-center makes auto margins nought, and is center for a box with no d
 
 test('justify-self and align-self align an absolute box between two insets, as wide as its content', async () => {
   // CSS Position 3, 4.3: aligned in its inset-modified containing block
-  // where neither inset is `auto`, and sized to its content there; `auto`
-  // margins and one `auto` inset place it as they always did
+  // where neither inset is `auto`, and sized to its content there; one
+  // `auto` inset places it as it always did, and `auto` margins take what
+  // its size leaves (4.4)
   const { node } = await render(
     '<style>body{margin:0}#c{position:relative;width:300px;height:200px}' +
       '.t{position:absolute;inset:10px}i{display:block;width:40px;height:20px}' +
@@ -3951,8 +3952,8 @@ test('justify-self and align-self align an absolute box between two insets, as w
   };
   assert.deepStrictEqual(at('centre'), [130, 90, 40, 20]);
   assert.deepStrictEqual(at('end'), [250, 170, 40, 20]);
-  // the margins take what is left, and the box fills it
-  assert.deepStrictEqual(at('margins'), [10, 10, 280, 180]);
+  // as big as its content, and the margins take what is left
+  assert.deepStrictEqual(at('margins'), [250, 170, 40, 20]);
   assert.deepStrictEqual(at('one'), [10, 10, 40, 20], 'at its one inset');
   assert.deepStrictEqual(at('fill'), [10, 10, 280, 180]);
 });
@@ -4723,6 +4724,34 @@ test('a sticky box in a box fixed to the viewport sticks against the viewport at
     assert.deepStrictEqual([r.y, r.height], [0, 200], pos);
     cleanup();
   }
+});
+
+test('an absolute table, or an aligned box, between insets is as big as its content, and auto margins centre it', async () => {
+  // CSS Position 3, 4.1 and 4.4: a table's automatic size is fit-content,
+  // and a box aligned other than normal or stretch is its content's size,
+  // which its insets do not stretch; `auto` margins take what they leave
+  // (WPT's position-absolute-fit-content-auto-margin)
+  const box = (id: string, style: string) =>
+    '<div style="position:relative;width:40px;height:40px">' +
+    `<div id="${id}" style="position:absolute;inset:0;margin:auto;${style}">` +
+    '<div style="width:20px;height:20px"></div></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('t', 'display:table') +
+      box('a', 'align-self:start;justify-self:start') +
+      box('m', 'align-self:start;margin-top:0') +
+      box('s', 'align-self:stretch;justify-self:stretch'),
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const b = boxOf(el, id) as LaidBox & { parent: LaidBox };
+    return [b.x - b.parent.x, b.y - b.parent.y, b.width, b.height];
+  };
+  assert.deepStrictEqual(at('t'), [10, 10, 20, 20], 'a table');
+  assert.deepStrictEqual(at('a'), [10, 10, 20, 20], 'aligned to its start');
+  assert.deepStrictEqual(at('m')[1], 0, 'its top margin no auto one');
+  assert.deepStrictEqual(at('m')[3], 20);
+  assert.deepStrictEqual(at('s'), [0, 0, 40, 40], 'stretched');
 });
 
 test('an absolute progress, meter or colour well with both offsets on an axis and no size fills what they leave', async () => {
