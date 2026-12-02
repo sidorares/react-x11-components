@@ -14697,11 +14697,17 @@ export class HtmlViewNode extends Node {
     const stickies = this._tree?.vertical
       ? null
       : stickyLimits(held, down, reversed, portStart, portSize);
+    // on a grid of a 64th of a pixel, as Blink's layout units are: a flex
+    // box's float32 arithmetic set the end of the last of three items that
+    // fill a scroller 160.0000114 down a scrollport 160 tall, so the scroll
+    // at which its `contain` range starts was 0.00001 past the scroller's
+    // start, and an animation aligned to it sat before its active phase
+    // (WPT's `view-timelines/contain-alignment`)
     return {
-      start,
-      end: start + size,
-      portStart: pad(0),
-      portEnd: portSize - pad(1),
+      start: onLayoutGrid(start),
+      end: onLayoutGrid(start + size),
+      portStart: onLayoutGrid(pad(0)),
+      portEnd: onLayoutGrid(portSize - pad(1)),
       up: reversed ? sticky.down : sticky.up,
       down: reversed ? sticky.up : sticky.down,
       ...(stickies?.length ? { stickies } : null),
@@ -23550,6 +23556,12 @@ function scanTimelines(
     if (under) found = timeline;
   }
   return found;
+}
+
+/** A length in device pixels on a grid of a 64th of one, as Blink's
+ *  `LayoutUnit` is (`_viewPlace`). */
+function onLayoutGrid(v: number): number {
+  return Math.round(v * 64) / 64;
 }
 
 /**
