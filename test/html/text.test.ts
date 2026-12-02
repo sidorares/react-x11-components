@@ -591,6 +591,39 @@ metric(
   },
 );
 
+metric(
+  'an overline is drawn over the text, on the ascent of the element that set it',
+  async () => {
+    // `overline` drew nothing. It is the decorating box's, on its face's
+    // ascent, and grows up from there; text in a smaller font or moved by
+    // `vertical-align` inside it is overlined there too, one straight line
+    // (CSS 2.1 16.3.1, WPT's text-decoration-va-length-001)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:40px/1 monospace;color:#00ff00;' +
+        'text-decoration:overline}span{font-size:16px}</style>' +
+        '<p id="p">ab<span>cd</span><span style="vertical-align:-10px">ef' +
+        '</span></p>',
+    );
+    const el = view(node);
+    await act();
+    const ink = parseColor('#00ff00');
+    const rules = (await fillsOf(el)).filter(
+      (f) => f.style === ink && f.h <= 4 && f.w > 5,
+    );
+    assert.ok(rules.length > 0, 'an overline');
+    const [line] = linesOf(el, 'p');
+    for (const rule of rules) {
+      assert.ok(
+        rule.y + rule.h <= line.y + line.baseline - 20,
+        `over the ascent, not through the letters: ${JSON.stringify(rule)}`,
+      );
+      assert.strictEqual(rule.y, rules[0].y, 'one straight line');
+    }
+    const right = Math.max(...rules.map((f) => f.x + f.w));
+    assert.ok(right > line.width - 2, `across all of it: ${right}`);
+  },
+);
+
 test('text-decoration with a word it does not know is ignored, and draws every line it names', async () => {
   // CSS 2.1 4.2: the whole declaration goes, not the words after it
   const { node } = await render(

@@ -1924,6 +1924,12 @@ export interface ComputedStyle {
    *  font it crosses puts it (`paintRunRules`). */
   lineThroughStyle: 'solid' | 'double' | 'dotted' | 'dashed' | 'wavy';
   lineThroughThickness: number | null;
+  /** And the overline's colour, style and thickness, the box's that set
+   *  it, as the line through's are: it is drawn over the top of each
+   *  font's ascent it crosses (`paintRunRules`). */
+  overline: string | null;
+  overlineStyle: 'solid' | 'double' | 'dotted' | 'dashed' | 'wavy';
+  overlineThickness: number | null;
 
   // flex — handed to yoga rather than interpreted here
   flexDirection: 'row' | 'row-reverse' | 'column' | 'column-reverse';
@@ -2639,6 +2645,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     lineThrough: null,
     lineThroughStyle: 'solid',
     lineThroughThickness: null,
+    overline: null,
+    overlineStyle: 'solid',
+    overlineThickness: null,
 
     flexDirection: 'row',
     flexWrap: 'nowrap',
@@ -2851,6 +2860,9 @@ export function inherit(
   out.lineThrough = parent.lineThrough;
   out.lineThroughStyle = parent.lineThroughStyle;
   out.lineThroughThickness = parent.lineThroughThickness;
+  out.overline = parent.overline;
+  out.overlineStyle = parent.overlineStyle;
+  out.overlineThickness = parent.overlineThickness;
   return out;
 }
 
@@ -3038,6 +3050,7 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   out.underlineThickness = at(style.underlineThickness);
   out.underlineOffset = at(style.underlineOffset);
   out.lineThroughThickness = at(style.lineThroughThickness);
+  out.overlineThickness = at(style.overlineThickness);
   const inset = style.textDecorationInset;
   if (isAutoInset(inset)) out.textDecorationInset = { auto: inset.auto * r };
   else if (inset !== NO_DECORATION_INSET) {
@@ -3140,6 +3153,9 @@ export const FIRST_LINE_INHERITED = [
   'lineThrough',
   'lineThroughStyle',
   'lineThroughThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const satisfies readonly (keyof ComputedStyle)[];
 
 /**
@@ -6666,8 +6682,7 @@ function oneDisplay(value: string): string {
 }
 
 /** `text-decoration-line`'s lines. `blink` is one a user agent may leave
- *  undrawn (CSS 2.1 16.3.1), and this one does; `overline` is not drawn
- *  yet either. */
+ *  undrawn (CSS 2.1 16.3.1), and this one does. */
 const LINE_KEYWORDS = new Set([
   'underline',
   'overline',
@@ -12162,6 +12177,9 @@ const NOT_ALL: ReadonlySet<string> = new Set<keyof ComputedStyle>([
   'lineThrough',
   'lineThroughStyle',
   'lineThroughThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
   'styledControl',
   'itemsThrough',
   'overlay',
@@ -13706,6 +13724,7 @@ export function decorate(style: ComputedStyle): void {
   ) {
     style.underline = null;
     style.lineThrough = null;
+    style.overline = null;
   }
   const own = style.textDecorationLine;
   if (own === 'none') return;
@@ -13730,6 +13749,14 @@ export function decorate(style: ComputedStyle): void {
     );
     style.lineThroughStyle = style.textDecorationStyle;
     style.lineThroughThickness = usedThickness(style);
+  }
+  if (lines.includes('overline')) {
+    style.overline = inkColor(
+      style.textDecorationColor ?? 'currentColor',
+      style.color,
+    );
+    style.overlineStyle = style.textDecorationStyle;
+    style.overlineThickness = usedThickness(style);
   }
 }
 

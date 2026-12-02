@@ -1210,9 +1210,9 @@ function highlightSets(candidates: readonly Candidate[]): {
  *  the element's to draw, and the highlight's computed style inherits them
  *  as any style does. */
 function highlightDecoration(own: ComputedStyle): ComputedStyle | null {
-  const ruled = { ...own, underline: null, lineThrough: null };
+  const ruled = { ...own, underline: null, lineThrough: null, overline: null };
   decorate(ruled);
-  return ruled.underline || ruled.lineThrough ? ruled : null;
+  return ruled.underline || ruled.lineThrough || ruled.overline ? ruled : null;
 }
 
 /** Whether a highlight's winning colour declaration sets anything: `''`

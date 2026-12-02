@@ -26486,6 +26486,9 @@ const PAINT_ONLY = new Set([
   'lineThrough',
   'lineThroughStyle',
   'lineThroughThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ]);
 
 /** The fields of a run its ink is: what `runFor` takes from `PAINT_ONLY`. */
@@ -26498,6 +26501,9 @@ const INK_FIELDS = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const;
 
 /** The fields of a run its shape is, which ink never changes. */

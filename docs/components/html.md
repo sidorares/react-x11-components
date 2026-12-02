@@ -9198,6 +9198,11 @@ to the other, and squares under that; a dashed one's dashes are three times
 its thickness long and two apart, twice and one from three pixels thick, the
 first at its start and the last at its end; and the two lines of a double one
 are a pixel apart.
+An overline is as thick as the underline, in the same five styles, under the
+glyphs as the underline is.
+Its bottom is the top of the ascent of the face of the element that set it,
+and a thick one grows up from there, away from the letters, so one line runs
+over whatever smaller or raised text is inside.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under

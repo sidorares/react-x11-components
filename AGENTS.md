@@ -2736,6 +2736,16 @@ makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
 
+**An overline is the decorating box's, on its face's ascent** (`overlineOn`
+in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
+2.1). It is drawn with the underline, under the glyphs, its bottom on that
+ascent and a thick one growing up. No paint has a font engine, so the
+ascent goes on the run as it is collected (`overlineAscent`), and a smaller
+font or a `vertical-align` inside the element moves it no more than
+`ruleDrop` lets it move an underline. **Anything new that makes a run of
+the document's text with an overline outside `collect` sets
+`overlineAscent` too**, or it is overlined on its own face's ascent.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
