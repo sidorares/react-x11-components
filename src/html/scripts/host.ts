@@ -6119,6 +6119,13 @@ export class DomHost {
     return this._ownerOf(node);
   }
 
+  /** The encoding of the document `el` is in, as it was decoded: what a
+   *  classic script of it falls back to (HTML 4.12.1.1, "prepare the script
+   *  element"). A frame's document's is its own, not the page's. */
+  documentEncodingOf(el: Element): string {
+    return this._encodingOf(this._ownerOf(el));
+  }
+
   inOrder(el: Element): boolean {
     return this._forceAsync.get(el) === false && el.attribs.async === undefined;
   }

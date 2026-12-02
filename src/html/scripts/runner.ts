@@ -133,6 +133,10 @@ export interface ScriptsOptions extends Omit<
     cors?: ResourceCors,
     type?: ValueModule,
     asker?: ResourceAsker,
+    /** The encoding of the document `element` is in, which a classic
+     *  script its response names none for is decoded in
+     *  (`HtmlScripts.load`). */
+    encoding?: string,
   ): Promise<LoadedScript | null>;
   /** The headers of the response the document came in
    *  (`HtmlScripts.headers`). */
@@ -1942,6 +1946,7 @@ export class ScriptRunner {
         cors,
         type === 'javascript' ? undefined : type,
         nextHop ? { ...asker, nextHop } : asker,
+        element ? this.host.documentEncodingOf(element) : undefined,
       )
       .catch(() => null);
     const through = laterHops(sent, loaded);
