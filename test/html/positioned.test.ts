@@ -4797,3 +4797,22 @@ test('an absolute box its insets stretch is held by a least or a greatest height
   assert.strictEqual(boxOf(el, 'least').height, 100);
   assert.strictEqual(boxOf(el, 'free').height, 200, 'stretched');
 });
+
+test('a sticky box in an absolute box that escapes a scroll container keeps to the viewport', async () => {
+  // the scroll container a sticky box keeps to is the nearest one in its
+  // containing block chain, which the absolute box placed against the
+  // initial containing block leaves the scroller out of (CSS Position 3,
+  // 3.4; csswg-drafts#3185, WPT's position-sticky-escape-scroller-004)
+  const { rect, scrolled } = await paned(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:200px;height:200px;overflow:scroll">' +
+      '<div style="position:absolute;top:100px;height:2000px">' +
+      '<div id="s" style="position:sticky;top:0;width:200px;height:200px"></div>' +
+      '</div><div style="height:1000px"></div></div>' +
+      '<div style="height:3000px"></div>',
+  );
+  assert.strictEqual(rect('s').y, 100, 'at rest, where the flow has it');
+  await scrolled(1000);
+  // held at the top of the viewport, which is 1000px down the document
+  assert.strictEqual(rect('s').y, 1000);
+});

@@ -457,6 +457,26 @@ test("only a details' first summary is a list item, and what a details of displa
   assert.strictEqual(display('held'), 'block', 'an item of the grid');
 });
 
+test('a hidden input and a form straight in a table part are no box, whatever the page says', async () => {
+  // HTML 15.3.1 and 15.3.8: the UA sheet's display: none !important (WPT's
+  // input-type-hidden-important and form-in-tables)
+  const { node } = await render(
+    '<style>input { display: block !important } form { display: block !important }</style>' +
+      '<input type="HIDDEN" id="hidden" style="display: grid">' +
+      '<input id="shown">' +
+      '<table><form id="inTable"></form><tr><form id="inRow"></form></tr></table>' +
+      '<form id="outside"></form>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.display;
+  assert.strictEqual(display('hidden'), 'none');
+  assert.strictEqual(display('shown'), 'block');
+  assert.strictEqual(display('inTable'), 'none');
+  assert.strictEqual(display('inRow'), 'none');
+  assert.strictEqual(display('outside'), 'block');
+});
+
 test('a details holds all but its summary in its ::details-content, and :open tells open from shut', async () => {
   const { node } = await render(
     '<style>body{margin:0}details::details-content{padding:5px;background:#00ff00}' +
