@@ -6549,6 +6549,7 @@ function collect(
           // its text is shaped on its own. At both of its sides, the one
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
+          if (run.overline && fonts) overlineOn(run, child, fonts);
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -7916,6 +7917,9 @@ const RUN_STYLE = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const;
 
 /**
@@ -9291,6 +9295,23 @@ export function runFor(
   return run;
 }
 
+/**
+ * Where a run's overline is: on the ascent of the face of the element that
+ * set it (CSS Text Decoration 3, 2.1), the nearest around the text that
+ * names one, as `decorate` takes it. A smaller font inside that element
+ * does not move it, any more than `vertical-align` does, which `ruleDrop`
+ * takes back in paint; a run left without it is overlined on its own
+ * face's ascent.
+ */
+function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
+  for (let at = text.parent; at; at = at.parent) {
+    if (at.style.textDecorationLine.split(' ').includes('overline')) {
+      run.overlineAscent = faceExtent(fonts, at.style).ascent;
+      return;
+    }
+  }
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -9337,6 +9358,17 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
         ? Math.round(band)
         : Math.floor(band);
   }
+  if (style.overline) {
+    run.overline = style.overline;
+    run.overlineStyle = ruleStyle(style.overlineStyle);
+    // as thick as the box that set it made it, on whole pixels as the
+    // line through's is; where it is drawn is each run's face's to say
+    const band = style.overlineThickness ?? 1;
+    run.overlineThickness =
+      run.overlineStyle === 'dotted' || run.overlineStyle === 'dashed'
+        ? Math.round(band)
+        : Math.floor(band);
+  }
 }
 
 /**
@@ -9354,6 +9386,7 @@ export function fadeRun(run: TextRun, fade: number): TextRun {
   if (run.color !== undefined) run.color = fadeColor(run.color, fade);
   if (run.underline) run.underline = fadeColor(run.underline, fade);
   if (run.strike) run.strike = fadeColor(run.strike, fade);
+  if (run.overline) run.overline = fadeColor(run.overline, fade);
   return run;
 }
 

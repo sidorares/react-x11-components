@@ -117,6 +117,7 @@ import {
   hostPreload,
   preloadKind,
   inActiveTransition,
+  inTopLayer,
   isModal,
   setActiveTransition,
   isDropDown,
@@ -1215,6 +1216,10 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `:hover` matches an element: the pointer is over it or what
+   *  it holds, up to an element in the top layer
+   *  (`HtmlViewNode.isHovered`). */
+  isHovered?(element: Element): boolean;
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
@@ -5639,6 +5644,11 @@ export class DomHost {
   cssOwed(document: Document): void {
     this._cssOwing.add(document);
   }
+  /** The frames' documents this realm runs and draws, with no realm of
+   *  their own, whose last remembered sizes its resize step takes
+   *  (`rememberSizes`): their views take none at a paint, as a document
+   *  whose scripts run does not. */
+  readonly framesRun = new Set<Document>();
   /** Whether a document this realm runs owes CSS events. */
   get cssOwing(): boolean {
     return this._cssOwing.size > 0;
@@ -9511,6 +9521,14 @@ export class DomHost {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
+        // and the frames' documents it runs with no realm of their own,
+        // which no other realm's resize step reaches (WPT's
+        // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
+        for (const document of this.framesRun) {
+          const view = this._s.drawn.get(document) as
+            (HtmlHandle & Partial<HandleInternals>) | undefined;
+          view?.rememberSizes?.();
+        }
         return '';
       }
       case 'geometry': {
@@ -12506,10 +12524,13 @@ export class DomHost {
       },
       focus: focused,
       'focus-visible': visible,
+      // up to an element in the top layer, which passes it on to nothing
+      // around it (`userActionParentOf`)
       'focus-within': (el) => {
         let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
+          if (at instanceof Element && inTopLayer(at)) return false;
           at = at instanceof ShadowRoot ? at.host : at.parent;
         }
         return false;
@@ -12559,7 +12580,10 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
+    adapter: typeof QUERY_ADAPTER & {
+      isActive(el: Element): boolean;
+      isHovered(el: Element): boolean;
+    };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
@@ -12568,6 +12592,9 @@ export class DomHost {
         ...QUERY_ADAPTER,
         // what a press is activating, as the document styles it
         isActive: (el: Element) => this._handle.isActive?.(el) === true,
+        // what the pointer is over, as the document styles it: css-select
+        // answers `:hover` false with no such method
+        isHovered: (el: Element) => this._handle.isHovered?.(el) === true,
       },
     });
   }

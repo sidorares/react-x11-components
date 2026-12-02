@@ -14583,6 +14583,50 @@ metric(
 );
 
 metric(
+  "a page's :hover query matches what the pointer is over with no rule testing it, up to an element in the top layer",
+  async () => {
+    // css-select answers `:hover` false where its adapter says nothing, and
+    // WPT's hover-toplayer and toplayer-transition tests read it from the
+    // page: a popover shown under a still pointer takes it from around it
+    const doc = await hosted(
+      `<div id="outer"><div id="pop" popover="manual" style="position:static;margin:0;padding:0;border:0;inset:auto">
+         <div id="in" style="width:100px;height:40px">in</div></div>
+       <div id="other" style="width:100px;height:40px">other</div></div><p id="out"></p>
+       <script>
+         function hovered() {
+           return ['in', 'pop', 'outer', 'other'].filter(
+             (id) => document.getElementById(id).matches(':hover')).join(' ');
+         }
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('other'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: rect.x + 5 - node.abs.width / 2,
+        dy: rect.y + 5 - node.abs.height / 2,
+      }),
+    );
+    await settle();
+    await act(() => doc.run('out.textContent = hovered()'));
+    assert.equal(doc.text('out'), 'outer other');
+    await act(() => doc.run('pop.showPopover()'));
+    await settle();
+    const inner = doc.view.elementRect(doc.byId('in'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: inner.x + 5 - node.abs.width / 2,
+        dy: inner.y + 5 - node.abs.height / 2,
+      }),
+    );
+    await settle();
+    await act(() => doc.run('out.textContent = hovered()'));
+    assert.equal(doc.text('out'), 'in pop');
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
