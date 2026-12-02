@@ -12313,6 +12313,7 @@ export function installDom(
         this._id,
         !!(o.checkOpacity || o.opacityProperty),
         !!(o.checkVisibilityCSS || o.visibilityProperty),
+        !!o.contentVisibilityAuto,
       );
     }
     // Pointer Lock 2: core has nothing to confine or hide a pointer with, so
