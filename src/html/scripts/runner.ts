@@ -1988,10 +1988,12 @@ export class ScriptRunner {
     const framed = state === 'complete' && !!this._link;
     this.engine.call('__ready', [state, framed]);
     // a frame's document loaded: the frame's `load`, in the page, and then
-    // the document's `pageshow`, as every browser tells the two
+    // the document's `pageshow`, as every browser tells the two, both before
+    // the page's own `load` the frame held (`frameLoaded`)
     if (framed && this._link) {
-      this._link.parent.host.frameLoaded(this._link.frame);
-      if (!this._disposed) this.engine.call('__shown', null);
+      this._link.parent.host.frameLoaded(this._link.frame, () => {
+        if (!this._disposed) this.engine.call('__shown', null);
+      });
     }
   }
 }
