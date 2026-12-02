@@ -10622,6 +10622,11 @@ descendants, which another context paints — an inline one as well, which
 way an inset moves one: a capture of the block around it leaves its text
 out, and a capture of it paints that text alone. Its border box is its
 fragments' (`_borderRect`), since an inline box keeps no rect.
+**It is a grouping element as well**, which flattens its
+`preserve-3d` (`preserves3d`), and so is the element a live transition
+draws as its new state, whatever its name has come to since
+(`capturedAsNew`): a new image is one picture, and what it holds is not
+sorted into a 3D rendering context outside it.
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside

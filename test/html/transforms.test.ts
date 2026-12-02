@@ -1610,6 +1610,42 @@ test('what preserve-3d holds is turned through its parent in space, not flattene
 });
 
 metric(
+  'a box flattened by a grouping property hands on no perspective, a view transition name among them',
+  async () => {
+    // a child pushed back is seen smaller in its grandparent's perspective
+    // where its parent preserves 3D, and as it is in the parent's plane
+    // where a grouping property flattens the parent, which has no
+    // perspective of its own (WPT's view-transition-name-is-grouping)
+    const at = async (style: string) => {
+      const { result, node } = await render(
+        PAGE +
+          '<style>body{perspective:1000px;perspective-origin:0 0}</style>' +
+          '<div style="width:100px;height:100px;background:#ff0000;' +
+          `transform-style:preserve-3d;${style}"><div style="width:100px;` +
+          'height:100px;background:#0000ff;transform:translateZ(-500px)">' +
+          '</div></div>',
+      );
+      await act();
+      const { abs } = view(node) as unknown as {
+        abs: { x: number; y: number };
+      };
+      return { result, abs };
+    };
+    for (const [style, colour, message] of [
+      ['', RED, 'in perspective, a third smaller'],
+      ['opacity:0.999', BLUE, 'opacity flattens'],
+      ['view-transition-name:a', BLUE, 'a name flattens'],
+    ] as const) {
+      const { result, abs } = await at(style);
+      await expectPixel(result.ctx, abs.x + 90, abs.y + 90, colour, {
+        message,
+      });
+      cleanup();
+    }
+  },
+);
+
+metric(
   'a box a 3D rendering context sorts is cut by the overflow clips of the boxes it is in, the root’s among them',
   async () => {
     // `overflow: clip` is no grouping property, so the root still sorts
