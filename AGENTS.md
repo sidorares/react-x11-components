@@ -6585,10 +6585,11 @@ closes a way out a DOM binding opens by accident:
   (`loadDelayed`, a form's submission). A frame sent on by its `src` is a
   push told up the same way (`_attributeStep`), but before its document has
   completely loaded, through its frame's `load` and its own `pageshow`
-  (`_framesLoading`, `frameShowing`), when it is a replace, as every browser
-  has it: **anything new that tells a frame's document has loaded keeps
-  `_framesLoading` true until its `load` is told**, or a page that sends a
-  frame on from its `onload` pushes an entry.
+  (`_framesLoading`, which `frameLoaded` leaves after `shown`), when it is a
+  replace, as every browser has it: **anything new that tells a frame's
+  document has loaded keeps `_framesLoading` true until its `pageshow` is
+  told**, or a page that sends a frame on from its `onload` pushes an
+  entry.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
