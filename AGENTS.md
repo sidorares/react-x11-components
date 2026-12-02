@@ -5901,6 +5901,15 @@ closes a way out a DOM binding opens by accident:
   `CSSAnimation._tellScrolled` (`seekScrolled`), held, started or aligned,
   and a view timeline's subject is placed by `_viewPlace` alone, which
   holds its `auto` insets and its sticky reach.
+  **What a scroll-driven CSS animation owes the page is decided in a frame
+  alone** (`AnimationTimeline.framing`, set by `_makeFrame`, which runs
+  with no layout owed): any other pass computes styles before the layout
+  they make, and reads a timeline where the last layout had it, so an
+  animation made in the task that moved its subject was told
+  `animationstart` from where the subject no longer was. Such a sample
+  draws as it is, decides no phase, and leaves the target to be sampled
+  again after the layout (`STALE_AT`). Anything new that decides a
+  scroll-driven animation's phase asks `framing` too.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -10720,6 +10729,10 @@ one's transition joins those params**, never a global of either realm. An
 outbound transition's `ready` is marked handled: its realm is torn down
 as it is skipped, and a rejection from a disposed realm reaches the
 host's own `unhandledRejection`.
+**A navigation that went by another origin on its way is told to the
+document it leaves as one to another origin** (`crossedOrigins`), with
+no activation and so no transition, wherever it lands: **anything new that
+makes a document's arrival hands `arriveAt` its redirects**.
 
 **A transition is of a scope, and there is one run per scope**
 (`HtmlViewNode._vt` for the document's, `_scopedVts` by element for those
@@ -10746,6 +10759,10 @@ in its container's children box or at the top. **Anything that places a
 group goes through `nestedMatrix`**, its keyframe as much as its style, or
 a nested group is placed twice over: once by its container's transform
 and once by its own from the viewport.
+**A placement is a `Placed`**, a projection where its element is seen in
+a perspective, which its group's `transform` carries as a `matrix3d()`
+(`groupTransform`): **anything that composes one goes through
+`placedAfter`**, or the perspective is dropped and the group drawn flat.
 
 **A scroll container scrolls by moving its content, as `position:
 relative` does** (`layout/scroll.ts`). After layout, `applyScrollOffsets`

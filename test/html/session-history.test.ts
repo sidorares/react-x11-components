@@ -78,7 +78,12 @@ interface Tab {
 async function tab(
   pages: Record<string, string>,
   first: string,
-  options: { session?: boolean | HtmlSessionHistory; remount?: boolean } = {},
+  options: {
+    session?: boolean | HtmlSessionHistory;
+    remount?: boolean;
+    /** The responses that redirected a navigation to each address. */
+    redirects?: Record<string, string[]>;
+  } = {},
 ): Promise<Tab> {
   const session =
     options.session instanceof HtmlSessionHistory
@@ -146,6 +151,10 @@ async function tab(
     const [at, setAt] = useState({ url: first, n: 0 });
     load = (url) => {
       shownUrl = url;
+      seams.redirects = options.redirects?.[url]?.map((hop) => ({
+        url: hop,
+        headers: [],
+      }));
       setAt((was) => ({ url, n: was.n + 1 }));
     };
     out.url = () => at.url;
@@ -410,6 +419,43 @@ test('a cross-document view transition reaches the next document only where the 
       'c.html null',
       'a.html null',
       'd.html null',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a navigation that went by another origin on its way starts no cross-document view transition, and its document hears no activation', async () => {
+  const OPT = '<style>@view-transition { navigation: auto }</style>';
+  const PAGE =
+    `${OPT}${VIEW}<script>` +
+    'onpagereveal = function (e) { console.log("reveal " + fileOf(location.href) + " " + !!e.viewTransition); };' +
+    'onpageswap = function (e) { console.log("swap " + !!e.activation + " " + !!e.viewTransition); };' +
+    '</script>';
+  const doc = await tab(
+    { 'a.html': PAGE, 'b.html': PAGE, 'c.html': PAGE },
+    `${SITE}a.html`,
+    {
+      redirects: {
+        // by a redirect of its own origin's
+        [`${SITE}b.html`]: [`${SITE}a.html?to=b`],
+        // and by another's, which lands at its own again
+        [`${SITE}c.html`]: ['https://other.test/r?to=c'],
+      },
+    },
+  );
+  await logged(doc, 'reveal ', 1);
+  doc.run('location.href = "b.html";');
+  await logged(doc, 'reveal ', 2);
+  doc.run('location.href = "c.html";');
+  await logged(doc, 'reveal ', 3);
+  assert.deepEqual(
+    doc.logs.filter((l) => /^(reveal|swap) /.test(l)),
+    [
+      'reveal a.html false',
+      'swap true true',
+      'reveal b.html true',
+      'swap false false',
+      'reveal c.html false',
     ],
     doc.logs.join('\n'),
   );
