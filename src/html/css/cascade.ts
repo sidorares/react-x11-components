@@ -188,6 +188,7 @@ import {
   settleClamp,
   copyStyle,
   CONTAIN_LAYOUT,
+  CONTAIN_SIZE,
   MARKER_NUMERIC,
   decorate,
   inherit,
@@ -12802,6 +12803,18 @@ function settleListBox(
   // as tall as its rows, all of them, where it is sized by its content
   // (CSS Basic UI 4, 5.1): its `size` says nothing
   if (style.passive['field-sizing'] === 'content') return;
+  // and as tall as its `contain-intrinsic-size` says under size
+  // containment, which layout makes its content's height (`finishHeight`):
+  // its rows are its height with no content, which the length takes the
+  // place of, as Blink sizes a list box (CSS Sizing 4, 5.1). A table's box
+  // takes no size containment, and keeps its rows.
+  if (
+    style.contain & CONTAIN_SIZE &&
+    style.containIntrinsicHeight !== null &&
+    !TABLE_DISPLAYS.has(style.display)
+  ) {
+    return;
+  }
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 1 ? size : 4;
   const row = Math.max(line, style.fontSize * 1.2) + scale;
@@ -12814,6 +12827,20 @@ function settleListBox(
       : 0;
   style.height = rows * row + edges;
 }
+
+/** The displays whose box takes no size containment (`containmentApplies`):
+ *  a table's and its inner parts'. */
+const TABLE_DISPLAYS: ReadonlySet<string> = new Set([
+  'table',
+  'inline-table',
+  'table-row',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-column',
+  'table-column-group',
+  'table-cell',
+]);
 
 /** A box with no padding and no border, as a native look resets them. */
 function noEdges(style: ComputedStyle): void {
