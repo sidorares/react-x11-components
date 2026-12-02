@@ -3028,6 +3028,29 @@ test("a cell's align-content takes over from its vertical-align, and a caption's
   assert.strictEqual(top('m'), 55);
 });
 
+test('a fixed-layout table with a stretch width is fixed to it, where it was sized by its content', async () => {
+  // `stretch` is a width the table has, the room its margins leave, which
+  // a fixed layout is fixed to as to a length (csswg-drafts#10937; WPT's
+  // stretch/fixed-table-1 and css-tables/fixed-layout-2), and an `auto`
+  // layout with one is no narrower than its content still
+  const table = (id: string, style: string) =>
+    `<div style="width:100px"><div id="${id}" style="display:table;${style}">` +
+    '<div style="display:table-cell;width:100px">' +
+    '<div style="width:200px;height:10px"></div></div></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      table('fixed', 'table-layout:fixed;width:stretch') +
+      table('alias', 'table-layout:fixed;width:-webkit-fill-available') +
+      table('auto', 'width:stretch') +
+      table('none', 'table-layout:fixed'),
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'fixed').width, 100);
+  assert.strictEqual(boxOf(el, 'alias').width, 100);
+  assert.strictEqual(boxOf(el, 'auto').width, 200);
+  assert.strictEqual(boxOf(el, 'none').width, 200, 'no width to fix it to');
+});
+
 test("a relative row's percentage down is of its row group's own height, not the height its rows make it", async () => {
   // WPT's position-relative-011, as Chromium and Gecko have it: the group
   // is 10px tall by its style and 100px by its row
