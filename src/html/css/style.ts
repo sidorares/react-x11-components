@@ -458,6 +458,16 @@ function notNegative(len: Len): boolean {
   return len.px !== undefined || len.pct >= 0;
 }
 
+/** A size or a gap, which may not be negative: a negative length is none,
+ *  and the declaration goes (CSS 2.1 10.2, 10.4, 10.5, 10.7), but a math
+ *  function below nought is nought (CSS Values 4, 10.12), which is what
+ *  `calc(10px - 0.5em)` at a font size of 40px is (WPT's
+ *  `css-align/parsing/*gap-computed`, `css-sizing/parsing/max-*-computed`). */
+function nonNegativeLen(len: Len | null, value: string): Len | null {
+  if (len === null || notNegative(len)) return len;
+  return typeof len === 'number' && isMathFunction(value) ? 0 : null;
+}
+
 function validPadding(len: Len | null): boolean {
   if (len === null || len === AUTO) return false;
   return notNegative(len);
@@ -4725,8 +4735,8 @@ export function applyDeclaration(
       }
       // a negative size is no value, and the declaration goes (CSS 2.1
       // 10.2, 10.4, 10.5, 10.7)
-      const len = parseLength(value, ctx);
-      if (len !== null && notNegative(len)) {
+      const len = nonNegativeLen(parseLength(value, ctx), value);
+      if (len !== null) {
         (style as unknown as Record<string, unknown>)[camel(name)] = len;
         if (name === 'width') style.widthKeyword = null;
         else if (name === 'min-width') style.minWidthKeyword = null;
@@ -4782,8 +4792,8 @@ export function applyDeclaration(
         else style.maxHeightKeyword = keyword;
         return;
       }
-      const len = parseLength(value, ctx);
-      if (len !== null && notNegative(len)) {
+      const len = nonNegativeLen(parseLength(value, ctx), value);
+      if (len !== null) {
         (style as unknown as Record<string, unknown>)[camel(name)] = len;
         if (name === 'max-width') style.maxWidthKeyword = null;
         else style.maxHeightKeyword = null;
@@ -6224,8 +6234,8 @@ export function applyDeclaration(
       const gap = (part: string | undefined): Len | null => {
         if (part === undefined) return null;
         if (part.toLowerCase() === 'normal') return 0;
-        const len = parseLength(part, ctx);
-        if (typeof len === 'number') return len >= 0 ? len : null;
+        const len = nonNegativeLen(parseLength(part, ctx), part);
+        if (typeof len === 'number') return len;
         return len !== null && isPct(len) && !(len.pct < 0) ? len : null;
       };
       const parts = splitValue(value);
@@ -6848,9 +6858,9 @@ function takesSize(
 ): boolean {
   if (contentSizeOf(value, ctx, across)) return true;
   if (limit && value.trim().toLowerCase() === 'none') return true;
-  const len = parseLength(value, ctx);
+  const len = nonNegativeLen(parseLength(value, ctx), value);
   // a limit is no `auto`
-  return len !== null && notNegative(len) && !(limit && len === AUTO);
+  return len !== null && !(limit && len === AUTO);
 }
 
 function setAnchorSize(
