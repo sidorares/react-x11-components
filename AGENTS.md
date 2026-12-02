@@ -4448,6 +4448,11 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+What `el.style` keeps of a relative colour is what was written, whichever
+function names it (`colorSpecified`): read as the legacy colour an `rgb()`
+or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
+b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
+from `currentcolor` was refused.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
