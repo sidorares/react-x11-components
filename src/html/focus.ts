@@ -26,6 +26,7 @@ import {
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import { formOwner, isDisabled, rootOf } from './form.js';
+import { readingFlowContainer } from './reading.js';
 
 /** One of a document's focusable areas, in the order Tab reaches them. */
 export interface FocusStop {
@@ -287,10 +288,12 @@ export function tabOrder(stops: readonly FocusStop[]): {
     popovers.set(el, invoker);
   }
   /** Whether an element owns a scope of its own: a host, or a slot of a
-   *  shadow tree. */
+   *  shadow tree, but for one a reading flow container holds, whose
+   *  assigned elements are the container's items and go in its reading
+   *  order (HTML 6.6.3; CSS Display 4, 4.1). */
   const ownsScope = (el: Element): boolean =>
     shadowRootOf(el) !== null ||
-    (el.name === 'slot' && shadowRootAround(el) !== null);
+    (el.name === 'slot' && shadowRootAround(el) !== null && !inReadingFlow(el));
   // the plain case, kept as cheap as it was: no scope but the document's,
   // and no positive tabindex
   let scoped = popovers.size > 0;
@@ -425,6 +428,13 @@ export function tabOrder(stops: readonly FocusStop[]): {
     for (const stop of stops) if (!kept.has(stop)) out.push(stop);
   }
   return { order: out, skipped };
+}
+
+/** Whether an element's parent in the flat tree is a reading flow
+ *  container (`readingFlowContainer`). */
+function inReadingFlow(el: Element): boolean {
+  const parent = flatParentOf(el);
+  return !!parent && isElement(parent) && readingFlowContainer(parent);
 }
 
 /** Whether `outer` is `inner` or holds it in the flat tree. */
