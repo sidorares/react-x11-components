@@ -161,6 +161,13 @@ export interface ControlRect {
    *  text in and resolves `start` and `end` against, as the page's: inherited
    *  from the window it would be the application's. */
   direction?: 'ltr' | 'rtl';
+  /**
+   * A text field's `text-overflow`, where it cuts its line in a mark: core's
+   * `textOverflow`, `ellipsis` or the mark's string in quotes, which the
+   * widget draws at the end of a value or a placeholder wider than it while
+   * it is not being edited, as a browser's field does.
+   */
+  textOverflow?: 'ellipsis' | `"${string}"`;
   /** A text area's that draws no scrollbar: one whose `overflow-y` is
    *  `hidden` or `clip`, or whose `scrollbar-width` is `none`. Core's
    *  `<textarea>` draws its thumb wherever its text is taller than it is. */
@@ -399,6 +406,13 @@ export function controlRectsOf(
           box.style.unicodeBidi !== 'plaintext')) && {
         direction: box.style.direction,
       }),
+      ...(box.replaced === 'input' &&
+        box.style.textOverflow === 'ellipsis' && {
+          textOverflow:
+            box.style.textOverflowMark === '\u2026'
+              ? 'ellipsis'
+              : (JSON.stringify(box.style.textOverflowMark) as `"${string}"`),
+        }),
       ...(box.replaced === 'textarea' &&
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
@@ -1070,6 +1084,13 @@ export function measureControl(
       const empty = (style.contain & CONTAIN_SIZE) !== 0;
       // sized by its content, it is as wide as the option it shows, as
       // Chromium's is, and not its widest
+      // the page's draws its line at its `line-height`, where it sets one,
+      // as Blink's does: a drop-down at its native look sets none
+      // (`AdjustMenuListStyle`)
+      const styledLine =
+        style.lineHeight === 'normal'
+          ? lineHeight
+          : Math.round(fieldLine(style, fonts));
       if (byContent && !empty) {
         const [option] = selectedOptions(el);
         const label = option ? optionShown(option) : '';
@@ -1078,7 +1099,7 @@ export function measureControl(
           const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
           return {
             width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-            height: lineHeight,
+            height: styledLine,
           };
         }
         return {
@@ -1097,7 +1118,7 @@ export function measureControl(
         const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
         return {
           width: Math.ceil(text + (style.appearance === 'none' ? 0 : arrow)),
-          height: lineHeight,
+          height: styledLine,
         };
       }
       // The room for the chevron is the widget's, not the document's, but
@@ -1148,8 +1169,10 @@ export function measureControl(
           height: Math.ceil(line * count) + (styled ? 0 : chrome),
         };
       }
-      const cols = numberAttr(el, 'cols') ?? 30;
-      const rows = numberAttr(el, 'rows') ?? 3;
+      // HTML's defaults, where it says none or none that is a number above
+      // 0 (4.10.11): 20 characters of 2 lines
+      const cols = numberAttr(el, 'cols') ?? 20;
+      const rows = numberAttr(el, 'rows') ?? 2;
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * cols),

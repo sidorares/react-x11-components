@@ -9858,7 +9858,9 @@ export function installDom(
               ? (classOf(SVG_CLASSES, name) ?? SVGElement)
               : htmlKind(name)))
           : ns === HTML_NS
-            ? (classOf(ELEMENT_CLASSES, name) ?? htmlKind(name))
+            ? // by its local name, whatever prefix it was made with
+              (classOf(ELEMENT_CLASSES, name.slice(name.indexOf(':') + 1)) ??
+              htmlKind(name.slice(name.indexOf(':') + 1)))
             : ns === SVG_NS
               ? (classOf(SVG_CLASSES, name.slice(name.indexOf(':') + 1)) ??
                 SVGElement)
@@ -11774,6 +11776,17 @@ export function installDom(
   /** A `long` from layout's pixels: rounded, as Blink rounds its layout
    *  units, and never -0. */
   const rounded = (v: number | undefined): number => Math.round(v ?? 0) + 0;
+  /** One of an element's offset values in its own CSS pixels (`offsetOf`'s
+   *  index): layout's box is zoomed, and an offset is read with the
+   *  element's effective zoom taken off, the host's eighth value (CSS
+   *  Viewport 1, 5: `zoom: 2` on a button `min-width: 200px` is 200 wide to
+   *  a page, WPT's `css-sizing/button-min-width`). */
+  const unzoomedOffset = (el: Any, i: number): number => {
+    const r = offsetOf(el);
+    if (!r) return 0;
+    const zoom = r[7] > 0 ? r[7] : 1;
+    return rounded(r[i] / zoom);
+  };
   /** Where a scroll container is scrolled to, how far it can be and its
    *  scrollport, in CSS pixels — x, y, width, height, clientWidth,
    *  clientHeight, clientTop, clientLeft — or null for an element that is
@@ -13542,16 +13555,16 @@ export function installDom(
     // CSSOM View 7: the border box as laid out, which no transform turns
     // or scales, placed from the offset parent's padding edge
     get offsetWidth(): number {
-      return rounded(offsetOf(this)?.[3]);
+      return unzoomedOffset(this, 3);
     }
     get offsetHeight(): number {
-      return rounded(offsetOf(this)?.[4]);
+      return unzoomedOffset(this, 4);
     }
     get offsetLeft(): number {
-      return rounded(offsetOf(this)?.[1]);
+      return unzoomedOffset(this, 1);
     }
     get offsetTop(): number {
-      return rounded(offsetOf(this)?.[2]);
+      return unzoomedOffset(this, 2);
     }
     get offsetParent(): Any {
       const r = offsetOf(this);
@@ -25858,6 +25871,12 @@ export function installDom(
       return childrenNamed(this, ['caption'])[0] ?? null;
     }
     set caption(v: Any) {
+      // an `HTMLTableCaptionElement?`, which anything else is not (WebIDL)
+      if (v != null && !(v instanceof HTMLTableCaptionElement)) {
+        throw new TypeError(
+          'The value provided is not an HTMLTableCaptionElement.',
+        );
+      }
       this.deleteCaption();
       if (v) this.insertBefore(v, this.firstChild);
     }
@@ -25883,7 +25902,13 @@ export function installDom(
       );
     }
     _section(v: Any, name: string): void {
-      if (v !== null && v?.localName !== name) {
+      // an `HTMLTableSectionElement?` (WebIDL), and then the one it names
+      if (v != null && !(v instanceof HTMLTableSectionElement)) {
+        throw new TypeError(
+          'The value provided is not an HTMLTableSectionElement.',
+        );
+      }
+      if (v != null && v.localName !== name) {
         throw new DOMException(
           `The element provided is not a <${name}>.`,
           'HierarchyRequestError',
@@ -36634,6 +36659,72 @@ export function installDom(
     return out;
   };
 
+  /** A `Document` an `XMLHttpRequest` sends (XHR 3.6.6, step 4): the
+   *  fragment serialization of what it holds, HTML's or, for an XML document,
+   *  XML's, UTF-8 encoded, a lone surrogate U+FFFD, and of the document's
+   *  type. Null for any other body. A document of another realm of the page
+   *  is handed across by `idOf`. */
+  const isDocumentBody = (body: Any): boolean =>
+    !!body &&
+    typeof body === 'object' &&
+    body.nodeType === 9 &&
+    typeof body._id === 'number';
+  const documentBody = (
+    body: Any,
+  ): { bytes: Uint8Array; stream: null; type: string } | null => {
+    if (!isDocumentBody(body)) return null;
+    const id = idOf(body);
+    // an XML document's `info` names its type after a NUL
+    const xml = str(call('info', id)).includes('\u0000');
+    return {
+      bytes: utf8Bytes(str(call('html', id, false))),
+      stream: null,
+      type: xml ? 'application/xml;charset=UTF-8' : 'text/html;charset=UTF-8',
+    };
+  };
+
+  /** What an `XMLHttpRequest` says its body is (XHR 3.6.6, step 4): the
+   *  type its body came with where the page set none, and where it set one
+   *  for a document or a string, that one with any charset it names made
+   *  `UTF-8`, which is what such a body is sent in. A type that does not
+   *  parse, names no charset or names UTF-8 goes as the page wrote it. */
+  const bodyContentType = (
+    headers: Any,
+    body: Any,
+    type: string | null,
+  ): void => {
+    const given = headers.get('content-type');
+    if (given === null) {
+      if (type) headers.set('content-type', type);
+      return;
+    }
+    const text =
+      isDocumentBody(body) ||
+      !(
+        body instanceof Blob ||
+        body instanceof ArrayBuffer ||
+        ArrayBuffer.isView(body) ||
+        body instanceof FormData ||
+        body instanceof URLSearchParams ||
+        body instanceof ReadableStream
+      );
+    if (!text) return;
+    const record = parseMime(str(given));
+    if (
+      !record ||
+      !record.params.some(
+        ([name, value]) =>
+          name === 'charset' && value.toLowerCase() !== 'utf-8',
+      )
+    ) {
+      return;
+    }
+    for (const param of record.params) {
+      if (param[0] === 'charset') param[1] = 'UTF-8';
+    }
+    headers.set('content-type', serializeMime(record));
+  };
+
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -36921,12 +37012,11 @@ export function installDom(
       if (!bodyless && body !== null && body !== undefined) {
         if (body instanceof ReadableStream) sending = body;
         else {
-          const extracted = extractBody(body, "Failed to execute 'send'");
+          const extracted =
+            documentBody(body) ?? extractBody(body, "Failed to execute 'send'");
           sending = extracted.bytes ?? new Uint8Array(0);
           length = sending.length;
-          if (extracted.type && !headers.has('content-type')) {
-            headers.set('content-type', extracted.type);
-          }
+          bodyContentType(headers, body, extracted.type);
         }
       }
       // whether the upload object is listened to is decided as the request
@@ -37140,10 +37230,8 @@ export function installDom(
       const extracted =
         bodyless || body === null || body === undefined
           ? null
-          : extractBody(body);
-      if (extracted?.type && !headers.has('content-type')) {
-        headers.set('content-type', extracted.type);
-      }
+          : (documentBody(body) ?? extractBody(body));
+      if (extracted) bodyContentType(headers, body, extracted.type);
       const [url, userinfo] = withoutCredentials(str(this._url));
       let response: Any = null;
       try {
@@ -49482,6 +49570,9 @@ export function installDom(
       return;
     }
     if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
+      // a new window is made for one to `_blank`, which spends the
+      // activation of the window the form is in, as a popup does
+      if (/^_blank$/i.test(target)) consumeActivation();
       submit();
       return;
     }

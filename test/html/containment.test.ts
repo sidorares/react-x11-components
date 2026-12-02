@@ -1331,6 +1331,35 @@ scriptTest(
 );
 
 scriptTest(
+  "a frame's document with no realm of its own remembers its sizes at the page's resize step",
+  async () => {
+    // its view takes none at a paint, as a document whose scripts run does
+    // not, and only the page's own was taken (WPT's
+    // contain-intrinsic-size/forget-on-disconnect-in-iframe)
+    const page = await scriptedPage(
+      `<iframe id="f" srcdoc='<div id="t" style="contain-intrinsic-size:auto 1px auto 2px;width:max-content;height:max-content"><div id="c" style="width:100px;height:50px"></div></div>'></iframe>
+    <script>
+      const frame = () => new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)));
+      onload = async () => {
+        const doc = document.getElementById('f').contentDocument;
+        const t = doc.getElementById('t');
+        const c = doc.getElementById('c');
+        const out = [t.clientWidth + 'x' + t.clientHeight];
+        await frame();
+        t.style.contentVisibility = 'hidden';
+        c.style.width = '66px';
+        out.push(t.clientWidth + 'x' + t.clientHeight);
+        console.log('out ' + out.join(' '));
+      };
+    </script>`,
+    );
+    assert.strictEqual(await page.until('out'), '100x50 100x50');
+    page.result.unmount();
+  },
+);
+
+scriptTest(
   'a CSS animation in what content-visibility: auto skips goes on: listed, sought into its style, and started where it was made there',
   async () => {
     // CSS Containment 2, 4.1: what is skipped is still in the document and

@@ -117,6 +117,7 @@ import {
   hostPreload,
   preloadKind,
   inActiveTransition,
+  inTopLayer,
   isModal,
   setActiveTransition,
   isDropDown,
@@ -1216,6 +1217,10 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `:hover` matches an element: the pointer is over it or what
+   *  it holds, up to an element in the top layer
+   *  (`HtmlViewNode.isHovered`). */
+  isHovered?(element: Element): boolean;
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
@@ -1629,14 +1634,29 @@ const MAX_FRAME_DEPTH = 32;
 const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
 
 /** The pseudo-elements the host answers a computed style for: a `::before`
- *  or an `::after`, and the highlights (`highlightKey`). */
+ *  or an `::after`, a block's first line and letter, and the highlights
+ *  (`highlightKey`). */
 type ComputedPseudo =
-  'before' | 'after' | 'backdrop' | 'marker' | HighlightPseudo | null;
+  | 'before'
+  | 'after'
+  | 'backdrop'
+  | 'marker'
+  | 'first-line'
+  | 'first-letter'
+  | HighlightPseudo
+  | null;
 
 /** What `computed` and `customProperty` are asked of, as the facade names
  *  it (`getComputedStyle`): any other name is the element's own. */
 function computedPseudo(b: Primitive): ComputedPseudo {
-  if (b === 'before' || b === 'after' || b === 'backdrop' || b === 'marker')
+  if (
+    b === 'before' ||
+    b === 'after' ||
+    b === 'backdrop' ||
+    b === 'marker' ||
+    b === 'first-line' ||
+    b === 'first-letter'
+  )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
@@ -5661,6 +5681,11 @@ export class DomHost {
   cssOwed(document: Document): void {
     this._cssOwing.add(document);
   }
+  /** The frames' documents this realm runs and draws, with no realm of
+   *  their own, whose last remembered sizes its resize step takes
+   *  (`rememberSizes`): their views take none at a paint, as a document
+   *  whose scripts run does not. */
+  readonly framesRun = new Set<Document>();
   /** Whether a document this realm runs owes CSS events. */
   get cssOwing(): boolean {
     return this._cssOwing.size > 0;
@@ -6237,6 +6262,13 @@ export class DomHost {
    *  element"). A frame's document's is its own, not the page's. */
   documentEncodingOf(el: Element): string {
     return this._encodingOf(this._ownerOf(el));
+  }
+
+  /** A document's encoding, as it was decoded (`_encodingOf`): what a view
+   *  of a frame's document resolves its links' and its forms' addresses
+   *  in. */
+  encodingOfDocument(doc: Document): string {
+    return this._encodingOf(doc);
   }
 
   inOrder(el: Element): boolean {
@@ -9536,6 +9568,14 @@ export class DomHost {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
+        // and the frames' documents it runs with no realm of their own,
+        // which no other realm's resize step reaches (WPT's
+        // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
+        for (const document of this.framesRun) {
+          const view = this._s.drawn.get(document) as
+            (HtmlHandle & Partial<HandleInternals>) | undefined;
+          view?.rememberSizes?.();
+        }
         return '';
       }
       case 'geometry': {
@@ -9652,11 +9692,14 @@ export class DomHost {
         }
         return JSON.stringify(out);
       }
+      // and the element's effective zoom, which its offsets are read
+      // without (`unzoomedOffset`)
       case 'offset': {
         this.flush();
-        const r = this._handle.offsetRect(this._element(a));
+        const element = this._element(a);
+        const r = this._handle.offsetRect(element);
         return r
-          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`
+          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY},${this._handle.effectiveZoom?.(element) ?? 1}`
           : '';
       }
       // every name a style has an attribute for, a computed style's list
@@ -12532,10 +12575,13 @@ export class DomHost {
       },
       focus: focused,
       'focus-visible': visible,
+      // up to an element in the top layer, which passes it on to nothing
+      // around it (`userActionParentOf`)
       'focus-within': (el) => {
         let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
+          if (at instanceof Element && inTopLayer(at)) return false;
           at = at instanceof ShadowRoot ? at.host : at.parent;
         }
         return false;
@@ -12585,7 +12631,10 @@ export class DomHost {
   /** The options a page's own query is compiled with (`_query`). */
   private _queryOptions(): ReturnType<DomHost['_selectOptions']> & {
     relativeSelector: false;
-    adapter: typeof QUERY_ADAPTER & { isActive(el: Element): boolean };
+    adapter: typeof QUERY_ADAPTER & {
+      isActive(el: Element): boolean;
+      isHovered(el: Element): boolean;
+    };
   } {
     return (this._queryOpts ??= {
       ...this._selectOptions(),
@@ -12594,6 +12643,9 @@ export class DomHost {
         ...QUERY_ADAPTER,
         // what a press is activating, as the document styles it
         isActive: (el: Element) => this._handle.isActive?.(el) === true,
+        // what the pointer is over, as the document styles it: css-select
+        // answers `:hover` false with no such method
+        isHovered: (el: Element) => this._handle.isHovered?.(el) === true,
       },
     });
   }
@@ -16205,8 +16257,9 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`
-      const own = node ? this._frameBase(node) : null;
+      // its own address, and its own `<base>`, and its own encoding
+      const doc = node ? this._frameDocumentOf(node) : null;
+      const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
       const key = `${this.url}\n${this._seams.handle.base ?? ''}`;
@@ -16217,7 +16270,7 @@ export class DomHost {
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
       // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(this.document));
+      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -16236,14 +16289,12 @@ export class DomHost {
     }
   }
 
-  /** The base URL of a frame's document of this realm's a node is in
-   *  (`_documentBase`); null for the page's own document, or a node in
-   *  none. */
-  private _frameBase(node: AnyNode): string | null {
+  /** The document of a frame's of this realm's a node is in, or null where
+   *  it is in the realm's own, or in none. */
+  private _frameDocumentOf(node: AnyNode): Document | null {
     let root: AnyNode = node;
     while (root.parent) root = root.parent as AnyNode;
-    if (!(root instanceof Document) || root === this.document) return null;
-    return this._documentBase(root);
+    return root instanceof Document && root !== this.document ? root : null;
   }
 
   /** The label `charset` last was and what it names, which `_resolve` asks

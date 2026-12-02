@@ -2782,6 +2782,29 @@ asks the mark (`keptAtEnd`), since they hang whatever the white space. And
 **the swap is the engine's alone**: the box's text, which a copy and a
 selection read, keeps the ideographic spaces.
 
+**A line breaks between the words a dictionary finds in Thai, Lao, Khmer
+and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
+`breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
+then as letters no line breaks between, and ntk cut such a run only where
+no line held it whole, a grapheme at a time. `Intl.Segmenter`'s words are
+ICU's dictionaries', which a browser breaks at, so a paragraph with such
+letters breaks its own way (`breaksOwnWay`, `layoutOwnBreaks`). Two things
+are load-bearing. **It is that path or none**: a paragraph the one-layout
+paths cannot take — an atomic, an inline box's edges, a float, `justify`,
+a line shorter than the strut, as a fallback face's Thai can make it — is
+laid out a line at a time by the engine's breaks, and loses the words. And
+**`keep-all` and `nowrap` add no word**, as they add no other place.
+
+**An overline is the decorating box's, on its face's ascent** (`overlineOn`
+in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
+2.1). It is drawn with the underline, under the glyphs, its bottom on that
+ascent and a thick one growing up. No paint has a font engine, so the
+ascent goes on the run as it is collected (`overlineAscent`), and a smaller
+font or a `vertical-align` inside the element moves it no more than
+`ruleDrop` lets it move an underline. **Anything new that makes a run of
+the document's text with an overline outside `collect` sets
+`overlineAscent` too**, or it is overlined on its own face's ascent.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
@@ -7968,7 +7991,15 @@ what the chain's change reaches and a hover that presses nothing restyles
 nothing for it. **Anything that hands the cascade the pointer's state builds
 it with `_pointerState`**, which carries the active chain: one written with
 an empty set of its own takes `:active` off at the next hover. A page's
-query asks the handle (`isActive`), since the query adapter is the host's.
+query asks the handle (`isActive`, `isHovered`), since the query adapter is
+the host's: css-select answers `:hover` false where its adapter has no
+`isHovered`, and `isHovered` looks for what is drawn under the pointer where
+no rule tests it, since no chain is kept for the cascade there. **The chains
+of `:hover`, `:active` and `:focus-within` stop at an element in the top
+layer** (`userActionParentOf`), as Chrome and WebKit stop them: anything new
+that builds one walks up through it, and a page's query works its answer
+out as it is asked, since an element goes into the top layer under a still
+pointer.
 
 **A pointer move costs what it changed, and a scroll costs no hover at
 all.** Three things, and each is a rule for whatever is added to the
@@ -8859,12 +8890,28 @@ style. So a fade is a stacking context on the frames at an opacity of 1
 too — before, it changed its place in the paint order each time it got
 there — and a transform holds what is fixed in it through its delay. A
 phase that changes the bits, an animation starting or ending, changes
-`willChange`, which `hoverChange` does not take in place: the boxes are
-built again. The frame an opacity first leaves 1 is not one more, since
-the bits name the opacity on both sides of it, and the paint order is
-what it was. **The bits are what makes an animated element one of its
-context's layers on every frame**, which the sprites' paint-order test
-below stands on.
+`willChange`, which a restyle in place takes where nothing the bits decide
+changes for the box (`takesInPlace`): a stacking context gained or lost is
+an order, as a `z-index` is, and the layers are gathered again; a
+containing block that changes for a box positioned in it
+(`containerMoves`), or an inline box, whose laid-apart boxes the bits
+paint, builds the boxes. A slide deck's cards built theirs at the start
+and the end of every slide's fade, and a `z-index` that went from `auto` to
+1 with them did too, which is a move among the layers where the box is a
+stacking context both times; and so did the end of each button's lift, a
+transform and its bits going together, which `movable` now asks the same
+of. A background fixed to the viewport is the paint's to read
+(`fixedGround`), and the box's ink is repainted with what it holds.
+**Anything new that reads `willChange` is asked in `takesInPlace`**, or a
+restyle in place leaves what it decides as the bits before had it. And **a box a restyle in place
+takes out of being a stacking context drops the lists it had as one**
+(`gatherLayers`, `hoistFrom`): paint reads `STACKED` and `NEGATIVE` of any
+box, and kept, they drew its layers a second time, which an opacity's
+crossing of 1 had done in place since it went in place. The frame an
+opacity first leaves 1 is not one more, since the bits name the opacity on
+both sides of it, and the paint order is what it was. **The bits are what
+makes an animated element one of its context's layers on every frame**,
+which the sprites' paint-order test below stands on.
 
 **A new animation starts at the paint that first shows it, and one that
 runs out waits at its end for the page to hear of it.** The document's
@@ -8916,7 +8963,8 @@ element's alone** (`_running` asks `transiting(el)`), or a sibling under
 the same key takes it and never starts its own. **The lists draw
 nothing**, as the animation lists do (`hoverChange`, `spriteChange`). And
 a transition starting or ending changes `willChange`, as an animation
-does, so its first frame is a build. **A field an animation sets is the
+does, which its first and last frames take in place as an animation's do
+(`takesInPlace`). **A field an animation sets is the
 animation's**: the drawn style holds the frame before, and compared with
 this frame's it started a transition every frame, so the fields the
 element's animations set now (`fieldsAnimatedBy`), and those its drawn
