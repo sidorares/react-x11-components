@@ -14311,6 +14311,17 @@ function presentationHints(
     if (keyword) push('font-size', keyword);
   }
 
+  // A canvas's `width` and `height` are its bitmap's size and no CSS size,
+  // but map to its `aspect-ratio`, read as non-negative integers (HTML
+  // 15.4.3, "map to the aspect-ratio property"): that is the ratio it keeps
+  // where `contain: size` takes its natural one away (WPT's
+  // `css-flexbox/canvas-contain-size`, `canvas-aspect-ratio`).
+  if (tag === 'canvas') {
+    const w = nonNegativeInteger(attr(el, 'width'));
+    const h = nonNegativeInteger(attr(el, 'height'));
+    if (w !== null && h !== null) push('aspect-ratio', `auto ${w} / ${h}`);
+  }
+
   // `width`/`height` are lengths on the replaced and table elements and mean
   // nothing anywhere else, which is what stops a `<input width>` from
   // becoming a CSS width the widget then disagrees with.
