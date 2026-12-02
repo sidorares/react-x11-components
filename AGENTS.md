@@ -8861,12 +8861,28 @@ style. So a fade is a stacking context on the frames at an opacity of 1
 too — before, it changed its place in the paint order each time it got
 there — and a transform holds what is fixed in it through its delay. A
 phase that changes the bits, an animation starting or ending, changes
-`willChange`, which `hoverChange` does not take in place: the boxes are
-built again. The frame an opacity first leaves 1 is not one more, since
-the bits name the opacity on both sides of it, and the paint order is
-what it was. **The bits are what makes an animated element one of its
-context's layers on every frame**, which the sprites' paint-order test
-below stands on.
+`willChange`, which a restyle in place takes where nothing the bits decide
+changes for the box (`takesInPlace`): a stacking context gained or lost is
+an order, as a `z-index` is, and the layers are gathered again; a
+containing block that changes for a box positioned in it
+(`containerMoves`), or an inline box, whose laid-apart boxes the bits
+paint, builds the boxes. A slide deck's cards built theirs at the start
+and the end of every slide's fade, and a `z-index` that went from `auto` to
+1 with them did too, which is a move among the layers where the box is a
+stacking context both times; and so did the end of each button's lift, a
+transform and its bits going together, which `movable` now asks the same
+of. A background fixed to the viewport is the paint's to read
+(`fixedGround`), and the box's ink is repainted with what it holds.
+**Anything new that reads `willChange` is asked in `takesInPlace`**, or a
+restyle in place leaves what it decides as the bits before had it. And **a box a restyle in place
+takes out of being a stacking context drops the lists it had as one**
+(`gatherLayers`, `hoistFrom`): paint reads `STACKED` and `NEGATIVE` of any
+box, and kept, they drew its layers a second time, which an opacity's
+crossing of 1 had done in place since it went in place. The frame an
+opacity first leaves 1 is not one more, since the bits name the opacity on
+both sides of it, and the paint order is what it was. **The bits are what
+makes an animated element one of its context's layers on every frame**,
+which the sprites' paint-order test below stands on.
 
 **A new animation starts at the paint that first shows it, and one that
 runs out waits at its end for the page to hear of it.** The document's
@@ -8918,7 +8934,8 @@ element's alone** (`_running` asks `transiting(el)`), or a sibling under
 the same key takes it and never starts its own. **The lists draw
 nothing**, as the animation lists do (`hoverChange`, `spriteChange`). And
 a transition starting or ending changes `willChange`, as an animation
-does, so its first frame is a build. **A field an animation sets is the
+does, which its first and last frames take in place as an animation's do
+(`takesInPlace`). **A field an animation sets is the
 animation's**: the drawn style holds the frame before, and compared with
 this frame's it started a transition every frame, so the fields the
 element's animations set now (`fieldsAnimatedBy`), and those its drawn
