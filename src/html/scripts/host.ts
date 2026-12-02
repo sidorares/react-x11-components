@@ -11353,6 +11353,14 @@ export class DomHost {
         return crypto.randomUUID();
       case 'secureContext':
         return this._secureContext();
+      // whether a request of this document's to a URL is blocked as mixed
+      // content at its first hop, after the document's policies upgrade it,
+      // as `_hops` decides it: a beacon says so as it is queued
+      case 'mixedContentBlocked': {
+        this.cspScan();
+        const url = this.csp.upgrades ? this.csp.upgrade(text(a)) : text(a);
+        return this.prohibitsMixedContent() && insecureUrl(url);
+      }
       // a file input: which selection it holds, what is in it, a piece of
       // one file's bytes, its picker, and what a script set
       case 'fileList':

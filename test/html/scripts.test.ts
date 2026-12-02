@@ -543,7 +543,7 @@ test('a facade function stringifies as native code; a page function as its sourc
       'true', // Element.prototype.addEventListener (EventTarget.prototype)
       'true', // localStorage.getItem (Storage.prototype)
       'true', // location.assign (marked from the object behind the getter)
-      'true', // navigator.sendBeacon (an instance's own method)
+      'true', // navigator.sendBeacon (Navigator.prototype)
       'true', // document.fonts.load (FontFaceSet.prototype)
       'true', // …and its accessors
       'true', // Function.prototype.toString itself
@@ -3522,6 +3522,117 @@ test("a keepalive request's quota is held until its body is in, not until its he
     await settled(doc, 'out', (t) => t.includes('after'), 15000),
     'headers|TypeError|after',
     doc.logs.join('\n'),
+  );
+});
+
+test("a frame's window has a navigator of its own, whose beacons are its document's and count against its own quota", async () => {
+  // WPT's beacon tests send each beacon from a frame of their own, a 64 KiB
+  // body in several at once: the frame's window had no `navigator`, and
+  // read through the page's, every frame's beacons would share one quota
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var g = document.createElement("iframe"); document.body.appendChild(g);' +
+      'var n = f.contentWindow.navigator, m = g.contentWindow.navigator;' +
+      'r.push(n !== navigator, n === f.contentWindow.navigator, n !== m,' +
+      '  n instanceof Navigator, n.userAgent === navigator.userAgent);' +
+      'var max = new Uint8Array(65536);' +
+      'r.push(n.sendBeacon("f-max", max), m.sendBeacon("g-max", max),' +
+      '  navigator.sendBeacon("page-max", max));' +
+      // what is left of the frame's quota: nothing, so an empty body goes
+      // and one byte does not
+      'r.push(n.sendBeacon("f-empty", ""), n.sendBeacon("f-x", "x"));' +
+      'f.remove();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'false',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 4);
+  assert.deepEqual(
+    doc.fetched.map((r) => `${r.method} ${new URL(r.url).pathname}`).sort(),
+    [
+      'POST /dir/f-empty',
+      'POST /dir/f-max',
+      'POST /dir/g-max',
+      'POST /dir/page-max',
+    ],
+  );
+});
+
+test("sendBeacon is Navigator's operation, takes no stream, and a beacon a secure page may not send is false", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var d = Object.getOwnPropertyDescriptor(Navigator.prototype, "sendBeacon");' +
+      'r.push(typeof d.value, d.value.length, Object.hasOwn(navigator, "sendBeacon"));' +
+      'try { d.value.call({}, "x"); r.push("no throw"); } catch (e) { r.push(e.name); }' +
+      'try { navigator.sendBeacon("s", new ReadableStream()); r.push("no throw"); }' +
+      ' catch (e) { r.push(e.name); }' +
+      'r.push(navigator.sendBeacon("http://other.test/insecure", "a"));' +
+      'r.push(navigator.sendBeacon("https://other.test/secure", "a"));' +
+      'r.push(navigator.sendBeacon("typed", new Blob(["a"], { type: "application/octet-stream" })));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['access-control-allow-origin', 'https://example.test']],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'function',
+      '1',
+      'false',
+      'TypeError',
+      'TypeError',
+      'false',
+      'true',
+      'true',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 2);
+  assert.ok(
+    !doc.fetched.some((r) => r.url.startsWith('http:')),
+    'never asked for',
+  );
+  const typed = doc.fetched.find((r) => r.url.endsWith('/typed'));
+  assert.equal(
+    typed?.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1],
+    'application/octet-stream',
   );
 });
 
