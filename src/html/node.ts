@@ -143,7 +143,12 @@ import {
   isTransparent,
 } from './css/values.js';
 import type { Len } from './css/values.js';
-import { cssomColor, cssomStyle, cssomTransform } from './computed.js';
+import {
+  cssomColor,
+  cssomStyle,
+  cssomTransform,
+  filterText,
+} from './computed.js';
 import { SVG_PROPERTIES, presentsProperty } from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
 import { substitute } from './css/vars.js';
@@ -21241,7 +21246,8 @@ export class HtmlViewNode extends Node {
       const matrix = (at && nestedMatrix(old.matrix, at)) ?? old.matrix;
       const from =
         `width: ${cssPx(old.width, s)}; height: ${cssPx(old.height, s)}; ` +
-        `transform: ${groupTransform(matrix, old.width, old.height, s)}`;
+        `transform: ${groupTransform(matrix, old.width, old.height, s)}; ` +
+        `backdrop-filter: ${old.backdropFilter}`;
       const rule = parseStylesheet(`@keyframes ${name} { from { ${from} } }`)
         .keyframes?.[0];
       if (rule) {
@@ -21502,6 +21508,11 @@ export class HtmlViewNode extends Node {
       writingMode: box.style.writingMode,
       textOrientation: box.style.textOrientation,
       mixBlendMode: box.style.mixBlendMode,
+      backdropFilter: filterText(
+        box.style.backdropFilter,
+        box.style,
+        this._scale,
+      ),
       colorScheme: box.style.colorSchemeKeywords,
       borders: [0, 0, 0, 0],
       corners: '',
@@ -21562,6 +21573,11 @@ export class HtmlViewNode extends Node {
       writingMode: box.style.writingMode,
       textOrientation: box.style.textOrientation,
       mixBlendMode: box.style.mixBlendMode,
+      backdropFilter: filterText(
+        box.style.backdropFilter,
+        box.style,
+        this._scale,
+      ),
       colorScheme: box.style.colorSchemeKeywords,
       borders: [
         box.borderTop,
@@ -21863,6 +21879,7 @@ export class HtmlViewNode extends Node {
             `writing-mode: ${at.writingMode}; direction: ${at.direction}; ` +
             `text-orientation: ${at.textOrientation}; ` +
             `mix-blend-mode: ${at.mixBlendMode}; ` +
+            `backdrop-filter: ${at.backdropFilter}; ` +
             `color-scheme: ${at.colorScheme}` +
             (both && entry.anim ? `; animation-name: ${entry.anim}` : ''),
         ),
