@@ -1047,6 +1047,27 @@ test("a text field's widget is set in its element's text-align and direction", a
   assert.strictEqual(start.style.direction, 'rtl');
 });
 
+test("a text field's widget cuts its line in its element's text-overflow mark", async () => {
+  // Core's field draws a value or a placeholder wider than it cut in a mark
+  // while nobody edits it, from its `textOverflow`, which no field was
+  // handed (WPT's input-text-overflow-ellipsis.html)
+  await render(
+    '<input id="e" style="text-overflow:ellipsis" value="a b c d">' +
+      '<input id="s" style=\'text-overflow:"[..]"\' placeholder="a b">' +
+      '<input id="c" value="a b c d">',
+  );
+  await waitFor(() =>
+    assert.strictEqual(screen.all((n) => n.kind === 'textinput').length, 3),
+  );
+  type Styled = { style: { textOverflow?: string } };
+  const [ellipsis, string, clip] = screen.all(
+    (n) => n.kind === 'textinput',
+  ) as unknown as Styled[];
+  assert.strictEqual(ellipsis.style.textOverflow, 'ellipsis');
+  assert.strictEqual(string.style.textOverflow, '"[..]"');
+  assert.strictEqual(clip.style.textOverflow, undefined);
+});
+
 metric(
   "a field the page only rounded or recoloured takes Chrome's edges",
   async () => {

@@ -23985,6 +23985,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.cursor !== q.cursor ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
+      p.textOverflow !== q.textOverflow ||
       p.noScrollbar !== q.noScrollbar ||
       p.buttonCursor !== q.buttonCursor ||
       p.opacity !== q.opacity ||
