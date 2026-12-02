@@ -8867,7 +8867,11 @@ boxes (2.2): the first in tree order wholly in the scrollport less its
 own content left to it, passing over `overflow-anchor: none`, fixed and
 sticky boxes, and an absolute box placed against something outside the
 scroller, and looking in a box that clips but in none a user scrolls. Only
-the block axis is anchored, and not at its start. After the layout each scroller is scrolled by as far as its
+the block axis is anchored, and not at its start. Where the anchor is is
+kept from the scrollport's own corner, not from what its padding leaves
+(`_anchorPort`'s `startY`): the padding chooses the anchor and moves it
+nowhere, and kept from the padded corner, a change of `scroll-padding` alone
+was taken for a move of it. After the layout each scroller is scrolled by as far as its
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
