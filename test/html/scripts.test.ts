@@ -10762,6 +10762,38 @@ test('a key typed once what a focus was owed to has gone reaches the page at the
   );
 });
 
+test("a key typed after a script's blur() reaches the page at the body, as nothing has the focus", async () => {
+  // HTML 6.6.4: what had the focus lets it go to the viewport, and a key
+  // goes to the body; core let its focus go to no node, and a key with no
+  // focused node goes to the window, past the page: an Escape after a
+  // blur() closed no dialog (dialog-closedby-corner-cases.html, whose
+  // driver sends keys to the document element, focusing its viewport)
+  const doc = await hosted(
+    LATE_FIELD.replace(
+      '<div id="box">',
+      '<button id="b">b</button><div id="box">',
+    ),
+  );
+  await settle();
+  await act(() => doc.run(LISTEN_FOR_KEYS));
+  for (const id of ['here', 'b']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    await act(async () => {
+      doc.run('document.activeElement.blur()');
+      fireEvent.key(XK_ESCAPE);
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    await settle();
+    assert.ok(
+      doc
+        .text('out')
+        .endsWith(`out ${id} | down Escape at BODY | up Escape at BODY`),
+      doc.text('out'),
+    );
+  }
+});
+
 test('a focus owed holds the keys with nothing moved: the page stays scrolled where it was, and no ring is drawn', async () => {
   const doc = await hosted(
     LATE_FIELD.replace(
