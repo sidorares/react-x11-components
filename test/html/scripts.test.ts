@@ -6255,7 +6255,8 @@ test('a page edits a <style>’s rules as CSS-in-JS does, and what it inserts is
       '.m',
       'true',
       '3',
-      '#x { color: rgb(255, 0, 0) }',
+      // serialized as CSSOM writes a rule (6.4.2), as every engine does
+      '#x { color: rgb(255, 0, 0); }',
       'rgb(255, 0, 0)',
       'SyntaxError',
       'IndexSizeError',
@@ -15564,7 +15565,8 @@ test("a rule's, an import's and a sheet's media are MediaLists, a change written
     2,
     'screen and (min-width: 1px), print, tv',
     'screen and (min-width: 1px), print, tv',
-    '@media screen and (min-width: 1px), tv { #e { color: red } }',
+    // the rule serialized as CSSOM writes it (6.4.2)
+    '@media screen and (min-width: 1px), tv { #e { color: red; } }',
     'NotFoundError',
     // the rule held on screen, and holds only for print now
     true,
