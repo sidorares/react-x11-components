@@ -7970,7 +7970,15 @@ what the chain's change reaches and a hover that presses nothing restyles
 nothing for it. **Anything that hands the cascade the pointer's state builds
 it with `_pointerState`**, which carries the active chain: one written with
 an empty set of its own takes `:active` off at the next hover. A page's
-query asks the handle (`isActive`), since the query adapter is the host's.
+query asks the handle (`isActive`, `isHovered`), since the query adapter is
+the host's: css-select answers `:hover` false where its adapter has no
+`isHovered`, and `isHovered` looks for what is drawn under the pointer where
+no rule tests it, since no chain is kept for the cascade there. **The chains
+of `:hover`, `:active` and `:focus-within` stop at an element in the top
+layer** (`userActionParentOf`), as Chrome and WebKit stop them: anything new
+that builds one walks up through it, and a page's query works its answer
+out as it is asked, since an element goes into the top layer under a still
+pointer.
 
 **A pointer move costs what it changed, and a scroll costs no hover at
 all.** Three things, and each is a rule for whatever is added to the

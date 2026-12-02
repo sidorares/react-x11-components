@@ -1758,6 +1758,15 @@ export function inTopLayer(el: Element): boolean {
   return IN_TOP_LAYER.has(el);
 }
 
+/** What `:hover`, `:active` and `:focus-within` pass on to from an element
+ *  they match: its parent in the flat tree, but for an element in the top
+ *  layer, which passes them on to nothing around it, as Chrome and WebKit
+ *  match them (WPT's hover-toplayer, active-toplayer and
+ *  focus-within-toplayer tests). */
+export function userActionParentOf(el: Element): Element | null {
+  return IN_TOP_LAYER.has(el) ? null : flatParentOf(el);
+}
+
 /** Where an element went into its document's top layer: a later one is
  *  drawn over an earlier one. 0 for one that is in none. */
 export function topLayerOrder(el: Element): number {
