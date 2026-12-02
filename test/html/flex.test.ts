@@ -4998,3 +4998,24 @@ test("down a column, an item's flex basis of its content is its content's height
   }
   assert.strictEqual(boxOf(el, 'held').height, 80);
 });
+
+test("down a column, a least or a greatest height of the content's is the item's content height", async () => {
+  // `min-content`, `max-content` and `fit-content` heights are the item's
+  // content's at the width it is laid out at, as a length (CSS Sizing 3,
+  // 5.2; WPT's flex-item-max-height-min-content)
+  const column = (id: string, style: string) =>
+    '<div style="display:flex;flex-direction:column;width:100px;height:200px">' +
+    `<div id="${id}" style="${style}"><div style="height:100px"></div></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      column('most', 'max-height:min-content;flex-basis:200px') +
+      column('fit', 'max-height:fit-content;flex-basis:200px') +
+      column('least', 'min-height:max-content;flex-basis:20px') +
+      column('free', 'flex-basis:200px'),
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'most').height, 100);
+  assert.strictEqual(boxOf(el, 'fit').height, 100);
+  assert.strictEqual(boxOf(el, 'least').height, 100);
+  assert.strictEqual(boxOf(el, 'free').height, 200);
+});
