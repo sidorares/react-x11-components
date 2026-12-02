@@ -37350,6 +37350,15 @@ export function installDom(
         arguments.length > 2 && password !== null && password !== undefined
           ? str(password)
           : null;
+      // a window's request is its document's, which has to be fully active:
+      // not a removed frame's, nor one its frame navigated away from (XHR
+      // 3.6.1, step 1)
+      if (!workerGlobal && !documentFullyActive(document)) {
+        throw new DOMException(
+          "Failed to execute 'open' on 'XMLHttpRequest': The document is not fully active.",
+          'InvalidStateError',
+        );
+      }
       if (sync) {
         this._syncWay = String(call('syncRequests'));
         if (!this._syncWay) {
