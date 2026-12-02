@@ -16,6 +16,7 @@
 // could possibly match it. That is the same index a browser keeps, and it is
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
+import { forgivenSelector } from './forgiving.js';
 import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
@@ -2550,7 +2551,7 @@ function compileSelector(
   // where the siblings are the tree's own: a `<use>`'s copy has its own
   const kept =
     adapter.getSiblings === DomUtils.getSiblings ? nthKept : (s: string) => s;
-  const text = kept(classesBeyondAscii(noEmptyWords(selector)));
+  let text = kept(classesBeyondAscii(noEmptyWords(selector)));
   const make = () =>
     compileHoisted(
       text,
@@ -2565,8 +2566,30 @@ function compileSelector(
           node: Element,
         ) => boolean,
     );
-  // compiled here, so a selector css-select refuses throws to the caller
-  let match = make();
+  // compiled here, so a selector css-select refuses throws to the caller;
+  // but for what an `:is()` or a `:where()` forgives (Selectors 4, 4.2),
+  // which is taken out of it, as a page's query takes it out
+  let match: (el: Element) => boolean;
+  try {
+    match = make();
+  } catch (error) {
+    if (!/:(?:is|where)\(/i.test(text)) throw error;
+    const written = text;
+    const forgiven = forgivenSelector(written, (entry) => {
+      text = entry;
+      try {
+        make();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        text = written;
+      }
+    });
+    if (forgiven === null) throw error;
+    text = forgiven;
+    match = make();
+  }
   if (!keep) return match;
   let at = treeGeneration();
   return (el) => {

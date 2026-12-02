@@ -248,6 +248,7 @@ import {
   counterStyleNameAllowed,
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
+import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
   blockParts,
@@ -1672,6 +1673,42 @@ const QUERY_TYPES = /^\s*[a-z][a-z0-9]*(?:\s*,\s*[a-z][a-z0-9]*)*\s*$/i;
 
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;
+
+/**
+ * A page's selector as CSS reads one at its edges: what it leaves open at
+ * its end is closed there, as CSS's tokenizer closes a string and a block at
+ * the end of its input (CSS Syntax 3, 4.3; `[foo` and `:nth-child(1` are
+ * selectors, WPT's missing-right-token and unclosed-constructs), and a `&`
+ * with no rule around it is `:scope` (CSS Nesting 1, 2). What a string or an
+ * attribute selector holds is left as it is.
+ */
+function closedSelector(text: string): string {
+  if (!/["'[(&]/.test(text)) return text;
+  let out = '';
+  const open: string[] = [];
+  let quote = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '\\') {
+      out += text.slice(i, i + 2);
+      i += 1;
+    } else if (quote) {
+      out += c;
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      out += c;
+    } else if (c === '[' || c === '(') {
+      open.push(c === '[' ? ']' : ')');
+      out += c;
+    } else if ((c === ']' || c === ')') && open[open.length - 1] === c) {
+      open.pop();
+      out += c;
+    } else if (c === '&' && !open.includes(']')) out += ':scope';
+    else out += c;
+  }
+  return out + quote + open.reverse().join('');
+}
 
 /** A selector that needs a matcher keeping answers for as long as it lives
  *  (css-select's `cacheResults`): a `:has()`, a `:contains()`. */
@@ -8216,6 +8253,9 @@ export class DomHost {
           (prelude !== null &&
             (transitionSelectorValid(prelude) === false ||
               highlights === false ||
+              // a `:has()` holds no other (Selectors 4, 14.1)
+              (TWO_HAS.test(prelude) &&
+                forgivenSelector(prelude, () => true) === null) ||
               // an argument css-select takes as any text, as a query's
               (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude))))
         ) {
@@ -12536,7 +12576,8 @@ export class DomHost {
    *  custom highlight, which match no element; null where nothing is
    *  left, and one written as no selector takes it is a syntax error
    *  (`highlightSelectorValid`). */
-  private _withoutHighlights(given: string): string | null {
+  private _withoutHighlights(written: string): string | null {
+    const given = closedSelector(written);
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
@@ -12722,16 +12763,42 @@ export class DomHost {
       ...(xml && XML_QUERY),
       cacheResults: !keeps,
     };
-    const query = compileHoisted(
-      qualified,
-      options.pseudos,
-      (one, pseudos) =>
-        compile(
-          one,
-          { ...options, pseudos } as Parameters<typeof compile>[1],
-          keeps ? undefined : (scope as Element),
-        ) as unknown as (el: Element) => boolean,
-    );
+    const compiled = (text: string): ((el: Element) => boolean) =>
+      compileHoisted(
+        text,
+        options.pseudos,
+        (one, pseudos) =>
+          compile(
+            one,
+            { ...options, pseudos } as Parameters<typeof compile>[1],
+            keeps ? undefined : (scope as Element),
+          ) as unknown as (el: Element) => boolean,
+      );
+    // what `:is()` and `:where()` forgive is taken out of them where the
+    // selector does not compile as it is, and a `:has()` in a `:has()` is
+    // looked for (`forgivenSelector`)
+    const forgive = (): string => {
+      const forgiven = forgivenSelector(qualified, (entry) => {
+        try {
+          compiled(entry);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (forgiven === null) throw new Error('a :has() inside a :has()');
+      return forgiven;
+    };
+    let query: (el: Element) => boolean;
+    if (TWO_HAS.test(qualified)) query = compiled(forgive());
+    else {
+      try {
+        query = compiled(qualified);
+      } catch (error) {
+        if (!/:(?:is|where)\(/i.test(qualified)) throw error;
+        query = compiled(forgive());
+      }
+    }
     if (keeps) {
       if (queries.size >= KEPT_QUERIES) queries.clear();
       queries.set(selector, query);
