@@ -1126,7 +1126,14 @@ again (werift#818), which the adapter had widened by hand, and the pairing
 and the rollback above. **A wrapper of a werift method hands on every
 argument it is given**: `recycleAnyKind` and `dataFirst` passed
 `buildOfferSdp` two, and werift 0.28's third, the codecs an offer lists,
-went nowhere, which the widening had hidden. Simulcast itself uses only what werift
+went nowhere, which the widening had hidden. And `routeByMid` passed
+`routeRtp` the packet alone, where its second is the transport it came on,
+by which werift routes a packet with no MID either to the one m-line there
+that takes its payload type: every such packet was dropped (WPT's
+`rtp-demuxing`). What werift learns so it hands to the receiver's
+`defaultTrack`, which no description lists, so **the media pipeline hears a
+receiver's `defaultTrack` beside its `tracks`** (`MediaReceiver.watch`).
+Simulcast itself uses only what werift
 has in the open: werift's sender sends one stream, so a sender's other
 layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 (`MediaSender._sendVideo`), and the rids an offer writes are its
