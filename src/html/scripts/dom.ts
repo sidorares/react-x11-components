@@ -57517,6 +57517,14 @@ export function installDom(
         } catch {}
       }
     }
+    // and Event Timing's members of `Performance`, which a window's has
+    // alone (`[Exposed=Window] partial interface Performance`)
+    const performanceProto = (G as Any).Performance?.prototype;
+    if (performanceProto) {
+      for (const name of ['eventCounts', 'interactionCount']) {
+        delete performanceProto[name];
+      }
+    }
     // and what it inherits is no window's, but still `EventTarget`'s
     for (let o: Any = G; o; o = Object.getPrototypeOf(o)) {
       if (Object.getPrototypeOf(o) === Window.prototype) {
