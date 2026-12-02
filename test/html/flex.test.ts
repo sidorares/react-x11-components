@@ -3674,6 +3674,27 @@ test('an item a column that wraps stretches across its line is as tall as the li
   assert.strictEqual(boxOf(el, 'i').width, 191);
 });
 
+test("a replaced item's content is held by its least height through its ratio over its greatest", async () => {
+  // an image 100px square under `max-height: 5px; min-height: 10px` is 10
+  // tall, as the least wins (CSS 2.1 10.7), and its content size 10 wide
+  // through its ratio: held at the greatest it was 5 wide in a row 10px
+  // wide, its height 10 (WPT's flex-aspect-ratio-img-column-011)
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;width:10px}</style>' +
+      '<div class="f"><canvas id="both" width="100" height="100" ' +
+      'style="max-height:5px;min-height:10px"></canvas></div>' +
+      '<div class="f"><canvas id="most" width="100" height="100" ' +
+      'style="max-height:5px"></canvas></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('both'), [10, 10], 'the least winning');
+  assert.deepStrictEqual(size('most'), [5, 5], 'the greatest alone');
+});
+
 test("a replaced item across a column is its natural width, and the column's where it has none", async () => {
   // its content at its narrowest is its natural width; one with only a
   // ratio has none, and is fitted to the column (css-flexbox
