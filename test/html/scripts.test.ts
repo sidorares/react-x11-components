@@ -8886,6 +8886,44 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   );
 });
 
+test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML parses XML', async () => {
+  // HTML 8.5: both run HTML's fragment parsing algorithm whatever the
+  // document, so markup that is no well-formed XML is read; read as XML,
+  // `customelementregistry` with no value threw (WPT's
+  // scoped-custom-element-registry-customelementregistry-attribute-in-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var b = f.contentDocument.body, r = [];' +
+      '  b.setHTMLUnsafe("<a-b customelementregistry><br></a-b>");' +
+      '  var ab = b.querySelector("a-b");' +
+      '  r.push(ab.customElementRegistry, ab.namespaceURI, b.querySelectorAll("br").length);' +
+      '  b.setHTMLUnsafe("<c-d></c-d>");' +
+      '  r.push(b.querySelector("c-d").customElementRegistry === f.contentWindow.customElements);' +
+      '  b.setHTML("<p>one<p>two");' +
+      '  r.push(b.querySelectorAll("p").length);' +
+      '  try { b.innerHTML = "<p>"; r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|http://www.w3.org/1999/xhtml|1|true|2|SyntaxError',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
