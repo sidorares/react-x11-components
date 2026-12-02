@@ -22065,6 +22065,34 @@ test('a named timeline an ::after declares has its element for its source', asyn
   );
 });
 
+test("an animation's range offset reads back as its computed value, a calculation of one unit simplified to it", async () => {
+  // CSS Values 4, 10.10: `contain calc(60% + 40%)` is `contain 100%`, and
+  // one of absolute lengths alone is pixels; a mix stays a sum
+  const doc = await hosted(
+    '<div id="s" style="overflow: auto; width: 100px; height: 100px">' +
+      '<div style="height: 500px"><div id="t" style="height: 20px"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var t = document.getElementById("t"), r = [];' +
+      'var a = t.animate({ opacity: [0, 1] }, { timeline: new ViewTimeline({ subject: t }) });' +
+      'var read = function (edge) { var o = edge.offset;' +
+      '  return edge.rangeName + " " + o.constructor.name + " " + (o.unit ? o.value + o.unit : String(o)); };' +
+      'a.rangeEnd = "contain calc(60% + 40%)"; r.push(read(a.rangeEnd));' +
+      'a.rangeStart = "entry calc(1in - 6px - 10px)"; r.push(read(a.rangeStart));' +
+      'a.rangeEnd = "exit calc(10% + 5px)"; r.push(read(a.rangeEnd));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'contain CSSUnitValue 100percent',
+      'entry CSSUnitValue 80px',
+      'exit CSSMathSum calc(10% + 5px)',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a view timeline reads where its subject is in each named range, and null for one that is none', async () => {
   const doc = await hosted(
     '<style>#s { overflow: auto; width: 100px; height: 100px } .gap { height: 400px } #v { height: 50px }</style>' +
