@@ -535,6 +535,16 @@ export interface CanvasPixels {
 }
 
 /** A request a page's `fetch` makes, and what it came to. */
+/**
+ * Whether the window a page is shown in is hidden — minimized, or a tab that
+ * is not the one in front — and when that changes (`HtmlScripts.visibility`).
+ */
+export interface HtmlVisibility {
+  hidden(): boolean;
+  /** Hear a change; answers the way to stop. */
+  watch(listener: () => void): () => void;
+}
+
 export interface FetchRequest {
   url: string;
   method: string;
@@ -1437,6 +1447,9 @@ export interface HostSeams {
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
+  /** Whether the page's window is hidden (`HtmlScripts`' `visibility`).
+   *  Absent, it is always shown. */
+  visibility?: HtmlVisibility;
   /** What a page's `RTCPeerConnection`s are carried over (`HtmlScripts`'
    *  `webRTC`). Absent, no stack: an operation that needs one rejects. */
   webRTC?: HtmlWebRTC;

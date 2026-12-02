@@ -75,7 +75,12 @@ import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { DocumentHop } from './coop.js';
-import type { FetchRequest, FetchResponse, FramePost } from './host.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+  FramePost,
+  HtmlVisibility,
+} from './host.js';
 import type { AbortSignalLike } from './platform.js';
 import type { ScriptsOptions, ViewLink } from './runner.js';
 import type { FrameContext } from './frames.js';
@@ -472,6 +477,14 @@ export interface HtmlScripts {
    */
   permissions?: HtmlPermissions;
   /**
+   * Whether the window the page is shown in is hidden, and when that changes
+   * (`HtmlVisibility`): what `document.visibilityState` and `hidden` answer,
+   * `visibilitychange` tells, and a view transition under way is skipped
+   * for as it is hidden (HTML, "update the visibility state"). Default:
+   * always shown.
+   */
+  visibility?: HtmlVisibility;
+  /**
    * What a page's `RTCPeerConnection`s are carried over: an offer and an
    * answer made, a description applied, candidates, transports, data
    * channels and the media a receiver receives (`HtmlWebRTC`). Default:
@@ -864,6 +877,7 @@ export function useScriptedHtml(
     clipboard: config.clipboard,
     notifications: config.notifications,
     permissions: config.permissions,
+    visibility: config.visibility,
     webRTC: config.webRTC ?? NO_WEBRTC,
     mediaDevices: config.mediaDevices ?? NO_MEDIA_DEVICES,
     webgl: config.webgl,

@@ -456,6 +456,9 @@ export function useScripts(
     get permissions() {
       return latest.current.permissions;
     },
+    get visibility() {
+      return latest.current.visibility;
+    },
     get webRTC() {
       return latest.current.webRTC;
     },
