@@ -6155,7 +6155,12 @@ closes a way out a DOM binding opens by accident:
   on the next line sees it. **The wait stops short of the watchdog** (`waitLeft`):
   it counts the sleep and nothing pauses it, and a task it cuts takes the page's
   script with it, where a timeout is one exception. And **a test's server cannot
-  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`).
+  be on the thread that sleeps** (`test/html/sync-xhr.test.ts`). **The thread
+  moves an answer's bytes only where they are a buffer of their own**
+  (`send`): a body read in one piece may be a view on Node's shared pool, as
+  the lenient reader's is, which no `postMessage` moves, and the throw left
+  the page asleep until its timeout. Anything new the thread hands the page
+  is answered, as a failure if it must be, and never not at all.
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global
