@@ -359,6 +359,32 @@ test('the viewport keeps its anchor node where it is when a change above it lays
   assert.equal(node.viewportScroll().y, 250);
 });
 
+test('a box that takes no room is no anchor node, so what overflow-anchor: none takes out is not anchored through the empty block after it', async () => {
+  // CSS Scroll Anchoring 1, 2.2, as Blink selects: a candidate that
+  // occupies no space is passed over (WPT's exclude-inline and
+  // opt-out-inner-table)
+  const page =
+    '<style>body{margin:0}#x{margin-bottom:50px}#no{overflow-anchor:none}' +
+    '#end{margin-bottom:2000px}</style><div style="height:20px"></div>' +
+    '<div id="x"></div><span id="no">out <span>[in]</span></span>' +
+    '<div id="end"></div>';
+  const { el: node } = await renderScrolled(page, 300);
+  node.scrollViewport(0, 50);
+  await act();
+  el(node, 'x').attribs.style = 'margin-bottom:100px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 50, 'nothing to keep');
+  // where the empty block has room, it is the anchor, and is kept
+  el(node, 'end').attribs.style = 'height:20px';
+  node.touchDocument(null);
+  node.settle();
+  el(node, 'x').attribs.style = 'margin-bottom:150px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().y, 100, 'end kept where it was');
+});
+
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place
   // an area lines up at, and a layout that moves the area the container

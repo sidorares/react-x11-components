@@ -6782,7 +6782,10 @@ export class HtmlViewNode extends Node {
         continue;
       }
       const rect = this._anchorRect(tree, child);
-      if (!rect) continue;
+      // what takes no room is no candidate, as Blink has it: an empty
+      // block's edge moves with whatever is above it, and keeping it kept
+      // the margin of a box `overflow-anchor: none` took out
+      if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
       if (
         rect.y + rect.height <= port.top ||
         rect.y >= port.bottom ||
