@@ -8568,6 +8568,10 @@ as in all three browsers.
 A `clip-path` of a basic shape on such an element, from a rule, its `style` or
 the attribute, cuts it to the shape laid down in its reference box: its stroke
 box unless it names `fill-box` or `view-box`.
+In the attribute a bare number is a length in user units, as in a presentation
+attribute in all three browsers: `clip-path="inset(0 50 0 0)"` cuts 50 pixels,
+and so does the attribute on an `<svg>` the document lays out, whose
+`font-size`, `letter-spacing` and `word-spacing` attributes read the same way.
 Its `translate`, `rotate` and `scale` go before its `transform`, a `view-box`
 is the nearest `<svg>` it is in, and a `stroke-box` is its fill's box grown by
 half its stroke's width.

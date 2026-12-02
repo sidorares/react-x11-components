@@ -78,7 +78,7 @@ import {
   attributeNamespaceOf,
   isQuirksDocument,
 } from '../dom.js';
-import { QUIRKY, quirkyLength } from './quirks.js';
+import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
 import {
   BLOCK_AXIS,
@@ -13508,10 +13508,13 @@ function clipsToShape(el: Element): boolean {
   return shapeClipAttribute(el) !== undefined;
 }
 
-/** The `clip-path` attribute where it is a basic shape. */
+/** The `clip-path` attribute where it is a basic shape, its bare numbers
+ *  lengths as a presentation attribute's are (`svgAttributeLengths`). */
 function shapeClipAttribute(el: Element): string | undefined {
   const attr = el.attribs['clip-path']?.trim();
-  return attr && CLIP_SHAPE_VALUE.test(attr) ? attr : undefined;
+  return attr && CLIP_SHAPE_VALUE.test(attr)
+    ? svgAttributeLengths(attr)
+    : undefined;
 }
 
 const INLINE_MOTION =
@@ -14094,6 +14097,14 @@ const SVG_CSS_HINTS = new Set([
   'writing-mode',
   'clip-path',
 ]);
+/** Those of them a bare number of which is a length in user units, as a
+ *  presentation attribute reads it (`svgAttributeLengths`). */
+const SVG_LENGTH_HINTS = new Set([
+  'font-size',
+  'letter-spacing',
+  'word-spacing',
+  'clip-path',
+]);
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
 /** Whether an element's direction is its text's: `dir=auto`, or a <bdi>
@@ -14332,7 +14343,12 @@ function presentationHints(
     svg ??= namespaceOf(el) === SVG_NAMESPACE;
     if (!svg) break;
     const value = el.attribs[name].trim();
-    if (value && !hasVar(value)) push(name, value);
+    if (value && !hasVar(value)) {
+      push(
+        name,
+        SVG_LENGTH_HINTS.has(name) ? svgAttributeLengths(value) : value,
+      );
+    }
   }
   if (tag === 'foreignobject') {
     // what it holds is cut to it, as SVG's UA sheet has it (SVG 2,

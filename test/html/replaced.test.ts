@@ -59,6 +59,7 @@ import { animationClock } from '../../src/html/node.js';
 import { imageDecoder } from '../../src/html/resources.js';
 import { holdClock } from '../held-clock.js';
 import { mulberry32 } from '../mulberry32.js';
+import { svgAttributeLengths } from '../../src/html/css/quirks.js';
 import { gifBytes } from '../gif-fixture.js';
 
 afterEach(cleanup);
@@ -1863,6 +1864,51 @@ metric(
     await expectPixel(ctx, 22, 2, '#ffffff', { message: 'the inset cut' });
     await expectPixel(ctx, 10, 30, '#ff0000', { message: 'the polygon' });
     await expectPixel(ctx, 30, 30, '#ffffff', { message: 'past it' });
+  },
+);
+
+metric(
+  "a clip-path attribute's bare numbers are lengths, as a presentation attribute's are",
+  async (t) => {
+    withForeignObjects(t);
+    // SVG 2, 6.6: a presentation attribute takes a bare number where a
+    // length goes, in user units, as Chromium's SVG attribute mode and
+    // Gecko's unitless lengths do; read as CSS, `inset(0 50 0 0)` was no
+    // value and clipped nothing (WPT clip-path-shape-foreignobject-non-zero-xy)
+    const { result } = await render(
+      '<style>body{margin:0;background:#fff}svg{display:block}</style>' +
+        '<svg viewBox="25 50 200 100" width="200">' +
+        '<rect x="25" y="50" width="100" height="100" fill="#ff0000"/>' +
+        '<foreignObject x="25" y="50" width="150" height="100" ' +
+        'clip-path="inset(0 50 0 0)">' +
+        '<div style="width:100px;height:100px;background:#00ff00;' +
+        'border-right:50px solid #ff0000"></div></foreignObject>' +
+        // a shape's, and an <svg> box's own, in a drawing below it
+        '</svg><svg width="80" height="20" clip-path="inset(0 20 0 0)">' +
+        '<rect width="60" height="20" fill="#0000ff" ' +
+        'clip-path="polygon(0 0, 40 0, 40 20, 0 20)"/>' +
+        '<rect x="60" width="20" height="20" fill="#00ff00"/></svg>',
+      300,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 50, 50, '#00ff00', { message: 'the object' });
+    await expectPixel(ctx, 120, 50, '#ffffff', { message: 'its right cut' });
+    await expectPixel(ctx, 145, 50, '#ffffff', { message: 'its border cut' });
+    await expectPixel(ctx, 10, 110, '#0000ff', { message: 'the polygon' });
+    await expectPixel(ctx, 50, 110, '#ffffff', { message: 'past it' });
+    await expectPixel(ctx, 70, 110, '#ffffff', { message: "the box's cut" });
+    // `path()` is a string's, and keeps its numbers
+    assert.strictEqual(
+      svgAttributeLengths('inset(0 50 0 0 round 5 / 2)'),
+      'inset(0 50px 0 0 round 5px / 2px)',
+    );
+    for (const kept of [
+      'path("M 0 0 L 10 10")',
+      'circle(calc(10) at 50% 5px)',
+      'url(#a10)',
+    ]) {
+      assert.strictEqual(svgAttributeLengths(kept), kept);
+    }
   },
 );
 

@@ -8328,7 +8328,13 @@ copy makes a `<clipPath>` of the path under an id no document can name. An
 element whose `style` or `clip-path` attribute holds a shape is resolved
 whether a rule reaches it or not (`clipsToShape`). A circle's edge in the
 harness differs from a filled circle's, since ntk's clip mask is the in-process
-server's trapezoids; that is the harness, not this.
+server's trapezoids; that is the harness, not this. **A presentation
+attribute's bare number is a length** (`svgAttributeLengths`), as Chromium's
+SVG attribute mode and Gecko's unitless lengths take one wherever a length
+goes: read as CSS, `clip-path="inset(0 50 0 0)"` was no value and clipped
+nothing. Anything new that reads a length-taking presentation attribute as a
+declaration goes through it, as the `clip-path` attribute and
+`SVG_LENGTH_HINTS` do, and never one whose numbers are numbers.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as

@@ -138,6 +138,10 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
     '[a="*.c"]',
     '@namespace url(d); @namespace nd url(d); nd|*.c',
     '@namespace url(d); *|e',
+    // a view transition pseudo-element's `*` is a name pattern
+    '::view-transition-group(*.c)',
+    ':root::view-transition-new(\\*.c.d):only-child',
+    '*.a::view-transition-old(*)',
   ];
   const out = await inPage(
     '<style id="s"></style>',
@@ -158,6 +162,9 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
     '[a="*.c"]',
     '.c',
     '*|e',
+    '::view-transition-group(*.c)',
+    ':root::view-transition-new(\\*.c.d):only-child',
+    '.a::view-transition-old(*)',
   ]);
 });
 
