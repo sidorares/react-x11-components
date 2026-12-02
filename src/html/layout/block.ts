@@ -15506,6 +15506,31 @@ export function usedMargins(box: Box): [number, number, number, number] {
  * `relative`, a box stood its `top` below where a browser starts it:
  * Wikipedia's contents, 24px low.
  */
+/**
+ * The scroll container a sticky box keeps to, or a box an out-of-flow box
+ * that holds one is scrolled by: the nearest box that scrolls around it in
+ * its containing block chain, null for the viewport. One an out-of-flow box
+ * between them is placed against something outside of does not move it, so
+ * a sticky box in an absolute box that escapes a scroll container keeps to
+ * the viewport (CSS Position 3, 3.4; csswg-drafts#3185, WPT's
+ * position-sticky-escape-scroller-004).
+ */
+function stickyPortOf(box: Box): Box | null {
+  /** The containing block an out-of-flow box below is placed against: what
+   *  is between them is in no chain of the box's. */
+  let skip: Box | null | undefined;
+  let below = box;
+  for (let at = box.parent; at; below = at, at = at.parent) {
+    if (below.outOfFlow && skip === undefined) skip = containingBlockFor(below);
+    if (skip !== undefined) {
+      if (at !== skip) continue;
+      skip = undefined;
+    }
+    if (scrolls(at.style)) return at;
+  }
+  return null;
+}
+
 function stickyOffset(
   box: Box,
   viewportWidth: number,
@@ -15513,9 +15538,9 @@ function stickyOffset(
 ): [number, number] {
   const style = box.style;
   // the scroll container a sticky box keeps to: the nearest box that
-  // scrolls, or the viewport, whose are the root's and the body's overflow
-  let port = box.parent;
-  while (port && !scrolls(port.style)) port = port.parent;
+  // scrolls in its containing block chain (`stickyPortOf`), or the
+  // viewport, whose are the root's and the body's overflow
+  const port = stickyPortOf(box);
   const el = port?.el;
   const inside = !!el && tagOf(el) !== 'body' && !isRootElement(el);
   const cb = stickyContainer(box);
@@ -15761,8 +15786,11 @@ export function restickWithin(scroller: Box): boolean {
       if (child.style.position === 'sticky' && stickyBox(child)) {
         if (restick(child, scroller)) moved = true;
       }
-      // a scroll container inside keeps its own
-      if (!isScroller(child)) visit(child);
+      // a scroll container inside keeps its own, and what is placed against
+      // something outside this one is no sticky box's of it (`stickyPortOf`)
+      if (isScroller(child)) continue;
+      if (child.outOfFlow && escapesScroller(child, scroller)) continue;
+      visit(child);
     }
   };
   visit(scroller);
@@ -15792,15 +15820,38 @@ function restickAll(
         else if (!fixed) (viewport ??= []).push(child);
         else if (fixedPort) restickToViewport([child], fixedPort);
       }
-      visit(
-        child,
-        isScroller(child) ? child : port,
-        fixed || (port === null && fixedToViewport(child)),
-      );
+      // an out-of-flow box placed against something outside the port is
+      // scrolled by the scroll container of its own chain (`stickyPortOf`)
+      const escaping =
+        !isScroller(child) &&
+        port !== null &&
+        child.outOfFlow &&
+        escapesScroller(child, port);
+      const inner = isScroller(child)
+        ? child
+        : escaping
+          ? scrollerOrViewport(stickyPortOf(child))
+          : port;
+      visit(child, inner, fixed || (inner === null && fixedToViewport(child)));
     }
   };
   visit(root, null, false);
   return viewport;
+}
+
+/** Whether an out-of-flow box is placed against something outside a box,
+ *  which a scroll of that box then does not move. */
+function escapesScroller(box: Box, scroller: Box): boolean {
+  for (let at = containingBlockFor(box); at; at = at.parent) {
+    if (at === scroller) return false;
+  }
+  return true;
+}
+
+/** A scroll container as `restickAll` keeps one: null for the viewport,
+ *  whose are the root's and the body's. */
+function scrollerOrViewport(box: Box | null): Box | null {
+  return box && isScroller(box) ? box : null;
 }
 
 /** Whether a box whose style is sticky is one a scroll places again: not a
