@@ -12141,10 +12141,14 @@ function positionedIn(
   // `normal`: its automatic size is its content's on both axes (CSS
   // Position 3, 4.1: a table's is `fit-content`), and `auto` margins
   // centre it in what they leave, as all three engines have it (WPT's
-  // position-absolute-fit-content-auto-margin); `stretch` says otherwise
+  // position-absolute-fit-content-auto-margin); `stretch` says otherwise,
+  // which `selfAligned` leaves to this path (WPT's
+  // css-align/abspos/table-align-self-stretch)
   const fits = box.kind === 'table';
+  const fitsDown = fits && style.alignSelf !== 'stretch';
+  const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
-    top !== null && bottom !== null && (alignY ? alignY.stretch : !fits)
+    top !== null && bottom !== null && (alignY ? alignY.stretch : !fitsDown)
       ? Math.max(0, cbHeight - top - bottom - box.marginTop - box.marginBottom)
       : NaN;
   // and what a `calc-size()` of `auto` or `stretch` makes of that
@@ -12274,7 +12278,7 @@ function positionedIn(
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
-  } else if (alignX ? !alignX.stretch : fits) {
+  } else if (alignX ? !alignX.stretch : fitsAcross) {
     // aligned, it is as wide as its content in what its insets leave, which
     // they do not stretch it to (CSS Position 3, 4.1), and so is a table
     width = shrinkToFitWidth(box, ctx, cbWidth, offset);
@@ -12348,49 +12352,58 @@ function positionedIn(
     style.height === AUTO &&
     (style.heightKeyword === null || style.heightKeyword === 'stretch') &&
     (box.kind !== 'replaced' || control) &&
-    box.kind !== 'table' &&
+    (box.kind !== 'table' || !fitsDown) &&
     !boxRatio(box);
-  if (box.kind === 'replaced') {
-    sizeReplaced(box, cbWidth);
-    stretchReplaced(
-      box,
-      style.widthKeyword === 'stretch' ||
-        (control &&
-          style.width === AUTO &&
-          style.widthKeyword === null &&
-          left !== null &&
-          right !== null &&
-          (!alignX || alignX.stretch))
-        ? width
-        : null,
-      cbWidth,
-    );
-  } else if (stretches && style.heightKeyword === null) {
-    // That height is definite, a stretch-fit size against a containing
-    // block, which is always definite to the box (CSS Sizing 3, 2.1), so
-    // the box is laid out in it, as a grid item stretched down its area
-    // is: what is in it takes its percentages of it, and a grid or a flex
-    // box sizes and aligns its content in it (CSS Grid 1, 11.1; CSS
-    // Flexbox 9.2) — as `height: stretch` is laid out in it already
-    // (`specifiedHeight`). Laid out first and stretched after, `inset: 4px;
-    // display: grid; place-content: center` held its icon at the top.
-    // A least or a greatest height that is its content's, such as
-    // `max-height: fit-content`, is the height it comes to with none, so
-    // it is laid out so first, and that height limits the stretch
-    if (limitedByContent(style)) {
-      layoutOwn(box, ctx, width);
-      content = box.height;
-    }
-    FLEXED_HEIGHT.set(
-      box,
-      Math.max(0, clampHeight(box, fill, content) - box.verticalExtra),
-    );
-    try {
-      layoutOwn(box, ctx, width);
-    } finally {
-      FLEXED_HEIGHT.delete(box);
-    }
-  } else layoutOwn(box, ctx, width);
+  // and a table `justify-self: stretch` between two offsets is as wide as
+  // they leave, where it would shrink to its columns
+  const across =
+    box.kind === 'table' && !fitsAcross && left !== null && right !== null;
+  if (across) STRETCHED_ACROSS.add(box);
+  try {
+    if (box.kind === 'replaced') {
+      sizeReplaced(box, cbWidth);
+      stretchReplaced(
+        box,
+        style.widthKeyword === 'stretch' ||
+          (control &&
+            style.width === AUTO &&
+            style.widthKeyword === null &&
+            left !== null &&
+            right !== null &&
+            (!alignX || alignX.stretch))
+          ? width
+          : null,
+        cbWidth,
+      );
+    } else if (stretches && style.heightKeyword === null) {
+      // That height is definite, a stretch-fit size against a containing
+      // block, which is always definite to the box (CSS Sizing 3, 2.1), so
+      // the box is laid out in it, as a grid item stretched down its area
+      // is: what is in it takes its percentages of it, and a grid or a flex
+      // box sizes and aligns its content in it (CSS Grid 1, 11.1; CSS
+      // Flexbox 9.2) — as `height: stretch` is laid out in it already
+      // (`specifiedHeight`). Laid out first and stretched after, `inset: 4px;
+      // display: grid; place-content: center` held its icon at the top.
+      // A least or a greatest height that is its content's, such as
+      // `max-height: fit-content`, is the height it comes to with none, so
+      // it is laid out so first, and that height limits the stretch
+      if (limitedByContent(style)) {
+        layoutOwn(box, ctx, width);
+        content = box.height;
+      }
+      FLEXED_HEIGHT.set(
+        box,
+        Math.max(0, clampHeight(box, fill, content) - box.verticalExtra),
+      );
+      try {
+        layoutOwn(box, ctx, width);
+      } finally {
+        FLEXED_HEIGHT.delete(box);
+      }
+    } else layoutOwn(box, ctx, width);
+  } finally {
+    if (across) STRETCHED_ACROSS.delete(box);
+  }
 
   let x: number;
   if (alignX) {
@@ -12487,8 +12500,9 @@ function positionedIn(
   } else if (top !== null && bottom !== null) {
     // a box that fills what its offsets leave, unless `min-height` or
     // `max-height` moves that, which makes it a height like one set, and
-    // the rules run again with it (10.7)
-    if (stretches) {
+    // the rules run again with it (10.7) — but a table, laid out in that
+    // height already, which is no shorter than its rows
+    if (stretches && box.kind !== 'table') {
       box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
