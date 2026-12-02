@@ -2967,6 +2967,16 @@ the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
 
+**So a host is told nothing from inside a layout that it may read the
+document back from** (`_reportViewport`, a microtask later). A read settles,
+and a settle in the middle of `_update` lays the document out again at
+`abs.width || 1`, which is a pixel on the pass before core has given the
+element a box; the measure that asked then answers the narrow layout's
+height. A frame's pane reads its root's `scrollbar-width` as it is told the
+viewport's overflow, and every frame's document came out as tall as its
+words set a line each, under a scroll bar. Anything new a host is handed
+from a layout is told after it, as `onViewportOverflow` is.
+
 **Joining it takes three things**, for an image's size or a sheet's rules
 as for a face (`_owe`). A change may wait where the document stays whole
 without it: the box stays drawn as it was, and nothing that runs before its
