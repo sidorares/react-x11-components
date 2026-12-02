@@ -113,6 +113,11 @@ const H2_PORT = Number(process.env.WPT_H2_PORT || 9000);
  *  with more to run than it has cores. 1 is every result's that is compared
  *  with a browser's. */
 const TIMEOUT_MULTIPLIER = Number(process.env.WPT_TIMEOUT_MULTIPLIER) || 1;
+/** The user agent a page reads and its requests send: one string, as a
+ *  browser has it, since a test compares `navigator.userAgent` with the
+ *  `User-Agent` its server was sent. */
+const USER_AGENT =
+  'Mozilla/5.0 (X11; Linux x86_64) react-x11-components (wpt runner)';
 
 const [listFile, outFile] = process.argv.slice(2);
 let lastWorkers: HtmlServiceWorkers | null = null;
@@ -997,8 +1002,7 @@ function Tab(props: {
         }
       },
       timeout: 10000,
-      userAgent:
-        'Mozilla/5.0 (X11; Linux x86_64) react-x11-components (wpt runner)',
+      userAgent: USER_AGENT,
     };
     const htmlProps: HtmlProps & { ref?: React.Ref<unknown>; key: number } = {
       // the handle is the document shown's
@@ -1551,6 +1555,7 @@ async function render(
     serviceWorkers,
     cookies,
     threadSetup: THREAD_SETUP,
+    userAgent: USER_AGENT,
   });
   const page: Current = {
     url,
@@ -1802,6 +1807,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     serviceWorkers,
     cookies,
     threadSetup: THREAD_SETUP,
+    userAgent: USER_AGENT,
   });
   const url = urlFor(test);
   const page: Current = {
