@@ -182,6 +182,7 @@ import {
   setQuirksDocument,
   styleIsCss,
   markMove,
+  forgetParsedForms,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -12404,6 +12405,7 @@ export class DomHost {
     if (removed.length) {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
+      for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
