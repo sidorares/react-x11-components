@@ -1111,6 +1111,231 @@ metric(
   },
 );
 
+metric(
+  'a frame that moves or sizes a background restyles it in place, to the pixels a build draws',
+  async (t) => {
+    // a slide deck's sparkle runs `background-position` on a slide's
+    // `::after`, and its progress bar grows by `background-size`: neither
+    // was taken for ink, and every frame of the deck, shown or at rest,
+    // built the boxes, laid them out and repainted the window
+    const doc = await running(
+      t,
+      '<style>body { margin: 0 }' +
+        '@keyframes p { from { background-position: 0 0 }' +
+        ' to { background-position: 40px 20px } }' +
+        '@keyframes s { from { background-size: 10px 10px }' +
+        ' to { background-size: 40px 40px } }' +
+        '#a, #b { width: 120px; height: 60px;' +
+        ' background-image: linear-gradient(90deg, #aa0000 50%, #0000aa 50%) }' +
+        '#a { animation: p 320ms linear infinite }' +
+        '#b { animation: s 320ms linear infinite }' +
+        '#c { position: relative; width: 120px; height: 40px }' +
+        '#c::after { content: ""; position: absolute; inset: 0;' +
+        ' background-image: radial-gradient(circle, #00aa00 0 4px, transparent 5px);' +
+        ' background-size: 20px 20px; animation: p 320ms linear infinite }' +
+        '</style><div id="a"></div><div id="b"></div><div id="c"></div>' +
+        '<p>after them</p>',
+      300,
+    );
+    const node = doc.el as unknown as {
+      _invalidate(stale: number, ...rest: unknown[]): void;
+      _rebuildFrame(reach: unknown): void;
+    };
+    const rebuilt = t.mock.method(node, '_rebuildFrame');
+    const invalidated = t.mock.method(node, '_invalidate');
+    const { repainted, frames } = await framesAgainstBuilds(
+      doc,
+      [48, 144, 240],
+    );
+    assert.strictEqual(rebuilt.mock.callCount(), 0, 'built for the frames');
+    const laidOut = invalidated.mock.calls.filter(
+      (call) => call.arguments[0] === 1,
+    );
+    assert.strictEqual(laidOut.length, 0, 'the document was laid out');
+    assert.ok(
+      repainted.every((r) => r !== doc.el),
+      'the whole document was repainted',
+    );
+    assert.ok(
+      frames[0].some((v, i) => v !== frames[2][i]),
+      'they moved',
+    );
+  },
+);
+
+metric(
+  'a frame of an animation in what draws nothing repaints nothing',
+  async (t) => {
+    // a slide deck keeps every slide but the one shown at `visibility:
+    // hidden`, over it, and a sparkle on a hidden slide's `::after` as large
+    // as the slide repainted the slide shown at every frame
+    const doc = await running(
+      t,
+      '<style>body { margin: 0 }' +
+        '@keyframes p { from { background-position: 0 0; opacity: 1 }' +
+        ' to { background-position: 40px 20px; opacity: .2 } }' +
+        '#deck { position: relative; height: 100px }' +
+        '#shown { height: 100px; background: #00aa00 }' +
+        '#hidden { visibility: hidden; position: absolute; inset: 0 }' +
+        '#fx, #seen { animation: p 320ms linear infinite;' +
+        ' background-image: linear-gradient(90deg, #aa0000 50%, #0000aa 50%) }' +
+        '#fx { position: absolute; inset: 0 }' +
+        '#seen { width: 80px; height: 30px }</style>' +
+        '<div id="deck"><div id="shown"></div>' +
+        '<div id="hidden"><div id="fx"></div></div></div>' +
+        '<div id="seen"></div>',
+      300,
+    );
+    const node = doc.el as unknown as {
+      _rebuildFrame(reach: unknown): void;
+    };
+    const rebuilt = t.mock.method(node, '_rebuildFrame');
+    const deck = boxOf(doc.el, 'deck');
+    const fade = (): number => doc.style('fx').opacity;
+    const was = fade();
+    const { repainted, frames } = await framesAgainstBuilds(
+      doc,
+      [48, 144, 240],
+    );
+    assert.strictEqual(rebuilt.mock.callCount(), 0, 'built for the frames');
+    assert.notStrictEqual(fade(), was, 'the hidden one ran no frame');
+    assert.ok(repainted.length > 0, 'the one seen was not repainted');
+    for (const r of repainted) {
+      if (typeof r === 'symbol') continue;
+      assert.ok(r && r !== doc.el, 'the whole document was repainted');
+      const rect = r as { y: number; height: number };
+      assert.ok(
+        rect.y >= deck.y + deck.height,
+        `repainted ${JSON.stringify(r)}, over the hidden one`,
+      );
+    }
+    assert.ok(
+      frames[0].some((v, i) => v !== frames[2][i]),
+      'the one seen did not move',
+    );
+  },
+);
+
+metric(
+  'a frame that turns a box out of the flow whose shadow reaches past the end of the document lays nothing out, to the pixels a build draws',
+  async (t) => {
+    // a slide deck casts an 80px shadow under each slide, past the end of
+    // the document, and slides one in with a `transform` transition: a
+    // shadow is ink and no overflow, and the document is no taller for it,
+    // but it was taken for reaching the end, and every frame of the slide
+    // laid the whole document out and repainted all of it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0 }' +
+        '@keyframes g { from { transform: translateX(-20px) scale(.9) }' +
+        ' to { transform: none } }' +
+        '#w { position: relative; height: 120px }' +
+        '#s { position: absolute; left: 40px; top: 20px; width: 100px;' +
+        ' height: 80px; background: #aa0000;' +
+        ' box-shadow: 0 30px 60px #000000aa;' +
+        ' animation: g 320ms linear infinite }</style>' +
+        '<div id="w"><div id="s"></div></div>',
+      300,
+    );
+    const node = doc.el as unknown as {
+      _invalidate(stale: number, ...rest: unknown[]): void;
+      _rebuildFrame(reach: unknown): void;
+      _documentHeight: number;
+    };
+    assert.strictEqual(node._documentHeight, 120);
+    const rebuilt = t.mock.method(node, '_rebuildFrame');
+    const invalidated = t.mock.method(node, '_invalidate');
+    const { frames } = await framesAgainstBuilds(doc, [48, 144, 240]);
+    assert.strictEqual(rebuilt.mock.callCount(), 0, 'built for the frames');
+    const laidOut = invalidated.mock.calls.filter(
+      (call) => call.arguments[0] === 1,
+    );
+    assert.strictEqual(laidOut.length, 0, 'the document was laid out');
+    assert.strictEqual(node._documentHeight, 120);
+    assert.ok(
+      frames[0].some((v, i) => v !== frames[2][i]),
+      'it moved',
+    );
+  },
+);
+
+metric(
+  'a frame that turns a box holding an anchor and the containing block of what is placed against it lays nothing out, to the pixels a build draws',
+  async (t) => {
+    // an anchor's position includes the transforms of the boxes between it
+    // and the containing block of the box placed against it, and no more:
+    // a slide deck slides in a slide holding a demonstration of anchors,
+    // and every frame of the slide laid the whole document out for it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0 }' +
+        '@keyframes g { from { transform: translateX(-20px) scale(.9) }' +
+        ' to { transform: none } }' +
+        '#w { position: relative; height: 140px }' +
+        '#slide { position: absolute; left: 20px; top: 10px; width: 200px;' +
+        ' height: 100px; background: #eeeeee;' +
+        ' animation: g 320ms linear infinite }' +
+        '#cb { position: relative; height: 80px }' +
+        '#a { anchor-name: --a; width: 40px; height: 20px;' +
+        ' margin-left: 30px; background: #0000aa }' +
+        '#t { position: absolute; position-anchor: --a;' +
+        ' top: anchor(bottom); left: anchor(left); width: 40px;' +
+        ' height: 10px; background: #aa0000 }</style>' +
+        '<div id="w"><div id="slide"><div id="cb"><div id="a"></div>' +
+        '<div id="t"></div></div></div></div>',
+      300,
+    );
+    const node = doc.el as unknown as {
+      _invalidate(stale: number, ...rest: unknown[]): void;
+      _rebuildFrame(reach: unknown): void;
+    };
+    const rebuilt = t.mock.method(node, '_rebuildFrame');
+    const invalidated = t.mock.method(node, '_invalidate');
+    const { frames } = await framesAgainstBuilds(doc, [48, 144, 240]);
+    assert.strictEqual(rebuilt.mock.callCount(), 0, 'built for the frames');
+    const laidOut = invalidated.mock.calls.filter(
+      (call) => call.arguments[0] === 1,
+    );
+    assert.strictEqual(laidOut.length, 0, 'the document was laid out');
+    assert.ok(
+      frames[0].some((v, i) => v !== frames[2][i]),
+      'it moved',
+    );
+  },
+);
+
+metric(
+  'a frame that moves a box out of the flow past the end of the document lays it out, as tall as a build makes it',
+  async (t) => {
+    // and one whose border box does reach the end makes the document taller
+    // or shorter with it, which only a layout says
+    const doc = await running(
+      t,
+      '<style>body { margin: 0 }' +
+        '@keyframes d { from { transform: none }' +
+        ' to { transform: translateY(200px) } }' +
+        '#w { position: relative; height: 120px }' +
+        '#s { position: absolute; left: 10px; top: 20px; width: 50px;' +
+        ' height: 40px; background: #aa0000; box-shadow: 0 4px 8px #0008;' +
+        ' animation: d 320ms linear infinite }</style>' +
+        '<div id="w"><div id="s"></div></div>',
+      300,
+    );
+    const node = doc.el as unknown as { _documentHeight: number };
+    assert.strictEqual(node._documentHeight, 120);
+    await doc.at(240);
+    await act();
+    const height = node._documentHeight;
+    assert.ok(height > 180, `the document is ${height} tall`);
+    (doc.el as unknown as { _invalidate(stale: number): void })._invalidate(2);
+    await act();
+    assert.ok(
+      Math.abs(node._documentHeight - height) <= 1,
+      `${height} where a build has ${node._documentHeight}`,
+    );
+  },
+);
+
 test('a frame that turns a box a scroller holds below the end of the document lays nothing out', async (t) => {
   // A mail page's spinner turns at the foot of its message list, a
   // scroller far shorter than the list: the spinner's ink is far below the

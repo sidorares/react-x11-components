@@ -2928,7 +2928,12 @@ export class HtmlNetwork {
     const bytes = concat(chunks);
     const charset = isXmlType(response.type)
       ? sniffXmlEncoding(bytes, response.charset)
-      : await sniffDocumentEncoding(bytes, response.charset);
+      : await sniffDocumentEncoding(
+          bytes,
+          response.charset,
+          null,
+          response.url,
+        );
     await readyFor(charset);
     return {
       url: response.url,
