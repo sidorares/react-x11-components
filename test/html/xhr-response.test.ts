@@ -108,3 +108,48 @@ test('responseXML throws for a responseType that is no document', async () => {
   );
   assert.equal(got, 'InvalidStateError');
 });
+
+test('getResponseHeader() finds nothing for a name no header can have, and getAllResponseHeaders() sorts by the names upper-cased', async () => {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var x = new XMLHttpRequest(); x.open("GET", "h");' +
+        'x.onload = function () { console.log(JSON.stringify([x.getResponseHeader("x-a "), x.getResponseHeader("x-a:"),' +
+        '  x.getResponseHeader("x\\u00be"), x.getResponseHeader("X-A"), x.getAllResponseHeaders()])) };' +
+        'x.send();' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['__custom', 'token'],
+            ['x-a', '1'],
+            ['ewok', 'lego'],
+          ],
+          body: '',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(JSON.parse(logs[0] ?? 'null'), [
+    null,
+    null,
+    null,
+    '1',
+    'ewok: lego\r\nx-a: 1\r\n__custom: token\r\n',
+  ]);
+});
