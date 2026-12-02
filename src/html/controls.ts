@@ -1139,8 +1139,10 @@ export function measureControl(
           height: Math.ceil(line * count) + (styled ? 0 : chrome),
         };
       }
-      const cols = numberAttr(el, 'cols') ?? 30;
-      const rows = numberAttr(el, 'rows') ?? 3;
+      // HTML's defaults, where it says none or none that is a number above
+      // 0 (4.10.11): 20 characters of 2 lines
+      const cols = numberAttr(el, 'cols') ?? 20;
+      const rows = numberAttr(el, 'rows') ?? 2;
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * cols),
