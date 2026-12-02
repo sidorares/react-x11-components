@@ -13178,7 +13178,15 @@ export class DomHost {
     // the initiator origin snapshot and the about base URL): the frame's own
     // document, else that of the realm whose code is running, which may be
     // another window's that reached into this one's frames
-    if (/^about:blank(?:[?#]|$)/i.test(url)) {
+    if (/^about:blank(?:[?#]|$)/i.test(url) && how) {
+      // a reload of a blank, or a step back to one, is of the origin it
+      // was navigated to with (HTML 7.4.6.2: the entry's document state
+      // keeps it), not of whichever realm's code asked for the step: a
+      // frame of another origin's `history.back()` made the blank its own
+      const kept = this._blankInitiated.get(frame);
+      if (kept) this._blankInitiators.set(frame, kept);
+      else this._blankInitiators.delete(frame);
+    } else if (/^about:blank(?:[?#]|$)/i.test(url)) {
       const by =
         source instanceof Document
           ? { host: this as DomHost, doc: source }
@@ -13187,11 +13195,13 @@ export class DomHost {
               const host = (running && ENTRY_HOSTS.get(running)) || this;
               return { host, doc: host.document };
             })();
-      this._blankInitiators.set(frame, {
+      const initiator = {
         origin: by.host._originOfDocument(by.doc),
         base: by.host._documentBase(by.doc),
         root: by.host._originRoot(by.doc),
-      });
+      };
+      this._blankInitiators.set(frame, initiator);
+      this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
     this._loadFrame(frame, true, post);
   }
@@ -13617,6 +13627,9 @@ export class DomHost {
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
   private _blankInitiators = new WeakMap<Element, BlankInitiator>();
+  /** What a frame's last navigation to `about:blank` took of its
+   *  initiator, which a reload of the blank and a step back to it keep. */
+  private _blankInitiated = new WeakMap<Element, BlankInitiator>();
 
   /** A frame given a new `about:blank` document: its first, or where it
    *  is sent to that address. */
