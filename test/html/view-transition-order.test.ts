@@ -211,3 +211,40 @@ test('an element a live transition captured as its new state stays flattened onc
   assert.equal(await colourAt(page, 2, 2), '#00ff00');
   page.result.unmount();
 });
+
+test("a group takes its element's backdrop-filter, and animates it from the old element's to the new one's", async () => {
+  // a captured property, as its size and transform are (CSS View
+  // Transitions 1, 7.8; WPT's backdrop-filter-animated)
+  const page = await scriptedPage(
+    `<style>
+       html { view-transition-name: none }
+       #t { width: 50px; height: 50px; backdrop-filter: grayscale(1);
+            view-transition-name: t }
+       #t.after { backdrop-filter: grayscale(0) }
+       ::view-transition-group(t) { animation-duration: 1s;
+         animation-timing-function: linear; animation-play-state: paused }
+     </style>
+     <div id="t"></div>
+     <script>
+       onload = function () {
+         var t = document.getElementById('t');
+         document.startViewTransition(function () { t.classList.add('after'); })
+           .ready.then(function () {
+             var group = function () {
+               return getComputedStyle(document.documentElement,
+                 '::view-transition-group(t)').backdropFilter;
+             };
+             var at = [group()];
+             document.getAnimations().forEach(function (a) { a.currentTime = 500; });
+             at.push(group());
+             console.log('ready ' + JSON.stringify(at));
+           });
+       };
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('ready')), [
+    'grayscale(1)',
+    'grayscale(0.5)',
+  ]);
+  page.result.unmount();
+});

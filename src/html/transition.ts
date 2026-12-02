@@ -33,6 +33,10 @@ export interface Placement {
   writingMode: string;
   textOrientation: string;
   mixBlendMode: string;
+  /** Its `backdrop-filter`, computed, as a declaration's value: what its
+   *  group draws the page behind it through, and animates from the old
+   *  element's to the new one's (CSS View Transitions 1, 7.8). */
+  backdropFilter: string;
   /** The element's `color-scheme` as written (`colorSchemeKeywords`). */
   colorScheme: string;
   /** Its used border widths, top, right, bottom and left, in device
@@ -88,6 +92,7 @@ export function samePlacement(a: Placement, b: Placement): boolean {
     a.writingMode === b.writingMode &&
     a.textOrientation === b.textOrientation &&
     a.mixBlendMode === b.mixBlendMode &&
+    a.backdropFilter === b.backdropFilter &&
     a.colorScheme === b.colorScheme &&
     a.borders.every((v, i) => v === b.borders[i]) &&
     a.corners === b.corners
