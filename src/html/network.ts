@@ -58,6 +58,7 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
+import { extractMimeType } from './mime.js';
 import type { HtmlServiceWorkers } from './service-workers.js';
 import { downloadName } from './download.js';
 import {
@@ -3957,19 +3958,16 @@ function percentDecode(input: string): Uint8Array {
   return out.subarray(0, n);
 }
 
-/** `text/html; charset=UTF-8` → `text/html` and `utf-8`. */
+/** `text/html; charset=UTF-8` → `text/html` and `utf-8`: what a
+ *  `Content-Type` of one value or several says (Fetch 3.1.7, "extract a MIME
+ *  type", `mime.ts`), and no type where none of it parses. */
 export function contentType(header: string | null): {
   type: string;
   charset: string | null;
 } {
-  if (!header) return { type: '', charset: null };
-  const [type, ...params] = header.split(';');
-  let charset: string | null = null;
-  for (const param of params) {
-    const m = /^\s*charset\s*=\s*"?([^";\s]+)"?/i.exec(param);
-    if (m) charset = m[1].toLowerCase();
-  }
-  return { type: type.trim().toLowerCase(), charset };
+  const mime = extractMimeType(header);
+  if (!mime) return { type: '', charset: null };
+  return { type: mime.essence, charset: mime.charset?.toLowerCase() ?? null };
 }
 
 /**
