@@ -37740,16 +37740,30 @@ export function installDom(
       }
     }
     getResponseHeader(name: Any): string | null {
+      // a `ByteString` (Web IDL 3.2.10), and then looked for in the header
+      // list, where a name no header can have is found nowhere (XHR 3.6.7)
+      const wanted = str(name);
+      if (/[^\u0000-\u00ff]/.test(wanted)) {
+        throw new TypeError(
+          "Failed to execute 'getResponseHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point.",
+        );
+      }
       if (this.readyState < 2 || !this._response) return null;
-      return this._response.headers.get(name);
+      if (!HEADER_NAME.test(wanted)) return null;
+      return this._response.headers.get(wanted);
     }
     getAllResponseHeaders(): string {
       if (this.readyState < 2 || !this._response) return '';
-      const lines: string[] = [];
+      // combined by name, and sorted by the names upper-cased, as XHR's
+      // legacy-uppercased byte order has them: `_` after the letters
+      const lines: [string, string][] = [];
       this._response.headers.forEach((value: string, name: string) => {
-        lines.push(`${name}: ${value}\r\n`);
+        lines.push([name.toUpperCase(), `${name}: ${value}\r\n`]);
       });
-      return lines.sort().join('');
+      return lines
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        .map(([, line]) => line)
+        .join('');
     }
     /** What `overrideMimeType` was handed, which the response's type gives
      *  way to (XHR 3.6.8). */
