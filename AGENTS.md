@@ -3502,7 +3502,12 @@ anything goes by where the change is (`_cascadeChanged`), since a `<style>`
 is a sheet wherever it stands: what a script wrote to one a drawing was
 exported with, and what a stream's chunk cut inside one, went by way of the
 drawing and waited for a refresh that said nothing. **Anything new `_scopeOf`
-answers by where a change is goes after it.** Where the sheets do read
+answers by where a change is goes after it.** A kept cascade is not all a
+moved sheet's element leaves as it was: an implicit `@scope`'s root is the
+element's parent, so where a rule is in one (`Cascade.implicitScopes`), the
+element that one came to or went from is restyled with all it holds. A
+`<style>` moved back to where it was kept the sheets reading as they did,
+and its old parent kept its rules. Where the sheets do read
 otherwise, **the cascade made again takes the parses of the one before**
 (`_parseSheet`), each once, since `place` sets its rules' `order`: so
 anything new a parse comes to read besides its text, its base, the media

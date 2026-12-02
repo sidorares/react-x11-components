@@ -3452,6 +3452,63 @@ test("an implicit @scope no element holds is the document's, and an imported she
   assert.deepStrictEqual([z('in'), z('out')], ['1', 'auto']);
 });
 
+test("an implicit @scope moves with its sheet's element, though the sheets read as they did", async () => {
+  // CSS Cascade 6, 2.5: an implicit scope's root is its <style>'s parent.
+  // A <style> moved back to where it was left the sheets reading as they
+  // did, so the cascade was kept, and the change reached no element the
+  // rule styles: the parent it left kept the rule, and the one it came to
+  // did not take it.
+  const { appendChild, removeNode } = await import('../../src/html/dom.js');
+  const { node } = await render(
+    '<div id="left"><style id="sheet">@scope { :scope, b { z-index: 1 } }' +
+      '</style><b id="lb">l</b></div><div id="right"><b id="rb">r</b></div>',
+  );
+  const el = view(node);
+  const z = (id: string) =>
+    String(
+      (boxOf(el, id) as unknown as { style: { zIndex: number | 'auto' } }).style
+        .zIndex,
+    );
+  const sheet = findById(el.document, 'sheet') as unknown as Element;
+  const left = findById(el.document, 'left') as unknown as Element;
+  const right = findById(el.document, 'right') as unknown as Element;
+  const move = async (to: Element) => {
+    const from = sheet.parent as Element;
+    removeNode(sheet as never);
+    appendChild(to as never, sheet as never);
+    el.touchDocument([
+      {
+        type: 'childList',
+        target: from,
+        addedNodes: [],
+        removedNodes: [sheet],
+      },
+      { type: 'childList', target: to, addedNodes: [sheet], removedNodes: [] },
+    ]);
+    await act();
+  };
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    '1',
+    '1',
+    'auto',
+    'auto',
+  ]);
+  await move(right);
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    'auto',
+    'auto',
+    '1',
+    '1',
+  ]);
+  await move(left);
+  assert.deepStrictEqual(['left', 'lb', 'right', 'rb'].map(z), [
+    '1',
+    '1',
+    'auto',
+    'auto',
+  ]);
+});
+
 test('an element’s language is its lang on an HTML, SVG or MathML element, and its xml:lang only in the XML namespace', async () => {
   const { languageOf } = await import('../../src/html/css/cascade.js');
   const { HtmlSource } = await import('../../src/html/dom.js');
