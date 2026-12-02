@@ -42,6 +42,7 @@ import {
   render,
   samePoints,
   snapshot,
+  treeOf,
   view,
 } from './harness.js';
 
@@ -1497,3 +1498,213 @@ test('a transition between colours runs in Oklab where either end is no legacy s
   assert.strictEqual(b.backgroundColorSource, null);
   assert.strictEqual(b.backgroundColor, '#808080');
 });
+
+/** The builds `el` makes while `step` runs: a frame's (`_rebuildFrame`) and
+ *  any other (`_invalidate` with the boxes stale). */
+async function buildsIn(
+  el: ReturnType<typeof view>,
+  step: () => Promise<void>,
+): Promise<number> {
+  const node = el as unknown as {
+    _invalidate(stale: number, ...rest: unknown[]): void;
+    _rebuildFrame(...rest: unknown[]): void;
+  };
+  const invalidate = node._invalidate;
+  const rebuildFrame = node._rebuildFrame;
+  let builds = 0;
+  node._invalidate = function (stale: number, ...rest: unknown[]) {
+    if (stale >= 2) builds += 1;
+    return invalidate.call(this, stale, ...rest);
+  };
+  node._rebuildFrame = function (...rest: unknown[]) {
+    builds += 1;
+    return rebuildFrame.apply(this, rest);
+  };
+  try {
+    await step();
+  } finally {
+    node._invalidate = invalidate;
+    node._rebuildFrame = rebuildFrame;
+  }
+  return builds;
+}
+
+metric(
+  'a transition of opacity and transform on a box out of the flow starts and ends with no build, its z-index and what will-change its run names changing in place, to the pixels a build draws',
+  async (t) => {
+    // the melbcss deck's slides: an absolute card fades and slides in as
+    // its toggle is checked, `z-index: auto` to 1, and out again. What the
+    // run names in `will-change` comes and goes as it starts and ends, and
+    // each start and end built the slide's boxes and laid the page out —
+    // and so did the end of a button's lift, a box in the flow whose
+    // transform and what its run names went together
+    const doc = await holding(
+      t,
+      '<style>html { background: #fff } body { margin: 0; font: 14px sans-serif }' +
+        '#page { position: relative; height: 160px; background: #eee }' +
+        '#s { position: absolute; left: 30px; top: 30px; width: 160px;' +
+        ' height: 90px; padding: 8px; background: #c00; color: #fff;' +
+        ' border-radius: 8px; box-shadow: 0 10px 20px #0008;' +
+        ' opacity: .3; transform: translateX(60px) scale(.9);' +
+        ' transition: opacity 160ms linear, transform 160ms linear }' +
+        '#page:hover #s { z-index: 1; opacity: 1; transform: none }' +
+        '#k { position: absolute; left: 10px; top: 40px; width: 20px;' +
+        ' height: 20px; background: #00c; z-index: 2 }' +
+        '#o { position: absolute; left: 90px; top: 60px; width: 200px;' +
+        ' height: 40px; background: #0a0 }' +
+        '#b { width: 60px; height: 20px; background: #880;' +
+        ' transition: transform 160ms linear }' +
+        '#page:hover #b { transform: translateY(-6px) }</style>' +
+        '<div id="page"><p>flow text</p><div id="b"><i>b</i></div>' +
+        '<div id="s">a slide <span id="k"></span></div>' +
+        '<div id="o"></div></div>',
+    );
+    const steps: [string, () => Promise<void>][] = [
+      [
+        'the pointer comes',
+        async () => {
+          doc.hover('page');
+          await act();
+        },
+      ],
+      ['its run', () => doc.at(animationClock.now() + 80)],
+      ['its end', () => doc.at(animationClock.now() + 160)],
+      [
+        'the pointer goes',
+        async () => {
+          doc.hover(null);
+          await act();
+        },
+      ],
+      ['its run back', () => doc.at(animationClock.now() + 80)],
+      ['the end of that', () => doc.at(animationClock.now() + 160)],
+    ];
+    const drawn: Uint8ClampedArray[] = [];
+    for (const [what, step] of steps) {
+      const tree = treeOf(doc.el);
+      const builds = await buildsIn(doc.el, step);
+      assert.strictEqual(builds, 0, `${what} built the boxes`);
+      assert.ok(treeOf(doc.el) === tree, `${what} built the boxes`);
+      const frame = await snapshot(doc.result, doc.el);
+      assert.strictEqual(
+        bytesApart(frame, await rebuilt(doc.result, doc.el)),
+        0,
+        `${what} drew what a build does`,
+      );
+      drawn.push(frame);
+    }
+    assert.strictEqual(doc.clock.pending, false, 'over');
+    // the slide came over the green box as it was given its z-index, and
+    // went back under it
+    assert.ok(bytesApart(drawn[0], drawn[2]) > 0, 'it moved');
+    assert.ok(bytesApart(drawn[2], drawn[5]) > 0, 'and back');
+  },
+);
+
+metric(
+  'a transition that ends a box being a stacking context, as what its run names goes, hands what it held below its flow and over it to its context, to the pixels a build draws',
+  async (t) => {
+    // in place, the box kept the lists of layers it had as a context
+    // (`stackLayers`, `hoistNegative`), and drew them a second time
+    const doc = await holding(
+      t,
+      '<style>html { background: #fff } body { margin: 0 }' +
+        '#p { margin: 20px; width: 100px; height: 60px; background: #ddd;' +
+        ' opacity: .5; transition: opacity 160ms linear }' +
+        '#page:hover #p { opacity: 1 }' +
+        '#n, #c { position: absolute; width: 60px; height: 60px }' +
+        '#n { left: 50px; top: 50px; background: #c00; z-index: -1 }' +
+        '#c { left: 90px; top: 30px; background: rgba(0, 0, 200, .5) }' +
+        '</style><div id="page"><div id="p"><div id="n"></div>' +
+        '<div id="c"></div></div></div>',
+    );
+    const steps: [string, () => Promise<void>][] = [
+      [
+        'the pointer comes',
+        async () => {
+          doc.hover('page');
+          await act();
+        },
+      ],
+      ['its end', () => doc.at(animationClock.now() + 200)],
+    ];
+    for (const [what, step] of steps) {
+      const builds = await buildsIn(doc.el, step);
+      assert.strictEqual(builds, 0, `${what} built the boxes`);
+      const frame = await snapshot(doc.result, doc.el);
+      assert.strictEqual(
+        bytesApart(frame, await rebuilt(doc.result, doc.el)),
+        0,
+        `${what} drew what a build does`,
+      );
+    }
+    assert.strictEqual(doc.style('p').opacity, 1);
+  },
+);
+
+/** A document where hovering `#a` gives it `hover`, with the box `inner`
+ *  in it: what a build draws, and built where `built` says — where what the
+ *  hover makes of `#a` places `inner` against another box. */
+async function heldOnHover(
+  t: TestContext,
+  hover: string,
+  inner: string,
+  built: boolean,
+) {
+  const doc = await holding(
+    t,
+    '<style>html { background: #fff } body { margin: 0 }' +
+      '#a { margin: 20px 0 0 60px; width: 80px; height: 40px;' +
+      ' background: #ddd }' +
+      `#a:hover { ${hover} }` +
+      `#i { width: 20px; height: 20px; background: #c00; ${inner} }` +
+      '</style><div id="a"><div id="i"></div></div>',
+  );
+  const before = await snapshot(doc.result, doc.el);
+  const builds = await buildsIn(doc.el, async () => {
+    doc.hover('a');
+    await act();
+  });
+  assert.strictEqual(builds > 0, built, built ? 'taken in place' : 'built');
+  const frame = await snapshot(doc.result, doc.el);
+  assert.strictEqual(
+    bytesApart(frame, await rebuilt(doc.result, doc.el)),
+    0,
+    'what a build draws',
+  );
+  assert.ok(bytesApart(before, frame) > 0, 'nothing moved');
+}
+
+const ABSOLUTE = 'position: absolute; left: 0; bottom: 0';
+const FIXED = 'position: fixed; right: 0; top: 0';
+
+metric(
+  'what will-change names that makes a box the containing block of an absolute box in it builds the boxes, as the box it is placed against changes',
+  (t) => heldOnHover(t, 'will-change: transform', ABSOLUTE, true),
+);
+
+metric(
+  'what will-change names that makes a box the containing block of a fixed box in it builds the boxes, as the box it is placed against changes',
+  (t) => heldOnHover(t, 'will-change: transform', FIXED, true),
+);
+
+metric(
+  'a transform that makes a box in the flow the containing block of an absolute box in it builds the boxes',
+  (t) => heldOnHover(t, 'transform: translateX(4px)', ABSOLUTE, true),
+);
+
+metric(
+  'a transform that makes a box in the flow the containing block of a fixed box in it builds the boxes',
+  (t) => heldOnHover(t, 'transform: translateX(4px)', FIXED, true),
+);
+
+metric(
+  'what will-change names over a background fixed to the viewport restyles in place, the background scrolling with the box at the paint that reads it',
+  (t) =>
+    heldOnHover(
+      t,
+      'will-change: transform',
+      'background: linear-gradient(#c00, #00c) fixed',
+      false,
+    ),
+);

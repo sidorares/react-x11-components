@@ -690,9 +690,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   // --- scheduled sources -------------------------------------------------------------
 
-  /** Fires `ended` at a source's end, once the context's clock gets there. */
+  /** Fires `ended` at a source's end, once the context's clock gets there.
+   *  An offline context renders on no clock, as fast as it can: what its
+   *  render reaches ends with the render, in the order it ends
+   *  (`endRendered`). A timer of its own raced the render's on the wall
+   *  clock, and two sources the render passes in one quantum ended in the
+   *  order their timers were armed rather than the order they stop. */
   const scheduleEnd = (n: Any): void => {
     const c = n.context;
+    if (!c.realtime) return;
     if (n.ended || n.start === null || c.state !== 'running') return;
     const end = n.stop ?? n.natural?.();
     if (end === null || end === undefined) return;
@@ -721,9 +727,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     fire(n.self, new Event('ended'));
   };
   /** An offline context's render is done (`startRendering`): each source
-   *  whose end it reached ends, ahead of `complete`. The source's own
-   *  timer may come after the render's 0ms one, which timers run in the
-   *  order they are due, and finds the context closed. */
+   *  whose end it reached ends, ahead of `complete`, in the order the
+   *  render came to each. Its sources have no timer of their own
+   *  (`scheduleEnd`), so this is where they end. */
   const endRendered = (c: Any): void => {
     const reached: [Any, number][] = [];
     for (const n of c.scheduled) {

@@ -102,6 +102,26 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
 
+test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
+  // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
+  // as well, which a size-contained canvas, of no natural size or ratio,
+  // is sized by (WPT's `css-flexbox/canvas-contain-size`)
+  const { node } = await render(
+    '<div style="display:flex;align-items:flex-start">' +
+      '<canvas id="a" width="20" height="20" style="contain:size;width:100px">' +
+      '</canvas></div>' +
+      '<div><canvas id="b" width="250" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>' +
+      '<div><canvas id="c" width="x" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>',
+  );
+  const el = view(node);
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => boxOf(el, id));
+  assert.deepStrictEqual([a.width, a.height], [100, 100], 'in a flex row');
+  assert.deepStrictEqual([b.width, b.height], [100, 40], 'in a block');
+  assert.strictEqual(c.height, 0, 'no ratio where an attribute is none');
+});
+
 metric('an image set display: block is a block', async () => {
   // mail writes `img { display: block }` to lose the gap under its images;
   // they stacked on one line as inline images, and one beside a float
@@ -4516,6 +4536,32 @@ test('object-fit places an image in its box, and object-position in it', async (
   assert.strictEqual(clips, 3, 'cover twice and none');
 });
 
+test('a replaced box of a ratio and no size is no wider, where its box waits on it, than its least sizes make it', async () => {
+  // all three engines: 0 by 0 in a box `width: max-content`, and in a flex
+  // item what a least height makes through the ratio (WPT's
+  // `svg-intrinsic-size-004`, `replaced-element-transferred-size-flex`),
+  // where it was the default object size, 300 wide
+  const { node } = await render(
+    '<style>body{margin:0}svg{display:block}</style>' +
+      '<div id="a" style="width:max-content"><svg id="b" viewBox="0 0 4 1">' +
+      '</svg></div>' +
+      '<div style="display:flex"><div id="c"><svg id="d" ' +
+      'viewBox="0 0 100 50" style="min-height:30px"></svg></div>' +
+      '<div>text</div></div>' +
+      '<div style="width:200px"><svg id="e" viewBox="0 0 4 1"></svg></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('a'), [0, 0]);
+  assert.deepStrictEqual(size('b'), [0, 0]);
+  assert.deepStrictEqual(size('c')[0], 60, 'the flex item');
+  assert.deepStrictEqual(size('d'), [60, 30]);
+  assert.deepStrictEqual(size('e'), [200, 50], 'a block it does not wait on');
+});
+
 test('object-position places a filled image, and one with a ratio and no size', async () => {
   // CSS Images 3, 5.5: `fill` was drawn at the box whatever object-position
   // said — its lengths still move it — and an image with a ratio and no
@@ -6120,3 +6166,51 @@ for (const scale of [1, 2]) {
     },
   );
 }
+
+test("an inline svg of no height but a width, with a viewBox, takes its height from the viewBox's ratio", async () => {
+  // a 0 height beside a width is no natural height where the viewBox gives
+  // the ratio the two do not, as all three engines size it (WPT's
+  // svg-intrinsic-size-007 and -zero-img-and-object); a 0 width stays one,
+  // and a 0 height with no viewBox too
+  const svg = (id: string, attrs: string) =>
+    `<div><svg id="${id}" ${attrs} style="width:auto;height:auto;display:block"></svg></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      svg('tall', 'viewBox="0 0 1 1" width="100" height="0"') +
+      svg('wide', 'viewBox="0 0 2 1" width="100" height="0"') +
+      svg('flat', 'width="100" height="0"') +
+      svg('thin', 'viewBox="0 0 1 1" width="0" height="100"'),
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('tall'), [100, 100]);
+  assert.deepStrictEqual(size('wide'), [100, 50]);
+  assert.deepStrictEqual(size('flat'), [100, 0]);
+  assert.deepStrictEqual(size('thin'), [0, 100]);
+});
+
+test('a select whose ratio makes its width of its height is no narrower than the option it shows, where its least width is auto', async () => {
+  // a control is no replaced element to CSS but an inline block (HTML's
+  // rendering section), so its automatic minimum width along the axis a
+  // ratio sizes is its content's (CSS Sizing 4, 5.2; WPT's
+  // select-element-001), which a `min-width` of its own takes away, and a
+  // text area, a scroll container, has none
+  const long = '<option>The long text is selected</option>';
+  const { node } = await render(
+    '<style>body{margin:0}select,textarea{margin:0;height:50px;' +
+      'aspect-ratio:1/1;background:#008000}</style>' +
+      '<select id="empty"><option></option></select><br>' +
+      `<select id="held" style="min-width:0">${long}</select><br>` +
+      `<select id="long">${long}</select><br>` +
+      `<select id="free" style="aspect-ratio:auto">${long}</select><br>` +
+      '<textarea id="area">The long text is selected</textarea>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'empty').width, 50);
+  assert.strictEqual(boxOf(el, 'held').width, 50);
+  const natural = boxOf(el, 'free').width;
+  assert.ok(natural > 100, `its natural width: ${natural}`);
+  assert.strictEqual(boxOf(el, 'long').width, natural);
+  const area = boxOf(el, 'area');
+  assert.strictEqual(area.width, area.height, 'a text area keeps its ratio');
+});

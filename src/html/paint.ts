@@ -41,6 +41,7 @@ import type {
   LaidLine,
   LaidRun,
   RuleInsets,
+  RuleKind,
 } from '../richtext/runs.js';
 import {
   autoInsetLength,
@@ -1174,6 +1175,14 @@ function boundsOf(
           const thick = Math.max(2, Math.ceil(span.underlineThickness ?? 0));
           top = Math.min(top, at);
           bottom = Math.max(bottom, at + thick);
+        }
+        // and an overline, which grows up from the top of the ascent
+        for (const run of natural.runs) {
+          const span = run.span;
+          if (!span?.overline) continue;
+          const thick = Math.max(1, Math.ceil(span.overlineThickness ?? 1));
+          const ascent = span.overlineAscent ?? natural.ascent ?? 0;
+          top = Math.min(top, baseline - ascent - 2 * thick - 1);
         }
       }
       if (top < line.y) {
@@ -12840,6 +12849,10 @@ function gatherLayers(
       if (child.holdsLayers) gatherLayers(child, child, own);
       settleLayers(child, own);
     } else if (child.holdsLayers) {
+      // one a restyle in place took out of being a stacking context
+      // (`HoverChange.order`) paints no list it had: its layers are its
+      // context's now, and drawn by it too, they were drawn twice
+      STACKED.delete(child);
       gatherLayers(child, context, into, nested);
     }
   }
@@ -12921,6 +12934,7 @@ function gatherEscaped(
       if (escaped.holdsLayers) gatherLayers(escaped, escaped, own);
       settleLayers(escaped, own);
     } else if (escaped.holdsLayers) {
+      STACKED.delete(escaped);
       gatherLayers(escaped, context, into, nested);
     }
   }
@@ -13703,7 +13717,10 @@ function hoistFrom(
   nested = true,
 ): Box[] | null {
   let pending: Box[] | null = null;
-  for (const child of box.children) {
+  // a flex or a grid box's items in order-modified document order, which
+  // two of one `z-index` below the flow are painted in as they are over it
+  // (CSS Flexbox 5.4, `gatherLayers`; WPT's flexbox-paint-ordering-002)
+  for (const child of PAINT_ORDER.get(box) ?? box.children) {
     layersWalkedCount += 1;
     if (child.kind === 'text' || child.kind === 'break') continue;
     // the root element is the root stacking context, over its own borders
@@ -13723,7 +13740,12 @@ function hoistFrom(
       (pending ??= []).push(child);
     }
   }
-  if (!root && !stacksLayers(box)) return pending;
+  if (!root && !stacksLayers(box)) {
+    // and one taken out of being a stacking context in place paints none
+    // below its flow: what it had there is its context's
+    NEGATIVE.delete(box);
+    return pending;
+  }
   if (pending) {
     pending.sort(byZIndex);
     NEGATIVE.set(box, pending);
@@ -20112,9 +20134,9 @@ function drawsUnderText(box: Box, visible: readonly LineBox[]): boolean {
       const natural = text.layout.lines[text.layoutLine];
       if (!natural) continue;
       for (const run of natural.runs) {
-        if ((run.span as { underline?: unknown } | undefined)?.underline) {
-          return true;
-        }
+        const span = run.span as
+          { underline?: unknown; overline?: unknown } | undefined;
+        if (span?.underline || span?.overline) return true;
       }
     }
   }
@@ -20616,8 +20638,8 @@ function paintTextShadows(
 /** Whether a run draws a decoration of its own. */
 function runDecorated(run: { span?: unknown }): boolean {
   const span = run.span as
-    { underline?: unknown; strike?: unknown } | undefined;
-  return !!(span && (span.underline || span.strike));
+    { underline?: unknown; strike?: unknown; overline?: unknown } | undefined;
+  return !!(span && (span.underline || span.strike || span.overline));
 }
 
 /** A layout whose runs do not all cast the same shadows. */
@@ -21318,9 +21340,13 @@ function ruleInsets(
   scale: number,
 ): RuleInsets {
   const spans = text.spans;
-  const word = (rule: 'under' | 'strike') =>
-    rule === 'under' ? 'underline' : 'line-through';
-  const owner = (r: LaidRun, rule: 'under' | 'strike'): Box | null =>
+  const word = (rule: RuleKind) =>
+    rule === 'under'
+      ? 'underline'
+      : rule === 'over'
+        ? 'overline'
+        : 'line-through';
+  const owner = (r: LaidRun, rule: RuleKind): Box | null =>
     decoratingBox(spans.boxAt?.(r.start) ?? null, word(rule));
   return {
     owner,

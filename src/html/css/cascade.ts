@@ -16,6 +16,7 @@
 // could possibly match it. That is the same index a browser keeps, and it is
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
+import { forgivenSelector } from './forgiving.js';
 import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
@@ -1210,9 +1211,9 @@ function highlightSets(candidates: readonly Candidate[]): {
  *  the element's to draw, and the highlight's computed style inherits them
  *  as any style does. */
 function highlightDecoration(own: ComputedStyle): ComputedStyle | null {
-  const ruled = { ...own, underline: null, lineThrough: null };
+  const ruled = { ...own, underline: null, lineThrough: null, overline: null };
   decorate(ruled);
-  return ruled.underline || ruled.lineThrough ? ruled : null;
+  return ruled.underline || ruled.lineThrough || ruled.overline ? ruled : null;
 }
 
 /** Whether a highlight's winning colour declaration sets anything: `''`
@@ -2550,7 +2551,7 @@ function compileSelector(
   // where the siblings are the tree's own: a `<use>`'s copy has its own
   const kept =
     adapter.getSiblings === DomUtils.getSiblings ? nthKept : (s: string) => s;
-  const text = kept(classesBeyondAscii(noEmptyWords(selector)));
+  let text = kept(classesBeyondAscii(noEmptyWords(selector)));
   const make = () =>
     compileHoisted(
       text,
@@ -2565,8 +2566,30 @@ function compileSelector(
           node: Element,
         ) => boolean,
     );
-  // compiled here, so a selector css-select refuses throws to the caller
-  let match = make();
+  // compiled here, so a selector css-select refuses throws to the caller;
+  // but for what an `:is()` or a `:where()` forgives (Selectors 4, 4.2),
+  // which is taken out of it, as a page's query takes it out
+  let match: (el: Element) => boolean;
+  try {
+    match = make();
+  } catch (error) {
+    if (!/:(?:is|where)\(/i.test(text)) throw error;
+    const written = text;
+    const forgiven = forgivenSelector(written, (entry) => {
+      text = entry;
+      try {
+        make();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        text = written;
+      }
+    });
+    if (forgiven === null) throw error;
+    text = forgiven;
+    match = make();
+  }
   if (!keep) return match;
   let at = treeGeneration();
   return (el) => {
@@ -11171,6 +11194,20 @@ export class Cascade {
     if (own && el.name.length === 6 && isListBox(el)) {
       settleListBox(el, style, this._lineHeightOf(style), this.scale * zoom);
     }
+    // a drop-down at its native look sets its caption on its font's own
+    // line, whatever the page's `line-height`, which computes to `normal`,
+    // as Blink's theme makes it (`LayoutTheme::AdjustMenuListStyle`)
+    if (
+      own &&
+      el.name.length === 6 &&
+      !style.styledControl &&
+      style.appearance !== 'none' &&
+      tagOf(el) === 'select' &&
+      isDropDown(el)
+    ) {
+      style.lineHeight = 'normal';
+      style.lineHeightIsLength = false;
+    }
     // a button is laid out as one, whatever `display` it was given, and
     // so is an input button the page draws (`styledControl`)
     if (
@@ -14295,6 +14332,17 @@ function presentationHints(
   if (size && tag === 'font') {
     const keyword = legacyFontSize(size);
     if (keyword) push('font-size', keyword);
+  }
+
+  // A canvas's `width` and `height` are its bitmap's size and no CSS size,
+  // but map to its `aspect-ratio`, read as non-negative integers (HTML
+  // 15.4.3, "map to the aspect-ratio property"): that is the ratio it keeps
+  // where `contain: size` takes its natural one away (WPT's
+  // `css-flexbox/canvas-contain-size`, `canvas-aspect-ratio`).
+  if (tag === 'canvas') {
+    const w = nonNegativeInteger(attr(el, 'width'));
+    const h = nonNegativeInteger(attr(el, 'height'));
+    if (w !== null && h !== null) push('aspect-ratio', `auto ${w} / ${h}`);
   }
 
   // `width`/`height` are lengths on the replaced and table elements and mean

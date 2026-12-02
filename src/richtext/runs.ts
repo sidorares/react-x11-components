@@ -355,6 +355,8 @@ export function paintRunRules(
       last = r;
     }
     flush();
+    // an overline goes under the glyphs as an underline does
+    paintOverlines(ctx, line, dx, dy, t, insets, inkGaps);
   }
   if (rules === 'under') return;
   // A line through, gathered the same way, and ended as well where the
@@ -447,8 +449,8 @@ export type InkGaps = (
  * rules each inset at its own ends.
  */
 export interface RuleInsets {
-  /** The element whose underline or line through a run's is. */
-  owner(r: LaidRun, rule: 'under' | 'strike'): unknown;
+  /** The element whose underline, overline or line through a run's is. */
+  owner(r: LaidRun, rule: RuleKind): unknown;
   /** How far in from its logical start and end a stretch's rule is drawn,
    *  its first and last runs by their place in the text, `width` across
    *  and its rule `thickness` thick; null for all of it. */
@@ -456,10 +458,14 @@ export interface RuleInsets {
     first: LaidRun,
     last: LaidRun,
     width: number,
-    rule: 'under' | 'strike',
+    rule: RuleKind,
     thickness: number,
   ): readonly [number, number] | null;
 }
+
+/** Which of a run's rules: its underline, its overline or its line
+ *  through. */
+export type RuleKind = 'under' | 'over' | 'strike';
 
 /** A stretch's ends, `from` and `to`, each moved in by its inset: its
  *  logical start on the right where it reads right to left. */
@@ -469,7 +475,7 @@ function insetStretch(
   last: LaidRun,
   from: number,
   to: number,
-  rule: 'under' | 'strike',
+  rule: RuleKind,
   thickness: number,
 ): [number, number] {
   const got = insets.inset(first, last, to - from, rule, thickness);
@@ -575,6 +581,115 @@ function strikeRule(
     span.strikeStyle ?? 'single',
     strikeThickness(span, t),
     t,
+  );
+}
+
+/**
+ * The overlines of a line (CSS Text Decoration 3, 2.1), gathered as a line
+ * through is: the runs that touch and draw the same rule share a stretch,
+ * ended where the font size changes. Each is drawn with its bottom at the
+ * top of its faces' ascent, and grows up from there, away from the glyphs,
+ * as a thick underline grows down (WPT's text-decoration-thickness-overline
+ * -001); a double rule's second line, and a curl's lower level, are under
+ * its first, by that much higher.
+ */
+function paintOverlines(
+  ctx: FillContext,
+  line: LaidLine,
+  dx: number,
+  dy: number,
+  t: number,
+  insets?: RuleInsets,
+  inkGaps?: InkGaps,
+): void {
+  let ruled: TextRun | null = null;
+  let size: number | undefined;
+  let from = 0;
+  let to = 0;
+  let ascent = 0;
+  let owner: unknown = null;
+  let first: LaidRun | null = null;
+  let last: LaidRun | null = null;
+  const flush = (): void => {
+    if (!ruled) return;
+    const thick = overlineThickness(ruled, t);
+    let [a, b] = [from, to];
+    if (insets && first && last) {
+      [a, b] = insetStretch(insets, first, last, a, b, 'over', thick);
+    }
+    if (b <= a) return;
+    const style = ruled.overlineStyle ?? 'single';
+    const tall =
+      style === 'double'
+        ? 2 * thick + t
+        : style === 'curly'
+          ? 2 * thick
+          : thick;
+    const top = Math.round(dy + line.baseline - ascent) - tall;
+    ctx.fillStyle = ruled.overline;
+    const gaps = first && last ? inkGaps?.(top - dy, tall, first, last) : null;
+    let at = line.x + a;
+    const end = line.x + b;
+    const piece = (left: number, right: number): void => {
+      const x = Math.round(dx + left);
+      underlineRule(ctx, x, top, Math.ceil(dx + right - x), style, thick, t);
+    };
+    for (let k = 0; gaps && k < gaps.length && at < end; k += 2) {
+      if (gaps[k + 1] <= at) continue;
+      if (gaps[k] >= end) break;
+      if (gaps[k] > at) piece(at, gaps[k]);
+      at = Math.max(at, gaps[k + 1]);
+    }
+    if (at < end) piece(at, end);
+  };
+  for (const r of line.runs) {
+    const span = r.span;
+    if (!span?.overline) continue;
+    const end = r.x + r.width;
+    const who = insets ? insets.owner(r, 'over') : null;
+    if (
+      ruled &&
+      r.run?.size === size &&
+      (Math.abs(r.x - to) <= 0.5 || Math.abs(end - from) <= 0.5) &&
+      sameOverline(ruled, span) &&
+      who === owner
+    ) {
+      from = Math.min(from, r.x);
+      to = Math.max(to, end);
+      if (first && r.start < first.start) first = r;
+      if (last && r.end > last.end) last = r;
+      continue;
+    }
+    flush();
+    ruled = span;
+    size = r.run?.size;
+    from = r.x;
+    to = end;
+    ascent = span.overlineAscent ?? inkExtent(r, line).ascent;
+    owner = who;
+    first = r;
+    last = r;
+  }
+  flush();
+}
+
+/** How thick a run's overline is: what it says, on whole pixels, or `t`,
+ *  a rule's own thickness. */
+function overlineThickness(span: TextRun, t: number): number {
+  return span.overlineThickness === undefined
+    ? t
+    : Math.max(1, Math.round(span.overlineThickness));
+}
+
+/** Whether two spans are overlined with one rule: the same ink, style and
+ *  thickness. */
+function sameOverline(a: TextRun, b: TextRun): boolean {
+  return (
+    a === b ||
+    (a.overline === b.overline &&
+      a.overlineStyle === b.overlineStyle &&
+      a.overlineThickness === b.overlineThickness &&
+      a.overlineAscent === b.overlineAscent)
   );
 }
 

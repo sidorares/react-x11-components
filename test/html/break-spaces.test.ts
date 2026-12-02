@@ -49,6 +49,45 @@ test('break-spaces is pre-wrap that breaks after its spaces, and reads back as i
 });
 
 metric(
+  'ideographic spaces break as its spaces do, after each and taking room',
+  async () => {
+    // break-spaces treats other space separators as it treats spaces (CSS
+    // Text 3, 4.1.3): `XX` and four ideographic spaces in three ideographic
+    // spaces' room took them as a word, which no line broke inside, and set
+    // the four after `XX` past the line's end (WPT's
+    // trailing-ideographic-space-break-spaces-001, which sets them in a
+    // face of their own). One ideographic space wide here, as a character.
+    const probe = await render(
+      '<style>body{margin:0}span{font:10px monospace;white-space:pre}</style>' +
+        '<span id="x">X</span><span id="i">　</span>',
+    );
+    const rect = (el: ReturnType<typeof view>, id: string) =>
+      el.elementRect(findById(el.document, id)!)!.width;
+    const x = rect(view(probe.node), 'x');
+    const wide = rect(view(probe.node), 'i');
+    cleanup();
+    const { node } = await render(
+      '<style>body{margin:0} div{font:10px monospace;white-space:break-spaces;' +
+        `width:${2 * x + wide}px}</style>` +
+        '<div id="a">XX　　　　YY</div>' +
+        // and as wide as each is, where a line breaks between two
+        `<div id="b" style="width:${3 * wide}px">　　　　　</div>`,
+    );
+    const el = view(node);
+    const lines = (id: string) => linesOf(boxOf(el, id) as unknown as Lined);
+    assert.deepEqual(lines('a'), [
+      [0, 3],
+      [3, 6],
+      [6, 8],
+    ]);
+    assert.deepEqual(lines('b'), [
+      [0, 3],
+      [3, 5],
+    ]);
+  },
+);
+
+metric(
   'a line breaks after a space, not before one, and a run of spaces wraps',
   async () => {
     const { node } = await render(
