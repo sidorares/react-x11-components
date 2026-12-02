@@ -5698,6 +5698,12 @@ closes a way out a DOM binding opens by accident:
   hands out is the page's own, so a script that changes what it took from
   a frame changes the page: a frame's script that is written into it never
   runs (core-js's would empty `Object.prototype`).
+  Its `navigator` is its own all the same (`frameNavigatorOf`), the page's
+  members over the same prototype, since a beacon is its document's: sent
+  to that document's base, against that document's keepalive quota
+  (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
+  `NAVIGATOR_DOCS` whose navigator it is called on**, never
+  `this === navigator`, or a frame's navigator throws `Illegal invocation`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
