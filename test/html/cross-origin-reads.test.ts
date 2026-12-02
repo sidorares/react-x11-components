@@ -1606,3 +1606,59 @@ metric(
     });
   },
 );
+
+test("a stylesheet's rules are the page's to read by where the sheet came from, and not by the address the link names", async () => {
+  // WPT's fetch/security/stylesheet-cssrules-serviceworker-passthrough-
+  // redirect: a sheet that went through another origin and came home is
+  // opaque, and one a service worker answered says its own type
+  const answers: Record<
+    string,
+    { redirects?: string[]; type?: 'basic' | 'cors' | 'opaque' }
+  > = {
+    [`${APP}home.css`]: { redirects: [`${APP}home.css`, `${OTHER}hop.css`] },
+    [`${APP}stayed.css`]: { redirects: [`${APP}stayed.css`] },
+    [`${APP}worker.css`]: { type: 'opaque' },
+    [`${OTHER}let.css`]: { type: 'cors' },
+    [`${OTHER}said.css`]: {},
+  };
+  const logs: string[] = [];
+  const names = Object.keys(answers);
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><head>${names
+        .map((href) => `<link rel=stylesheet href="${href}">`)
+        .join('')}</head><body><script>
+        // the sheets before it hold it until they are in
+        for (const link of document.querySelectorAll('link')) {
+          let read;
+          try { read = link.sheet.cssRules.length; } catch (e) { read = e.name; }
+          console.log(link.href.split('/').pop(), read);
+        }
+        console.log('done');
+      </script></body>`,
+      partial: false,
+      baseUrl: APP,
+      scripts: { log: (level, text) => void logs.push(`${level}: ${text}`) },
+      onResource: async (r: ResourceRequest) =>
+        r.kind === 'stylesheet' && answers[r.url]
+          ? {
+              kind: 'stylesheet' as const,
+              text: 'p { color: red }',
+              url: r.url,
+              ...answers[r.url],
+            }
+          : null,
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  await seen(logs, 'done');
+  assert.equal(await seen(logs, 'home.css'), 'SecurityError');
+  assert.equal(await seen(logs, 'stayed.css'), '1');
+  assert.equal(await seen(logs, 'worker.css'), 'SecurityError');
+  assert.equal(await seen(logs, 'let.css'), '1');
+  // where nothing says, by the address it was asked for at
+  assert.equal(await seen(logs, 'said.css'), 'SecurityError');
+});

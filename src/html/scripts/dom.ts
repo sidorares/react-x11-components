@@ -28645,13 +28645,17 @@ export function installDom(
     get cssRules(): Any {
       const owner = this._owner;
       if (owner instanceof HTMLLinkElement) {
+        // by where the sheet came from, which the host knows once it has
+        // come (`sheetClean`): a redirect through another origin taints it
+        // wherever it lands; else by the address the link names
+        const clean = call('sheetClean', owner._id);
         let origin = '';
         try {
           origin = new URL((owner as Any).href).origin;
         } catch {
           // no address: no origin
         }
-        if (origin !== location.origin) {
+        if (clean === false || (clean !== true && origin !== location.origin)) {
           throw new DOMException(
             "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules",
             'SecurityError',

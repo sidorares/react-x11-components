@@ -3069,7 +3069,9 @@ export class HtmlNetwork {
           initiator: null,
         },
         false,
-        cors ? hops : null,
+        // the way it came, which a CORS request reads its tainting from and
+        // a canvas an image is drawn on is tainted by (`resourceResult`)
+        hops,
         cors ? { origin: cors.origin, credentials } : null,
         options.metadata ?? null,
         options.nextHop ?? null,
@@ -3586,6 +3588,8 @@ export function resourceResult(
       url: fetched.url,
       // its `Referrer-Policy`, which what its rules ask for goes under
       headers: fetched.headers,
+      // the way it came, which a page reads its rules by
+      ...(fetched.through && { redirects: fetched.through }),
     };
   }
   // what says where a font or a script came from, for what CORS lets

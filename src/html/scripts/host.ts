@@ -1182,6 +1182,9 @@ export interface HandleInternals {
     /** Where what it shows came from (`ResourceStore.response`). */
     response?: ImageResponse | null;
   };
+  /** Where a `<link>`'s stylesheet came from (`HtmlViewNode.sheetResponse`),
+   *  which a page reads its rules by. */
+  sheetResponse?(element: Element): ImageResponse | null;
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
@@ -8233,6 +8236,19 @@ export class DomHost {
 
       // --- the sheets
       // a `<style>`'s rules, where they are not the edit the page has
+      // whether a page may read a `<link>`'s rules (CSSOM 6.1, origin
+      // -clean), by where its sheet came from: null where nothing says yet
+      case 'sheetClean': {
+        const el = this._element(a);
+        const response = this._imageDrawn(el)?.sheetResponse?.(el);
+        if (!response) return null;
+        if (response.type) return response.type !== 'opaque';
+        // every address of the way, since a sheet that went through another
+        // origin is opaque, home again or not
+        return [...(response.through ?? []), response.url].every((url) =>
+          this._ownImage(url),
+        );
+      }
       case 'sheetRules': {
         const state = this._sheetOf(this._element(a));
         return state.version === b
