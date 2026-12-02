@@ -13717,7 +13717,10 @@ function hoistFrom(
   nested = true,
 ): Box[] | null {
   let pending: Box[] | null = null;
-  for (const child of box.children) {
+  // a flex or a grid box's items in order-modified document order, which
+  // two of one `z-index` below the flow are painted in as they are over it
+  // (CSS Flexbox 5.4, `gatherLayers`; WPT's flexbox-paint-ordering-002)
+  for (const child of PAINT_ORDER.get(box) ?? box.children) {
     layersWalkedCount += 1;
     if (child.kind === 'text' || child.kind === 'break') continue;
     // the root element is the root stacking context, over its own borders

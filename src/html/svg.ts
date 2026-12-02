@@ -141,7 +141,7 @@ function drawsNothing(el: Element): boolean {
  */
 export function svgIntrinsics(el: Element, fontSize = 16): IntrinsicSize {
   const width = absoluteLength(svgAttr(el, 'width'), fontSize);
-  const height = absoluteLength(svgAttr(el, 'height'), fontSize);
+  let height = absoluteLength(svgAttr(el, 'height'), fontSize);
   let ratio = 0;
   if (width !== null && height !== null && width > 0 && height > 0) {
     ratio = width / height;
@@ -149,6 +149,13 @@ export function svgIntrinsics(el: Element, fontSize = 16): IntrinsicSize {
     const box = viewBoxOf(el);
     if (box) ratio = box[2] / box[3];
   }
+  // A height of 0 beside a width, whose ratio the `viewBox` gives where
+  // the two give none, is no natural height: the height is the width's
+  // through the ratio, as Chromium, Gecko and WebKit size a drawing
+  // `width="100" height="0" viewBox="0 0 1 1"`, inline or as an image (WPT's
+  // svg-intrinsic-size-007 and -zero-img-and-object). A width of 0 stays
+  // one, and so does a height of 0 with no `viewBox`, in all three.
+  if (height === 0 && width !== null && width > 0 && ratio > 0) height = null;
   return { width, height, ratio };
 }
 

@@ -46,7 +46,7 @@ import type {
   SegmentValues,
 } from './date-fields.js';
 import { fadeColor, rgbaOf } from './css/color.js';
-import { cursorKeyword, inkColor } from './css/values.js';
+import { cursorKeyword, inkColor, resolve } from './css/values.js';
 import { CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
@@ -503,6 +503,19 @@ export function controlRectsOf(
             width: box.contentWidth,
             height: box.contentHeight,
           };
+      // a text field's `text-indent` starts its one line that far in, which
+      // its widget, setting the line where it is mounted, has from a box
+      // that starts there: what a field's padding at its start does, as the
+      // engines draw the one as the other. A negative one is the page
+      // hiding its text, which the widget's own clip does not reach, and is
+      // left as it is.
+      if (box.replaced === 'input' && !turn) {
+        const indent = fieldIndent(box.style, content.width);
+        if (indent > 0) {
+          if (box.style.direction !== 'rtl') content.x += indent;
+          content.width = Math.max(0, content.width - indent);
+        }
+      }
       rect.bare = {
         ...content,
         color: box.style.color,
@@ -1371,6 +1384,15 @@ const CONTENT_SIZED_TYPES = new Set([
   'password',
   'number',
 ]);
+
+/** A text field's `text-indent` in device pixels, a percentage of its
+ *  content width. */
+function fieldIndent(style: ComputedStyle, width: number): number {
+  const indent = style.textIndent;
+  if (typeof indent === 'number') return indent;
+  if (indent === 'auto') return 0;
+  return resolve(indent, width);
+}
 
 /**
  * Whether a control is as large as what it holds (CSS Basic UI 4, 5.1,
