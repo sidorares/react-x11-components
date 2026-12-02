@@ -5273,6 +5273,9 @@ function levelled(
   const out: TextPlaced[] = [];
   let at = p.at;
   let lastRuns: TextRun[] = [];
+  /** The room the last piece takes past its layout's width: the white
+   *  space at its end, which the engine hangs. */
+  let lastHang = 0;
   /** Where each piece is in the fragment's segment. */
   const ranges: [number, number][] = [];
   const piece = (from: number, to: number, level: number): void => {
@@ -5344,6 +5347,7 @@ function levelled(
     const extent = Math.abs(
       layout.caretPosition(1 + points).x - layout.caretPosition(1).x,
     );
+    lastHang = Math.max(0, extent - (laid?.width ?? 0));
     at += Math.max(laid?.width ?? 0, extent);
   };
   let from = first;
@@ -5373,6 +5377,15 @@ function levelled(
   // the spaces `pre-wrap` keeps that the fragment ended on are its last
   // piece's, which the engine hangs as it hung them (`hangPreserved`)
   const tail = out[out.length - 1];
+  // and the collapsible ones it ended on where the line goes on after
+  // them, which the engine stripped from the piece as from the fragment,
+  // and which take the room the piece takes past its width all the same
+  // (`LineText.trail`): the last letter's run before the control that
+  // closes the piece is theirs
+  if (text.trail && text.trailRun && lastHang > 0) {
+    tail.item.trail = lastHang;
+    tail.item.trailRun = lastRuns[lastRuns.length - 2];
+  }
   if (text.hung) {
     const rtl = (tail.level! & 1) === 1;
     hangPreserved(tail.item, lastRuns, runStarts(lastRuns), line.fonts, rtl);
