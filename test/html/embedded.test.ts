@@ -20,8 +20,8 @@ import type { DrawnNode, KeyboardEvent } from 'react-x11';
 import { XK_BACKSPACE, XK_LEFT } from 'react-x11/keysyms';
 import { parseDocument } from 'htmlparser2';
 import { Image } from 'react-x11/ntk';
-import { Html, useHtmlHandle } from '../../src/html/index.js';
-import type { Element, HtmlViewNode } from '../../src/html/index.js';
+import { Html, HtmlViewNode, useHtmlHandle } from '../../src/html/index.js';
+import type { Element } from '../../src/html/index.js';
 import type {
   EmbeddedRect,
   FormSubmission,
@@ -354,6 +354,63 @@ test("a frame's document has the frame for its viewport: a vh is of the frame's 
   await act();
   const t = boxOf(view(screen.getByTestName('leaf') as DrawnNode), 't');
   assert.deepStrictEqual([t.width, t.height], [100, 40]);
+});
+
+test("a frame's document in a pane of its own is laid out at the frame's height before core has laid the pane out", async (t) => {
+  // WPT's transform-iframe-001 and content-visibility-004: the root of a
+  // quirks-mode document fills its viewport, and a frame's pane is no height
+  // until core lays it out, so the document was first laid out the window
+  // tall, 340px here, and its pane drew a scroll bar for it
+  const seen = new Map<object, number[]>();
+  const viewport = (
+    HtmlViewNode.prototype as unknown as { _viewportHeight(): number }
+  )._viewportHeight;
+  t.mock.method(
+    HtmlViewNode.prototype as unknown as { _viewportHeight(): number },
+    '_viewportHeight',
+    function (this: object) {
+      const height = viewport.call(this);
+      seen.set(this, [...(seen.get(this) ?? []), height]);
+      return height;
+    },
+  );
+  await renderX11(
+    h(
+      'box',
+      { style: { width: 300, height: 300, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<style>body{margin:0}iframe{border:0;display:block;' +
+          'width:200px;height:80px}</style><iframe id="f"></iframe>',
+        partial: false,
+        renderEmbedded: () =>
+          h(
+            'box',
+            { style: { flexGrow: 1, overflow: 'scroll' } },
+            h(Html, {
+              'data-testname': 'leaf',
+              partial: false,
+              source: '<html><body><div id="t"></div></body></html>',
+              // a document, which its parser says is in quirks mode, where
+              // a source with no scripts is read as a fragment
+              scripts: {},
+            }),
+          ),
+      }),
+    ),
+    { width: 340, height: 340, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  await act();
+  const leaf = view(screen.getByTestName('leaf') as DrawnNode);
+  const root = (leaf as unknown as { _tree: { root: { height: number } } })
+    ._tree.root;
+  assert.equal(root.height, 80);
+  const heights = seen.get(leaf) ?? [];
+  assert.ok(
+    heights.length > 0 && heights.every((height) => height === 80),
+    heights.join(),
+  );
 });
 
 test("a frame's document is laid out again at a zoom that changes, drawn at the zooms it is under, at 1x and 2x", async () => {
