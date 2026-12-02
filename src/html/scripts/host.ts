@@ -4864,21 +4864,22 @@ export class DomHost {
     }, 0);
   }
 
-  /** A frame's document has come to the end of its load in its own realm
-   *  (`drawsFrames`): the frame's `load`, in this one. */
-  frameLoaded(frame: Element): void {
-    if (this._disposed || !this.entries) return;
-    this.entries.call('__fire', [this.idOf(frame), 'load']);
-    this._frameDone(frame);
+  /**
+   * A frame's document has come to the end of its load in its own realm
+   * (`drawsFrames`): the frame's `load`, in this one, then what the frame's
+   * realm does once it was heard (its `pageshow`, `shown`), and only then
+   * the page's own `load`, which the frame held.
+   * The frame's document is completely loaded by then, as HTML's "the end"
+   * has it before its container is told: run after the page's `load`, a
+   * `location.href` its handler set on the frame found the frame's document
+   * still loading, and replaced its entry where every browser pushes one.
+   */
+  frameLoaded(frame: Element, shown?: () => void): void {
+    const told = !this._disposed && this.entries !== null;
+    if (told) this.entries!.call('__fire', [this.idOf(frame), 'load']);
+    shown?.();
+    if (told && !this._disposed) this._frameDone(frame);
   }
-
-  /** A frame's document of a realm of its own telling its `pageshow`,
-   *  after its frame's `load` and before it is completely loaded. */
-  frameShowing(frame: Element, on: boolean): void {
-    if (on) this._framesShowing.add(frame);
-    else this._framesShowing.delete(frame);
-  }
-  private _framesShowing = new Set<Element>();
 
   /** The frames whose document is on its way, which hold the page's own
    *  `load` until theirs (HTML 7.4.5, "delay the load event"). */
@@ -13452,11 +13453,10 @@ export class DomHost {
     if (!doc || !this.entries || this._initialBlank.has(doc)) return;
     if (!this._s.realms.has(doc) && this._reaches(frame)) return;
     // and one whose document has not completely loaded yet, through its
-    // `load` and its `pageshow`, is a replace, as every browser has it (WPT's
+    // `load` and its `pageshow`, which `frameLoaded` tells before the frame
+    // leaves `_framesLoading`, is a replace, as every browser has it (WPT's
     // replace-before-load)
-    if (this._framesLoading.has(frame) || this._framesShowing.has(frame)) {
-      return;
-    }
+    if (this._framesLoading.has(frame)) return;
     const raw = (frame.attribs.src ?? '').trim();
     if (/^javascript:/i.test(raw)) return;
     const to =
@@ -14157,7 +14157,13 @@ export class DomHost {
           scripts = false;
         }
         this._s.encodings.set(doc, encoding);
-        if (shownAs) this._s.mediaTypes.set(doc, shownAs);
+        if (shownAs) {
+          this._s.mediaTypes.set(doc, shownAs);
+          // in no-quirks mode, whatever the markup it is made of says to its
+          // parser (HTML 7.5.5, 7.5.6): laid out in quirks mode, a JSON 404's
+          // `<pre>` overflowed its frame
+          setQuirksDocument(doc, false);
+        }
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =

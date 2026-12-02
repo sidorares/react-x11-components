@@ -7055,7 +7055,8 @@ export function installDom(
       const d = Object.getOwnPropertyDescriptor(proto, key);
       if (!d || typeof d.value !== 'function') continue;
       const own = d.value;
-      const n = required[key] ?? 0;
+      // by its own name: `toString` is every object's
+      const n = hasOwn.call(required, key) ? required[key] : 0;
       const named = Interface.name;
       // what it is called on is held to the interface first, then what it
       // is called with to its arguments (Web IDL 3.7.6)
@@ -7075,7 +7076,7 @@ export function installDom(
         },
       }[key];
       Object.defineProperty(value, 'length', {
-        value: required[key] ?? own.length,
+        value: hasOwn.call(required, key) ? required[key] : own.length,
       });
       Object.defineProperty(proto, key, { ...d, value, enumerable: true });
     }
@@ -28139,7 +28140,11 @@ export function installDom(
       const d = Object.getOwnPropertyDescriptor(proto, key);
       if (!d || typeof d.value !== 'function') continue;
       const fn = d.value;
-      const required = CSSOM_REQUIRED[key] ?? 0;
+      // by its own name: `toString` is every object's, and a stringifier's
+      // `length` was `Object.prototype.toString`
+      const required = hasOwn.call(CSSOM_REQUIRED, key)
+        ? CSSOM_REQUIRED[key]
+        : 0;
       const op = function (this: Any, ...args: Any[]): Any {
         if (!(this instanceof Interface)) {
           throw new TypeError('Illegal invocation');
@@ -28232,7 +28237,9 @@ export function installDom(
           ? 2
           : key === 'parseAll'
             ? 2
-            : (TYPED_OM_REQUIRED[key] ?? 0);
+            : hasOwn.call(TYPED_OM_REQUIRED, key)
+              ? TYPED_OM_REQUIRED[key]
+              : 0;
       const op = function (this: Any, ...args: Any[]): Any {
         if (args.length < required) {
           throw new TypeError(
@@ -36499,7 +36506,17 @@ export function installDom(
       this._method = /^(?:delete|get|head|options|post|put)$/i.test(written)
         ? written.toUpperCase()
         : written;
-      this._url = str(url);
+      // encoding-parsed, its query in the document's encoding (XHR 3.6.1,
+      // step 5): `send()` goes through `fetch`, which parses its own in
+      // UTF-8, so `?\u00e5` in a windows-1252 page asked for `%C3%A5`
+      try {
+        this._url = encodingParse(str(url), str(document.baseURI));
+      } catch {
+        throw new DOMException(
+          `Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`,
+          'SyntaxError',
+        );
+      }
       this._headers = new Headers();
       this._response = null;
       this._made = null;
@@ -55848,15 +55865,23 @@ export function installDom(
             `${inWorker ? 'WorkerGlobalScope' : 'Window'} ${name}`,
           )
         : str(fn);
+  // a page's timeout is a Web IDL `long`, its number taken modulo 2^32:
+  // WPT's type-long-settimeout waits 2^32ms, which is 0, and a page that
+  // waited it out ran the timer meant to fail it first. Only the page's:
+  // what the facade arms for itself, a Web Audio event 1e300s off, is not
+  // one (`_armClock`)
+  const timeoutOf = (ms: Any): number => Number(ms) | 0;
   define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setTimeout');
     return stringRefused(handler)
       ? 0
-      : setTimer(handler, ms, args, false, true);
+      : setTimer(handler, timeoutOf(ms), args, false, true);
   });
   define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
     const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler) ? 0 : setTimer(handler, ms, args, true, true);
+    return stringRefused(handler)
+      ? 0
+      : setTimer(handler, timeoutOf(ms), args, true, true);
   });
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
@@ -57507,6 +57532,14 @@ export function installDom(
         try {
           delete (G as Any)[key];
         } catch {}
+      }
+    }
+    // and Event Timing's members of `Performance`, which a window's has
+    // alone (`[Exposed=Window] partial interface Performance`)
+    const performanceProto = (G as Any).Performance?.prototype;
+    if (performanceProto) {
+      for (const name of ['eventCounts', 'interactionCount']) {
+        delete performanceProto[name];
       }
     }
     // and what it inherits is no window's, but still `EventTarget`'s

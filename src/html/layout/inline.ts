@@ -6673,6 +6673,10 @@ const OVERHANG_SPACE = /[ \u00a0\u3000]$/;
  * column's margins, so the line sets the column into the space.
  */
 function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
+  /** What a column hangs over the text after it, which the column after
+   *  that text may hang over no more of: two annotations never meet over
+   *  it (crbug.com/329776386, WPT's ruby-overhang-no-overlap). */
+  const hung = new Map<Item, number>();
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind !== 'atomic') continue;
@@ -6708,16 +6712,35 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     // text is no larger than the base, as Blink hangs it
     const annotation = ruby.annotations[0];
     const half = annotation ? annotation.style.fontSize / 2 : 0;
-    const beside = (step: 1 | -1): number =>
-      overhang === 'spaces'
-        ? spaceBeside(items, i, step, fonts)
-        : textBeside(items, i, step, ruby.base.style.fontSize)
-          ? half
-          : 0;
+    const beside = (step: 1 | -1): number => {
+      const most =
+        overhang === 'spaces'
+          ? spaceBeside(items, i, step, fonts)
+          : textBeside(items, i, step, ruby.base.style.fontSize)
+            ? half
+            : 0;
+      if (!(most > 0)) return 0;
+      // and no further than that text is wide, less what the column
+      // before it hangs over it
+      const next = textItemBeside(items, i, step);
+      if (!next) return 0;
+      // between two letters, since a layout leaves white space it ends on
+      // out of its width
+      const face: Record<string, unknown> = { ...next.run };
+      const across = (text: string) =>
+        fonts.layout([{ ...next.run, text }], face, {}).width;
+      const width = across(`x${next.run.text}x`) - across('xx');
+      const taken = step < 0 ? (hung.get(next) ?? 0) : 0;
+      return Math.min(most, Math.max(0, width - taken));
+    };
     const before = beside(-1);
     const after = beside(1);
     const left = Math.min(rtl ? end : start, before);
     const right = Math.min(rtl ? start : end, after);
+    if (right > 0) {
+      const next = textItemBeside(items, i, 1);
+      if (next) hung.set(next, right);
+    }
     if (!(left > 0 || right > 0)) continue;
     column.marginLeft -= left;
     column.marginRight -= right;
@@ -6728,6 +6751,27 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
       marginRight: column.marginRight,
     });
   }
+}
+
+/** The text next to a ruby column, the way `step` goes past the edges of
+ *  inline boxes that take no room, that `ruby-overhang` hangs an
+ *  annotation over; null where something else is there. */
+function textItemBeside(
+  items: readonly Item[],
+  at: number,
+  step: 1 | -1,
+): Extract<Item, { kind: 'text' }> | null {
+  for (let k = at + step; k >= 0 && k < items.length; k += step) {
+    const next = items[k];
+    if (next.kind === 'edge') {
+      if (next.width > 0) return null;
+      continue;
+    }
+    if (next.kind !== 'text') return null;
+    if (next.control || !next.run.text) continue;
+    return next;
+  }
+  return null;
 }
 
 /** How wide the space next to an item is, the way `step` goes in the

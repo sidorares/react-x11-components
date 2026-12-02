@@ -744,7 +744,11 @@ export function layoutGrid(
     // and flexible rows that would make it taller than its greatest height
     // are shared that height instead (CSS Grid 1, 12.7.1), as they are its
     // least where they would make it shorter
-    if (!own && fractionOf(rowDefs) > 0) {
+    // — where it has any: `fractionOf` comes to 1 for a grid with none, and
+    // a grid of `auto` rows was squeezed to its `max-height`, its items
+    // running past it, where every engine lets the rows hold their content
+    // (WPT's grid-track-ignores-max-size-001 and -002)
+    if (!own && rowDefs.some(flexibleTrack)) {
       const most = greatestHeight(box);
       let sum = rowGap * Math.max(0, heights.length - 1);
       for (const h of heights) sum += h;
@@ -2969,7 +2973,7 @@ export function leastAlong(box: Box, rows: boolean): number {
 
 /** A grid's greatest content height where it has one, a length or a
  *  percentage of a height; null for none. */
-function greatestHeight(box: Box): number | null {
+export function greatestHeight(box: Box): number | null {
   const style = box.style;
   if (style.maxHeight === 'none') return null;
   const px = resolveOrNull(style.maxHeight, box.percentHeightBase);
@@ -3056,6 +3060,12 @@ function fractionOf(defs: readonly GridTrack[]): number {
     if (typeof max === 'object' && 'fr' in max) sum += max.fr;
   }
   return sum || 1;
+}
+
+/** Whether a track's greatest size is a share of the free space (`fr`). */
+export function flexibleTrack(track: GridTrack): boolean {
+  const { max } = track;
+  return typeof max === 'object' && max !== null && 'fr' in max;
 }
 
 export function percentTrack(track: GridTrack): boolean {

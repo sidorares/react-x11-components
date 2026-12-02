@@ -829,6 +829,10 @@ function interpolateRatios(
 }
 
 const DISCRETE_RECORDS = new Set([
+  // `overflow-clip-margin`'s length goes over with its box, as every engine
+  // has it (WPT's css-overflow/overflow-no-interpolation, which passed while
+  // `getComputedStyle` read the property as nothing)
+  'overflowClipMargin',
   'gridRowStart',
   'gridRowEnd',
   'gridColumnStart',
@@ -879,6 +883,11 @@ const NOT_NEGATIVE = new Set([
   'rowGap',
   'flexGrow',
   'flexShrink',
+  // `contain-intrinsic-size` can be no less than nothing either (CSS
+  // Sizing 4, 5.1): it ran to -15px, which WPT's contain-intrinsic-size-
+  // interpolation saw once #2451 had the property compute
+  'containIntrinsicWidth',
+  'containIntrinsicHeight',
 ]);
 
 /**

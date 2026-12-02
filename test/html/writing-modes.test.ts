@@ -1148,6 +1148,40 @@ metric(
   },
 );
 
+metric(
+  "a combined cell at a vertical line's ends draws nothing of its text on its side past them",
+  async () => {
+    // the controls an override stands for make the line one with something
+    // on its side, which the clip that reaches past the line's ends draws;
+    // the cell there took what is past them with it, as a line of upright
+    // cells alone draws nothing on its side at all. What is past the line's
+    // end (its one cell, an em down) is compared, not the cell: an override
+    // may set its digits a fraction of a pixel apart from plain ones
+    const { result, node } = await render(
+      PAGE +
+        '<style>div{display:inline-block;vertical-align:top;' +
+        'writing-mode:vertical-rl;font:40px sans-serif;width:60px;' +
+        'height:60px}span{text-combine-upright:all}' +
+        '.o{direction:rtl;unicode-bidi:bidi-override}</style>' +
+        '<div id="a"><span class="o">1111</span></div>' +
+        '<div id="b"><span>1111</span></div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = el as unknown as DrawnNode;
+    const drawn = (id: string) => {
+      const r = rectOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: abs.x + r.x,
+        y: abs.y + r.y + 40,
+        width: r.width,
+        height: r.height - 40,
+      });
+    };
+    assert.strictEqual(bytesApart(await drawn('a'), await drawn('b')), 0);
+  },
+);
+
 /** The ink a document of one vertical element draws, about the box. */
 async function inkOf(
   source: string,

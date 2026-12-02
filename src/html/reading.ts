@@ -13,6 +13,19 @@
 import { GRID_TRACKS, PAINT_ORDER } from './layout/boxes.js';
 import type { Box } from './layout/boxes.js';
 import type { FocusStop } from './focus.js';
+import type { Element } from './dom.js';
+
+/** The elements whose boxes `inReadingOrder` last found to be reading flow
+ *  containers. */
+const READING_FLOW_CONTAINERS = new WeakSet<Element>();
+
+/** Whether an element's box was a reading flow container as the stops were
+ *  last put in their reading order: a slot whose parent is one is one of
+ *  its items, no scope of Tab's of its own (HTML 6.6.3, "focus navigation
+ *  scope owner"). */
+export function readingFlowContainer(el: Element): boolean {
+  return READING_FLOW_CONTAINERS.has(el);
+}
 
 /**
  * `stops`, each the focusable area of the box beside it in `boxes`, in the
@@ -31,6 +44,13 @@ export function inReadingOrder(
     if (order === undefined) {
       order = itemOrder(container);
       orders.set(container, order);
+      // and which elements are containers now, which Tab's scopes ask
+      // (`readingFlowContainer`)
+      const el = container.el;
+      if (el) {
+        if (order) READING_FLOW_CONTAINERS.add(el);
+        else READING_FLOW_CONTAINERS.delete(el);
+      }
     }
     return order;
   };

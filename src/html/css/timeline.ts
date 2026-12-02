@@ -44,6 +44,8 @@ import {
   animatedFields,
   propertyOfField,
   SPACING_PARTS,
+  POSITION_MIRRORS,
+  mirrorPositions,
   copyStyle,
   isInherited,
   transitionableFields,
@@ -1416,6 +1418,7 @@ export class AnimationTimeline {
     // a transition is an animation, and what it runs acts as `will-change`
     // names it (Web Animations 1, 5.6)
     if (out) out.willChange |= willChange;
+    if (out) mirrorPositions(out, after);
     return out ?? after;
   }
 
@@ -2309,7 +2312,9 @@ function transitionFields(list: Transitions): ReadonlyMap<string, number> {
         ? transitionableFields()
         : isCustom(name)
           ? [name]
-          : (animatedFields(name) ?? []).filter((f) => !SPACING_PARTS.has(f));
+          : (animatedFields(name) ?? []).filter(
+              (f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f),
+            );
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);

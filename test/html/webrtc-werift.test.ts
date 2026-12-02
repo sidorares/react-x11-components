@@ -243,6 +243,35 @@ test('a message the far side sends from its datachannel handler, ahead of its AC
   assert.equal(line('heard'), 'heard|open,meow');
 });
 
+test('an empty message counts no byte received, and the bytes before it stand', async () => {
+  // werift counts none from 0.29.0, where it had counted RFC 8831's one byte
+  // of padding, and the adapter's taking it back took one of hello's
+  const logs = await run(`
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.onicecandidate = function (e) { if (e.candidate) pc2.addIceCandidate(e.candidate); };
+    pc2.onicecandidate = function (e) { if (e.candidate) pc1.addIceCandidate(e.candidate); };
+    var dc1 = pc1.createDataChannel('count');
+    var got = [];
+    var all = new Promise(function (r) {
+      pc2.ondatachannel = function (e) {
+        e.channel.onmessage = function (m) { got.push(m.data); if (got.length === 2) r(); };
+      };
+    });
+    dc1.onopen = function () { dc1.send('hello'); dc1.send(''); };
+    await pc1.setLocalDescription(); await pc2.setRemoteDescription(pc1.localDescription);
+    await pc2.setLocalDescription(); await pc1.setRemoteDescription(pc2.localDescription);
+    await Promise.race([all, new Promise(function (r) { setTimeout(r, 8000); })]);
+    var stats = null;
+    (await pc2.getStats()).forEach(function (s) { if (s.type === 'data-channel') stats = s; });
+    log('received', JSON.stringify(got), stats && stats.messagesReceived, stats && stats.bytesReceived);
+    pc1.close(); pc2.close();
+  `);
+  assert.equal(
+    logs.find((l) => l.startsWith('received|')),
+    'received|["hello",""]|2|5',
+  );
+});
+
 test('a transport checks nothing before it has one of the peer’s candidates, and checks once it is handed one', async () => {
   const logs = await run(`
     var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();

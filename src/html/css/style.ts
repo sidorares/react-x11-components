@@ -12033,6 +12033,26 @@ export const SPACING_PARTS: ReadonlySet<string> = new Set([
   'wordSpacingFixed',
 ]);
 
+/** The first layer's position, which a style keeps beside the list of every
+ *  layer's (`backgroundPositions`): a transition runs on the list alone and
+ *  writes this from it (`mirrorPositions`), or a change of
+ *  `background-position-x` was two transitions and two `transitionend`s. */
+export const POSITION_MIRRORS: ReadonlySet<string> = new Set([
+  'backgroundPositionX',
+  'backgroundPositionY',
+]);
+
+/** The first layer's position written from the list a transition runs on
+ *  (`POSITION_MIRRORS`), where that list is not `after`'s. */
+export function mirrorPositions(
+  style: ComputedStyle,
+  after: ComputedStyle,
+): void {
+  const pairs = style.backgroundPositions;
+  if (pairs === after.backgroundPositions || !pairs.length) return;
+  [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
+}
+
 /**
  * The fields a transition of `all` may run on (CSS Transitions 1, 2.1):
  * every field a property `animatedFields` names sets, but what is no
@@ -12053,7 +12073,7 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   // and the passive record, whose offset properties run (`passive-mix.ts`)
   fields.add('passive');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
-  for (const field of SPACING_PARTS) {
+  for (const field of [...SPACING_PARTS, ...POSITION_MIRRORS]) {
     fields.delete(field as keyof ComputedStyle);
   }
   return (TRANSITIONABLE = fields);
@@ -12614,7 +12634,31 @@ function insetPart(
   }
 }
 
+/** One axis of each layer's position taken from another style, the other
+ *  axis of each kept, the two lists repeated to the longer as a
+ *  declaration of the axis repeats them (`background-position-x`). */
+function positionAxisPart(down: boolean): FieldPart {
+  return (style, from) => {
+    const own: [Len, Len][] = style.backgroundPositions ?? [
+      [style.backgroundPositionX, style.backgroundPositionY],
+    ];
+    const theirs: [Len, Len][] = from.backgroundPositions ?? [
+      [from.backgroundPositionX, from.backgroundPositionY],
+    ];
+    const pairs: [Len, Len][] = [];
+    for (let i = 0; i < Math.max(own.length, theirs.length); i += 1) {
+      const [x, y] = own[i % own.length];
+      const [fx, fy] = theirs[i % theirs.length];
+      pairs.push(down ? [x, fy] : [fx, y]);
+    }
+    [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
+    style.backgroundPositions = pairs;
+  };
+}
+
 const FIELD_PARTS = new Map<string, FieldPart>([
+  ['background-position-x', positionAxisPart(false)],
+  ['background-position-y', positionAxisPart(true)],
   ...CORNERS.map((name, i): [string, FieldPart] => [
     name,
     (style, from) =>
@@ -13132,6 +13176,18 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'background-size': ['backgroundSize', 'backgroundSizes'],
   'background-attachment': ['backgroundAttachment', 'backgroundAttachments'],
   'background-position': [
+    'backgroundPositionX',
+    'backgroundPositionY',
+    'backgroundPositions',
+  ],
+  // the whole field, for what animates it: a keyword takes one axis alone
+  // (`positionAxisPart`)
+  'background-position-x': [
+    'backgroundPositionX',
+    'backgroundPositionY',
+    'backgroundPositions',
+  ],
+  'background-position-y': [
     'backgroundPositionX',
     'backgroundPositionY',
     'backgroundPositions',

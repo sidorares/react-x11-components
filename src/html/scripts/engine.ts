@@ -118,6 +118,19 @@ export const taskClock = {
 const vm = await nodeModule<VmModule>('vm');
 const { types } = await nodeModule<UtilModule>('util');
 
+/** The runtime's promise hooks, where it has them: Node's `v8` does, and
+ *  Bun's has none. What tells a promise the page handled in its own
+ *  `unhandledrejection` (`ScriptEngine.rejected`). */
+interface PromiseHooksLike {
+  onInit(init: (promise: object, parent?: object) => void): () => void;
+}
+const promiseHooks = isBun()
+  ? null
+  : await nodeModule<{ promiseHooks?: PromiseHooksLike }>('v8').then(
+      (v8) => v8.promiseHooks ?? null,
+      () => null,
+    );
+
 /**
  * WebAssembly's JavaScript Promise Integration (`WebAssembly.Suspending`
  * and `WebAssembly.promising`), which Chrome and Firefox ship and Interop
@@ -2347,10 +2360,26 @@ export class ScriptEngine {
     } catch {
       return;
     }
-    if (typeof promise === 'object' && promise) {
-      this._outstanding.set(promise, reason);
+    // and outstanding only where it is still unhandled once the page has
+    // heard (HTML 8.1.6.3, "notify about rejected promises"): the runtime
+    // tells `rejectionHandled` of a promise the page's `unhandledrejection`
+    // handled all the same, and the page heard `rejectionhandled` of it.
+    // A handler made on it is a promise made from it, which the runtime's
+    // promise hooks see; with none, every promise told is outstanding
+    const watched = typeof promise === 'object' && promise ? promise : null;
+    let handled = false;
+    const stop =
+      watched && promiseHooks
+        ? promiseHooks.onInit((_made, parent) => {
+            if (parent === watched) handled = true;
+          })
+        : null;
+    try {
+      this.call('__rejected', null);
+    } finally {
+      stop?.();
     }
-    this.call('__rejected', null);
+    if (watched && !handled) this._outstanding.set(watched, reason);
   }
 
   /** The page's promises it was told were rejected unhandled, with their

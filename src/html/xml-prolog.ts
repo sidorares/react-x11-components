@@ -130,6 +130,10 @@ function htmlEntity(name: string): string {
   return value;
 }
 
+/** A document type declaration where it starts, with an internal subset
+ *  in brackets, whose declarations may hold a `>` (XML 1.0, 2.8). */
+const DOCTYPE_DECL = /<!DOCTYPE\s[^[>]*(?:\[[\s\S]*?\]\s*)?>/y;
+
 function wellFormedSyntax(text: string): boolean {
   const version = /^<\?xml\s+version\s*=\s*["']([^"']*)["']/.exec(text);
   if (version && !/^1\.\d+$/.test(version[1])) return false;
@@ -144,8 +148,14 @@ function wellFormedSyntax(text: string): boolean {
     else if (text.startsWith('<![CDATA[', open)) {
       end = text.indexOf(']]>', open) + 2;
     } else if (text.startsWith('<?', open)) end = text.indexOf('?>', open) + 1;
-    else if (text.startsWith('<!', open)) end = text.indexOf('>', open);
-    else {
+    else if (text.startsWith('<!', open)) {
+      // and past those, only the document type declaration, its internal
+      // subset and all: `<!CDATA[`, a section that does not start with
+      // `<![`, is no markup XML has (XML 1.0, 2.7 and 2.8)
+      DOCTYPE_DECL.lastIndex = open;
+      if (!DOCTYPE_DECL.test(text)) return false;
+      end = DOCTYPE_DECL.lastIndex - 1;
+    } else {
       end = open;
       let quote = '';
       for (; end < text.length; end += 1) {

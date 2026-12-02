@@ -1810,6 +1810,12 @@ before it, so GitHub's search box had a square corner, and `column-count:
 var(--missing)` left a box with a `column-width` no multicol container.
 **Anything new that keeps two longhands in one field joins `FIELD_PARTS`**,
 and `INHERIT_TARGETS` goes on naming the whole field, for what animates it.
+`background-position-x` and `-y` had a `case` and neither, so `inherit` went
+nowhere and no transition named them ran. And where a style keeps one value
+twice — the first layer's position beside the list of every layer's — a
+transition runs on one of them and writes the other from it
+(`POSITION_MIRRORS`, `mirrorPositions`), or one change is two transitions and
+two `transitionend`s.
 
 **It goes back by the name it was declared under, through
 `applyDeclaration`**, which reads a logical property and `all` as what they
@@ -2435,6 +2441,15 @@ what it made at once (`startPendingOf`), since no paint will.
 `content-visibility: auto` skipping a section off screen had cancelled
 every animation in it. **Anything new that ends what an element with no
 style in the tree runs asks `inSkipped` first.**
+
+**`content-visibility: auto` keeps an anchor a box outside it is placed
+by** (`anchorsFoundIn`, in `_relevantToUser`): each anchored box notes the
+elements its last placement found anchors in, any option it tried among
+them, and an element that holds one is relevant to the user while the box
+is outside it, as Blink has it. Skipped as it scrolled away, the anchor
+went, and the box with it. **Anything new that finds an anchor for a box
+goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
+holding that anchor is skipped from under it.
 
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
@@ -5427,7 +5442,11 @@ closes a way out a DOM binding opens by accident:
   promise closed its tab though the engine listened too. The engine takes
   the listeners already there off and hands them every rejection that is
   not a page's. A test needs no setting node:test's listener aside: that
-  it fails no test is the check.
+  it fails no test is the check. Its `rejectionHandled` is told of a promise
+  the page handled in its own `unhandledrejection` as much as of one handled
+  later, so **what is outstanding is what the page left unhandled through the
+  event** (`rejected`, over the runtime's promise hooks, which see the handler
+  as a promise made from it), or the page hears `rejectionhandled` of it.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
@@ -5738,7 +5757,12 @@ closes a way out a DOM binding opens by accident:
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
   otherwise yet: its tables, its body's height and its line heights are a
-  standards document's.
+  standards document's. A stylesheet a quirks document asks for says so
+  (`ResourceRequest.quirks`), since the network that judges a sheet's type
+  knows no document: one of the page's own origin is a sheet whatever its
+  type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a
+  host is to judge differently in quirks mode is said on the request the
+  same way.**
 - **A page's `location` is `[LegacyUnforgeable]`** (HTML 7.2.4): its members
   are own properties of the object, fixed in place, beside `valueOf` and
   `@@toPrimitive`, and the page holds a proxy over it whose prototype stays
@@ -6536,6 +6560,16 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+- **A frame's document in a realm of its own is shown before the page's
+  `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
+  frame's `load` in the page, then its `pageshow`, as every browser orders
+  them, and only then the page's own `load`, which the frame held. It is
+  completely loaded once `pageshow` is told, so a navigation its own
+  `pageshow` makes replaces its entry; anything that lets the page's `load`
+  go first has the page's `onload` navigate a frame still loading, which
+  replaces where every browser pushes. **Anything new that a frame's
+  document does as it finishes loading goes in `shown`**, before
+  `_frameDone`.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
@@ -6575,10 +6609,11 @@ closes a way out a DOM binding opens by accident:
   (`loadDelayed`, a form's submission). A frame sent on by its `src` is a
   push told up the same way (`_attributeStep`), but before its document has
   completely loaded, through its frame's `load` and its own `pageshow`
-  (`_framesLoading`, `frameShowing`), when it is a replace, as every browser
-  has it: **anything new that tells a frame's document has loaded keeps
-  `_framesLoading` true until its `load` is told**, or a page that sends a
-  frame on from its `onload` pushes an entry.
+  (`_framesLoading`, which `frameLoaded` leaves after `shown`), when it is a
+  replace, as every browser has it: **anything new that tells a frame's
+  document has loaded keeps `_framesLoading` true until its `pageshow` is
+  told**, or a page that sends a frame on from its `onload` pushes an
+  entry.
 - **A tab's session is the host's object, and the engine keeps it**
   (`HtmlSessionHistory`, `scripts/session.ts`). The page's realm holds a
   copy of every entry, its own and the other documents', and writes the
@@ -8045,7 +8080,12 @@ parser's trees is not true here. Nine things are load-bearing.
   An attribute's value is no name: `ATTRIBUTE` scanned one for `name =`, and a
   CSS 2.1 test's `<meta content="… paragraph = 50px … paragraph = 50px …">` read as
   a repeated attribute, which took the page. Anything new it refuses is tried on
-  the CSS 2.1 suite first, since a wrong refusal is an empty document.
+  the CSS 2.1 suite first, since a wrong refusal is an empty document. What
+  starts with `<!` is a comment, a CDATA section or the doctype, its internal
+  subset and all (`DOCTYPE_DECL`), and anything else is refused: `<!CDATA[`
+  passed, which `responseXML` reads now (WPT's
+  `xhr/responsexml-non-well-formed`). None of CSS 2.1's 10,501 `.xht` files
+  has any other.
 - **A drawing at the top is drawn in its window.** `svg:root` fills it, and
   `drawingCut` cuts it to its box, since the overflow went to the viewport
   (`propagateOverflow`). `SvgView` takes the viewport from `naturalWidth`, 300 by
@@ -9175,6 +9215,9 @@ the box (`showsReplacedOverflow`), border radius and all, and the ink goes
 as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
 replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
 a page's `overflow: visible` is cut all the same.
+Paint containment cuts the picture whatever its `overflow` (CSS Containment
+2, 3.4), so `showsReplacedOverflow` asks it, and a view transition's image
+asks `showsReplacedOverflow` as an `<img>` does.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk
