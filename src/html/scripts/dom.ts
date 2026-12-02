@@ -26114,8 +26114,12 @@ export function installDom(
       const c = text[i];
       if (c === '\\') i += 1;
       else if (c === '"' || c === "'") {
-        const end = text.indexOf(c, i + 1);
-        if (end < 0) return -1;
+        // to its closing quote, past what a backslash escapes
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        if (end >= text.length) return -1;
         i = end;
       } else if (c === '(' || c === '[') depth += 1;
       else if (c === ')' || c === ']') depth -= 1;
@@ -26579,16 +26583,65 @@ export function installDom(
     const v = text.replace(/\s+/g, '').toLowerCase();
     if (v === 'even') return '2n';
     if (v === 'odd') return '2n+1';
+    // each term an integer an engine holds, clamped to 32 bits as Chrome and
+    // WebKit clamp it (WPT's nth-child-large-anplusb-clamp)
+    const int = (n: number): number =>
+      Math.max(-2147483648, Math.min(2147483647, n));
     const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(v);
     if (m) {
-      const a =
-        m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : Number(m[1]);
-      const b = m[2] ? Number(m[2]) : 0;
+      const a = int(
+        m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : Number(m[1]),
+      );
+      const b = int(m[2] ? Number(m[2]) : 0);
       if (a === 0) return String(b);
       const an = a === 1 ? 'n' : a === -1 ? '-n' : `${a}n`;
       return b > 0 ? `${an}+${b}` : b < 0 ? `${an}${b}` : an;
     }
-    return /^[+-]?\d+$/.test(v) ? String(Number(v)) : null;
+    return /^[+-]?\d+$/.test(v) ? String(int(Number(v))) : null;
+  };
+  /** A selector's text with its comments made what they are, a separator
+   *  (CSS Syntax 3, 4.3.2), past strings. */
+  const withoutComments = (text: string): string => {
+    if (!text.includes('/*')) return text;
+    let out = '';
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (c === '\\') {
+        out += c + (text[i + 1] ?? '');
+        i += 1;
+      } else if (c === '"' || c === "'") {
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        out += text.slice(i, end + 1);
+        i = end;
+      } else if (c === '/' && text[i + 1] === '*') {
+        const close = text.indexOf('*/', i + 2);
+        out += ' ';
+        i = close < 0 ? text.length : close + 1;
+      } else out += c;
+    }
+    return out;
+  };
+  /** An attribute selector as CSSOM serializes it (6.6.4): its name, its
+   *  matcher and its value as a string in double quotes, and a case flag
+   *  after a space. One that reads as none is left as written. */
+  const attributeSelectorText = (text: string): string => {
+    const m =
+      /^\[\s*((?:[\w-]*|\*)\|(?!=))?\s*((?:[^\s~|^$*=\]\\]|\\.)+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^\s\]"'\\]|\\.)+)\s*([a-zA-Z])?\s*)?\]$/.exec(
+        text,
+      );
+    if (!m) return text;
+    const [, ns = '', name, matcher, value, flag] = m;
+    if (!matcher) return `[${ns}${name}]`;
+    const inner =
+      value[0] === '"'
+        ? value.slice(1, -1)
+        : value[0] === "'"
+          ? value.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')
+          : value;
+    return `[${ns}${name}${matcher}"${inner}"${flag ? ` ${flag.toLowerCase()}` : ''}]`;
   };
   /**
    * A selector as CSSOM serializes it (6.6.4): a type's namespace left off
@@ -26603,15 +26656,21 @@ export function installDom(
   const serializeSelector = (text: string, sheet: Any): string => {
     const ns = sheetNamespaces(sheet);
     const kept: string[] = [];
-    let v = text
+    const keep = (part: string): string => {
+      kept.push(part);
+      return `\u0000${kept.length - 1}\u0000`;
+    };
+    let v = withoutComments(text)
       .trim()
       .replace(
-        /\[[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|::view-transition-[\w-]+\([^()]*\)/gi,
-        (m) => {
-          // an attribute in no namespace written `[|a]` is `[a]`
-          kept.push(m.replace(/^\[\s*\|(?!=)/, '['));
-          return `\u0000${kept.length - 1}\u0000`;
-        },
+        /\[(?:[^\]"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|::view-transition-[\w-]+\([^()]*\)/gi,
+        (m) =>
+          keep(
+            m[0] === '['
+              ? // an attribute in no namespace written `[|a]` is `[a]`
+                attributeSelectorText(m.replace(/^\[\s*\|(?!=)/, '['))
+              : m,
+          ),
       );
     const start = '(^|[\\s>+~,(])';
     v = v.replace(
@@ -26638,13 +26697,22 @@ export function installDom(
         const [first, ...rest] = arg.split(/\s+of\s+/i);
         const canon = anPlusB(first);
         if (canon === null) return all;
-        return `:${name.toLowerCase()}(${canon}${rest.length ? ` of ${rest.join(' of ')}` : ''})`;
+        // kept from the combinators' spacing, whose `+` is none of them
+        return keep(
+          `:${name.toLowerCase()}(${canon}${rest.length ? ` of ${rest.join(' of ')}` : ''})`,
+        );
       },
     );
-    v = v.replace(
-      /:(lang|not|is|where|has|dir|host|host-context)\(\s*([^()]*?)\s*\)/gi,
-      (_, name: string, arg: string) => `:${name}(${arg})`,
-    );
+    // a combinator with a space either side and a list's comma with one
+    // after it, inside a pseudo-class as at the top (6.6.4), and no space
+    // just inside its brackets
+    v = v
+      .replace(/\s*(?<!\\)([>+~])\s*/g, ' $1 ')
+      .replace(/\s*(?<!\\),\s*/g, ', ')
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+      .trim();
     return v.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]);
   };
   /** A selector list's selectors, at the commas no bracket or string
@@ -26749,7 +26817,7 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = str(v).trim();
+      const given = withoutComments(str(v)).trim();
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type
       if (!given || /[{};]/.test(given) || /(^|[\s>+~,])-?\d/.test(given)) {
@@ -37721,8 +37789,10 @@ export function installDom(
       if (this.readyState !== 4) return null;
       return this._responseObject(() => {
         if (type === 'json') {
+          // parsed from its bytes as UTF-8 whatever its charset says, a
+          // UTF-8 byte order mark dropped (XHR 3.6.9, "JSON response")
           try {
-            return JSON.parse(this._text);
+            return JSON.parse(new TextDecoder().decode(this._raw));
           } catch {
             return null;
           }
@@ -37746,6 +37816,16 @@ export function installDom(
      *  is UTF-8. `replacement` is no `TextDecoder`'s, so this is the host's
      *  wherever a label is given. */
     _decode(bytes: Uint8Array): string {
+      // a byte order mark wins (Encoding's "decode"), and is no text
+      const bom =
+        bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+          ? 'utf-8'
+          : bytes[0] === 0xfe && bytes[1] === 0xff
+            ? 'utf-16be'
+            : bytes[0] === 0xff && bytes[1] === 0xfe
+              ? 'utf-16le'
+              : null;
+      if (bom) return new TextDecoder(bom).decode(bytes);
       const named = (type: Any): string | undefined =>
         /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type ?? '')?.[1];
       // an override that is no MIME type says nothing of its charset
@@ -37754,9 +37834,33 @@ export function installDom(
         : null;
       const charset =
         named(override) ?? named(this._response?.headers.get('content-type'));
-      if (!charset) return new TextDecoder().decode(bytes);
+      // where none is named, an XML body says its own in its declaration
+      // for `responseText` and a document, and an HTML one in a `<meta>`
+      // for a document alone (XHR 3.6.9, "text response" and "document
+      // response")
+      let sniff = '';
+      if (
+        !charset &&
+        (this._responseType === '' || this._responseType === 'document')
+      ) {
+        const mime = this._finalMime();
+        if (
+          mime.subtype.endsWith('+xml') ||
+          (mime.subtype === 'xml' &&
+            (mime.type === 'text' || mime.type === 'application'))
+        ) {
+          sniff = 'xml';
+        } else if (
+          this._responseType === 'document' &&
+          mime.type === 'text' &&
+          mime.subtype === 'html'
+        ) {
+          sniff = 'html';
+        }
+      }
+      if (!charset && !sniff) return new TextDecoder().decode(bytes);
       return String(
-        call('decodeResponse', base64OfBytes(bytes), charset),
+        call('decodeResponse', base64OfBytes(bytes), charset ?? '', sniff),
       ).slice(1);
     }
     get responseXML(): Any {
