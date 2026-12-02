@@ -9816,7 +9816,11 @@ window's alone (`liftableBox`'s `within`): in a parent's layer it would be
 seen in the parent's plane, which a perspective outside the parent does not
 move with. A box that shows its back under `backface-visibility: hidden` in
 any frame stays the document's, since a layer draws the back the document
-leaves undrawn. And the boxes a tree turns out of the plane are found by a
+leaves undrawn. So does a box that holds a 3D rendering context or is
+sorted in one (`preserves3d`, `threeDParent`): a layer is a flat picture of
+the box turned whole, which sorts nothing by depth and hides no back its
+turn shows, and a card whose `preserve-3d` box turned round on one showed
+its front mirrored. And the boxes a tree turns out of the plane are found by a
 walk, once a tree and only where the builder saw one (`BoxTree.tilted`);
 a restyle in place that turns a box in or out sets the flag and drops what
 was found (`_tiltedKept`). **Anything new that can turn a box out of the
