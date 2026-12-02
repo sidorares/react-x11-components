@@ -3405,6 +3405,38 @@ metric(
   },
 );
 
+test("a least or a greatest height of stretch is what an item's margins leave of its line or its grid area, once that is sized", async () => {
+  // CSS Sizing 4, 6.1: `stretch` is of the room the item is in. Along a row
+  // that is its line, which a box with no height sizes only from its items,
+  // and a line of a box that wraps, which may be taller than the box: Yoga
+  // was told the box's height where it had one and nothing where it did
+  // not. And in a grid, an `auto` row the grid stretched to its height,
+  // which the item was laid out before (WPT's
+  // css-sizing/stretch/stretch-min-block-size-001,
+  // keyword-sizes-on-flex-item-001)
+  const item = (id: string, style: string) =>
+    `<div id="${id}" style="margin:2px 0 3px;width:20px;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;width:100px;max-height:100px">' +
+      item('least', 'height:0;min-height:stretch') +
+      item('most', 'height:500px;max-height:stretch') +
+      '</div>' +
+      '<div style="display:flex;flex-flow:row wrap;width:40px;height:50px">' +
+      item('line', 'height:0;min-height:stretch') +
+      '<div style="height:60px"></div></div>' +
+      '<div style="display:grid;width:40px;height:50px">' +
+      item('area', 'height:0;min-height:stretch') +
+      '</div>',
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(height('least'), 95, 'of the box the line came to');
+  assert.strictEqual(height('most'), 95);
+  assert.strictEqual(height('line'), 55, 'of the line, past the box');
+  assert.strictEqual(height('area'), 45, 'of the row the grid stretched');
+});
+
 test('a flex item with a ratio sizes across its line from its size along it', async () => {
   const { el } = await renderWithBytes(
     '<style>body{margin:0}</style>' +
