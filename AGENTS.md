@@ -2294,9 +2294,19 @@ focus, and all the document draws has the root for that, after the page's
 `mousedown` since 2.56.3. So a `button.focus()` in the handler lasted until
 the handler returned. A browser keeps the focus where the nearest focusable
 area around the press has it. The blur is told a microtask later, so one put
-right here is one the page never hears. **Nothing else about a press on what
-the document draws focuses it**, as a click focuses a `<button>` in Chrome and
-does not in Safari: the page's `mousedown` is the way in.
+right here is one the page never hears. **And the nearest focusable area
+around a press takes the focus where it does not have it**, as `mousedown`'s
+default action gives it in every engine, a `<button>` as Chrome and Firefox
+focus one: a stop takes no press, and is mounted for a few areas alone, so a
+click on a `tabindex` element focused nothing, and WPT's focus-visible tests
+waited for a `focus` that never came. A press lights no ring, but on what
+takes the keys typed in it, and a press that moves no focus keeps the ring as
+it was. **A script's focus is ringed unless the last focus the user moved was
+a press's on what takes the focus** (`pressFocused`, `pressedNothing`): a
+press on the page's text focuses nothing, and one after it is ringed, as all
+three engines ring it. A key typed while something has the focus rings it
+(Selectors 4, 9.4). A palette widget that keeps its focus to itself, a
+`<Button>` or a `<meter>`, is pressed and told of nothing here.
 
 **An option's `selected` attribute is its selectedness, and its default is
 kept aside** (`SELECTED_DEFAULTS`, `SELECTED_DIRTY`, `setSelectedness`,

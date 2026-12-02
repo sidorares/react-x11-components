@@ -2207,17 +2207,30 @@ function documentInteraction(
     // has it, which a page's `mousedown` may just have done: a button that
     // focuses itself there lost the focus again as the handler returned. Told
     // a microtask later, a blur put right here is one the page never hears.
+    // And it gives the focus to that area where it does not have it, as
+    // `mousedown`'s default action does in every engine: a stop is mounted
+    // for a few areas alone, and takes no press, so a click on a `tabindex`
+    // element focused nothing. A press lights no ring on it
+    // (`userInput('pointer')`), but where it takes the keys typed in it.
     pressLanded(at) {
       const now = live.current;
-      const held = view.current?.focusedElement;
-      if (!now || !held) return;
+      if (!now) return;
+      const held = view.current?.focusedElement ?? null;
       for (let el = at; el; el = flatParentOf(el)) {
         if (el === held) {
+          // and its ring as it was: a press that moves no focus changes
+          // nothing of whether it shows
+          const shows = !!view.current?.focusShows;
           this.focus(el);
+          if (shows) view.current?.setFocus(el, true);
           return;
         }
-        if (focusableElement(el)) break;
+        if (focusableElement(el)) {
+          if (this.focus(el)) return;
+          break;
+        }
       }
+      now.forms.pressedNothing();
       // and a focus owed to something else is not what the press wanted
       if (now.forms.owed()) now.forms.letGo();
     },
