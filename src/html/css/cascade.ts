@@ -7664,7 +7664,9 @@ export class Cascade {
       if (inner && !shadow) return true;
       const host = inner
         ? this._hostTest(own.host)
-        : this._matcherIn(part.host, shadow);
+        : subject.scope
+          ? this._scopedHost(subject, part.host)
+          : this._matcherIn(part.host, shadow);
       const el = part.after ? this._compile(`*${part.after}`) : null;
       if (!host || (part.after && !el)) return true;
       rules.parts.push({
@@ -7921,7 +7923,32 @@ export class Cascade {
         continue;
       }
       matched?.push(r.id);
-      pushRule(out, r.rule, Origin.Author, tree.depth, tree.root);
+      // a scoped rule's proximity, which its host's match has just said
+      const proximity = r.rule.scope ? SCOPE_PROXIMITY : Infinity;
+      pushRule(out, r.rule, Origin.Author, tree.depth, tree.root, proximity);
+    }
+  }
+
+  /**
+   * The host compound of a scoped `::part()` rule, `:scope::part(a)`,
+   * compiled as the rule's selector is (`compileRule`): from the roots of
+   * its scope, so that its `:scope` is the root and not the document's.
+   * Null where it cannot compile.
+   */
+  private _scopedHost(
+    rule: StyleRule,
+    host: string,
+  ): ((el: Element) => boolean) | null {
+    try {
+      return compileRule(
+        { ...rule, selector: host },
+        this._adapter,
+        this._pseudos,
+        false,
+        this.xml,
+      );
+    } catch {
+      return null;
     }
   }
 
