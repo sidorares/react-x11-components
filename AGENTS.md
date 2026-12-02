@@ -9189,6 +9189,9 @@ the box (`showsReplacedOverflow`), border radius and all, and the ink goes
 as far (`replacedOverflow`, in `boundsOf`). So **anything new that draws a
 replaced box's picture asks `showsReplacedOverflow` before it cuts it**, or
 a page's `overflow: visible` is cut all the same.
+Paint containment cuts the picture whatever its `overflow` (CSS Containment
+2, 3.4), so `showsReplacedOverflow` asks it, and a view transition's image
+asks `showsReplacedOverflow` as an `<img>` does.
 
 **An image is drawn through `draw-image.ts`, which cuts a draw X cannot
 carry.** A request has sixteen bits for a place and for a size, and ntk

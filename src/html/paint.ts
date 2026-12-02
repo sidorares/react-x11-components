@@ -17984,9 +17984,15 @@ const METER_VALUES = {
 
 /** Whether a replaced box shows what its picture draws past its content
  *  box: `overflow: visible` both ways, over the sheet's `overflow: clip`
- *  for the replaced elements, as Blink's and WebKit's sheets have it. */
+ *  for the replaced elements, as Blink's and WebKit's sheets have it, and
+ *  no paint containment, which cuts it at the overflow clip edge as it
+ *  cuts what any box holds (CSS Containment 2, 3.4). */
 function showsReplacedOverflow(box: Box): boolean {
-  return box.style.overflowX === 'visible' && box.style.overflowY === 'visible';
+  return (
+    box.style.overflowX === 'visible' &&
+    box.style.overflowY === 'visible' &&
+    !contained(box, CONTAIN_PAINT)
+  );
 }
 
 /** Where a picture that shows its overflow draws past its box
@@ -18191,9 +18197,7 @@ function paintTransitionImage(
     at.y = y;
   }
   const style = box.style;
-  const clips =
-    (style.overflowX !== 'visible' || style.overflowY !== 'visible') &&
-    !!ctx.save;
+  const clips = !showsReplacedOverflow(box) && !!ctx.save;
   // the whole edge, its corners and all: what the picture draws past the
   // box is in no bounds of the box's, which `squaredFor` reads
   const pushed = clips && pushEdgeClip(ctx, clipEdge(box, options));
