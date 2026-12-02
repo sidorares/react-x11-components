@@ -12,7 +12,7 @@ import { act, cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, pixelsIn, scriptedPage } from './harness.js';
+import { FONTS, pixelsIn, renderScrolled, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -244,6 +244,56 @@ test('an element a live transition captured as its new state stays flattened onc
   await page.until('ready');
   assert.equal(await colourAt(page, 2, 2), '#00ff00');
   page.result.unmount();
+});
+
+test("the root's new image is the viewport and no more, where a group moved off it would show what the document draws below", async () => {
+  // the snapshot containing block is the viewport, and the document drawn
+  // past it is in no image (CSS View Transitions 1, 7.4; WPT's
+  // content-with-clip-root): moved up half the viewport, the root's group
+  // shows the bottom half of the viewport, and below it nothing of the blue
+  // past the viewport's end
+  const logs: string[] = [];
+  const { result } = await renderScrolled(
+    `<!doctype html><html><head><style>
+       body { margin: 0 }
+       div { width: 50px; height: 100px }
+       ::view-transition-group(root) { animation-duration: 300s;
+         top: -50px; bottom: 50px }
+       ::view-transition-old(root) { animation: unset; opacity: 0; height: 100% }
+       ::view-transition-new(root) { animation: unset; opacity: 1; height: 100% }
+     </style></head><body>
+     <div style="background: #00ff00"></div><div style="background: #0000ff"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () { console.log('ready'); });
+         });
+       };
+     </script></body></html>`,
+    100,
+    200,
+    {
+      scripts: { log: (_level: string, text: string) => void logs.push(text) },
+    },
+  );
+  for (let i = 0; i < 200 && !logs.includes('ready'); i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.ok(logs.includes('ready'), logs.join('\n'));
+  for (let i = 0; i < 5; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  const at = async (x: number, y: number) => {
+    const d = await pixelsIn(result.ctx, { x, y, width: 1, height: 1 });
+    return (
+      '#' +
+      [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('')
+    );
+  };
+  // the image's lower half, at the viewport's top
+  assert.equal(await at(20, 25), '#00ff00');
+  // and under it none of the blue below the viewport
+  assert.notEqual(await at(20, 75), '#0000ff');
 });
 
 test("a frame's view transition lets what is under the frame show where its document draws nothing", async () => {
