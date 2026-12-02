@@ -19076,6 +19076,9 @@ test('a ::highlight() selector matches no element, is a syntax error where it is
       'r.push(document.querySelector("::highlight(foo)"), d.matches(".a::highlight(foo)"),' +
       ' document.querySelector("::highlight(foo), .a") === d, d.closest("::highlight(foo)"));' +
       'try { document.querySelector(":not(::highlight(foo))"); } catch (e) { r.push(e.name); }' +
+      // a pseudo-element after one is no selector, which a query let go of
+      // as one that ends in a pseudo-element and matches nothing
+      'try { document.querySelector("::highlight(foo)::after"); r.push("taken"); } catch (e) { r.push(e.name); }' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
@@ -19092,6 +19095,7 @@ test('a ::highlight() selector matches no element, is a syntax error where it is
       'false',
       'true',
       '',
+      'SyntaxError',
       'SyntaxError',
     ].join('|'),
     doc.logs.join('\n'),
