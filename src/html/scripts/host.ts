@@ -63,8 +63,10 @@ import {
   adoptEncodings,
   decodeInEncoding,
   encodingOf,
+  metaEncoding,
   outputEncoding,
   sniffEncoding,
+  xmlEncoding,
   sniffXmlEncoding,
 } from '../encoding.js';
 import * as DomUtils from 'domutils';
@@ -10821,12 +10823,20 @@ export class DomHost {
         return this._urlPattern(text(a), text(b));
       case 'textDecode':
         return this._textDecode(Number(a), text(b), text(c), Number(d));
-      case 'decodeResponse':
-        // marked, as `_textDecode`'s is
-        return `=${decodeInEncoding(
-          new Uint8Array(Buffer.from(text(a), 'base64')),
-          text(b),
-        )}`;
+      case 'decodeResponse': {
+        // by the charset it was handed, else what the bytes say of their
+        // own where `c` asks: an XML declaration's, or a `<meta>`'s in the
+        // first kilobyte (XHR 3.6.9), else UTF-8; marked, as `_textDecode`'s
+        // is
+        const bytes = new Uint8Array(Buffer.from(text(a), 'base64'));
+        const sniffed =
+          text(c) === 'xml'
+            ? xmlEncoding(bytes)
+            : text(c) === 'html'
+              ? metaEncoding(bytes)
+              : null;
+        return `=${decodeInEncoding(bytes, text(b) || sniffed)}`;
+      }
       case 'formEncoding':
         return formEncoding(this._element(a), this._encodingOf(this.document));
       case 'formQuery':
