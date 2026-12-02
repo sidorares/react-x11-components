@@ -17800,6 +17800,33 @@ test('a frame element has its document and its window, as an iframe has, outside
   assert.equal(doc.text('out'), 'true about:blank  ');
 });
 
+test('blur() takes the focus from a button, a box and a radio whose widget has it, whatever its blur listener makes of it', async () => {
+  // WPT's focus-dynamic-type-change-on-blur: core's own button, box and
+  // radio keep their focus to themselves, and one left holding it after
+  // blur() answered for the element, and matched :focus
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], types = ["button", "checkbox", "submit", "radio", "file"];' +
+      'function next() { var t = types.shift();' +
+      '  if (!t) { document.getElementById("out").textContent = r.join(" "); return; }' +
+      '  var i = document.createElement("input"); i.type = t; document.body.appendChild(i);' +
+      '  i.focus();' +
+      // the radio keeps its type, and lets the focus go all the same
+      '  if (t !== "radio") i.addEventListener("blur", function () { i.type = "text"; });' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    var had = document.activeElement === i; i.blur();' +
+      '    r.push(t + ":" + had + ":" + document.activeElement.tagName + ":" + i.matches(":focus"));' +
+      '    i.remove(); next(); }); }); }' +
+      'next();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'button:true:BODY:false checkbox:true:BODY:false submit:true:BODY:false ' +
+      'radio:true:BODY:false file:true:BODY:false',
+  );
+});
+
 test('a link and window.open aimed at a frame are the frame’s navigations, which its window hears from before its first document loads', async () => {
   const doc = await hosted(
     '<iframe name="side" src="blank.html"></iframe>' +
