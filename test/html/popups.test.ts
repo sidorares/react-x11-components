@@ -1449,6 +1449,10 @@ test("a worker's clients.openWindow is a tab with no opener, whatever a page's w
  * with what the facade calls replaced, it looks through every object those
  * show it for the victim's global, and reads what it finds. `reach` is the
  * expression for the window, and the facade is walked through what crosses.
+ * What it says first is whether the facade handed the page's replaced
+ * methods anything: its own maps are its own (`installDom`'s `Map`), so a
+ * reach the facade follows through maps alone, a frame's `parent`, hands
+ * them nothing and says false, and one through a `WeakMap` says true.
  */
 const STEAL = (reach: string, say: string): string => `
   const target = ${reach};
@@ -1567,7 +1571,9 @@ test('another origin is a number: a frame gets nothing of its page, whatever it 
     { [`${PROVIDER}side`]: page(STEAL('parent', 'console.log')) },
     { popups: { unblocked: true } },
   );
-  assert.equal(await s.until(`[frame ${PROVIDER}side] attacked`), 'true []');
+  // the facade reaches the page through its own maps, which the frame's
+  // replaced methods never see
+  assert.equal(await s.until(`[frame ${PROVIDER}side] attacked`), 'false []');
   assert.ok(!s.logs.some((l) => l.includes('victim-')), s.logs.join('\n'));
 });
 
@@ -1662,7 +1668,7 @@ test('document.domain set by the frame alone leaves its page a number, whatever 
     },
     { popups: { unblocked: true } },
   );
-  assert.equal(await s.until(`[frame ${SUB}side] attacked`), 'true []');
+  assert.equal(await s.until(`[frame ${SUB}side] attacked`), 'false []');
   assert.ok(!s.logs.some((l) => l.includes('victim-')), s.logs.join('\n'));
 });
 
@@ -1685,7 +1691,7 @@ test('document.domain set by both hands the frame its page: the search that find
     { popups: { unblocked: true } },
   );
   const found = await s.until(`[frame ${SUB}side] attacked`);
-  assert.match(found, /^true \[.*plain:global.*\]$/, found);
+  assert.match(found, /^false \[.*plain:global.*\]$/, found);
 });
 
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {
