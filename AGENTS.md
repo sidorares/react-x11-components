@@ -3568,6 +3568,17 @@ css-select fixes fb55/css-select#1928 delete `insideHas`, and when releases
 have fixed both fb55/css-select#1930 and fb55/css-select#1931 delete
 `compileHoisted`, as "Vendored from core" has it for a copy.
 
+**What `:is()` and `:where()` forgive is taken out of them where a selector
+does not compile as written** (`forgivenSelector`, `css/forgiving.ts`;
+Selectors 4, 4.2): each entry that compiles on its own stays, and one left
+with none matches nothing, in the cascade (`compileSelector`) as in a page's
+query (`_query`). Only a selector that fails is rewritten, so one that
+compiles costs nothing more. A `:has()` inside a `:has()` is no selector
+(14.1), refused in `rawSelectors` and `sheetInsert`, and dropped where an
+`:is()` or a `:where()` holds it. A page's query is closed where it ends open
+(`closedSelector`, CSS Syntax 3, 4.3), and its `&` is `:scope`, before
+anything reads it.
+
 **A matcher that outlives a change is told to keep no answers.** css-select
 keeps them by default for as long as a matcher lives, and not only for a
 `:has()`: a descendant combinator after an `:is()` or a `:not()` with a

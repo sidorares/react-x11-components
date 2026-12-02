@@ -334,6 +334,44 @@ test('a grouping rule takes rules in and gives them up, and the page is styled b
   ]);
 });
 
+test("a page's selector is closed where it ends open, its & is :scope, :is() and :where() forgive what they hold, and a :has() holds no :has()", async () => {
+  // CSS Syntax 3, 4.3, CSS Nesting 1, 2 and Selectors 4, 4.2 and 14.1
+  // (WPT's missing-right-token, unclosed-constructs, top-level-is-scope,
+  // forgiving-selector-list-comma-in-block, is-where-error-recovery and
+  // parse-has-disallow-nesting-has-inside-has)
+  const out = await inPage(
+    '<style>:is(:total-nonsense, #d) { color: rgb(0, 0, 255) }' +
+      ' .x:has(.y:has(.z)) { color: rgb(255, 0, 0) }</style>' +
+      '<div id="d" class="x" data-a="b"><p class="y"><i class="z">i</i></p>' +
+      '<span class="m">m</span></div>',
+    `var d = document.getElementById('d');
+     var r = [];
+     r.push(document.querySelector('div[data-a="b"').id);
+     r.push(document.querySelectorAll(':nth-child(1').length > 0);
+     r.push(d.querySelectorAll('& > .m').length);
+     r.push(d.matches(':is(:unknown(1, .x), #d)'));
+     r.push(d.matches(':where(.x[a, .b, #d])'));
+     try { document.querySelector('.x:has(.y:has(.z))'); r.push('none thrown'); }
+     catch (e) { r.push(e.name); }
+     r.push(document.documentElement.matches(':has(:is(:has(*)))'));
+     r.push(getComputedStyle(d).color);
+     try { document.styleSheets[0].insertRule('.a:has(.b:has(.c)) {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'd',
+    true,
+    1,
+    true,
+    false,
+    'SyntaxError',
+    false,
+    'rgb(0, 0, 255)',
+    'SyntaxError',
+  ]);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)
