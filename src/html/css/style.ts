@@ -14047,7 +14047,7 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return true;
+  return sameComputedOverflow(a, b);
 }
 
 /** `scroll-snap-type`: `none`, or an axis and maybe a strictness;
@@ -14308,6 +14308,28 @@ export function keepComputedOverflow(
   y: ComputedStyle['overflowY'],
 ): void {
   OVERFLOW_AS_COMPUTED.set(style, [x, y]);
+}
+
+/**
+ * Whether two styles' `overflow` computed alike, what went to the viewport
+ * included. A root's and a body's fields hold `visible` once their value
+ * went to the viewport (`propagateOverflow`), and `clip` beside an axis
+ * that scrolls holds `hidden` (`settleOverflow`), so their fields alone
+ * take `html { overflow: scroll }` for `visible`: a sheet that came after a
+ * head's scripts kept the `<html>`'s old style, and the viewport scrolled
+ * and `scrollingElement` answered as though it had never come. What went
+ * to the viewport is kept exactly where this is (`keepComputedOverflow`),
+ * so this one comparison holds both. **Anything that asks whether a style
+ * came out as it was asks this beside its fields**, as `sameStyle` and
+ * `hoverChange` do.
+ */
+export function sameComputedOverflow(
+  a: ComputedStyle,
+  b: ComputedStyle,
+): boolean {
+  const [ax, ay] = computedOverflowOf(a);
+  const [bx, by] = computedOverflowOf(b);
+  return ax === bx && ay === by;
 }
 
 /** A style's `overflow` as it computed, before any of it went to the

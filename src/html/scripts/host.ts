@@ -178,6 +178,7 @@ import {
   keepQuirks,
   setQuirksDocument,
   styleIsCss,
+  markMove,
 } from '../dom.js';
 import {
   canonicalHighlights,
@@ -3175,6 +3176,9 @@ export class DomShared {
   readonly checkedDefaults = new WeakMap<Element, string | null>();
   readonly frameLoads = new WeakMap<Element, number>();
   readonly frameAt = new WeakMap<Element, string>();
+  /** The address a frame's document came from, where `setFrameLocation`
+   *  has moved its frame's `location` since (`frameAddressOf`). */
+  readonly frameCameFrom = new WeakMap<Document, string>();
   readonly frameSent = new WeakMap<Element, string | null>();
   readonly written = new WeakMap<Element, ChildNode>();
   readonly sheets = new WeakMap<Element, SheetState>();
@@ -4537,9 +4541,19 @@ export class DomHost {
   }
 
   /** The address a frame's document came from, `about:srcdoc` for a
-   *  `srcdoc` one, where `frames` hands its base; null for none. */
+   *  `srcdoc` one, where `frames` hands its base; null for none. Where
+   *  its document came from and not where its `location` is now: a
+   *  `document.open()` or a `pushState` moves the one and keeps the
+   *  document's policy container (HTML 8.4.2; 7.4.4), so a written
+   *  `about:blank` that takes a realm of its own still has its parent's
+   *  policies, `upgrade-insecure-requests` and `script-src` among them. */
   frameAddressOf(frame: Element): string | null {
-    return this._frameAt.get(frame) ?? null;
+    const doc = this._frames.get(frame);
+    return (
+      (doc && this._s.frameCameFrom.get(doc)) ??
+      this._frameAt.get(frame) ??
+      null
+    );
   }
 
   frames(): FrameShown[] {
@@ -8978,6 +8992,12 @@ export class DomHost {
             "A frame's history stays in its origin.",
           );
         }
+        // what the document came from stays what it came from
+        // (`frameAddressOf`)
+        const doc = this._frames.get(frame);
+        if (doc && !this._s.frameCameFrom.has(doc)) {
+          this._s.frameCameFrom.set(doc, at);
+        }
         this._frameAt.set(frame, to);
         return null;
       }
@@ -12100,14 +12120,17 @@ export class DomHost {
     previous: AnyNode | null,
     next: AnyNode | null,
   ): void {
-    this._tell(parent, {
+    const change: HtmlChange = {
       type: 'childList',
       target: parent,
       addedNodes: added,
       removedNodes: removed,
       previousSibling: previous,
       nextSibling: next,
-    });
+    };
+    // what a move takes out keeps its transitions and animations
+    if (this._moving) markMove(change);
+    this._tell(parent, change);
     if (removed.length) {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();

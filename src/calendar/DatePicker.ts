@@ -14,7 +14,6 @@ import type {
 import { XK_DOWN, XK_ESCAPE, XK_RETURN, XK_UP } from 'react-x11/keysyms';
 
 import { hx } from '../internal/hx.js';
-import { useDismissOnWindowBlur } from '../internal/widget.js';
 import type { WidgetChangeEvent } from '../internal/widget.js';
 import {
   CALENDAR_HEIGHT,
@@ -204,7 +203,6 @@ export function DatePicker(props: DatePickerProps): ReactElement {
   // anything moves it, and shut it when the window itself loses focus (the
   // trigger keeps its focus, so its own onBlur never hears about that)
   useAnchorTracking(triggerRef, open, anchorOptions, setAnchor, close);
-  useDismissOnWindowBlur(triggerRef, open, close);
 
   const handleChange = (ev: WidgetChangeEvent<unknown>): void => {
     if (value === undefined) setOwnValue(ev.value);

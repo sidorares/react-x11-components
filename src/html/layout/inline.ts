@@ -8575,21 +8575,82 @@ function uprightItems(
     ) {
       continue;
     }
-    if (style.textCombineUpright !== 'none' && item.run.text) {
+    const combine = style.textCombineUpright;
+    if (combine === 'all' && item.run.text) {
       items[i] = combinedItem(item, fonts, fontOf(style));
       continue;
     }
-    if (style.textOrientation === 'sideways') continue;
-    const pieces = uprightPieces(
-      item,
-      style.textOrientation === 'upright',
-      fonts,
-      fontOf(style),
-    );
+    const digits =
+      combine === 'none' ? null : digitPieces(item, Number(combine.slice(7)));
+    if (digits) {
+      const out: Item[] = [];
+      for (const piece of digits) {
+        if (piece.combined) {
+          out.push(combinedItem(piece.item, fonts, fontOf(style)));
+        } else {
+          out.push(...(orientedPieces(piece.item, fonts) ?? [piece.item]));
+        }
+      }
+      items.splice(i, 1, ...out);
+      i += out.length - 1;
+      continue;
+    }
+    const pieces = orientedPieces(item, fonts);
     if (!pieces) continue;
     items.splice(i, 1, ...pieces);
     i += pieces.length - 1;
   }
+}
+
+/** A text item of a vertical line cut where `text-orientation` sets its
+ *  characters upright, or null where it sets none (`uprightPieces`). */
+function orientedPieces(
+  item: Extract<Item, { kind: 'text' }>,
+  fonts: FontsLike,
+): Extract<Item, { kind: 'text' }>[] | null {
+  const style = item.box.style;
+  if (style.textOrientation === 'sideways') return null;
+  return uprightPieces(
+    item,
+    style.textOrientation === 'upright',
+    fonts,
+    fontOf(style),
+  );
+}
+
+/**
+ * A text item under `text-combine-upright: digits <n>` cut at the runs of
+ * ASCII digits it combines (CSS Writing Modes 4, 9.1): each run of no more
+ * than `n` of them, the rest left to be set as any text is. A run of more
+ * digits than that is not combined at all, nor any of it: `123` under
+ * `digits 2` is three digits down the line. Null where it combines none.
+ */
+function digitPieces(
+  item: Extract<Item, { kind: 'text' }>,
+  most: number,
+): { item: Extract<Item, { kind: 'text' }>; combined: boolean }[] | null {
+  const text = item.run.text;
+  const pieces: { item: Extract<Item, { kind: 'text' }>; combined: boolean }[] =
+    [];
+  let from = 0;
+  const cut = (to: number, combined: boolean): void => {
+    if (to === from) return;
+    const run: TextRun = { ...item.run, text: text.slice(from, to) };
+    pieces.push({
+      item: { ...item, run, start: item.start + from, length: to - from },
+      combined,
+    });
+    from = to;
+  };
+  let any = false;
+  for (const match of text.matchAll(/[0-9]+/g)) {
+    if (match[0].length > most) continue;
+    cut(match.index, false);
+    cut(match.index + match[0].length, true);
+    any = true;
+  }
+  cut(text.length, false);
+  return any ? pieces : null;
 }
 
 /**

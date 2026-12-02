@@ -23,6 +23,7 @@ import {
   transitionableFields,
 } from '../../src/html/css/style.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
+import { markMove } from '../../src/html/dom.js';
 import { animationClock } from '../../src/html/node.js';
 import { stacksLayers } from '../../src/html/paint.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -1212,6 +1213,49 @@ test('an element taken out of the document and put back, and a ::before that com
   doc.el.touchDocument();
   await doc.at(240);
   assert.strictEqual(doc.clock.pending, false, 'nothing left to run');
+});
+
+test('an element moved by a move keeps its transition running where it is put', async (t) => {
+  // DOM 4.2.3, "move" (`moveBefore`): no removing steps, so nothing is
+  // cancelled; what a removal and an insertion do is the test above
+  const doc = await holding(
+    t,
+    '<style>.t { margin-left: 100px; transition: margin-left 160ms linear }' +
+      ' .t.on { margin-left: 200px }</style><div id="p"><div id="m"' +
+      ' class="t">m</div></div><div id="q"></div>',
+  );
+  const m = findById(doc.el.document, 'm')!;
+  m.attribs.class = 't on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: m, attributeName: 'class', oldValue: 't' },
+  ]);
+  await doc.at(80);
+  const midway = doc.style('m').marginLeft as number;
+  assert.ok(midway > 100 && midway < 200, `running: ${midway}`);
+  const p = findById(doc.el.document, 'p')!;
+  const q = findById(doc.el.document, 'q')!;
+  p.children.splice(p.children.indexOf(m), 1);
+  q.children.push(m);
+  m.parent = q;
+  doc.el.touchDocument([
+    markMove({
+      type: 'childList',
+      target: p,
+      addedNodes: [],
+      removedNodes: [m],
+    }),
+    markMove({
+      type: 'childList',
+      target: q,
+      addedNodes: [m],
+      removedNodes: [],
+    }),
+  ]);
+  await act();
+  const moved = doc.style('m').marginLeft as number;
+  assert.ok(moved > 100 && moved < 200, `still running: ${moved}`);
+  await doc.at(240);
+  assert.strictEqual(doc.style('m').marginLeft, 200);
 });
 
 test('a font size in transition is the size an em of the element measures, and a height in transition reaches the children that inherit it', async (t) => {
