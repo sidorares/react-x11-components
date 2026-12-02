@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  DICTIONARY_LETTERS,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -113,6 +114,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -3632,7 +3634,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
-      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text))
+      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
+      DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
     }
@@ -3750,6 +3753,8 @@ function layoutOwnBreaks(
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
     ) &&
+    // a dictionary's words, which the engine finds none of
+    !DICTIONARY_LETTERS.test(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -6171,18 +6176,6 @@ export function firstBaselineIn(box: Box): number | null {
     if (child === legend) continue;
     const found = childBaseline(child, firstBaselineIn);
     if (found !== null) return heldIn(box, found);
-  }
-  return null;
-}
-
-/** A fieldset's rendered legend: its first child that is a `<legend>` in
- *  its flow, or null. */
-function renderedLegend(box: Box): Box | null {
-  const el = box.el;
-  if (!el || el.name.length !== 8 || tagOf(el) !== 'fieldset') return null;
-  for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat || !child.el) continue;
-    return tagOf(child.el) === 'legend' ? child : null;
   }
   return null;
 }
