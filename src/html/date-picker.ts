@@ -58,7 +58,6 @@ import type {
   DateRange,
 } from '../internal/calendar/Calendar.js';
 import { CalendarGlyph } from '../internal/calendar/glyph.js';
-import { useDismissOnWindowBlur } from '../internal/widget.js';
 import {
   addDaysTo,
   fieldLayout,
@@ -360,7 +359,6 @@ export function DateField(props: DateFieldProps): ReactElement {
     if (rect) setAnchor(rect);
   });
   useAnchorTracking(triggerRef, open, anchorOptions, setAnchor, close);
-  useDismissOnWindowBlur(triggerRef, open, close);
 
   const toggle = () => {
     if (!editable) return;

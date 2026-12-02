@@ -123,3 +123,45 @@ test('a task the user agent queues is no timer: a message posted from timers nes
     .filter((ms) => ms !== 16);
   assert.deepEqual(after.slice(-2), [0, 0], armed.join());
 });
+
+test('a timer further off than the runtime can wait is armed a part at a time', async (t) => {
+  // WPT's webaudio audioparam-large-endtime: an automation event 1e300s away
+  // arms a timer for it, which Node fires after 1ms where it is asked to
+  // wait longer than 2^31 - 1ms, and every timer due before it ran with it,
+  // the harness's own timeout among them
+  const held = holdClock(t, timerClock);
+  const armed: number[] = [];
+  const arm = timerClock.arm.bind(timerClock);
+  t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
+    armed.push(ms);
+    return arm(step, ms);
+  });
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var c = new OfflineAudioContext(1, 128, 44100);' +
+        'c.createGain().gain.linearRampToValueAtTime(0.1, 1e300);' +
+        'setTimeout(function () { console.log("soon"); }, 50);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void logs.push(level === 'log' ? text : `${level}: ${text}`),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+  assert.deepEqual(logs, ['soon']);
+  assert.ok(armed.includes(2 ** 31 - 1), armed.join());
+  assert.ok(
+    armed.every((ms) => ms <= 2 ** 31 - 1),
+    armed.join(),
+  );
+});

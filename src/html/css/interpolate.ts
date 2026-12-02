@@ -108,6 +108,14 @@ export function interpolateField(
   ) {
     return mixInOklab(a, b, q) ?? undefined;
   }
+  // a ratio runs as a number over 1, which it is at either end as well,
+  // and one that cannot run goes over as any value does
+  if (key === 'aspectRatio' || key === 'aspectRatioWritten') {
+    return (
+      interpolateRatios(key, a, b, q) ??
+      (q === 0 || same(a, b) ? a : q === 1 ? b : undefined)
+    );
+  }
   if (q === 0 || same(a, b)) return a;
   if (q === 1) return b;
   if (DISCRETE_RECORDS.has(key)) return undefined;
@@ -784,6 +792,42 @@ const NO_SCALE = Object.freeze([1, 1, 1]);
  *  a counter's change and the template's areas go over at the half-way
  *  point (CSS Grid 1, 8.3 and 7.3; CSS Lists 3, 4), where the numbers in
  *  them would mix, and replace what is under them where they would add. */
+/**
+ * Two `aspect-ratio`s `q` of the way between, as the field `key` holds
+ * them (`aspectRatio`, which layout reads, or `aspectRatioWritten`, which a
+ * page does): the logarithm of the ratio runs, and what it comes to is a
+ * number over 1, `auto` kept where both have it (CSS Values 4, 5.9.1,
+ * "combination of <ratio>"; CSS Sizing 4, 7.1). Undefined, and the value
+ * goes over at the half-way point, where either is `auto` alone, only one
+ * has `auto`, or either is degenerate, a number of it 0 or infinite. Run
+ * number by number, `0.5` to `2` read `-0.25 / 1` at -0.5, and `0 / 1` to
+ * `1 / 0` `0.25 / 0.75` at a quarter.
+ */
+function interpolateRatios(
+  key: 'aspectRatio' | 'aspectRatioWritten',
+  a: unknown,
+  b: unknown,
+  q: number,
+): unknown {
+  if (!isRecord(a) || !isRecord(b) || a.auto !== b.auto) return undefined;
+  const ratioOf = (r: Record<string, unknown>): number | null => {
+    const [w, h] =
+      key === 'aspectRatio'
+        ? [r.ratio as number, 1]
+        : [r.width as number, r.height as number];
+    return w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h)
+      ? w / h
+      : null;
+  };
+  const from = ratioOf(a);
+  const to = ratioOf(b);
+  if (from === null || to === null) return undefined;
+  const ratio = Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * q);
+  return key === 'aspectRatio'
+    ? { ratio, auto: a.auto }
+    : { auto: a.auto, width: ratio, height: 1 };
+}
+
 const DISCRETE_RECORDS = new Set([
   'gridRowStart',
   'gridRowEnd',
@@ -1575,6 +1619,12 @@ export function addField(
             prop,
           )
         : undefined;
+    // a ratio adds nothing: what is under it stands (CSS Values 4, 5.9.1,
+    // "addition of <ratio>s is not possible"; Web Animations 1, "not
+    // additive")
+    case 'aspectRatio':
+    case 'aspectRatioWritten':
+      return under;
     case 'visibility':
     case 'widthSize':
     case 'heightSize':

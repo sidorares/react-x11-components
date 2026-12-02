@@ -20192,6 +20192,39 @@ test('a document with no doctype is in quirks mode, and its scrolling element is
   );
 });
 
+test("a root's overflow a sheet gives it after the head's scripts goes to the viewport, and reads back, though its fields read visible either way", async () => {
+  // WPT scroll-timelines/null-scroll-source-crash and source-quirks-mode:
+  // the `<style>` comes after two parser-blocking scripts, so the `<html>`
+  // is styled before it and again after, and the second came out with the
+  // same fields as the first once its `overflow` went to the viewport
+  const doc = await hosted(
+    '<link rel="help" href="x"><script src="a.js"></script><script src="b.js"></script>' +
+      '<style>html { overflow: scroll } body { overflow: scroll }</style>' +
+      '<div id="box"></div><p id="out"></p><script>' +
+      'var b = document.body, h = document.documentElement, r = [document.compatMode];' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY, getComputedStyle(b).overflowY);' +
+      // a body whose root stops scrolling gives the viewport its own, and
+      // the root's scrolls again: restyled in place, not built
+      'h.style.overflow = "visible";' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY);' +
+      'h.style.overflow = "hidden";' +
+      'r.push(String(document.scrollingElement), getComputedStyle(h).overflowY);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/a.js': 'var a = 1;',
+        'https://example.test/dir/b.js': 'var c = 1;',
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'BackCompat|null|scroll|scroll|[object HTMLBodyElement]|visible|null|hidden',
+    doc.logs.join('\n'),
+  );
+});
+
 test("an <img>'s x and y are where layout put its box, and the point methods hold their arguments to WebIDL's", async () => {
   // WPT cssom-view-img-attributes-001, image-x-y-zoom, elementFromPoint-
   // parameters, caretPositionFromPoint and escape
@@ -25420,6 +25453,35 @@ test('a worklet adds a module graph its scope runs, an audio worklet’s process
       'complete 128',
       '128|0|closed',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an offline context’s sources its render reaches the end of hear ended, in the order they end and before complete, connected or not', async () => {
+  // WPT's webaudio constant-source-onended*.html and audiobuffersource-ended:
+  // a source's own timer came after the render's 0ms one, which timers run
+  // in the order they are due, and found the context closed
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var ctx = new OfflineAudioContext(1, 512, 44100);' +
+      'var b = new ConstantSourceNode(ctx);' +
+      'var a = new ConstantSourceNode(ctx); a.connect(ctx.destination);' +
+      'var late = new ConstantSourceNode(ctx);' +
+      'a.onended = function () { r.push("a"); };' +
+      'b.onended = function () { r.push("b"); };' +
+      'late.onended = function () { r.push("late"); };' +
+      'ctx.oncomplete = function () { r.push("complete"); };' +
+      'b.start(); b.stop(64 / 44100); a.start(); a.stop(32 / 44100);' +
+      'late.start(); late.stop(1);' +
+      'ctx.startRendering().then(function () {' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 50);' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'a|b|complete',
     doc.logs.join('\n'),
   );
 });

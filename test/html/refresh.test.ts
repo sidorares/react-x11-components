@@ -88,11 +88,16 @@ async function damageOf(el: HtmlViewNode, run: () => unknown) {
   const damage: unknown[] = [];
   const invalidate = el.invalidate.bind(el);
   el.invalidate = ((layout?: boolean, rect?: unknown, reason?: string) => {
-    damage.push(rect);
+    // core's own word for a measure that claims nothing
+    // (`invalidateMeasure` with `claim: false`) is no damage
+    if (typeof rect !== 'symbol') damage.push(rect);
     return invalidate(layout, rect as never, reason);
   }) as typeof el.invalidate;
   try {
     await run();
+    // and the frame after it, whose layout pass a build owed to it is made
+    // in and claims what it changed (`_buildCompared`)
+    await act();
   } finally {
     delete (el as { invalidate?: unknown }).invalidate;
   }
@@ -795,6 +800,61 @@ metric(
       const drawn = await snapshot(result, el);
       assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
     }
+  },
+);
+
+metric(
+  "a frame's many writes to a label are built once and repaint the label",
+  async (t) => {
+    // a slider dragged faster than the window paints writes the value
+    // beside it two or three times a frame: each joins the build owed to
+    // the frame's layout pass, where the first three were each built as
+    // they were told and the rest repainted the whole document
+    const paragraphs = Array.from(
+      { length: 40 },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0} .row{display:flex;' +
+        'justify-content:space-between;width:200px}</style>' +
+        '<div class="row"><span>Size</span><output id="out">160</output></div>' +
+        paragraphs,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const out = byId(el, 'out');
+    const text = out.children[0] as unknown as { data: string };
+    const built = t.mock.method(
+      el as unknown as { _subtreeBuild(): unknown },
+      '_subtreeBuild',
+    );
+    const damage = await damageOf(el, () => {
+      for (const next of ['161', '162', '163', '1999', '7']) {
+        text.data = next;
+        el.touchDocument([{ type: 'characterData', target: text as never }]);
+      }
+    });
+    assert.strictEqual(built.mock.callCount(), 1, 'built once');
+    assert.ok(damage.length > 0, 'nothing repainted');
+    assert.ok(!damage.includes(el), 'the whole document');
+    for (const rect of damage as { y: number; height: number }[]) {
+      assert.ok(rect.y + rect.height < 60, `reached ${rect.y}`);
+    }
+    // and what the window painted: core's measure claims nothing of its
+    // own (`invalidateMeasure` with `claim: false`)
+    const { root, abs } = el as unknown as {
+      root: { _lastDamage: { y: number; height: number } | null };
+      abs: { y: number };
+    };
+    const painted = root._lastDamage;
+    assert.ok(painted, 'the window repainted whole');
+    assert.ok(
+      painted.y + painted.height - abs.y < 60,
+      `the window painted to ${painted.y + painted.height}`,
+    );
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
   },
 );
 
@@ -4673,8 +4733,8 @@ test('a change at the root that a rule tests above its subject restyles what its
   // by identity: a failing comparison would format the elements, which are
   // cyclic
   assert.ok(own.size === 1 && own.has(header), `${own.size} elements restyled`);
-  // through the frame after it, whose build the change may be made in at
-  // once (`_buildCompared`) or owed to
+  // through the frame after it, whose layout pass the change's build is
+  // owed to (`_buildCompared`)
   const computed = await stylesComputed(el, async () => {
     el.touchDocument(scrolled);
     await act();
