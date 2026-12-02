@@ -10022,6 +10022,11 @@ function isControl(box: Box): boolean {
     case 'checkbox':
     case 'radio':
     case 'range':
+    // a `<progress>`, a `<meter>` and a colour well too, which HTML's
+    // rendering section sizes as inline blocks whatever draws them (WPT's
+    // position-absolute-semi-replaced-stretch-other and -input)
+    case 'gauge':
+    case 'color':
       return true;
     default:
       return false;
@@ -15153,8 +15158,9 @@ export function relativeOffset(box: Box): [number, number] {
   const right = resolveOrNull(style.right, parentWidth);
   // a percentage down is of a height the containing block sets, as a
   // percentage height is, and `auto` where its content decides it
-  const top = resolveOrNull(style.top, box.percentHeightBase);
-  const bottom = resolveOrNull(style.bottom, box.percentHeightBase);
+  const down = relativeHeightBase(box);
+  const top = resolveOrNull(style.top, down);
+  const bottom = resolveOrNull(style.bottom, down);
   // both set is over-constrained, and the containing block's direction
   // says which wins: `left` left to right, `right` right to left (9.4.3)
   const rtl = box.parent?.style.direction === 'rtl';
@@ -15167,6 +15173,21 @@ export function relativeOffset(box: Box): [number, number] {
     bottom !== null && (top === null || (framed.any && putBackAcross(box)));
   const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
+}
+
+/**
+ * What a relative box's percentages down are of: the height its containing
+ * block sets. A table row's is its row group's own height, which a group
+ * taller for its rows does not change, as Chromium and Gecko have it (WPT's
+ * position-relative-011): a layout gives a row no height to take
+ * percentages of, where a row group has its table's.
+ */
+function relativeHeightBase(box: Box): number {
+  const group = box.kind === 'table-row' ? box.parent : null;
+  if (group?.kind === 'table-row-group') {
+    return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  return box.percentHeightBase;
 }
 
 /** An inset as `getComputedStyle` answers it: a length in device pixels,
@@ -15210,7 +15231,7 @@ export function resolvedInsets(
     const set = sides.map((len, i) =>
       written(len)
         ? null
-        : resolveOrNull(len, i % 2 ? across : box.percentHeightBase),
+        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content

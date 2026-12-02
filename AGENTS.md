@@ -4668,10 +4668,17 @@ state a selector reads tells what it did as a change** (`touch`'s records):
 `checked`, `selected`, a `<details>`'s `open`, restyled as any attribute is,
 where a tick styled, built and laid out the whole document. **A submission
 where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
-navigate"): a timer by the form's id (`plannedNavigations`), which the next
-submission of the same form cancels before it plans its own, so a `submit()`
-in a click handler gives way to the button's. Keyed by the id, since what
-plans it holds the form's wrapper or the proxy over it.
+navigate"): a timer by the navigable it goes to (`plannedNavigations`), which
+the next submission planned for that navigable, from any form, cancels, and
+so does that navigable's navigation to another document by anything else, a
+`location` set among them. A form's plan for another navigable stands, as in
+every engine: one form aimed at three frames in turn navigates all three.
+And a click on a form's control, or its `requestSubmit()`, holds what the
+form submits until it is over (`holdSubmissions`, by the form's id, since
+what submits holds its wrapper or the proxy over it), the last held going as
+it ends: so a `submit()` in a click handler gives way to the button's own
+whatever frame each is aimed at. **Anything new that submits a form goes
+through `submitForm`'s `go`**, or a listener's submission is not held.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
