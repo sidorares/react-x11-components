@@ -18354,6 +18354,9 @@ export class DomHost {
           ? { cache: request.cache }
           : {}),
         referrer: sent,
+        // and the policy it is under, which says what `Origin` it sends
+        // outside CORS (Fetch 3.1)
+        referrerPolicy: policy,
       };
       let response: FetchResponse = yield asked;
       // a 401 asks for the URL's credentials, which go again as an

@@ -2941,7 +2941,11 @@ is; where the network follows the redirects, `FetchMetadata.referrer` and
 `referrerPolicy` have `_exchange` do the same. So **anything new that makes
 a request for a document says its referrer and its policy** — the
 element's `referrerpolicy`, else `documentReferrerPolicy()` — or it goes
-under the default whatever the page said. A request handed to the host's
+under the default whatever the page said. **An `Origin` is worked out in
+`requestOrigin`** (Fetch 3.1), from the request's mode, its method, the URLs
+it went by and the same policy: none for a GET outside CORS, and `null` for
+a POST its policy would send no referrer of, so a request `_hops` makes
+hands the network its `referrerPolicy` with its `referrer`. A request handed to the host's
 `fetch` that the network follows the redirects of says both too
 (`FetchRequest.referrerPolicy`), as a worker's own script does, from the
 address and the policy its owner had as it made the worker
