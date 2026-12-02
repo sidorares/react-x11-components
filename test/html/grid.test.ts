@@ -2147,6 +2147,30 @@ test('a row of a height a grid has is as tall as what a ratio is stretched down'
   assert.deepStrictEqual(got, [80, 80, 80, 40, 60, 18, 20]);
 });
 
+test("a replaced grid item's least or greatest height of the content's is its own height, and its ratio a width of that", async () => {
+  // a canvas `height: 0; min-height: max-content` is as tall as its own
+  // pixels, and `width: max-content` as wide as its ratio makes that: its
+  // height was clamped with no content to clamp it to, and it gave its
+  // column no width (WPT's css-sizing/
+  // keyword-sizes-for-intrinsic-contributions-002)
+  const grid = (id: string, style: string) =>
+    `<div id="${id}" style="display:grid;width:max-content">` +
+    '<canvas width="50" height="50" style="display:block;width:max-content;' +
+    `${style}"></canvas></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      grid('least', 'height:0;min-height:max-content') +
+      grid('most', 'height:100px;max-height:max-content'),
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('least'), [50, 50]);
+  assert.deepStrictEqual(size('most'), [50, 50]);
+});
+
 test("a grid's rows are sized again after its columns, and it stays as tall as they first came", async () => {
   // Chromium's, in which the second rows move the items and not the grid: the
   // free space goes equally between two `auto` columns, and the row the first
