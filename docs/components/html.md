@@ -703,6 +703,11 @@ A page that names no encoding and is in UTF-8 is UTF-8 only where its first
 byte past ASCII is past its first kilobyte, as every browser has it: one that
 is not ASCII from the start is shown as windows-1252, which the standard asks
 for, since a user agent should not detect UTF-8.
+A local file is the exception, as in Chrome and Firefox: a `file:` document
+that is valid UTF-8 is UTF-8 wherever its first byte past ASCII is, since a
+page written by hand with no `<meta charset>` is nearly always UTF-8.
+A host hands the document's URL to `sniffEncoding` or `sniffDocumentEncoding`
+for this, as `HtmlNetwork.html` does.
 A WPT test that writes a █ late in a page with no `<meta charset>` draws it.
 The detection answers nothing where nothing reads better than windows-1252
 does, so one stray character is never taken for Cyrillic.

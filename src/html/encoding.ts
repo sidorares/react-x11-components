@@ -202,22 +202,52 @@ function declaredEncoding(
  * looked at: a byte order mark, then what the transport named, then a
  * `<meta>`, then the encoding of the document that framed it where there is
  * one, then what the bytes read best in (`detectEncoding`, step 8, which
- * answers UTF-8 only for a page ASCII through its first kilobyte), and
- * windows-1252, as a browser falls back. The
+ * answers UTF-8 only for a page ASCII through its first kilobyte, or a local
+ * file's, `localUtf8`), and windows-1252, as a browser falls back. The
  * detection runs only where the codecs are loaded: `sniffDocumentEncoding`
  * loads them where it would.
+ *
+ * `url` is where the document is from, and says only whether it is a local
+ * file: a host that knows it hands it on.
  */
 export function sniffEncoding(
   bytes: Uint8Array,
   transport?: string | null,
   parent?: string | null,
+  url?: string | null,
 ): string {
   return (
     declaredEncoding(bytes, transport) ??
     (parent && parent !== 'replacement' ? parent : null) ??
+    localUtf8(bytes, url) ??
     codecs?.detectEncoding(bytes) ??
     'windows-1252'
   );
+}
+
+/**
+ * UTF-8 for a local file that is valid UTF-8 and not all ASCII, wherever its
+ * first byte past ASCII is, or null. Chrome and Firefox both detect UTF-8 in
+ * a `file:` document, where one from the network is UTF-8 only where a
+ * kilobyte of ASCII came first (`detectEncoding`): a page saved or written
+ * by hand with no `<meta charset>` is UTF-8 nearly always, and read as
+ * windows-1252 its every arrow was `â†'`. The bytes may be the head of the
+ * file, so a character cut at their end is no fault, but it takes a whole
+ * one before it to say UTF-8.
+ */
+function localUtf8(bytes: Uint8Array, url?: string | null): string | null {
+  if (!url || !/^file:/i.test(url)) return null;
+  if (!bytes.some((byte) => byte >= 0x80)) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, {
+      stream: true,
+    });
+    // a whole character past ASCII, and not only a lead byte at the end,
+    // which a byte of a legacy encoding looks like there
+    return /[^\0-\x7f]/.test(text) ? 'UTF-8' : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `sniffEncoding`, with the codecs loaded first where a document names no
@@ -227,16 +257,18 @@ export async function sniffDocumentEncoding(
   bytes: Uint8Array,
   transport?: string | null,
   parent?: string | null,
+  url?: string | null,
 ): Promise<string> {
   if (
     !codecs &&
     !(parent && parent !== 'replacement') &&
     declaredEncoding(bytes, transport) === null &&
+    localUtf8(bytes, url) === null &&
     bytes.some((byte) => byte >= 0x80)
   ) {
     await loadEncodings();
   }
-  return sniffEncoding(bytes, transport, parent);
+  return sniffEncoding(bytes, transport, parent, url);
 }
 
 /** The same of an XML document: its declaration where HTML reads a `<meta>`,
