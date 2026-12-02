@@ -130,6 +130,27 @@ export function installDom(
   'use strict';
   type Any = any;
   const G: Any = globalThis;
+  /** The realm's own `Map`, which a clone of a page's map is made as, and
+   *  which a page's maps are told apart by. */
+  const NativeMap: MapConstructor = G.Map;
+  /** This facade's own tables: a `Map` whose methods are its own, copied
+   *  from the realm's before any page code ran, so that a page that
+   *  freezes a `Map.prototype` of broken methods breaks none of them — its
+   *  timers, its wrappers, its listeners (WPT's tampered-prototype test).
+   *  It shadows the global in all that follows, so nothing here may name
+   *  `Map` before it, and what is handed to a page is a `NativeMap`. */
+  const Map: MapConstructor = (() => {
+    class OwnMap extends NativeMap<Any, Any> {}
+    for (const key of Reflect.ownKeys(NativeMap.prototype)) {
+      if (key === 'constructor') continue;
+      Object.defineProperty(
+        OwnMap.prototype,
+        key,
+        Object.getOwnPropertyDescriptor(NativeMap.prototype, key)!,
+      );
+    }
+    return OwnMap as MapConstructor;
+  })();
   /** The realm's own `Function` and `eval`, taken before a policy can put a
    *  guard over them (`csp-page.ts`): what compiles the facade's own code,
    *  and an `on…` attribute's, which a policy holds to other rules. */
@@ -38973,10 +38994,15 @@ export function installDom(
           ? new DataView(buffer, value.byteOffset, value.byteLength)
           : new View(buffer, value.byteOffset, (value as Any).length);
     } else if (tag === 'Map') {
-      out = new Map();
+      // through the realm's own methods, which a page's tampering misses
+      out = new NativeMap();
       seen.set(value, out);
-      for (const [k, v] of value) {
-        out.set(structuredCopy(k, seen), structuredCopy(v, seen));
+      for (const [k, v] of Map.prototype.entries.call(value)) {
+        Map.prototype.set.call(
+          out,
+          structuredCopy(k, seen),
+          structuredCopy(v, seen),
+        );
       }
       return out;
     } else if (tag === 'Set') {
@@ -39677,7 +39703,10 @@ export function installDom(
         return {
           i: index,
           t: 'M',
-          e: [...v].map(([k, x]) => [walk(k), walk(x)]),
+          e: [...Map.prototype.entries.call(v)].map(([k, x]) => [
+            walk(k),
+            walk(x),
+          ]),
         };
       }
       if (tag === 'Set') {
@@ -39995,9 +40024,10 @@ export function installDom(
           break;
         }
         case 'M':
-          out = new Map();
+          out = new NativeMap();
           made[v.i] = out;
-          for (const [k, x] of v.e) out.set(make(k), make(x));
+          for (const [k, x] of v.e)
+            Map.prototype.set.call(out, make(k), make(x));
           return out;
         case 'S':
           out = new Set();
@@ -57041,7 +57071,7 @@ export function installDom(
     if (v === undefined) return '';
     const out: Any[] = [];
     try {
-      if (v instanceof Map || v instanceof Set) {
+      if (v instanceof NativeMap || v instanceof Set) {
         out.push({ k: '[[Entries]]', v: previewOf(Array.from(v)), e: false });
       }
       const names = Object.getOwnPropertyNames(v);

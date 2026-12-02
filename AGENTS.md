@@ -6027,6 +6027,14 @@ closes a way out a DOM binding opens by accident:
   count, and the next read read the style again — 17.7 million ops in a
   load. **Anything new on such a path keeps what it works out** (`camel`
   does) rather than asking the page's builtins again.
+  The facade's own `Map`s are a class whose methods are its own, copied
+  before any page code ran, and named `Map` at the top of `installDom`, so
+  that every table there is one: WPT's maplike test freezes a
+  `Map.prototype` of broken methods and never puts it back, and the
+  facade's timers and wrappers were the page's maps. So **nothing in
+  `installDom` names `Map` above that line, and a map handed to a page is
+  a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
+  clone's is.
 - **Nothing the runtime settles from a task of its own may be a page's
   promise.** The context runs its microtasks only when the engine enters
   it (`afterEvaluate`), so a promise V8 resolves from a platform task —
