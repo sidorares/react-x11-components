@@ -5064,6 +5064,9 @@ export class DomHost {
     }
     return this._framesLoading.size > 0 || this._mediaDelaying.size > 0;
   }
+  /** The frames whose first `javascript:` URL is still to run, by the load
+   *  it was sent with (`framePlanned`). */
+  private readonly _javascriptFirst = new WeakMap<Element, number>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
@@ -10581,6 +10584,24 @@ export class DomHost {
       }
       case 'willValidate':
         return validated(this._element(a));
+      // a form's submission planned for a frame whose first `javascript:`
+      // URL has not run: the URL's run, and the `load` its `about:blank`
+      // tells, are let go, as every engine lets them go (WPT's
+      // jsurl-navigation-then-form-submit), and the frame hears only the
+      // document the submission brings
+      case 'framePlanned': {
+        const frame = this._element(a);
+        const serial = this._frameLoads.get(frame);
+        if (
+          serial !== undefined &&
+          this._javascriptFirst.get(frame) === serial
+        ) {
+          this._javascriptFirst.delete(frame);
+          this._frameLoads.set(frame, serial + 1);
+          this._frameDone(frame);
+        }
+        return null;
+      }
       case 'customValidity': {
         const el = this._element(a);
         if (setCustomError(el, text(b))) this._tell(el, controlChange(el));
@@ -13686,12 +13707,16 @@ export class DomHost {
     if (!doc || !this._reaches(frame)) return;
     if (holder && !this._sameOriginDomain(holder, doc)) return;
     const realm = this._s.realms.has(doc);
+    // and none where a form's submission planned for the frame since takes
+    // its place (`framePlanned`)
+    const serial = this._frameLoads.get(frame);
     // never from inside the op that sent it, and before the document's
     // `load`, which waits for it (`navigateToJavascript`)
     this.onLoadDelayed?.(true);
     setTimeout(() => {
       try {
         if (this._disposed || this._frames.get(frame) !== doc) return;
+        if (this._frameLoads.get(frame) !== serial) return;
         if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
         else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
       } finally {
@@ -14178,6 +14203,7 @@ export class DomHost {
       this._frames.has(frame)
     ) {
       this._javascriptSent(frame, this._resolve(raw.trim()));
+      this._javascriptFirst.set(frame, serial);
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
