@@ -101,7 +101,9 @@ test("a view box is a replaced element's natural size, to layout", async () => {
       '<canvas id="b" width="100" height="50" style="object-view-box:xywh(25% 0 50% 100%);width:100px"></canvas>' +
       '<canvas id="c" width="100" height="50" style="object-view-box:inset(0 0 50px 0)"></canvas>' +
       '<canvas id="d" width="100" height="50" style="object-view-box:rect(auto auto auto auto)"></canvas>' +
-      '<canvas id="e" width="100" height="50" style="object-view-box:inset(0 50px 0 0);contain:size;contain-intrinsic-size:30px 20px"></canvas>',
+      // and its attributes' ratio, which it would keep under size
+      // containment, left out, as WPT's contain-intrinsic-size-028 leaves it
+      '<canvas id="e" width="100" height="50" style="object-view-box:inset(0 50px 0 0);contain:size;contain-intrinsic-size:30px 20px;aspect-ratio:auto"></canvas>',
   );
   const el = view(node);
   const size = (id: string) => {

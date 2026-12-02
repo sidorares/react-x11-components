@@ -577,6 +577,9 @@ export function installWindows(deps: WindowDeps): WindowInternals {
         sendUp(win, href);
         return true;
       }
+      // a new window is made for it, which spends the window's activation,
+      // as a popup does (HTML 7.3.1.7, "rules for choosing a navigable")
+      if (keyword === '_blank') deps.consumeActivation();
       if (call('windowFollow', href, target, rel) === true) return true;
       // a link a script clicked has no point for the host to find it by, so
       // a new tab is asked for here

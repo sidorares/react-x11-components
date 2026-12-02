@@ -439,3 +439,28 @@ test('overflow-clip-margin is kept as its box first and its length, each left ou
     cases,
   );
 });
+
+test('size is a width and a height, the height the width again, and no page size', () => {
+  // CSS Sizing 4, 3.1 (WPT's `css-sizing/parsing/size-*`), where `@page`'s
+  // `a4` and `landscape` were kept as written
+  assert.equal(specifiedValue('size', '100px 100px'), '100px');
+  assert.equal(specifiedValue('size', '8.5in 11in'), '8.5in 11in');
+  assert.equal(specifiedValue('size', 'auto'), 'auto');
+  for (const value of [
+    'a4',
+    'jis-b5',
+    'landscape',
+    'legal landscape',
+    '100px 200px 300px',
+  ]) {
+    assert.equal(specifiedValue('size', value), null, value);
+  }
+  assert.deepEqual(expandShorthand('size', '100px'), [
+    ['width', '100px'],
+    ['height', '100px'],
+  ]);
+  assert.deepEqual(expandShorthand('size', '100px 200px'), [
+    ['width', '100px'],
+    ['height', '200px'],
+  ]);
+});

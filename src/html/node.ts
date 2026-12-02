@@ -24071,6 +24071,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.cursor !== q.cursor ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
+      p.textOverflow !== q.textOverflow ||
       p.noScrollbar !== q.noScrollbar ||
       p.buttonCursor !== q.buttonCursor ||
       p.opacity !== q.opacity ||
@@ -26603,6 +26604,9 @@ const PAINT_ONLY = new Set([
   'lineThrough',
   'lineThroughStyle',
   'lineThroughThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ]);
 
 /** The fields of a run its ink is: what `runFor` takes from `PAINT_ONLY`. */
@@ -26615,6 +26619,9 @@ const INK_FIELDS = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const;
 
 /** The fields of a run its shape is, which ink never changes. */

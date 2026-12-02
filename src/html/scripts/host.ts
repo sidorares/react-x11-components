@@ -5644,6 +5644,11 @@ export class DomHost {
   cssOwed(document: Document): void {
     this._cssOwing.add(document);
   }
+  /** The frames' documents this realm runs and draws, with no realm of
+   *  their own, whose last remembered sizes its resize step takes
+   *  (`rememberSizes`): their views take none at a paint, as a document
+   *  whose scripts run does not. */
+  readonly framesRun = new Set<Document>();
   /** Whether a document this realm runs owes CSS events. */
   get cssOwing(): boolean {
     return this._cssOwing.size > 0;
@@ -6220,6 +6225,13 @@ export class DomHost {
    *  element"). A frame's document's is its own, not the page's. */
   documentEncodingOf(el: Element): string {
     return this._encodingOf(this._ownerOf(el));
+  }
+
+  /** A document's encoding, as it was decoded (`_encodingOf`): what a view
+   *  of a frame's document resolves its links' and its forms' addresses
+   *  in. */
+  encodingOfDocument(doc: Document): string {
+    return this._encodingOf(doc);
   }
 
   inOrder(el: Element): boolean {
@@ -9516,6 +9528,14 @@ export class DomHost {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
+        // and the frames' documents it runs with no realm of their own,
+        // which no other realm's resize step reaches (WPT's
+        // `contain-intrinsic-size/forget-on-disconnect-in-iframe`)
+        for (const document of this.framesRun) {
+          const view = this._s.drawn.get(document) as
+            (HtmlHandle & Partial<HandleInternals>) | undefined;
+          view?.rememberSizes?.();
+        }
         return '';
       }
       case 'geometry': {
@@ -9632,11 +9652,14 @@ export class DomHost {
         }
         return JSON.stringify(out);
       }
+      // and the element's effective zoom, which its offsets are read
+      // without (`unzoomedOffset`)
       case 'offset': {
         this.flush();
-        const r = this._handle.offsetRect(this._element(a));
+        const element = this._element(a);
+        const r = this._handle.offsetRect(element);
         return r
-          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`
+          ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY},${this._handle.effectiveZoom?.(element) ?? 1}`
           : '';
       }
       // every name a style has an attribute for, a computed style's list
@@ -16167,8 +16190,9 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`
-      const own = node ? this._frameBase(node) : null;
+      // its own address, and its own `<base>`, and its own encoding
+      const doc = node ? this._frameDocumentOf(node) : null;
+      const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
       const key = `${this.url}\n${this._seams.handle.base ?? ''}`;
@@ -16179,7 +16203,7 @@ export class DomHost {
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
       // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(this.document));
+      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -16198,14 +16222,12 @@ export class DomHost {
     }
   }
 
-  /** The base URL of a frame's document of this realm's a node is in
-   *  (`_documentBase`); null for the page's own document, or a node in
-   *  none. */
-  private _frameBase(node: AnyNode): string | null {
+  /** The document of a frame's of this realm's a node is in, or null where
+   *  it is in the realm's own, or in none. */
+  private _frameDocumentOf(node: AnyNode): Document | null {
     let root: AnyNode = node;
     while (root.parent) root = root.parent as AnyNode;
-    if (!(root instanceof Document) || root === this.document) return null;
-    return this._documentBase(root);
+    return root instanceof Document && root !== this.document ? root : null;
   }
 
   /** The label `charset` last was and what it names, which `_resolve` asks

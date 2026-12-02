@@ -948,6 +948,41 @@ test('a frame sent to a blob: URL shows what the blob holds, whatever it is moun
   );
 });
 
+test("a frame's document resolves its links in its own encoding, and its view follows them in it", async () => {
+  // URL's "encoding-parse": a query is written in the encoding of the
+  // document the link is in. A frame's document the page's realm runs
+  // resolved in the page's, and its view, which follows a link it is
+  // asked to, in UTF-8 (WPT's anchor-src-encoding.html, action-encoding.html)
+  const latin = Uint8Array.from(
+    '<!doctype html><meta charset="windows-1252"><body></body>',
+    (c) => c.charCodeAt(0),
+  );
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var f = document.createElement("iframe"); f.src = "latin.html";' +
+      'f.onload = function () {' +
+      '  if (r.length) {' +
+      '    r.push(f.contentWindow.location.search);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '    return;' +
+      '  }' +
+      '  var d = f.contentDocument, a = d.createElement("a");' +
+      '  a.href = "?\\u00df"; d.body.appendChild(a);' +
+      '  r.push(a.href.slice(a.href.indexOf("?"))); a.click();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {
+      answer: (request) =>
+        request.url.includes('latin.html')
+          ? bytesAnswer(request, 'text/html', latin)
+          : null,
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '?%DF|?%DF');
+});
+
 test("a frame's document written with open, write and close tells the frame load, once, a task after close", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -14052,6 +14087,36 @@ test("showPicker() wants the user's press behind it and spends it, refuses what 
     await settled(doc, 'out', (t) => t.startsWith('after')),
     'after false',
   );
+});
+
+test('a form or a link to _blank spends the activation of the window it is in, as a popup does', async () => {
+  // HTML 7.3.1.7: a new window made for a navigation spends its window's
+  // transient activation, which a form submitted to `_blank` and a link
+  // to it left (WPT's form-target-blank-useractivation.html,
+  // target_blank_useractivation.html). Read as the press ends: the harness
+  // sends the page itself where the new window would go.
+  const pressed = async (go: string) => {
+    const doc = await hosted(
+      '<p id="out"></p><input type="button" id="b" value="go">' +
+        '<form id="f" action="next.html" target="_blank"></form>' +
+        '<a id="a" href="next.html" target="_blank">a</a>' +
+        '<script>' +
+        'var $ = function (id) { return document.getElementById(id); };' +
+        '$("b").onclick = function () {' +
+        '  var r = [navigator.userActivation.isActive];' +
+        `  ${go};` +
+        '  r.push(navigator.userActivation.isActive);' +
+        '  $("out").textContent = r.join("|");' +
+        '};' +
+        '</script>',
+    );
+    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    const text = doc.text('out');
+    cleanup();
+    return text;
+  };
+  assert.equal(await pressed('$("f").submit()'), 'true|false', 'a form');
+  assert.equal(await pressed('$("a").click()'), 'true|false', 'a link');
 });
 
 test('a response resolves at its headers and its body arrives as the network hands it on, and an abort or a cancel lets the network go', async () => {
