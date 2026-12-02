@@ -4747,6 +4747,14 @@ export class DomHost {
     // script put in is: the first time, all of them before the scripts
     this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
     this._linksSwept = true;
+    // and the frames it made with nothing to load hear their `load` as they
+    // go in, before the script after them (`_parsedBlankFrames`)
+    if (this._seams.drawsFrames) {
+      this._parsedBlankFrames(
+        this._framesSwept ? (made ?? []) : this.document.children,
+      );
+      this._framesSwept = true;
+    }
     if (this._disposed) return null;
     if (!made?.length && !replaced.length) {
       return media.size ? { body: false, media: [...media].join(',') } : null;
@@ -4818,6 +4826,40 @@ export class DomHost {
    *  asked for (`parserInserted`). */
   private _linksSwept = false;
   private readonly _linksAsked = new WeakSet<Element>();
+
+  /** Whether the frames the parser made before the scripts began have been
+   *  looked at (`parserInserted`). */
+  private _framesSwept = false;
+
+  /**
+   * Each `<iframe>` in what the parser made that has nothing to load, given
+   * its `about:blank` and its `load` there and then, as a script's is as it
+   * goes in (HTML 4.8.5, "process the iframe attributes" with
+   * initialInsertion): before the script after it runs, so one that sets
+   * the frame's `onload` hears only what a navigation brings it, as in
+   * every engine (WPT's `form-double-submit-multiple-targets`), and an
+   * `onload` attribute has run by then. A frame with something to load is
+   * loaded once the parse has ended (`loadFrames`), as a document that
+   * comes over a network comes after the scripts the parser meets.
+   */
+  private _parsedBlankFrames(nodes: readonly AnyNode[]): void {
+    for (const node of nodes) {
+      if (this._disposed) return;
+      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (node.name !== 'iframe' || isForeign(node)) {
+        this._parsedBlankFrames(node.children);
+        continue;
+      }
+      const src = node.attribs.src?.trim();
+      if (
+        !this._frames.has(node) &&
+        node.attribs.srcdoc === undefined &&
+        (!src || /^about:blank(?:[?#]|$)/i.test(src))
+      ) {
+        this._frameIn(node);
+      }
+    }
+  }
 
   /** Each `<link>` in what the parser made, asked for as one a script puts
    *  in is (`_preloadLink`); a template's content is in no document. */

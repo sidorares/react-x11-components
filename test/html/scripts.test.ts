@@ -24463,6 +24463,33 @@ test('an object whose data is a javascript: URL hears no load', async () => {
   );
 });
 
+test('a frame the parser made with nothing to load hears its load as it goes in, before the script after it', async () => {
+  // HTML 4.8.5, "process the iframe attributes" with initialInsertion, as
+  // every engine has it (WPT's form-double-submit-multiple-targets): a
+  // script after the frame that sets its onload hears what the navigation
+  // it starts brings, and an onload attribute has run by then
+  const { text, logs } = await hostedFrames(
+    '<iframe id="a" name="t" onload="window.loads = (window.loads || 0) + 1"></iframe>' +
+      '<form id="f" action="go.html" target="t"></form><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), before = window.loads;' +
+      'a.onload = function () { a.onload = null;' +
+      '  document.getElementById("out").textContent =' +
+      '    before + " " + a.contentDocument.location.pathname; };' +
+      'document.getElementById("f").submit();' +
+      '</script>',
+    { 'go.html': '<title>t</title>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1 /dir/go.html',
+    logs.join('\n'),
+  );
+});
+
 test("a frame put in with a javascript: src runs it before the page's load, and stays at about:blank", async () => {
   // HTML 4.8.5: the first navigation of a frame to a javascript: URL is
   // run, and the page's load waits for it (WPT's
