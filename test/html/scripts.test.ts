@@ -1120,6 +1120,36 @@ test('getElementsByTagName finds an HTML element by its name in lower case and a
   assert.equal(doc.text('out'), '1,2,1,0');
 });
 
+test("an HTML element made with a prefix has its local name's interface, and a table's caption and sections take only their own", async () => {
+  // DOM 4.5: `createElementNS(html, "foo:table")` is an
+  // HTMLTableElement, as its local name says; it was an unknown element,
+  // and had no createCaption (WPT's caption-methods.html, tFoot.html). And
+  // a table's `caption`, `tHead` and `tFoot` are WebIDL attributes of
+  // their interfaces, so anything else is a TypeError before it is a
+  // HierarchyRequestError
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var HTML = "http://www.w3.org/1999/xhtml";' +
+      'var t = document.createElementNS(HTML, "foo:table");' +
+      'var r = [t instanceof HTMLTableElement, t.localName, t.prefix,' +
+      '  typeof t.createCaption];' +
+      'function name(f) { try { f(); return "ok"; } catch (e) { return e.name; } }' +
+      'r.push(name(function () { t.caption = document.createElement("div"); }));' +
+      'r.push(name(function () {' +
+      '  t.caption = document.createElementNS("foo", "caption"); }));' +
+      'r.push(name(function () { t.tHead = document.createElement("div"); }));' +
+      'r.push(name(function () { t.tFoot = document.createElement("thead"); }));' +
+      'r.push(name(function () { t.tFoot = null; }));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|table|foo|function|TypeError|TypeError|TypeError|' +
+      'HierarchyRequestError|ok',
+  );
+});
+
 test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
   const doc = await hosted(
     '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
@@ -6225,7 +6255,8 @@ test('a page edits a <style>’s rules as CSS-in-JS does, and what it inserts is
       '.m',
       'true',
       '3',
-      '#x { color: rgb(255, 0, 0) }',
+      // serialized as CSSOM writes a rule (6.4.2), as every engine does
+      '#x { color: rgb(255, 0, 0); }',
       'rgb(255, 0, 0)',
       'SyntaxError',
       'IndexSizeError',
@@ -14700,7 +14731,7 @@ metric(
     const doc = await hosted(
       '<form id="f" action="/go"><input name="n" id="n" value="v1">' +
         '<input type="submit" id="s" value="Go"></form>' +
-        '<form id="g" action="/to"><input name="m" id="m" value="w1">' +
+        '<form id="g" action="/to" target="other"><input name="m" id="m" value="w1">' +
         '<input type="submit" id="t" value="To"></form><script>' +
         "var f = document.getElementById('f'), n = document.getElementById('n');" +
         "f.addEventListener('click', function () { n.value = 'v2'; f.submit(); n.value = 'v3'; });" +
@@ -14711,12 +14742,71 @@ metric(
         '</script>',
     );
     await settle();
+    // the second form's goes elsewhere, at once, as its click ends; two
+    // aimed at one navigable would be one, the later
     assert.deepEqual(
       doc.submitted.map((s) => s.url),
-      ['https://example.test/go?n=v3', 'https://example.test/to?m=w3'],
+      ['https://example.test/to?m=w3', 'https://example.test/go?n=v3'],
     );
   },
 );
+
+metric(
+  "a submit() in a control's click gives way to the form's own submission whatever each is aimed at, and a box a listener made a submit button submits",
+  async () => {
+    // WPT's form-double-submit-to-different-origin-frame and
+    // form-double-submit-input-type-change, as every engine has them
+    const doc = await hosted(
+      '<form id="f" action="/go" target="elsewhere"><input name="n" id="n" value="v1">' +
+        '<input type="submit" id="s" value="Go"></form>' +
+        '<form id="g" action="/to" target="other"><input type="checkbox" name="m" id="m" value="w1"></form><script>' +
+        "var f = document.getElementById('f'), n = document.getElementById('n');" +
+        "f.addEventListener('click', function () { n.value = 'v2'; f.submit(); f.target = ''; n.value = 'v3'; });" +
+        "var m = document.getElementById('m');" +
+        "m.addEventListener('click', function () { m.type = 'submit'; m.value = 'w2'; });" +
+        "document.getElementById('s').click(); m.click();" +
+        '</script>',
+    );
+    await settle();
+    assert.deepEqual(
+      doc.submitted.map((s) => `${s.url} ${s.target}`),
+      ['https://example.test/to?m=w2 other', 'https://example.test/go?n=v3 '],
+    );
+  },
+);
+
+test('a form aimed at three frames in turn navigates each, and a location set after a submission aimed at a frame is where it goes', async () => {
+  // WPT's form-double-submit-multiple-targets and
+  // form-submit-iframe-then-location-navigate, as every engine has them
+  const doc = await hosted(
+    '<form id="f" action="go.html"></form><p id="out"></p><script>' +
+      'var r = [], n = 0, f = document.getElementById("f");' +
+      'function frame(name) { var fr = document.createElement("iframe"); fr.name = name;' +
+      '  document.body.appendChild(fr);' +
+      '  fr.onload = function () { r.push(name + ":" + fr.contentDocument.location.pathname);' +
+      '    if (++n === 4) document.getElementById("out").textContent = r.sort().join("|"); };' +
+      '  return fr; }' +
+      'frame("t1"); frame("t2"); frame("t3"); var last = frame("t4");' +
+      'f.target = "t1"; f.submit(); f.target = "t2"; f.submit(); f.target = "t3"; f.submit();' +
+      'f.target = "t4"; f.submit(); last.contentDocument.location = "there.html";' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<title>t</title>',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    't1:/dir/go.html|t2:/dir/go.html|t3:/dir/go.html|t4:/dir/there.html',
+    doc.logs.join('\n'),
+  );
+});
 
 metric(
   'a submit handler fills a field that is then sent, and one that cancels sends nothing',
@@ -15534,7 +15624,8 @@ test("a rule's, an import's and a sheet's media are MediaLists, a change written
     2,
     'screen and (min-width: 1px), print, tv',
     'screen and (min-width: 1px), print, tv',
-    '@media screen and (min-width: 1px), tv { #e { color: red } }',
+    // the rule serialized as CSSOM writes it (6.4.2)
+    '@media screen and (min-width: 1px), tv { #e { color: red; } }',
     'NotFoundError',
     // the rule held on screen, and holds only for print now
     true,
@@ -24524,6 +24615,33 @@ test('an object whose data is a javascript: URL hears no load', async () => {
       6000,
     ),
     'done',
+    logs.join('\n'),
+  );
+});
+
+test('a frame the parser made with nothing to load hears its load as it goes in, before the script after it', async () => {
+  // HTML 4.8.5, "process the iframe attributes" with initialInsertion, as
+  // every engine has it (WPT's form-double-submit-multiple-targets): a
+  // script after the frame that sets its onload hears what the navigation
+  // it starts brings, and an onload attribute has run by then
+  const { text, logs } = await hostedFrames(
+    '<iframe id="a" name="t" onload="window.loads = (window.loads || 0) + 1"></iframe>' +
+      '<form id="f" action="go.html" target="t"></form><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), before = window.loads;' +
+      'a.onload = function () { a.onload = null;' +
+      '  document.getElementById("out").textContent =' +
+      '    before + " " + a.contentDocument.location.pathname; };' +
+      'document.getElementById("f").submit();' +
+      '</script>',
+    { 'go.html': '<title>t</title>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '1 /dir/go.html',
     logs.join('\n'),
   );
 });

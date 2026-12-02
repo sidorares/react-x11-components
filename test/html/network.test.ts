@@ -708,6 +708,69 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
+test("a request's Origin is its origin where CORS reads it, none for a GET outside CORS, and null where its referrer policy would send no referrer", async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers.origin ?? 'none');
+    res.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher('http://page.test/inbox');
+  const ask = async (
+    mode: 'cors' | 'no-cors' | 'navigate',
+    method: string,
+    referrerPolicy?: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    await fetch(
+      {
+        url: `${origin}/api`,
+        method,
+        headers: [],
+        body: method === 'POST' ? '' : null,
+        credentials: 'omit',
+        mode,
+        ...(referrerPolicy ? { referrerPolicy } : {}),
+        ...extra,
+      },
+      signal,
+    );
+  };
+  await ask('no-cors', 'GET');
+  await ask('navigate', 'GET');
+  await ask('cors', 'GET');
+  await ask('no-cors', 'POST');
+  await ask('no-cors', 'POST', 'no-referrer');
+  await ask('no-cors', 'POST', 'same-origin');
+  await ask('cors', 'POST', 'same-origin');
+  await ask('navigate', 'POST', 'unsafe-url');
+  // a page's own origin, its request redirected through another and back:
+  // tainted, and `null`
+  await ask('no-cors', 'POST', undefined, {
+    opaqueOrigin: true,
+    origin: 'http://page.test',
+    through: ['http://elsewhere.test/'],
+  });
+  assert.deepEqual(seen, [
+    'none',
+    'none',
+    'http://page.test',
+    'http://page.test',
+    'null',
+    'null',
+    'http://page.test',
+    'http://page.test',
+    'null',
+  ]);
+});
+
 test('a body that keeps arriving is read to its end however long it takes, and one that stops arriving is given up', async (t) => {
   // The limit runs on a clock the test holds, and the time between two
   // chunks is frames of it taken after the first arrived. The server is on
