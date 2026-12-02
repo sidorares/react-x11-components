@@ -372,6 +372,36 @@ metric(
 );
 
 metric(
+  'two annotations hang over no more of the text between their columns than it is wide, whichever ruby-overhang',
+  async () => {
+    // WPT's ruby-overhang-no-overlap and ruby-overhang-spaces-no-overlap
+    // (crbug.com/329776386): a column's annotation hangs over the text after
+    // it, and the next column's over the same text from its other side,
+    // each half the annotation's size where that text is one narrow letter
+    for (const [style, between] of [
+      ['', 'x'],
+      ['ruby-overhang:spaces;', ' '],
+    ]) {
+      const { node } = await render(
+        `<p id=p style="margin:0;font: 10px/5 monospace;${style}">` +
+          `<ruby style="font-size:40px">X<rt>XXXXXX</rt></ruby>${between}` +
+          `<ruby style="font-size:40px">X<rt>XXXXXX</rt></ruby></p>`,
+        400,
+      );
+      const [a, b] = columnsIn(boxIn(view(node), 'p'));
+      // the columns' annotations, as wide as the columns, meet at most
+      assert.ok(
+        a.x + a.width <= b.x + 0.5,
+        `${style || 'auto'}: ${a.x + a.width} and ${b.x}`,
+      );
+      // and do hang over it
+      assert.ok(a.marginRight < 0, `${style || 'auto'}: ${a.marginRight}`);
+      cleanup();
+    }
+  },
+);
+
+metric(
   'a base with nothing in its flow is a line of its strut, the annotation over it',
   async () => {
     // as a base of a no-break space is: Blink and Gecko make an empty base
