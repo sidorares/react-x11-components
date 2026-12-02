@@ -2183,7 +2183,10 @@ scroll container around it and the document's would be taken to the top. The
 root will not do: core rings what a script focuses, round the whole document,
 and repaints it. **Anything new that leaves core's focus nowhere while the
 page has been told something has it calls `hold`.** Text typed before a field's
-widget is there is heard and not typed, which nothing has yet asked for.
+widget is there is heard and not typed, which nothing has yet asked for. So
+does a script's `blur()` (the handle's `blur`): the focus goes to the viewport,
+and a key to the body, where core let its focus go to no node and an Escape
+after a `blur()` closed no dialog.
 
 **Tab goes by the stops as the document stands** (`stopsNow`). What is
 reported reaches React a layout and a render later, and a Tab straight after a

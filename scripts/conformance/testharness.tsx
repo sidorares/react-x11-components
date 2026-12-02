@@ -264,7 +264,15 @@ const DRIVER = `(function () {
       { type: 'pointerMove', x: c.x, y: c.y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   };
   internal.send_keys = function (el, keys) {
-    if (el && el.focus) el.focus();
+    // WebDriver's Element Send Keys runs the focusing steps for the element
+    // first, and those for the document element focus its viewport (HTML
+    // 6.6.3, "get the focusable area"): what has the focus loses it, as
+    // ChromeDriver and geckodriver have it, where focus() does nothing
+    var doc = el && el.ownerDocument;
+    if (doc && el === doc.documentElement) {
+      var active = doc.activeElement;
+      if (active && active !== doc.body && active.blur) active.blur();
+    } else if (el && el.focus) el.focus();
     // a modifier in the keys is held for the rest of them, as WebDriver's
     // Element Send Keys has it
     var seq = [], held = [];
