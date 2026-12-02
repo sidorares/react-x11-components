@@ -2617,6 +2617,20 @@ spanner's margin at either edge (`layoutRows`). **Anything new that collapses
 margins at a container's content edge honours it there**, or a trimmed margin
 comes back by another route. Flex and grid containers do not trim yet.
 
+**A fieldset's `borderTop` is the room its legend takes** (`placeLegend`,
+`layout/fieldset.ts`, HTML 15.3.13): its own block-start border, or the
+rendered legend's margin box where that reaches further, so `contentY`, the
+flow after the legend and a scroll's extent are right with no other reader
+knowing. `resolveEdges` gives it that room back from `LEGEND_PLACE`, since a
+layout kept from the one that placed the legend is not laid out again, and
+the layout's flow passes over the legend (`layoutChildren`). Two things are
+load-bearing. **What draws the fieldset's own border or background takes it
+from `LEGEND_PLACE`**, as `paintBackgroundOf` does, which draws it as a box
+starting `shift` down with its own border: drawn from `borderTop`, the border
+is the legend's height. And **anything new that decides a fieldset has no
+rendered legend after a layout placed one goes through `legendToPlace`**,
+which takes the room back, or `resolveEdges` keeps giving it.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
