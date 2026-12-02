@@ -12786,6 +12786,10 @@ function gatherLayers(
       if (child.holdsLayers) gatherLayers(child, child, own);
       settleLayers(child, own);
     } else if (child.holdsLayers) {
+      // one a restyle in place took out of being a stacking context
+      // (`HoverChange.order`) paints no list it had: its layers are its
+      // context's now, and drawn by it too, they were drawn twice
+      STACKED.delete(child);
       gatherLayers(child, context, into, nested);
     }
   }
@@ -12867,6 +12871,7 @@ function gatherEscaped(
       if (escaped.holdsLayers) gatherLayers(escaped, escaped, own);
       settleLayers(escaped, own);
     } else if (escaped.holdsLayers) {
+      STACKED.delete(escaped);
       gatherLayers(escaped, context, into, nested);
     }
   }
@@ -13669,7 +13674,12 @@ function hoistFrom(
       (pending ??= []).push(child);
     }
   }
-  if (!root && !stacksLayers(box)) return pending;
+  if (!root && !stacksLayers(box)) {
+    // and one taken out of being a stacking context in place paints none
+    // below its flow: what it had there is its context's
+    NEGATIVE.delete(box);
+    return pending;
+  }
   if (pending) {
     pending.sort(byZIndex);
     NEGATIVE.set(box, pending);
