@@ -95,6 +95,7 @@ import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
+  DICTIONARY_LETTERS,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -3633,7 +3634,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
-      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text))
+      (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
+      DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
     }
@@ -3751,6 +3753,8 @@ function layoutOwnBreaks(
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
     ) &&
+    // a dictionary's words, which the engine finds none of
+    !DICTIONARY_LETTERS.test(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -6545,6 +6549,7 @@ function collect(
           // its text is shaped on its own. At both of its sides, the one
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
+          if (run.overline && fonts) overlineOn(run, child, fonts);
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -7139,6 +7144,14 @@ function wordSpaced(
  * keeps them. Not down a vertical line, where a space is turned and an
  * ideographic space set upright (`uprightItems`), nor in a run set at a
  * half-width alternate (`spacingTrimmed`).
+ *
+ * `break-spaces` treats them as it treats spaces (4.1.3): they take room
+ * at a line's end and a line may break after each, which its own way of
+ * laying out finds of spaces alone (`layoutBreakSpaces`, and a place after
+ * each in `breakOpportunities`), so they are spaces to it too — each run
+ * of them alone, as wide as each is, since a line may break between two.
+ * A run of them took room as a word, and a line broke before the ideograph
+ * it followed (WPT's trailing-ideographic-space-break-spaces-001).
  */
 function hangIdeographic(items: Item[], fonts: FontsLike): void {
   for (let i = 0; i < items.length; i += 1) {
@@ -7148,7 +7161,7 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     const text = run.text;
     if (!text.includes('\u3000') || item.length !== text.length) continue;
     const style = item.box.style;
-    if (style.breakSpaces || style.whiteSpace === 'pre') continue;
+    if (style.whiteSpace === 'pre') continue;
     if (run.features?.halt || run.features?.vhal) continue;
     const face = run as Face;
     const extra =
@@ -7166,8 +7179,11 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     };
     // a space that collapses at a line's end goes (4.1.3), and is no part
     // of what hangs
-    const spaces =
-      style.whiteSpace === 'pre-wrap' ? KEPT_IDEOGRAPHIC : IDEOGRAPHIC_SPACES;
+    const spaces = style.breakSpaces
+      ? BREAK_IDEOGRAPHIC
+      : style.whiteSpace === 'pre-wrap'
+        ? KEPT_IDEOGRAPHIC
+        : IDEOGRAPHIC_SPACES;
     let from = 0;
     for (const m of text.matchAll(spaces)) {
       const start = m.index;
@@ -7201,6 +7217,8 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
 const IDEOGRAPHIC_SPACES = /\u3000(?:[ \u3000]*\u3000)?/g;
 /** And the spaces either side of them, where white space is kept. */
 const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
+/** Ideographic spaces alone, where `break-spaces` breaks after each. */
+const BREAK_IDEOGRAPHIC = /\u3000+/g;
 
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
  *  the Han, Hiragana, Katakana or Bopomofo scripts. */
@@ -7899,6 +7917,9 @@ const RUN_STYLE = [
   'strike',
   'strikeStyle',
   'strikeThickness',
+  'overline',
+  'overlineStyle',
+  'overlineThickness',
 ] as const;
 
 /**
@@ -9274,6 +9295,23 @@ export function runFor(
   return run;
 }
 
+/**
+ * Where a run's overline is: on the ascent of the face of the element that
+ * set it (CSS Text Decoration 3, 2.1), the nearest around the text that
+ * names one, as `decorate` takes it. A smaller font inside that element
+ * does not move it, any more than `vertical-align` does, which `ruleDrop`
+ * takes back in paint; a run left without it is overlined on its own
+ * face's ascent.
+ */
+function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
+  for (let at = text.parent; at; at = at.parent) {
+    if (at.style.textDecorationLine.split(' ').includes('overline')) {
+      run.overlineAscent = faceExtent(fonts, at.style).ascent;
+      return;
+    }
+  }
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -9320,6 +9358,17 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
         ? Math.round(band)
         : Math.floor(band);
   }
+  if (style.overline) {
+    run.overline = style.overline;
+    run.overlineStyle = ruleStyle(style.overlineStyle);
+    // as thick as the box that set it made it, on whole pixels as the
+    // line through's is; where it is drawn is each run's face's to say
+    const band = style.overlineThickness ?? 1;
+    run.overlineThickness =
+      run.overlineStyle === 'dotted' || run.overlineStyle === 'dashed'
+        ? Math.round(band)
+        : Math.floor(band);
+  }
 }
 
 /**
@@ -9337,6 +9386,7 @@ export function fadeRun(run: TextRun, fade: number): TextRun {
   if (run.color !== undefined) run.color = fadeColor(run.color, fade);
   if (run.underline) run.underline = fadeColor(run.underline, fade);
   if (run.strike) run.strike = fadeColor(run.strike, fade);
+  if (run.overline) run.overline = fadeColor(run.overline, fade);
   return run;
 }
 

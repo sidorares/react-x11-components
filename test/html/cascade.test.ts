@@ -1423,6 +1423,9 @@ test('a style takes from its parent the fields INHERITED names, and no others', 
     'lineThrough',
     'lineThroughStyle',
     'lineThroughThickness',
+    'overline',
+    'overlineStyle',
+    'overlineThickness',
   ].sort();
   assert.deepStrictEqual(taken, expected);
 });
@@ -1464,6 +1467,9 @@ test('all sets every field a property does, and not direction, unicode-bidi or a
     'lineThroughStyle',
     'lineThroughThickness',
     'overlay',
+    'overline',
+    'overlineStyle',
+    'overlineThickness',
     'styledControl',
     'underline',
     'underlineOffset',

@@ -4753,3 +4753,22 @@ test('an absolute table, or an aligned box, between insets is as big as its cont
   assert.deepStrictEqual(at('m')[3], 20);
   assert.deepStrictEqual(at('s'), [0, 0, 40, 40], 'stretched');
 });
+
+test('an absolute box its insets stretch is held by a least or a greatest height that is its content', async () => {
+  // CSS Sizing 3, 3.2: `max-height: fit-content` is the height the box's
+  // content comes to, which no stretch takes it past (WPT's
+  // position-absolute-fit-content), and `min-height: max-content` the
+  // height no stretch takes it under
+  const { node } = await render(
+    '<style>body{margin:0}.c{position:relative;width:100px;height:200px}' +
+      '.a{position:absolute;inset:0}.c.short{height:20px}' +
+      'i{display:block;height:100px}</style>' +
+      '<div class="c"><div class="a" id="most" style="max-height:fit-content"><i></i></div></div>' +
+      '<div class="c short"><div class="a" id="least" style="min-height:max-content"><i></i></div></div>' +
+      '<div class="c"><div class="a" id="free"><i></i></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'most').height, 100);
+  assert.strictEqual(boxOf(el, 'least').height, 100);
+  assert.strictEqual(boxOf(el, 'free').height, 200, 'stretched');
+});

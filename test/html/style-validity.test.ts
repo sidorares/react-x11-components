@@ -584,6 +584,32 @@ test('a document in quirks mode takes a bare number for a length where the unitl
   assert.notEqual(standards[5], '40');
 });
 
+test('flex-line-count is a whole number of one or more, and a math function computes to one', async () => {
+  // CSS Flexbox 2, 6.1: `<integer [1,∞]>` (WPT's `css-flexbox/balance/
+  // flex-line-count-*`), where it took whatever it was given
+  const cases = ['1', '2', '1.5', '0', '-1', 'auto', 'wrap'];
+  const computed = ['round(up, calc(7/2))', 'calc(NaN)', 'calc(1 - 5)'];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    var out = ${JSON.stringify(cases)}.map(function (v) {
+      e.removeAttribute('style');
+      e.style['flex-line-count'] = v;
+      return e.style.getPropertyValue('flex-line-count');
+    }).concat(${JSON.stringify(computed)}.map(function (v) {
+      e.removeAttribute('style');
+      e.style.setProperty('flex-line-count', v);
+      return getComputedStyle(e).getPropertyValue('flex-line-count');
+    }));
+    e.removeAttribute('style');
+    out.push(getComputedStyle(e).getPropertyValue('flex-line-count'));
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['1', '2', '', '', '', '', '', '4', '1', '1', '1']);
+});
+
 test("a legacy name alias is its property's under either name, and written under the standard one", async () => {
   // CSS Cascade 5, 3.3: the `-webkit-` names of flex layout and the grid
   // gaps' old names are their properties at parse time, where `el.style`
