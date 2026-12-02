@@ -1838,6 +1838,8 @@ function renderControl(
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
             ...(rect.direction && { direction: rect.direction }),
+            // its line cut in a mark while nobody is editing it
+            ...(rect.textOverflow && { textOverflow: rect.textOverflow }),
           },
         ],
         // What is typed is the field's value and not its `value`

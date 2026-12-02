@@ -102,6 +102,26 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
 
+test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
+  // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
+  // as well, which a size-contained canvas, of no natural size or ratio,
+  // is sized by (WPT's `css-flexbox/canvas-contain-size`)
+  const { node } = await render(
+    '<div style="display:flex;align-items:flex-start">' +
+      '<canvas id="a" width="20" height="20" style="contain:size;width:100px">' +
+      '</canvas></div>' +
+      '<div><canvas id="b" width="250" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>' +
+      '<div><canvas id="c" width="x" height="100" ' +
+      'style="contain:size;width:100px"></canvas></div>',
+  );
+  const el = view(node);
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => boxOf(el, id));
+  assert.deepStrictEqual([a.width, a.height], [100, 100], 'in a flex row');
+  assert.deepStrictEqual([b.width, b.height], [100, 40], 'in a block');
+  assert.strictEqual(c.height, 0, 'no ratio where an attribute is none');
+});
+
 metric('an image set display: block is a block', async () => {
   // mail writes `img { display: block }` to lose the gap under its images;
   // they stacked on one line as inline images, and one beside a float
@@ -4514,6 +4534,32 @@ test('object-fit places an image in its box, and object-position in it', async (
   // what falls past its box is clipped to it, and nothing else is
   const clips = ops.filter((op) => op.op === 'clip').length;
   assert.strictEqual(clips, 3, 'cover twice and none');
+});
+
+test('a replaced box of a ratio and no size is no wider, where its box waits on it, than its least sizes make it', async () => {
+  // all three engines: 0 by 0 in a box `width: max-content`, and in a flex
+  // item what a least height makes through the ratio (WPT's
+  // `svg-intrinsic-size-004`, `replaced-element-transferred-size-flex`),
+  // where it was the default object size, 300 wide
+  const { node } = await render(
+    '<style>body{margin:0}svg{display:block}</style>' +
+      '<div id="a" style="width:max-content"><svg id="b" viewBox="0 0 4 1">' +
+      '</svg></div>' +
+      '<div style="display:flex"><div id="c"><svg id="d" ' +
+      'viewBox="0 0 100 50" style="min-height:30px"></svg></div>' +
+      '<div>text</div></div>' +
+      '<div style="width:200px"><svg id="e" viewBox="0 0 4 1"></svg></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('a'), [0, 0]);
+  assert.deepStrictEqual(size('b'), [0, 0]);
+  assert.deepStrictEqual(size('c')[0], 60, 'the flex item');
+  assert.deepStrictEqual(size('d'), [60, 30]);
+  assert.deepStrictEqual(size('e'), [200, 50], 'a block it does not wait on');
 });
 
 test('object-position places a filled image, and one with a ratio and no size', async () => {

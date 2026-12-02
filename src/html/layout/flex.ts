@@ -1768,6 +1768,30 @@ function applyItem(
     // one a row of a definite height stretches it to (CSS Flexbox 9.2, 9.8)
     laid.basis = replacedOwn;
     node.setFlexBasis(laid.basis);
+  } else if (row && style.flexBasisKeyword) {
+    // a keyword basis is the size of its content it names along the row,
+    // whatever the item's own width says (CSS Flexbox 7.2.3): `width: 50px;
+    // flex-basis: min-content` was 50 wide (WPT's
+    // `flex-basis-min-content-dynamic-001`, `flex-basis-intrinsics-001`)
+    const room = Math.max(
+      0,
+      containingWidth - box.marginLeft - box.marginRight,
+    );
+    laid.basis = contentSizedWidth(
+      box,
+      ctx,
+      style.flexBasisKeyword,
+      room,
+      containingWidth,
+    );
+    node.setFlexBasis(laid.basis);
+  } else if (
+    !row &&
+    style.flexBasisKeyword &&
+    style.flexBasisKeyword !== 'stretch'
+  ) {
+    // and down a column, its content's height, whatever its own says
+    ownSize(true);
   } else if (style.flexBasis === 'content' || style.flexBasis === AUTO) {
     // Yoga's own
     ownSize(style.flexBasis === 'content');
@@ -2838,6 +2862,11 @@ function autoMinimums(
       changed = true;
       continue;
     }
+    // `min-height: stretch` down a column is what the margins leave of a
+    // definite height, set with the item (`applyItem`), and nothing where
+    // it is not definite (CSS Sizing 4, 6.1): no automatic minimum either
+    // way (WPT's `css-sizing/stretch/indefinite-4`)
+    if (!row && style.minHeightKeyword === 'stretch') continue;
     // a box that scrolls or clips has none, but for one that asks for its
     // content's height
     const asked = !row && style.minHeightKeyword !== null;
