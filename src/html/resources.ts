@@ -246,10 +246,14 @@ export interface ImageOrigin extends ScriptOrigin {
 
 /** What a page may know of the response an image was drawn from: the URL it
  *  came from in the end, and its type where that is known (`ImageOrigin`),
- *  else a page's origin decides by the URL. */
+ *  else a page's origin decides by the URL and the addresses redirects took
+ *  it through on the way (`through`): a no-cors request's response is
+ *  opaque once its way left the origin, wherever it lands (Fetch 4.1, "main
+ *  fetch", response tainting). */
 export interface ImageResponse {
   url: string;
   type?: 'basic' | 'cors' | 'opaque';
+  through?: string[];
 }
 
 /** What a `<video>` plays: a host's answer to `kind: 'video'`. */
@@ -1358,7 +1362,11 @@ function responseOf(
   if (result.type) {
     return result.type === 'opaque' && cors ? null : { url, type: result.type };
   }
-  if (!cors) return { url };
+  if (!cors) {
+    return result.redirects?.length
+      ? { url, through: result.redirects }
+      : { url };
+  }
   if (/^(?:data|blob):/i.test(url) || originOf(url) === cors.origin) {
     return { url, type: 'basic' };
   }

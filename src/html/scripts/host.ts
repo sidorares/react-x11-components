@@ -17632,7 +17632,11 @@ export class DomHost {
       const response = this._imageDrawn(el)?.imageState?.(el)?.response;
       if (!response) return true;
       if (response.type) return response.type !== 'opaque';
-      return this._ownImage(response.url);
+      // every address it was asked for at, since a way that went through
+      // another origin is opaque, home again or not
+      return [...(response.through ?? []), response.url].every((url) =>
+        this._ownImage(url),
+      );
     }
     if (el.attribs.crossorigin !== undefined) return true;
     return this._ownImage(this._resolve(el.attribs.src ?? ''));

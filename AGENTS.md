@@ -6594,6 +6594,11 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+  The address is every address a redirect took it through, too
+  (`ImageResponse.through`, from the result's `redirects`): a no-cors
+  response is opaque once its way leaves the origin, wherever it lands, so
+  **a host that follows an image's redirects says them**, as `HtmlNetwork`
+  does for every request now and did for a CORS one alone.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
