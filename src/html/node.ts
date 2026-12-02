@@ -23305,8 +23305,40 @@ function inlineBands(
   if (box.kind === 'inline') {
     fragmentReach(box, bands);
     fragmentBoxes(box, bands, fonts);
+    // a fragment on a line is one rect: its text's bands and its edges'
+    // are made one where they meet, on the same line and no other. Left
+    // apart, a `<span>` padded across was two client rects on its one line,
+    // its text and its border box, and a page that read the first measured
+    // it without its padding (WPT's
+    // css-position/position-absolute-in-inline-dynamic)
+    out.push(...onLineMerged(bands));
+    return;
   }
   out.push(...bands);
+}
+
+/** Bands on one line that overlap or touch, made one: the same line is
+ *  the same top and height, which `fragmentHeights` gives every band of a
+ *  box on a line. */
+function onLineMerged(bands: Rect[]): Rect[] {
+  const out = bands.slice();
+  for (let i = 0; i < out.length; i += 1) {
+    for (let j = i + 1; j < out.length; j += 1) {
+      const a = out[i];
+      const b = out[j];
+      if (
+        Math.abs(a.y - b.y) < 0.01 &&
+        Math.abs(a.height - b.height) < 0.01 &&
+        a.x <= b.x + b.width + 0.01 &&
+        b.x <= a.x + a.width + 0.01
+      ) {
+        out[i] = unionRect(a, b);
+        out.splice(j, 1);
+        j = i;
+      }
+    }
+  }
+  return out;
 }
 
 /** An inline box's bands on its lines made its fragments' border boxes:

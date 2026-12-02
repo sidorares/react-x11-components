@@ -700,6 +700,32 @@ metric(
   },
 );
 
+test('an inline element padded across is one client rect on its line, its border box', async () => {
+  // CSSOM View 6.1: a fragment's border box, one a line. Its text's band
+  // and the band of its edges were two, the first without its padding, and
+  // a page that read `getClientRects()[0]` as the box measured it 20px
+  // short (WPT's css-position/position-absolute-in-inline-dynamic); on two
+  // lines it is two
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 monospace}</style>' +
+      '<div>XX <span id="one" style="padding:10px 20px">XXXX</span> ZZ</div>' +
+      '<div style="width:5ch">X <span id="two" style="padding:0 20px">XX ' +
+      'XX</span></div>',
+  );
+  const el = view(node);
+  const rects = (id: string) =>
+    el.elementRects(findById(el.document, id) as never)!;
+  const one = rects('one');
+  assert.strictEqual(one.length, 1, JSON.stringify(one));
+  const whole = el.elementRect(findById(el.document, 'one') as never)!;
+  assert.deepStrictEqual(
+    [one[0].x, one[0].width],
+    [whole.x, whole.width],
+    'its border box',
+  );
+  assert.strictEqual(rects('two').length, 2, 'a rect a line');
+});
+
 test('an inline element broken around a block reads its fragments in the order they are in the flow', async () => {
   // CSSOM View 6.1: its first line's, then the block's, then its last
   // line's (WPT's css-position/position-absolute-in-inline-002), where the
