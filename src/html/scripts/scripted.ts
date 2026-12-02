@@ -298,6 +298,10 @@ export interface HtmlScripts {
     /** Who asked, where that is a frame's document or one of no origin
      *  (`ResourceRequest.client`, `opaqueOrigin`). */
     asker?: ResourceAsker,
+    /** The encoding of the document `element` is in, which a classic
+     *  script its response names none for is decoded in: a frame's
+     *  document's own, which may not be the page's. */
+    encoding?: string,
   ) => Promise<LoadedScript | null>;
   /** The page asked to go somewhere: an address assigned to `location`,
    *  `location.replace`, or `window.open` with no opener (`'tab'`). `post` is
@@ -819,13 +823,15 @@ export function useScriptedHtml(
     network: config.fetch !== undefined,
     load:
       config.load ??
-      (async (url, element, cors, type, asker) => {
+      (async (url, element, cors, type, asker, encoding) => {
         const ask = latest.current.props.onResource;
         const owner = element ?? rootElement(handle.document);
         if (!ask || !owner) return null;
-        // the encoding its element names as it is fetched, not as it lands
-        // (HTML 4.12.1.1, "prepare the script element", step 21)
-        const charset = owner.attribs.charset || latest.current.props.charset;
+        // the encoding its element names as it is fetched, not as it lands,
+        // else its document's (HTML 4.12.1.1, "prepare the script element",
+        // step 21): a frame's own, where a frame's script is asked for here
+        const charset =
+          owner.attribs.charset || encoding || latest.current.props.charset;
         // a module, imported or not, is UTF-8, whatever the response names
         // (HTML's "fetch a single module script")
         const utf8 = !!type || !element || scriptTypeOf(element) === 'module';

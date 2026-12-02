@@ -1222,6 +1222,24 @@ test('flexible rows of a grid with no height are shared its greatest height wher
   );
 });
 
+test('rows of a grid with no height that are none of them flexible hold their content past its greatest height', async () => {
+  // The sharing above is for flexible rows alone: an `auto` row is as tall
+  // as its item, the grid's `max-height` notwithstanding (CSS Grid 2, 12.1;
+  // WPT's grid-track-ignores-max-size-001 and -002). #2545 asked whether the
+  // rows' fractions came to more than nothing, which they always do, and
+  // shared such a grid's 10px out to its row
+  const { node } = await render(
+    '<div id="g" style="display:grid;max-height:10px;width:100px">' +
+      '<div id="a" style="min-height:0"><div style="height:100px"></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [boxOf(el, 'a').height, boxOf(el, 'g').height],
+    [100, 10],
+  );
+});
+
 test('a grid item with a ratio is sized by it, and justify-items: normal starts an image', async () => {
   // An item with an aspect-ratio and a height was as wide as its column,
   // and `normal` stretched an image across it, where CSS Grid 1, 6.2 sizes

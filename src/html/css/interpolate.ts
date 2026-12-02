@@ -829,6 +829,10 @@ function interpolateRatios(
 }
 
 const DISCRETE_RECORDS = new Set([
+  // `overflow-clip-margin`'s length goes over with its box, as every engine
+  // has it (WPT's css-overflow/overflow-no-interpolation, which passed while
+  // `getComputedStyle` read the property as nothing)
+  'overflowClipMargin',
   'gridRowStart',
   'gridRowEnd',
   'gridColumnStart',

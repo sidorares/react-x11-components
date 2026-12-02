@@ -12,8 +12,11 @@ type Specify = (prop: string, value: string) => string | null | undefined;
 /** What `declarationTaken` answers. */
 type Takes = (prop: string, value: string) => boolean | undefined;
 
+// and `light-dark()` of two images (CSS Color 5, 7.2), which
+// `background-image` judges as it judges the rest: WPT's css-color/light-dark-
+// image had its `list-style-image` refused once #2434 read the property
 const IMAGE =
-  /^(?:url|(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient|-webkit-gradient|image|image-set|-webkit-image-set|cross-fade|-webkit-cross-fade|element|paint)\(/i;
+  /^(?:url|(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient|-webkit-gradient|image|image-set|-webkit-image-set|cross-fade|-webkit-cross-fade|element|paint|light-dark)\(/i;
 
 /** One `<image>`, as `background-image` takes one, in its canonical text;
  *  null where it is none. */

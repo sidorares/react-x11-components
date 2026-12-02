@@ -13443,6 +13443,31 @@ test("a secure page's media is upgraded at each hop a redirect makes, as at its 
   );
 });
 
+test("a secure page's media asked for over https: goes where a redirect to http: sends it, unupgraded", async () => {
+  // WPT's fetch/metadata element-audio and element-video: an https request
+  // redirected to http: on WPT's http port and back, which no TLS answers
+  // there. Only a request upgraded at its first hop is upgraded at the next
+  const asked: FetchRequest[] = [];
+  const doc = await hosted(
+    '<audio id="a" src="https://media.test/a.mp3"></audio>',
+    {
+      network: true,
+      answer: (request) => {
+        asked.push(request);
+        return null;
+      },
+    },
+  );
+  await settle(60);
+  const media = asked.find((r) => r.url.includes('media.test'));
+  assert.ok(media, doc.fetched.map((r) => r.url).join('\n'));
+  assert.equal(media.url, 'https://media.test/a.mp3');
+  assert.equal(
+    media.nextHop?.('http://elsewhere.test:8000/b.mp3'),
+    'http://elsewhere.test:8000/b.mp3',
+  );
+});
+
 test(':muted matches a muted media element, by its attribute or a script’s say, and :volume-locked none', async () => {
   const doc = await hosted(
     '<p id="out"></p><video id="v"></video><audio id="a" muted></audio><script>' +
@@ -14301,6 +14326,49 @@ metric(
     assert.equal(
       await settled(doc, 'out', (t) => t.length > 0),
       'pointerdown true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'an event timing entry’s target is null where all its event reached was in a shadow tree',
+  async () => {
+    // WPT's event-timing/shadow-dom-null-target: a pointer moving between
+    // two boxes of a closed shadow tree fires a mouseover that the host's
+    // tree never hears, whose target its dispatch clears (DOM 2.9,
+    // "clearTargets"), so the entry's is null and not the host
+    const doc = await hosted(
+      '<style>body{margin:0}</style><div id="h"></div><p id="out"></p><script>' +
+        "var h = document.getElementById('h');" +
+        "var r = h.attachShadow({ mode: 'closed' });" +
+        'r.innerHTML = \'<div style="display:flex">\' +' +
+        '  \'<div style="width:40px;height:20px"></div>\' +' +
+        '  \'<div id="b" style="width:40px;height:20px"></div></div>\';' +
+        "r.getElementById('b').addEventListener('mouseover', function () {" +
+        '  var t = performance.now(); while (performance.now() - t < 25);' +
+        '});' +
+        'new PerformanceObserver(function (list) {' +
+        '  var e = list.getEntriesByName("mouseover").filter(function (x) {' +
+        '    return x.processingEnd - x.processingStart >= 20; });' +
+        "  if (e.length) document.getElementById('out').textContent = String(e[0].target);" +
+        '}).observe({ type: "event", durationThreshold: 16 });' +
+        '</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('h'))!;
+    const at = (x: number, y: number) => ({
+      dx: rect.x + x - node.abs.width / 2,
+      dy: rect.y + y - node.abs.height / 2,
+    });
+    // from outside the host, wherever a test before this left the pointer,
+    // into the first box, and on into the second
+    await act(async () => fireEvent.mouseMove(node, at(10, 200)));
+    await act(async () => fireEvent.mouseMove(node, at(10, 10)));
+    await act(async () => fireEvent.mouseMove(node, at(50, 10)));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'null',
       doc.logs.join('\n'),
     );
   },
@@ -20240,12 +20308,17 @@ test("an <img>'s x and y are where layout put its box, and the point methods hol
       'r.push(throws(function () { document.caretPositionFromPoint("foo", 5); }));' +
       'r.push(throws(function () { CSS.escape(); }));' +
       'r.push(throws(function () { document.elementFromPoint(1, 1); }), document.caretRangeFromPoint() !== undefined);' +
+      // and each is as long as WebIDL's operation, its required arguments
+      'r.push(document.elementFromPoint.length, document.elementsFromPoint.length,' +
+      '  document.caretPositionFromPoint.length, document.caretRangeFromPoint.length,' +
+      '  ShadowRoot.prototype.elementFromPoint.length, ShadowRoot.prototype.elementsFromPoint.length,' +
+      '  CSS.escape.length);' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true',
+    '8|33|0|0|TypeError|TypeError|TypeError|TypeError|TypeError|none|true|2|2|2|0|2|2|1',
     doc.logs.join('\n'),
   );
 });
@@ -23780,6 +23853,39 @@ test("a frame running its own realm tells its document's readystatechange, its f
       6000,
     ),
     'pagehide|interactive|dcl|complete|load|pageshow',
+    logs.join('\n'),
+  );
+});
+
+test("a frame running its own realm is completely loaded before the page's own load, so a location.href the page's onload sets pushes", async () => {
+  // HTML 8.4, "the end": the frame's document is shown and completely
+  // loaded before its container lets the page's `load` go. The page's
+  // `onload` ran first, and its `location.href` on the frame was taken for
+  // a navigation of a document still loading, which replaces its entry (WPT
+  // navigation-api/navigate-event/cross-window/location-*-crossorigin-
+  // sameorigindomain, whose frame sets `document.domain`)
+  const frame =
+    '<!doctype html><script>' +
+    'var r = [];' +
+    'onpageshow = function () { r.push("pageshow"); };' +
+    'navigation.onnavigate = function (e) {' +
+    '  r.push(e.navigationType, e.destination.sameDocument);' +
+    '  parent.document.getElementById("out").textContent = r.join("|");' +
+    '};' +
+    '</script><p>x</p>';
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'window.onload = function () { f.contentWindow.location.href = f.src + "#foo"; };' +
+      '</script>',
+    { 'a.html': frame },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'pageshow|push|true',
     logs.join('\n'),
   );
 });

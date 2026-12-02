@@ -1305,3 +1305,52 @@ scriptTest(
     page.result.unmount();
   },
 );
+
+scriptTest(
+  'a CSS animation in what content-visibility: auto skips goes on: listed, sought into its style, and started where it was made there',
+  async () => {
+    // CSS Containment 2, 4.1: what is skipped is still in the document and
+    // displayed, so its animations are not cancelled as under
+    // `display: none`, as WPT's content-visibility-animation-in-auto-subtree
+    // holds; one made in it starts, with no paint to start it
+    const page = await scriptedPage(
+      `<style>#c{content-visibility:auto}
+      @keyframes f{from{opacity:1}to{opacity:0}}
+      .a{animation:f 1s linear 2 alternate;height:10px}</style>
+    <div id="s"></div><div id="c"></div>
+    <script>
+      const frames = (n) => new Promise((r) => {
+        const f = () => (--n <= 0 ? r() : requestAnimationFrame(f));
+        requestAnimationFrame(f);
+      });
+      (async () => {
+        const c = document.getElementById('c');
+        const s = document.getElementById('s');
+        const t = document.createElement('div');
+        t.className = 'a';
+        c.appendChild(t);
+        const a = t.getAnimations()[0];
+        await a.ready;
+        await frames(1);
+        s.style.height = '300vh';
+        await frames(1);
+        const out = [t.getAnimations().length];
+        a.currentTime = 1500;
+        out.push(getComputedStyle(t).opacity);
+        await frames(2);
+        out.push(t.getAnimations().length);
+        const u = document.createElement('div');
+        u.className = 'a';
+        c.appendChild(u);
+        const b = u.getAnimations()[0];
+        out.push(!!b);
+        await b.ready;
+        out.push(b.playState);
+        console.log('out ' + out.join(' '));
+      })();
+    </script>`,
+    );
+    assert.strictEqual(await page.until('out'), '1 0.5 1 true running');
+    page.result.unmount();
+  },
+);

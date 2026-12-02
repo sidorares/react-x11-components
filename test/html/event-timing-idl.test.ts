@@ -3,9 +3,12 @@
 // `interactionCount` attributes that check what they are read off, and a
 // `PerformanceEventTiming` that names its target (`targetSelector`).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
+import { cleanup } from 'react-x11/test';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
+
+afterEach(cleanup);
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
   'Event Timing’s interfaces are in Web IDL’s shape',
@@ -24,5 +27,22 @@ import { scriptedPage } from './harness.js';
       await page.until('out'),
       '0|1|true|get eventCounts|TypeError|TypeError|0|true',
     );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a worker’s Performance has none of Event Timing’s members, which are a window’s',
+  async () => {
+    // Event Timing 1, 3.4: `[Exposed=Window] partial interface Performance`
+    const worker =
+      'var P = Performance.prototype;' +
+      'postMessage(["eventCounts" in P, "interactionCount" in P, typeof EventCounts, typeof performance.now].join("|"));';
+    const page = await scriptedPage(
+      '<script>' +
+        `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "text/javascript" })));` +
+        'w.onmessage = function (e) { console.log("out " + e.data); };' +
+        '</script>',
+    );
+    assert.equal(await page.until('out'), 'false|false|undefined|function');
   },
 );

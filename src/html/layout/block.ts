@@ -6437,6 +6437,11 @@ export const quirkHeights = { any: false };
  * every such block container that is not absolutely positioned nor a table
  * cell — so a `height: 100%` in an `auto` `<div>` under a float 100px tall
  * is 100px, and under the `<body>` the viewport. Anything else gives none.
+ *
+ * The walk that reaches a table cell is handed a value of the UA's (3.5,
+ * step 2), which every engine takes as none: so an `auto` block in a cell
+ * gives none either, however tall the cell (WPT's css-tables/percentages-
+ * grandchildren-quirks-mode-001, whose red `height: 100%` filled the cell).
  */
 function quirkBase(box: Box): number {
   const style = box.style;
@@ -6445,7 +6450,8 @@ function quirkBase(box: Box): number {
     style.height !== AUTO ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
-    style.display === 'table-cell'
+    style.display === 'table-cell' ||
+    box.parent?.style.display === 'table-cell'
   ) {
     return NaN;
   }
@@ -6461,17 +6467,25 @@ function quirkBase(box: Box): number {
  * a percentage or a `stretch` in the body is of it: `height: 100%` there is
  * the viewport's height less the body's margins, as in every engine. Null
  * for any other box.
+ *
+ * A flex or grid container is block-level as a block is, and fills as one
+ * (WPT's flexbox_quirks_body). A height an `aspect-ratio` makes of the
+ * width, or a `calc-size()`, is no `auto` one, and fills nothing, as in
+ * every engine (aspect-ratio/quirks-mode-001, calc-size-no-body-height-
+ * quirk-001): a body 100px square came to the viewport's height.
  */
 function quirkFill(box: Box): number | null {
   const style = box.style;
   const el = box.el;
   if (
     el === null ||
-    box.kind !== 'block' ||
+    (box.kind !== 'block' && box.kind !== 'flex') ||
     box.isFloat ||
     isInlineLevel(box) ||
     style.height !== AUTO ||
     style.heightKeyword !== null ||
+    style.heightSize !== null ||
+    boxRatio(box) !== null ||
     style.position === 'absolute' ||
     style.position === 'fixed' ||
     style.writingMode !== 'horizontal-tb'

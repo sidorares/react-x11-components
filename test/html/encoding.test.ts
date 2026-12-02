@@ -712,6 +712,43 @@ scripted(
 );
 
 scripted(
+  'an XMLHttpRequest encoding-parses its URL in a windows-1252 document, where `fetch` parses its own as UTF-8',
+  async () => {
+    // XHR 3.6.1: `open()` encoding-parses. `send()` goes through `fetch`,
+    // whose Request parses in UTF-8 since #2518, and an XHR's `?å` went as
+    // `%C3%A5` (WPT's query-encoding/windows-1252.html?include=xhr)
+    const asked: string[] = [];
+    const p = await page(
+      LOG +
+        'var x = new XMLHttpRequest(); x.open("GET", "x?\\u00e5");' +
+        'x.onload = function () { fetch("f?\\u00e5").then(function () { log("done", "1"); }); };' +
+        'x.send();',
+      {
+        charset: 'windows-1252',
+        fetch: async (request) => {
+          asked.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/plain']],
+            body: '',
+            bytes: new Uint8Array(0),
+            type: 'basic',
+          };
+        },
+      },
+    );
+    await p.until('done|');
+    assert.deepEqual(
+      asked.filter((url) => /\/[xf]\?/.test(url)),
+      ['https://example.test/x?%E5', 'https://example.test/f?%C3%A5'],
+    );
+  },
+);
+
+scripted(
   'the Navigation API parses a URL as UTF-8 in a windows-1252 document, where `pushState` encoding-parses',
   async () => {
     const p = await page(

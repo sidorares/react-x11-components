@@ -410,6 +410,22 @@ function styled(...declarations: [string, string][]): ComputedStyle {
   return style;
 }
 
+test('flexible row lanes with no height are shared the greatest height where they would pass it, as a grid is', async () => {
+  // As a grid's rows are (CSS Grid 1, 12.7.1): WPT's grid-lanes-flex-sizing-
+  // rows-min-max-height-001, whose reference is the grid, came to 10 and 40
+  // and a container past its `max-height`
+  const { node } = await render(
+    '<div id="g" style="display:grid-lanes;max-height:70px;width:50px;' +
+      'grid-template-rows:minmax(10px,1fr) minmax(10px,4fr);row-gap:33px">' +
+      '<div id="a"></div><div id="b"></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [boxOf(el, 'a').height, boxOf(el, 'b').height, boxOf(el, 'g').height],
+    [10, 27, 70],
+  );
+});
+
 test('display takes grid-lanes, and a grid lanes container is a grid', () => {
   for (const [value, display] of [
     ['grid-lanes', 'flex'],
