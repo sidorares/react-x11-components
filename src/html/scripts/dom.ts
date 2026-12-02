@@ -2349,7 +2349,30 @@ export function installDom(
    *  event bubbles, and at each shadow-adjusted target its capturing
    *  listeners before the rest, as AT_TARGET. Whether it was not
    *  cancelled. */
+  /** Each image button's selected coordinate, as the last click on it set
+   *  it (HTML 4.10.5.1.20): what a `FormData` it is the submitter of says. */
+  const imageCoordinates = new WeakMap<object, [number, number]>();
+  /** Where on an image button a click is, in whole CSS pixels from its
+   *  edge, or (0, 0) for one with no point: a click a script made with
+   *  `click()` and a key's. */
+  const selectCoordinate = (target: Any, event: Any): void => {
+    if (!(target instanceof HTMLInputElement) || target.type !== 'image') {
+      return;
+    }
+    if (!(event instanceof MouseEvent) || (event as Any)._pointerId === -1) {
+      imageCoordinates.set(target, [0, 0]);
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    imageCoordinates.set(target, [
+      Math.max(0, Math.trunc(event.clientX - rect.left)),
+      Math.max(0, Math.trunc(event.clientY - rect.top)),
+    ]);
+  };
   const dispatch = (target: Any, event: Any): boolean => {
+    // a click on an image button selects the point it is at, a user's and a
+    // script's alike, before anything hears of it (HTML 4.10.5.1.20)
+    if (event._type === 'click') selectCoordinate(target, event);
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
       return timedDispatch(target, event);
@@ -15508,8 +15531,9 @@ export function installDom(
     reportValidity(): boolean {
       return this.checkValidity();
     }
+    // its line breaks normalized, a CR or a CRLF a line feed (HTML 4.10.20.3)
     setCustomValidity(message: Any): void {
-      call('customValidity', this._id, str(message));
+      call('customValidity', this._id, str(message).replace(/\r\n?/g, '\n'));
     }
   }
   /** What the host says is wrong with a control: every `ValidityState`
@@ -16247,9 +16271,22 @@ export function installDom(
         super._setAttr(n, value);
         return;
       }
+      const before = valueModeOf(this.type);
+      const was = before === 'value' ? this.value : '';
       const wasBox = BOX_TYPES.has(this.type);
       const checked = wasBox ? this.checked : this._checkedness;
       super._setAttr(n, value);
+      // its value through the change of its value mode (HTML 4.10.5, "the
+      // type attribute changes state"): kept in the attribute where it
+      // comes to a default mode, no file where it comes to a file's, and
+      // the attribute's, the field clean, where it comes back to a field's
+      const after = valueModeOf(this.type);
+      if (before !== after) {
+        if (before === 'value' && was !== '' && after !== 'filename') {
+          super._setAttr('value', was);
+        } else if (after === 'filename') call('setFiles', this._id, '[]');
+        else if (after === 'value') call('cleanValue', this._id);
+      }
       if (wasBox === BOX_TYPES.has(this.type)) return;
       this._checkedness = wasBox ? checked : undefined;
       if (!wasBox && checked !== undefined) {
@@ -16480,6 +16517,15 @@ export function installDom(
     'reset',
     'button',
   ]);
+  /** An input type's value mode (HTML 4.10.5.4). */
+  const valueModeOf = (type: string): string =>
+    type === 'checkbox' || type === 'radio'
+      ? 'default/on'
+      : DEFAULT_MODE.has(type)
+        ? 'default'
+        : type === 'file'
+          ? 'filename'
+          : 'value';
   const INPUT_TYPES = new Set([
     'hidden',
     'text',
@@ -36251,10 +36297,14 @@ export function installDom(
    *  URL processor): its bytes and its type, or null where its base64 is
    *  none. */
   const dataResponse = (url: string, head = false): Any => {
-    const comma = url.indexOf(',');
+    // the URL with no fragment (Fetch, "data: URL processor", step 2)
+    const whole = url.indexOf('#') < 0 ? url : url.slice(0, url.indexOf('#'));
+    const comma = whole.indexOf(',');
     if (comma < 0) return null;
-    let type = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-    const bytes = percentDecodedBytes(url.slice(comma + 1));
+    let type = whole
+      .slice(5, comma)
+      .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+    const bytes = percentDecodedBytes(whole.slice(comma + 1));
     let body: Uint8Array = bytes;
     const base64 = /;[\u0020]*base64$/i.exec(type);
     if (base64) {
@@ -36263,27 +36313,18 @@ export function installDom(
       for (let i = 0; i < bytes.length; i += 8192) {
         text += String.fromCharCode(...bytes.subarray(i, i + 8192));
       }
+      // forgiving-base64 decode (Infra 4.6): its padding is one or two
+      // `=` at the end of a length a multiple of four, and nothing else
       text = text.replace(/[\t\n\f\r ]/g, '');
-      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 === 1) {
-        return null;
-      }
+      if (text.length % 4 === 0) text = text.replace(/==?$/, '');
+      if (text.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(text)) return null;
       body = bytesOfBase64(text);
     }
     if (type.startsWith(';')) type = `text/plain${type}`;
-    const essence = /^([^\s/;]+)\/([^\s;]+)/.exec(type);
-    const mime = essence
-      ? `${essence[1]}/${essence[2]}`.toLowerCase() +
-        type
-          .slice(essence[0].length)
-          .split(';')
-          .map((part) => part.trim())
-          .filter((part) => /^[^=]+=.+$/.test(part))
-          .map((part) => {
-            const at = part.indexOf('=');
-            return `;${part.slice(0, at).toLowerCase()}=${part.slice(at + 1)}`;
-          })
-          .join('')
-      : 'text/plain;charset=US-ASCII';
+    // a MIME type as MIME Sniffing parses and serializes it, or US-ASCII
+    // text where it is none
+    const parsed = parseMime(type);
+    const mime = parsed ? serializeMime(parsed) : 'text/plain;charset=US-ASCII';
     // a HEAD's response has no body (Fetch 4.1, "main fetch", step 22)
     return new Response(head ? null : body, {
       [RESPONSE_MADE]: true,
@@ -36329,6 +36370,10 @@ export function installDom(
   /** What made a request, which its resource timing entry says
    *  (`initiatorType`): `fetch` where nothing says other. No page has it. */
   const INITIATOR = Symbol('initiator');
+  /** That a request is preflighted where CORS reads it whatever its method
+   *  and headers (Fetch 2.2.5, a request's use-CORS-preflight flag): an
+   *  `XMLHttpRequest`'s whose upload is listened to. No page has the key. */
+  const USE_PREFLIGHT = Symbol('usePreflight');
   /** The user name and password of a URL a request was made from, which no
    *  `Request` takes: an `XMLHttpRequest`'s (Fetch 2.2.5, a request's
    *  use-URL-credentials flag). No page has the key. */
@@ -36559,6 +36604,7 @@ export function installDom(
             // the body is taken as it arrives
             stream: true,
             ...(init[UA_HEADERS] ? { uaHeaders: init[UA_HEADERS] } : null),
+            ...(init[USE_PREFLIGHT] ? { preflight: true } : null),
             ...(init[URL_CREDENTIALS]
               ? { userinfo: init[URL_CREDENTIALS] }
               : null),
@@ -37527,6 +37573,10 @@ export function installDom(
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
+        // an upload that is listened to as `send()` begins makes another
+        // origin's server say first that it takes the request (XHR 3.6.6,
+        // step 6), which it may not want to hear of at all
+        ...(this._uploadHeard && { [USE_PREFLIGHT]: true }),
       }).then(
         (response: Any) => {
           if (attempt !== this._attempt) return undefined;
@@ -42227,7 +42277,22 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      for (const el of Array.from((form as Any).elements) as Any[]) {
+      // the controls the form owns in tree order, an image button among
+      // them where it is the submitter, which `elements` leaves out
+      const controls = Array.from((form as Any).elements) as Any[];
+      if (
+        submitter instanceof HTMLInputElement &&
+        (submitter as Any).type === 'image'
+      ) {
+        const after = controls.findIndex(
+          (el) =>
+            (submitter.compareDocumentPosition(el) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        );
+        controls.splice(after < 0 ? controls.length : after, 0, submitter);
+      }
+      for (const el of controls) {
         const button =
           el instanceof HTMLButtonElement ||
           (el instanceof HTMLInputElement &&
@@ -42239,12 +42304,14 @@ export function installDom(
           el instanceof HTMLInputElement &&
           (el as Any).type === 'image'
         ) {
-          // an image button is a point, which no script has: none
+          // an image button is the point it was selected at (HTML
+          // 4.10.5.1.20), (0, 0) where nothing selected one
           if (isDisabled(el)) continue;
           const named = el.getAttribute('name');
           const prefix = named ? `${named}.` : '';
-          this.append(`${prefix}x`, '0');
-          this.append(`${prefix}y`, '0');
+          const [x, y] = imageCoordinates.get(el) ?? [0, 0];
+          this.append(`${prefix}x`, String(x));
+          this.append(`${prefix}y`, String(y));
           continue;
         }
         // a form-associated custom element's submission value (HTML
