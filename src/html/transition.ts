@@ -13,13 +13,16 @@ import { timingAt } from './css/animation.js';
 import type { ComputedStyle } from './css/style.js';
 import type { Declaration, KeyframesRule } from './css/parse.js';
 import { invert, multiply } from './css/transform.js';
-import type { Matrix } from './css/transform.js';
+import type { Placed } from './css/transform.js';
+import { affineOf, projectionIsAffine } from './css/transform3d.js';
+import type { Projection } from './css/transform3d.js';
 import type { SurfaceLike } from './surfaces.js';
 
 /**
  * Where an element is, as a transition captures it (7.4): its border box's
  * size and the matrix from its corner to the viewport's, both in device
- * pixels, and what of its style its group takes (7.8) — writing mode,
+ * pixels — a projection where it is drawn in perspective, which its group's
+ * `matrix3d()` carries (`groupTransform`) — and what of its style its group takes (7.8) — writing mode,
  * direction, text orientation, mix-blend-mode and color-scheme, so the
  * group's `inline-size` / `block-size` and the images' logical insets
  * follow the element (WPT `*-root-vertical-writing-mode`,
@@ -28,7 +31,7 @@ import type { SurfaceLike } from './surfaces.js';
 export interface Placement {
   width: number;
   height: number;
-  matrix: Matrix;
+  matrix: Placed;
   direction: string;
   writingMode: string;
   textOrientation: string;
@@ -83,6 +86,7 @@ export function samePlacement(a: Placement, b: Placement): boolean {
   return (
     a.width === b.width &&
     a.height === b.height &&
+    a.matrix.length === b.matrix.length &&
     a.matrix.every((v, i) => v === b.matrix[i]) &&
     a.direction === b.direction &&
     a.writingMode === b.writingMode &&
@@ -107,12 +111,38 @@ export function parentOf(entry: TransitionEntry): string | null {
  * border box, moved in by its border's left and top — where it was from the
  * viewport's.
  */
-export function nestedMatrix(m: Matrix, container: Placement): Matrix | null {
+export function nestedMatrix(m: Placed, container: Placement): Placed | null {
   const [, , , l] = container.borders;
   const [top] = container.borders;
-  const inner = multiply(container.matrix, [1, 0, 0, 1, l, top]);
+  const inner = placedAfter(container.matrix, [1, 0, 0, 1, l, top]);
   const back = invert(inner);
-  return back ? multiply(back, m) : null;
+  return back ? placedAfter(back, m) : null;
+}
+
+/** A matrix of the plane as a projection, which does what it does. */
+function asProjection(m: Placed): Projection {
+  if (m.length === 9) return m;
+  return [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+}
+
+/** `m` after `n`, either of them a projection: a matrix of the plane where
+ *  what they come to divides by the same number everywhere. */
+export function placedAfter(m: Placed, n: Placed): Placed {
+  if (m.length === 6 && n.length === 6) return multiply(m, n);
+  const a = asProjection(m);
+  const b = asProjection(n);
+  const p: Projection = [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ];
+  return projectionIsAffine(p) ? affineOf(p) : p;
 }
 
 /**
@@ -397,14 +427,46 @@ export function captureClipRect(
  * A group's `transform`, in CSS pixels: the matrix that puts its element's
  * border box where it is from the viewport's corner, taken about the
  * group's centre — the origin the group's transform is applied about — so
- * that, applied there, it does what `m` does from the corner.
+ * that, applied there, it does what `m` does from the corner. A projection
+ * is a `matrix3d()` that leaves depth as it is, as Chromium writes an
+ * element seen in a perspective (WPT's `3d-transform-incoming`).
  */
 export function groupTransform(
-  m: Matrix,
+  m: Placed,
   width: number,
   height: number,
   scale: number,
 ): string {
+  if (m.length === 9) {
+    const cx = width / 2;
+    const cy = height / 2;
+    // T(-c) · m · T(c), and its lengths in CSS pixels: S⁻¹ · that · S
+    const p = asProjection(
+      placedAfter([1, 0, 0, 1, -cx, -cy], placedAfter(m, [1, 0, 0, 1, cx, cy])),
+    );
+    const [a, b, c, d, e, f, g, h, i] = p;
+    const n = (v: number) => String(Number(v.toPrecision(12)));
+    return `matrix3d(${[
+      a,
+      d,
+      0,
+      g * scale,
+      b,
+      e,
+      0,
+      h * scale,
+      0,
+      0,
+      1,
+      0,
+      c / scale,
+      f / scale,
+      0,
+      i,
+    ]
+      .map(n)
+      .join(', ')})`;
+  }
   const [a, b, c, d, e, f] = m;
   const cx = width / 2;
   const cy = height / 2;

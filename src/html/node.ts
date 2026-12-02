@@ -447,11 +447,10 @@ import {
   invert,
   mapPoint,
   mapRect,
-  multiply,
   outOfPlane,
   transformed,
 } from './css/transform.js';
-import type { Matrix } from './css/transform.js';
+import type { Placed } from './css/transform.js';
 import { areaAt as imageAreaAt } from './image-map.js';
 import {
   ViewTransitionRun,
@@ -463,6 +462,7 @@ import {
   groupTransform,
   nestedMatrix,
   parentOf,
+  placedAfter,
   samePlacement,
 } from './transition.js';
 import type { OldImage, Placement, TransitionEntry } from './transition.js';
@@ -21497,18 +21497,20 @@ export class HtmlViewNode extends Node {
   private _placementOf(box: Box, scope: Box | null = null): Placement {
     const laid = this._borderRect(box);
     const own = this._tree?.vertical ? onPage(box, laid) : laid;
-    let m: Matrix = [1, 0, 0, 1, own.x, own.y];
+    let m: Placed = [1, 0, 0, 1, own.x, own.y];
     for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
       // a scope's transition places its elements from its padding box,
       // which its tree is drawn in, through the transforms between
       if (at === scope) break;
       // the frame's turn is already in `own` via `onPage`
       if (FRAMES.has(at) || FRAME_ROOTS.has(at)) continue;
+      // and through a perspective as it is drawn in one, which its group's
+      // `matrix3d()` carries (`groupTransform`)
       const placed = placedMatrix(at);
-      if (placed && placed.length === 6) m = multiply(placed as Matrix, m);
+      if (placed) m = placedAfter(placed, m);
     }
     if (scope) {
-      m = multiply(
+      m = placedAfter(
         [
           1,
           0,
@@ -21524,7 +21526,7 @@ export class HtmlViewNode extends Node {
       // in the frame of a page's `scrollTo`, before a pass has moved `abs`
       const viewport = this._viewport() ?? this.abs;
       const origin = this._scrolledOrigin();
-      m = multiply(
+      m = placedAfter(
         [1, 0, 0, 1, origin.x - viewport.x, origin.y - viewport.y],
         m,
       );

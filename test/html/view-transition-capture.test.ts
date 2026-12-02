@@ -3,7 +3,13 @@
 // (WPT massive-element-*-offscreen, far-away-capture).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureClipRect } from '../../src/html/transition.js';
+import {
+  captureClipRect,
+  groupTransform,
+  placedAfter,
+} from '../../src/html/transition.js';
+import { invertProjection, project } from '../../src/html/css/transform3d.js';
+import type { Projection } from '../../src/html/css/transform3d.js';
 
 const vp = (w = 800, h = 600) => ({ x: 0, y: 0, width: w, height: h });
 
@@ -77,5 +83,49 @@ test('captureClipRect returns null for empty ink or viewport', () => {
       { x: 0, y: 0, width: 0, height: 10 },
     ),
     null,
+  );
+});
+
+test("a group's transform carries a projection as a matrix3d about its centre", () => {
+  // an element seen in a perspective: its border box, 100 by 60 device
+  // pixels at a scale of 2, drawn narrower at its top
+  const p: Projection = [1, 0.1, 20, 0, 1.2, 10, 0, 0.004, 1];
+  const text = groupTransform(p, 100, 60, 2);
+  const m = /^matrix3d\((.*)\)$/.exec(text)![1].split(',').map(Number);
+  assert.equal(m.length, 16);
+  // where a CSS point of the box goes through it, about the centre, as a
+  // device point: what the projection does to the device point
+  const [cx, cy] = [25, 15];
+  for (const [x, y] of [
+    [0, 0],
+    [100, 0],
+    [0, 60],
+    [100, 60],
+    [37, 41],
+  ]) {
+    const u = x / 2 - cx;
+    const v = y / 2 - cy;
+    const X = m[0] * u + m[4] * v + m[12];
+    const Y = m[1] * u + m[5] * v + m[13];
+    const W = m[3] * u + m[7] * v + m[15];
+    const want = project(p, x, y)!;
+    assert.ok(Math.abs((X / W + cx) * 2 - want[0]) < 1e-6, `x at ${x},${y}`);
+    assert.ok(Math.abs((Y / W + cy) * 2 - want[1]) < 1e-6, `y at ${x},${y}`);
+  }
+  // and a matrix of the plane is a matrix() as it was
+  assert.match(groupTransform([1, 0, 0, 1, 4, 6], 100, 60, 2), /^matrix\(/);
+});
+
+test('placedAfter is a matrix of the plane wherever what it comes to is one', () => {
+  assert.deepEqual(
+    placedAfter([2, 0, 0, 2, 1, 0], [1, 0, 0, 1, 3, 4]),
+    [2, 0, 0, 2, 7, 8],
+  );
+  const p: Projection = [1, 0.1, 20, 0, 1.2, 10, 0, 0.004, 1];
+  assert.equal(placedAfter([1, 0, 0, 1, 5, 5], p).length, 9);
+  const back = placedAfter(invertProjection(p)!, p);
+  assert.equal(back.length, 6);
+  back.forEach((v, i) =>
+    assert.ok(Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-9, `${back}`),
   );
 });
