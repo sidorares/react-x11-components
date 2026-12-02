@@ -16612,6 +16612,48 @@ metric(
 );
 
 metric(
+  'text owed after a face arrives keeps waiting through the frames of a page in a process that has seen content-visibility: auto',
+  async (t) => {
+    // the rendering update's remembered sizes (`rememberSizes`) lay the
+    // document out and leave what waits waiting, as a resize observer
+    // does; it had set every owed block again at every frame of every page
+    // once any document of the process computed a `content-visibility:
+    // auto`, which `INTRINSIC_AUTO.seen` keeps for the process
+    holdClock(t, owedClock);
+    await hosted(
+      '<div style="height: 3000px"></div>' +
+        '<div style="content-visibility: auto"><span>a</span></div>',
+    );
+    const face = new Uint8Array(readFileSync(FONTS!.monospace));
+    const text = 'words that wrap at another place in the other face '.repeat(
+      3,
+    );
+    const body = Array.from({ length: 120 }, () => `<p>${text}</p>`).join('');
+    const doc = await hosted(
+      `<!doctype html><style>
+      @font-face { font-family: Web; src: url(a.ttf) }
+      body { margin: 0; font: 14px Web, sans-serif } p { margin: 4px 0 }
+      </style>${body}`,
+      { fonts: { 'a.ttf': face }, pane: 300 },
+    );
+    const owed = doc.view as unknown as { _owed: Map<unknown, unknown> };
+    for (let i = 0; i < 40 && !owed._owed.size; i += 1) {
+      await new Promise((go) => setTimeout(go, 5));
+      await act();
+    }
+    assert.ok(owed._owed.size > 50, `owed: ${owed._owed.size}`);
+    const waiting = owed._owed.size;
+    // frames of the page's rendering update, each asking its remembered
+    // sizes
+    for (let i = 0; i < 5; i += 1) {
+      await new Promise((go) => setTimeout(go, 20));
+      await act();
+    }
+    assert.equal(owed._owed.size, waiting, 'still waiting');
+  },
+);
+
+metric(
   'a style reads with what waits left waiting, and what a box decides with it set',
   async (t) => {
     holdClock(t, owedClock);

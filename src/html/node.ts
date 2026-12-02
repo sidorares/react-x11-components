@@ -17923,12 +17923,17 @@ export class HtmlViewNode extends Node {
    * One without a box keeps what it had, through a `display: none`. Asked
    * at each frame of a page's rendering update, before its resize
    * observers, and after each paint, for a document that runs no frames.
+   * The step lays the document out, as HTML's rendering update does before
+   * it, and leaves what waits waiting, as a resize observer's does: set
+   * again at every frame, owed text was never owed in any document of a
+   * process that had once computed a `content-visibility: auto`, which
+   * `INTRINSIC_AUTO.seen` remembers for the process.
    */
-  rememberSizes(settle = true): void {
+  rememberSizes(layOut = true): void {
     if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
     for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
     if (!this._tree) return;
-    if (settle) this._settle();
+    if (layOut) this._prepare(this.abs.width || 1);
     else if (this._stale !== Stale.Nothing) return;
     const tree = this._tree;
     if (!tree) return;
