@@ -24,7 +24,12 @@ import {
   scrolls,
   scrollsAlong,
 } from '../css/style.js';
-import { contained, placedMatrix, relativeOffset } from './block.js';
+import {
+  contained,
+  placedMatrix,
+  relativeOffset,
+  translationOf,
+} from './block.js';
 import {
   CLAMPED,
   COLLAPSED_CELLS,
@@ -32,7 +37,7 @@ import {
   clampBox,
   unclampBox,
 } from './boxes.js';
-import { drawnThrough, mapRect } from '../css/transform.js';
+import { drawnThrough, mapRect, transformed } from '../css/transform.js';
 import {
   FRAME_ROOTS,
   ROWS_MIRRORED,
@@ -901,7 +906,17 @@ function reachOf(
           child.style.position === 'relative' &&
           child.kind !== 'inline'
         ) {
-          const [ox, oy] = relativeOffset(child);
+          // and less what layout moved it by for its transform's
+          // translation, which the flow has no more of than of the offset:
+          // a float drawn back into its scroller by a `translateY` as far
+          // as its `top` took it out had the translation's 575px of padding
+          // past it (css-overflow/float-with-relpos-and-transform)
+          const [rx, ry] = relativeOffset(child);
+          const [tx, ty] = transformed(child.style)
+            ? translationOf(child)
+            : [0, 0];
+          const ox = rx + tx;
+          const oy = ry + ty;
           if (ox || oy) {
             take(
               child.x + dx - ox - Math.max(0, child.marginLeft),
