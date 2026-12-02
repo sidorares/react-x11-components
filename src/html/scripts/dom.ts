@@ -37290,9 +37290,12 @@ export function installDom(
   ): void => {
     const given = headers.get('content-type');
     if (given === null) {
-      if (type) headers.set('content-type', type);
+      // named as HTTP writes it, which goes on the wire so
+      if (type) headers.set('Content-Type', type);
       return;
     }
+    // a body that is text: a document, a string, and the string a
+    // `URLSearchParams` is extracted as (Fetch, "extract a body")
     const text =
       isDocumentBody(body) ||
       !(
@@ -37300,7 +37303,6 @@ export function installDom(
         body instanceof ArrayBuffer ||
         ArrayBuffer.isView(body) ||
         body instanceof FormData ||
-        body instanceof URLSearchParams ||
         body instanceof ReadableStream
       );
     if (!text) return;

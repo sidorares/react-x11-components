@@ -21,6 +21,9 @@ await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
+/** The name each request's `Content-Type` was sent under, in order. */
+const typeNames: string[] = [];
+
 /** A page's script over a server that answers each request with its
  *  `Content-Type` and its body, a line apiece; what it logged first. */
 async function run(script: string): Promise<string> {
@@ -34,10 +37,11 @@ async function run(script: string): Promise<string> {
         log: (level: string, text: string) =>
           void (level === 'log' && logs.push(text)),
         fetch: async (request: FetchRequest): Promise<FetchResponse> => {
-          const type =
-            request.headers.find(
-              ([name]) => name.toLowerCase() === 'content-type',
-            )?.[1] ?? '';
+          const typed = request.headers.find(
+            ([name]) => name.toLowerCase() === 'content-type',
+          );
+          if (typed) typeNames.push(typed[0]);
+          const type = typed?.[1] ?? '';
           const body = request.bytes
             ? new TextDecoder().decode(request.bytes)
             : (request.body ?? '');
@@ -105,6 +109,26 @@ test("a type the page set for a string or a document names UTF-8 for its charset
     'text/plain',
     'text/plain;charset=shift-jis',
   ]);
+});
+
+test("a Content-Type the request makes is named as HTTP writes it, and a URLSearchParams' author charset is made UTF-8", async () => {
+  // WPT's xhr/setrequestheader-content-type: the default went as
+  // `content-type`, and a URLSearchParams is extracted as a string
+  typeNames.length = 0;
+  const got = await run(
+    POST +
+      'var q = function () { return new URLSearchParams("a=1") };' +
+      'Promise.all([post("x"), post(q(), "application/xml;charset=ASCII"),' +
+      '  post(q(), "application/xml")])' +
+      '.then(function (r) { console.log(JSON.stringify(r)); });',
+  );
+  const [string, charset, bare] = (JSON.parse(got) as string[]).map(
+    (line) => line.split('\n')[0],
+  );
+  assert.equal(string, 'text/plain;charset=UTF-8');
+  assert.equal(charset, 'application/xml;charset=UTF-8');
+  assert.equal(bare, 'application/xml');
+  assert.deepEqual(typeNames, ['Content-Type', 'Content-Type', 'Content-Type']);
 });
 
 test('send() converts its argument before any step, so a send() the conversion calls is what the steps find', async () => {

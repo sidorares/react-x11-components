@@ -4695,7 +4695,7 @@ test('XMLHttpRequest is fetch with its states, its events and its headers', asyn
         'q=1',
         [
           ['X-Test', 'yes'],
-          ['content-type', 'text/plain;charset=UTF-8'],
+          ['Content-Type', 'text/plain;charset=UTF-8'],
         ],
       ],
     ],
