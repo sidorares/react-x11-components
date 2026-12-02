@@ -2289,6 +2289,38 @@ test("a ::marker reads as its own style, and its box's size, not as its item", a
   assert.strictEqual(read('n').height, 'auto');
 });
 
+test("a ::marker's rule that reverts goes back to the HTML sheet's ::marker rule", async () => {
+  // CSS Cascade 4, 7.3.3 (WPT marker-reverted-styles): `revert` rolls back
+  // to the user agent's origin, whose `::marker` rule sets the digits
+  // tabular, the direction isolated, the case as it is and no indent
+  const { node } = await render(
+    '<style>li { font: 20px/1 sans-serif; text-transform: uppercase; text-indent: 3px }' +
+      ' .r::marker { all: revert } .t::marker { text-transform: revert; font-variant-numeric: revert }' +
+      ' .u::marker { all: unset }</style>' +
+      '<ol><li id="a">a</li><li id="r" class="r">r</li>' +
+      '<li id="t" class="t">t</li><li id="u" class="u">u</li></ol>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'marker')!;
+  for (const prop of [
+    'font-variant-numeric',
+    'unicode-bidi',
+    'text-transform',
+    'text-indent',
+  ]) {
+    assert.strictEqual(
+      read('r')[prop],
+      read('a')[prop],
+      `all: revert, ${prop}`,
+    );
+  }
+  assert.strictEqual(read('t')['text-transform'], 'none');
+  assert.strictEqual(read('t')['font-variant-numeric'], 'tabular-nums');
+  // and one that unsets them is no revert: its digits are the item's
+  assert.strictEqual(read('u')['font-variant-numeric'], 'normal');
+});
+
 test('a ::before of display: contents reads as it was written', async () => {
   const { node } = await render(
     '<style>.flex{display:flex}' +

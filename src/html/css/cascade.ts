@@ -9344,30 +9344,29 @@ export class Cascade {
     if (!candidates.length) return null;
     candidates.sort(byCascade);
     const out = this._computeStyle(el, style, false, candidates);
+    // what a rule sets of what the HTML style sheet's `::marker` rule does,
+    // which those below stand in for: a `revert` goes back to that sheet,
+    // and so sets none of it (CSS Cascade 4, 7.3.3)
+    const sets = (props: (prop: string) => boolean): boolean =>
+      candidates.some((c) =>
+        c.declarations.some(
+          (d) => props(d.prop) && d.value.trim().toLowerCase() !== 'revert',
+        ),
+      );
     // a marker's direction is its own unless a rule says otherwise (the
     // HTML style sheet's `::marker { unicode-bidi: isolate }`)
-    const set = candidates.some((c) =>
-      c.declarations.some((d) => d.prop === 'unicode-bidi'),
-    );
-    if (!set) out.unicodeBidi = 'isolate';
+    if (!sets((p) => p === 'unicode-bidi')) out.unicodeBidi = 'isolate';
     // and its case is its own: the same sheet's `text-transform: none`
     // (CSS Lists 3, 3.1.1), so an item in capitals has no marker in them
-    const cased = candidates.some((c) =>
-      c.declarations.some((d) => d.prop === 'text-transform'),
-    );
-    if (!cased) out.textTransform = 'none';
+    if (!sets((p) => p === 'text-transform')) out.textTransform = 'none';
     // and its digits are as wide as one another: the same sheet's
     // `font-variant-numeric: tabular-nums`, which the numbers of a list
     // line up by, unless a rule says how its digits are set
-    const figures = candidates.some((c) =>
-      c.declarations.some((d) => SETS_NUMERIC.has(d.prop)),
-    );
-    if (!figures) out.fontVariantNumeric = MARKER_NUMERIC;
+    if (!sets((p) => SETS_NUMERIC.has(p))) {
+      out.fontVariantNumeric = MARKER_NUMERIC;
+    }
     // and it is set in from nowhere: the same sheet's `text-indent: 0`
-    const indented = candidates.some((c) =>
-      c.declarations.some((d) => d.prop === 'text-indent'),
-    );
-    if (!indented) out.textIndent = 0;
+    if (!sets((p) => p === 'text-indent')) out.textIndent = 0;
     return out;
   }
 
