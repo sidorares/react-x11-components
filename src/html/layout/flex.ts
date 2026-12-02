@@ -980,16 +980,19 @@ function replacedContent(
     if (room === null || !(ratio > 0)) return null;
     content = room;
   }
-  // and through its ratio, within its least and greatest heights
+  // and through its ratio, within its least and greatest heights, the least
+  // winning (CSS 2.1 10.7): `max-height: 5px; min-height: 10px` on an image
+  // 100px square held its content at 5 where it is 10 (WPT's
+  // flex-aspect-ratio-img-column-011)
   if (ratio > 0) {
-    const least =
-      style.minHeight === AUTO ? null : resolveOrNull(style.minHeight, base);
-    if (least !== null)
-      content = Math.max(content, Math.max(0, least - vx) * ratio);
     const most =
       style.maxHeight === 'none' ? null : resolveOrNull(style.maxHeight, base);
     if (most !== null)
       content = Math.min(content, Math.max(0, most - vx) * ratio);
+    const least =
+      style.minHeight === AUTO ? null : resolveOrNull(style.minHeight, base);
+    if (least !== null)
+      content = Math.max(content, Math.max(0, least - vx) * ratio);
   }
   return content + box.horizontalExtra;
 }
