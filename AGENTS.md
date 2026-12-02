@@ -8062,7 +8062,12 @@ still a tenth of a second (`hoverClock`), because a page whose hover
 rebuilt scrolled at 4 frames a second under a parked pointer. That is a
 hold and not a throttle on purpose, and it is the document's and not
 core's: a `:hover` on a node is a flag, and only a drawn element knows what
-answering costs it. `pointerCompounds` is where a selector is read for what
+answering costs it. What a page's script puts under a still pointer is
+hovered after the paint that draws it, once nothing has scrolled for
+`UNDER_REST_MS` (`ScriptRunner._askUnder`, `DomHost.askUnder`), whether or
+not the page listens for pointer events, as a browser's fake move follows
+a layout: a move to the point the pointer is at is no motion to the X
+server, and nothing else asks. `pointerCompounds` is where a selector is read for what
 a hover in it can reach; Tailwind 4 writes `:hover` inside `:is()` and
 `:where()` as a matter of course, so "nested" there means a function it
 cannot read a selector list in, and nothing more. A compound that leads
