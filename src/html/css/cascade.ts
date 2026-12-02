@@ -12476,6 +12476,9 @@ function settleListBox(
   if (style.height !== 'auto' || style.heightKeyword || style.heightSize) {
     return;
   }
+  // as tall as its rows, all of them, where it is sized by its content
+  // (CSS Basic UI 4, 5.1): its `size` says nothing
+  if (style.passive['field-sizing'] === 'content') return;
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 1 ? size : 4;
   const row = Math.max(line, style.fontSize * 1.2) + scale;

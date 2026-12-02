@@ -1574,6 +1574,47 @@ test('field-sizing: content makes a field, a text area and a drop-down as large 
   assert.strictEqual(box('r').width, box('s').width, 'a box is its size');
 });
 
+test("field-sizing: content sets a placeholder in its ::placeholder's font, and shows a list box's every row", async () => {
+  // Chromium's (WPT's field-sizing-input-text.html, field-sizing-select.html):
+  // a field showing its placeholder is as wide as the placeholder set in
+  // its own font, and as tall as a line of whichever font is the larger;
+  // a list box sized by its content shows each of its rows, whatever its
+  // `size`, and with none of them is no row tall.
+  const { node } = await render(
+    '<style>.c{field-sizing:content;border:0;padding:0;background:none;' +
+      'font-family:sans-serif} .big{font-size:20px} ' +
+      '.big::placeholder{font-size:40px} .small{font-size:32px} ' +
+      '.small::placeholder{font-size:16px}</style>' +
+      '<div><input id="big" class="c big" placeholder="foo bar"></div>' +
+      '<div><input id="bigNone" class="c big"></div>' +
+      '<div><input id="bigSame" class="c big" style="font-size:40px"></div>' +
+      '<div><input id="small" class="c small" placeholder="foo bar"></div>' +
+      '<div><input id="smallNone" class="c small"></div>' +
+      '<div><input id="plain" class="c" style="font-size:16px" ' +
+      'placeholder="foo bar"></div>' +
+      '<div><textarea id="area" class="c big" placeholder="foo bar">' +
+      '</textarea></div>' +
+      '<div><select id="list" multiple style="field-sizing:content">' +
+      '<option>a</option><option>b</option><option>c</option></select>' +
+      '<select id="one" multiple style="field-sizing:content">' +
+      '<option>a</option></select>' +
+      '<select id="none" size="4" style="field-sizing:content"></select>' +
+      '<select id="fixed" size="4"></select></div>',
+  );
+  const el = view(node);
+  const box = (id: string) => boxOf(el, id);
+  assert.ok(box('big').height > box('bigNone').height, 'a taller placeholder');
+  assert.strictEqual(box('big').height, box('bigSame').height, 'its line');
+  assert.strictEqual(box('small').height, box('smallNone').height);
+  assert.ok(
+    box('big').width > box('plain').width * 2,
+    `wider in its larger font: ${box('big').width} and ${box('plain').width}`,
+  );
+  assert.ok(box('area').height > box('bigNone').height, 'a text area too');
+  assert.ok(box('list').height > box('one').height, 'a list box its rows');
+  assert.ok(box('none').height < box('fixed').height, 'and not its size');
+});
+
 metric(
   'a field field-sizing: content sizes takes the size of what is typed in it, a script sets and the option chosen',
   async () => {
