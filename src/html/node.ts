@@ -362,6 +362,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  anchorsFoundIn,
 } from './layout/block.js';
 import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
@@ -13234,6 +13235,29 @@ export class HtmlViewNode extends Node {
     return moved;
   }
 
+  /** Whether an element holds an anchor that a positioned box outside it,
+   *  still the tree's, found as it was last placed (`anchorsFoundIn`). */
+  private _holdsAnchorInUse(
+    el: Element,
+    within: (node: AnyNode | null | undefined) => boolean,
+  ): boolean {
+    const tree = this._tree;
+    const found = tree?.anchors ? anchorsFoundIn(tree.root) : undefined;
+    if (!tree || !found?.size) return false;
+    for (const [box, anchors] of found) {
+      const owner = box.el;
+      if (!anchors.size || !owner || within(owner)) continue;
+      // a box a build has since let go of, or one taken out of the
+      // document, anchors nothing now
+      if (this._firstBoxesOf(tree).get(owner) !== box) {
+        found.delete(box);
+        continue;
+      }
+      for (const anchor of anchors) if (within(anchor)) return true;
+    }
+    return false;
+  }
+
   /** Whether a `content-visibility: auto` element is relevant to the user
    *  (`_relevanceMoved`). */
   private _relevantToUser(
@@ -13253,6 +13277,9 @@ export class HtmlViewNode extends Node {
     const selected = this._pageSelection;
     if (selected && (within(selected.sc) || within(selected.ec))) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
+    // and while it holds an anchor a box outside it was last placed by,
+    // which skipping it would take away (`anchorsFoundIn`)
+    if (this._holdsAnchorInUse(el, within)) return true;
     const drawn = this._rectOf(el);
     if (!drawn) return false;
     // what it paints reaches its overflow clip edge, paint containment

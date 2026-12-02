@@ -17,8 +17,10 @@ import {
   fillsOf,
   findById,
   metric,
+  paneOf,
   pixelsIn,
   render,
+  renderScrolled,
   renderWithBytes,
   scriptedPage,
   view,
@@ -1252,6 +1254,28 @@ test('content-visibility: auto far from the viewport is relevant where its overf
   const el = view(node);
   assert.strictEqual(boxOf(el, 'far').height, 100, 'skipped');
   assert.strictEqual(boxOf(el, 'reach').height, 10, 'laid out');
+});
+
+test('content-visibility: auto keeps what it holds while a positioned box outside it is anchored there', async () => {
+  // CSS Containment 2, 4.1, as Blink has it and WPT's
+  // content-visibility-anchor-positioning-004 to -007 hold: skipping the
+  // section as it scrolls away would take the anchor from the box
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#c{position:relative;height:3000px}' +
+      '#lock{height:50px;width:50px;content-visibility:auto}' +
+      '#anchor{anchor-name:--a;position:absolute;left:20px;width:10px;height:10px}' +
+      '#p{position:absolute;position-anchor:--a;left:anchor(right);top:0;' +
+      'width:5px;height:5px}</style>' +
+      '<div id="c"><div id="lock"><div id="anchor"></div></div>' +
+      '<div id="p"></div></div>',
+    200,
+  );
+  assert.strictEqual(boxOf(el, 'p').x, 30, 'anchored');
+  paneOf(el).scrollTo({ y: 2500 });
+  for (let i = 0; i < 6; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.strictEqual(boxOf(el, 'p').x, 30, 'still anchored');
 });
 
 scriptTest(
