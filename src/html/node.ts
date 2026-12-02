@@ -3959,6 +3959,21 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** Where a `<link>`'s stylesheet came from, once it has come
+   *  (`ResourceStore.stylesheetResponse`): what a page may read its rules
+   *  by. Null where it is no sheet of the document's, or has not come. */
+  sheetResponse(el: Element): ImageResponse | null {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.stylesheetResponse(ref.href);
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
