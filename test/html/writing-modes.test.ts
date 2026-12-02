@@ -1117,7 +1117,9 @@ metric(
     // the controls an override stands for make the line one with something
     // on its side, which the clip that reaches past the line's ends draws;
     // the cell there took what is past them with it, as a line of upright
-    // cells alone draws nothing on its side at all
+    // cells alone draws nothing on its side at all. What is past the line's
+    // end (its one cell, an em down) is compared, not the cell: an override
+    // may set its digits a fraction of a pixel apart from plain ones
     const { result, node } = await render(
       PAGE +
         '<style>div{display:inline-block;vertical-align:top;' +
@@ -1134,9 +1136,9 @@ metric(
       const r = rectOf(el, id);
       return pixelsIn(result.ctx, {
         x: abs.x + r.x,
-        y: abs.y + r.y,
+        y: abs.y + r.y + 40,
         width: r.width,
-        height: r.height,
+        height: r.height - 40,
       });
     };
     assert.strictEqual(bytesApart(await drawn('a'), await drawn('b')), 0);
