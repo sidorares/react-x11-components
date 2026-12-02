@@ -829,6 +829,9 @@ interface PageRequest extends FetchRequest {
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
   userinfo?: { username: string; password: string };
+  /** That it is preflighted where CORS reads it, whatever its method and
+   *  headers (Fetch 2.2.5, its use-CORS-preflight flag). */
+  preflight?: boolean;
 }
 
 /**
@@ -17821,6 +17824,7 @@ export class DomHost {
       ...(typeof raw.initiator === 'string'
         ? { initiator: raw.initiator }
         : {}),
+      ...(raw.preflight === true ? { preflight: true } : {}),
       ...(raw.userinfo &&
       typeof raw.userinfo.username === 'string' &&
       typeof raw.userinfo.password === 'string'
@@ -18441,7 +18445,11 @@ export class DomHost {
         const unsafe = unsafeRequestHeaders(
           hop.headers.filter(([k]) => !request.uaHeaders?.includes(k)),
         );
-        if (!SIMPLE_METHODS.has(hop.method) || unsafe.length) {
+        if (
+          !SIMPLE_METHODS.has(hop.method) ||
+          unsafe.length ||
+          request.preflight
+        ) {
           yield* this._preflight(hop, request, unsafe, origin, sent);
         }
       }

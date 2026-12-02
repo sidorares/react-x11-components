@@ -14751,6 +14751,21 @@ metric(
   },
 );
 
+test('setCustomValidity takes a CR or a CRLF for a line feed', async () => {
+  // HTML 4.10.20.3: the message's newlines normalized (WPT's
+  // setCustomValidity-normalize-newlines)
+  const doc = await hosted(
+    '<input id="i" required><p id="out"></p><script>' +
+      'var i = document.getElementById("i");' +
+      'i.setCustomValidity("a\\rb\\r\\nc\\nd");' +
+      'document.getElementById("out").textContent =' +
+      '  JSON.stringify(i.validationMessage);' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), JSON.stringify('a\nb\nc\nd'));
+});
+
 metric(
   'a form in no document submits nothing, and takes the place of no submission planned before it',
   async () => {

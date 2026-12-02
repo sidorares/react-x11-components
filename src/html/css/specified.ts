@@ -248,6 +248,15 @@ export function declarationTaken(
   prop: string,
   value: string,
 ): boolean | undefined {
+  // `all` takes a CSS-wide keyword and no other value (CSS Cascade 5, 3.2),
+  // or one a substitution makes, which is known once it is made
+  if (prop.toLowerCase() === 'all') {
+    return (
+      /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i.test(
+        value,
+      ) || /(?:var|attr|env|if)\(/i.test(value)
+    );
+  }
   const specified = specifiedValue(prop, value);
   if (specified !== undefined) return specified !== null;
   if (notAColour(prop.toLowerCase(), value)) return false;
