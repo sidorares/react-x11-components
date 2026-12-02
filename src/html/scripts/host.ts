@@ -1833,9 +1833,15 @@ const NAMED_BY_NAME = new Set([
 const DOCUMENT_NAMED = new Set(['embed', 'form', 'iframe', 'img', 'object']);
 
 /** Whether a node is a `<template>`, whose children are its content's
- *  and no part of the tree a page walks (HTML 4.12.3). */
+ *  and no part of the tree a page walks (HTML 4.12.3): HTML's alone, so a
+ *  `template` an XML document has in no namespace, or SVG's, holds its
+ *  children as any element does. */
 function isTemplate(node: AnyNode): boolean {
-  return node instanceof Element && node.name === 'template';
+  return (
+    node instanceof Element &&
+    node.name === 'template' &&
+    namespaceOf(node) === XHTML_NS
+  );
 }
 
 /** Each `<template>`'s content, once a page has asked for it, and the
