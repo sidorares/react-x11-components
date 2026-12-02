@@ -38097,7 +38097,10 @@ export function installDom(
     } finally {
       const timed: EventTimed = {
         name: type,
-        target,
+        // the event's target as its dispatch left it: none where all it
+        // reached was in a shadow tree, which DOM clears (2.9,
+        // "clearTargets"), as a pointer moving within a closed one does
+        target: event._target === null ? null : target,
         startTime: event._timeStamp,
         processingStart,
         processingEnd: now(),
