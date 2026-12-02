@@ -7764,8 +7764,11 @@ export class HtmlViewNode extends Node {
   private readonly _partOf = (
     el: Element,
     style: ComputedStyle,
-    part: Exclude<WidgetPart, 'placeholder'>,
-  ): ComputedStyle | null => this._cascade?.partStyle(el, style, part) ?? null;
+    part: WidgetPart,
+  ): ComputedStyle | null =>
+    (part === 'placeholder'
+      ? this._cascade?.placeholderStyle(el, style)
+      : this._cascade?.partStyle(el, style, part)) ?? null;
 
   /** `near`: only the controls within it are asked what is over them,
    *  for a scroll, which moves boxes over the viewport alone. */
