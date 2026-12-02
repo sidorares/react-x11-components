@@ -21963,7 +21963,21 @@ export class HtmlViewNode extends Node {
         Math.abs(w - size.width) < 1e-6 &&
         Math.abs(h - size.height) < 1e-6;
       if (live) {
-        this._paintLive(ctx, tree, root ? null : own, x, y, damage, others);
+        // the root's image is the snapshot containing block and no more
+        // (7.4): what the document draws past the viewport is in none of
+        // it, which a group moved off the viewport would show
+        const clip = root && !!ctx.rect && !!ctx.clip;
+        if (clip) {
+          ctx.save();
+          ctx.beginPath?.();
+          ctx.rect!(x, y, w, h);
+          ctx.clip!();
+        }
+        try {
+          this._paintLive(ctx, tree, root ? null : own, x, y, damage, others);
+        } finally {
+          if (clip) ctx.restore();
+        }
         return;
       }
       const shot = this._captureSurface(tree, root ? null : own, others);
