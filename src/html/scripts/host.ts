@@ -192,6 +192,7 @@ import {
   withoutPseudoElements,
 } from '../css/specified.js';
 import {
+  ALIGN_LEGACY_NAMES,
   ALIGN_SHORTHANDS as ALIGN_ONLY_SHORTHANDS,
   ALIGN_SPECIFIED as ALIGN_ONLY_SPECIFIED,
 } from '../css/align-specified.js';
@@ -818,7 +819,51 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The user name and password of the URL an `XMLHttpRequest` was opened
+   *  with, which its URL no longer has (Fetch 2.2.5, a request's
+   *  use-URL-credentials flag): sent where a 401 asks for them. */
+  userinfo?: { username: string; password: string };
 }
+
+/**
+ * What a Basic authentication that got past a 401 left (Fetch 4.5, an
+ * "authentication entry"): the `Authorization` it sent, by the origin and
+ * the directory of the URL it was asked for, which a later request under
+ * that directory sends from the start where the page gave no credentials of
+ * its own. User agent wide, and for the process's life, as a browser keeps
+ * one for its session; never written anywhere.
+ */
+const AUTH_ENTRIES = new Map<string, string>();
+/** The directory an authentication entry is kept under: a URL up to its
+ *  last `/`, with no query. */
+const authDirectory = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin + parsed.pathname.replace(/[^/]*$/, '');
+  } catch {
+    return '';
+  }
+};
+const authEntryFor = (url: string): string | null => {
+  const at = authDirectory(url);
+  if (!at) return null;
+  let found: string | null = null;
+  let longest = -1;
+  for (const [directory, value] of AUTH_ENTRIES) {
+    if (at.startsWith(directory) && directory.length > longest) {
+      found = value;
+      longest = directory.length;
+    }
+  }
+  return found;
+};
+/** A URL's credentials as an `Authorization` value (Fetch, "HTTP-network-or-
+ *  cache fetch": Basic, its user name, `:` and its password, base64). */
+const basicAuthorization = (userinfo: {
+  username: string;
+  password: string;
+}): string =>
+  `Basic ${base64Of(new TextEncoder().encode(`${userinfo.username}:${userinfo.password}`))}`;
 
 /** The module types a `<link rel=modulepreload>`'s `as` names. */
 const MODULE_PRELOAD_TYPES: Record<string, ModuleType> = {
@@ -889,6 +934,10 @@ export interface HandleInternals {
   documentSize(): { width: number; height: number };
   /** What is under the pointer now, where it is over the document. */
   pointerElement(): Element | null;
+  /** The element of the document's that has the focus as the cascade has
+   *  it, and whether its focus shows, `:focus-visible`
+   *  (`HtmlViewNode.focusedElement`, `focusShows`). */
+  focusState(): { element: Element | null; visible: boolean };
   /** What was under the pointer as the document was last laid out. */
   pointerDrawn(): Element | null;
   /** Whether an `<embed>` may hold a document, by what the document renders
@@ -2347,16 +2396,16 @@ const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`) its standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
-  const name = FONT_LEGACY_NAMES[d.prop];
+  const name = FONT_LEGACY_NAMES[d.prop] ?? ALIGN_LEGACY_NAMES[d.prop];
   return name ? { ...d, prop: name } : d;
 }
 
 /** A property's name as a block keeps it. */
 function blockName(name: string): string {
   const lower = name.toLowerCase();
-  return FONT_LEGACY_NAMES[lower] ?? name;
+  return FONT_LEGACY_NAMES[lower] ?? ALIGN_LEGACY_NAMES[lower] ?? name;
 }
 
 /** The index of the last declaration that `pick` takes, -1 for none. */
@@ -12399,10 +12448,28 @@ export class DomHost {
   private _selectOptions(): { pseudos: Pseudos } {
     if (this._pseudos) return this._pseudos;
     const handle = () => this._seams.handle;
-    const focused = (el: Element): boolean =>
-      matchesFocus(el, handle().activeElement as Element | null);
-    // `:focus-visible` is the focused element's alone, not its hosts'
-    const visible = (el: Element): boolean => handle().activeElement === el;
+    // what the page has been told has the focus, as `activeElement` answers
+    // it: an element a script focused before its widget or its stop was
+    // there is told it has it at once (`_focusing`), and a `focus` listener
+    // that asks `querySelector(':focus')` finds it, as WPT's
+    // focus-in-focus-event tests ask
+    const focusedNow = (): Element | null => {
+      const waiting = this._focusing;
+      return waiting?.parent
+        ? waiting
+        : (handle().activeElement as Element | null);
+    };
+    const focused = (el: Element): boolean => matchesFocus(el, focusedNow());
+    // `:focus-visible` is the focused element's alone, not its hosts', and
+    // only where its focus shows, which the cascade knows before the page
+    // hears of the focus (`Forms.focused`): what a press focused draws no
+    // ring and matches none. A focus the view has yet to take shows as a
+    // script's does, which the view says once it takes it.
+    const visible = (el: Element): boolean => {
+      if (focusedNow() !== el) return false;
+      const state = handle().focusState?.();
+      return !state || state.element !== el || state.visible;
+    };
     const nothing = (_el: Element): boolean => false;
     const pseudos: Pseudos = {
       ...CONTROL_PSEUDOS,
@@ -12425,7 +12492,7 @@ export class DomHost {
       focus: focused,
       'focus-visible': visible,
       'focus-within': (el) => {
-        let at: AnyNode | null = handle().activeElement as AnyNode | null;
+        let at = focusedNow() as AnyNode | null;
         while (at) {
           if (at === el) return true;
           at = at instanceof ShadowRoot ? at.host : at.parent;
@@ -16217,7 +16284,12 @@ export class DomHost {
     const holder = documentHolding(frame);
     const encoding = isXmlType(type)
       ? sniffXmlEncoding(bytes, named)
-      : sniffEncoding(bytes, named, holder && this._encodingOf(holder));
+      : sniffEncoding(
+          bytes,
+          named,
+          holder && this._encodingOf(holder),
+          response.url,
+        );
     return { text: decodeInEncoding(bytes, encoding), encoding };
   }
 
@@ -17528,6 +17600,16 @@ export class DomHost {
       ...(typeof raw.initiator === 'string'
         ? { initiator: raw.initiator }
         : {}),
+      ...(raw.userinfo &&
+      typeof raw.userinfo.username === 'string' &&
+      typeof raw.userinfo.password === 'string'
+        ? {
+            userinfo: {
+              username: raw.userinfo.username,
+              password: raw.userinfo.password,
+            },
+          }
+        : {}),
     };
   }
 
@@ -18142,21 +18224,33 @@ export class DomHost {
           yield* this._preflight(hop, request, unsafe, origin, sent);
         }
       }
-      const response: FetchResponse = yield {
+      // whether it carries credentials: `same-origin`'s are a request's
+      // while it has not left its origin (Fetch 4.5)
+      const include =
+        request.credentials === 'include' ||
+        (request.credentials === 'same-origin' && tainting === 'basic');
+      // a Basic authentication the user agent keeps for where it goes, sent
+      // from the start where the page set no `Authorization` and its URL
+      // had no credentials (Fetch 4.5, "HTTP-network-or-cache fetch")
+      const authored = hop.headers.some(
+        ([name]) => name.toLowerCase() === 'authorization',
+      );
+      const entry =
+        include && !authored && !request.userinfo
+          ? authEntryFor(hop.url)
+          : null;
+      const asked: FetchRequest = {
         url: hop.url,
         method: hop.method,
-        headers: hop.headers,
+        headers: entry
+          ? [...hop.headers, ['authorization', entry]]
+          : hop.headers,
         body: hop.body,
         ...(hop.bytes ? { bytes: hop.bytes } : {}),
         ...(request.stream ? { stream: true } : {}),
         ...(hop.streamedBody ? { streamedBody: true } : {}),
-        // `same-origin`'s are a request's while it has not left its origin
-        // (Fetch 4.5): one that came back from another carries none
-        credentials:
-          request.credentials === 'include' ||
-          (request.credentials === 'same-origin' && tainting === 'basic')
-            ? 'include'
-            : 'omit',
+        // one that came back from another origin carries none
+        credentials: include ? 'include' : 'omit',
         redirect: 'manual',
         ...(opaqueOrigin ? { opaqueOrigin: true } : {}),
         // what `Sec-Fetch-*` says, the site over every URL on its way
@@ -18169,6 +18263,31 @@ export class DomHost {
           : {}),
         referrer: sent,
       };
+      let response: FetchResponse = yield asked;
+      // a 401 asks for the URL's credentials, which go again as an
+      // `Authorization` once, and are kept for where it was asked (Fetch 4.5,
+      // step 14, an authentication fetch): never to another origin a CORS
+      // request reached, nor for a body with no source to send again
+      if (
+        response.status === 401 &&
+        tainting !== 'cors' &&
+        include &&
+        !authored &&
+        request.userinfo &&
+        !hop.streamedBody &&
+        headerOf(response.headers, 'www-authenticate') !== null
+      ) {
+        release(response);
+        const authorization = basicAuthorization(request.userinfo);
+        response = yield {
+          ...asked,
+          headers: [...hop.headers, ['authorization', authorization]],
+        };
+        if (response.status !== 401) {
+          const directory = authDirectory(hop.url);
+          if (directory) AUTH_ENTRIES.set(directory, authorization);
+        }
+      }
       if (response.redirected && request.redirect === 'error') {
         release(response);
         throw new TypeError('Failed to fetch');
@@ -18358,8 +18477,11 @@ export class DomHost {
 
   /** A request as a worker's `fetch` event reads it. */
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
+    // the URL's credentials are the network's to send, and no worker's to
+    // read
+    const { userinfo: _userinfo, ...rest } = request;
     return {
-      ...request,
+      ...rest,
       referrer: this._referrerSource(request.referrerSource) ?? '',
       destination: request.destination ?? '',
     };

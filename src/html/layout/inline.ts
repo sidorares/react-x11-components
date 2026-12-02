@@ -173,6 +173,13 @@ export interface DocumentRun extends TextRun {
  *  of `DocumentRun`'s, and two runs alike but for it are one layout. */
 type AutospacedRun = DocumentRun & { autospace?: number };
 
+/** A run that stands for ideographic spaces a line may end on, as spaces
+ *  (`hangIdeographic`): the letter spacing that makes them as wide, in
+ *  ems of its own size, which a `::first-line` of another size scales
+ *  (`restyledRun`). No engine reads it, and a line ending on the run notes
+ *  it as hung (`keptAtEnd`). */
+type IdeographicRun = DocumentRun & { ideographic?: number };
+
 /** A run's emphasis marks: which side of the text they are on, their
  *  colour and the string each is. */
 export interface EmphasisMark {
@@ -1513,6 +1520,8 @@ function linesOf(
   const vertical =
     framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
   if (vertical) uprightItems(items, fonts, block.style.writingMode);
+  // and across, the ideographic spaces a line may end on, as spaces
+  else hangIdeographic(items, fonts);
   // a vertical line's dominant baseline is the central one, where its text
   // is not set sideways (CSS Writing Modes 4, 4.2): what is on it in
   // another font is lined up by its middle
@@ -1542,6 +1551,10 @@ function linesOf(
     const style = item.box.style;
     if (style.textShadow) (shadowed ??= new Set()).add(style.textShadow);
     if (style.whiteSpace === 'pre-wrap') keepsSpaces = true;
+    // and ideographic spaces, which hang wherever white space collapses
+    if ((item.run as IdeographicRun).ideographic !== undefined) {
+      keepsSpaces = true;
+    }
     if (style.breakSpaces && style.whiteSpace === 'pre-wrap') {
       breakSpaced = true;
     }
@@ -7123,6 +7136,87 @@ function wordSpaced(
   push(from, text.length, 0);
 }
 
+/**
+ * The ideographic spaces a line may end on, handed to the engine as spaces
+ * (CSS Text 3, 4.1.3): white space and other space separators at the end
+ * of a line hang, unconditionally where white space collapses and as
+ * `pre-wrap`'s spaces do where it is kept, and only `pre` and
+ * `break-spaces` keep them on the line. An engine hangs a space and a tab
+ * and nothing else, so an ideographic space took room, and a line of
+ * ideographs broke before the one it ends with. Each run of them, with the
+ * spaces between them, and where white space is kept those either side
+ * too, is a run of as many spaces of its own, letter spaced to come to
+ * their advance in its font: an engine hangs the white space of the last
+ * run a line ends in, and a run of other spacing is one of its own. It is
+ * marked (`IdeographicRun`), so that a line ending on it notes it as hung
+ * (`keptAtEnd`), in its box's background, whatever the white space. As
+ * long, so every offset holds; the document's text, which a copy reads,
+ * keeps them. Not down a vertical line, where a space is turned and an
+ * ideographic space set upright (`uprightItems`), nor in a run set at a
+ * half-width alternate (`spacingTrimmed`).
+ */
+function hangIdeographic(items: Item[], fonts: FontsLike): void {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || item.control) continue;
+    const run = item.run as DocumentRun;
+    const text = run.text;
+    if (!text.includes('\u3000') || item.length !== text.length) continue;
+    const style = item.box.style;
+    if (style.breakSpaces || style.whiteSpace === 'pre') continue;
+    if (run.features?.halt || run.features?.vhal) continue;
+    const face = run as Face;
+    const extra =
+      advanceOf(fonts, face, '\u3000') - advanceOf(fonts, face, ' ');
+    const size = run.size ?? style.textSize;
+    const pieces: Item[] = [];
+    const push = (piece: TextRun, from: number, to: number): void => {
+      pieces.push({
+        kind: 'text',
+        run: piece,
+        box: item.box,
+        length: to - from,
+        start: item.start + from,
+      });
+    };
+    // a space that collapses at a line's end goes (4.1.3), and is no part
+    // of what hangs
+    const spaces =
+      style.whiteSpace === 'pre-wrap' ? KEPT_IDEOGRAPHIC : IDEOGRAPHIC_SPACES;
+    let from = 0;
+    for (const m of text.matchAll(spaces)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (start > from)
+        push({ ...run, text: text.slice(from, start) }, from, start);
+      let ideographs = 0;
+      for (let k = start; k < end; k += 1) {
+        if (text.charCodeAt(k) === 0x3000) ideographs += 1;
+      }
+      const spacing = (extra * ideographs) / (end - start);
+      const piece: IdeographicRun = {
+        ...run,
+        text: ' '.repeat(end - start),
+        letterSpacing: (run.letterSpacing ?? 0) + spacing,
+        kernAcross: true,
+        ideographic: size ? spacing / size : 0,
+      };
+      push(piece, start, end);
+      from = end;
+    }
+    if (from < text.length) {
+      push({ ...run, text: text.slice(from) }, from, text.length);
+    }
+    items.splice(i, 1, ...pieces);
+    i += pieces.length - 1;
+  }
+}
+
+/** Ideographic spaces and the spaces between them (`hangIdeographic`). */
+const IDEOGRAPHIC_SPACES = /\u3000(?:[ \u3000]*\u3000)?/g;
+/** And the spaces either side of them, where white space is kept. */
+const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
+
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
  *  the Han, Hiragana, Katakana or Bopomofo scripts. */
 const IDEOGRAPH = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Bopomofo}]/u;
@@ -7854,6 +7948,13 @@ function restyledRun(
     added +=
       autospace * ((fresh.size as number | undefined) ?? style.fontSize) -
       autospace * (run.size ?? own.fontSize);
+  }
+  // and so is the spacing that makes a space an ideographic space
+  const ideographic = (run as IdeographicRun).ideographic;
+  if (ideographic) {
+    added +=
+      ideographic * ((fresh.size as number | undefined) ?? style.fontSize) -
+      ideographic * (run.size ?? own.fontSize);
   }
   if (added) out.letterSpacing = ((out.letterSpacing as number) ?? 0) + added;
   return out as unknown as TextRun;
@@ -9539,11 +9640,14 @@ function keptAtEnd(
     if (isControl(c)) continue;
     if (c !== 0x20) break;
     // a collapsible space after the last kept one is removed (4.1.3), and
-    // one before a kept one hangs with it
-    const keeps = boxAt.call(spans, at)?.style.whiteSpace === 'pre-wrap';
+    // one before a kept one hangs with it; an ideographic space is kept
+    // whatever the white space (`hangIdeographic`)
+    const run = runs[runIndexAt(starts, at)];
+    const keeps =
+      (run as IdeographicRun).ideographic !== undefined ||
+      boxAt.call(spans, at)?.style.whiteSpace === 'pre-wrap';
     if (!keeps && !kept) continue;
     kept = true;
-    const run = runs[runIndexAt(starts, at)];
     (found ??= []).push({ at, x: 0, width: spaceAdvance(fonts, run) });
   }
   found?.reverse();
@@ -9620,6 +9724,9 @@ function holdAtBreaks(
     if (!found || !(forced || (ends && i === lines.length - 1))) continue;
     let free = width - natural.width;
     for (const space of found) {
+      // only what `pre-wrap` keeps: white space that collapses, and the
+      // ideographic spaces in it, hang unconditionally
+      if (spans.boxAt(space.at)?.style.whiteSpace !== 'pre-wrap') continue;
       if (space.width > free + 0.01) break;
       free -= space.width;
       (held ??= []).push(space.at);

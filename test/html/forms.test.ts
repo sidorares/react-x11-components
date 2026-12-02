@@ -1516,6 +1516,135 @@ test('a form control or a frame keeps its height when only its width is set', as
   assert.strictEqual(f.width, e.width, 'a frame 96px tall is as wide');
 });
 
+test('field-sizing: content makes a field, a text area and a drop-down as large as what they hold, and the rest as they were', async () => {
+  // Chromium's (CSS Basic UI 4, 5.1): a field is its value's width, its
+  // placeholder's where it holds none, and a caret's where it shows
+  // nothing; its `size`, `cols` and `rows` say nothing, and its limits hold
+  // it as any box's do. `.e` draws the box, so its content box is the text.
+  const { node } = await render(
+    '<style>.c{field-sizing:content} .e{border:0;padding:0;background:none;font-family:sans-serif;line-height:20px}</style>' +
+      '<div><input id="a" class="c e" value="Type in me"></div>' +
+      '<div><input id="b" class="c e" value="Type in me, and then more"></div>' +
+      '<div><input id="c" class="c e" placeholder="Type in me"></div>' +
+      '<div><input id="d" class="c e" size="3" value="Type in me"></div>' +
+      '<div><input id="e" class="c e"></div>' +
+      '<div><input id="f" class="c e" style="min-width:30px"></div>' +
+      '<div><input id="g" class="c e" style="max-width:20px" value="Type in me"></div>' +
+      '<div><input id="h" class="e" value="Type in me"></div>' +
+      '<div><input id="i" class="c e" type="password" value="abc"></div>' +
+      '<div><textarea id="j" class="c e" cols="2" rows="7">Type in me</textarea></div>' +
+      '<div><textarea id="k" class="c e">Type in me\nand more</textarea></div>' +
+      '<div><textarea id="l" class="c e"></textarea></div>' +
+      '<div style="width:60px"><textarea id="m" class="c e" style="width:100%">Type in me, and then a lot more than fits</textarea></div>' +
+      '<div><textarea id="n" class="c e" style="max-height:60px">1\n2\n3\n4\n5</textarea></div>' +
+      '<div><select id="o" class="c"><option>a</option><option>Type in me, and then more</option></select></div>' +
+      '<div><select id="p" class="c"><option>a</option><option selected>Type in me, and then more</option></select></div>' +
+      '<div><select id="q"><option>a</option><option>Type in me, and then more</option></select></div>' +
+      '<div><input id="r" type="checkbox" class="c"><input id="s" type="checkbox"></div>',
+  );
+  const el = view(node);
+  const box = (id: string) => boxOf(el, id);
+  const [a, b, c, d, e, f, g, h, i] = 'abcdefghi'.split('').map(box);
+  assert.ok(a.width > 0 && a.width < b.width, 'as wide as its value');
+  assert.strictEqual(c.width, a.width, 'its placeholder where it holds none');
+  assert.strictEqual(d.width, a.width, 'whatever its size');
+  assert.strictEqual(e.width, 1, 'a caret where it shows nothing');
+  assert.strictEqual(f.width, 30, 'held to its least width');
+  assert.strictEqual(g.width, 20, 'and to its greatest');
+  assert.ok(h.width > a.width, 'and fixed, its size');
+  assert.ok(i.width > 0 && i.width < a.width, "a password's bullets");
+  assert.strictEqual(a.height, h.height, 'a field is a line tall either way');
+
+  const [j, k, l, m, n] = 'jklmn'.split('').map(box);
+  assert.strictEqual(j.width, a.width, "a text area's text, whatever its cols");
+  assert.strictEqual(j.height, 20, 'and its rows');
+  assert.strictEqual(k.height, 40, 'as tall as its lines');
+  assert.strictEqual(l.width, 1, 'and a caret where it shows nothing');
+  assert.strictEqual(l.height, 20, 'a line tall');
+  assert.strictEqual(m.width, 60);
+  assert.ok(
+    m.height >= 40 && m.height % 20 === 0,
+    `its lines wrapped where it is narrower than they are: ${m.height}`,
+  );
+  assert.strictEqual(n.height, 60, 'held to its greatest height');
+
+  const [o, p, q] = 'opq'.split('').map(box);
+  assert.ok(o.width < p.width, 'a drop-down is as wide as the option it shows');
+  assert.ok(p.width <= q.width, 'and not its widest');
+  assert.strictEqual(box('r').width, box('s').width, 'a box is its size');
+});
+
+metric(
+  'a field field-sizing: content sizes takes the size of what is typed in it, a script sets and the option chosen',
+  async () => {
+    type Internals = {
+      setControlValue(el: unknown, value: string | boolean): boolean;
+    };
+    let handle: ReturnType<typeof useHtmlHandle> | null = null;
+    function Form() {
+      handle = useHtmlHandle();
+      return h(Html, {
+        source:
+          '<style>.c{field-sizing:content} .e{border:0;padding:0;background:none;line-height:20px}</style>' +
+          '<div id="far">far</div>' +
+          '<div><input id="a" class="c e" placeholder="x"></div>' +
+          '<div><textarea id="b" class="c e" placeholder="y" style="max-height:60px"></textarea></div>' +
+          '<div><select id="s" class="c"><option value="a">a</option><option value="b">Type in me, and then more</option></select></div>',
+        partial: false,
+        ref: handle.ref,
+      });
+    }
+    await renderX11(
+      h('box', { style: { width: 400, flexDirection: 'column' } }, h(Form)),
+      { width: 440, height: 300, fonts: FONTS! },
+    );
+    await act();
+    const el = screen.all((n) => n.kind === 'htmlview')[0] as HtmlViewNode;
+    const by = (id: string) => findById(handle!.document, id)!;
+    const far = () =>
+      (
+        el as unknown as {
+          _firstBoxesOf(t: unknown): Map<unknown, LaidBox>;
+          _tree: unknown;
+        }
+      )
+        ._firstBoxesOf((el as unknown as { _tree: unknown })._tree)
+        .get(by('far'));
+    const kept = far();
+    const field = screen.getByPlaceholder('x') as DrawnNode;
+    const was = boxOf(el, 'a').width;
+    await userEvent.type(field, 'hello there');
+    await act();
+    const typed = boxOf(el, 'a').width;
+    assert.ok(typed > was, `wider for what was typed: ${was} to ${typed}`);
+    assert.ok(far() === kept, 'in place: no box was built for it');
+    const widget = (field as unknown as { abs: { width: number } }).abs.width;
+    assert.strictEqual(widget, typed, 'and its widget with it');
+
+    const area = screen.all((n) => n.kind === 'textarea')[0] as DrawnNode;
+    assert.strictEqual(boxOf(el, 'b').height, 20);
+    await userEvent.type(area, 'one\ntwo');
+    await act();
+    assert.strictEqual(boxOf(el, 'b').height, 40, 'a line taller a line');
+    await userEvent.type(area, '\nthree\nfour\nfive', { skipClick: true });
+    await act();
+    assert.strictEqual(boxOf(el, 'b').height, 60, 'up to its greatest height');
+
+    await act(async () => {
+      (handle as unknown as Internals).setControlValue(by('a'), 'x');
+    });
+    await act();
+    assert.ok(boxOf(el, 'a').width < typed, "a script's value");
+
+    const shown = boxOf(el, 's').width;
+    await act(async () => {
+      (handle as unknown as Internals).setControlValue(by('s'), 'b');
+    });
+    await act();
+    assert.ok(boxOf(el, 's').width > shown, 'the option a drop-down shows');
+  },
+);
+
 test("what styles a control is an author's value the cascade leaves it, by name, and appearance by the one that wins", async () => {
   // CSS UI 4's list (7.2.1), cascaded: a `revert` takes the author's value
   // back and a `revert-layer` its own layer's, and any value left counts,
@@ -2417,6 +2546,126 @@ metric(
       });
     });
     assert.deepStrictEqual(changes, [['c', true]]);
+  },
+);
+
+metric(
+  'a switch is a track with its thumb at the start of its line where it is off, and each state is a look of its own',
+  async () => {
+    // A checkbox with a `switch` attribute (HTML 4.10.5.1.15), which was
+    // drawn as a checkbox: one off in a right-to-left line was what one
+    // off in a left-to-right line was, and WPT's
+    // input-checkbox-switch-states-* hold each state to a look of its own.
+    const states: [string, string][] = [
+      ['off', ''],
+      ['on', 'checked'],
+      ['offDis', 'disabled'],
+      ['onDis', 'checked disabled'],
+      ['rtl', 'dir=rtl'],
+      ['rtlOn', 'dir=rtl checked'],
+      ['rtlDis', 'dir=rtl disabled'],
+      ['rtlOnDis', 'dir=rtl checked disabled'],
+    ];
+    const { result, node } = await render(
+      '<style>body{margin:0} div{height:30px}</style>' +
+        states
+          .map(
+            ([id, attrs]) =>
+              `<div><input type=checkbox switch id=${id} ${attrs}></div>`,
+          )
+          .join('') +
+        '<div style="height:60px"><input type=checkbox switch id=down ' +
+        'style="writing-mode:vertical-lr"> <input type=checkbox switch ' +
+        'id=downRtl dir=rtl style="writing-mode:vertical-lr"></div>' +
+        '<div><input type=checkbox id=box></div>',
+    );
+    await act();
+    const el = view(node);
+    const at = (node as unknown as { abs: { x: number; y: number } }).abs;
+    const pixels = async (id: string) => {
+      const box = boxOf(el, id);
+      return pixelsIn(result.ctx, {
+        x: at.x + Math.round(box.x),
+        y: at.y + Math.round(box.y),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+      });
+    };
+    const off = boxOf(el, 'off');
+    const square = boxOf(el, 'box');
+    assert.ok(
+      off.width > off.height * 1.5 && off.height === square.height,
+      `a track along its line, as thick as a checkbox: ${off.width}x${off.height}`,
+    );
+    const down = boxOf(el, 'down');
+    assert.deepStrictEqual(
+      [down.width, down.height],
+      [off.height, off.width],
+      'and down it in a vertical writing mode of its own',
+    );
+    // where the thumb is: the lighter end of the track, which is the
+    // palette's surface over its border or accent
+    const thumbAt = async (id: string) => {
+      const box = boxOf(el, id);
+      const px = await pixels(id);
+      const w = Math.round(box.width);
+      const h = Math.round(box.height);
+      const sum = (x: number, y: number) => {
+        const i = (y * w + x) * 4;
+        return px[i] + px[i + 1] + px[i + 2];
+      };
+      const mid = (n: number) => Math.floor(n / 2);
+      if (w > h) {
+        const a = sum(Math.floor(h / 2), mid(h));
+        const b = sum(w - 1 - Math.floor(h / 2), mid(h));
+        return a > b ? 'left' : 'right';
+      }
+      const a = sum(mid(w), Math.floor(w / 2));
+      const b = sum(mid(w), h - 1 - Math.floor(w / 2));
+      return a > b ? 'top' : 'bottom';
+    };
+    const sides: Record<string, string> = {};
+    for (const id of [...states.map(([id]) => id), 'down', 'downRtl']) {
+      sides[id] = await thumbAt(id);
+    }
+    assert.deepStrictEqual(sides, {
+      off: 'left',
+      on: 'right',
+      offDis: 'left',
+      onDis: 'right',
+      rtl: 'right',
+      rtlOn: 'left',
+      rtlDis: 'right',
+      rtlOnDis: 'left',
+      down: 'top',
+      downRtl: 'bottom',
+    });
+    const looks = new Map<string, string>();
+    for (const [id] of states) {
+      const look = Array.from(await pixels(id)).join(',');
+      const same = looks.get(look);
+      assert.ok(!same, `#${id} looks as #${same} does`);
+      looks.set(look, id);
+    }
+    // a press turns it on, and a script's change turns it back
+    const [widget] = screen.getAllByRole('switch') as DrawnNode[];
+    assert.strictEqual(
+      (widget as DrawnNode & Props).props['aria-checked'],
+      false,
+    );
+    await act(async () => {
+      fireEvent.click(widget);
+    });
+    await act();
+    assert.strictEqual(findById(el.document, 'off')!.attribs.checked, '');
+    assert.strictEqual(
+      (screen.getAllByRole('switch')[0] as DrawnNode & Props).props[
+        'aria-checked'
+      ],
+      true,
+      'and the widget shows it',
+    );
+    assert.strictEqual(await thumbAt('off'), 'right');
   },
 );
 

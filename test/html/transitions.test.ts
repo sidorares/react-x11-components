@@ -942,6 +942,50 @@ test('a panel turned out of the plane is a part with no animation, and a transit
   assert.strictEqual(doc.el.sprites(), null);
 });
 
+/** A card of two faces back to back in `#i`'s 3D rendering context, its
+ *  back hidden, that a hover turns round (melbcss's "tap to flip"), or turns
+ *  part way, with `transform-style` as `style` says. */
+const FLIP = (turn: string, style = 'preserve-3d') =>
+  '<style>body { margin: 0 } #c { perspective: 1200px; padding: 20px }' +
+  `#i { position: relative; height: 60px; transform-style: ${style};` +
+  ' transition: transform 160ms linear }' +
+  `#i:hover { transform: rotateY(${turn}) }` +
+  '#i span { position: absolute; inset: 0; backface-visibility: hidden }' +
+  '#f { background: lime } #b { background: red; transform: rotateY(180deg) }' +
+  '</style><div id="c"><div id="i"><span id="f"></span>' +
+  '<span id="b"></span></div></div>';
+
+test('a box that holds a 3D rendering context, and a box sorted in one, is no part: a layer is a flat picture, and a card turned round on one showed its front mirrored, where the document shows its back', async (t) => {
+  // flat, its faces drawn in its plane: a layer turns that as the
+  // document does, so this is what the test would see lifted
+  const flat = await holding(t, FLIP('180deg', 'flat'));
+  flat.hover('i');
+  await act();
+  assert.strictEqual(flat.el.sprites()?.length, 1, 'a flat one is lifted');
+  // the card in its 3D rendering context, on the way round and at rest
+  // part way round, which a still part would carry
+  for (const turn of ['180deg', '40deg']) {
+    const doc = await holding(t, FLIP(turn));
+    doc.hover('i');
+    await act();
+    assert.strictEqual(doc.el.sprites(), null, `turning to ${turn}`);
+    await doc.at(176);
+    assert.strictEqual(doc.el.sprites(), null, `at rest at ${turn}`);
+  }
+  // nor is a face sorted in it alone, turned towards the viewer and seen
+  // in the context's perspective
+  const face = await holding(
+    t,
+    FLIP('0deg')
+      .replace(
+        '#f { background: lime }',
+        '#f { background: lime; transform: rotateY(30deg) }',
+      )
+      .replace('<span id="b"></span>', ''),
+  );
+  assert.strictEqual(face.el.sprites(), null, 'a face');
+});
+
 test('box-shadow runs between two lists: the shorter padded with shadows of nothing, the colours mixed as `color` mixes them, and a pair inset at one end and not the other goes over whole', async (t) => {
   // CSS Backgrounds 3, 7.2: what the all-designs page's cards do as they
   // are hovered, a small shadow becoming a glow of three — which went over
