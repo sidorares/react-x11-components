@@ -1435,7 +1435,9 @@ function cssomAt(
     'flex-shrink': float6(flex.flexShrink),
     'flex-direction': flex.flexDirection,
     'flex-wrap': flex.flexWrap,
-    order: float6(style.order),
+    // an <integer>, which serializes as one however large (CSS Values 4,
+    // 5.1; WPT's `order-computed`), where a <number> takes six figures
+    order: String(style.order + 0),
     'row-gap': style.rowGapNormal ? 'normal' : len(style.rowGap, scale),
     'column-gap': style.columnGapNormal
       ? 'normal'

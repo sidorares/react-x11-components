@@ -4896,3 +4896,61 @@ test('what is aligned `safe` starts where its room does when it runs past it', a
   assert.deepStrictEqual(at('i'), [0, 600]);
   assert.deepStrictEqual(at('j'), [0, 670]);
 });
+
+test('min-height: stretch down a column of no definite height is nothing, and no automatic minimum', async () => {
+  // CSS Sizing 4, 6.1 (WPT's `css-sizing/stretch/indefinite-4`): the item
+  // takes no height from its content for it, where it was held at its text
+  const { node } = await render(
+    '<div style="display:flex;flex-direction:column;min-height:100px;' +
+      'width:200px"><div id="a" style="min-height:stretch;flex-basis:0">' +
+      'lorem ipsum</div></div>' +
+      '<div style="display:flex;flex-direction:column;height:100px;' +
+      'width:200px"><div id="b" style="min-height:stretch;flex-basis:0;' +
+      'margin-bottom:10px">lorem ipsum</div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').height, 0);
+  assert.strictEqual(boxOf(el, 'b').height, 90, 'of a definite height');
+});
+
+test("a keyword flex basis is the size of the item's content it names, whatever its width says", async () => {
+  // CSS Flexbox 7.2.3: `width: 50px; flex-basis: min-content` was 50
+  // wide, and `width: 300px; flex-basis: max-content` 300 (WPT's
+  // `flex-basis-intrinsics-001`, `stretch/flex-basis-1`); and the basis
+  // follows a length changed in place deep in the item
+  // (`flex-basis-min-content-dynamic-001`)
+  const floats = '<div style="float:left;width:50px;height:50px"></div>'.repeat(
+    2,
+  );
+  const { node } = await render(
+    '<div style="display:inline-flex">' +
+      '<div id="item" style="width:50px;flex:0 0 min-content">' +
+      '<span style="display:inline-block"><div id="content" ' +
+      'style="width:100px;height:10px"></div></span></div></div>' +
+      '<div style="display:flex;width:75px"><div id="max" ' +
+      `style="flex:0 0 max-content;width:300px;min-width:0">${floats}</div></div>` +
+      '<div style="display:flex;width:75px"><div id="min" ' +
+      `style="flex:0 0 min-content;min-width:0">${floats}</div></div>` +
+      '<div style="display:flex;width:75px"><div id="stretch" ' +
+      'style="flex:0 0 stretch;width:10px;margin-right:5px"></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'item').width, 100);
+  assert.strictEqual(boxOf(el, 'max').width, 100);
+  assert.strictEqual(boxOf(el, 'min').width, 50);
+  assert.strictEqual(boxOf(el, 'stretch').width, 70);
+  const content = findById(el.document, 'content')!;
+  content.attribs.style = 'width:200px;height:10px';
+  await act(async () =>
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: content,
+        attributeName: 'style',
+        oldValue: null,
+      },
+    ]),
+  );
+  el.layoutNow();
+  assert.strictEqual(boxOf(el, 'item').width, 200);
+});

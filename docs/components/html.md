@@ -4640,6 +4640,12 @@ the widget. The rest of what applies to a `::first-line`, and so to a
 shadow — is not drawn: core's `<textinput>` lays the hint out in the style
 it lays the value out in, and takes nothing else for it, so a rule that
 sets them sets the hint in the field's own font.
+A text area's `scrollWidth` and `scrollHeight` are what it holds: its
+lines, or its hint's, wrapped at its width where they wrap, and a line
+where it holds nothing, so one a page made a pixel tall still scrolls a
+line, and a hint of ten lines in a box of two scrolls.
+A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
+past a text area's side, and a field's scrolls nothing.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -7834,6 +7840,9 @@ with a function in it going over half way.
   script sets and the option chosen, as Chromium sizes them.
   A text area in a vertical writing mode, or in a frame of one, wraps its
   lines nowhere, and is as long as its longest.
+  A placeholder is set in its `::placeholder`'s font, and a field showing
+  one is as tall as a line of whichever of the two fonts is the larger.
+  A list box shows every one of its rows, whatever its `size`.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
@@ -9210,6 +9219,11 @@ to the other, and squares under that; a dashed one's dashes are three times
 its thickness long and two apart, twice and one from three pixels thick, the
 first at its start and the last at its end; and the two lines of a double one
 are a pixel apart.
+An overline is as thick as the underline, in the same five styles, under the
+glyphs as the underline is.
+Its bottom is the top of the ascent of the face of the element that set it,
+and a thick one grows up from there, away from the letters, so one line runs
+over whatever smaller or raised text is inside.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under
