@@ -1994,19 +1994,11 @@ export class ScriptRunner {
     this.engine.call('__ready', [state, framed]);
     // a frame's document loaded: the frame's `load`, in the page, and then
     // the document's `pageshow`, as every browser tells the two, both before
-    // the page's own `load` the frame held (`frameLoaded`)
+    // the page's own `load` the frame held (`frameLoaded`); the frame is
+    // completely loaded only after its `pageshow` (HTML 8.4.1)
     if (framed && this._link) {
-      const { host } = this._link.parent;
-      const frame = this._link.frame;
-      host.frameLoaded(frame, () => {
-        // not completely loaded until its `pageshow` is told (HTML 8.4.1,
-        // "completely finish loading" comes after it)
-        host.frameShowing(frame, true);
-        try {
-          if (!this._disposed) this.engine.call('__shown', null);
-        } finally {
-          host.frameShowing(frame, false);
-        }
+      this._link.parent.host.frameLoaded(this._link.frame, () => {
+        if (!this._disposed) this.engine.call('__shown', null);
       });
     }
   }
