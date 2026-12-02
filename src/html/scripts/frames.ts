@@ -361,8 +361,12 @@ function FrameDocument({
     if (realm) return undefined;
     const { drawn } = host.shared;
     drawn.set(document, handle);
+    host.framesRun.add(document);
     return () => {
-      if (drawn.get(document) === handle) drawn.delete(document);
+      if (drawn.get(document) === handle) {
+        drawn.delete(document);
+        host.framesRun.delete(document);
+      }
     };
   }, [realm, host, document, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
