@@ -7415,6 +7415,29 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
+/** Whether something in a box takes a percentage of its height and a width
+ *  from that (`handsHeightOn`'s `percentOwn` half), which a height of the
+ *  box's own that moves changes the content's width by. */
+function handsPercentOn(box: Box): boolean {
+  let found = HANDS_PERCENT.get(box);
+  if (found === undefined) {
+    found = false;
+    if (box.kind !== 'replaced') {
+      for (const child of box.children) {
+        if (child.kind === 'text' || child.kind === 'break') continue;
+        if (percentOwn(child) && takesHeight(child)) {
+          found = true;
+          break;
+        }
+      }
+    }
+    HANDS_PERCENT.set(box, found);
+  }
+  return found;
+}
+
+const HANDS_PERCENT = new WeakMap<Box, boolean>();
+
 /** What a box's content comes to at its widest at a height what holds it
  *  gives it, where something in it takes one, and else null. */
 export function widestAtHeight(box: Box, ctx: LayoutContext): number | null {
@@ -8124,8 +8147,12 @@ export function contentSizedWidth(
   // measured again where that height has moved since: kept, a fieldset
   // `width: min-content; height: 100%` around an image `height: 100%` stayed
   // as wide as the image's own size once its container had a height (WPT's
-  // css-sizing/fieldset-intrinsic-size-percent)
-  if (hands && !given) {
+  // css-sizing/fieldset-intrinsic-size-percent). Only a percentage: a row
+  // that stretches an item with a ratio down its line is measured before
+  // the line is sized, as Chromium measures it, and measured again after,
+  // a `min-width: max-content` row around such an item came to its ratio's
+  // width of the line's height (the min-content fixture's c414)
+  if (hands && !given && handsPercentOn(box)) {
     const base = percentBaseInside(box);
     if (!Object.is(MEASURED_BASE.get(box) ?? NaN, base)) {
       box.intrinsicMaxContent = -1;
@@ -8369,6 +8396,7 @@ function forgetOne(at: Box): void {
   PERCENT_HEIGHTS.delete(at);
   PERCENT_INSETS.delete(at);
   TAKES_HEIGHT.delete(at);
+  HANDS_PERCENT.delete(at);
   AT_HEIGHT.delete(at);
   FLOW_PLACE.delete(at);
   LAID.delete(at);
