@@ -2780,7 +2780,10 @@ a run's text for U+3000 reads it before `linesOf` swaps it**, as
 `spacingTrimmed` and `autospaced` do, and what reads hung spaces after it
 asks the mark (`keptAtEnd`), since they hang whatever the white space. And
 **the swap is the engine's alone**: the box's text, which a copy and a
-selection read, keeps the ideographic spaces.
+selection read, keeps the ideographic spaces. `break-spaces` takes them as
+it takes spaces, on the line and a place to break after each, which its
+own way of laying out finds of spaces alone (`layoutBreakSpaces`), so they
+are swapped there too, each run of them apart from the spaces beside it.
 
 **A line breaks between the words a dictionary finds in Thai, Lao, Khmer
 and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
@@ -2941,7 +2944,11 @@ is; where the network follows the redirects, `FetchMetadata.referrer` and
 `referrerPolicy` have `_exchange` do the same. So **anything new that makes
 a request for a document says its referrer and its policy** — the
 element's `referrerpolicy`, else `documentReferrerPolicy()` — or it goes
-under the default whatever the page said. A request handed to the host's
+under the default whatever the page said. **An `Origin` is worked out in
+`requestOrigin`** (Fetch 3.1), from the request's mode, its method, the URLs
+it went by and the same policy: none for a GET outside CORS, and `null` for
+a POST its policy would send no referrer of, so a request `_hops` makes
+hands the network its `referrerPolicy` with its `referrer`. A request handed to the host's
 `fetch` that the network follows the redirects of says both too
 (`FetchRequest.referrerPolicy`), as a worker's own script does, from the
 address and the policy its owner had as it made the worker
@@ -10198,6 +10205,24 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 `syncRules`**, never `_list = null`, or a page holding the list reads the
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+
+**A block CSS Nesting reads is a rule's own declarations, then its rules and
+the runs of declarations after them** (`blockPartsOf`, over the parser's
+`blockParts`; CSS Nesting 1, 3.2): a style rule's block, one nested in a
+style rule, and an `@scope`'s, whose declarations are all runs. A run is a
+`CSSNestedDeclarations`, its text marked with a `;` before it, which no rule
+starts with, and a style rule's `style` is its own declarations alone.
+Three things are load-bearing. **Anything that writes such a block back
+writes the own declarations first and the items `unmarked`** (`setRules`,
+`ruleStyleOf`), or a run comes out twice or as its mark. **A nested rule's
+edit reaches its parent's text** (`replaceRule` through `putRule`), and a
+rule put back in its sheet re-attaches what it holds (`reattachRules`): its
+`deleteRule` let them go, and the next edit of one went nowhere. And **a
+grouping rule serializes as CSSOM writes it** (`groupText`): its prelude,
+and each rule it holds on a line of its own as written, which no engine
+indents again; a style rule its own declarations on its line where it holds
+no rule. A run first in a style rule cannot be told from its own
+declarations in the text, so one inserted there reads back as them.
 
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,

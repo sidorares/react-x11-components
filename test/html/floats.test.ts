@@ -13,6 +13,7 @@ import {
   render,
   view,
 } from './harness.js';
+import type { LaidBox } from './harness.js';
 
 afterEach(cleanup);
 
@@ -238,6 +239,35 @@ test('a new formatting context separates from floats it cannot sit beside', asyn
   assert.strictEqual(f2.y, w.y + 80, 'the float moves with the margin');
   assert.strictEqual(c2.y, f2.y, 'and the box sits beside it');
   assert.strictEqual(c2.x, f2.x + 200);
+});
+
+test('a new formatting context goes below a float where its negative margins are more than the room beside it', async () => {
+  // its negative margins are none beside the float while they come to no
+  // more than the room it leaves, and past that it waits below the float,
+  // where they are its own (WPT's floats-wrap-bfc-with-margin-001, -002):
+  // 16px of room in a 30px line beside a float 14px wide
+  const cell = (id: string, margin: string) =>
+    '<div style="width:30px;height:40px;display:inline-block;' +
+    'vertical-align:top;margin-left:40px"><div style="float:left;' +
+    'width:7px;height:8px;border:1px solid;margin:1px 3px 1px 2px"></div>' +
+    `<div id="${id}" style="display:flow-root;height:15px;border:1px solid;` +
+    `${margin}"></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('a', 'margin-left:-16px') +
+      cell('b', 'margin-left:-17px') +
+      cell('c', 'margin-right:-30px') +
+      cell('d', 'margin-right:10px'),
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id) as LaidBox & { parent: LaidBox };
+    return [box.x - box.parent.x, box.y - box.parent.y, box.width];
+  };
+  assert.deepStrictEqual(at('a'), [14, 0, 16], 'beside, its margin none');
+  assert.deepStrictEqual(at('b'), [-17, 12, 47], 'below, its margin its own');
+  assert.deepStrictEqual(at('c'), [0, 12, 60], 'below, on the other side');
+  assert.deepStrictEqual(at('d'), [14, 0, 6], 'a positive margin beside');
 });
 
 metric('floats that add up to their room exactly fit in it', async () => {

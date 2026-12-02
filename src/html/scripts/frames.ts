@@ -494,6 +494,9 @@ function FrameDocument({
       document,
       partial: false,
       baseUrl: url,
+      // its own encoding, which a link's query and a form's are written in
+      // (URL's "encoding-parse"), where the page's view has the page's
+      charset: host.encodingOfDocument(document),
       ref: handle.ref,
       ...look,
       // what the frame's document asks for is the frame's: its `Referer`,

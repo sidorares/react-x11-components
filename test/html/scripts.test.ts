@@ -948,6 +948,41 @@ test('a frame sent to a blob: URL shows what the blob holds, whatever it is moun
   );
 });
 
+test("a frame's document resolves its links in its own encoding, and its view follows them in it", async () => {
+  // URL's "encoding-parse": a query is written in the encoding of the
+  // document the link is in. A frame's document the page's realm runs
+  // resolved in the page's, and its view, which follows a link it is
+  // asked to, in UTF-8 (WPT's anchor-src-encoding.html, action-encoding.html)
+  const latin = Uint8Array.from(
+    '<!doctype html><meta charset="windows-1252"><body></body>',
+    (c) => c.charCodeAt(0),
+  );
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var f = document.createElement("iframe"); f.src = "latin.html";' +
+      'f.onload = function () {' +
+      '  if (r.length) {' +
+      '    r.push(f.contentWindow.location.search);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '    return;' +
+      '  }' +
+      '  var d = f.contentDocument, a = d.createElement("a");' +
+      '  a.href = "?\\u00df"; d.body.appendChild(a);' +
+      '  r.push(a.href.slice(a.href.indexOf("?"))); a.click();' +
+      '};' +
+      'document.body.appendChild(f);' +
+      '</script>',
+    {
+      answer: (request) =>
+        request.url.includes('latin.html')
+          ? bytesAnswer(request, 'text/html', latin)
+          : null,
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '?%DF|?%DF');
+});
+
 test("a frame's document written with open, write and close tells the frame load, once, a task after close", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -1083,6 +1118,36 @@ test('getElementsByTagName finds an HTML element by its name in lower case and a
       '</script>',
   );
   assert.equal(doc.text('out'), '1,2,1,0');
+});
+
+test("an HTML element made with a prefix has its local name's interface, and a table's caption and sections take only their own", async () => {
+  // DOM 4.5: `createElementNS(html, "foo:table")` is an
+  // HTMLTableElement, as its local name says; it was an unknown element,
+  // and had no createCaption (WPT's caption-methods.html, tFoot.html). And
+  // a table's `caption`, `tHead` and `tFoot` are WebIDL attributes of
+  // their interfaces, so anything else is a TypeError before it is a
+  // HierarchyRequestError
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var HTML = "http://www.w3.org/1999/xhtml";' +
+      'var t = document.createElementNS(HTML, "foo:table");' +
+      'var r = [t instanceof HTMLTableElement, t.localName, t.prefix,' +
+      '  typeof t.createCaption];' +
+      'function name(f) { try { f(); return "ok"; } catch (e) { return e.name; } }' +
+      'r.push(name(function () { t.caption = document.createElement("div"); }));' +
+      'r.push(name(function () {' +
+      '  t.caption = document.createElementNS("foo", "caption"); }));' +
+      'r.push(name(function () { t.tHead = document.createElement("div"); }));' +
+      'r.push(name(function () { t.tFoot = document.createElement("thead"); }));' +
+      'r.push(name(function () { t.tFoot = null; }));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|table|foo|function|TypeError|TypeError|TypeError|' +
+      'HierarchyRequestError|ok',
+  );
 });
 
 test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
@@ -6190,7 +6255,8 @@ test('a page edits a <style>’s rules as CSS-in-JS does, and what it inserts is
       '.m',
       'true',
       '3',
-      '#x { color: rgb(255, 0, 0) }',
+      // serialized as CSSOM writes a rule (6.4.2), as every engine does
+      '#x { color: rgb(255, 0, 0); }',
       'rgb(255, 0, 0)',
       'SyntaxError',
       'IndexSizeError',
@@ -15499,7 +15565,8 @@ test("a rule's, an import's and a sheet's media are MediaLists, a change written
     2,
     'screen and (min-width: 1px), print, tv',
     'screen and (min-width: 1px), print, tv',
-    '@media screen and (min-width: 1px), tv { #e { color: red } }',
+    // the rule serialized as CSSOM writes it (6.4.2)
+    '@media screen and (min-width: 1px), tv { #e { color: red; } }',
     'NotFoundError',
     // the rule held on screen, and holds only for print now
     true,
