@@ -10033,9 +10033,11 @@ by a restyle bumps the part's generation**, and anything that can reach
 past it bumps `_spriteGen`. And **a lifted box's own fade or turn is no
 change to its raster** (`carriedChange`): a pseudo-element's frame restyles
 its element, whose transitions come to where the document has them, and
-counted, the bar's frames painted the slide again all the same. It is
-offered again regardless, since a transition turned back is a new
-animation for its layer.
+counted, the bar's frames painted the slide again all the same. The part
+is still made again (`_partMoves`, in its stamp and not its `version`),
+since a part inside it is placed against where the document has it: kept,
+the bar was placed against where the slide's part had been made, and
+jumped about as the slide came in.
 
 **A transition is lifted as an animation is.** Its frames are sampled
 from its start to its end, a track for the opacity and one for the
