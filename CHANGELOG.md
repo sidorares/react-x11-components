@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.56.1](https://github.com/sidorares/react-x11-components/compare/v0.56.0...v0.56.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **html:** a restyle in place re-inks each text by its own boxes, a break by its face and generated text through its anonymous item; react-x11 ^3.7.0 ([#2824](https://github.com/sidorares/react-x11-components/issues/2824)) ([f1b856a](https://github.com/sidorares/react-x11-components/commit/f1b856a114bc71c009434a82d78f5013f148d010))
+* **html:** a slide's progress bar stays in place on its layer as the slide moves ([#2827](https://github.com/sidorares/react-x11-components/issues/2827)) ([f947d01](https://github.com/sidorares/react-x11-components/commit/f947d0110a169ca2d2de7e25ce69070e2f473d98))
+
+
+### Performance Improvements
+
+* **html:** a box whose animation no layer carries, inside a lifted part, is a layer of its own the clock repaints ([#2826](https://github.com/sidorares/react-x11-components/issues/2826)) ([67c5530](https://github.com/sidorares/react-x11-components/commit/67c5530f0c411017fc9b328ddc46625d6f962157))
+* **html:** a deck's slides go onto layers at a change of slide: a fade out whose visibility jumps once it ends is a sprite, and a part turned down for a moment keeps its frames; react-x11 ^3.7.1 ([#2825](https://github.com/sidorares/react-x11-components/issues/2825)) ([1be728e](https://github.com/sidorares/react-x11-components/commit/1be728ee7287f86ce1e87dc935f2c8c3e0d92c05))
+* **html:** a slide deck's hidden loops run no frames, a radio's tick restyles in place, and a restyle marks the surfaces around it stale rather than dropping them ([#2822](https://github.com/sidorares/react-x11-components/issues/2822)) ([3f45707](https://github.com/sidorares/react-x11-components/commit/3f45707874851faf59b109250c58d34596bc6a67))
+* **html:** animations cost the same with a page's scripts on as off ([#2828](https://github.com/sidorares/react-x11-components/issues/2828)) ([a8a0885](https://github.com/sidorares/react-x11-components/commit/a8a088523c5033eae024a8e61b88e3984240346e))
+
 ## [0.56.0](https://github.com/sidorares/react-x11-components/compare/v0.55.0...v0.56.0) (2026-12-02)
 
 
