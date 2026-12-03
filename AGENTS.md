@@ -433,8 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.5.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.5.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.7.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.7.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -927,6 +927,15 @@ it up. **The floor is a running one and moves often** — every move since
   feature. 2.x leaves the range with it, and `useDismissOnWindowBlur` with
   2.x: core 3 dismisses a grabbing popup when its window loses the keyboard
   (react-x11#1051).
+
+- `^3.7.0` — layer promotion in a `<Frame>` pane (react-x11#1080): a pane
+  runs core's promotion over a bridge that records its layer verbs, and the
+  host makes the layers, so `<Html>`'s parts go on layers in a tab of the
+  browser example as they do in a window. Where it had none, a slide deck's
+  resting loops were painted on the CPU at every frame: in a pane it went
+  from 60 frames a second and 116–120% of a core to none at 1%, with the
+  deck's hidden loops held off (`_drawsNothing`). No seam here changed for
+  it; the floor moves for what a tab is drawn with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -10214,6 +10223,18 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+
+**`reinked` compares each run with what its style makes, and refuses where
+it is not**, which builds the boxes, so three runs are read for what they
+are. A layout is made again once a layout and span map (`relaid`), never a
+layout alone: the layout cache hands texts alike one layout, and the slides
+of a deck each had a "← Back" set in the same transparent one, so the slide
+shown took a hidden one's answer and its button was drawn transparent until
+a build. A `<br>`'s run is its line feed and its face alone (`collect`),
+compared by its face. And text set in the style of a box an anonymous one
+is in, a grid or a flex `::before`'s generated text, takes that box's new
+style. **Anything new that makes a run with fields its style does not give
+it says so to `reinked`**, or every restyle of what holds it is a build.
 
 **An inline box an inset moves is a layer, and its lines are painted a box
 at a time.** A positioned box paints after the flow (CSS 2.1 Appendix E, step
