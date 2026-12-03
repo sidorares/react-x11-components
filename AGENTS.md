@@ -2271,6 +2271,11 @@ doing. A key then comes through the root, is told at the owed element
 of no size, so taking the focus damages nothing, and in a box of no size that
 scrolls, since core scrolls what it focuses into view through the nearest
 scroll container around it and the document's would be taken to the top. The
+box that scrolls has `opacity: 0`: to core's promotion a scroll container
+paints something whatever its size, and at the window's corner one of no size
+was over every layer that reached the corner, so with a page's scripts on no
+slide of a deck went on a layer. **Anything new `<Html>` mounts beside the
+document that draws nothing says so** — no size is not enough. The
 root will not do: core rings what a script focuses, round the whole document,
 and repaints it. **Anything new that leaves core's focus nowhere while the
 page has been told something has it calls `hold`.** Text typed before a field's
@@ -8985,7 +8990,14 @@ samples it where it is now, as one on the clock is (`_styledNow`), and a
 change that shows it restyles what it holds there. Two things are
 load-bearing. **Where a page hears CSS events, nothing is skipped**
 (`cssEventsHeard`, told by the realm as a listener for one is added and as
-a page asks for its animations): the events come of the frames. And **only
+a page asks for its animations): the events come of the frames. So **an event
+told where nothing listened makes its animation object only as the page
+reads `animation`** (`_animationLater`, in `dispatchCssEvents`): making one
+asks the host for the element's animations, as a page that reads them does,
+and a frame updates every object made, asking again — a deck with no script
+of its own, run with scripts on, ran its hidden slides' loops at every
+frame. A handler the markup gives notes itself heard as it is compiled,
+and a listener of a legacy name counts (`CSS_EVENTS`). And **only
 a box with a rectangle is asked**: an inline box, which lines cut into
 pieces, runs its frames as it did.
 

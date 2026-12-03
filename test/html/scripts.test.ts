@@ -21641,6 +21641,38 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
   );
 });
 
+test('a page with nothing listening for CSS events is not taken for one that hears them, as its animations start and end', async () => {
+  // Telling the page of an animation made its object, which asked the host
+  // for the element's animations, and a host asked so takes the page for
+  // one that reads them: a deck with no script of its own, run with scripts
+  // on, ran the loops of its hidden slides at every frame.
+  const page = (listen: string) =>
+    '<style>@keyframes k { to { opacity: 0 } } #a { animation: k 40ms linear }</style>' +
+    '<p id="a">a</p><p id="out"></p><script>' +
+    listen +
+    'setTimeout(function () { document.getElementById("out").textContent = "done"; }, 400);' +
+    '</script>';
+  const quiet = await hosted(page(''));
+  await settled(quiet, 'out', (text) => text === 'done');
+  assert.strictEqual(quiet.runner()?.host.cssEventsHeard, false);
+  const heard = await hosted(
+    page(
+      'var ends = 0; document.getElementById("a").addEventListener("animationend", function () { ends++; });',
+    ),
+  );
+  await settled(heard, 'out', (text) => text === 'done');
+  assert.strictEqual(heard.runner()?.host.cssEventsHeard, true);
+  // and a handler the markup gives an element is a listener
+  const marked = await hosted(
+    page('').replace(
+      '<p id="a">',
+      '<p id="a" onanimationend="window.ended = true">',
+    ),
+  );
+  await settled(marked, 'out', (text) => text === 'done');
+  assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
+});
+
 test('a CSS animation tells the page as it starts, goes round, ends and is cancelled, and follows what a page does to it', async () => {
   const doc = await hosted(
     '<style>@keyframes k { to { opacity: 0 } }</style>' +
