@@ -3652,6 +3652,50 @@ test('an element that animates inside a lifted one paints the lifted one’s lay
   );
 });
 
+test('a `::before` whose animation no layer carries, inside a lifted element, is a layer of its own in its element’s: its frames are the document’s clock’s, and paint its layer again and not its element’s', async (t) => {
+  // A deck's slide coming in grows a progress bar 6px tall across its
+  // top, a `background-size` in its `::before`, and each of the bar's
+  // frames painted the slide's whole raster again.
+  const doc = await running(
+    t,
+    '<style>@keyframes pulse { from { opacity: 1 } to { opacity: .6 } }' +
+      '@keyframes grow { from { background-size: 0 100% } }' +
+      'body { margin: 0 } #card { position: relative; width: 200px;' +
+      ' height: 80px; background: blue;' +
+      ' animation: pulse 1s infinite alternate }' +
+      '#card::before { content: ""; position: absolute; left: 10px;' +
+      ' top: 10px; width: 100px; height: 6px; background-color: grey;' +
+      ' background-image: linear-gradient(red, red);' +
+      ' background-repeat: no-repeat; background-size: 100% 100%;' +
+      ' animation: grow 1s linear }</style>' +
+      '<div id="card"></div>',
+  );
+  const sprites = doc.el.sprites()!;
+  assert.strictEqual(sprites.length, 2);
+  const [card, bar] = sprites;
+  assert.strictEqual(bar.parent, card.key, 'in the card’s layer');
+  assert.deepStrictEqual(bar.animations, [], 'none of its own');
+  doc.el.spritesLifted(new Set([card.key, bar.key]));
+  const before = () =>
+    (
+      boxOf(doc.el, 'card').children.find(
+        (box) => (box as LaidBox & { pseudo?: string }).pseudo === 'before',
+      ) as unknown as { style: ComputedStyle }
+    ).style;
+  const was = JSON.stringify(before().backgroundSize);
+  assert.strictEqual(doc.clock.pending, true, 'its frames are the clock’s');
+  await doc.at(160);
+  assert.notStrictEqual(
+    JSON.stringify(before().backgroundSize),
+    was,
+    'the bar grew',
+  );
+  const [cardAgain, barAgain] = doc.el.sprites()!;
+  assert.strictEqual(barAgain.key, bar.key);
+  assert.notStrictEqual(barAgain.version, bar.version, 'the bar painted');
+  assert.strictEqual(cardAgain.version, card.version, 'not the card');
+});
+
 test('an element animating inside one that goes on a layer is offered inside it: in its layer, placed as though it did not move, and left out of its raster where the presenter lifts it', async (t) => {
   // a card that pulses, moved 20px across, and a spinner in it
   const doc = await running(

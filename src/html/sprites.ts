@@ -217,6 +217,10 @@ export interface Lift {
   /** Whether a track moves it, which a point is hit against where the
    *  layer has it (`HtmlViewNode._followLifted`). */
   moves: boolean;
+  /** A part whose own animation no layer carries, which the document's
+   *  clock runs on and paints the layer again for at each of its frames
+   *  (`clockedLiftOf`). */
+  clocked?: boolean;
 }
 
 /**
@@ -434,6 +438,37 @@ export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
   const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
   if (own !== box || host.timeline.isLive(el, pseudo)) return null;
   return { el, pseudo, box, tracks: [], id: 'still', moves: false };
+}
+
+/**
+ * A box whose own animation no layer can carry, inside a part's box, as a
+ * part of its own with no animation: the document's clock runs it, and
+ * each of its frames paints its layer again, where it painted the whole of
+ * the part it is in. A deck's slide coming in grows a progress bar 6px
+ * tall across its top, a `background-size` in its `::before`, and each of
+ * its frames painted the slide's whole raster again. Null for one with no
+ * animation of its own under way, which is no reason for a layer.
+ */
+export function clockedLiftOf(host: SpriteHost, box: Box): Lift | null {
+  const which = box.pseudo;
+  if (which && which !== 'before' && which !== 'after') return null;
+  const pseudo: Pseudo = which ?? '';
+  const el = pseudo ? GENERATED_FROM.get(box) : box.el;
+  if (!el) return null;
+  const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
+  if (own !== box || !host.timeline.isLive(el, pseudo)) return null;
+  // one a page's script animates is the document's to time as well, and
+  // may set anything
+  if (host.cascade.scripts?.has(el)) return null;
+  return {
+    el,
+    pseudo,
+    box,
+    tracks: [],
+    id: 'clocked',
+    moves: false,
+    clocked: true,
+  };
 }
 
 /** A canvas's lift: still, and cast shadows by the document. */
