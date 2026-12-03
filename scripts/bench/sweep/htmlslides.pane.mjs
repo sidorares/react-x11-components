@@ -147,8 +147,27 @@ async function measure({ out, steps, gap, idle }) {
   writeFileSync(out, JSON.stringify(line));
 }
 
-export default function Deck({ file, out, steps = 4, gap = 1200, idle = 0 }) {
-  const source = React.useMemo(() => readFileSync(file, 'utf8'), [file]);
+export default function Deck({
+  file,
+  out,
+  steps = 4,
+  gap = 1200,
+  idle = 0,
+  js = false,
+  start = '',
+}) {
+  const source = React.useMemo(() => {
+    const text = readFileSync(file, 'utf8');
+    return start
+      ? text
+          .replace('id="slide-1" checked>', 'id="slide-1">')
+          .replace(`id="slide-${start}">`, `id="slide-${start}" checked>`)
+          .replace(
+            /(<input type="radio" name="q\d+" id="q\d+-a" class="correct")>/g,
+            '$1 checked>',
+          )
+      : text;
+  }, [file, start]);
   React.useEffect(() => {
     void measure({ out, steps, gap, idle });
   }, [out, steps, gap, idle]);
@@ -175,6 +194,7 @@ export default function Deck({ file, out, steps = 4, gap = 1200, idle = 0 }) {
       baseUrl: pathToFileURL(file).href,
       partial: false,
       animate: true,
+      ...(js && { scripts: true }),
       onResource: resource,
     }),
   );

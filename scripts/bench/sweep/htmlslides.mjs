@@ -15,6 +15,10 @@
 //   IDLE     ms: no changes; the first slide at rest, its loops running
 //   OFF      `;`-separated selectors whose animations are held off, to
 //            price each (`OFF=.hl IDLE=4000`)
+//   JS=1     the page's scripts on, as the browser runs a tab: a whole
+//            document, and a realm (run node with --experimental-vm-modules)
+//   START    the slide shown first, with every quiz answered so that
+//            "Next" goes on past it (`START=11`)
 //
 // A line a change: frames in its first 800 ms, the longest of the window's
 // flushes, and the element's calls over 8 ms by when they began. A
@@ -76,7 +80,15 @@ if (process.env.PANE) {
             steps: Number(process.env.STEPS ?? 4),
             gap: Number(process.env.GAP ?? 1200),
             idle: Number(process.env.IDLE ?? 0),
+            js: process.env.JS === '1',
+            start: process.env.START ?? '',
           },
+          ...(process.env.JS === '1' && {
+            execArgv: [
+              '--experimental-vm-modules',
+              '--disable-warning=ExperimentalWarning',
+            ],
+          }),
           env: {
             ...(process.env.BENCH_ROOT && {
               BENCH_ROOT: process.env.BENCH_ROOT,
@@ -191,8 +203,21 @@ let builds = 0;
 
 // OFF: selectors, `;`-separated, whose animations are held off, to price each
 const OFF = (process.env.OFF ?? '').split(';').filter(Boolean);
+const startAt = (text) =>
+  process.env.START
+    ? text
+        .replace('id="slide-1" checked>', 'id="slide-1">')
+        .replace(
+          `id="slide-${process.env.START}">`,
+          `id="slide-${process.env.START}" checked>`,
+        )
+        .replace(
+          /(<input type="radio" name="q\d+" id="q\d+-a" class="correct")>/g,
+          '$1 checked>',
+        )
+    : text;
 const source =
-  readFileSync(FILE, 'utf8') +
+  startAt(readFileSync(FILE, 'utf8')) +
   (OFF.length
     ? `<style>${OFF.map((sel) => `${sel}{animation:none!important}`).join('')}</style>`
     : '');
@@ -235,6 +260,7 @@ root.render(
           baseUrl,
           partial: false,
           animate: true,
+          ...(process.env.JS === '1' && { scripts: true }),
           onResource: (request) => Promise.resolve(resource(request)),
         }),
       ),

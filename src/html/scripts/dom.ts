@@ -1174,6 +1174,7 @@ export function installDom(
     _elapsedTime: number;
     _pseudoElement: string;
     _animation: Any = null;
+    _animationLater: (() => Any) | null = null;
     constructor(type: string, init: Any = {}) {
       if (arguments.length < 1) {
         throw new TypeError(
@@ -1200,7 +1201,15 @@ export function installDom(
     }
     /** The `CSSAnimation` it is of, where the document has one. */
     get animation(): Any {
-      return brandOf(this, AnimationEvent)._animation;
+      const ev = brandOf(this, AnimationEvent);
+      // made as it is first read, for an event told where nothing listened
+      // yet (`dispatchCssEvents`)
+      const later = ev._animationLater;
+      if (later) {
+        ev._animationLater = null;
+        ev._animation = later();
+      }
+      return ev._animation;
     }
     get animationName(): string {
       return brandOf(this, AnimationEvent)._animationName;
@@ -1220,6 +1229,7 @@ export function installDom(
     _elapsedTime: number;
     _pseudoElement: string;
     _animation: Any = null;
+    _animationLater: (() => Any) | null = null;
     constructor(type: string, init: Any = {}) {
       if (arguments.length < 1) {
         throw new TypeError(
@@ -1246,7 +1256,15 @@ export function installDom(
     }
     /** The `CSSTransition` it is of, where the document has one. */
     get animation(): Any {
-      return brandOf(this, TransitionEvent)._animation;
+      const ev = brandOf(this, TransitionEvent);
+      // made as it is first read, for an event told where nothing listened
+      // yet (`dispatchCssEvents`)
+      const later = ev._animationLater;
+      if (later) {
+        ev._animationLater = null;
+        ev._animation = later();
+      }
+      return ev._animation;
     }
     get propertyName(): string {
       return brandOf(this, TransitionEvent)._propertyName;
@@ -1824,6 +1842,12 @@ export function installDom(
     'transitionstart',
     'transitionend',
     'transitioncancel',
+    // and their legacy names, which a trusted event no listener has is
+    // heard by (`LEGACY_EVENT_TYPES`)
+    'webkitAnimationStart',
+    'webkitAnimationIteration',
+    'webkitAnimationEnd',
+    'webkitTransitionEnd',
   ]);
   /** The events a pointer's moves make, which the host goes on telling
    *  only once a page listens for one (`movesHeard`). */
@@ -1976,6 +2000,10 @@ export function installDom(
   ): Any => {
     const text = target.getAttribute(`on${type.toLowerCase()}`);
     if (text === null) return null;
+    // a listener of what an animation tells that the markup gave, which
+    // nothing noted as it was set: its hidden animations' frames run from
+    // here (`cssEventsHeard`)
+    if (CSS_EVENTS.has(type)) noteHeard(type);
     // nothing is compiled where scripting is disabled for the element: in
     // a document with no window, as one a page made of its own (HTML
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
@@ -60646,19 +60674,31 @@ export function installDom(
             pseudoElement: e.pseudo,
           });
       // the object `getAnimations()` hands out for it, made as it is asked
-      // for where the page has not yet
-      const objects =
-        ev instanceof AnimationEvent
-          ? cssAnimationObjects
-          : cssTransitionObjects;
-      if (!objects.has(e.key)) {
-        if (ev instanceof AnimationEvent) cssAnimationsOf(target, false);
-        else cssTransitionsOf(target, false);
-      }
-      ev._animation = objects.get(e.key) ?? null;
-      // what the cascade made of it is the object's before the page hears:
-      // a pending play its first paint settled is settled by now
-      if (ev._animation instanceof CSSAnimation) followStyle(ev._animation);
+      // for where the page has not yet. Where nothing has listened yet, made
+      // only if the page reads `animation`: making it asks the host for the
+      // element's animations, as a page that reads them does, which has the
+      // host run the frames of what draws nothing for it, and the frames go
+      // on asking for as long as the object is held
+      // (`HtmlViewNode._drawsNothing`). Made at once, a deck with no script
+      // of its own, run with scripts on, ran its hidden slides' loops at
+      // every frame.
+      const objectOf = (): Any => {
+        const objects =
+          ev instanceof AnimationEvent
+            ? cssAnimationObjects
+            : cssTransitionObjects;
+        if (!objects.has(e.key)) {
+          if (ev instanceof AnimationEvent) cssAnimationsOf(target, false);
+          else cssTransitionsOf(target, false);
+        }
+        const object = objects.get(e.key) ?? null;
+        // what the cascade made of it is the object's before the page
+        // hears: a pending play its first paint settled is settled by now
+        if (object instanceof CSSAnimation) followStyle(object);
+        return object;
+      };
+      if (cssEventsHeard) ev._animation = objectOf();
+      else ev._animationLater = objectOf;
       ev.isTrusted = true;
       dispatch(target, ev);
     }
