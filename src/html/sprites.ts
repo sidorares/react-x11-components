@@ -45,11 +45,13 @@
 import { progressAt, timingAt, tracksOf } from './css/animation.js';
 import { rgbaOf } from './css/color.js';
 import { animationTree } from './css/cascade.js';
+import type { KeyframesRule } from './css/parse.js';
 import type { Cascade } from './css/cascade.js';
 import { colourFilter } from './css/filter.js';
 import type { FilterFunction } from './css/filter.js';
-import { masked, sameValue } from './css/style.js';
+import { copyStyle, masked, sameValue } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
+import { transitValue } from './css/timeline.js';
 import type { AnimationTimeline, Transit } from './css/timeline.js';
 import { matrix4Of, matrixOf, outOfPlane } from './css/transform.js';
 import type { Matrix } from './css/transform.js';
@@ -190,6 +192,10 @@ export interface Track {
   end: number;
   opacity: boolean;
   transform: boolean;
+  /** A track of transitions alone: each with the field it runs on, which
+   *  its frames are worked out from (`transitValue`), where an
+   *  animation's are the cascade's. */
+  runs?: readonly (readonly [string, Readonly<Transit>])[];
 }
 
 /** An element's animations and transitions, where a sprite can carry
@@ -309,36 +315,48 @@ export function liftOf(
       transform: moves,
     });
   }
+  // the earliest `visibility` jump a transition makes after a delay
+  let jumps = Infinity;
   // A transition is one iteration from where it starts to where it ends,
   // holding its start through its delay, as the layer does while it waits
   // to begin. The transform's fields go over as one matrix, as an
   // animation's do. One past its end on the document's clock rests there.
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
-    let fade: Readonly<Transit>[] | null = null;
-    let turn: Readonly<Transit>[] | null = null;
+    let fade: (readonly [string, Readonly<Transit>])[] | null = null;
+    let turn: (readonly [string, Readonly<Transit>])[] | null = null;
     for (const [field, run] of transits) {
       // nor one waiting for the paint that first shows it, whose start is
       // not known yet
       if (run.pending) return null;
       if (host.now >= run.start + run.duration) continue;
+      // A `visibility` that jumps at the end of a delay, as a fade out that
+      // hides what it faded says it does (`transition: opacity .4s,
+      // visibility 0s .6s`), is the document's to make once the layer is
+      // given back: allowed where it jumps no sooner than every track
+      // ends. A deck's slide going out was turned down for it, and painted
+      // by the document at every frame of its slide and fade.
+      if (field === 'visibility' && !(run.duration > 0)) {
+        jumps = Math.min(jumps, run.start);
+        continue;
+      }
       // a jump at the end of a delay has no frames to run
       if (!LIFTABLE.has(field) || !(run.duration > 0)) return null;
-      if (field === 'opacity') (fade ??= []).push(run);
-      else (turn ??= []).push(run);
+      if (field === 'opacity') (fade ??= []).push([field, run]);
+      else (turn ??= []).push([field, run]);
     }
     if ((fade && opacity) || (turn && transform)) return null;
     for (const runs of [fade, turn]) {
       if (!runs) continue;
       let begin = Infinity;
       let end = -Infinity;
-      for (const run of runs) {
+      for (const [, run] of runs) {
         begin = Math.min(begin, run.start);
         end = Math.max(end, run.start + run.duration);
       }
       const id = [
         'transition',
-        ...runs.map((run) => run.serial),
+        ...runs.map(([, run]) => run.serial),
         box.width,
         box.height,
         pseudo,
@@ -352,12 +370,14 @@ export function liftOf(
         end,
         opacity: runs === fade,
         transform: runs === turn,
+        runs,
       });
     }
     opacity ||= fade !== null;
     transform ||= turn !== null;
   }
   if (!tracks.length) return null;
+  if (jumps !== Infinity && tracks.some((t) => t.end > jumps)) return null;
   return {
     el,
     pseudo,
@@ -684,7 +704,24 @@ function sample(
     // a track's property is its alone (`liftOf`), so the style at a time
     // in its cycle says what it is there, whatever the others are at
     const frames = lift.tracks.map((track) => {
-      const fork = host.timeline.fork(el);
+      // A track of transitions is its runs' values at each time, laid over
+      // the style the box has: nothing else of the style moves with them
+      // (`liftOf` turns down an animation of the same property), so the
+      // cascade is not asked. Asked, it worked out the whole of a deck's
+      // slide at each of sixty frames a second of its slide and its fade,
+      // a quarter of a second before the change of slide could start.
+      const runs = track.runs;
+      const fork = runs ? null : host.timeline.fork(el);
+      const base = box.style;
+      const styleAt = (time: number): ComputedStyle => {
+        if (!runs) return at(fork!, time);
+        const out = copyStyle(base);
+        const fields = out as unknown as Record<string, unknown>;
+        for (const [field, run] of runs) {
+          fields[field] = transitValue(field, run, time);
+        }
+        return out;
+      };
       const opacities: number[] = [];
       const matrices: SampledMatrix[] = [];
       const n = Math.max(
@@ -695,7 +732,7 @@ function sample(
         // the last frame a breath short of the cycle's end, which is the
         // next one's start
         const u = k === n ? track.cycle - 1e-3 : (k / n) * track.cycle;
-        const style = at(fork, track.begin + u);
+        const style = styleAt(track.begin + u);
         if (track.opacity) {
           opacities.push(Math.min(1, Math.max(0, style.opacity)));
         }
@@ -724,6 +761,33 @@ function sample(
     cascade.timeline = was;
   }
 }
+
+/** Whether an element's animations read its parent's own values: a
+ *  keyframe that says `inherit`, which no style at rest shows (`partOf`). */
+function readsParent(host: SpriteHost, style: ComputedStyle): boolean {
+  const animations = style.animations;
+  for (const name of animations.names) {
+    if (name === null) continue;
+    const rule = host.cascade.keyframes(name, animationTree(animations));
+    if (rule && inheritsIn(rule)) return true;
+  }
+  return false;
+}
+
+/** Whether a keyframes rule has a declaration whose value is `inherit`
+ *  anywhere in it, a `var()`'s fallback among them. */
+function inheritsIn(rule: KeyframesRule): boolean {
+  let reads = READS_PARENT.get(rule);
+  if (reads === undefined) {
+    reads = rule.frames.some((frame) =>
+      frame.declarations.some((d) => /\binherit\b/i.test(d.value)),
+    );
+    READS_PARENT.set(rule, reads);
+  }
+  return reads;
+}
+
+const READS_PARENT = new WeakMap<KeyframesRule, boolean>();
 
 /**
  * A sprite's frames and geometry, in the document's coordinates: what is
@@ -934,16 +998,22 @@ export function partOf(
   // breakpoint a resize crossed, which styled the h1 again the same.
   const known = was?.sampled;
   let base: ComputedStyle | null = null;
+  // A parent that is otherwise only where what it hands on is the same,
+  // which the element's style at rest says: a deck's title slide turns,
+  // fades and hides at a change of slide, and the four tokens that float
+  // on it sampled their six seconds again each time, a third of a second
+  // before the change could start. Not where a keyframe says `inherit`,
+  // which reads the parent's own value of what it animates.
+  const baseNow = (): ComputedStyle =>
+    (base ??= still(host, parentStyle, kept.inFlex, lift));
   const alike =
     !!known &&
     known.id === lift.id &&
     known.cascade === host.cascade &&
-    (known.parent === parentStyle || sameValue(known.parent, parentStyle)) &&
-    (known.style === box.style ||
-      sameValue(
-        known.base,
-        (base = still(host, parentStyle, kept.inFlex, lift)),
-      ));
+    (known.parent === parentStyle ||
+      sameValue(known.parent, parentStyle) ||
+      (!readsParent(host, box.style) && sameValue(known.base, baseNow()))) &&
+    (known.style === box.style || sameValue(known.base, baseNow()));
   const sampled: Sampled = alike
     ? known!.style === box.style
       ? known!

@@ -15814,7 +15814,10 @@ export class HtmlViewNode extends Node {
       let offer = offers[pseudo];
       if (offer?.stamp !== stamped) {
         const was = offer;
-        const part = partOf(host, lift, was?.part, parent?.part ?? null);
+        // the last part made, though a frame since turned it down: its
+        // frames are what a part made again takes where they still hold
+        const last = was?.part ?? was?.last ?? null;
+        const part = partOf(host, lift, last, parent?.part ?? null);
         // the raster painted again, but where all that changed is the tree,
         // built again around it by a frame that changed nothing it holds
         const same =
@@ -15830,6 +15833,7 @@ export class HtmlViewNode extends Node {
           held: `${held}|${own}`,
           tree: serialOf(tree),
           version: same ? was.version : `${serialOf(lift.box)}:${stamped}`,
+          last: part ? null : last,
         };
         offers[pseudo] = offer;
       }
@@ -27668,6 +27672,11 @@ interface SpriteOffer {
   /** What its raster is painted at, which a presenter paints again when it
    *  changes. */
   version: string;
+  /** Where `part` is null, the last part it was made as: a box a frame
+   *  turns down for a moment — a slide fading in, not yet liftable — keeps
+   *  the frames sampled for it, which a part made again takes where they
+   *  still hold (`partOf`). */
+  last: Part | null;
 }
 
 /** No more parts than this are made of what the document paints over a

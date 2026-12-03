@@ -433,8 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.7.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.7.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.7.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.7.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -936,6 +936,17 @@ it up. **The floor is a running one and moves often** — every move since
   from 60 frames a second and 116–120% of a core to none at 1%, with the
   deck's hidden loops held off (`_drawsNothing`). No seam here changed for
   it; the floor moves for what a tab is drawn with.
+
+- `^3.7.1` — what draws nothing covers no layer (react-x11#1082): core asked
+  whether a part was overlapped by the ink of everything painted after it,
+  and a deck's hidden slides, `visibility: hidden` all through, covered
+  every slide, so none went on a layer at a change of slide. With it, and
+  with a fade out whose `visibility` jumps once it ends offered as a sprite
+  (`liftOf`'s `jumps`) and a part a frame turns down for a moment keeping
+  its frames (`SpriteOffer.last`), both slides of a change go on layers in a
+  pane: 45–47 frames a second painted on the CPU went to 34–35, p95 from
+  38 ms to 28–30, with no stall leaving the title slide. No seam here
+  changed for it; the floor moves for what a change of slide is drawn with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
