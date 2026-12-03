@@ -12998,10 +12998,21 @@ export class HtmlViewNode extends Node {
         // pseudo-element's — or of its element, where the fix-up put an
         // anonymous box around it.
         const el = box.el;
+        // or of the box an anonymous one around it is in: a `::before`
+        // that is a grid or a flex box holds its text in an anonymous item,
+        // and a quiz's lettered answers, `content: counter(opt)` in a grid,
+        // built the boxes at every restyle of what held them
+        let set: Box | null = parent;
+        while (set && set.style !== box.style && !set.el && !set.pseudo) {
+          set = set.parent;
+        }
         if (parent && box.style === parent.style) style = above;
         else if (el && box.style === tree.styles.get(el)?.style) {
           style = changed.get(el);
           ink = !quiet.has(el);
+        } else if (set && set !== parent && set.style === box.style) {
+          style = next.get(set);
+          ink = inked.has(set);
         } else if (above || (el && changed.has(el))) return false;
       } else if (box.pseudo === 'before' || box.pseudo === 'after') {
         const from = GENERATED_FROM.get(box);
@@ -13228,8 +13239,15 @@ export class HtmlViewNode extends Node {
     }
 
     // the text: each layout holding a run of a restyled box's, made again
-    // with its new ink, where it comes out the same shape
-    const relaid = new Map<TextLayoutLike, TextLayoutLike | null>();
+    // with its new ink, where it comes out the same shape. Once a layout
+    // and the boxes its runs are of: the layout cache hands texts alike one
+    // layout, and a deck's every hidden slide has a "← Back" set in the
+    // same one, so worked out by the layout alone, the slide shown took a
+    // hidden one's answer and its button was drawn transparent
+    const relaid = new Map<
+      TextLayoutLike,
+      Map<LineText['spans'], TextLayoutLike | null>
+    >();
     const texts: LineText[] = [];
     if (inked.size) for (const block of blocks) walk.push(block);
     while (walk.length) {
@@ -13239,10 +13257,12 @@ export class HtmlViewNode extends Node {
       for (const line of box.lines) {
         for (const text of line.texts) {
           texts.push(text);
-          if (relaid.has(text.layout)) continue;
+          let bySpans = relaid.get(text.layout);
+          if (bySpans?.has(text.spans)) continue;
           const again = reinked(text, layouts, next, refaded, lengths);
           if (again === false) return false;
-          relaid.set(text.layout, again);
+          if (!bySpans) relaid.set(text.layout, (bySpans = new Map()));
+          bySpans.set(text.spans, again);
         }
       }
     }
@@ -13331,7 +13351,7 @@ export class HtmlViewNode extends Node {
       box.decoration = decoration;
     }
     for (const text of texts) {
-      const again = relaid.get(text.layout);
+      const again = relaid.get(text.layout)?.get(text.spans);
       if (again) text.layout = again;
       // its runs' boxes may cast other shadows now, in another colour or
       // faded otherwise
@@ -28268,6 +28288,21 @@ function reinked(
     const length = run.text.length;
     const box = length ? spans.boxAt(offset) : null;
     const style = box ? next.get(box) : undefined;
+    // A `<br>`'s run is its line feed and its face alone (`collect`), and
+    // draws no ink: only a face it is set in otherwise lays it out again.
+    // Read as any run, it was never what its style makes, and every
+    // restyle of a heading with a break in it built the boxes.
+    if (box?.kind === 'break') {
+      if (
+        style &&
+        (!sameValue(style.fontFamily, box.style.fontFamily) ||
+          !sameValue(style.textSize, box.style.textSize))
+      ) {
+        return lengths & FONT_LENGTHS ? null : false;
+      }
+      offset += length;
+      continue;
+    }
     // the fade it was set at, and the one it is set at now
     const faded = box && (style || refaded) ? textFade(box) : 1;
     const fades = box && refaded ? textFade(box, next) : faded;

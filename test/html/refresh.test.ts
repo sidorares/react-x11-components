@@ -8107,3 +8107,86 @@ async function refreshesAgree(
   }
   return ways;
 }
+
+metric(
+  'of hidden texts alike, the one a change shows is drawn in its ink, where it took another’s',
+  async () => {
+    // A restyle in place makes a text's layout again with its new ink once a
+    // layout, and the layout cache hands texts alike one layout: a slide
+    // deck's every hidden slide has a "Back" set in the same one, a change of
+    // slide restyles them all, and the slide shown took a hidden one's
+    // answer, its button drawn transparent.
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#fff}' +
+        '.s{position:absolute;top:0;left:0;width:300px;height:60px;' +
+        'visibility:hidden;opacity:0;background:#eef;color:#000;' +
+        'font-size:20px}.go .s{background:#efe}' +
+        '.go #shown{visibility:visible;opacity:1;z-index:1}</style>' +
+        '<div id="deck"><div class="s"><b>back</b></div>' +
+        '<div class="s"><b>back</b></div>' +
+        '<div class="s" id="shown"><b>back</b></div>' +
+        '<div class="s"><b>back</b></div>' +
+        '<div class="s"><b>back</b></div></div>',
+    );
+    await act();
+    const el = view(node);
+    const before = treeOf(el);
+    const deck = findById(el.document, 'deck')!;
+    deck.attribs.class = 'go';
+    await act(async () => {
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: deck,
+          attributeName: 'class',
+          oldValue: null,
+        },
+      ]);
+    });
+    await act();
+    assert.strictEqual(treeOf(el), before, 'restyled in place');
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+    );
+  },
+);
+
+metric(
+  'a restyle in place re-inks a paragraph with a break in it, and the text a `::before` grid or flex box holds',
+  async () => {
+    // A `<br>`'s run is its line feed and face alone, never what its style
+    // makes, and generated text in a grid `::before` is in an anonymous item
+    // set in the `::before`'s style: each built the boxes at every restyle
+    // of what held it, a slide deck's title and its quiz's lettered answers.
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#fff;font-size:20px}' +
+        '#w{color:#000}#w.on{color:#c00}' +
+        '#w li::before{content:counter(list-item, upper-alpha);' +
+        'display:grid;place-items:center;width:30px}' +
+        '#w li{display:flex;gap:6px}</style>' +
+        '<div id="w"><h1>one<br>two</h1><ol><li>a</li><li>b</li></ol></div>',
+    );
+    await act();
+    const el = view(node);
+    const before = treeOf(el);
+    const w = findById(el.document, 'w')!;
+    w.attribs.class = 'on';
+    await act(async () => {
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: w,
+          attributeName: 'class',
+          oldValue: null,
+        },
+      ]);
+    });
+    await act();
+    assert.strictEqual(treeOf(el), before, 'restyled in place');
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+    );
+  },
+);

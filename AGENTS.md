@@ -10215,6 +10215,18 @@ is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
 
+**`reinked` compares each run with what its style makes, and refuses where
+it is not**, which builds the boxes, so three runs are read for what they
+are. A layout is made again once a layout and span map (`relaid`), never a
+layout alone: the layout cache hands texts alike one layout, and the slides
+of a deck each had a "← Back" set in the same transparent one, so the slide
+shown took a hidden one's answer and its button was drawn transparent until
+a build. A `<br>`'s run is its line feed and its face alone (`collect`),
+compared by its face. And text set in the style of a box an anonymous one
+is in, a grid or a flex `::before`'s generated text, takes that box's new
+style. **Anything new that makes a run with fields its style does not give
+it says so to `reinked`**, or every restyle of what holds it is a build.
+
 **An inline box an inset moves is a layer, and its lines are painted a box
 at a time.** A positioned box paints after the flow (CSS 2.1 Appendix E, step
 8), and an inline box has no paint of its own: what it shows is on its block's
