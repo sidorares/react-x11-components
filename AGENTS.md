@@ -433,8 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.7.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.7.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.7.2` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.7.2` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -947,6 +947,16 @@ it up. **The floor is a running one and moves often** — every move since
   pane: 45–47 frames a second painted on the CPU went to 34–35, p95 from
   38 ms to 28–30, with no stall leaving the title slide. No seam here
   changed for it; the floor moves for what a change of slide is drawn with.
+
+- `^3.7.2` — a layer given back comes down in the Core Animation commit
+  that flips the bitmap redrawing it (react-x11#1084): it went in the
+  presenter's own commit, before the window painted, and the whole slide was
+  blank for as long as its repaint took at the end of a change, on some
+  changes and not others. And a reach with no area covers no layer
+  (react-x11#1085): `<Html>`'s key holder, a scroll box of no size at the
+  window's corner, had kept every slide off a layer with a page's scripts
+  on, which its `opacity: 0` (`stops.ts`) also answers. No seam here changed
+  for it; the floor moves for what a change of slide is drawn with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
