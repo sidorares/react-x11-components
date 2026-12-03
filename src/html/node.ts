@@ -492,6 +492,7 @@ import {
   liftOf,
   overLiftOf,
   canvasLiftOf,
+  clockedLiftOf,
   partOf,
   shadowLiftOf,
   shadowPartOf,
@@ -1742,6 +1743,10 @@ export class HtmlViewNode extends Node {
   /** Moves whenever what a lifted box draws may have changed without a
    *  build — a restyle of it, or of a box in it. */
   private _spriteGen = 0;
+  /** The same for one part: a restyle of a box whose nearest lifted box
+   *  around it is that part's moves it alone, and the parts around that
+   *  one, whose rasters leave it out, paint what they painted. */
+  private _partGens = new WeakMap<Element, Partial<Record<Pseudo, number>>>();
   /** The animations the render server ran to their end, by element. */
   private _endedSprites = new WeakMap<Element, Set<string>>();
   /** Whether a restyle in place is only bringing lifted elements up to
@@ -1757,6 +1762,8 @@ export class HtmlViewNode extends Node {
     tree: BoxTree;
     lifted: ReadonlyMap<string, SpriteTarget>;
     boxes: ReadonlySet<Box>;
+    /** Whose each box is. */
+    targets: ReadonlyMap<Box, SpriteTarget>;
   } | null = null;
   /** The animations that are not the document's clock's to run: an
    *  element's own, or a pseudo-element's, on a layer of its own; those
@@ -13321,13 +13328,29 @@ export class HtmlViewNode extends Node {
       }
       // what a lifted box shows is its layer's to know: offered again, and
       // painted there, in a frame asked for since its hole claims none
-      if (
-        !this._followingLifted &&
-        this._lifted.size &&
-        this._insideLifted(box)
-      ) {
-        this._spriteGen += 1;
+      // — that part's alone, the nearest around the box: the parts around
+      // it leave its box out of their rasters
+      const around =
+        !this._followingLifted && this._lifted.size
+          ? this._liftedAround(box)
+          : null;
+      // Not for a lifted box's own fade or turn, which its layer runs: a
+      // pseudo-element's frame restyles its element, whose transitions come
+      // to where the document has them, and each of a progress bar's frames
+      // painted the slide it is in again for it. Offered again all the
+      // same, since a transition turned back is a new animation for it.
+      if (around) {
         reoffer = true;
+        const carried =
+          !around.clocked &&
+          (box.el ?? GENERATED_FROM.get(box)) === around.el &&
+          (box.pseudo ?? '') === around.pseudo &&
+          carriedChange(was, style);
+        if (!carried) {
+          let gens = this._partGens.get(around.el);
+          if (!gens) this._partGens.set(around.el, (gens = {}));
+          gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
+        }
       }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
@@ -15756,6 +15779,9 @@ export class HtmlViewNode extends Node {
     // and the boxes whose shadows are in transition with what no layer
     // carries, whose shadows alone go on one (`shadowLiftOf`)
     const shadowLifts: ShadowLift[] = [];
+    // and the boxes whose animations no layer carries, for a part of their
+    // own inside a part around them (`clockedLiftOf`)
+    const clocked: Box[] = [];
     for (const { el, targets } of live) {
       const element = el as Element;
       for (const name of targets) {
@@ -15764,11 +15790,21 @@ export class HtmlViewNode extends Node {
         // its element's box, so where both are offered it goes in the
         // element's layer, and its element's raster leaves it out
         const lift = liftOf(host, element, name);
-        if (lift) lifts.push(lift);
-        else if (name === '') {
-          const shadows = shadowLiftOf(host, element);
-          if (shadows) shadowLifts.push(shadows);
+        if (lift) {
+          lifts.push(lift);
+          continue;
         }
+        if (name === '') {
+          const shadows = shadowLiftOf(host, element);
+          if (shadows) {
+            shadowLifts.push(shadows);
+            continue;
+          }
+        }
+        const box = name
+          ? host.pseudoBox(element, name)
+          : host.boxes.get(element);
+        if (box) clocked.push(box);
       }
     }
     // and each box turned out of the plane and seen in a perspective that
@@ -15806,7 +15842,9 @@ export class HtmlViewNode extends Node {
       for (let at = lift.box.parent; at && !parent; at = at.parent) {
         parent = madeBoxes.get(at) ?? null;
       }
-      const own = `${lift.id}` + (parent ? `|${parent.key}` : '');
+      const own =
+        `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
+        (parent ? `|${parent.key}` : '');
       const stamped =
         `${stamp}|${own}` + (parent ? `:${serialOf(parent.part)}` : '');
       let offers = this._spriteOffers.get(element);
@@ -15864,6 +15902,23 @@ export class HtmlViewNode extends Node {
       return entry;
     };
     for (const lift of lifts) make(lift);
+    // A box whose animation no layer carries, inside a part: a layer of its
+    // own in that part's, which the document's clock paints again at each
+    // of its frames, so that the part around it paints what it painted.
+    // A deck's slide coming in grows a progress bar across its top, and
+    // each of the bar's frames painted the slide's whole raster again.
+    // A few at most: each is a raster to keep.
+    let clocks = MAX_CLOCKED_PARTS;
+    for (const box of clocked) {
+      if (clocks === 0) break;
+      let around = false;
+      for (let at = box.parent; at && !around; at = at.parent) {
+        around = madeBoxes.has(at);
+      }
+      if (!around || madeBoxes.has(box)) continue;
+      const lift = clockedLiftOf(host, box);
+      if (lift && make(lift)) clocks -= 1;
+    }
     // What the document paints over a part turned out of the plane, made a
     // part of its own where it can be one, so that its layer stands over
     // the other's as it is painted over it (`overLiftOf`) — or the other
@@ -15945,7 +16000,11 @@ export class HtmlViewNode extends Node {
     const offer = (entry: Made): void => {
       const { lift, key, part, parent } = entry;
       if (parent && coveredAfter(tree, part, above)) return;
-      this._offered.set(key, { el: lift.el, pseudo: lift.pseudo });
+      this._offered.set(key, {
+        el: lift.el,
+        pseudo: lift.pseudo,
+        clocked: lift.clocked,
+      });
       const painted = (options ??= this._paintOptions(range, null));
       // from the viewport's corner, for one the document draws there
       const origin = part.atViewport && viewport ? viewport : this.abs;
@@ -16075,7 +16134,9 @@ export class HtmlViewNode extends Node {
     }
     this._lifted = next;
     this._liftedTargets = new Map();
-    for (const { el, pseudo } of next.values()) {
+    for (const { el, pseudo, clocked } of next.values()) {
+      // a clocked part's animation stays on the document's clock
+      if (clocked) continue;
       let lifted = this._liftedTargets.get(el);
       if (!lifted) this._liftedTargets.set(el, (lifted = new Set()));
       lifted.add(pseudo);
@@ -16245,12 +16306,29 @@ export class HtmlViewNode extends Node {
     }
     const first = this._firstBoxesOf(tree);
     const boxes = new Set<Box>();
-    for (const { el, pseudo } of this._lifted.values()) {
+    const targets = new Map<Box, SpriteTarget>();
+    for (const target of this._lifted.values()) {
+      const { el, pseudo } = target;
       const box = pseudo ? this._pseudoBoxOf(tree, el, pseudo) : first.get(el);
-      if (box) boxes.add(box);
+      if (!box) continue;
+      boxes.add(box);
+      targets.set(box, target);
     }
-    this._liftedBoxCache = { tree, lifted: this._lifted, boxes };
+    this._liftedBoxCache = { tree, lifted: this._lifted, boxes, targets };
     return boxes;
+  }
+
+  /** The nearest lifted box around `box`, or `box` itself, and whose it
+   *  is: what a change of its style is that part's raster to show. */
+  private _liftedAround(box: Box): SpriteTarget | null {
+    const tree = this._tree;
+    if (!tree || !this._liftedBoxes(tree)) return null;
+    const targets = this._liftedBoxCache!.targets;
+    for (let at: Box | null = box; at; at = at.parent) {
+      const target = targets.get(at);
+      if (target) return target;
+    }
+    return null;
   }
 
   /** A frame of the document's animations. */
@@ -27127,6 +27205,19 @@ const SPRITE_CHANGES = new WeakMap<
   { was: ComputedStyle; change: SpriteChange }
 >();
 
+/** Whether all that differs between two styles is what a layer carries,
+ *  its opacity and its transform, or what draws nothing. */
+function carriedChange(was: ComputedStyle, now: ComputedStyle): boolean {
+  if (was === now) return true;
+  const a = was as unknown as Record<string, unknown>;
+  const b = now as unknown as Record<string, unknown>;
+  for (const key in b) {
+    if (UNDRAWN_FIELDS.has(key) || sameValue(a[key], b[key])) continue;
+    if (key !== 'opacity' && !TRANSFORM_FIELDS.has(key)) return false;
+  }
+  return true;
+}
+
 function spriteChange(was: ComputedStyle, now: ComputedStyle): SpriteChange {
   if (was === now) return SpriteChange.None;
   const known = SPRITE_CHANGES.get(now);
@@ -27607,6 +27698,9 @@ function positionedIn(tree: BoxTree, box: Box, fixed: boolean): boolean {
 interface SpriteTarget {
   el: Element;
   pseudo: Pseudo;
+  /** A part whose animation is the document's clock's all the same, which
+   *  paints its layer again at each frame (`clockedLiftOf`). */
+  clocked?: boolean;
 }
 
 /** A part offered above the document, in the order it is painted: one
@@ -27682,6 +27776,10 @@ interface SpriteOffer {
 /** No more parts than this are made of what the document paints over a
  *  part (`HtmlViewNode.sprites`). */
 const MAX_OVER_PARTS = 4;
+
+/** No more parts than this are made of boxes whose animations the
+ *  document's clock runs inside a part (`clockedLiftOf`). */
+const MAX_CLOCKED_PARTS = 4;
 
 /**
  * Whether a build that changed `roots`, each laid out apart from the rest

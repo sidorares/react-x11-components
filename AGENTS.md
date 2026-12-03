@@ -10016,6 +10016,27 @@ element's, so it goes in the element's layer, where the two had gone one
 at a time and a button that pulsed with a spinner in its `::before` kept
 both on the document's clock.
 
+**A box whose animation no layer carries, inside a part, is a part of its
+own, which the document's clock repaints** (`clockedLiftOf`,
+`Lift.clocked`). A deck's slide coming in grows a progress bar across its
+top, a `background-size` in its `::before`, and each of the bar's frames
+painted the slide's whole raster again: some 1.4 s of rasters over four
+changes of slide in a pane, which is now 0.3 s. Such a part has no
+animations, is offered only inside a part already made, a few at most
+(`MAX_CLOCKED_PARTS`), and stays out of `_liftedTargets`, so its frames are
+the clock's. Two things are load-bearing. **A restyle in place repaints the
+nearest lifted part around what it restyled, and no other**
+(`_liftedAround`, `_partGens`): a part around it leaves its box out of its
+raster. `_spriteGen` stays for what can change any part — an image, a
+layout, a scroll — so **anything new that changes what a lifted box draws
+by a restyle bumps the part's generation**, and anything that can reach
+past it bumps `_spriteGen`. And **a lifted box's own fade or turn is no
+change to its raster** (`carriedChange`): a pseudo-element's frame restyles
+its element, whose transitions come to where the document has them, and
+counted, the bar's frames painted the slide again all the same. It is
+offered again regardless, since a transition turned back is a new
+animation for its layer.
+
 **A transition is lifted as an animation is.** Its frames are sampled
 from its start to its end, a track for the opacity and one for the
 transform's fields (`liftOf`), each on a fork of its own: a fork runs a
