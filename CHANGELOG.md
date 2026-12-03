@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.56.0](https://github.com/sidorares/react-x11-components/compare/v0.55.0...v0.56.0) (2026-12-02)
+
+
+### Features
+
+* **html:** scroll-target-group and :target-current, :target-before and :target-after on the links of a scroll marker group ([#2821](https://github.com/sidorares/react-x11-components/issues/2821)) ([c8575c3](https://github.com/sidorares/react-x11-components/commit/c8575c389a59fd172942590637d149b344a41925))
+
+
+### Bug Fixes
+
+* **html:** a box sized by its content measures it again where the height its content takes percentages of moves, where it kept the size it had before ([#2797](https://github.com/sidorares/react-x11-components/issues/2797)) ([8113acf](https://github.com/sidorares/react-x11-components/commit/8113acf2e7ae3ab5289ec70ee14372092a833c04))
+* **html:** a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update, where it kept it ([#2786](https://github.com/sidorares/react-x11-components/issues/2786)) ([90f66e5](https://github.com/sidorares/react-x11-components/commit/90f66e5f6c57af4ac235aae1a14e2d5ec4666931))
+* **html:** a frame's window has a navigator of its own, sendBeacon is Navigator's operation, and a beacon over its quota or blocked as mixed content is false ([#2682](https://github.com/sidorares/react-x11-components/issues/2682)) ([48dc85b](https://github.com/sidorares/react-x11-components/commit/48dc85b59605e81849713b66402dd92bb4d7f416))
+* **html:** a page reads a link's stylesheet rules by where the sheet came from, so one a redirect took through another origin, or a service worker answered opaque, is not its own, where the address the link names decided ([#2791](https://github.com/sidorares/react-x11-components/issues/2791)) ([69984e5](https://github.com/sidorares/react-x11-components/commit/69984e5883ba8bcf8b75d71c4634ac038c49bee8))
+* **html:** a replaced flex item's content is held by its least height through its ratio over its greatest, where the greatest won ([#2796](https://github.com/sidorares/react-x11-components/issues/2796)) ([2a723e5](https://github.com/sidorares/react-x11-components/commit/2a723e5ce5fd674d75b990597a56a9630bd08078))
+* **html:** along a row, a height of the content's is no auto to stretch, and a limit of it holds the item at its content height ([#2785](https://github.com/sidorares/react-x11-components/issues/2785)) ([917272d](https://github.com/sidorares/react-x11-components/commit/917272dec517eed6f96dab9cd4f9421e0bd5445c))
+* **html:** an absolute table between two insets is stretched where its alignment says stretch, and no shorter than its rows ([#2798](https://github.com/sidorares/react-x11-components/issues/2798)) ([31f4e07](https://github.com/sidorares/react-x11-components/commit/31f4e079ff9a3abc4fa36dc26d0a74dc38d4244d))
+* **html:** an explicit stretch fills what an absolute box's insets leave where it has a ratio or is replaced, its ratio or its own size the other way ([#2799](https://github.com/sidorares/react-x11-components/issues/2799)) ([0167830](https://github.com/sidorares/react-x11-components/commit/016783040903ef1c3ec1101cee13699aed94960e))
+* **html:** an item Yoga sets flush with its flex box's far side ends where the box does, where float32 left it a hair short ([#2686](https://github.com/sidorares/react-x11-components/issues/2686)) ([be89230](https://github.com/sidorares/react-x11-components/commit/be892302d44e91fff7ca242ab8bcfc1cbb3b0a22))
+* **html:** an XMLHttpRequest's default Content-Type is named as HTTP writes it, and a URLSearchParams body has its author's charset made UTF-8 as a string's is, where the name went in lower case and the charset as written ([#2809](https://github.com/sidorares/react-x11-components/issues/2809)) ([c0d0e12](https://github.com/sidorares/react-x11-components/commit/c0d0e12f14f05554605a1c9d8531c4bff174fbeb))
+
 ## [0.55.0](https://github.com/sidorares/react-x11-components/compare/v0.54.0...v0.55.0) (2026-12-02)
 
 
