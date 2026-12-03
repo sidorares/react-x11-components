@@ -799,6 +799,62 @@ test('a transition a layer can carry is offered as a sprite: from where it start
   assert.ok(curve[5] > 0.7, `${curve[5]}`);
 });
 
+test('a fade out that hides what it faded once it ends is offered as a sprite: the `visibility` that jumps at the end of a delay is the document’s, once the layer is given back; one that jumps before the fade ends keeps it on the document’s clock', async (t) => {
+  // A deck's slide going out fades with `transition: opacity .4s,
+  // visibility 0s .6s`, and was turned down for the jump: painted by the
+  // document at every frame of its fade.
+  const OUT = (jump: string) =>
+    '<style>body { margin: 0 } #a { width: 40px; height: 20px;' +
+    ' background: red; transition: opacity 160ms linear,' +
+    ` visibility 0s ${jump} } #a:hover { opacity: 0; visibility: hidden }` +
+    '</style><div id="a"></div>';
+  const doc = await holding(t, OUT('160ms'));
+  doc.hover('a');
+  await act();
+  const sprites = doc.el.sprites();
+  assert.strictEqual(sprites?.length, 1, 'offered');
+  const [fade] = sprites![0].animations;
+  assert.deepStrictEqual([fade.property, fade.duration], ['opacity', 160]);
+  const early = await holding(t, OUT('64ms'));
+  early.hover('a');
+  await act();
+  assert.strictEqual(early.el.sprites(), null, 'hidden before it has faded');
+});
+
+test('a part a frame turns down for a moment keeps the frames sampled for it: offered again, it takes them as they are', async (t) => {
+  // A deck's title slide fades as the next slide comes in, and the tokens
+  // floating on it were no part for the frames between: offered again
+  // once the slide was on a layer, each sampled its six seconds again, a
+  // third of a second at the click.
+  const doc = await holding(
+    t,
+    '<style>@keyframes fade { from { opacity: .2 } to { opacity: 1 } }' +
+      'body { margin: 0 } #p { padding-top: 10px }' +
+      '#p:hover { filter: blur(1px) }' +
+      '#a { width: 40px; height: 20px; background: red;' +
+      ' animation: fade 6s linear infinite }</style>' +
+      '<div id="p"><div id="a"></div></div>',
+  );
+  await doc.at(16);
+  const offered = () =>
+    (doc.el.sprites() ?? []).find((part) =>
+      part.animations.some((a) => a.property === 'opacity'),
+    );
+  const before = offered();
+  assert.ok(before, 'offered');
+  doc.hover('p');
+  await act();
+  assert.strictEqual(offered(), undefined, 'turned down under a filter');
+  doc.hover(null);
+  await act();
+  const again = offered();
+  assert.ok(again, 'offered again');
+  assert.ok(
+    again!.animations[0].values === before!.animations[0].values,
+    'not sampled again',
+  );
+});
+
 test('a transition in its delay is offered already, its delay ahead, the layer holding where it starts until then as the document does', async (t) => {
   const doc = await holding(t, FADE('160ms linear 64ms'));
   doc.hover('a');

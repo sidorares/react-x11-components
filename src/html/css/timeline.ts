@@ -2455,7 +2455,7 @@ const FIELDS_BY_KEY = new Map<string, Map<string, number>>();
 /** A transition's value at `t`: where it starts through its delay — a
  *  transition fills backwards (CSS Transitions 1, 3) — and eased between
  *  its two ends after. */
-function transitValue(field: string, run: Transit, t: number): unknown {
+export function transitValue(field: string, run: Transit, t: number): unknown {
   if (t < run.start) return run.from;
   const p = run.duration > 0 ? (t - run.start) / run.duration : 1;
   // one that holds its end is its interpolation there, which for a colour
