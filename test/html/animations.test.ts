@@ -3727,6 +3727,12 @@ test('a `::before` on a layer of its own in its element’s stays where it is in
         `${barAgain.rect.x},${barAgain.rect.y} for ${bar.rect.x},${bar.rect.y}`,
     );
     assert.strictEqual(cardAgain.version, card.version, 'not painted again');
+    // nor at another fraction of a pixel, which a presenter paints again
+    // for, though it is made again where the document has it
+    assert.deepStrictEqual(
+      [cardAgain.rect, cardAgain.reach, barAgain.rect, barAgain.reach],
+      [card.rect, card.reach, bar.rect, bar.reach],
+    );
   }
 });
 
