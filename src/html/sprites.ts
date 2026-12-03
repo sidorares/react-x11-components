@@ -1217,6 +1217,15 @@ const NO_BOXES: readonly Box[] = [];
  * is the key of the part whose layer this one's goes in, where it is in
  * one (`partOf`).
  */
+/** `v`, where it is a hair from a whole number, that number: a part made
+ *  again a frame later comes out a few last bits off where it was, and a
+ *  presenter paints a raster again for a part at another fraction of a
+ *  pixel — -192.00000000000003 is one a hair short of a whole one. */
+function settled(v: number): number {
+  const n = Math.round(v);
+  return Math.abs(v - n) < 1e-6 ? n : v;
+}
+
 export function describe(
   part: Part,
   key: string,
@@ -1228,10 +1237,10 @@ export function describe(
   parent: string | null = null,
 ): DocumentSprite {
   const shift = (r: Rect): Rect => ({
-    x: r.x + originX,
-    y: r.y + originY,
-    width: r.width,
-    height: r.height,
+    x: settled(r.x + originX),
+    y: settled(r.y + originY),
+    width: settled(r.width),
+    height: settled(r.height),
   });
   const [tx, ty] = part.translation;
   const box = part.lift.box;
@@ -1717,10 +1726,10 @@ export function describeShadows(
   now: number,
 ): DocumentShadowSprite {
   const shift = (r: Rect): Rect => ({
-    x: r.x + originX,
-    y: r.y + originY,
-    width: r.width,
-    height: r.height,
+    x: settled(r.x + originX),
+    y: settled(r.y + originY),
+    width: settled(r.width),
+    height: settled(r.height),
   });
   return {
     key,

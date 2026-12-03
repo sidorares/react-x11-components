@@ -3696,6 +3696,46 @@ test('a `::before` whose animation no layer carries, inside a lifted element, is
   assert.strictEqual(cardAgain.version, card.version, 'not the card');
 });
 
+test('a `::before` on a layer of its own in its element’s stays where it is in its element’s layer as the element moves on its own: each of its frames moves the element in the document, and the element’s part is made again from there', async (t) => {
+  // A deck's progress bar jumped about as its slide came in: its frames
+  // restyle the slide, which moves where the document has the slide, and
+  // the bar was placed against where the slide's part had been made.
+  const doc = await running(
+    t,
+    '<style>@keyframes move { from { transform: translateX(0) }' +
+      ' to { transform: translateX(100px) } }' +
+      '@keyframes grow { from { background-size: 0 100% } }' +
+      'body { margin: 0 } #card { position: relative; width: 200px;' +
+      ' height: 80px; background: blue; animation: move 1s linear }' +
+      '#card::before { content: ""; position: absolute; left: 10px;' +
+      ' top: 10px; width: 100px; height: 6px; background-color: grey;' +
+      ' background-image: linear-gradient(red, red);' +
+      ' background-repeat: no-repeat; background-size: 100% 100%;' +
+      ' animation: grow 1s linear }</style>' +
+      '<div id="card"></div>',
+  );
+  const [card, bar] = doc.el.sprites()! as DocumentSprite[];
+  assert.strictEqual(bar.parent, card.key);
+  doc.el.spritesLifted(new Set([card.key, bar.key]));
+  for (const ms of [160, 320]) {
+    await doc.at(ms);
+    const [cardAgain, barAgain] = doc.el.sprites()! as DocumentSprite[];
+    assert.ok(
+      near(barAgain.rect.x, bar.rect.x, 1e-6) &&
+        near(barAgain.rect.y, bar.rect.y, 1e-6),
+      `where it was in the card at ${ms} ms: ` +
+        `${barAgain.rect.x},${barAgain.rect.y} for ${bar.rect.x},${bar.rect.y}`,
+    );
+    assert.strictEqual(cardAgain.version, card.version, 'not painted again');
+    // nor at another fraction of a pixel, which a presenter paints again
+    // for, though it is made again where the document has it
+    assert.deepStrictEqual(
+      [cardAgain.rect, cardAgain.reach, barAgain.rect, barAgain.reach],
+      [card.rect, card.reach, bar.rect, bar.reach],
+    );
+  }
+});
+
 test('an element animating inside one that goes on a layer is offered inside it: in its layer, placed as though it did not move, and left out of its raster where the presenter lifts it', async (t) => {
   // a card that pulses, moved 20px across, and a spinner in it
   const doc = await running(

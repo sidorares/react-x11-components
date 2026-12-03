@@ -1747,6 +1747,9 @@ export class HtmlViewNode extends Node {
    *  around it is that part's moves it alone, and the parts around that
    *  one, whose rasters leave it out, paint what they painted. */
   private _partGens = new WeakMap<Element, Partial<Record<Pseudo, number>>>();
+  /** And one whose own fade or turn moved, which its layer runs: made
+   *  again, and its raster not painted again. */
+  private _partMoves = new WeakMap<Element, Partial<Record<Pseudo, number>>>();
   /** The animations the render server ran to their end, by element. */
   private _endedSprites = new WeakMap<Element, Set<string>>();
   /** Whether a restyle in place is only bringing lifted elements up to
@@ -13341,16 +13344,19 @@ export class HtmlViewNode extends Node {
       // same, since a transition turned back is a new animation for it.
       if (around) {
         reoffer = true;
+        // made again all the same, and what is in its layer with it: it is
+        // placed by where the document has it, which a part inside it is
+        // placed against. Kept, a progress bar painted at each of its
+        // frames was placed against where its slide had been, and jumped
+        // about as the slide came in.
         const carried =
-          !around.clocked &&
           (box.el ?? GENERATED_FROM.get(box)) === around.el &&
           (box.pseudo ?? '') === around.pseudo &&
           carriedChange(was, style);
-        if (!carried) {
-          let gens = this._partGens.get(around.el);
-          if (!gens) this._partGens.set(around.el, (gens = {}));
-          gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
-        }
+        const by = carried ? this._partMoves : this._partGens;
+        let gens = by.get(around.el);
+        if (!gens) by.set(around.el, (gens = {}));
+        gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
       }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
@@ -15845,8 +15851,10 @@ export class HtmlViewNode extends Node {
       const own =
         `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
         (parent ? `|${parent.key}` : '');
+      const moves = this._partMoves.get(element)?.[pseudo] ?? 0;
       const stamped =
-        `${stamp}|${own}` + (parent ? `:${serialOf(parent.part)}` : '');
+        `${stamp}|${own}~${moves}` +
+        (parent ? `:${serialOf(parent.part)}` : '');
       let offers = this._spriteOffers.get(element);
       if (!offers) this._spriteOffers.set(element, (offers = {}));
       let offer = offers[pseudo];
@@ -15870,7 +15878,8 @@ export class HtmlViewNode extends Node {
           part,
           held: `${held}|${own}`,
           tree: serialOf(tree),
-          version: same ? was.version : `${serialOf(lift.box)}:${stamped}`,
+          // what it paints: not where it, or the part it is in, moved to
+          version: same ? was.version : `${serialOf(lift.box)}:${stamp}|${own}`,
           last: part ? null : last,
         };
         offers[pseudo] = offer;
