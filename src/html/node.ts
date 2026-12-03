@@ -810,6 +810,11 @@ export interface HtmlViewProps {
    *  ends is held at its end until its `animationend` is taken
    *  (`holdsEnds`). */
   onCssEventsOwed?: () => void;
+  /** Whether a page hears what an animation or a transition tells, or
+   *  holds one of its animations: until it does, an animation that draws
+   *  nothing has no frames of its own (`_drawsNothing`). Absent where no
+   *  page runs, which hears nothing. */
+  cssEventsHeard?: () => boolean;
   /** A snap container a layout or a restyle snapped to other targets
    *  where nothing scrolled it owes a `scrollsnapchange` its page hears at
    *  its next rendering update (`takeSnapsLaidOut`). */
@@ -1070,6 +1075,7 @@ export function registerHtmlView(): void {
       'onViewportScroll',
       'onPaint',
       'onCssEventsOwed',
+      'cssEventsHeard',
       'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
@@ -1511,6 +1517,10 @@ const PLACED_FIELDS: ReadonlySet<string> = new Set([
 /** How many pictures of a canvas stay held after the newest. */
 const PICTURES_KEPT = 4;
 
+/** How many boxes `_drawsNothing` looks through under one that draws
+ *  nothing before it takes it for one that draws something. */
+const DRAWS_NOTHING_WALK = 2000;
+
 export class HtmlViewNode extends Node {
   /** What `<Html>` holds, for the handle (`DocumentInteraction`). */
   interactive: DocumentInteraction | null = null;
@@ -1749,14 +1759,61 @@ export class HtmlViewNode extends Node {
     boxes: ReadonlySet<Box>;
   } | null = null;
   /** The animations that are not the document's clock's to run: an
-   *  element's own, or a pseudo-element's, on a layer of its own; and those
+   *  element's own, or a pseudo-element's, on a layer of its own; those
    *  of an element in a subtree `content-visibility` skips, which go on,
-   *  held, with no frame of their own, and a read styles (`_styleOf`). */
+   *  held, with no frame of their own, and a read styles (`_styleOf`); and
+   *  those that draw nothing (`_drawsNothing`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
     (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
     (!!this._tree &&
-      !this._tree.styles.has(el as Element) &&
-      inSkipped(this._tree, el));
+      (this._tree.styles.has(el as Element)
+        ? this._drawsNothing(this._tree, el as Element, pseudo)
+        : inSkipped(this._tree, el)));
+
+  /**
+   * Whether an element's animations, or a pseudo-element's (`pseudo`, ''
+   * for the element's own), change nothing anyone sees: its box and every
+   * box it holds are `visibility` other than `visible`, and none of them
+   * can make one visible (`setsVisibility`). A slide deck keeps every
+   * slide but one `visibility: hidden`, and the loops on those had a
+   * restyle at every frame, half a core with nothing on screen moving.
+   * They go on, with no frame of their own: a read styles one where its
+   * animation has it now (`_styledNow`), and a change that shows the box —
+   * its own `visibility`, or one it inherits — styles what it holds where
+   * theirs have it then. Not where a page hears what they tell
+   * (`cssEventsHeard`): their events come of their frames. Nor for an
+   * inline box, which lines may cut into pieces no one box holds.
+   */
+  private _drawsNothing(tree: BoxTree, el: Element, pseudo: string): boolean {
+    const style = tree.styles.get(el);
+    // the common case first: an element shown, whose pseudo-elements show
+    // as it does unless a rule hides them
+    if (!style || (pseudo === '' && style.style.visibility === 'visible')) {
+      return false;
+    }
+    const box =
+      pseudo === ''
+        ? this._ownBoxOf(tree, el)
+        : pseudo === 'before' || pseudo === 'after'
+          ? this._pseudoBoxOf(tree, el, pseudo)
+          : null;
+    if (!box || box.style.visibility === 'visible') return false;
+    if (box.style.display === 'inline' || box.style.display === 'contents') {
+      return false;
+    }
+    if (this._props().cssEventsHeard?.()) return false;
+    if (this._timeline.setsVisibility(el, pseudo)) return false;
+    const stack: Box[] = [...box.children];
+    for (let seen = 0; stack.length; seen += 1) {
+      // a large subtree is asked at every frame: past this, it is taken
+      // for one that draws something
+      if (seen > DRAWS_NOTHING_WALK) return false;
+      const at = stack.pop()!;
+      if (at.style.visibility === 'visible') return false;
+      for (const child of at.children) stack.push(child);
+    }
+    return true;
+  }
   private _cascade: Cascade | null = null;
   private _tree: BoxTree | null = null;
   /** The faces `_warmFaces` has asked the font matcher for, and of which
@@ -13325,6 +13382,13 @@ export class HtmlViewNode extends Node {
       if (tree.negative) hoistNegative(tree.root);
       stackLayers(tree.root);
     }
+    // and what each box marked out of date on a surface around it draws
+    // where its ink is now
+    if (this._staleAfter.length) {
+      const after = this._staleAfter;
+      this._staleAfter = [];
+      for (const box of after) this._staleAround(box, false);
+    }
     for (const [box] of moved) {
       if (heldByClip(box)) continue;
       if (heightReach(box, tree) >= this._documentHeight) relayout = true;
@@ -14383,11 +14447,17 @@ export class HtmlViewNode extends Node {
   /**
    * What a restyle of `box` from `was` to `now` leaves of the surfaces kept
    * for it and around it. A box that draws something else now leaves none
-   * of them; one only turned, moved, faded or put in another place among
-   * its layers leaves its own, which holds it unturned and unfaded, and
-   * none around it. Text takes the style of the box it is set in, and
-   * neither turns nor fades on its own: what that box's transform did is
-   * the box's.
+   * of its own; one only turned, moved, faded or put in another place
+   * among its layers leaves its own, which holds it unturned and unfaded.
+   * Text takes the style of the box it is set in, and neither turns nor
+   * fades on its own: what that box's transform did is the box's.
+   *
+   * A surface around it keeps all but what the box drew before and draws
+   * after, which is painted again on it where it is next drawn
+   * (`_staleAround`, `repaintStale`): a slide moving in holds its progress
+   * bar, which grows as it comes, and one moving out the tokens that float
+   * on it, and each of their frames painted the whole slide again where
+   * the slide's surface was dropped.
    */
   private _restyledSprites(
     box: Box,
@@ -14403,14 +14473,61 @@ export class HtmlViewNode extends Node {
     }
     if (!kept) return;
     const change = spriteChange(was, now);
-    if (change === SpriteChange.Drawn) this._dropSprites(box, true);
-    else if (
+    if (change === SpriteChange.Drawn) {
+      sprites?.drop(box);
+      filtered?.stale(box.el ?? box, box.pseudo ?? '', false);
+      this._staleAround(box, true);
+    } else if (
       change === SpriteChange.Placed &&
       box.kind !== 'text' &&
       box.kind !== 'break'
     ) {
-      this._dropSprites(box, false);
+      this._staleAround(box, true);
     }
+  }
+
+  /** The boxes `_staleAround` marked the ink of as it was, whose ink as it
+   *  is after the restyle is marked once the restyle has worked it out. */
+  private _staleAfter: Box[] = [];
+
+  /**
+   * Marks what `box` draws, as its ink has it now, out of date on each
+   * surface kept around it, and the reads of a filter around it, where the
+   * ink is in the coordinates the surface holds: no box between the two
+   * turns, so what it holds is where it was laid out on that surface as
+   * well, and the box itself has a rectangle — no inline box, which lines
+   * cut into pieces, nor text. A surface the ink is in no such coordinates
+   * of is dropped. `first` is the restyle's first look, before its ink
+   * moved, after which it is looked at again (`_staleAfter`).
+   */
+  private _staleAround(box: Box, first: boolean): void {
+    const sprites = this._sprites?.size ? this._sprites : null;
+    const filtered = this._filtered?.size ? this._filtered : null;
+    if (!sprites && !filtered) return;
+    const rect =
+      box.kind === 'inline' || box.kind === 'text' || box.kind === 'break'
+        ? null
+        : {
+            x: box.boundsX,
+            y: box.boundsY,
+            width: box.boundsWidth,
+            height: box.boundsHeight,
+          };
+    let held = false;
+    let turned = false;
+    for (let at = box.parent; at; at = at.parent) {
+      if (first) filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      if (sprites?.has(at)) {
+        if (!rect || turned) {
+          sprites.drop(at);
+        } else if (rect.width > 0 && rect.height > 0) {
+          sprites.markStale(at, rect);
+          held = true;
+        }
+      }
+      if (placedMatrix(at)) turned = true;
+    }
+    if (first && held) this._staleAfter.push(box);
   }
 
   // --- animations ----------------------------------------------------------
@@ -16970,8 +17087,15 @@ export class HtmlViewNode extends Node {
       // what is in it takes: a table's `cellpadding` is its cells'.
       // A `tabindex` that stays a number says only whether Tab reaches the
       // element (`isTabbable`), which is asked of a tree's focusable areas
-      // once a tree: Apple's galleries move theirs from card to card
-      const stops = name === 'tabindex' && tabindexStays(el, change.oldValue);
+      // once a tree: Apple's galleries move theirs from card to card. And a
+      // `checked` says which radio of a group Tab stops at
+      // (`radiosPassed`) and what a widget shows as it renders, which no
+      // box reads: a slide deck of radio buttons, whose `:checked` shows a
+      // slide, built and laid out the whole deck at every change of slide,
+      // 60 to 100 ms before its transition's first frame
+      const stops =
+        (name === 'tabindex' && tabindexStays(el, change.oldValue)) ||
+        name === 'checked';
       if (stops) scope.stops = true;
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)

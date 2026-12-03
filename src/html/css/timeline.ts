@@ -231,6 +231,9 @@ interface Target {
   /** Whether one of them runs on the clock rather than on a scroll's
    *  timeline (`animatesOnClock`). */
   clocked?: boolean;
+  /** Whether one of them sets `visibility`, which can show what holds it
+   *  (`setsVisibility`). */
+  visibility?: boolean;
 }
 
 /**
@@ -422,6 +425,7 @@ export class AnimationTimeline {
     let active = false;
     let inherits = false;
     let willChange = 0;
+    let visibility = false;
     let out: Sample[] | null = null;
     let scrolled: Target['scrolled'] = undefined;
     let clocked = false;
@@ -546,6 +550,7 @@ export class AnimationTimeline {
         }
         if (at.phase !== 'after' || at.progress !== null) {
           willChange |= animatedWillChange(rule);
+          visibility ||= showsThrough(rule);
         }
         if (at.progress === null) continue;
         (out ??= []).push({
@@ -659,6 +664,7 @@ export class AnimationTimeline {
       // named in `will-change` (Web Animations 1, 5.6)
       if (phase !== 'after' || progress !== null) {
         willChange |= animatedWillChange(rule);
+        visibility ||= showsThrough(rule);
       }
       if (!held) {
         if (phase === 'active') active = true;
@@ -703,6 +709,7 @@ export class AnimationTimeline {
       willChange,
       scrolled,
       clocked,
+      ...(visibility && { visibility }),
     };
     targets.set(pseudo, target);
     this._seen?.add(target);
@@ -1095,6 +1102,22 @@ export class AnimationTimeline {
       for (const one of all.values()) if (one.next !== Infinity) return true;
     }
     return false;
+  }
+
+  /** Whether an animation of an element's, or of a pseudo-element's
+   *  (`pseudo`, '' for the element's own), may set `visibility`: a CSS
+   *  animation whose keyframes do, a transition on it, or a script's,
+   *  whose effect the timeline does not know. What does may show a box
+   *  that draws nothing now. */
+  setsVisibility(el: object, pseudo: string): boolean {
+    if (this._targets.get(el)?.get(pseudo)?.visibility) return true;
+    const transiting = this._transitions.get(el)?.get(pseudo)?.running;
+    if (transiting) {
+      for (const field of transiting.keys()) {
+        if (field === 'visibility' || field.startsWith('--')) return true;
+      }
+    }
+    return this._scripts.get(el)?.has(pseudo) ?? false;
   }
 
   /** The elements with an animation that changes as time passes, and for
@@ -2493,6 +2516,22 @@ function fieldsOf(rule: KeyframesRule): ReadonlySet<string> {
 }
 
 const FIELDS_OF = new WeakMap<KeyframesRule, ReadonlySet<string>>();
+
+/** Whether a keyframes rule can make what draws nothing draw: it sets
+ *  `visibility`, or a custom property a `visibility: var()` may read. */
+function showsThrough(rule: KeyframesRule): boolean {
+  let shows = SHOWS_THROUGH.get(rule);
+  if (shows === undefined) {
+    shows = false;
+    for (const prop of tracksOf(rule).keys()) {
+      if (prop === 'visibility' || prop.startsWith('--')) shows = true;
+    }
+    SHOWS_THROUGH.set(rule, shows);
+  }
+  return shows;
+}
+
+const SHOWS_THROUGH = new WeakMap<KeyframesRule, boolean>();
 
 /** The fields the animations `samples` are of set — each with an effect at
  *  the timeline's time — or null where there are none. */

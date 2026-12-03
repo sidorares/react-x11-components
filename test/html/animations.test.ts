@@ -2349,6 +2349,45 @@ test('an element not displayed runs no animation, and asks for no frame', async 
   assert.strictEqual(doc.clock.pending, false);
 });
 
+test('an animation in what draws nothing asks for no frame, but one with something seen in it, one that shows it, and one a page hears do', async (t) => {
+  // A slide deck keeps every slide but one `visibility: hidden`, and its
+  // loops on those had a restyle at every frame, half a core with nothing
+  // on screen moving. Each of the last three can show what moves.
+  const rule =
+    '@keyframes f { from { opacity: 0 } to { opacity: 1 } }' +
+    '@keyframes v { from { visibility: hidden } to { visibility: visible } }';
+  const none = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '#b { visibility: hidden } #c { animation: f 1s infinite }</style>' +
+      '<p id="a">x</p><div id="b"><p id="c">x</p></div>',
+  );
+  assert.strictEqual(none.clock.pending, false, 'nothing seen moves');
+  cleanup();
+  const seen = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '#a b { visibility: visible }</style><p id="a">x <b>y</b></p>',
+  );
+  assert.strictEqual(seen.clock.pending, true, 'what it holds is seen');
+  cleanup();
+  const shows = await running(
+    t,
+    `<style>${rule}#a { animation: v 1s infinite; visibility: hidden }` +
+      '</style><p id="a">x</p>',
+  );
+  assert.strictEqual(shows.clock.pending, true, 'it animates visibility');
+  cleanup();
+  const heard = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '</style><p id="a">x</p>',
+    400,
+    (source, width) => render(source, width, { _cssEventsHeard: () => true }),
+  );
+  assert.strictEqual(heard.clock.pending, true, 'a page hears its events');
+});
+
 test('a document drawn at rest asks for no frame', async (t) => {
   const clock = holdClock(t, animationClock);
   const { node } = await render(

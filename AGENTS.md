@@ -3369,6 +3369,15 @@ answers.** What a new fragment restyles is everything, wherever a rule
 tests `:target` (`targetSensitive`): **a rule filed outside `RuleIndex.add`
 says so itself**, as one at a shadow tree's edge does (`_noteEdge`).
 
+**A radio's or a checkbox's `checked` is told as no box's**
+(`STYLE_ONLY_ATTRIBUTE`'s company in `_scopeOf`, beside a `tabindex` that
+stays a number): a widget reads it as it renders and Tab's order through a
+group as the stops are reported again (`scope.stops`), and nothing a build
+makes. A deck of radio buttons, each `:checked` showing a slide, built and
+laid out the whole deck at every change of slide, 60 to 100 ms before the
+transition's first frame. **Anything new that reads `checked` as the boxes
+are built takes it back out of the quiet ones.**
+
 **A refresh told what changed restyles what a selector testing it
 reaches** (`refresh(changes)`, `HtmlChange`, a `MutationRecord`'s shape).
 The cascade reads every selector once for where it tests each class, id,
@@ -8946,6 +8955,20 @@ frame from now. And **only an animation in its active phase is paced**: one
 paused, in its delay or filling holds its value, and the delay's end is
 the timeline's own to wake for.
 
+**An animation in what draws nothing runs no frame** (`_drawsNothing`,
+through `_skipLifted`): one whose box and every box in it are `visibility`
+other than `visible`, and that cannot show one (`setsVisibility`: it sets
+`visibility`, or a custom property a `var()` may read). A slide deck keeps
+every slide but one hidden, and the loops on those were a restyle at every
+frame, half a core with nothing moving that anyone could see. A read
+samples it where it is now, as one on the clock is (`_styledNow`), and a
+change that shows it restyles what it holds there. Two things are
+load-bearing. **Where a page hears CSS events, nothing is skipped**
+(`cssEventsHeard`, told by the realm as a listener for one is added and as
+a page asks for its animations): the events come of the frames. And **only
+a box with a rectangle is asked**: an inline box, which lines cut into
+pieces, runs its frames as it did.
+
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
 translation moved in (`retranslate`), how far it reaches and the order its
@@ -9445,10 +9468,15 @@ build lays a new tree out at the width the one before was laid out at
 **Anything new that a frame's build can change inside a box joins what
 `_carrySprites` marks stale**, or a kept surface shows it as it was.
 `_restyleInPlace` drops
-the surface of every box around one that draws something else now
-(`_restyledSprites`), and leaves a box its own where only its transform,
-opacity or `z-index` changed; the fraction of a pixel its corner falls on
-and the selection's part in its text are its key. **Anything new that
+the surface of a box that draws something else now, and leaves a box its
+own where only its transform, opacity or `z-index` changed; on the surfaces
+around it, it marks what the box drew before and draws after stale, as a
+frame's build does (`_restyledSprites`, `_staleAround`), where the box has a
+rectangle and no box between turns, and drops them where not. A deck's
+slide sliding in holds a progress bar that grows as it comes, and each of
+the bar's frames painted all of the slide again on X11. The fraction of a
+pixel its corner falls on and the selection's part in its text are a
+surface's key. **Anything new that
 changes what a box draws without a restyle, a build or a layout drops the
 surfaces around it** (`_dropSprites`), as the shapes a hover recolours in
 a drawing do. Every frame in `test/html/animations.test.ts` is held to a
