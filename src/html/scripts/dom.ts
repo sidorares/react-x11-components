@@ -385,6 +385,7 @@ export function installDom(
     'pointerOver',
     'pointIn',
     'movesHeard',
+    'cssEventsHeard',
     'selectionHeard',
     'slotsHeard',
     'signalSlots',
@@ -1813,6 +1814,17 @@ export function installDom(
   ]) {
     Object.defineProperty(EventTarget.prototype, name, { enumerable: true });
   }
+  /** What an animation and a transition tell a page (`cssEventsHeard`). */
+  const CSS_EVENTS = new Set([
+    'animationstart',
+    'animationiteration',
+    'animationend',
+    'animationcancel',
+    'transitionrun',
+    'transitionstart',
+    'transitionend',
+    'transitioncancel',
+  ]);
   /** The events a pointer's moves make, which the host goes on telling
    *  only once a page listens for one (`movesHeard`). */
   const MOVE_EVENTS = new Set([
@@ -1833,6 +1845,10 @@ export function installDom(
   ]);
   let movesHeard = false;
   let selectionHeard = false;
+  /** Whether a page listens for what an animation or a transition tells,
+   *  which has `<Html>` run the frames of those that draw nothing, whose
+   *  events come of them (`HtmlViewNode._drawsNothing`). */
+  let cssEventsHeard = false;
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
@@ -1844,6 +1860,10 @@ export function installDom(
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
+    }
+    if (!cssEventsHeard && CSS_EVENTS.has(type)) {
+      cssEventsHeard = true;
+      call('cssEventsHeard');
     }
     if (type === 'selectionchange' && !selectionHeard) {
       selectionHeard = true;

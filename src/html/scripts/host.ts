@@ -5217,6 +5217,10 @@ export class DomHost {
   /** Whether a page listens for what a pointer's moves make: until one
    *  does `<Html>` tells it nothing of them (`noteHeard`). */
   movesHeard = false;
+  /** Whether a page listens for what an animation or a transition tells,
+   *  or has asked for its animations: until it does, `<Html>` runs no frame
+   *  of an animation that draws nothing (`HtmlViewNode._drawsNothing`). */
+  cssEventsHeard = false;
   /** The element the last of the pointer's events was told at. */
   private _under: Element | null = null;
   /** What the pointer is over and around it, once a kind (`pointers.ts`),
@@ -7003,6 +7007,9 @@ export class DomHost {
         this._signalSlots = [];
         return slots.map((slot) => this.idOf(slot)).join(',');
       }
+      case 'cssEventsHeard':
+        this.cssEventsHeard = true;
+        return null;
       case 'selectionHeard':
         this._selectionHeard = true;
         this._selectionSeen = this._handle.selectionKey?.() ?? '';
@@ -10369,6 +10376,8 @@ export class DomHost {
           : '';
       }
       case 'cssAnimations': {
+        // a page that holds an animation reads where it is, at any time
+        this.cssEventsHeard = true;
         // what a script changed is styled before it is asked of
         this.flush();
         const el = a ? this._element(a) : null;
