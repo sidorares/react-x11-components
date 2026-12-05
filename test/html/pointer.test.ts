@@ -767,7 +767,11 @@ metric(
     await act();
     const damage: unknown[] = [];
     const invalidate = el.invalidate.bind(el);
-    el.invalidate = ((layout?: boolean, rect?: unknown, reason?: string) => {
+    el.invalidate = ((
+      layout?: boolean,
+      rect?: unknown,
+      reason?: Parameters<typeof el.invalidate>[2],
+    ) => {
       damage.push(rect);
       return invalidate(layout, rect as never, reason);
     }) as typeof el.invalidate;

@@ -42627,17 +42627,27 @@ export function installDom(
           this.append(dirname, el.matches(':dir(rtl)') ? 'rtl' : 'ltr');
         }
       }
+      // the event is handed a FormData of its own over the list, and this
+      // one takes a copy of what the list came to (HTML 4.10.21.4,
+      // "constructing the entry list", steps 6 and 7): what a handler adds
+      // later to the one it was handed is not this one's
+      const handed = new FormData();
+      handed._entries = this._entries;
       constructingEntryList.add(form);
       try {
         const ev = new FormDataEvent('formdata', {
           bubbles: true,
-          formData: this,
+          formData: handed,
         });
         ev.isTrusted = true;
         dispatch(form, ev);
       } finally {
         constructingEntryList.delete(form);
       }
+      this._entries = handed._entries.map(([name, value]: [string, Any]) => [
+        name,
+        value,
+      ]);
     }
     /** An entry's value (XHR 5, "create an entry"): a string, or a file
      *  — a blob made one, named `blob` or `filename`, a file renamed where
@@ -51411,6 +51421,12 @@ export function installDom(
     doc: Any,
     target: Any,
     out: [Any, Any][] = [],
+    /** Whether a frame's initial `about:blank` is in it: it is never
+     *  shown, so nothing hides it, but it is unloaded with its page and
+     *  hears `unload` (HTML 7.4.2.4, "unload a document"), which a frame
+     *  a script made and listened to sends a keepalive request from (WPT's
+     *  redirect-keepalive, as Firefox and Safari have it). */
+    initials = false,
   ): [Any, Any][] => {
     out.push([doc, target]);
     for (const frame of Array.from(
@@ -51418,9 +51434,9 @@ export function installDom(
     ) as Any[]) {
       if (crossLinked.has(frame._id) || linkedFrames.has(frame._id)) continue;
       const kept = keptFrameWindows.get(frame);
-      if (!kept || kept.initial || kept.doc._unloaded) continue;
+      if (!kept || (kept.initial && !initials) || kept.doc._unloaded) continue;
       const at = frameTargets.get(kept.doc);
-      if (at) documentTree(kept.doc, at, out);
+      if (at) documentTree(kept.doc, at, out, initials);
     }
     return out;
   };
@@ -51505,7 +51521,7 @@ export function installDom(
   ): void => {
     if (doc._unloaded) return;
     if (!doc._leaveChecked) unloadAllowed(doc, target, false);
-    for (const [d, at] of documentTree(doc, target).reverse()) {
+    for (const [d, at] of documentTree(doc, target, [], true).reverse()) {
       // the document shown in its place is in already, so what the page
       // starts as it hears it goes nowhere, as what it starts as it
       // unloads goes nowhere
