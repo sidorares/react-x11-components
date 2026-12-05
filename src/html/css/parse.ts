@@ -982,8 +982,17 @@ export function parseStylesheet(
         if (supportsCondition(item.prelude) !== false) {
           deeper(selectors, item.block, media, layer, path, containers);
         }
-      } else if (name === 'layer' && LAYER_NAME.test(item.prelude.trim())) {
-        const [ranks, full] = enter(item.prelude.trim(), layer, path);
+      } else if (
+        name === 'layer' &&
+        (!item.prelude.trim() || LAYER_NAME.test(item.prelude.trim()))
+      ) {
+        // one with no name is a layer of its own, named by its rank, as at
+        // the top of a sheet: it was dropped with what it held
+        const [ranks, full] = enter(
+          item.prelude.trim() || `\u0000${layers.size}`,
+          layer,
+          path,
+        );
         deeper(selectors, item.block, media, ranks, full, containers);
       } else if (name === 'starting-style' && !item.prelude.trim()) {
         starting += 1;

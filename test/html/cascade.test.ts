@@ -1321,6 +1321,23 @@ test('declarations after a nested rule come after it, and & is the scope at the 
   );
 });
 
+test('an @layer with no name nested in a style rule is a layer of its own, as one at the top is', () => {
+  // WPT's css-nesting/conditional-rules: it was dropped with what it held
+  const sheet = parseStylesheet(
+    '.a { color: red } .b { @layer { & { color: green !important } } }' +
+      ' .c { @layer { & { color: blue } } } @layer { .d { color: blue } }',
+  );
+  assert.deepStrictEqual(
+    sheet.rules.map((r) => [r.selector, r.layer, r.declarations[0].important]),
+    [
+      ['.a', null, false],
+      ['.b', [0], true],
+      ['.c', [1], false],
+      ['.d', [2], false],
+    ],
+  );
+});
+
 test("a {} block that is a declaration's whole value is its value, and no nested rule", async () => {
   // CSS Syntax 3, 5.5.6: a block is a property's value only as all of it,
   // and with anything beside it what holds it is a rule. Any `{` before a
