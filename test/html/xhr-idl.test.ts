@@ -164,3 +164,28 @@ test("open() throws where the request's window is a removed frame's", async () =
     'done',
   ]);
 });
+
+test('setRequestHeader converts its name and its value as ByteStrings, once and before its own checks', async () => {
+  // Web IDL 3.2.10; WPT's xhr/setrequestheader-bogus-name: a code point past
+  // ISO-8859-1 is a TypeError, where the name check made it a SyntaxError
+  const logs = await logged(
+    THROWS +
+      'var x = new XMLHttpRequest(), seen = 0;' +
+      "var counted = { toString: function () { seen += 1; return 'X-A'; } };" +
+      "console.log('closed:' + throws(function () { x.setRequestHeader('ﾃｽﾄ', 'v') }));" +
+      "x.open('GET', '/');" +
+      "console.log('name:' + throws(function () { x.setRequestHeader('X-ﾃｽﾄ', 'v') }));" +
+      "console.log('value:' + throws(function () { x.setRequestHeader('X-A', 'ﾃ') }));" +
+      "console.log('bogus:' + throws(function () { x.setRequestHeader('a b', 'v') }));" +
+      "console.log('latin1:' + throws(function () { x.setRequestHeader('X-A', 'é') }));" +
+      "x.setRequestHeader(counted, 'v'); console.log('once:' + seen);",
+  );
+  assert.deepEqual(logs, [
+    'closed:TypeError',
+    'name:TypeError',
+    'value:TypeError',
+    'bogus:DOMException',
+    'latin1:none',
+    'once:1',
+  ]);
+});
