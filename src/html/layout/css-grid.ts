@@ -80,6 +80,7 @@ import {
   trackContributions,
   wholeAgain,
   widthThroughRatio,
+  handedQuirk,
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
@@ -2496,6 +2497,7 @@ export function layoutAcross(
     width,
     area,
     base: child.percentHeightBase,
+    quirk: handedQuirk(child),
     flexed: FLEXED_HEIGHT.get(child),
     used: USED_HEIGHT.get(child),
     across: item.across,
@@ -2541,6 +2543,7 @@ interface ItemLaid {
   width: number;
   area: number;
   base: number;
+  quirk: number;
   flexed: number | undefined;
   used: number | undefined;
   across: boolean;
@@ -2598,6 +2601,7 @@ function keptItem(
     laid.area !== area ||
     laid.across !== item.across ||
     !Object.is(laid.base, child.percentHeightBase) ||
+    !Object.is(laid.quirk, handedQuirk(child)) ||
     !sameEdges(laid.edges, child)
   ) {
     return false;

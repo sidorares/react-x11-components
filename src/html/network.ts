@@ -58,7 +58,13 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
-import { extractMimeType } from './mime.js';
+import { determineNosniff, extractMimeType } from './mime.js';
+import {
+  authEntryFor,
+  basicAuthorization,
+  keepAuthEntry,
+  urlCredentials,
+} from './auth-entries.js';
 import type { HtmlServiceWorkers } from './service-workers.js';
 import { downloadName } from './download.js';
 import {
@@ -1145,16 +1151,30 @@ export class HtmlNetwork {
     /** Where a redirect is followed to, or null where it may not be, asked
      *  before the next hop is sent (`FetchRequest.nextHop`). */
     nextHop: ((url: string) => string | null) | null = null,
+    /** Whether it is an HTTP-network-or-cache fetch of a document's
+     *  subresource (Fetch 4.5): a credential in its URL goes as Basic where a
+     *  401 asks for it, and an authentication entry for where a hop goes is
+     *  sent from the start where it has none. A page's own request has both
+     *  from its host, which asked with the credentials apart. */
+    authenticate = false,
   ): Promise<ResponseLike> {
     const jar = cookies?.credentials === 'omit' ? null : this._cookies;
     const carrying = jar && cookies ? { jar, cookies } : null;
-    if (!carrying && !hops && !cors && !metadata && !nextHop) {
+    if (!carrying && !hops && !cors && !metadata && !nextHop && !authenticate) {
       return this._send(url, {
         ...init,
         redirect: manual ? 'manual' : 'follow',
       });
     }
     let at = url;
+    // a URL's credentials are never in the URL a transport is handed, and go
+    // as an `Authorization` only where a 401 asks for them (Fetch 2.2.5, the
+    // use-URL-credentials flag; 4.5, step 14)
+    const userinfo = authenticate ? urlCredentials(url) : null;
+    if (userinfo) at = userinfo.url;
+    const authored = Object.keys(init.headers ?? {}).some(
+      (name) => name.toLowerCase() === 'authorization',
+    );
     let method = init.method;
     let body = init.body;
     let headers = { ...init.headers };
@@ -1206,29 +1226,70 @@ export class HtmlNetwork {
         const header = sending.jar.header(at, sending.context);
         if (header) headers.cookie = utf8Bytes(header);
       }
-      const response = await this._send(at, {
-        ...init,
-        method,
-        body,
-        headers,
-        ...(body !== undefined && init.streamedBody
-          ? { streamedBody: true }
-          : { streamedBody: undefined }),
-        redirect: 'manual',
-      });
-      if (sending) {
+      // whether it carries credentials, as the cookies say (Fetch 4.5): a
+      // `same-origin` request's while its way has not left its origin
+      const including =
+        authenticate &&
+        !authored &&
+        !!cookies &&
+        (cookies.credentials === 'include' ||
+          (cookies.credentials === 'same-origin' &&
+            [...before, at].every((u) => originOf(u) === cookies.origin)));
+      if (authenticate && !authored) {
+        delete headers.authorization;
+        // an entry where the URL it goes to has no credentials of its own,
+        // which only the first hop's may
+        const entry =
+          including && !(userinfo && hop === 0) ? authEntryFor(at) : null;
+        if (entry) headers.authorization = entry;
+      }
+      const send = (sent: Record<string, string>) =>
+        this._send(at, {
+          ...init,
+          method,
+          body,
+          headers: sent,
+          ...(body !== undefined && init.streamedBody
+            ? { streamedBody: true }
+            : { streamedBody: undefined }),
+          redirect: 'manual',
+        });
+      const keep = (got: ResponseLike) => {
+        if (!sending) return;
         // a secure response that clears its site's cookies keeps none it
         // set either (Clear Site Data, 3.1 and 4.2.2)
         if (
-          /"(?:cookies|\*)"/.test(
-            response.headers.get('clear-site-data') ?? '',
-          ) &&
+          /"(?:cookies|\*)"/.test(got.headers.get('clear-site-data') ?? '') &&
           trustworthy(at)
         ) {
           sending.jar.clearSite(at);
         } else {
-          sending.jar.store(at, setCookies(response.headers), sending.context);
+          sending.jar.store(at, setCookies(got.headers), sending.context);
         }
+      };
+      let response = await send(headers);
+      keep(response);
+      // a 401 asks for the URL's credentials, which go again as an
+      // `Authorization` once and are kept for where they got past it (Fetch
+      // 4.5, step 14, an authentication fetch): never where the response's
+      // tainting is CORS, nor for a body with no source to send again
+      if (
+        response.status === 401 &&
+        userinfo &&
+        hop === 0 &&
+        including &&
+        (!cors || originOf(at) === cors.origin) &&
+        !(body !== undefined && init.streamedBody) &&
+        response.headers.get('www-authenticate') !== null
+      ) {
+        response.body
+          ?.getReader()
+          .cancel()
+          .catch(() => {});
+        const authorization = basicAuthorization(userinfo);
+        response = await send({ ...headers, authorization });
+        keep(response);
+        if (response.status !== 401) keepAuthEntry(at, authorization);
       }
       const field = response.headers.get('location');
       const location = field === null ? null : locationText(field);
@@ -3180,6 +3241,7 @@ export class HtmlNetwork {
         cors ? { origin: cors.origin, credentials } : null,
         options.metadata ?? null,
         options.nextHop ?? null,
+        true,
       );
       const responseTime = Date.now();
       this._responded(id, response, url);
@@ -3650,8 +3712,7 @@ function sheetTypeAllowed(
 ): boolean {
   const type = MIME_TYPE.test(fetched.type) ? fetched.type : '';
   if (type === 'text/css') return true;
-  const options = headerOf(fetched.headers ?? [], 'x-content-type-options');
-  if (options && /^\s*nosniff\s*(?:,|$)/i.test(options)) return false;
+  if (determineNosniff(fetched.headers ?? [])) return false;
   if (!type) return true;
   if (!quirksPage) return false;
   const origin = originOf(quirksPage);

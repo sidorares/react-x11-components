@@ -3600,6 +3600,39 @@ test('a percentage of a size compresses a control along its line, and a canvas n
   );
 });
 
+test('a percentage width compresses a control in what holds it, and a percentage greatest width does not', async () => {
+  // CSS Sizing 3, 5.2.2, as Chrome, Firefox and Safari have a range: under
+  // a percentage width it has no min-content size, which a grid's `auto`
+  // column took as its natural 129; under `max-width: 50%` it keeps its
+  // size, which it gave up in a box that shrinks to fit it (WPT's
+  // css-sizing range-percent-intrinsic-size-1). Every width is Chromium's.
+  const { node } = await render(
+    '<style>body{margin:0}input{margin:0}' +
+      '.h{display:inline-block;vertical-align:top}' +
+      '.g{display:inline-grid;grid-template-columns:minmax(auto,30px);' +
+      'place-items:start;vertical-align:top}</style>' +
+      '<div id="h0" class="g"><input id="r0" type="range" ' +
+      'style="width:50%;min-width:min-content"></div>' +
+      // in a box too narrow for it, which it shrinks to fit only where it
+      // gives up its size
+      '<div class="h" style="width:30px"><div id="h1" class="h">' +
+      '<input id="r1" type="range" style="max-width:50%"></div></div>' +
+      '<div class="h" style="width:30px"><div id="h2" class="h">' +
+      '<input id="r2" type="range" style="max-width:50%;' +
+      'min-width:min-content"></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [0, 1, 2].map((i) => [boxOf(el, `h${i}`).width, boxOf(el, `r${i}`).width]),
+    [
+      [30, 15],
+      [129, 64.5],
+      [129, 129],
+    ],
+  );
+});
+
 metric(
   'a shape a <use> draws is styled where its copy is, from a sprite outside the drawing too',
   async () => {
@@ -4677,6 +4710,52 @@ test('a box sized by its content measures it again where the height its content 
     ['auto', 200],
   ] as const) {
     container.attribs.style = `width:300px;height:${height}`;
+    await act(() =>
+      handle!.refresh([
+        { type: 'attributes', target: container, attributeName: 'style' },
+      ]),
+    );
+    await act();
+    assert.deepStrictEqual(widths(), [width, width], height);
+  }
+});
+
+test('a float that shrinks to fit measures its content again where the height its content takes percentages of moves', async () => {
+  // a float `height: 100%` around a canvas `height: 100%` is as wide as the
+  // canvas's ratio makes it of the float's height: measured once, at its
+  // container's 200, it kept that width after the container was 100 tall,
+  // where Chrome, Firefox and Safari have it 100 (WPT's css-sizing/
+  // aspect-ratio-affects-container-width-when-height-changes)
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const source =
+    '<style>body{margin:0}canvas{display:block;height:100%}</style>' +
+    '<div id="c" style="height:200px"><div style="height:100%">' +
+    '<div id="f" style="float:left;height:100%">' +
+    '<canvas id="i" width="1" height="1"></canvas></div></div></div>';
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 440, height: 600, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const widths = () => [boxOf(el, 'f').width, boxOf(el, 'i').width];
+  assert.deepStrictEqual(widths(), [200, 200], 'at 200');
+  const container = findById(el.document, 'c')!;
+  for (const [height, width] of [
+    ['100px', 100],
+    ['150px', 150],
+  ] as const) {
+    container.attribs.style = `height:${height}`;
     await act(() =>
       handle!.refresh([
         { type: 'attributes', target: container, attributeName: 'style' },

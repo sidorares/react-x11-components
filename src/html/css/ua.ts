@@ -95,6 +95,10 @@ function uaText(look: RootLook): string {
       ? `light-dark(#767676, ${look.borderColor})`
       : `light-dark(${look.borderColor}, #858585)`;
   return `
+/* HTML's sheet is in HTML's namespace (15.2): what of it an element of
+   another language must not take, a \`popover\` attribute's rules, says so
+   with this prefix */
+@namespace html url(http://www.w3.org/1999/xhtml);
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
@@ -283,9 +287,9 @@ svg:root { width: 100%; height: 100%; }
 figure { margin-block: 1em; margin-inline: 40px; }
 
 table { display: table; border-collapse: separate; border-spacing: 2px; box-sizing: border-box; text-indent: initial; }
-/* HTML's rendering rules (15.3.8): what border a table's attributes give it
-   and its cells is grey, and its rows' and groups' their table's */
-table, td, th { border-color: gray; }
+/* HTML's rendering rules (15.3.8): a table's border, and its cells', is in
+   their own colour, as any box's is, and its rows' and groups' their
+   table's; the black of a table with \`rules\` or \`frame\` is a hint */
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: center; }
 thead { display: table-header-group; }
@@ -536,8 +540,9 @@ dialog:-rx-modal-placed {
 }
 /* HTML's rendering section (15.3.3): a popover is a framed box fixed in
    the middle of the viewport while it shows, in the top layer, and not
-   drawn while it is hidden, a dialog the page opened as a dialog apart */
-[popover] {
+   drawn while it is hidden, a dialog the page opened as a dialog apart;
+   an HTML element's alone, as \`popover\` is HTML's attribute */
+html|*[popover] {
   position: fixed;
   inset: 0;
   width: fit-content;
@@ -550,7 +555,7 @@ dialog:-rx-modal-placed {
   background-color: Canvas;
 }
 dialog:popover-open { display: block; }
-[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+html|*[popover]:not(:popover-open):not(dialog[open]) { display: none; }
 :popover-open::backdrop {
   pointer-events: none !important;
   background-color: transparent;
@@ -634,6 +639,43 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
 [hidden]:not([hidden=until-found i]):not(embed) { display: none; }
 [hidden=until-found i]:not(embed) { content-visibility: hidden; }
 embed[hidden] { display: inline; height: 0; width: 0; }
+
+/* What HTML's rendering rules add in quirks mode (15.3.3, 15.3.7, 15.3.8,
+   15.3.10, 15.4.3), as a sheet after the rest, as Blink's quirks sheet is:
+   \`:-rx-quirks\` asks the element's document, and \`:where()\` keeps each
+   rule's specificity the spec's. The lists' are written a type at a time,
+   since a rule whose subject is a list of types is asked of every
+   element. */
+form:where(:-rx-quirks) { margin-block-end: 1em; }
+li:where(:-rx-quirks) { list-style-position: inside; }
+li dir:where(:-rx-quirks), li menu:where(:-rx-quirks),
+li ol:where(:-rx-quirks), li ul:where(:-rx-quirks) {
+  list-style-position: outside;
+}
+:is(dir, menu, ol, ul) dir:where(:-rx-quirks),
+:is(dir, menu, ol, ul) menu:where(:-rx-quirks),
+:is(dir, menu, ol, ul) ol:where(:-rx-quirks),
+:is(dir, menu, ol, ul) ul:where(:-rx-quirks),
+:is(dir, menu, ol, ul) li:where(:-rx-quirks) {
+  list-style-position: unset;
+}
+table:where(:-rx-quirks) {
+  font-weight: initial;
+  font-style: initial;
+  font-variant: initial;
+  font-size: initial;
+  line-height: initial;
+  white-space: initial;
+  text-align: initial;
+  /* and its colour is its document's body's (Quirks Mode 3.5), which the
+     cascade works out (\`QUIRK_INHERIT\`) */
+  color: -rx-quirk-inherit;
+}
+input:not([type=image i]):where(:-rx-quirks), textarea:where(:-rx-quirks) {
+  box-sizing: border-box;
+}
+img[align=left i]:where(:-rx-quirks) { margin-right: 3px; }
+img[align=right i]:where(:-rx-quirks) { margin-left: 3px; }
 `;
 }
 

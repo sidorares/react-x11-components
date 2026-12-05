@@ -1781,6 +1781,29 @@ test('a transform moves a sticky box from where it sticks, as all three engines 
   assert.strictEqual(node.elementRect(el(node, 'v'))!.y - pane.scrollY, -10);
 });
 
+test("a sticky block in a sticky inline box goes on from where the box sticks, and the box's rect is where it puts the block", async () => {
+  // Chrome and Safari: the span has no fragment on the empty lines either
+  // side of the block, and sticks the block 50 down; the block then sticks
+  // 10 more. It took the face of the empty line before the block for its
+  // top and stuck 13 further down, and took the block's own 10 for its
+  // own (WPT's position-sticky-block-in-sticky-inline)
+  const { el: node } = await renderScrolled(
+    '<style>#s{width:200px;height:200px;overflow:hidden}' +
+      '#c{height:500px}#b{height:100px}#k{height:300px}' +
+      '#o{display:inline;position:sticky;top:50px}' +
+      '#i{display:block;position:sticky;top:60px;width:100px;height:50px}' +
+      '</style><div id="s"><div id="c"><div id="b"></div><div id="k">' +
+      '<span id="o">\n  <span id="i"></span>\n</span></div></div></div>',
+    400,
+  );
+  const top = (id: string) =>
+    node.elementRect(el(node, id))!.y - node.elementRect(el(node, 's'))!.y;
+  assert.deepEqual([top('o'), top('i')], [100, 100], 'where the flow has them');
+  node.scrollElementTo(el(node, 's'), { y: 200 });
+  await act();
+  assert.deepEqual([top('o'), top('i')], [50, 60], 'stuck');
+});
+
 metric(
   'a sticky inline box keeps to its container as a block does, moved whole by what its lines come to, as Chrome and WebKit place it',
   async () => {

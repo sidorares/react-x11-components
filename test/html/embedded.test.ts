@@ -115,6 +115,33 @@ const mounted = (id: string): DrawnNode | null => {
   }
 };
 
+test('a block a negative margin draws over a block-level iframe is over its background and under its document', async () => {
+  // CSS 2.1 Appendix E: a block-level replaced element's background and
+  // borders are painted with the blocks', and its content with the lines,
+  // over every block background. The iframe was painted whole with the
+  // lines, over the block after it, and that block's background kept the
+  // frame from being mounted, so its document was never shown (WPT's CSS2
+  // resizable-iframe-paint-order)
+  const { result, asked } = await renderEmbedded(
+    '<style>body{margin:0}iframe{display:block;background:#0000ff;' +
+      'width:100px;height:100px;padding:30px;border:none;' +
+      'box-sizing:border-box}#n{width:100px;height:100px;' +
+      'background:#00ff00;margin-top:-100px}</style>' +
+      '<iframe id="f"></iframe><div id="n"></div>',
+  );
+  assert.deepStrictEqual(
+    asked.map((rect) => rect.element.attribs.id),
+    ['f'],
+    'mounted',
+  );
+  await expectPixel(result.ctx, 10, 10, '#00ff00', {
+    message: 'the block over its padding',
+  });
+  await expectPixel(result.ctx, 50, 50, '#ff0000', {
+    message: 'its document over the block',
+  });
+});
+
 test('an iframe, a canvas and an embed are each given what the host returns, at the content box', async () => {
   const { asked } = await renderEmbedded(
     '<style>body{margin:0}iframe{border:3px solid;padding:2px}</style>' +

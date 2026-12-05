@@ -54,7 +54,7 @@ import type { Document, Element, HtmlChange } from './dom.js';
 import { directionOf } from './direction.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
 import type { HtmlViewNode } from './node.js';
-import { browserSystemColor } from './css/color.js';
+import { browserSystemColor, rgbaOf } from './css/color.js';
 import type { RootLook } from './css/style.js';
 import {
   AT_VIEWPORT,
@@ -728,16 +728,19 @@ export function useForms(options: FormsOptions): Forms {
     if (fire('click', el, { detail: 1, ...init })) then();
   };
 
-  // A file input's dialog. What it held changes as its answer comes, and the
-  // control's label with it, which only a render of the widgets shows.
-  const [, setFilesShown] = React.useState(0);
+  // What a control shows that changes with no render of the document's,
+  // which only a render of the widgets shows: a file input's label as its
+  // dialog's answer comes, and the option a select shows as a script sets
+  // its value (`setValue`).
+  const [, setShown] = React.useState(0);
+  // A file input's dialog.
   const asking = React.useRef(new WeakSet<Element>());
   const setFiles = (el: Element, files: readonly HtmlFile[]) => {
     const was = answers(el);
     chooseFiles(el, files);
     const moved = answersMoved(el, was);
     if (moved) touch(moved);
-    setFilesShown((n) => n + 1);
+    setShown((n) => n + 1);
   };
   /** The input's picker (HTML 4.10.5.1.17): one at a time, and what comes
    *  of it is told as `input` and `change`, or, where nothing changed by
@@ -1034,6 +1037,9 @@ export function useForms(options: FormsOptions): Forms {
       if (tag === 'select') {
         forms.remember(el);
         touch(setSelectedOption(el, String(value)));
+        // and its widget, which reads the option it shows as it renders, is
+        // rendered again: `touch` tells the document and renders nothing
+        setShown((n) => n + 1);
         return true;
       }
       if (isRange(el)) {
@@ -1731,12 +1737,15 @@ function renderControl(
             : { display: 'none' },
         }),
         // and so does a caption in the page's font, whose size the chevron
-        // is read back from: it is as tall as the capitals beside it
+        // is read back from: it is as tall as the capitals beside it, or in
+        // its colour, where it set one other than its field's text (WPT's
+        // select-sizing-001 hides a select's text with `transparent`)
         ...(!rect.bare &&
-          ownFont && {
+          (ownFont || ownInk(rect, look, browser)) && {
             labelStyle: {
               fontFamily: rect.fontFamily,
               fontSize: rect.fontSize,
+              ...(ownInk(rect, look, browser) && { color: rect.ink }),
             },
           }),
         onChange: (ev) => {
@@ -2354,6 +2363,22 @@ function bareField(bare: BareField): Style {
  * size is compared loosely, since the rect's is a device size divided back
  * by the scale.
  */
+/** Whether a select's colour is the page's own (`ControlRect.ink`): not
+ *  the field text of the scheme its widget is drawn in, the palette's or a
+ *  browser's, which the UA sheet gives it. */
+function ownInk(
+  rect: ControlRect,
+  look: RootLook,
+  browser: 'light' | 'dark' | null,
+): boolean {
+  if (rect.ink === undefined) return false;
+  const field = browser ? browserSystemColor('fieldtext', browser) : look.color;
+  const a = rgbaOf(rect.ink);
+  const b = rgbaOf(field);
+  if (!a || !b) return rect.ink !== field;
+  return a.some((v, i) => Math.abs(v - b[i]) > 1 / 512);
+}
+
 function paletteFont(rect: ControlRect, look: RootLook): boolean {
   return (
     rect.fontFamily === (look.controlFontFamily ?? look.fontFamily) &&

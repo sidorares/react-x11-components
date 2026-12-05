@@ -3034,10 +3034,14 @@ was loaded and the default policy, whatever a `<meta>`, a header or
 `open()` was given): no `Request` takes a URL that has them, and no network
 seam is handed one. `_hops` sends them only where a 401 asks, once, as
 Fetch's authentication fetch does, and keeps what got past it as an
-authentication entry (`AUTH_ENTRIES`, in memory alone) that a request under
-the same directory with no credentials of its own sends from the start.
-**Anything new that sends a page's request with credentials of a URL hands
-them on as `userinfo`**, and a service worker hears none of them
+authentication entry (`auth-entries.ts`, in memory alone) that a request
+under the same directory with no credentials of its own sends from the start.
+A document's subresource does the same in `HtmlNetwork._exchange`
+(`authenticate`, which `_fetchOnce` asks for): an `<img>` of
+`http://user:pass@…` is asked for with the credentials taken out, and with
+them once a 401 asks. The entries are one set for both, as a browser keeps
+them. **Anything new that sends a page's request with credentials of a URL
+hands them on as `userinfo`**, and a service worker hears none of them
 (`_forWorker`).
 
 `scripts` is the one switch that executes anything, and it keeps the same
@@ -6706,6 +6710,11 @@ closes a way out a DOM binding opens by accident:
   response is opaque once its way leaves the origin, wherever it lands, so
   **a host that follows an image's redirects says them**, as `HtmlNetwork`
   does for every request now and did for a CORS one alone.
+  The same response decides `image-orientation: none` (CSS Images 3, 5.3):
+  an image the page may not read is drawn and sized as its EXIF turns it
+  whatever it says (`ResourceStore._opaque`), so **what decides whether an
+  image is the page's reads its response as `_imageClean` does**, in both
+  places.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
@@ -8109,9 +8118,14 @@ group took the fade. Every alpha the drawing sets is a fraction of the one
 it was lent at, and what it reads back is what it set.
 
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
-`HOVER_STATE`): what a primary press, or Space held on a button or a box, is
-activating, every element around it in the flat tree, and a label's control
-with what is around that. Its compounds are found, and reach, as `:hover`'s
+`HOVER_STATE`): what a press of any button, or Space held on a button or a
+box, is activating, every element around it in the flat tree, and a label's
+control with what is around that. **The press's target is found once**, before
+`:active` moves, since a rule may hide what it went down on
+(`#wrapper:active { display: none }`), and the page hears the press there all
+the same. The menu a secondary press opens takes the pointer and its release,
+so the press is let go as it opens (`menuTakes`): `:active` goes and the page's
+pointer is cancelled, or the page holds a button nobody holds. Its compounds are found, and reach, as `:hover`'s
 do, and its rules are in the pointer's index, so a press restyles in place
 what the chain's change reaches and a hover that presses nothing restyles
 nothing for it. **Anything that hands the cascade the pointer's state builds
@@ -9707,6 +9721,13 @@ each corner's region outside its curve, worked out as WPT's
 then only near what is drawn. **Anything new that moves a shaped edge goes
 through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
+An edge that is not moved is drawn by `shapedCorner`: one cubic where that
+stays within a quarter pixel of the superellipse at the corner's radius
+(`cubicStray`), which round and scoop do at any size and a squircle only
+below some 20px, and chords of the curve elsewhere. **A run of chords ends
+on the corner's far point itself**, never on the last one worked out: at a
+quarter turn `cos` is 6e-17, which a shape near square or near a notch
+raises to 1, and the path cut across to the next corner.
 
 **A large gradient straight down or across is a strip copied**
 (`gradientStrip`): shaded 64 pixels wide on a scratch surface, copied along
@@ -10394,6 +10415,12 @@ is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
 6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
 to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
 page edits by lands on another rule.
+What CSS Syntax 3 makes no rule of is in none either: a `<!--` or a `-->` where
+a rule starts is nothing (`cssRulesOf`), a qualified rule that starts as a
+custom property's declaration, `--x:hover {}`, is consumed and dropped
+(`CUSTOM_RULE`), and in a style rule a nested rule whose selectors do not parse
+relative to it, or a run of declarations none of which a property takes, is
+not listed (`keptRules`' `inStyle`).
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list

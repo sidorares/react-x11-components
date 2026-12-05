@@ -1909,3 +1909,61 @@ test("a document's no-cors load of another origin's resource is refused where it
   assert.equal(await got(`${mine}/d`), true, 'none said');
   assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
 });
+
+test("a subresource's URL credentials go as Basic where a 401 asks for them, and what got past it is sent for that directory from then on", async (t) => {
+  // WPT's fetch/http-cache/basic-auth-cache-test: an `<img>` of
+  // `http://user:pass@…` failed to load, since no transport takes a URL with
+  // credentials in it, and one with none after it had no entry to send
+  const seen: { url: string; auth: string | null }[] = [];
+  const server = createServer((req, res) => {
+    const auth = req.headers.authorization ?? null;
+    seen.push({ url: req.url ?? '', auth });
+    if (req.url?.startsWith('/locked/')) {
+      if (auth !== 'Basic dGVzdHVzZXI6dGVzdHBhc3M=') {
+        res.writeHead(401, { 'www-authenticate': 'Basic' });
+        res.end();
+        return;
+      }
+    }
+    res.writeHead(200, { 'content-type': 'image/png' });
+    res.end('ok');
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const page = `http://127.0.0.1:${port}/page`;
+  const got = async (url: string) =>
+    'fetched' in (await network.load(url, 'image', page));
+  assert.equal(
+    await got(`http://testuser:testpass@127.0.0.1:${port}/locked/a.png`),
+    true,
+    'loaded with the credentials its URL had',
+  );
+  assert.deepEqual(
+    seen.map(({ url, auth }) => [url, auth]),
+    [
+      ['/locked/a.png', null],
+      ['/locked/a.png', 'Basic dGVzdHVzZXI6dGVzdHBhc3M='],
+    ],
+    'asked with none first, then with them once a 401 asked',
+  );
+  seen.length = 0;
+  assert.equal(
+    await got(`http://127.0.0.1:${port}/locked/b.png`),
+    true,
+    'loaded with none in its URL',
+  );
+  assert.deepEqual(
+    seen.map(({ auth }) => auth),
+    ['Basic dGVzdHVzZXI6dGVzdHBhc3M='],
+    'the entry sent from the start',
+  );
+  seen.length = 0;
+  await got(`http://127.0.0.1:${port}/open/c.png`);
+  assert.deepEqual(
+    seen.map(({ auth }) => auth),
+    [null],
+    'and not outside its directory',
+  );
+});

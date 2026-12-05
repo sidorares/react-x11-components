@@ -457,6 +457,11 @@ import type {
 } from '../notifications.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
+import {
+  authEntryFor,
+  basicAuthorization,
+  keepAuthEntry,
+} from '../auth-entries.js';
 import { encodePng } from './png.js';
 import type {
   AbortControllerClass,
@@ -838,46 +843,6 @@ interface PageRequest extends FetchRequest {
    *  headers (Fetch 2.2.5, its use-CORS-preflight flag). */
   preflight?: boolean;
 }
-
-/**
- * What a Basic authentication that got past a 401 left (Fetch 4.5, an
- * "authentication entry"): the `Authorization` it sent, by the origin and
- * the directory of the URL it was asked for, which a later request under
- * that directory sends from the start where the page gave no credentials of
- * its own. User agent wide, and for the process's life, as a browser keeps
- * one for its session; never written anywhere.
- */
-const AUTH_ENTRIES = new Map<string, string>();
-/** The directory an authentication entry is kept under: a URL up to its
- *  last `/`, with no query. */
-const authDirectory = (url: string): string => {
-  try {
-    const parsed = new URL(url);
-    return parsed.origin + parsed.pathname.replace(/[^/]*$/, '');
-  } catch {
-    return '';
-  }
-};
-const authEntryFor = (url: string): string | null => {
-  const at = authDirectory(url);
-  if (!at) return null;
-  let found: string | null = null;
-  let longest = -1;
-  for (const [directory, value] of AUTH_ENTRIES) {
-    if (at.startsWith(directory) && directory.length > longest) {
-      found = value;
-      longest = directory.length;
-    }
-  }
-  return found;
-};
-/** A URL's credentials as an `Authorization` value (Fetch, "HTTP-network-or-
- *  cache fetch": Basic, its user name, `:` and its password, base64). */
-const basicAuthorization = (userinfo: {
-  username: string;
-  password: string;
-}): string =>
-  `Basic ${base64Of(new TextEncoder().encode(`${userinfo.username}:${userinfo.password}`))}`;
 
 /** The module types a `<link rel=modulepreload>`'s `as` names. */
 const MODULE_PRELOAD_TYPES: Record<string, ModuleType> = {
@@ -2620,6 +2585,8 @@ function tidyValue(value: string): string {
   let out = '';
   let i = 0;
   let plain = '';
+  // the string just read is a `url(`'s argument
+  let urlString = false;
   const flush = (): void => {
     out += plain.replace(
       NUMBER,
@@ -2656,6 +2623,12 @@ function tidyValue(value: string): string {
           : text;
       out += `"${inner}"`;
       i = j + 1;
+      if (urlString) {
+        urlString = false;
+        let k = i;
+        while (k < value.length && /\s/.test(value[k])) k += 1;
+        if (value[k] === ')') i = k;
+      }
       continue;
     }
     const url = /^url\(\s*([^"'()\s]*)\s*\)/i.exec(value.slice(i));
@@ -2663,6 +2636,17 @@ function tidyValue(value: string): string {
       flush();
       out += `url("${url[1].replace(/["\\]/g, '\\$&')}")`;
       i += url[0].length;
+      continue;
+    }
+    // a `url(` with a string in it is a function and the string its
+    // argument, which the white space around is no part of (CSS Syntax 3,
+    // 4.3.6): `url( "foo" )` is `url("foo")`
+    const quoted = /^url\(\s*(["'])/i.exec(value.slice(i));
+    if (quoted && !/[\w-]/.test(value[i - 1] ?? '')) {
+      flush();
+      out += 'url(';
+      i += quoted[0].length - 1;
+      urlString = true;
       continue;
     }
     plain += c;
@@ -2958,9 +2942,15 @@ export function cssRulesOf(
   let inside = '';
   let start = 0;
   const end = (at: number, statement: boolean): void => {
-    const rule = css.slice(start, at).trim();
+    // `<!--` and `-->` where a rule would start are nothing (CSS Syntax 3,
+    // "consume a stylesheet's contents"): an ident after `-->` is the
+    // rule's, which an ident that took the `-->` in would not leave it
+    const rule = css
+      .slice(start, at)
+      .trim()
+      .replace(/^(?:(?:<!--|-->)\s*)+/, '');
     start = at;
-    if (!rule || rule === '<!--' || rule === '-->') return;
+    if (!rule) return;
     if (statement && !rule.startsWith('@')) {
       if (dropped) dropped.any = true;
       return;
@@ -18688,8 +18678,7 @@ export class DomHost {
           headers: [...hop.headers, ['authorization', authorization]],
         };
         if (response.status !== 401) {
-          const directory = authDirectory(hop.url);
-          if (directory) AUTH_ENTRIES.set(directory, authorization);
+          keepAuthEntry(hop.url, authorization);
         }
       }
       if (response.redirected && request.redirect === 'error') {

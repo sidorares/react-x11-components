@@ -2222,13 +2222,21 @@ let transitSeq = 0;
  * is a length and whether it is `auto` (CSS Sizing 4, 5.1), and from `auto
  * 10px` to `20px` its length ran while `auto` went over at once, where
  * every browser runs nothing, or under `allow-discrete` goes over whole at
- * the half-way point (WPT's contain-intrinsic-size-interpolation).
+ * the half-way point (WPT's contain-intrinsic-size-interpolation). A gap
+ * is a length and whether it is `normal` (CSS Box Alignment 3, 8.1), and
+ * from `normal` to `20px` its length ran from nothing while `normal` went
+ * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
+ * row-gap-interpolation and column-gap-interpolation).
  */
 const HALVES: Readonly<Record<string, string>> = {
   containIntrinsicWidth: 'containIntrinsicAutoWidth',
   containIntrinsicAutoWidth: 'containIntrinsicWidth',
   containIntrinsicHeight: 'containIntrinsicAutoHeight',
   containIntrinsicAutoHeight: 'containIntrinsicHeight',
+  rowGap: 'rowGapNormal',
+  rowGapNormal: 'rowGap',
+  columnGap: 'columnGapNormal',
+  columnGapNormal: 'columnGap',
 };
 
 /** Whether a field a transition runs on is a custom property's, which is
