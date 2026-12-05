@@ -41,6 +41,7 @@ import {
   selfFlips,
   FLEXED_HEIGHT,
   LINE_HEIGHT,
+  LINE_WIDTH,
   FLEX_ROOM,
   MIN_CONTENT_PROBE,
   STRETCHED_ACROSS,
@@ -558,6 +559,16 @@ export function layoutFlex(
     // tall as its tallest item, and the one line of a box with no height
     // of its own as tall as the box came to, within its limits
     if (row && stretchLimitsOnLines(box.style, items, height, rowGap, root)) {
+      calculate();
+    }
+    // and down a column that wraps, a least or a greatest width of
+    // `stretch` is what its margins leave of its line's width, as wide as
+    // its widest item, where the box's is no line's
+    if (
+      !row &&
+      box.style.flexWrap !== 'nowrap' &&
+      stretchWidthsOnLines(box.style, items, contentWidth, columnGap)
+    ) {
       calculate();
     }
   } finally {
@@ -1571,6 +1582,7 @@ function applyItem(
   const own = Number.isFinite(definite);
   const row = box.parent?.style.flexDirection.startsWith('row') ?? true;
   LINE_HEIGHT.delete(box);
+  LINE_WIDTH.delete(box);
   laid.stretch = containingWidth - box.marginLeft - box.marginRight;
   // an `auto` margin takes the free space on its side, which is how
   // `margin-left: auto` puts an item at the end of its row (CSS Flexbox
@@ -4815,6 +4827,75 @@ function stretchLimitsOnLines(
         node.setMaxHeight(stretched);
         moved = true;
       }
+    }
+  });
+  return moved;
+}
+
+/**
+ * A column's counterpart of `stretchLimitsOnLines`, for a box that wraps:
+ * each line is as wide as its widest item, and as much of the box's width
+ * as `align-content: stretch` shares out to it, and an item's `min-width`
+ * or `max-width` of `stretch` is what its margins leave of that (CSS
+ * Sizing 4, 6.1; WPT's css-sizing/stretch/stretch-min-inline-size-001,
+ * where it read the box's width, 45, beside an item 60 wide). True where
+ * an item moved.
+ */
+function stretchWidthsOnLines(
+  style: ComputedStyle,
+  items: readonly { box: Box; node: FlexNode }[],
+  /** The flex box's content width. */
+  width: number,
+  gap: number,
+): boolean {
+  if (
+    !items.some(
+      ({ box }) =>
+        box.style.minWidthKeyword === 'stretch' ||
+        box.style.maxWidthKeyword === 'stretch',
+    )
+  ) {
+    return false;
+  }
+  const lines = itemLines(style, items, false);
+  const sizes = lines.map((line) => {
+    let size = 0;
+    for (const { node } of line) {
+      size = Math.max(
+        size,
+        node.getComputedWidth() +
+          node.getComputedMargin(Y.EDGE_LEFT) +
+          node.getComputedMargin(Y.EDGE_RIGHT),
+      );
+    }
+    return size;
+  });
+  const free =
+    width - sizes.reduce((a, b) => a + b, 0) - gap * (lines.length - 1);
+  const share =
+    Number.isFinite(free) && free > 0 && crossContent(style) === 'stretch'
+      ? free / lines.length
+      : 0;
+  let moved = false;
+  lines.forEach((line, k) => {
+    const size = sizes[k] + share;
+    for (const { box, node } of line) {
+      const own = box.style;
+      const least = own.minWidthKeyword === 'stretch';
+      const most = own.maxWidthKeyword === 'stretch';
+      if (!least && !most) continue;
+      // and the item laid out in it takes its `stretch` of it
+      // (`keywordWidth`)
+      LINE_WIDTH.set(box, size);
+      const stretched = Math.max(
+        box.horizontalExtra,
+        size - box.marginLeft - box.marginRight,
+      );
+      // the box's width held it while its line was sized, as its widest
+      // items' did, and the line's holds it now, either way
+      if (least) node.setMinWidth(stretched);
+      if (most) node.setMaxWidth(stretched);
+      if (Math.abs(node.getComputedWidth() - stretched) > 0.01) moved = true;
     }
   });
   return moved;

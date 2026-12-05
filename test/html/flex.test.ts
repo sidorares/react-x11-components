@@ -3507,6 +3507,30 @@ test("a least or a greatest height of stretch is what an item's margins leave of
   assert.strictEqual(height('area'), 45, 'of the row the grid stretched');
 });
 
+test('a height of stretch in a grid row the grid stretches, and a least or a greatest width of stretch down a column that wraps, are of that row and that line', async () => {
+  // what the item's margins leave of its area and of its line, which are
+  // sized only once the grid's rows and the column's lines are (CSS
+  // Sizing 4, 6.1): it read its content's height, and the box's width
+  const { node } = await render(
+    '<style>.cb{width:50px;height:50px;border:2px solid;' +
+      'padding:5px 3px;vertical-align:top}' +
+      '.t{margin:2px 3px 3px 2px;border:3px solid;padding:2px}' +
+      '.n{width:20px;height:stretch}' +
+      '.l{width:0;height:20px;min-width:stretch}' +
+      '.m{width:55px;height:20px;max-width:stretch}</style>' +
+      '<div class="cb" style="display:inline-grid">' +
+      '<div id="row" class="t n"></div></div>' +
+      '<div class="cb" style="display:inline-flex;flex-flow:column wrap">' +
+      '<div id="least" class="t l"></div><div style="width:60px"></div></div>' +
+      '<div class="cb" style="display:inline-flex;flex-flow:column wrap">' +
+      '<div id="most" class="t m"></div><div style="width:60px"></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'row').height, 45, 'the row the grid fills');
+  assert.strictEqual(boxOf(el, 'least').width, 55, 'its line, 60 wide');
+  assert.strictEqual(boxOf(el, 'most').width, 55, 'and held to it');
+});
+
 test('a flex item with a ratio sizes across its line from its size along it', async () => {
   const { el } = await renderWithBytes(
     '<style>body{margin:0}</style>' +
