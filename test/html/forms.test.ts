@@ -35,6 +35,7 @@ import {
   removeElement,
 } from 'domutils';
 import type { Element } from 'domhandler';
+import { rgbaOf } from '../../src/html/css/color.js';
 import {
   ATTRIBUTE_SPACES,
   HtmlSource,
@@ -1441,6 +1442,58 @@ metric(
     const text = fonts.layout([{ text: 'Drop-down', ...run }], run, {}).width;
     assert.strictEqual(boxOf(el, 's').width - 2, Math.ceil(text + 20 * 1.6));
     assert.strictEqual(boxOf(el, 'n').width - 2, Math.ceil(text), 'no arrow');
+  },
+);
+
+metric(
+  'a select the page left alone draws its text in the colour the page gave it',
+  async () => {
+    // A browser draws a select's text in its `color`, whatever its look:
+    // WPT's select-sizing-001 hides it with `transparent`, and the palette's
+    // widget drew it in the palette's ink all the same. One whose colour is
+    // its field's text, as the UA sheet gives it, keeps the palette's ink
+    const { countPixels } = await import('react-x11/test');
+    const { result, node } = await render(
+      '<style>body{margin:0}select{display:block;margin:0;width:200px}</style>' +
+        '<select id="red" style="color:#ff0000"><option>WWWWWWWW</option></select>' +
+        '<select id="clear" style="color:transparent"><option>WWWWWWWW</option>' +
+        '</select><select id="plain"><option>WWWWWWWW</option></select>',
+    );
+    const el = view(node);
+    const at = (el as unknown as { abs: { x: number; y: number } }).abs;
+    const caption = (id: string) => {
+      const box = boxOf(el, id);
+      return {
+        x: at.x + box.x + 4,
+        y: at.y + box.y + 4,
+        width: 120,
+        height: box.height - 8,
+      };
+    };
+    await waitFor(async () => {
+      assert.ok(
+        (await countPixels(result.ctx, caption('red'), '#ff0000', 60)) > 20,
+        "its text in the page's red",
+      );
+    });
+    // the palette's ink, the field text the UA sheet gives a select
+    const text = rgbaOf(
+      el.computedStyle(findById(el.document, 'plain')!)!.color,
+    )!;
+    const ink = text.slice(0, 3).map((c) => Math.round(c * 255)) as [
+      number,
+      number,
+      number,
+    ];
+    assert.strictEqual(
+      await countPixels(result.ctx, caption('clear'), ink, 60),
+      0,
+      'none of it, where it is transparent',
+    );
+    assert.ok(
+      (await countPixels(result.ctx, caption('plain'), ink, 60)) > 20,
+      "the palette's, where the page set none",
+    );
   },
 );
 

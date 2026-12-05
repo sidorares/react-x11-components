@@ -54,7 +54,7 @@ import type { Document, Element, HtmlChange } from './dom.js';
 import { directionOf } from './direction.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
 import type { HtmlViewNode } from './node.js';
-import { browserSystemColor } from './css/color.js';
+import { browserSystemColor, rgbaOf } from './css/color.js';
 import type { RootLook } from './css/style.js';
 import {
   AT_VIEWPORT,
@@ -1731,12 +1731,15 @@ function renderControl(
             : { display: 'none' },
         }),
         // and so does a caption in the page's font, whose size the chevron
-        // is read back from: it is as tall as the capitals beside it
+        // is read back from: it is as tall as the capitals beside it, or in
+        // its colour, where it set one other than its field's text (WPT's
+        // select-sizing-001 hides a select's text with `transparent`)
         ...(!rect.bare &&
-          ownFont && {
+          (ownFont || ownInk(rect, look, browser)) && {
             labelStyle: {
               fontFamily: rect.fontFamily,
               fontSize: rect.fontSize,
+              ...(ownInk(rect, look, browser) && { color: rect.ink }),
             },
           }),
         onChange: (ev) => {
@@ -2354,6 +2357,22 @@ function bareField(bare: BareField): Style {
  * size is compared loosely, since the rect's is a device size divided back
  * by the scale.
  */
+/** Whether a select's colour is the page's own (`ControlRect.ink`): not
+ *  the field text of the scheme its widget is drawn in, the palette's or a
+ *  browser's, which the UA sheet gives it. */
+function ownInk(
+  rect: ControlRect,
+  look: RootLook,
+  browser: 'light' | 'dark' | null,
+): boolean {
+  if (rect.ink === undefined) return false;
+  const field = browser ? browserSystemColor('fieldtext', browser) : look.color;
+  const a = rgbaOf(rect.ink);
+  const b = rgbaOf(field);
+  if (!a || !b) return rect.ink !== field;
+  return a.some((v, i) => Math.abs(v - b[i]) > 1 / 512);
+}
+
 function paletteFont(rect: ControlRect, look: RootLook): boolean {
   return (
     rect.fontFamily === (look.controlFontFamily ?? look.fontFamily) &&
