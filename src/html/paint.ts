@@ -11999,14 +11999,75 @@ function roundedRect(
   ctx.closePath!();
 }
 
+/** How far a point is from a segment. */
+function toSegment(x: number, y: number, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l = dx * dx + dy * dy;
+  const t = l
+    ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l))
+    : 0;
+  return Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
+}
+
+/** How far the one cubic `shapedCorner` draws a corner of shape `k` with
+ *  strays from its superellipse, as a share of its radius, by `k`. */
+const CUBIC_STRAY = new Map<number, number>();
+
+/**
+ * How far from its superellipse the cubic through a corner's ends, along
+ * its tangents there and through where it crosses the diagonal, comes, as
+ * a share of the corner's radius: a few ten-thousandths for a round or a
+ * scoop corner, and a hundredth for a squircle or `superellipse(-0.3)`,
+ * which at a radius of 200px is two pixels off the curve (WPT's
+ * render-corner-shape). Worked out once a shape, in the corner's unit
+ * square, by sampling both.
+ */
+function cubicStray(k: number): number {
+  let stray = CUBIC_STRAY.get(k);
+  if (stray !== undefined) return stray;
+  const reach = cornerReach(k);
+  const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
+  const n = 2 ** Math.abs(k);
+  // O at the origin, A at (0, 1), B at (1, 0); the handles towards O on a
+  // convex curve and towards the inner point (1, 1) on a concave one
+  const h = k > 0 ? 0 : 1;
+  const curve: Pt[] = [];
+  for (let s = 0; s <= 256; s += 1) {
+    const turn = ((s / 256) * Math.PI) / 2;
+    const sin = Math.sin(turn) ** (2 / n);
+    const cos = Math.cos(turn) ** (2 / n);
+    curve.push(k > 0 ? [1 - cos, 1 - sin] : [sin, cos]);
+  }
+  stray = 0;
+  for (let s = 1; s < 64; s += 1) {
+    const t = s / 64;
+    const m = 1 - t;
+    // A, A + c(H − A), B + c(H − B), B
+    const x =
+      3 * m * m * t * (c * h) + 3 * m * t * t * (1 + c * (h - 1)) + t ** 3;
+    const y =
+      m ** 3 + 3 * m * m * t * (1 + c * (h - 1)) + 3 * m * t * t * (c * h);
+    let near = Infinity;
+    for (let i = 1; i < curve.length; i += 1) {
+      near = Math.min(near, toSegment(x, y, curve[i - 1], curve[i]));
+    }
+    stray = Math.max(stray, near);
+  }
+  CUBIC_STRAY.set(k, stray);
+  return stray;
+}
+
 /**
  * A corner of shape `k` added to the path (CSS Borders 4, 3.9), from A,
  * where the path is, to B, round its outer point O: a line for a bevel,
  * two for the square corner and for the notch, which goes through the
  * corner's inner point; one cubic where the superellipse is near enough
  * one — through its ends, along its tangents there, and through the point
- * it crosses the corner's diagonal at — and chords of the curve itself
- * where it is not, close to square or to a notch.
+ * it crosses the corner's diagonal at — which is within a quarter pixel of
+ * it at the corner's radius (`cubicStray`), and chords of the curve itself
+ * where it is not: close to square or to a notch, and a large corner of
+ * most shapes but round and scoop.
  */
 function shapedCorner(
   ctx: PaintContext,
@@ -12042,7 +12103,11 @@ function shapedCorner(
   // the handles: towards the outer point on a convex curve, and on a
   // concave one along the sides, towards the inner point
   const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
-  if (c >= 0 && c <= 1) {
+  const radius = Math.max(
+    Math.hypot(ax - ox, ay - oy),
+    Math.hypot(bx - ox, by - oy),
+  );
+  if (c >= 0 && c <= 1 && cubicStray(k) * radius <= 0.25) {
     const [hx, hy] = k > 0 ? [ox, oy] : [ix, iy];
     ctx.bezierCurveTo!(
       ax + c * (hx - ax),
@@ -12057,10 +12122,6 @@ function shapedCorner(
   // the curve in the corner's square, u along O to A and v along O to B:
   // |1 − u|ⁿ + |1 − v|ⁿ = 1 convex, |u|ⁿ + |v|ⁿ = 1 concave
   const n = 2 ** Math.abs(k);
-  const radius = Math.max(
-    Math.hypot(ax - ox, ay - oy),
-    Math.hypot(bx - ox, by - oy),
-  );
   const steps = Math.max(8, Math.min(48, Math.ceil(radius / 2)));
   for (let s = 1; s < steps; s += 1) {
     const turn = ((s / steps) * Math.PI) / 2;
