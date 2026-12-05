@@ -11999,14 +11999,75 @@ function roundedRect(
   ctx.closePath!();
 }
 
+/** How far a point is from a segment. */
+function toSegment(x: number, y: number, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l = dx * dx + dy * dy;
+  const t = l
+    ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l))
+    : 0;
+  return Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
+}
+
+/** How far the one cubic `shapedCorner` draws a corner of shape `k` with
+ *  strays from its superellipse, as a share of its radius, by `k`. */
+const CUBIC_STRAY = new Map<number, number>();
+
+/**
+ * How far from its superellipse the cubic through a corner's ends, along
+ * its tangents there and through where it crosses the diagonal, comes, as
+ * a share of the corner's radius: a few ten-thousandths for a round or a
+ * scoop corner, and a hundredth for a squircle or `superellipse(-0.3)`,
+ * which at a radius of 200px is two pixels off the curve (WPT's
+ * render-corner-shape). Worked out once a shape, in the corner's unit
+ * square, by sampling both.
+ */
+function cubicStray(k: number): number {
+  let stray = CUBIC_STRAY.get(k);
+  if (stray !== undefined) return stray;
+  const reach = cornerReach(k);
+  const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
+  const n = 2 ** Math.abs(k);
+  // O at the origin, A at (0, 1), B at (1, 0); the handles towards O on a
+  // convex curve and towards the inner point (1, 1) on a concave one
+  const h = k > 0 ? 0 : 1;
+  const curve: Pt[] = [];
+  for (let s = 0; s <= 256; s += 1) {
+    const turn = ((s / 256) * Math.PI) / 2;
+    const sin = Math.sin(turn) ** (2 / n);
+    const cos = Math.cos(turn) ** (2 / n);
+    curve.push(k > 0 ? [1 - cos, 1 - sin] : [sin, cos]);
+  }
+  stray = 0;
+  for (let s = 1; s < 64; s += 1) {
+    const t = s / 64;
+    const m = 1 - t;
+    // A, A + c(H − A), B + c(H − B), B
+    const x =
+      3 * m * m * t * (c * h) + 3 * m * t * t * (1 + c * (h - 1)) + t ** 3;
+    const y =
+      m ** 3 + 3 * m * m * t * (1 + c * (h - 1)) + 3 * m * t * t * (c * h);
+    let near = Infinity;
+    for (let i = 1; i < curve.length; i += 1) {
+      near = Math.min(near, toSegment(x, y, curve[i - 1], curve[i]));
+    }
+    stray = Math.max(stray, near);
+  }
+  CUBIC_STRAY.set(k, stray);
+  return stray;
+}
+
 /**
  * A corner of shape `k` added to the path (CSS Borders 4, 3.9), from A,
  * where the path is, to B, round its outer point O: a line for a bevel,
  * two for the square corner and for the notch, which goes through the
  * corner's inner point; one cubic where the superellipse is near enough
  * one — through its ends, along its tangents there, and through the point
- * it crosses the corner's diagonal at — and chords of the curve itself
- * where it is not, close to square or to a notch.
+ * it crosses the corner's diagonal at — which is within a quarter pixel of
+ * it at the corner's radius (`cubicStray`), and chords of the curve itself
+ * where it is not: close to square or to a notch, and a large corner of
+ * most shapes but round and scoop.
  */
 function shapedCorner(
   ctx: PaintContext,
@@ -12042,7 +12103,11 @@ function shapedCorner(
   // the handles: towards the outer point on a convex curve, and on a
   // concave one along the sides, towards the inner point
   const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
-  if (c >= 0 && c <= 1) {
+  const radius = Math.max(
+    Math.hypot(ax - ox, ay - oy),
+    Math.hypot(bx - ox, by - oy),
+  );
+  if (c >= 0 && c <= 1 && cubicStray(k) * radius <= 0.25) {
     const [hx, hy] = k > 0 ? [ox, oy] : [ix, iy];
     ctx.bezierCurveTo!(
       ax + c * (hx - ax),
@@ -12057,12 +12122,8 @@ function shapedCorner(
   // the curve in the corner's square, u along O to A and v along O to B:
   // |1 − u|ⁿ + |1 − v|ⁿ = 1 convex, |u|ⁿ + |v|ⁿ = 1 concave
   const n = 2 ** Math.abs(k);
-  const radius = Math.max(
-    Math.hypot(ax - ox, ay - oy),
-    Math.hypot(bx - ox, by - oy),
-  );
   const steps = Math.max(8, Math.min(48, Math.ceil(radius / 2)));
-  for (let s = 1; s <= steps; s += 1) {
+  for (let s = 1; s < steps; s += 1) {
     const turn = ((s / steps) * Math.PI) / 2;
     const sin = Math.sin(turn) ** (2 / n);
     const cos = Math.cos(turn) ** (2 / n);
@@ -12073,6 +12134,10 @@ function shapedCorner(
       oy + u * (ay - oy) + v * (by - oy),
     );
   }
+  // ending on B itself: cos(π/2) is 6e-17 and no 0, which raised to the
+  // 2/n of a curve near square or near a notch is 1, and the run ended at
+  // the corner's outer or inner point (WPT's superellipse(-100))
+  lineTo(bx, by);
 }
 
 type Pt = [number, number];
@@ -16605,8 +16670,21 @@ function paintBorderImage(
       ox = 0;
       oy = 0;
     }
+    // a whole tile of a piece scaled to the nearest pixel, where the
+    // context cannot be told to: a tile the part cuts is drawn smooth
+    const whole = copied ? pieceOf(image, px, py, pw, ph) : null;
     for (const [x0, x1, cx0, cx1] of runX) {
       for (const [y0, y1, cy0, cy1] of runY) {
+        if (
+          whole &&
+          cx0 === 0 &&
+          cx1 === 1 &&
+          cy0 === 0 &&
+          cy1 === 1 &&
+          drawNearest(ctx, whole, x0, y0, x1 - x0, y1 - y0)
+        ) {
+          continue;
+        }
         drawImagePart(
           ctx,
           source,
@@ -16630,6 +16708,19 @@ function paintBorderImage(
   const left0 = factor(dx[1] - dx[0], sl) || factor(dx[3] - dx[2], sr) || scale;
   const middleW = (sx[1][1] - sx[1][0]) * top0;
   const middleH = (sy[1][1] - sy[1][0]) * left0;
+  // `image-rendering: pixelated` scales each piece to the nearest pixel, a
+  // border image as much as any (CSS Images 3, 6.1): through the context's
+  // switch where it has one, else from a copy of each piece scaled here
+  // (`drawNearest`), where the image says its pixels
+  const smoothing = ctx as { imageSmoothingEnabled?: boolean };
+  const nearest = NEAREST.has(box.style.imageRendering);
+  const switched =
+    nearest && typeof smoothing.imageSmoothingEnabled === 'boolean';
+  if (switched) {
+    ctx.save();
+    smoothing.imageSmoothingEnabled = false;
+  }
+  const copied = nearest && !switched;
   part(0, 0, 0, 0);
   part(2, 0, 0, 0);
   part(0, 2, 0, 0);
@@ -16639,6 +16730,7 @@ function paintBorderImage(
   part(0, 1, 0, (sy[1][1] - sy[1][0]) * factor(dx[1] - dx[0], sl));
   part(2, 1, 0, (sy[1][1] - sy[1][0]) * factor(dx[3] - dx[2], sr));
   if (spec.fill) part(1, 1, middleW, middleH);
+  if (switched) ctx.restore();
   return true;
 }
 
@@ -19335,6 +19427,61 @@ function drawNearest(
   }
   drawImageAt(ctx, scaled, x, y);
   return true;
+}
+
+/** A piece of an image by its pixels, as an image of its own, for
+ *  `drawNearest` to scale: made once a piece. */
+const PIECES = new WeakMap<object, Map<string, unknown>>();
+
+/**
+ * The `pw` by `ph` pixels of `image` from `px`, `py`, as an image, or null
+ * where the image does not say its pixels (ntk's keeps its straight RGBA)
+ * or the piece is not inside it.
+ */
+function pieceOf(
+  image: unknown,
+  px: number,
+  py: number,
+  pw: number,
+  ph: number,
+): unknown | null {
+  const own = image as { width?: unknown; height?: unknown; data?: unknown };
+  const sw = own.width;
+  const sh = own.height;
+  const data = own.data;
+  if (
+    typeof sw !== 'number' ||
+    typeof sh !== 'number' ||
+    !(data instanceof Uint8Array || data instanceof Uint8ClampedArray) ||
+    data.length !== sw * sh * 4 ||
+    px < 0 ||
+    py < 0 ||
+    pw <= 0 ||
+    ph <= 0 ||
+    px + pw > sw ||
+    py + ph > sh
+  ) {
+    return null;
+  }
+  if (px === 0 && py === 0 && pw === sw && ph === sh) return image;
+  let pieces = PIECES.get(image as object);
+  if (!pieces) PIECES.set(image as object, (pieces = new Map()));
+  const key = `${px},${py},${pw},${ph}`;
+  let piece = pieces.get(key);
+  if (!piece) {
+    const out = new Uint8Array(pw * ph * 4);
+    for (let row = 0; row < ph; row += 1) {
+      const from = ((py + row) * sw + px) * 4;
+      out.set(data.subarray(from, from + pw * 4), row * pw * 4);
+    }
+    piece = new (ntk.Image as unknown as new (rgba: unknown) => unknown)({
+      width: pw,
+      height: ph,
+      data: out,
+    });
+    pieces.set(key, piece);
+  }
+  return piece;
 }
 
 function drawRaster(

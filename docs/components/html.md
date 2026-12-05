@@ -192,8 +192,8 @@ its default image, as a browser shows it.
 
 An image drawn at another size than its own is smoothed, unless
 `image-rendering` says `pixelated` or `crisp-edges`: then each of its pixels
-is a block of one colour, on an `<img>`, a `<canvas>` and a background
-alike. A context with a smoothing switch (react-x11's native one) is told so,
+is a block of one colour, on an `<img>`, a `<canvas>`, a background and a
+border image's pieces alike. A context with a smoothing switch (react-x11's native one) is told so,
 and on ntk's the image is scaled to the nearest pixel here, once a size, up to
 four million pixels; a larger one is smoothed there. A
 PNG whose data ends early is drawn as far as it goes, as a browser draws one
@@ -383,8 +383,15 @@ body's UA margin, and its `:root` is the `<html>`. So is one that starts with
 an `<html>` or a `<head>`, and so is every source where `scripts` is on,
 whatever it starts with, as a frame's document, a written one and
 `DOMParser`'s are: a page's first script finds `document.head`, and one with no
-doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`. Any
-other source with no doctype is a fragment and is left as written, with the
+doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`.
+There the UA sheet adds what HTML's rendering rules add in quirks mode
+(15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3): a form's bottom margin, a list
+item's marker inside, a field's border box, a table's initial font and an
+aligned image's 3px margin.
+And a table that no rule but the UA sheet gives a colour takes its document
+body's, wherever the body is, or the initial colour where there is none
+(Quirks Mode 3.5).
+Any other source with no doctype is a fragment and is left as written, with the
 root box standing in for the body it would have had. That is how an
 application's snippet of HTML is drawn. The initial containing block takes the root element's
 `direction` (CSS 2.1 10.1), so an `<html>` narrower than the viewport in
@@ -672,7 +679,11 @@ ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
 four orientations that turn it a quarter: an `<img>`, generated content, a
-background, a list marker, a border image and a mask image. Not yet: an
+background, a list marker, a border image and a mask image.
+An image of another origin that no CORS let through is the exception: it is
+drawn turned whatever `image-orientation` says, as browsers draw it, since
+how it is stored is no business of a page that may not read it.
+Not yet: an
 EXIF profile a PNG keeps as text, in a `zTXt` chunk, which is not read, so
 such a PNG is as its pixels are either way; and on a backend whose images
 hold no pixels this can read, macOS's among them, a PNG is not turned and
@@ -8867,6 +8878,9 @@ a border image.
 A `conic-gradient()`, repeating or not, is drawn the same way (CSS Images 4,
 3.3): its stops round the centre `at` puts, clockwise from the angle `from`
 gives, worked out a pixel at a time.
+Its `from` angle, a stop's angle and a linear gradient's angle may each be a
+math function, `calc(45deg * 2)`, and one that comes to infinity is the
+largest angle there is (CSS Values 4, 10.9).
 One with no width or no height is its last colour, as Chrome draws it, and one
 whose circle or centre is further off than a context carries is drawn as the
 part of it the box sees.
@@ -11754,8 +11768,8 @@ built and laid out again, as every hover's used to be. But the move reached
 the same few elements, and every other element's style is what it was, so
 the build takes those from the tree it replaces and matches selectors for
 the ones it reached alone. Matching was most of such a build: on that blog
-a frame of 550 ms came to 150, most of which is the layout. `:active` is never set
-here, so a selector testing it changes nothing as the pointer moves.
+a frame of 550 ms came to 150, most of which is the layout. `:active` does not
+move with the pointer, so a selector testing it changes nothing as the pointer moves.
 
 **A hover waits for a scroll to stop.** Core asks again what is under a
 pointer that has not moved after every frame that moved the content

@@ -8824,7 +8824,13 @@ function leastOfItsOwn(child: Box, ctx: LayoutContext): number {
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
   );
   const size = style.minWidthKeyword;
-  if (size !== null && size !== 'stretch') {
+  // a control a percentage width compresses has no content size at all
+  // (CSS Sizing 3, 5.2.2), as its layout takes it (`sizeReplaced`): a range
+  // `width: 50%; min-width: min-content` in a grid's `minmax(auto, 30px)`
+  // column held it 135 wide, where every engine has the column 30 (WPT's
+  // css-sizing range-percent-intrinsic-size-1)
+  const squeezed = noContentSize(child);
+  if (size !== null && size !== 'stretch' && !squeezed) {
     const width = contentSizedWidth(child, ctx, size, 0, 0);
     const through = transferredWidth(child, width);
     const sized = style.minWidthSize;
@@ -8884,6 +8890,32 @@ export function lentEdges(box: Box): () => void {
   };
 }
 
+/**
+ * Whether a percentage of nothing compresses what is replaced, as what it
+ * contributes takes it (CSS Sizing 3, 5.2.1 and 5.2.2): a percentage width
+ * or greatest width does an image, and only a width does a control, which
+ * keeps its size under `max-width: 50%`. Chrome, Firefox and Safari make a
+ * range `max-width: 50%` the 129 it is wide in a box it makes as wide, where
+ * it was nothing in a box as narrow as its margins (WPT's css-sizing
+ * range-percent-intrinsic-size-1).
+ */
+function compressedBy(child: Box): boolean {
+  if (child.kind !== 'replaced') return false;
+  const style = child.style;
+  if (typeof style.width === 'object') return true;
+  return typeof style.maxWidth === 'object' && !COMPRESSED.has(child.replaced);
+}
+
+/** Whether a control a percentage width compresses (`compressedBy`), which
+ *  then has no content size, as `sizeReplaced` has a least width of one. */
+function noContentSize(child: Box): boolean {
+  return (
+    child.kind === 'replaced' &&
+    COMPRESSED.has(child.replaced) &&
+    typeof child.style.width === 'object'
+  );
+}
+
 function itemWithin(
   child: Box,
   along: boolean,
@@ -8902,10 +8934,7 @@ function itemWithin(
   // what is replaced may be as narrow as a percentage of nothing lets it be
   // (CSS Sizing 3, 5.2.2), and then its content has no size at all, whatever
   // asks for one: only a least width of a length holds it
-  const compressed =
-    !widest &&
-    child.kind === 'replaced' &&
-    (typeof style.maxWidth === 'object' || typeof style.width === 'object');
+  const compressed = !widest && compressedBy(child);
   const ofContent = (
     size: ContentSize | null,
     sized: SizeOf | null,
@@ -9914,6 +9943,13 @@ function sizeReplaced(
     probesOpen > 0 &&
     containingWidth === MIN_CONTENT_PROBE &&
     style.writingMode !== 'horizontal-tb';
+  // and a control keeps its size under a percentage greatest width
+  // (`compressedBy`), so at the narrowest a probe measures it is none
+  const keepsItsSize = (len: Len): boolean =>
+    isPct(len) &&
+    COMPRESSED.has(box.replaced) &&
+    probesOpen > 0 &&
+    containingWidth === MIN_CONTENT_PROBE;
   const across = (len: Len): number | null => {
     if (uncompressed && isPct(len)) return null;
     const v = resolveOrNull(len, containingWidth);
@@ -10065,7 +10101,7 @@ function sizeReplaced(
       ? stretchedWidth
       : style.maxWidthKeyword && style.maxWidthKeyword !== 'stretch'
         ? contentWidth(Infinity)
-        : style.maxWidth === 'none'
+        : style.maxWidth === 'none' || keepsItsSize(style.maxWidth)
           ? Infinity
           : (across(style.maxWidth) ?? Infinity),
   );

@@ -728,16 +728,19 @@ export function useForms(options: FormsOptions): Forms {
     if (fire('click', el, { detail: 1, ...init })) then();
   };
 
-  // A file input's dialog. What it held changes as its answer comes, and the
-  // control's label with it, which only a render of the widgets shows.
-  const [, setFilesShown] = React.useState(0);
+  // What a control shows that changes with no render of the document's,
+  // which only a render of the widgets shows: a file input's label as its
+  // dialog's answer comes, and the option a select shows as a script sets
+  // its value (`setValue`).
+  const [, setShown] = React.useState(0);
+  // A file input's dialog.
   const asking = React.useRef(new WeakSet<Element>());
   const setFiles = (el: Element, files: readonly HtmlFile[]) => {
     const was = answers(el);
     chooseFiles(el, files);
     const moved = answersMoved(el, was);
     if (moved) touch(moved);
-    setFilesShown((n) => n + 1);
+    setShown((n) => n + 1);
   };
   /** The input's picker (HTML 4.10.5.1.17): one at a time, and what comes
    *  of it is told as `input` and `change`, or, where nothing changed by
@@ -1034,6 +1037,9 @@ export function useForms(options: FormsOptions): Forms {
       if (tag === 'select') {
         forms.remember(el);
         touch(setSelectedOption(el, String(value)));
+        // and its widget, which reads the option it shows as it renders, is
+        // rendered again: `touch` tells the document and renders nothing
+        setShown((n) => n + 1);
         return true;
       }
       if (isRange(el)) {

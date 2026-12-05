@@ -2973,6 +2973,20 @@ metric(
     await act();
     assert.ok(far() === box, "a menu's built what is around it");
     assert.strictEqual(node.computedStyle(by('pick'))?.color, 'rgb(0, 0, 255)');
+    // and its widget shows the option chosen, which it reads as it renders:
+    // a script's change rendered nothing (WPT's select-setting-value-from-
+    // js-updates-visible-state)
+    type Shown = {
+      kind: string;
+      children?: Shown[];
+      textContent(): string | null;
+    };
+    const shown = (n: Shown): string =>
+      n.kind === 'text'
+        ? (n.textContent() ?? '')
+        : (n.children ?? []).map(shown).join('');
+    const [menu] = screen.getAllByRole('combobox') as unknown as Shown[];
+    assert.strictEqual(shown(menu), 'b', 'the widget shows it');
   },
 );
 
