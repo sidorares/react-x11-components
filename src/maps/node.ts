@@ -93,6 +93,7 @@ import {
 } from './overlay.js';
 import type { MapMarker, MapOverlay, OverlayPalette } from './overlay.js';
 import type { FitBoundsOptions, MapFrameStats } from './types.js';
+import type { InvalidateReason } from '../internal/invalidate.js';
 
 /** Registration key, `kind` and JSX tag, one string — react-x11 rejects a
  *  node whose `kind` is not the name it was registered under, because
@@ -489,7 +490,7 @@ export class MapViewNode extends Node {
   }
 
   /** Claim a logical rect as damage. */
-  private _claim(rect: ScreenRect, reason: string): void {
+  private _claim(rect: ScreenRect, reason: InvalidateReason): void {
     const s = this._scale;
     const x = Math.floor(toDevice(rect.x, s));
     const y = Math.floor(toDevice(rect.y, s));
@@ -505,7 +506,7 @@ export class MapViewNode extends Node {
     );
   }
 
-  private _repaint(reason = 'content'): void {
+  private _repaint(reason: InvalidateReason = 'content'): void {
     this.invalidate(false, this.abs, reason);
   }
 
@@ -524,7 +525,7 @@ export class MapViewNode extends Node {
    * the Cocoa backend, which paints many more frames a second, it is a
    * visible burst of repaints at the end of every zoom.
    */
-  private _wake(reason = 'content'): void {
+  private _wake(reason: InvalidateReason = 'content'): void {
     const box = this.contentBox();
     this.invalidate(false, { x: box.x, y: box.y, width: 1, height: 1 }, reason);
   }
