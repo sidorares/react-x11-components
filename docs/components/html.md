@@ -7596,6 +7596,8 @@ that clips its overflow clips it to the inner shape — a single shape's own
 path — as its radii would have.
 `border-radius` and `corner-shape` draw nothing while a shape is set, and
 layout is as it was: the border still takes its widths.
+A replaced element's picture is cut there too, an `<img>` with a shaped border
+and `overflow: hidden` drawn inside its stroke.
 A shape that reaches past the border box is ink there.
 Curves are cut into chords within a quarter of a device pixel, and the stroke
 has round joins.

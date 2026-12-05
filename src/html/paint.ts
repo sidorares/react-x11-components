@@ -18421,6 +18421,12 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
       (at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h);
     const clipped =
       (!!corners || past) && pushClip(ctx, { x, y, w, h }, corners);
+    // and inside a border drawn as a shape, which cuts what the box holds
+    // at its inner edge, its picture among it (`clipEdge`)
+    const shaped =
+      !shows &&
+      !!box.style.borderShape &&
+      pushEdgeClip(ctx, clipEdge(box, options));
     if (image instanceof SvgDrawing) {
       drawSvg(
         ctx,
@@ -18457,6 +18463,7 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         NEAREST.has(box.style.imageRendering),
       );
     }
+    if (shaped) ctx.restore();
     if (clipped) ctx.restore();
     return;
   }
