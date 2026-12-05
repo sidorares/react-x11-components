@@ -26,8 +26,10 @@ import {
   metric,
   pathsOf,
   pixelsIn,
+  pixelsPng,
   render,
   render2x,
+  renderWithBytes,
   snapshot,
   view,
   windingAt,
@@ -2605,6 +2607,45 @@ test('a border image is cut into nine and drawn over the border', async () => {
     ],
   );
 });
+
+metric(
+  'a border image under image-rendering: pixelated is scaled to the nearest pixel',
+  async () => {
+    // CSS Images 3, 6.1 is every image's, a border image's too, and each of
+    // its pieces was drawn smooth: two columns blended where a 64px slice
+    // scaled to 80 met its neighbour (css-borders/border-image-repeat-
+    // round-003 and its stretch twins, css-images/image-rendering-border-
+    // image). ntk's context has no smoothing switch, so a piece is copied
+    // and scaled here. A 4 by 4 image, red then blue, stretched across 40
+    const image = pixelsPng(4, 4, (x) => (x < 2 ? [255, 0, 0] : [0, 0, 255]));
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:20px;' +
+        'border-image:url(i.png) 0 fill}</style>' +
+        '<div style="image-rendering:pixelated"></div><div></div>',
+      { 'i.png': image },
+    );
+    const row = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 5,
+      width: 40,
+      height: 1,
+    });
+    const at = (x: number) => [...row.slice(x * 4, x * 4 + 3)];
+    assert.deepStrictEqual(at(19), [255, 0, 0], 'the last red column');
+    assert.deepStrictEqual(at(20), [0, 0, 255], 'the first blue one');
+    // and smooth without it, across the seam
+    const smooth = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 25,
+      width: 40,
+      height: 1,
+    });
+    assert.ok(
+      smooth[19 * 4] < 255 && smooth[19 * 4 + 2] > 0,
+      'smooth: the seam blends',
+    );
+  },
+);
 
 test('a border is as wide as the whole device pixels it covers', async () => {
   // Snapped as a border width (CSS Values 4): down to the pixel, and a
