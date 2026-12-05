@@ -2619,6 +2619,8 @@ function tidyValue(value: string): string {
   let out = '';
   let i = 0;
   let plain = '';
+  // the string just read is a `url(`'s argument
+  let urlString = false;
   const flush = (): void => {
     out += plain.replace(
       NUMBER,
@@ -2655,6 +2657,12 @@ function tidyValue(value: string): string {
           : text;
       out += `"${inner}"`;
       i = j + 1;
+      if (urlString) {
+        urlString = false;
+        let k = i;
+        while (k < value.length && /\s/.test(value[k])) k += 1;
+        if (value[k] === ')') i = k;
+      }
       continue;
     }
     const url = /^url\(\s*([^"'()\s]*)\s*\)/i.exec(value.slice(i));
@@ -2662,6 +2670,17 @@ function tidyValue(value: string): string {
       flush();
       out += `url("${url[1].replace(/["\\]/g, '\\$&')}")`;
       i += url[0].length;
+      continue;
+    }
+    // a `url(` with a string in it is a function and the string its
+    // argument, which the white space around is no part of (CSS Syntax 3,
+    // 4.3.6): `url( "foo" )` is `url("foo")`
+    const quoted = /^url\(\s*(["'])/i.exec(value.slice(i));
+    if (quoted && !/[\w-]/.test(value[i - 1] ?? '')) {
+      flush();
+      out += 'url(';
+      i += quoted[0].length - 1;
+      urlString = true;
       continue;
     }
     plain += c;
