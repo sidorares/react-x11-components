@@ -677,6 +677,10 @@ export interface PaintOptions {
   /** @internal The box a paint draws nothing after once it is painted,
    *  what is over it being drawn from a surface (`retainedForeground`). */
   hold?: Hold | null;
+  /** @internal A block-level replaced box whose background and borders
+   *  the flow's first pass drew (`blockReplaced`), which its content's
+   *  pass leaves out. */
+  ownPainted?: Box;
   /** @internal Where the surface being painted on is in the window, for
    *  one painted on a surface of its own (`onSurface`). */
   surfaceX?: number;
@@ -6799,7 +6803,9 @@ function paintContent(
   if (visible && box.style.backdropFilter) {
     paintBackdrop(ctx, box, options);
   }
-  if (visible) paintOwnBackground(ctx, box, options);
+  if (visible && options.ownPainted !== box) {
+    paintOwnBackground(ctx, box, options);
+  }
   // `content-visibility: hidden` skips what the box holds, its own
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
@@ -8983,6 +8989,30 @@ function inFlow(parent: Box, child: Box, options: PaintOptions): boolean {
   }
 }
 
+/**
+ * Whether a child is a block-level replaced box of its parent's flow, whose
+ * background and borders are painted with the blocks' and whose content is
+ * painted with the lines, over every block background (CSS 2.1 Appendix E,
+ * steps 4 and 7). Painted whole at the lines' turn, an iframe's background
+ * covered the block after it that a negative margin drew up over it, where
+ * Chrome, Firefox and Safari draw that block over the background and under
+ * the frame's document (WPT's CSS2 resizable-iframe-paint-order).
+ */
+function blockReplaced(
+  parent: Box,
+  child: Box,
+  options: PaintOptions,
+): boolean {
+  return (
+    child.kind === 'replaced' &&
+    parent.kind !== 'flex' &&
+    !child.isFloat &&
+    !child.outOfFlow &&
+    !onLine(parent, child) &&
+    !(options.negative && NEGATIVE.has(child))
+  );
+}
+
 /** How opaque a box is drawn: its own `opacity`, a filter's `opacity()`
  *  functions, and the opacity it takes from an inline box it broke in
  *  pieces (`FADED_BLOCKS`). */
@@ -9177,6 +9207,15 @@ function paintFlowBackgrounds(
       }
       continue;
     }
+    if (blockReplaced(box, child, options)) {
+      if (child.style.visibility === 'visible' && intersects(child, options)) {
+        if (pass.pushed < pass.entered.length && drawsOwn(child)) {
+          pushEntered(ctx, options, pass);
+        }
+        paintOwnBackground(ctx, child, options);
+      }
+      continue;
+    }
     if (!inFlow(box, child, options) || !intersects(child, options)) continue;
     if (child.kind === 'table-cell' && COLLAPSED_CELLS.has(child)) continue;
     if (columned.any && child.kind === 'table' && REPEATED.has(child)) {
@@ -9299,7 +9338,13 @@ function paintFlowLines(
       continue;
     }
     if (!inFlow(box, child, options)) {
-      paintBox(ctx, child, options);
+      paintBox(
+        ctx,
+        child,
+        blockReplaced(box, child, options)
+          ? { ...options, ownPainted: child }
+          : options,
+      );
       continue;
     }
     if (!intersects(child, options)) continue;
@@ -11999,14 +12044,75 @@ function roundedRect(
   ctx.closePath!();
 }
 
+/** How far a point is from a segment. */
+function toSegment(x: number, y: number, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l = dx * dx + dy * dy;
+  const t = l
+    ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l))
+    : 0;
+  return Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
+}
+
+/** How far the one cubic `shapedCorner` draws a corner of shape `k` with
+ *  strays from its superellipse, as a share of its radius, by `k`. */
+const CUBIC_STRAY = new Map<number, number>();
+
+/**
+ * How far from its superellipse the cubic through a corner's ends, along
+ * its tangents there and through where it crosses the diagonal, comes, as
+ * a share of the corner's radius: a few ten-thousandths for a round or a
+ * scoop corner, and a hundredth for a squircle or `superellipse(-0.3)`,
+ * which at a radius of 200px is two pixels off the curve (WPT's
+ * render-corner-shape). Worked out once a shape, in the corner's unit
+ * square, by sampling both.
+ */
+function cubicStray(k: number): number {
+  let stray = CUBIC_STRAY.get(k);
+  if (stray !== undefined) return stray;
+  const reach = cornerReach(k);
+  const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
+  const n = 2 ** Math.abs(k);
+  // O at the origin, A at (0, 1), B at (1, 0); the handles towards O on a
+  // convex curve and towards the inner point (1, 1) on a concave one
+  const h = k > 0 ? 0 : 1;
+  const curve: Pt[] = [];
+  for (let s = 0; s <= 256; s += 1) {
+    const turn = ((s / 256) * Math.PI) / 2;
+    const sin = Math.sin(turn) ** (2 / n);
+    const cos = Math.cos(turn) ** (2 / n);
+    curve.push(k > 0 ? [1 - cos, 1 - sin] : [sin, cos]);
+  }
+  stray = 0;
+  for (let s = 1; s < 64; s += 1) {
+    const t = s / 64;
+    const m = 1 - t;
+    // A, A + c(H − A), B + c(H − B), B
+    const x =
+      3 * m * m * t * (c * h) + 3 * m * t * t * (1 + c * (h - 1)) + t ** 3;
+    const y =
+      m ** 3 + 3 * m * m * t * (1 + c * (h - 1)) + 3 * m * t * t * (c * h);
+    let near = Infinity;
+    for (let i = 1; i < curve.length; i += 1) {
+      near = Math.min(near, toSegment(x, y, curve[i - 1], curve[i]));
+    }
+    stray = Math.max(stray, near);
+  }
+  CUBIC_STRAY.set(k, stray);
+  return stray;
+}
+
 /**
  * A corner of shape `k` added to the path (CSS Borders 4, 3.9), from A,
  * where the path is, to B, round its outer point O: a line for a bevel,
  * two for the square corner and for the notch, which goes through the
  * corner's inner point; one cubic where the superellipse is near enough
  * one — through its ends, along its tangents there, and through the point
- * it crosses the corner's diagonal at — and chords of the curve itself
- * where it is not, close to square or to a notch.
+ * it crosses the corner's diagonal at — which is within a quarter pixel of
+ * it at the corner's radius (`cubicStray`), and chords of the curve itself
+ * where it is not: close to square or to a notch, and a large corner of
+ * most shapes but round and scoop.
  */
 function shapedCorner(
   ctx: PaintContext,
@@ -12042,7 +12148,11 @@ function shapedCorner(
   // the handles: towards the outer point on a convex curve, and on a
   // concave one along the sides, towards the inner point
   const c = k > 0 ? (4 - 8 * reach) / 3 : (8 * reach - 4) / 3;
-  if (c >= 0 && c <= 1) {
+  const radius = Math.max(
+    Math.hypot(ax - ox, ay - oy),
+    Math.hypot(bx - ox, by - oy),
+  );
+  if (c >= 0 && c <= 1 && cubicStray(k) * radius <= 0.25) {
     const [hx, hy] = k > 0 ? [ox, oy] : [ix, iy];
     ctx.bezierCurveTo!(
       ax + c * (hx - ax),
@@ -12057,12 +12167,8 @@ function shapedCorner(
   // the curve in the corner's square, u along O to A and v along O to B:
   // |1 − u|ⁿ + |1 − v|ⁿ = 1 convex, |u|ⁿ + |v|ⁿ = 1 concave
   const n = 2 ** Math.abs(k);
-  const radius = Math.max(
-    Math.hypot(ax - ox, ay - oy),
-    Math.hypot(bx - ox, by - oy),
-  );
   const steps = Math.max(8, Math.min(48, Math.ceil(radius / 2)));
-  for (let s = 1; s <= steps; s += 1) {
+  for (let s = 1; s < steps; s += 1) {
     const turn = ((s / steps) * Math.PI) / 2;
     const sin = Math.sin(turn) ** (2 / n);
     const cos = Math.cos(turn) ** (2 / n);
@@ -12073,6 +12179,10 @@ function shapedCorner(
       oy + u * (ay - oy) + v * (by - oy),
     );
   }
+  // ending on B itself: cos(π/2) is 6e-17 and no 0, which raised to the
+  // 2/n of a curve near square or near a notch is 1, and the run ended at
+  // the corner's outer or inner point (WPT's superellipse(-100))
+  lineTo(bx, by);
 }
 
 type Pt = [number, number];
@@ -13240,17 +13350,109 @@ function flowMeets(layer: Box, box: Box, extent: Rect): boolean {
     if (outlineMeets(at, extent)) return true;
     if (at === layer) break;
   }
+  // A block-level replaced box's content is painted with its flow's lines,
+  // in tree order, over the backgrounds and borders of every block in the
+  // flow and over its floats (CSS 2.1 Appendix E, steps 4, 5 and 7): what
+  // comes before it is under it but for its outlines, and what comes after
+  // it is over it by its lines and replaced content alone. Taken whole, the
+  // background of a block a negative margin drew over an iframe kept the
+  // frame from being mounted, and its document was never shown (WPT's CSS2
+  // resizable-iframe-paint-order)
+  const parent = box.parent;
+  const content =
+    box.kind === 'replaced' &&
+    parent !== null &&
+    path.has(parent) &&
+    !box.isFloat &&
+    !box.outOfFlow &&
+    parent.kind !== 'flex' &&
+    !onLine(parent, box);
   const stack: Box[] = [layer];
+  const after: boolean[] = [false];
   while (stack.length) {
     const at = stack.pop()!;
+    const later = after.pop()!;
     if (at === box) continue;
     if (path.has(at)) {
+      let past = false;
       for (const child of at.children) {
-        if (path.has(child) || !apartFromFlow(at, child)) stack.push(child);
+        if (path.has(child)) {
+          stack.push(child);
+          after.push(false);
+          past = true;
+        } else if (!apartFromFlow(at, child)) {
+          stack.push(child);
+          after.push(past);
+        }
       }
       continue;
     }
-    if (inkMeets(at, extent, apartFromFlow)) return true;
+    if (!content) {
+      if (inkMeets(at, extent, apartFromFlow)) return true;
+    } else if (
+      later ? afterContentMeets(at, extent) : outlinesMeet(at, extent)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The kinds of box a flow paints the background of with its blocks'
+ *  (`inFlow`). */
+const FLOW_KINDS: ReadonlySet<string> = new Set([
+  'block',
+  'table',
+  'table-row-group',
+  'table-row',
+  'table-cell',
+  'table-caption',
+]);
+
+/** Whether the outline of a box of a flow, or of anything in its flow,
+ *  meets an extent: all of it a flow paints after its lines (CSS 2.1
+ *  Appendix E, step 10). */
+function outlinesMeet(root: Box, extent: Rect): boolean {
+  const stack: Box[] = [root];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (outlineMeets(at, extent)) return true;
+    for (const child of at.children) {
+      if (!apartFromFlow(at, child)) stack.push(child);
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether what a flow paints of a box after it in tree order is over a
+ * block-level replaced box's content (`flowMeets`): its outlines, its
+ * lines, and the replaced content and anything else in it that is no
+ * in-flow block, taken at its ink; not the background and borders of an
+ * in-flow block, painted with the blocks', nor a float, painted whole with
+ * the floats, both before the lines (CSS 2.1 Appendix E, steps 4 and 5).
+ */
+function afterContentMeets(root: Box, extent: Rect): boolean {
+  const stack: Box[] = [root];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (at.isFloat) continue;
+    const parent = at.parent;
+    const block =
+      parent !== null &&
+      parent.kind !== 'flex' &&
+      !at.outOfFlow &&
+      FLOW_KINDS.has(at.kind);
+    if (!block) {
+      if (inkMeets(at, extent, apartFromFlow)) return true;
+      continue;
+    }
+    if (outlineMeets(at, extent)) return true;
+    // its lines, at its content box and what overflows it
+    if ((at.lines?.length ?? 0) > 0 && meets(inkOf(at), extent)) return true;
+    for (const child of at.children) {
+      if (!apartFromFlow(at, child) && !onLine(at, child)) stack.push(child);
+    }
   }
   return false;
 }

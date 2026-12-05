@@ -36,6 +36,10 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     ['line-height', '-0'],
     ['content', '\'say "hi"\''],
     ['background-image', 'url(http://localhost/a.png)'],
+    // the white space around a `url(`'s string is no part of it (WPT's
+    // css-syntax/url-whitespace-consumption)
+    ['background-image', 'url( "http://localhost/b.png")'],
+    ['background-image', "url('http://localhost/c.png'  )"],
     ['transform', 'translate3d(1.50px, +2px, 0)'],
     ['color', '#0f0'],
     ['grid-row', 'col-1 / 2'],
@@ -56,6 +60,8 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     '0',
     '"say \\"hi\\""',
     'url("http://localhost/a.png")',
+    'url("http://localhost/b.png")',
+    'url("http://localhost/c.png")',
     'translate3d(1.5px, 2px, 0)',
     '#0f0',
     'col-1 / 2',
@@ -524,6 +530,26 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
     'HierarchyRequestError',
     'SyntaxError',
   ]);
+});
+
+test('a list of rules is what CSS Syntax makes of it: no --> before a rule, no rule that reads as a custom property, no nested rule that does not parse', async () => {
+  // WPT's cdc-vs-ident-tokens, custom-property-rule-ambiguity and
+  // invalid-nested-rules: a `-->` where a rule starts was the rule's
+  // selector, a top-level `--x:hover {}` a rule, and a nested rule whose
+  // selector does not parse, or a run of declarations none of which does,
+  // an item of the rule they are in
+  const out = await inPage(
+    '<style id="s">\n-->\n--foo { color: blue; }\n.a { }\n--x:hover { }\n' +
+      '.b { }\n--y:hover { ] }\n.c { .d <:::> {} & .e {} --z:hover { ] } .f { } }' +
+      '</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var r = [];
+     for (var i = 0; i < rules.length; i += 1) r.push(rules[i].selectorText);
+     var c = rules[rules.length - 1].cssRules;
+     for (var j = 0; j < c.length; j += 1) r.push(c[j].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, ['--foo', '.a', '.b', '.c', '& .e']);
 });
 
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {

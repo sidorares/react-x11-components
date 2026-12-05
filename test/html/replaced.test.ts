@@ -3600,6 +3600,39 @@ test('a percentage of a size compresses a control along its line, and a canvas n
   );
 });
 
+test('a percentage width compresses a control in what holds it, and a percentage greatest width does not', async () => {
+  // CSS Sizing 3, 5.2.2, as Chrome, Firefox and Safari have a range: under
+  // a percentage width it has no min-content size, which a grid's `auto`
+  // column took as its natural 129; under `max-width: 50%` it keeps its
+  // size, which it gave up in a box that shrinks to fit it (WPT's
+  // css-sizing range-percent-intrinsic-size-1). Every width is Chromium's.
+  const { node } = await render(
+    '<style>body{margin:0}input{margin:0}' +
+      '.h{display:inline-block;vertical-align:top}' +
+      '.g{display:inline-grid;grid-template-columns:minmax(auto,30px);' +
+      'place-items:start;vertical-align:top}</style>' +
+      '<div id="h0" class="g"><input id="r0" type="range" ' +
+      'style="width:50%;min-width:min-content"></div>' +
+      // in a box too narrow for it, which it shrinks to fit only where it
+      // gives up its size
+      '<div class="h" style="width:30px"><div id="h1" class="h">' +
+      '<input id="r1" type="range" style="max-width:50%"></div></div>' +
+      '<div class="h" style="width:30px"><div id="h2" class="h">' +
+      '<input id="r2" type="range" style="max-width:50%;' +
+      'min-width:min-content"></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [0, 1, 2].map((i) => [boxOf(el, `h${i}`).width, boxOf(el, `r${i}`).width]),
+    [
+      [30, 15],
+      [129, 64.5],
+      [129, 129],
+    ],
+  );
+});
+
 metric(
   'a shape a <use> draws is styled where its copy is, from a sprite outside the drawing too',
   async () => {

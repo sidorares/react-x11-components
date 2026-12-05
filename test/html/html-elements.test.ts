@@ -413,6 +413,24 @@ test('border is a solid border on an image, an object and an image button, as wi
   assert.strictEqual(border('e'), '0px none', 'nor an embed');
 });
 
+test("a popover attribute hides an HTML element and nothing of another language's", async () => {
+  // HTML's sheet is in HTML's namespace (15.2), so its `[popover]` rules
+  // reach no SVG or MathML element (WPT popover-and-svg): an `<svg>` with
+  // the attribute is drawn where it is, and a `<div>` with it is hidden
+  const { node } = await render(
+    '<div id="d" popover>x</div>' +
+      '<svg id="s" popover width="10" height="10"></svg>' +
+      '<math id="m" popover><mi>x</mi></math>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('d').display, 'none');
+  assert.strictEqual(style('d').position, 'fixed');
+  assert.notStrictEqual(style('s').display, 'none', 'an svg is drawn');
+  assert.strictEqual(style('s').position, 'static');
+  assert.notStrictEqual(style('m').display, 'none', 'and a formula');
+});
+
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
   // HTML 15.3.3 and 15.3.8: the indents are lengths, not ems. At 2.5em, a
   // list in a 10px sidebar was indented 25px, and one in a 20px article 50

@@ -14359,6 +14359,80 @@ test('a response resolves at its headers and its body arrives as the network han
   assert.deepEqual(letGo.sort(), ['cancel', 'hang']);
 });
 
+test('a body method of a response an abort errored rejects before the next microtask, the bytes made into what it gives in the same steps', async () => {
+  // Fetch 5, "consume body"; WPT's fetch/api/abort/general and
+  // serviceworker-intercepted: arrayBuffer(), blob(), formData() and json()
+  // converted in a `then` after the read, and rejected a microtask late
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var log = [];' +
+      '(async function () {' +
+      '  for (var m of ["arrayBuffer", "blob", "bytes", "formData", "json", "text"]) {' +
+      '    var c = new AbortController();' +
+      '    var res = await fetch("hang", { signal: c.signal });' +
+      '    c.abort();' +
+      '    var order = [];' +
+      '    var p = res[m]();' +
+      '    await Promise.all([p.catch(function (e) { order.push(e.name); }),' +
+      '      Promise.resolve().then(function () { order.push("next"); })]);' +
+      '    log.push(m + " " + order.join(","));' +
+      '  }' +
+      '  var ok = await fetch("whole");' +
+      '  log.push("json " + (await ok.json()).a);' +
+      '  try { await (await fetch("whole-bad")).json(); } catch (e) { log.push("bad " + e.name); }' +
+      '  document.getElementById("out").textContent = log.join("|");' +
+      '})();' +
+      '</script>',
+    {
+      answer: (request) => {
+        const name = new URL(request.url).pathname.split('/').pop()!;
+        const bytes = new TextEncoder().encode(
+          name === 'whole' ? '{"a":1}' : name === 'whole-bad' ? '{' : 'one',
+        );
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+          chunks: {
+            [Symbol.asyncIterator]() {
+              let step = 0;
+              return {
+                async next(): Promise<IteratorResult<Uint8Array>> {
+                  step += 1;
+                  if (step === 1) return { done: false, value: bytes };
+                  // the rest of a body that hangs never comes
+                  if (name === 'hang') await new Promise(() => {});
+                  return { done: true, value: undefined };
+                },
+                async return(): Promise<IteratorResult<Uint8Array>> {
+                  return { done: true, value: undefined };
+                },
+              };
+            },
+          },
+        };
+      },
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t.includes('bad'));
+  assert.equal(
+    text,
+    [
+      'arrayBuffer AbortError,next',
+      'blob AbortError,next',
+      'bytes AbortError,next',
+      'formData AbortError,next',
+      'json AbortError,next',
+      'text AbortError,next',
+      'json 1',
+      'bad SyntaxError',
+    ].join('|'),
+  );
+});
+
 test('indexedDB keeps a page’s records for the document: stores, keys, indexes, cursors and transactions', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -14856,6 +14930,78 @@ metric(
     await settle();
     await act(() => doc.run('out.textContent = hovered()'));
     assert.equal(doc.text('out'), 'in pop');
+  },
+);
+
+metric(
+  'a press that hides what it goes down on through :active is still told at it',
+  async () => {
+    // WPT's active-display-none-001: `:active` moved first, and the press
+    // was looked for again where the wrapper no longer was, so the page
+    // heard no pointerdown at all
+    const doc = await hosted(
+      `<style>#wrapper{width:100px;height:40px} #wrapper:active{display:none}</style>
+       <div id="wrapper"><button id="target">press</button></div><p id="out"></p>
+       <script>
+         target.addEventListener('pointerdown', () => {
+           out.textContent = String(wrapper.matches(':active'));
+         });
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('target'))!;
+    const at = {
+      dx: rect.x + 3 - node.abs.width / 2,
+      dy: rect.y + 3 - node.abs.height / 2,
+    };
+    await act(async () => fireEvent.mouseMove(node, at));
+    await act(async () => {
+      fireEvent.mouseDown(node, at);
+      fireEvent.mouseUp(node, at);
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'a press of any button makes what it goes down on :active, and its release lets it go',
+  async () => {
+    // WPT's active-observable: only the primary button activated anything,
+    // and the menu a secondary press opens took its release, which left
+    // `:active` on and the page's pointer holding a button: the middle
+    // press after it was told as a move
+    const doc = await hosted(
+      `<div id="box" style="width:100px;height:40px">box</div><p id="out"></p>
+       <script>
+         box.addEventListener('pointerdown', () => {
+           out.textContent += box.matches(':active') + ' ';
+         });
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('box'))!;
+    const at = {
+      dx: rect.x + 5 - node.abs.width / 2,
+      dy: rect.y + 5 - node.abs.height / 2,
+    };
+    await act(async () => fireEvent.mouseMove(node, at));
+    for (const button of [3, 2]) {
+      await act(async () => fireEvent.mouseDown(node, { ...at, button }));
+      await act(async () => fireEvent.mouseUp(node, { ...at, button }));
+    }
+    assert.equal(
+      await settled(doc, 'out', (t) => t.split(' ').length > 2),
+      'true true ',
+      doc.logs.join('\n'),
+    );
+    await act(() => doc.run('out.textContent = box.matches(":active")'));
+    assert.equal(doc.text('out'), 'false');
   },
 );
 
