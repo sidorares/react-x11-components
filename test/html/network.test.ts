@@ -756,6 +756,51 @@ test("a page's request is answered from a response kept for another query where 
   assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
 });
 
+test("a page's request for one range of a complete response kept fresh is answered from it as a 206, and any other range goes to the server", async (t) => {
+  // RFC 9111, 3.3, as Chrome answers it; WPT's fetch/http-cache/partial:
+  // the whole response was answered, a 200, to a request for two bytes
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.range ?? '-'}`);
+    res.writeHead(200, { 'cache-control': 'max-age=3600' });
+    res.end('0123456789A');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${origin}/page`);
+  const get = async (range?: string) => {
+    const response = await fetch(
+      {
+        url: `${origin}/r`,
+        method: 'GET',
+        headers: range ? [['Range', range]] : [],
+        body: null,
+        mode: 'cors',
+      },
+      signal,
+    );
+    const header = (name: string) =>
+      response.headers.find(([n]) => n === name)?.[1] ?? '-';
+    return `${response.status} ${response.body} ${header('content-range')} ${header('content-length')}`;
+  };
+  assert.equal(await get(), '200 0123456789A - -');
+  assert.equal(await get('bytes=0-1'), '206 01 bytes 0-1/11 2');
+  assert.equal(await get('bytes=1-'), '206 123456789A bytes 1-10/11 10');
+  assert.equal(await get('bytes=-1'), '206 A bytes 10-10/11 1');
+  assert.equal(await get('bytes=8-50'), '206 89A bytes 8-10/11 3');
+  assert.deepEqual(seen, ['/r -'], 'each from what was kept');
+  // two ranges, and one past its end, are the server's to answer
+  await get('bytes=0-1, 3-4');
+  await get('bytes=50-');
+  assert.deepEqual(seen.slice(1), ['/r bytes=0-1, 3-4', '/r bytes=50-']);
+});
+
 test("a request's Origin is its origin where CORS reads it, none for a GET outside CORS, and null where its referrer policy would send no referrer", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {

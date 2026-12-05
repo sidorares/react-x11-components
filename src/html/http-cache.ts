@@ -196,6 +196,61 @@ export function isFresh(head: HtmlCachedHead, now: number): boolean {
 }
 
 /**
+ * The one range of `length` bytes a request's `Range` asks for (RFC 9110,
+ * 14.1.2): `bytes=first-last`, `bytes=first-` or `bytes=-suffix`, as the
+ * offsets of its first and last byte. Null for anything else — more than
+ * one range, another unit, no `bytes` at all — and for a range the bytes
+ * cannot satisfy, which only the server answers.
+ */
+export function byteRange(
+  header: string,
+  length: number,
+): { first: number; last: number } | null {
+  const match = /^[\t ]*bytes[\t ]*=[\t ]*(\d*)[\t ]*-[\t ]*(\d*)[\t ]*$/i.exec(
+    header,
+  );
+  if (!match) return null;
+  const [, from, to] = match;
+  if (!from) {
+    const suffix = Number(to);
+    if (!to || suffix === 0 || length === 0) return null;
+    return { first: Math.max(0, length - suffix), last: length - 1 };
+  }
+  const first = Number(from);
+  const last = to ? Number(to) : length - 1;
+  if (first >= length || last < first) return null;
+  return { first, last: Math.min(last, length - 1) };
+}
+
+/**
+ * A complete response kept as the 206 of one range of it (RFC 9110, 15.3.7,
+ * and RFC 9111, 3.3, which lets a cache answer a range from what it has):
+ * those bytes, with a `Content-Range` saying where they are in all of it
+ * and a `Content-Length` of their own.
+ */
+export function rangeOfKept(
+  kept: HtmlCachedResponse,
+  range: { first: number; last: number },
+): HtmlCachedResponse {
+  return {
+    ...kept,
+    status: 206,
+    statusText: 'Partial Content',
+    headers: [
+      ...kept.headers.filter(
+        ([name]) => !/^content-(?:length|range)$/i.test(name),
+      ),
+      [
+        'content-range',
+        `bytes ${range.first}-${range.last}/${kept.bytes.length}`,
+      ],
+      ['content-length', String(range.last - range.first + 1)],
+    ],
+    bytes: kept.bytes.subarray(range.first, range.last + 1),
+  };
+}
+
+/**
  * Whether a kept response may answer a request with these header fields
  * without asking the server (RFC 9111, 4.2 and 5.2.1): fresh, and as fresh
  * as the request's own `Cache-Control` asks — no older than its `max-age`,
