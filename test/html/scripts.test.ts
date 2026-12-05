@@ -165,11 +165,12 @@ async function hosted(
       | Promise<string>
       | ((type?: ValueModule) => LoadedScript | null)
     >;
-    /** What the network answers, and the signal that aborts the request. */
+    /** What the network answers, and the signal that aborts the request:
+     *  at once, or later. */
     answer?: (
       request: FetchRequest,
       signal?: { readonly aborted: boolean },
-    ) => FetchResponse | null;
+    ) => FetchResponse | null | Promise<FetchResponse | null>;
     sheets?: Record<string, string>;
     held?: HeldSheets;
     videos?: boolean;
@@ -247,7 +248,9 @@ async function hosted(
     title: () => {},
     fetch: async (request, signal) => {
       out.fetched.push(request);
-      const response = options.answer?.(request, signal);
+      // a late answer waited for, and one at once taking no more turns
+      const answered = options.answer?.(request, signal);
+      const response = answered instanceof Promise ? await answered : answered;
       if (!response) throw new Error('no answer');
       return response;
     },
@@ -3732,6 +3735,53 @@ test('a keepalive request a page makes as it goes outlives it, and one that is n
   );
 });
 
+test("a frame's initial about:blank hears unload as its page goes, and a keepalive request it sends then follows its redirects after the page is gone", async () => {
+  // HTML 7.4.2.4; WPT's fetch/api/redirect/redirect-keepalive, [new
+  // window][unload]: a frame a script made, still at its initial
+  // about:blank, was passed over as its page unloaded, so its unload
+  // handler's keepalive request was never sent
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<body><script>' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'f.contentWindow.addEventListener("unload", function () {' +
+      '  f.contentWindow.fetch("first", { keepalive: true, headers: { foo: "bar" } });' +
+      '});' +
+      '</script></body>',
+    {
+      answer: async (request) => {
+        const path = new URL(request.url).pathname;
+        asked.push(`${request.method} ${path}`);
+        if (path.endsWith('/first')) {
+          await new Promise((r) => setTimeout(r, 50));
+          return {
+            url: request.url,
+            status: 302,
+            statusText: 'Found',
+            redirected: false,
+            headers: [['location', 'second']],
+            body: '',
+          };
+        }
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+        };
+      },
+    },
+  );
+  await doc.result.unmount();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(
+    asked.filter((a) => !a.startsWith('OPTIONS')),
+    ['GET /dir/first', 'GET /dir/second'],
+  );
+});
+
 // where the engine could turn JSPI on: Node 24's V8 and later, and not
 // Bun's JavaScriptCore or Node 20's and 22's V8, which have only an
 // earlier proposal
@@ -3997,6 +4047,58 @@ test('a request is sent with its method in the case the page wrote it, but for t
   assert.deepEqual(
     doc.fetched.map((r) => r.method),
     ['xUNIcorn', 'POST', 'Patch'],
+  );
+});
+
+test('a preflight is kept for the seconds its Access-Control-Max-Age says, and 5 where it says none or is blank', async () => {
+  // Fetch 4.9, "CORS-preflight fetch"; WPT's cors/preflight-cache: a blank
+  // value was read as 0, and the next request preflighted again
+  const ages: Record<string, string | null> = {
+    '/none': null,
+    '/blank': '',
+    '/ten': '10',
+    '/zero': '0',
+    '/negative': '-1',
+  };
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var api = "https://api.example.test";' +
+      'var paths = ["/none", "/blank", "/ten", "/zero", "/negative"];' +
+      '(async function () {' +
+      '  for (var p of paths) for (var i = 0; i < 2; i += 1)' +
+      '    await fetch(api + p, { headers: { "X-K": "k" } });' +
+      "  document.getElementById('out').textContent = 'done';" +
+      '})();' +
+      '</script>',
+    {
+      answer: (request) => {
+        const path = new URL(request.url).pathname;
+        const age = ages[path];
+        return {
+          url: request.url,
+          status: request.method === 'OPTIONS' ? 204 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['access-control-allow-origin', '*'],
+            ['access-control-allow-headers', 'X-K'],
+            ...(age === null || request.method !== 'OPTIONS'
+              ? []
+              : [['access-control-max-age', age] as [string, string]]),
+          ],
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'done');
+  const preflights = (path: string) =>
+    doc.fetched.filter(
+      (r) => r.method === 'OPTIONS' && new URL(r.url).pathname === path,
+    ).length;
+  assert.deepEqual(
+    Object.keys(ages).map((path) => `${path} ${preflights(path)}`),
+    ['/none 1', '/blank 1', '/ten 1', '/zero 2', '/negative 2'],
   );
 });
 

@@ -27000,8 +27000,12 @@ export function installDom(
         }
       }
       const text = given.replace(/\s+/g, ' ');
-      const body = str(call('blockText', blockOf(this._text)) ?? '');
-      replaceRule(this, `${text} { ${body ? `${body} ` : ''}}`);
+      // the block stays as it is written: the rules nested in it are the
+      // rule's as much as its declarations, and go on to be relative to
+      // the new selector (CSS Nesting 1, 3), where a block written back
+      // from its declarations alone lost them
+      const open = blockStart(this._text);
+      replaceRule(this, `${text} ${open < 0 ? '{ }' : this._text.slice(open)}`);
     }
     _style: Any = null;
     get style(): Any {
@@ -51385,6 +51389,12 @@ export function installDom(
     doc: Any,
     target: Any,
     out: [Any, Any][] = [],
+    /** Whether a frame's initial `about:blank` is in it: it is never
+     *  shown, so nothing hides it, but it is unloaded with its page and
+     *  hears `unload` (HTML 7.4.2.4, "unload a document"), which a frame
+     *  a script made and listened to sends a keepalive request from (WPT's
+     *  redirect-keepalive, as Firefox and Safari have it). */
+    initials = false,
   ): [Any, Any][] => {
     out.push([doc, target]);
     for (const frame of Array.from(
@@ -51392,9 +51402,9 @@ export function installDom(
     ) as Any[]) {
       if (crossLinked.has(frame._id) || linkedFrames.has(frame._id)) continue;
       const kept = keptFrameWindows.get(frame);
-      if (!kept || kept.initial || kept.doc._unloaded) continue;
+      if (!kept || (kept.initial && !initials) || kept.doc._unloaded) continue;
       const at = frameTargets.get(kept.doc);
-      if (at) documentTree(kept.doc, at, out);
+      if (at) documentTree(kept.doc, at, out, initials);
     }
     return out;
   };
@@ -51479,7 +51489,7 @@ export function installDom(
   ): void => {
     if (doc._unloaded) return;
     if (!doc._leaveChecked) unloadAllowed(doc, target, false);
-    for (const [d, at] of documentTree(doc, target).reverse()) {
+    for (const [d, at] of documentTree(doc, target, [], true).reverse()) {
       // the document shown in its place is in already, so what the page
       // starts as it hears it goes nowhere, as what it starts as it
       // unloads goes nowhere

@@ -2672,6 +2672,32 @@ test('what is in a stretched or flexed item takes its percentages of its height'
   assert.strictEqual(box('f').height, 50, 'shrunk to its ratio');
 });
 
+test("in a quirks document, the percentage height quirk reaches through auto blocks in a stretched item to the item's height", async () => {
+  // Quirks Mode Standard 3.5: an `auto` block hands a `height: 100%` in it
+  // the height of the first box around it that has one, which here is the
+  // item its row stretches to 50px. The blocks between were laid out before
+  // the stretch, where the item had no height yet, and kept after it, since
+  // their own percentage base was none both times: only the quirk's base
+  // they hand on moved. So the box stayed at its `min-height` (WPT's
+  // css-flexbox/percentage-size-quirks-002), and only with one block
+  // between, whose base moved with the item's, did it come out right.
+  const pct = (wrappers: number) =>
+    '<div style="height:100px"><div style="display:flex">' +
+    '<div>'.repeat(wrappers) +
+    `<div id="p${wrappers}" style="height:100%;min-height:10px;width:50px;` +
+    'display:inline-block;vertical-align:top"></div>' +
+    '<div style="height:50px;width:50px;display:inline-block;' +
+    'vertical-align:top"></div>' +
+    '</div>'.repeat(wrappers) +
+    '</div></div>';
+  const { node } = await render(
+    '<!doctype quirks><style>body{margin:0}</style>' + pct(1) + pct(3),
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'p1').height, 50, 'one block in the item');
+  assert.strictEqual(boxOf(el, 'p3').height, 50, 'three blocks in it');
+});
+
 test("an item's automatic minimum is of its content at the height its row gives it", async () => {
   // CSS Flexbox 9.8: a row of a definite height stretches an item to a
   // height that is definite before anything is measured, so a canvas
@@ -4813,6 +4839,32 @@ test('what the flex properties refuse and calculate lays out as in Chromium: ord
   assert.ok(
     Math.abs(boxOf(el, 'z1').width - 186.67) < 0.01,
     `${boxOf(el, 'z1').width}: the earlier flex, whose grow is twice its neighbour's`,
+  );
+});
+
+test("a flex factor's calculation reads a length in it in the element's units, a container's width among them", async () => {
+  // CSS Values 4, 10.7: `sign(20cqw - 10px)` is a number, of a length that
+  // only the element's container can say. The factors were read from the
+  // text alone, where a `cqw` comes to nothing, so the declaration was
+  // refused: `flex: calc(1 + sign(…)) 1 0` kept `0 1 auto`, and the item
+  // took none of the room (WPT's css-flexbox/parsing/flex-computed). In a
+  // container 100px wide, 20cqw is 20px, the sign 1 and the grow 2.
+  const grow = 'calc(1 + sign(20cqw - 10px))';
+  const { node } = await render(
+    '<style>body{margin:0}' +
+      '.r{display:flex;container-type:inline-size;width:100px;height:10px}' +
+      '.r>div{height:10px}</style>' +
+      `<div class="r"><div id="a" style="flex:${grow} 1 0"></div>` +
+      '<div id="b" style="flex:1 1 0"></div></div>' +
+      `<div class="r"><div id="c" style="flex:1 1 0;flex-grow:${grow}"></div>` +
+      '<div id="d" style="flex:1 1 0"></div></div>',
+  );
+  const el = view(node);
+  const width = (id: string) => Math.round(boxOf(el, id).width * 100) / 100;
+  assert.deepStrictEqual(
+    ['a', 'b', 'c', 'd'].map(width),
+    [66.67, 33.33, 66.67, 33.33],
+    'twice the room of the item beside it, by the shorthand and the longhand',
   );
 });
 
