@@ -11153,6 +11153,31 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   );
 });
 
+test("a label's focus() focuses its control, or itself where it is a focusable area, an inert label's too", async () => {
+  // every engine forwards it (crbug.com/242848, WPT's inert-label-focus)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <label id="l" for="i">for i</label><input id="i">
+     <label id="w"><input id="j">wrapped</label>
+     <label id="t" tabindex="0" for="i">focusable</label>
+     <label id="n">nothing</label><input id="k">
+     <div inert><label id="x" for="i">inert</label></div>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       const r = [];
+       const at = () => document.activeElement.id || document.activeElement.nodeName;
+       $('l').focus(); r.push(at());
+       $('w').focus(); r.push(at());
+       $('t').focus(); r.push(at());
+       $('k').focus(); $('n').focus(); r.push(at());
+       $('k').focus(); $('x').focus(); r.push(at());
+       $('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'i j t k i', doc.logs.join('\n'));
+});
+
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
   // HTMLOrSVGElement: `focus` was HTMLElement's, so a page's generic
   // `el.focus()` threw on every element of a drawing, and `tabIndex` said
