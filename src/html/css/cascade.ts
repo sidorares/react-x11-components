@@ -15022,6 +15022,15 @@ function presentationHints(
     (tag === 'input' &&
       (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
   ) {
+    // an image's, an object's and an image button's border, solid and as
+    // wide as the attribute where it is a number above zero (HTML 15.4.3)
+    if (tag !== 'embed' && tag !== 'marquee') {
+      const border = nonNegativeInteger(attr(el, 'border'));
+      if (border) {
+        push('border-width', `${border}px`);
+        push('border-style', 'solid');
+      }
+    }
     // its margins, each a dimension (HTML 15.4.3)
     const hspace = dimensionAttr(attr(el, 'hspace'));
     if (hspace) {

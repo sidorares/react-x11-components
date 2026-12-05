@@ -386,6 +386,33 @@ test('align is image alignment on an image button and an embedded object as on a
   assert.strictEqual(style('center')['vertical-align'], 'middle');
 });
 
+test('border is a solid border on an image, an object and an image button, as wide as a number above zero', async () => {
+  // HTML 15.4.3: the attribute parsed as a non-negative integer, `50%` as
+  // 50, sets each side's width and a solid style where it is above zero
+  // (img_border_percent.xhtml, object_border_pixel.xhtml); zero, what is
+  // no number and another element's set nothing
+  const { node } = await render(
+    '<img id="i" border="50%" width="5" height="5">' +
+      '<img id="z" border="0" width="5" height="5">' +
+      '<img id="n" border="x" width="5" height="5">' +
+      '<object id="o" border="7"></object>' +
+      '<input id="b" type="image" border="+3" alt="x">' +
+      '<input id="t" border="3">' +
+      '<embed id="e" border="3">',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  const border = (id: string) =>
+    `${style(id)['border-top-width']} ${style(id)['border-left-style']}`;
+  assert.strictEqual(border('i'), '50px solid');
+  assert.strictEqual(border('z'), '0px none');
+  assert.strictEqual(border('n'), '0px none');
+  assert.strictEqual(border('o'), '7px solid');
+  assert.strictEqual(border('b'), '3px solid');
+  assert.notStrictEqual(border('t'), '3px solid', 'a text field has none');
+  assert.strictEqual(border('e'), '0px none', 'nor an embed');
+});
+
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
   // HTML 15.3.3 and 15.3.8: the indents are lengths, not ems. At 2.5em, a
   // list in a 10px sidebar was indented 25px, and one in a 20px article 50
