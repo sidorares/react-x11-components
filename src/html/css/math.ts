@@ -1043,6 +1043,18 @@ export function mathAngle(value: string): string | null | undefined {
   return mathAs(ANGLE, value);
 }
 
+/** The same of a length or a percentage of one (a linear or a radial
+ *  gradient's stop). */
+export function mathLengthPercentage(value: string): string | null | undefined {
+  return mathAs(LENGTH_PCT, value);
+}
+
+/** The same of an angle or a percentage of one (a conic gradient's stop,
+ *  CSS Images 4, 3.3). */
+export function mathAnglePercentage(value: string): string | null | undefined {
+  return mathAs({ type: { angle: 1 }, pct: 'angle' }, value);
+}
+
 /** The same of a percentage, which is no length's (`font-width`). */
 export function mathPercentage(value: string): string | null | undefined {
   return mathAs({ type: { percent: 1 }, pct: null, percent: true }, value);

@@ -16,6 +16,9 @@ import {
   waitFor,
 } from 'react-x11/test';
 import { parseColor } from '../../src/html/css/values.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
+import { absoluteImageText } from '../../src/html/css/image-text.js';
+import { backgroundImageText } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -584,6 +587,148 @@ metric(
     assert.ok(!(await red(75, 2)), 'and five down');
   },
 );
+
+test('a gradient reads back as CSSOM writes one, specified and computed', () => {
+  // CSS Images 4, 3, as Chromium serializes it: the method after the rest
+  // and left out where it is the stops' default, sRGB for legacy colours
+  // and Oklab for any other; a direction's, a shape's and a centre's
+  // defaults left out; a position across then down
+  const specified: [string, string][] = [
+    ['linear-gradient(to bottom, blue, green)', 'linear-gradient(blue, green)'],
+    [
+      'linear-gradient(#0000ff, hwb(120 0 50))',
+      'linear-gradient(rgb(0, 0, 255), rgb(0, 128, 0))',
+    ],
+    [
+      'linear-gradient(in lab 30deg, red, blue)',
+      'linear-gradient(30deg in lab, red, blue)',
+    ],
+    [
+      'linear-gradient(in srgb to top left, red, 50%, blue)',
+      'linear-gradient(to left top, red, 50%, blue)',
+    ],
+    [
+      'linear-gradient(in oklab, color(srgb 1 0 0), blue)',
+      'linear-gradient(color(srgb 1 0 0), blue)',
+    ],
+    [
+      'linear-gradient(in oklab, red, blue)',
+      'linear-gradient(in oklab, red, blue)',
+    ],
+    ['linear-gradient(red 0, blue)', 'linear-gradient(red 0px, blue)'],
+    [
+      'radial-gradient(50px in hsl shorter hue, red, blue)',
+      'radial-gradient(50px in hsl, red, blue)',
+    ],
+    [
+      'radial-gradient(in xyz ellipse 50% 40em, red, blue)',
+      'radial-gradient(50% 40em in xyz-d65, red, blue)',
+    ],
+    [
+      'radial-gradient(ellipse farthest-corner at center, blue, green)',
+      'radial-gradient(blue, green)',
+    ],
+    [
+      'radial-gradient(circle farthest-corner, red, blue)',
+      'radial-gradient(circle, red, blue)',
+    ],
+    [
+      'radial-gradient(circle 10px, red, blue)',
+      'radial-gradient(10px, red, blue)',
+    ],
+    [
+      'radial-gradient(circle closest-side at top left, red, blue)',
+      'radial-gradient(circle closest-side at left top, red, blue)',
+    ],
+    [
+      'radial-gradient(at bottom 10% right 20%, red, blue)',
+      'radial-gradient(at right 20% bottom 10%, red, blue)',
+    ],
+    ['conic-gradient(at center, blue, green)', 'conic-gradient(blue, green)'],
+    [
+      'conic-gradient(red calc(0deg + 100%), blue)',
+      'conic-gradient(red calc(100% + 0deg), blue)',
+    ],
+    [
+      "-webkit-image-set('a.png' 1x, url(b.png) calc(96dpi * 2))",
+      'image-set(url("a.png") 1x, url(b.png) calc(2dppx))',
+    ],
+    [
+      'image-set(url(a.png), url(b.png) 2x)',
+      'image-set(url(a.png) 1x, url(b.png) 2x)',
+    ],
+    ['cross-fade( 1% red, green)', 'cross-fade(red 1%, green)'],
+  ];
+  assert.deepStrictEqual(
+    specified.map(([v]) => [v, specifiedValue('background-image', v)]),
+    specified,
+  );
+  const computed: [string, string][] = [
+    [
+      'linear-gradient(in lab to right bottom, red, blue)',
+      'linear-gradient(to right bottom in lab, rgb(255, 0, 0), rgb(0, 0, 255))',
+    ],
+    [
+      'linear-gradient(red 0, blue 1in)',
+      'linear-gradient(rgb(255, 0, 0) 0px, rgb(0, 0, 255) 96px)',
+    ],
+    [
+      'radial-gradient(at bottom 10% right 20%, red, blue)',
+      'radial-gradient(at 80% 90%, rgb(255, 0, 0), rgb(0, 0, 255))',
+    ],
+    [
+      'radial-gradient(10px 10px at center, red, blue)',
+      'radial-gradient(10px 10px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    ],
+    [
+      'radial-gradient(circle -10px at 20px 30px, red, blue)',
+      'radial-gradient(0px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    ],
+    [
+      'conic-gradient(at right 10px top 20px, red, blue)',
+      'conic-gradient(at calc(100% - 10px) 20px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    ],
+    [
+      'conic-gradient(from 0deg at 50% 50%, red 0deg, gold 1turn)',
+      'conic-gradient(rgb(255, 0, 0) 0deg, rgb(255, 215, 0) 360deg)',
+    ],
+    [
+      "-webkit-image-set(url(a.png) type('image/png'))",
+      'image-set(url("a.png") 1dppx type("image/png"))',
+    ],
+  ];
+  assert.deepStrictEqual(
+    computed.map(([v]) => [v, backgroundImageText(v)]),
+    computed,
+  );
+  // what a gradient's stops are positioned by is of their type, and a lone
+  // stop is a colour
+  for (const v of [
+    'linear-gradient(top)',
+    'linear-gradient(red calc(50% + 30deg), blue)',
+    'conic-gradient(from calc(50% + 30deg), red, blue)',
+    'conic-gradient(red calc(50% + 0), blue)',
+    'cross-fade(calc(1% + 1px) red, green)',
+  ]) {
+    assert.strictEqual(specifiedValue('background-image', v), null, v);
+  }
+});
+
+test('a gradient computes its relative lengths to CSS pixels, at any display scale', () => {
+  // only the cascade knows what an em is, so it is resolved there, and the
+  // rest of the computed value as it is read (`absoluteImageText`)
+  const ctx = { em: 80, rem: 32, vw: 2000, vh: 1000, scale: 2 };
+  const text = absoluteImageText(
+    'radial-gradient(ellipse 50% 2em at left 10px top calc(1em + 2px), red, blue), url(a1em.png)',
+    ctx,
+  );
+  assert.strictEqual(
+    backgroundImageText(text),
+    'radial-gradient(50% 80px at 10px 42px, rgb(255, 0, 0), rgb(0, 0, 255)), url("a1em.png")',
+  );
+  const plain = 'linear-gradient(red 10px, blue)';
+  assert.strictEqual(absoluteImageText(plain, ctx), plain, 'none to resolve');
+});
 
 test('a linear gradient is drawn over the colour, across the box', async () => {
   // CSS Images 3: Tailwind 4's `bg-linear-to-r from-… to-…` is written

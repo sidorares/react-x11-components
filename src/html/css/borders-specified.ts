@@ -38,7 +38,7 @@ const num = (n: number): string => {
 
 /** A colour in sRGB's legacy form, as Chrome keeps a hex and an `rgb()`
  *  or an `hsl()` of either syntax: its alpha to the eighth bit. */
-function legacyText(rgba: readonly number[]): string {
+export function legacyText(rgba: readonly number[]): string {
   const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255));
   const a = rgba[3];
   if (a >= 1) return `rgb(${r}, ${g}, ${b})`;

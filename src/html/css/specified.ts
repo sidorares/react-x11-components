@@ -47,6 +47,8 @@ import {
 } from './borders-specified.js';
 import { positionAreaText } from './anchor.js';
 import { serializeMath } from './calc-tree.js';
+import { backgroundImageSpecified } from './image-text.js';
+import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
@@ -797,6 +799,26 @@ export function specifiedValue(
     // simplified
     const canonical = contrastColorsText(value);
     if (canonical !== value) return canonical;
+  }
+  // `background-image`'s gradients and `image-set()`s in their canonical
+  // forms (`image-text.ts`), where the cascade takes it
+  if (name === 'background-image' || name === 'border-image-source') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    // a gradient's grammar is read here too, where the cascade's probe
+    // reads no math function in one (`unreadValue`)
+    if (
+      notAColour(name, word) ||
+      cascadeTakes(name, word) === false ||
+      splitCommas(word).some(
+        (layer) =>
+          gradientSyntax(layer.trim()) === false ||
+          crossFadeSyntax(layer.trim()) === false,
+      )
+    ) {
+      return null;
+    }
+    return backgroundImageSpecified(word);
   }
   // the background layers' properties (`backgrounds-specified.ts`)
   const layer = backgroundSpecified(name, value);

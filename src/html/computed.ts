@@ -83,6 +83,7 @@ import {
 import { colorFormText, rgbaOf } from './css/color.js';
 import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
 import { closingParen } from './css/vars.js';
+import { gradientText } from './css/image-text.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -696,10 +697,17 @@ function imageText(text: string): string {
       })
       .join(', ')})`;
   }
+  // `-webkit-image-set()` is an alias of `image-set()`, and serializes
+  // as it (CSS Images 4, 2.4)
   if (name === 'image-set' || name === '-webkit-image-set') {
-    return `${name}(${args.map(imageSetOptionText).join(', ')})`;
+    return `image-set(${args.map(imageSetOptionText).join(', ')})`;
   }
   if (GRADIENT.test(name)) {
+    const canonical = gradientText(name, args, {
+      colour: colorText,
+      computed: true,
+    });
+    if (canonical !== null) return canonical;
     // the line a linear gradient runs along by default is left out
     if (
       name.endsWith('linear-gradient') &&
@@ -755,9 +763,20 @@ function imageSetOptionText(option: string): string {
       resolution = `${num(Number(m[1]) * DPPX[m[2].toLowerCase()])}dppx`;
     } else if (calculated !== null) {
       resolution = `${num(calculated)}dppx`;
-    } else types.push(word);
+    } else types.push(typeText(word));
   }
   return [image, resolution, ...types].join(' ');
+}
+
+/** An `image-set()` option's `type()`, its string in double quotes, as
+ *  every string serializes. */
+function typeText(word: string): string {
+  const m = /^type\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*\)$/i.exec(
+    word,
+  );
+  if (!m) return word;
+  const text = m[1] ?? m[2].replace(/\\'/g, "'").replace(/"/g, '\\"');
+  return `type("${text}")`;
 }
 
 /** A part of an image function, a word at a time: a colour computed, a
