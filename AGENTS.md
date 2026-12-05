@@ -4481,6 +4481,16 @@ is serialized from the layers as they were written
 (`backgroundImageText`, `computed.ts`). **Anything new that sets a
 background's layers sets that field too**, or a page reads the image the
 declaration before it set.
+A gradient reads back as CSSOM writes one through one writer,
+`gradientText` (`css/image-text.ts`), for `el.style` and
+`getComputedStyle` alike: the parts before the stops in the grammar's
+order, defaults left out, and the colour interpolation method left out
+where the stops would have it. Only the computed value holds its lengths
+in pixels, and only the cascade knows an `em`, so the field keeps the text
+with its relative lengths resolved (`absoluteImageText`) and the rest is
+worked out as it is read. **Anything new that writes a gradient back goes
+through `gradientText`**, or `el.style` and `getComputedStyle` disagree on
+what one is.
 
 **`zoom` is in every length a style holds, as Blink keeps it.** The
 cascade sees the parent at the element's own zoom (`zoomedBy`) and resolves
