@@ -221,6 +221,13 @@ export interface ControlRect {
    */
   placeholderColor?: string;
   /**
+   * A drop-down `<select>`'s `color`, where its widget is the palette's:
+   * the colour its caption is drawn in where the page set one other than
+   * its field's text (`renderControl`), as a browser draws a select's text
+   * in its `color`.
+   */
+  ink?: string;
+  /**
    * Set on a control in a box fixed to the viewport, or in one that is
    * (`drawnAtViewport`): the document draws that box where the viewport of
    * the pane that scrolls it is, however far the pane has scrolled, and the
@@ -534,6 +541,7 @@ export function controlRectsOf(
         }),
       };
     }
+    if (box.replaced === 'select' && !rect.bare) rect.ink = box.style.color;
     if (
       placeholderOf &&
       (box.replaced === 'input' || box.replaced === 'textarea') &&

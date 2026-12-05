@@ -24575,6 +24575,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.buttonCursor !== q.buttonCursor ||
       p.opacity !== q.opacity ||
       p.placeholderColor !== q.placeholderColor ||
+      p.ink !== q.ink ||
       p.atViewport !== q.atViewport ||
       p.held !== q.held ||
       p.follow?.element !== q.follow?.element ||
