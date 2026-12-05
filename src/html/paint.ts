@@ -677,6 +677,10 @@ export interface PaintOptions {
   /** @internal The box a paint draws nothing after once it is painted,
    *  what is over it being drawn from a surface (`retainedForeground`). */
   hold?: Hold | null;
+  /** @internal A block-level replaced box whose background and borders
+   *  the flow's first pass drew (`blockReplaced`), which its content's
+   *  pass leaves out. */
+  ownPainted?: Box;
   /** @internal Where the surface being painted on is in the window, for
    *  one painted on a surface of its own (`onSurface`). */
   surfaceX?: number;
@@ -6799,7 +6803,9 @@ function paintContent(
   if (visible && box.style.backdropFilter) {
     paintBackdrop(ctx, box, options);
   }
-  if (visible) paintOwnBackground(ctx, box, options);
+  if (visible && options.ownPainted !== box) {
+    paintOwnBackground(ctx, box, options);
+  }
   // `content-visibility: hidden` skips what the box holds, its own
   // background, borders and outline drawn (CSS Containment 2, 4): of a
   // replaced element, its picture, as Blink, Gecko and WebKit leave an
@@ -8983,6 +8989,30 @@ function inFlow(parent: Box, child: Box, options: PaintOptions): boolean {
   }
 }
 
+/**
+ * Whether a child is a block-level replaced box of its parent's flow, whose
+ * background and borders are painted with the blocks' and whose content is
+ * painted with the lines, over every block background (CSS 2.1 Appendix E,
+ * steps 4 and 7). Painted whole at the lines' turn, an iframe's background
+ * covered the block after it that a negative margin drew up over it, where
+ * Chrome, Firefox and Safari draw that block over the background and under
+ * the frame's document (WPT's CSS2 resizable-iframe-paint-order).
+ */
+function blockReplaced(
+  parent: Box,
+  child: Box,
+  options: PaintOptions,
+): boolean {
+  return (
+    child.kind === 'replaced' &&
+    parent.kind !== 'flex' &&
+    !child.isFloat &&
+    !child.outOfFlow &&
+    !onLine(parent, child) &&
+    !(options.negative && NEGATIVE.has(child))
+  );
+}
+
 /** How opaque a box is drawn: its own `opacity`, a filter's `opacity()`
  *  functions, and the opacity it takes from an inline box it broke in
  *  pieces (`FADED_BLOCKS`). */
@@ -9177,6 +9207,15 @@ function paintFlowBackgrounds(
       }
       continue;
     }
+    if (blockReplaced(box, child, options)) {
+      if (child.style.visibility === 'visible' && intersects(child, options)) {
+        if (pass.pushed < pass.entered.length && drawsOwn(child)) {
+          pushEntered(ctx, options, pass);
+        }
+        paintOwnBackground(ctx, child, options);
+      }
+      continue;
+    }
     if (!inFlow(box, child, options) || !intersects(child, options)) continue;
     if (child.kind === 'table-cell' && COLLAPSED_CELLS.has(child)) continue;
     if (columned.any && child.kind === 'table' && REPEATED.has(child)) {
@@ -9299,7 +9338,13 @@ function paintFlowLines(
       continue;
     }
     if (!inFlow(box, child, options)) {
-      paintBox(ctx, child, options);
+      paintBox(
+        ctx,
+        child,
+        blockReplaced(box, child, options)
+          ? { ...options, ownPainted: child }
+          : options,
+      );
       continue;
     }
     if (!intersects(child, options)) continue;
@@ -13240,17 +13285,109 @@ function flowMeets(layer: Box, box: Box, extent: Rect): boolean {
     if (outlineMeets(at, extent)) return true;
     if (at === layer) break;
   }
+  // A block-level replaced box's content is painted with its flow's lines,
+  // in tree order, over the backgrounds and borders of every block in the
+  // flow and over its floats (CSS 2.1 Appendix E, steps 4, 5 and 7): what
+  // comes before it is under it but for its outlines, and what comes after
+  // it is over it by its lines and replaced content alone. Taken whole, the
+  // background of a block a negative margin drew over an iframe kept the
+  // frame from being mounted, and its document was never shown (WPT's CSS2
+  // resizable-iframe-paint-order)
+  const parent = box.parent;
+  const content =
+    box.kind === 'replaced' &&
+    parent !== null &&
+    path.has(parent) &&
+    !box.isFloat &&
+    !box.outOfFlow &&
+    parent.kind !== 'flex' &&
+    !onLine(parent, box);
   const stack: Box[] = [layer];
+  const after: boolean[] = [false];
   while (stack.length) {
     const at = stack.pop()!;
+    const later = after.pop()!;
     if (at === box) continue;
     if (path.has(at)) {
+      let past = false;
       for (const child of at.children) {
-        if (path.has(child) || !apartFromFlow(at, child)) stack.push(child);
+        if (path.has(child)) {
+          stack.push(child);
+          after.push(false);
+          past = true;
+        } else if (!apartFromFlow(at, child)) {
+          stack.push(child);
+          after.push(past);
+        }
       }
       continue;
     }
-    if (inkMeets(at, extent, apartFromFlow)) return true;
+    if (!content) {
+      if (inkMeets(at, extent, apartFromFlow)) return true;
+    } else if (
+      later ? afterContentMeets(at, extent) : outlinesMeet(at, extent)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The kinds of box a flow paints the background of with its blocks'
+ *  (`inFlow`). */
+const FLOW_KINDS: ReadonlySet<string> = new Set([
+  'block',
+  'table',
+  'table-row-group',
+  'table-row',
+  'table-cell',
+  'table-caption',
+]);
+
+/** Whether the outline of a box of a flow, or of anything in its flow,
+ *  meets an extent: all of it a flow paints after its lines (CSS 2.1
+ *  Appendix E, step 10). */
+function outlinesMeet(root: Box, extent: Rect): boolean {
+  const stack: Box[] = [root];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (outlineMeets(at, extent)) return true;
+    for (const child of at.children) {
+      if (!apartFromFlow(at, child)) stack.push(child);
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether what a flow paints of a box after it in tree order is over a
+ * block-level replaced box's content (`flowMeets`): its outlines, its
+ * lines, and the replaced content and anything else in it that is no
+ * in-flow block, taken at its ink; not the background and borders of an
+ * in-flow block, painted with the blocks', nor a float, painted whole with
+ * the floats, both before the lines (CSS 2.1 Appendix E, steps 4 and 5).
+ */
+function afterContentMeets(root: Box, extent: Rect): boolean {
+  const stack: Box[] = [root];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (at.isFloat) continue;
+    const parent = at.parent;
+    const block =
+      parent !== null &&
+      parent.kind !== 'flex' &&
+      !at.outOfFlow &&
+      FLOW_KINDS.has(at.kind);
+    if (!block) {
+      if (inkMeets(at, extent, apartFromFlow)) return true;
+      continue;
+    }
+    if (outlineMeets(at, extent)) return true;
+    // its lines, at its content box and what overflows it
+    if ((at.lines?.length ?? 0) > 0 && meets(inkOf(at), extent)) return true;
+    for (const child of at.children) {
+      if (!apartFromFlow(at, child) && !onLine(at, child)) stack.push(child);
+    }
   }
   return false;
 }
