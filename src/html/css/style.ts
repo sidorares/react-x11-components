@@ -157,6 +157,7 @@ import {
   parseTriggerScope,
 } from './triggers.js';
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
+import { absoluteImageText } from './image-text.js';
 import {
   viewTransitionClass,
   viewTransitionGroup,
@@ -5148,8 +5149,12 @@ export function applyDeclaration(
       style.backgroundImage = urlImageOf(first);
       style.backgroundGradient = gradientOf(first);
       style.backgroundImages = images.length > 1 ? images : null;
+      // its relative lengths as they compute, which only the cascade knows
+      // (`image-text.ts`)
       const text = value.trim();
-      style.backgroundImageText = /^none$/i.test(text) ? null : text;
+      style.backgroundImageText = /^none$/i.test(text)
+        ? null
+        : absoluteImageText(text, ctx);
       return;
     }
     case 'background-clip':
@@ -8678,7 +8683,7 @@ function readBackgroundLayer(
         if (image === undefined) return null;
         layer.image = urlImageOf(image);
         layer.gradient = gradientOf(image);
-        layer.imageText = part;
+        layer.imageText = absoluteImageText(part, ctx);
       }
       i += 1;
     } else if (v === 'repeat-x' || v === 'repeat-y' || REPEATS.has(v)) {

@@ -10,6 +10,12 @@
 import { parseColor, parseLength, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 import { SYSTEM_COLOR } from './color.js';
+import {
+  mathAngle,
+  mathAnglePercentage,
+  mathLengthPercentage,
+  mathPercentage,
+} from './math.js';
 
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 
@@ -51,19 +57,51 @@ type Answer = boolean | undefined;
 export function gradientSyntax(value: string): Answer {
   const m = GRADIENT.exec(value.trim());
   if (!m) return undefined;
-  if (UNREAD.test(m[3])) return undefined;
   const kind = m[2].toLowerCase() as 'linear' | 'radial' | 'conic';
   const args = splitCommas(m[3]).map((a) => a.trim());
   if (args.some((a) => !a)) return false;
+  if (UNREAD.test(m[3])) return mathOk(kind, args);
   let stops = args;
   if (!stopLike(args[0], kind)) {
     const prelude = preludeOk(kind, splitValue(args[0].toLowerCase()));
     if (prelude !== true) return prelude;
     stops = args.slice(1);
   }
-  if (stops.length < 2) return stops.length ? undefined : false;
+  // one stop is Images 4's and not every browser's yet, but one that is no
+  // stop is nobody's: `linear-gradient(top)`
+  if (stops.length < 2) {
+    if (!stops.length) return false;
+    return stopsOk(stops, kind) === false ? false : undefined;
+  }
   return stopsOk(stops, kind);
 }
+
+/** Of a gradient this does not otherwise read, whether a math function a
+ *  stop or a hint is positioned by, or a conic gradient's `from`, is of the
+ *  type it has to be: a length or a percentage, an angle or a percentage in
+ *  a conic gradient's stops, and an angle after `from` (CSS Images 4, 3).
+ *  False where one is not, undefined otherwise. */
+function mathOk(kind: string, args: readonly string[]): Answer {
+  const at = kind === 'conic' ? mathAnglePercentage : mathLengthPercentage;
+  for (let i = 0; i < args.length; i += 1) {
+    const words = splitValue(args[i]);
+    const lower = words.map((w) => w.toLowerCase());
+    if (i === 0 && kind === 'conic' && lower[0] === 'from') {
+      if (lower[1] && MATH.test(lower[1]) && mathAngle(words[1]) === null) {
+        return false;
+      }
+      continue;
+    }
+    // what comes before the stops, which a stop's colour is not in
+    if (i === 0 && colourAt(lower) < 0) continue;
+    for (const word of words) {
+      if (MATH.test(word) && at(word) === null) return false;
+    }
+  }
+  return undefined;
+}
+
+const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 
 /** Whether an argument starts as a colour stop or a hint does: anything but
  *  the words and lengths a gradient's first argument is made of. */
@@ -277,7 +315,15 @@ function length(word: string): number | null {
 export function crossFadeSyntax(value: string): Answer {
   const m = /^cross-fade\(([\s\S]*)\)$/i.exec(value.trim());
   if (!m) return undefined;
-  if (UNREAD.test(m[1])) return undefined;
+  if (UNREAD.test(m[1])) {
+    // an amount that is a math function is a percentage, or none
+    for (const arg of splitCommas(m[1])) {
+      for (const w of splitValue(arg.trim())) {
+        if (MATH.test(w) && mathPercentage(w) === null) return false;
+      }
+    }
+    return undefined;
+  }
   const args = splitCommas(m[1]).map((a) => a.trim());
   if (!args.length || args.some((a) => !a)) return false;
   for (const arg of args) {
