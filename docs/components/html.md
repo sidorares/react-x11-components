@@ -8878,6 +8878,9 @@ a border image.
 A `conic-gradient()`, repeating or not, is drawn the same way (CSS Images 4,
 3.3): its stops round the centre `at` puts, clockwise from the angle `from`
 gives, worked out a pixel at a time.
+Its `from` angle, a stop's angle and a linear gradient's angle may each be a
+math function, `calc(45deg * 2)`, and one that comes to infinity is the
+largest angle there is (CSS Values 4, 10.9).
 One with no width or no height is its last colour, as Chrome draws it, and one
 whose circle or centre is further off than a context carries is drawn as the
 part of it the box sees.
