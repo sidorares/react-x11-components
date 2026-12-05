@@ -114,7 +114,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
-import { renderedLegend } from './fieldset.js';
+import { LEGEND_PLACE, legendsPlaced, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -6091,8 +6091,17 @@ function alignmentLast(box: Box): number | null {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
   }
+  // a fieldset's is its content's, past the legend its layout placed over
+  // its block-start border, as its first is (`firstBaselineIn`): by a
+  // legend after its content, a fieldset aligned by its last baseline stood
+  // by the legend's line (WPT's css-flexbox flex-align-baseline-fieldset-001).
+  // One no layout placed so, in a vertical flow, is in the flow after the
+  // content (`legendToPlace`), and its line is the last
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
-    const found = alignmentLast(box.children[i]);
+    const child = box.children[i];
+    if (child === legend) continue;
+    const found = alignmentLast(child);
     if (found !== null) return heldIn(box, found);
   }
   return null;

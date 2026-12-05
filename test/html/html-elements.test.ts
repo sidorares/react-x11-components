@@ -168,6 +168,26 @@ test("a fieldset's first baseline is its content's, past its legend", async () =
   assert.strictEqual(y('first'), y('content'));
 });
 
+test("a fieldset's last baseline is its content's, past a legend after it", async () => {
+  // as its first baseline is: a legend after the content is still laid out
+  // over the block-start border, and is no part of the content. Aligned by
+  // its last baseline, a fieldset stood by its legend's line, the
+  // content's last line below where every engine has it (WPT's
+  // css-flexbox flex-align-baseline-fieldset-001)
+  const { node } = await render(
+    '<style>body{margin:0;font:16px/20px sans-serif}' +
+      'fieldset{margin:0;padding:0;border:0}legend{padding:0}</style>' +
+      '<div style="display:flex;align-items:last baseline">' +
+      '<div id="beside">beside</div>' +
+      '<fieldset id="set"><div>first</div><div id="content">content</div>' +
+      '<legend id="legend">legend</legend></fieldset></div>',
+  );
+  const el = view(node);
+  const y = (id: string) => boxOf(el, id).y;
+  assert.strictEqual(y('beside'), y('content'), 'level with its last line');
+  assert.strictEqual(y('legend'), 0, 'the legend at the top');
+});
+
 test("a fieldset's rendered legend is in the room its block-start border takes, its border box centred over the border", async () => {
   // HTML 15.3.13: the first `<legend>` child that neither floats nor is
   // absolutely positioned, whatever comes before it, is laid out over the
@@ -364,6 +384,33 @@ test('align is image alignment on an image button and an embedded object as on a
   assert.strictEqual(style('embed').float, 'right');
   assert.strictEqual(style('frame').float, 'left');
   assert.strictEqual(style('center')['vertical-align'], 'middle');
+});
+
+test('border is a solid border on an image, an object and an image button, as wide as a number above zero', async () => {
+  // HTML 15.4.3: the attribute parsed as a non-negative integer, `50%` as
+  // 50, sets each side's width and a solid style where it is above zero
+  // (img_border_percent.xhtml, object_border_pixel.xhtml); zero, what is
+  // no number and another element's set nothing
+  const { node } = await render(
+    '<img id="i" border="50%" width="5" height="5">' +
+      '<img id="z" border="0" width="5" height="5">' +
+      '<img id="n" border="x" width="5" height="5">' +
+      '<object id="o" border="7"></object>' +
+      '<input id="b" type="image" border="+3" alt="x">' +
+      '<input id="t" border="3">' +
+      '<embed id="e" border="3">',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  const border = (id: string) =>
+    `${style(id)['border-top-width']} ${style(id)['border-left-style']}`;
+  assert.strictEqual(border('i'), '50px solid');
+  assert.strictEqual(border('z'), '0px none');
+  assert.strictEqual(border('n'), '0px none');
+  assert.strictEqual(border('o'), '7px solid');
+  assert.strictEqual(border('b'), '3px solid');
+  assert.notStrictEqual(border('t'), '3px solid', 'a text field has none');
+  assert.strictEqual(border('e'), '0px none', 'nor an embed');
 });
 
 test("a list, a definition and a figure are indented the HTML standard's 40px, whatever the size", async () => {
