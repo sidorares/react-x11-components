@@ -4720,6 +4720,52 @@ test('a box sized by its content measures it again where the height its content 
   }
 });
 
+test('a float that shrinks to fit measures its content again where the height its content takes percentages of moves', async () => {
+  // a float `height: 100%` around a canvas `height: 100%` is as wide as the
+  // canvas's ratio makes it of the float's height: measured once, at its
+  // container's 200, it kept that width after the container was 100 tall,
+  // where Chrome, Firefox and Safari have it 100 (WPT's css-sizing/
+  // aspect-ratio-affects-container-width-when-height-changes)
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const source =
+    '<style>body{margin:0}canvas{display:block;height:100%}</style>' +
+    '<div id="c" style="height:200px"><div style="height:100%">' +
+    '<div id="f" style="float:left;height:100%">' +
+    '<canvas id="i" width="1" height="1"></canvas></div></div></div>';
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(
+    h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 440, height: 600, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const widths = () => [boxOf(el, 'f').width, boxOf(el, 'i').width];
+  assert.deepStrictEqual(widths(), [200, 200], 'at 200');
+  const container = findById(el.document, 'c')!;
+  for (const [height, width] of [
+    ['100px', 100],
+    ['150px', 150],
+  ] as const) {
+    container.attribs.style = `height:${height}`;
+    await act(() =>
+      handle!.refresh([
+        { type: 'attributes', target: container, attributeName: 'style' },
+      ]),
+    );
+    await act();
+    assert.deepStrictEqual(widths(), [width, width], height);
+  }
+});
+
 test("a keyword for a limit on a ratio's height is the ratio's height, not the content's", async () => {
   // CSS Sizing 4, 5.1: only `min-height: auto` is the content's size for a
   // box with a ratio. `min-content`, `max-content` and `fit-content` down
