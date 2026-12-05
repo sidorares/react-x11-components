@@ -10376,6 +10376,16 @@ export function installDom(
 
   /** A string a node is given: what a page passes, converted here. */
   const str = (v: Any): string => String(v);
+  /** What CSS's tokenizer reads of a page's text (CSS Syntax 3, 3.3): a
+   *  NULL, and a surrogate that is half of no pair, are U+FFFD, as the
+   *  host's `cssInput` has it. */
+  const cssInputText = (text: string): string =>
+    /[\0\ud800-\udfff]/.test(text)
+      ? text.replace(
+          /\0|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+          '\ufffd',
+        )
+      : text;
 
   /**
    * HTML's "encoding-parse a URL": `input` against `base` as `new URL` has
@@ -26976,7 +26986,7 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = withoutComments(str(v)).trim();
+      const given = withoutComments(cssInputText(str(v))).trim();
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type: outside brackets, where an `An+B`'s
       // `+1` and `0n + 0` are no compound

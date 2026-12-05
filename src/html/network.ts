@@ -74,6 +74,7 @@ import {
 } from './compression-dictionary.js';
 import type { HtmlDownloadRequest, HtmlDownloadSource } from './download.js';
 import {
+  byteRange,
   cacheControl,
   cachedResponse,
   conditionalHeaders,
@@ -83,6 +84,7 @@ import {
   headerOf,
   isFresh,
   memoryHttpCache,
+  rangeOfKept,
   varyMatches,
 } from './http-cache.js';
 import type { HtmlCachedResponse, HtmlHttpCacheStore } from './http-cache.js';
@@ -2772,20 +2774,35 @@ export class HtmlNetwork {
       this._cacheKey(request.url.replace(/\?[^#]*/, ''), page) +
       (request.opaqueOrigin ? ' opaque' : '') +
       (request.credentials === 'omit' ? ' anonymous' : '');
-    const kept =
+    let kept =
       caching && cache !== 'no-store' && cache !== 'reload'
         ? ((await this._pageStored(key, headers)) ??
           (await this._pageVariant(searchless, key, request.url, headers)))
         : null;
     const now = Date.now();
-    if (
+    const servable =
       kept &&
       (cache === 'force-cache' ||
         cache === 'only-if-cached' ||
-        (cache === 'default' && freshFor(kept, now, headers)))
-    ) {
+        (cache === 'default' && freshFor(kept, now, headers)));
+    if (kept && servable && headers.range === undefined) {
       this._dictionaries.registerKept(request.url, kept, headers);
       return this._fromCache(id, request, kept, 'disk');
+    }
+    if (headers.range !== undefined) {
+      // one range of a complete response kept is answered from it, as a
+      // 206 of those bytes (RFC 9111, 3.3), as Chrome answers it; anything
+      // else a range asks of what is kept — a response stale, partial, or a
+      // range it cannot satisfy — goes to the server, and what is kept is
+      // neither revalidated nor changed by its answer
+      const range =
+        kept && servable && kept.status === 200
+          ? byteRange(headers.range, kept.bytes.length)
+          : null;
+      if (kept && range) {
+        return this._fromCache(id, request, rangeOfKept(kept, range), 'disk');
+      }
+      kept = null;
     }
     if (
       kept &&

@@ -255,6 +255,7 @@ import {
   absoluteUrls,
   anPlusBValid,
   blockParts,
+  cssInput,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -2932,6 +2933,7 @@ export function cssRulesOf(
    *  rule and nothing else, refuses (CSSOM 1, "parse a CSS rule"). */
   dropped?: { any: boolean },
 ): string[] {
+  css = cssInput(css);
   const out: string[] = [];
   const n = css.length;
   // the closing bracket of each block open, innermost last
