@@ -19283,9 +19283,11 @@ export class DomHost {
     if (!methods || !allowed) {
       throw failed('Its allowed methods or headers are no list of tokens.');
     }
-    const age = Number(
-      headerOf(response.headers, 'access-control-max-age') ?? 5,
-    );
+    // what it says, or 5 where it says nothing a number is read from — a
+    // blank value too, which `Number` reads as 0 (Fetch 4.9, "CORS-
+    // preflight fetch", step 7.8; WPT's cors/preflight-cache)
+    const said = headerOf(response.headers, 'access-control-max-age')?.trim();
+    const age = said ? Number(said) : 5;
     const entry: PreflightEntry = {
       until:
         Date.now() +
