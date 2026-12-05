@@ -1139,3 +1139,22 @@ metric(
     assert.strictEqual(style.top, after.y);
   },
 );
+
+test('the box a focus told to a page waits in draws nothing to the layers a window lifts', async () => {
+  // A scroll container paints something to core's promotion whatever its
+  // size, and one of no size at the window's corner was over every layer
+  // that reached the corner — a slide's shadow — so with a page's scripts
+  // on, a deck's slides never went on layers.
+  const { node } = await render('<p>x</p>', 400, { onDomEvent: () => true });
+  type Tree = { style?: Record<string, unknown>; children?: Tree[] };
+  let root = node as unknown as Tree & { parent?: Tree };
+  while (root.parent) root = root.parent as typeof root;
+  const holders: Tree[] = [];
+  const walk = (n: Tree): void => {
+    if (n.style?.overflow === 'scroll' && n.style.width === 0) holders.push(n);
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(root);
+  assert.strictEqual(holders.length, 1, 'the key holder');
+  assert.strictEqual(holders[0].style!.opacity, 0);
+});

@@ -328,6 +328,10 @@ export function useFocusStops(options: StopsOptions): Stops {
   // it, and that one has nothing to move. The document's own would be taken
   // to the box, at its top. The root will not do here: core rings what a
   // script focuses, round the whole document, and repaints all of it.
+  // And it says it draws nothing, by its opacity: a scroll container paints
+  // something to core's promotion whatever its size, and at the window's
+  // corner one of no size is over every layer that reaches the corner — a
+  // slide's shadow — so with a page's scripts on, nothing went on a layer.
   const keyHolder = () =>
     hx(
       'box',
@@ -341,6 +345,7 @@ export function useFocusStops(options: StopsOptions): Stops {
           height: 0,
           overflow: 'scroll',
           pointerEvents: 'none',
+          opacity: 0,
         },
       },
       hx('box', {

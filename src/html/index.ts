@@ -1629,6 +1629,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     embedderScheme: props._embedderScheme,
     frameElement: props._frameElement,
     onCssEventsOwed: props._onCssEventsOwed,
+    cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
     onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
     canvasImage: props.canvasImage,
@@ -1881,6 +1882,7 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imagePixels: (element) => nodeRef.current?.imagePixels(element) ?? null,
+    sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
         complete: true,

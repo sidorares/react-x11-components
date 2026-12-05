@@ -543,7 +543,7 @@ test('a facade function stringifies as native code; a page function as its sourc
       'true', // Element.prototype.addEventListener (EventTarget.prototype)
       'true', // localStorage.getItem (Storage.prototype)
       'true', // location.assign (marked from the object behind the getter)
-      'true', // navigator.sendBeacon (an instance's own method)
+      'true', // navigator.sendBeacon (Navigator.prototype)
       'true', // document.fonts.load (FontFaceSet.prototype)
       'true', // …and its accessors
       'true', // Function.prototype.toString itself
@@ -3590,6 +3590,117 @@ test("a keepalive request's quota is held until its body is in, not until its he
   );
 });
 
+test("a frame's window has a navigator of its own, whose beacons are its document's and count against its own quota", async () => {
+  // WPT's beacon tests send each beacon from a frame of their own, a 64 KiB
+  // body in several at once: the frame's window had no `navigator`, and
+  // read through the page's, every frame's beacons would share one quota
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var g = document.createElement("iframe"); document.body.appendChild(g);' +
+      'var n = f.contentWindow.navigator, m = g.contentWindow.navigator;' +
+      'r.push(n !== navigator, n === f.contentWindow.navigator, n !== m,' +
+      '  n instanceof Navigator, n.userAgent === navigator.userAgent);' +
+      'var max = new Uint8Array(65536);' +
+      'r.push(n.sendBeacon("f-max", max), m.sendBeacon("g-max", max),' +
+      '  navigator.sendBeacon("page-max", max));' +
+      // what is left of the frame's quota: nothing, so an empty body goes
+      // and one byte does not
+      'r.push(n.sendBeacon("f-empty", ""), n.sendBeacon("f-x", "x"));' +
+      'f.remove();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'true',
+      'false',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 4);
+  assert.deepEqual(
+    doc.fetched.map((r) => `${r.method} ${new URL(r.url).pathname}`).sort(),
+    [
+      'POST /dir/f-empty',
+      'POST /dir/f-max',
+      'POST /dir/g-max',
+      'POST /dir/page-max',
+    ],
+  );
+});
+
+test("sendBeacon is Navigator's operation, takes no stream, and a beacon a secure page may not send is false", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var d = Object.getOwnPropertyDescriptor(Navigator.prototype, "sendBeacon");' +
+      'r.push(typeof d.value, d.value.length, Object.hasOwn(navigator, "sendBeacon"));' +
+      'try { d.value.call({}, "x"); r.push("no throw"); } catch (e) { r.push(e.name); }' +
+      'try { navigator.sendBeacon("s", new ReadableStream()); r.push("no throw"); }' +
+      ' catch (e) { r.push(e.name); }' +
+      'r.push(navigator.sendBeacon("http://other.test/insecure", "a"));' +
+      'r.push(navigator.sendBeacon("https://other.test/secure", "a"));' +
+      'r.push(navigator.sendBeacon("typed", new Blob(["a"], { type: "application/octet-stream" })));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['access-control-allow-origin', 'https://example.test']],
+        body: '',
+      }),
+    },
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'function',
+      '1',
+      'false',
+      'TypeError',
+      'TypeError',
+      'false',
+      'true',
+      'true',
+    ],
+    doc.logs.join('\n'),
+  );
+  await waitFor(() => doc.fetched.length >= 2);
+  assert.ok(
+    !doc.fetched.some((r) => r.url.startsWith('http:')),
+    'never asked for',
+  );
+  const typed = doc.fetched.find((r) => r.url.endsWith('/typed'));
+  assert.equal(
+    typed?.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1],
+    'application/octet-stream',
+  );
+});
+
 test('a keepalive request a page makes as it goes outlives it, and one that is not keepalive is let go', async () => {
   const signals = new Map<string, { readonly aborted: boolean } | undefined>();
   const doc = await hosted(
@@ -4584,7 +4695,7 @@ test('XMLHttpRequest is fetch with its states, its events and its headers', asyn
         'q=1',
         [
           ['X-Test', 'yes'],
-          ['content-type', 'text/plain;charset=UTF-8'],
+          ['Content-Type', 'text/plain;charset=UTF-8'],
         ],
       ],
     ],
@@ -14784,6 +14895,48 @@ metric(
 );
 
 metric(
+  "what a page's script puts under a still pointer is hovered, though no listener hears the pointer",
+  async () => {
+    // A browser follows a layout under a still pointer with a fake move
+    // (Chrome's MouseEventManager), and `:hover` with it. Asked only where
+    // the page listened for pointer events, the new element went unhovered
+    // until the pointer moved: WPT's scope-hover puts each subtest's element
+    // where the last one was, and the driver's move to the same point is no
+    // motion to the X server.
+    const doc = await hosted(
+      `<style>.a:hover { z-index: 1 } .a { position: relative }</style>
+       <div id="old" class="a" style="width:100px;height:40px">old</div><p id="out"></p>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('old'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: rect.x + 5 - node.abs.width / 2,
+        dy: rect.y + 5 - node.abs.height / 2,
+      }),
+    );
+    await settle();
+    await act(() =>
+      doc.run(`
+        const made = document.createElement('div');
+        made.id = 'made';
+        made.className = 'a';
+        made.style.cssText = 'width:100px;height:40px';
+        old.replaceWith(made);
+        setInterval(() => {
+          out.textContent = getComputedStyle(made).zIndex;
+        }, 20);`),
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t === '1'),
+      '1',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'a submission is planned, and one the same form plans before it runs takes its place',
   async () => {
     // WPT form-double-submit*: HTML's "plan to navigate" replaces a form's
@@ -14907,6 +15060,44 @@ test('a form aimed at three frames in turn navigates each, and a location set af
     't1:/dir/go.html|t2:/dir/go.html|t3:/dir/go.html|t4:/dir/there.html',
     doc.logs.join('\n'),
   );
+});
+
+test('a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update', async () => {
+  // HTML's focus fixup, as every engine has it (WPT's disabled-003)
+  const doc = await hosted(
+    '<fieldset id="fs"><fieldset><input id="a"></fieldset></fieldset>' +
+      '<input id="b"><p id="out"></p><script>' +
+      'var r = [], a = document.getElementById("a"), b = document.getElementById("b");' +
+      'a.addEventListener("blur", function () { r.push("blur"); });' +
+      'requestAnimationFrame(function () { a.focus(); r.push(document.activeElement.id);' +
+      '  document.getElementById("fs").disabled = true;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement.tagName);' +
+      '    b.focus(); b.disabled = true;' +
+      '    requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '      r.push(document.activeElement.tagName);' +
+      '      document.getElementById("out").textContent = r.join(" "); }); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'a blur BODY BODY');
+});
+
+test("an input's list finds its datalist in a tree no document holds", async () => {
+  // HTML 4.10.5.3.10, the first element of its tree with the ID (WPT's
+  // input-list-detached)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var root = document.createElement("div"), i = document.createElement("input");' +
+      'i.setAttribute("list", "s"); var d = document.createElement("datalist"); d.id = "s";' +
+      'var other = document.createElement("datalist"); other.id = "o";' +
+      'root.append(i, d, other);' +
+      'var lone = document.createElement("input"); lone.setAttribute("list", "s");' +
+      'document.getElementById("out").textContent =' +
+      '  [i.list === d, lone.list === null].join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true');
 });
 
 test('a colour well reflects its alpha and its colour space', async () => {
@@ -21483,6 +21674,38 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
     ],
     doc.logs.join('\n'),
   );
+});
+
+test('a page with nothing listening for CSS events is not taken for one that hears them, as its animations start and end', async () => {
+  // Telling the page of an animation made its object, which asked the host
+  // for the element's animations, and a host asked so takes the page for
+  // one that reads them: a deck with no script of its own, run with scripts
+  // on, ran the loops of its hidden slides at every frame.
+  const page = (listen: string) =>
+    '<style>@keyframes k { to { opacity: 0 } } #a { animation: k 40ms linear }</style>' +
+    '<p id="a">a</p><p id="out"></p><script>' +
+    listen +
+    'setTimeout(function () { document.getElementById("out").textContent = "done"; }, 400);' +
+    '</script>';
+  const quiet = await hosted(page(''));
+  await settled(quiet, 'out', (text) => text === 'done');
+  assert.strictEqual(quiet.runner()?.host.cssEventsHeard, false);
+  const heard = await hosted(
+    page(
+      'var ends = 0; document.getElementById("a").addEventListener("animationend", function () { ends++; });',
+    ),
+  );
+  await settled(heard, 'out', (text) => text === 'done');
+  assert.strictEqual(heard.runner()?.host.cssEventsHeard, true);
+  // and a handler the markup gives an element is a listener
+  const marked = await hosted(
+    page('').replace(
+      '<p id="a">',
+      '<p id="a" onanimationend="window.ended = true">',
+    ),
+  );
+  await settled(marked, 'out', (text) => text === 'done');
+  assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
 });
 
 test('a CSS animation tells the page as it starts, goes round, ends and is cancelled, and follows what a page does to it', async () => {

@@ -8,9 +8,9 @@ import { animationClock } from '../../src/html/node.js';
 import type { Box } from '../../src/html/layout/boxes.js';
 import { holdClock } from '../held-clock.js';
 import { parseColor } from '../../src/html/css/values.js';
-import { setModal } from '../../src/html/dom.js';
+import { setModal, shadowRootOf } from '../../src/html/dom.js';
 import { isInert } from '../../src/html/focus.js';
-import type { HtmlViewNode } from '../../src/html/index.js';
+import type { Element, HtmlViewNode } from '../../src/html/index.js';
 import {
   FONTS,
   boxOf,
@@ -873,6 +873,32 @@ test("an element in no top layer still reads a ::backdrop's computed style, inhe
     'its own rule',
   );
   assert.strictEqual(backdrop.position, 'fixed', "and the UA sheet's");
+});
+
+test('a ::backdrop is tree-abiding: a rule may style it after ::slotted() and after ::part()', async () => {
+  const { node } = await render(
+    '<div><template shadowrootmode="open">' +
+      '<style>::slotted(dialog)::backdrop{background-color:rgb(0,128,0)}</style>' +
+      '<slot></slot></template><dialog id="slotted"></dialog></div>' +
+      '<style>#host::part(p)::backdrop{background-color:rgb(0,0,255)}</style>' +
+      '<div id="host"><template shadowrootmode="open">' +
+      '<dialog part="p"></dialog></template></div>',
+  );
+  const el = view(node);
+  const slotted = findById(el.document, 'slotted')!;
+  assert.strictEqual(
+    el.computedStyle(slotted, 'backdrop')?.['background-color'],
+    'rgb(0, 128, 0)',
+    "the slot's tree's rule",
+  );
+  const part = shadowRootOf(findById(el.document, 'host')!)!.children.find(
+    (c) => (c as Element).name === 'dialog',
+  ) as Element;
+  assert.strictEqual(
+    el.computedStyle(part, 'backdrop')?.['background-color'],
+    'rgb(0, 0, 255)',
+    "the host's tree's rule",
+  );
 });
 
 test('a modal dialog blocks the rest of the document: its controls get no widget, and none of it takes the focus', async () => {
