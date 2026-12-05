@@ -47,7 +47,10 @@ import {
 } from './borders-specified.js';
 import { positionAreaText } from './anchor.js';
 import { serializeMath } from './calc-tree.js';
-import { backgroundImageSpecified } from './image-text.js';
+import {
+  backgroundImageSpecified,
+  imageSetResolutionsOk,
+} from './image-text.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
@@ -813,7 +816,8 @@ export function specifiedValue(
       splitCommas(word).some(
         (layer) =>
           gradientSyntax(layer.trim()) === false ||
-          crossFadeSyntax(layer.trim()) === false,
+          crossFadeSyntax(layer.trim()) === false ||
+          !imageSetResolutionsOk(layer.trim()),
       )
     ) {
       return null;

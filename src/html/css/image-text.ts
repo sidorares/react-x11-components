@@ -565,6 +565,22 @@ function fadeText(arg: string): string {
   return [text, ...amounts].join(' ');
 }
 
+/** Whether an `image-set()`'s options' resolutions that are math
+ *  functions come to resolutions: `calc(3 * 4)` is a number, and the
+ *  declaration goes (CSS Images 4, 2.4). True of any other image. */
+export function imageSetResolutionsOk(text: string): boolean {
+  const open = text.indexOf('(');
+  if (open <= 0 || !/^(?:-webkit-)?image-set\(/i.test(text)) return true;
+  for (const option of splitCommas(text.slice(open + 1, -1))) {
+    for (const word of splitValue(option.trim()).slice(1)) {
+      if (MATH.test(word) && specifiedMath('image-resolution', word) === null) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** `background-image` as `el.style` keeps it, a layer at a time
  *  (`imageSpecified`). */
 export function backgroundImageSpecified(value: string): string {

@@ -709,6 +709,7 @@ test('a gradient reads back as CSSOM writes one, specified and computed', () => 
     'conic-gradient(from calc(50% + 30deg), red, blue)',
     'conic-gradient(red calc(50% + 0), blue)',
     'cross-fade(calc(1% + 1px) red, green)',
+    'image-set(url(a.png) calc(3 * 4))',
   ]) {
     assert.strictEqual(specifiedValue('background-image', v), null, v);
   }
