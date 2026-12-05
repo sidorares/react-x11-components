@@ -8138,7 +8138,11 @@ hovered after the paint that draws it, once nothing has scrolled for
 `UNDER_REST_MS` (`ScriptRunner._askUnder`, `DomHost.askUnder`), whether or
 not the page listens for pointer events, as a browser's fake move follows
 a layout: a move to the point the pointer is at is no motion to the X
-server, and nothing else asks. `pointerCompounds` is where a selector is read for what
+server, and nothing else asks. A move over what the document draws moves
+`:hover` in `<Html>`'s capture phase, before the page hears it
+(`pointerMoved`), and its default action finds it done: a browser's hover
+state is new by the time it dispatches `mouseover`, and a page's listener
+read the style of before. `pointerCompounds` is where a selector is read for what
 a hover in it can reach; Tailwind 4 writes `:hover` inside `:is()` and
 `:where()` as a matter of course, so "nested" there means a function it
 cannot read a selector list in, and nothing more. A compound that leads
