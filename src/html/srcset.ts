@@ -701,6 +701,39 @@ export class ImageSources {
     return chosen?.url ?? null;
   }
 
+  /**
+   * The image a `<link rel=preload as=image>` with an `imagesrcset` asks for
+   * (HTML 4.6.7.12): its candidates, its `href` among them as `1x` where the
+   * set sizes nothing by width and has no `1x` (HTML's "create a source
+   * set"), measured by its `imagesizes`, and chosen as an `<img>`'s are.
+   * Null where it chooses nothing, its `sizes` `auto` included, which no
+   * layout of a link answers.
+   */
+  preloadSource(link: Element, env: SourceEnv): string | null {
+    const read = this.readsHeight;
+    const own = this._srcset(attr(link, 'imagesrcset') ?? '');
+    const href = attr(link, 'href');
+    const set =
+      href && !own.some((c) => c.width !== undefined || (c.density ?? 1) === 1)
+        ? [...own, { url: href }]
+        : own;
+    const sizes = this._sizesOf(attr(link, 'imagesizes'));
+    // nothing is chosen again for a link's sake
+    this.readsHeight = read;
+    const chosen = pick(
+      normalize(
+        set,
+        sourceSize(
+          sizes.filter((s) => s.length !== 'auto'),
+          env,
+          null,
+        ),
+      ),
+      env.scale,
+    );
+    return chosen?.url ?? null;
+  }
+
   /** What an `<img>` chooses between (HTML's "update the source set"): the
    *  first `<source>` that offers a set, or its own, with the `sizes`
    *  that measures it. */
