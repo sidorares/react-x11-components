@@ -797,15 +797,37 @@ export class ResourceStore {
 
   /** A loaded image, for the paint pass: `stored` as its file has it,
    *  without the turn its EXIF orientation asks for, which is what
-   *  `image-orientation: none` draws (CSS Images 3, 5.3). */
+   *  `image-orientation: none` draws (CSS Images 3, 5.3) — but for one of
+   *  another origin's (`_opaque`). */
   image(url: string, stored = false): unknown | null {
     if (!url) return null;
     const entry = this._entries.get(this._key(url));
     if (entry?.state !== 'ready') return null;
     const image = entry.image ?? null;
-    return stored && image && (entry.orientation ?? 1) > 1
+    return stored &&
+      image &&
+      (entry.orientation ?? 1) > 1 &&
+      !this._opaque(entry)
       ? asStored(image, entry.orientation!)
       : image;
+  }
+
+  /**
+   * Whether an image is another origin's that no CORS let through: drawn as
+   * its EXIF orientation turns it whatever `image-orientation` says (CSS
+   * Images 3, 5.3), since how it is stored is no business of a page that
+   * may not read it. By the type its response was given where it has one,
+   * else by every address its way went through, as a canvas is tainted by
+   * it (`DomHost._imageClean`): a `data:` and a `blob:` URL are the page's.
+   */
+  private _opaque(entry: Entry): boolean {
+    const response = entry.response;
+    if (!response) return false;
+    if (response.type) return response.type === 'opaque';
+    const origin = this._origin();
+    return ![...(response.through ?? []), response.url].every(
+      (url) => /^(?:data|blob):/i.test(url) || originOf(url) === origin,
+    );
   }
 
   /** Where a loaded image's response came from, and its type where known:
@@ -844,7 +866,10 @@ export class ResourceStore {
     const size =
       entry && entry.state !== 'failed' ? (entry.size ?? null) : null;
     // on its side as stored, an image is as wide as it is tall turned
-    return stored && size && (entry!.orientation ?? 1) >= 5
+    return stored &&
+      size &&
+      (entry!.orientation ?? 1) >= 5 &&
+      !this._opaque(entry!)
       ? {
           width: size.height,
           height: size.width,

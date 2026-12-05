@@ -672,7 +672,11 @@ ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
 four orientations that turn it a quarter: an `<img>`, generated content, a
-background, a list marker, a border image and a mask image. Not yet: an
+background, a list marker, a border image and a mask image.
+An image of another origin that no CORS let through is the exception: it is
+drawn turned whatever `image-orientation` says, as browsers draw it, since
+how it is stored is no business of a page that may not read it.
+Not yet: an
 EXIF profile a PNG keeps as text, in a `zTXt` chunk, which is not read, so
 such a PNG is as its pixels are either way; and on a backend whose images
 hold no pixels this can read, macOS's among them, a PNG is not turned and

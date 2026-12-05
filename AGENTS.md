@@ -6692,6 +6692,11 @@ closes a way out a DOM binding opens by accident:
   response is opaque once its way leaves the origin, wherever it lands, so
   **a host that follows an image's redirects says them**, as `HtmlNetwork`
   does for every request now and did for a CORS one alone.
+  The same response decides `image-orientation: none` (CSS Images 3, 5.3):
+  an image the page may not read is drawn and sized as its EXIF turns it
+  whatever it says (`ResourceStore._opaque`), so **what decides whether an
+  image is the page's reads its response as `_imageClean` does**, in both
+  places.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
