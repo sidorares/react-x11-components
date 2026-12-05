@@ -4842,6 +4842,32 @@ test('what the flex properties refuse and calculate lays out as in Chromium: ord
   );
 });
 
+test("a flex factor's calculation reads a length in it in the element's units, a container's width among them", async () => {
+  // CSS Values 4, 10.7: `sign(20cqw - 10px)` is a number, of a length that
+  // only the element's container can say. The factors were read from the
+  // text alone, where a `cqw` comes to nothing, so the declaration was
+  // refused: `flex: calc(1 + sign(…)) 1 0` kept `0 1 auto`, and the item
+  // took none of the room (WPT's css-flexbox/parsing/flex-computed). In a
+  // container 100px wide, 20cqw is 20px, the sign 1 and the grow 2.
+  const grow = 'calc(1 + sign(20cqw - 10px))';
+  const { node } = await render(
+    '<style>body{margin:0}' +
+      '.r{display:flex;container-type:inline-size;width:100px;height:10px}' +
+      '.r>div{height:10px}</style>' +
+      `<div class="r"><div id="a" style="flex:${grow} 1 0"></div>` +
+      '<div id="b" style="flex:1 1 0"></div></div>' +
+      `<div class="r"><div id="c" style="flex:1 1 0;flex-grow:${grow}"></div>` +
+      '<div id="d" style="flex:1 1 0"></div></div>',
+  );
+  const el = view(node);
+  const width = (id: string) => Math.round(boxOf(el, id).width * 100) / 100;
+  assert.deepStrictEqual(
+    ['a', 'b', 'c', 'd'].map(width),
+    [66.67, 33.33, 66.67, 33.33],
+    'twice the room of the item beside it, by the shorthand and the longhand',
+  );
+});
+
 test('the one item that may flex in a box that wraps still has its flex base size', async () => {
   // Yoga gives such an item none, where it would fill the box whatever it
   // was, which on lines is where they break: Chrome's
