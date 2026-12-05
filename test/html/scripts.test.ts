@@ -17296,6 +17296,32 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
   );
 });
 
+test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {
+  // DOM 2.9, dispatch, steps 5.5 and 5.9: the button a span is clicked in is
+  // pressed though a listener took the span out of it (WPT's
+  // button-submit-remove-children)
+  const doc = await hosted(
+    '<form id="f" action="javascript:"><button id="b" name="go" value="1">' +
+      '<span id="outer"><span id="inner">submit</span></span></button>' +
+      '<button id="r" type="reset"><span id="rs">reset</span></button>' +
+      '<input id="t" value="kept"></form><p id="out"></p><script>' +
+      'var r = []; var form = document.getElementById("f");' +
+      'form.onsubmit = function (e) { r.push("submit:" + e.submitter.id); e.preventDefault(); };' +
+      'form.onreset = function () { r.push("reset"); };' +
+      'document.getElementById("b").addEventListener("click", function () {' +
+      '  document.getElementById("outer").remove(); });' +
+      'document.getElementById("inner").click();' +
+      'document.getElementById("r").addEventListener("click", function (e) {' +
+      '  e.target.remove(); });' +
+      'document.getElementById("t").value = "typed";' +
+      'document.getElementById("rs").click();' +
+      'r.push(document.getElementById("t").value);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'submit:b|reset|kept');
+});
+
 test('tables, forms and the rest of HTML’s DOM Acid3 reads: rows and sections, controls by name, a submit button’s click', async () => {
   const doc = await hosted(
     '<form id="f" action="javascript:"><input id="i" type="HIDDEN"></form>' +
