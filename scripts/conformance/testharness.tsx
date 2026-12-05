@@ -1781,10 +1781,9 @@ function shots(test: string, a: Uint8ClampedArray, b: Uint8ClampedArray) {
       ] as const) {
         const from = (y * WIDTH + x) * 4;
         const to = (y * WIDTH * 2 + x + dx) * 4;
-        // the context reads back BGRA
-        png.data[to] = image[from + 2];
+        png.data[to] = image[from];
         png.data[to + 1] = image[from + 1];
-        png.data[to + 2] = image[from];
+        png.data[to + 2] = image[from + 2];
         png.data[to + 3] = 255;
       }
     }
