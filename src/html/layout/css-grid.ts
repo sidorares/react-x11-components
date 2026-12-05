@@ -3099,6 +3099,8 @@ export function percentTrack(track: GridTrack): boolean {
 function stretchLimited(box: Box): boolean {
   const style = box.style;
   return (
-    style.minHeightKeyword === 'stretch' || style.maxHeightKeyword === 'stretch'
+    style.heightKeyword === 'stretch' ||
+    style.minHeightKeyword === 'stretch' ||
+    style.maxHeightKeyword === 'stretch'
   );
 }

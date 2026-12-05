@@ -6983,6 +6983,11 @@ export const STRETCHED_ACROSS = new WeakSet<Box>();
  *  (`stretchHeight`): set by the flex layout once the line is sized. */
 export const LINE_HEIGHT = new WeakMap<Box, number>();
 
+/** The width of the line of a column that wraps, which a flex item's
+ *  `min-width` or `max-width` of `stretch` is of: `flex.ts` sets it once
+ *  the lines are sized (`stretchWidthsOnLines`), for the item's layout. */
+export const LINE_WIDTH = new WeakMap<Box, number>();
+
 /**
  * Hand a box's children the height their percentages resolve against —
  * through inline boxes, which are no containing block, to the inline-block
@@ -8222,7 +8227,7 @@ function keywordWidth(
   // containing block (`STRETCH_ROOM`)
   const of =
     keyword === 'stretch'
-      ? (positionedRoom(box) ?? stretchRoom)
+      ? (positionedRoom(box) ?? LINE_WIDTH.get(box) ?? stretchRoom)
       : containingWidth;
   const room = Math.max(0, of - box.marginLeft - box.marginRight);
   const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
