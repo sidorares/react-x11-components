@@ -2649,6 +2649,27 @@ metric(
   },
 );
 
+test('a block an inline box broke around, painted in a layer under its flow, is the inline box under the pointer', async () => {
+  // The inline box's fragment around the block is painted in the flow it
+  // is in, over a block `z-index: -1` painted under that flow: the point
+  // is the link's, as Blink's block-in-inline has it, where it was the
+  // section's, with the layer's order (WPT's
+  // css/CSS2/normal-flow/block-in-inline-hittest-relpos-zindex)
+  const { node } = await render(
+    '<style>body{margin:0}.t{width:100px;height:10px;background:blue}</style>' +
+      '<section id="s1"><a id="a1" href="#"><div id="t1" class="t" ' +
+      'style="position:relative;z-index:-1"></div></a></section>' +
+      '<section id="s2"><a id="a2" href="#"><div id="t2" class="t" ' +
+      'style="position:relative;z-index:1"></div></a></section>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id;
+  assert.strictEqual(at(50, 5), 'a1', 'the link, over the layer under it');
+  assert.strictEqual(at(50, 15), 't2', 'and a layer over it itself');
+});
+
 test('a point in the margin of a block an inline box broke around is the inline box', async () => {
   // The block is in the inline box, which has a fragment around it across
   // the box it is in (CSS 2.1 9.2.1.1, as Blink and Gecko hit it); the

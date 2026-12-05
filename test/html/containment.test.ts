@@ -620,6 +620,30 @@ test('contain: size lays a box out as though it held nothing', async () => {
   assert.deepStrictEqual(size('f'), [80, 40]);
 });
 
+test('a size-contained list box is as tall as its contain-intrinsic-size, and keeps its rows where it has none', async () => {
+  // its rows are its height with no options in it, which the length takes
+  // the place of under size containment, as Blink sizes one
+  const { node } = await render(
+    '<style>select{padding:0;border:1px solid} .c{contain:size}</style>' +
+      '<select id="rows" multiple></select>' +
+      '<select id="both" multiple class="c" ' +
+      'style="contain-intrinsic-size:55px 66px"></select>' +
+      '<select id="across" multiple class="c" ' +
+      'style="contain-intrinsic-size:55px none"></select>' +
+      '<select id="down" multiple size="10" class="c" ' +
+      'style="contain-intrinsic-size:none 66px"></select>' +
+      '<select id="free" multiple size="10" ' +
+      'style="contain-intrinsic-size:none 66px"></select>',
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.ok(height('rows') > 68, 'four rows');
+  assert.strictEqual(height('both'), 68, 'its length, and its border');
+  assert.strictEqual(height('down'), 68, 'whatever its size');
+  assert.strictEqual(height('across'), height('rows'), 'its rows, with none');
+  assert.ok(height('free') > height('rows'), 'and ten rows uncontained');
+});
+
 test('inline-size containment leaves a replaced element nothing across and its own size down', async () => {
   // as Blink, Gecko and WebKit size them (WPT's
   // contain-inline-size-replaced): no natural width and no ratio, its

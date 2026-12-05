@@ -2349,6 +2349,45 @@ test('an element not displayed runs no animation, and asks for no frame', async 
   assert.strictEqual(doc.clock.pending, false);
 });
 
+test('an animation in what draws nothing asks for no frame, but one with something seen in it, one that shows it, and one a page hears do', async (t) => {
+  // A slide deck keeps every slide but one `visibility: hidden`, and its
+  // loops on those had a restyle at every frame, half a core with nothing
+  // on screen moving. Each of the last three can show what moves.
+  const rule =
+    '@keyframes f { from { opacity: 0 } to { opacity: 1 } }' +
+    '@keyframes v { from { visibility: hidden } to { visibility: visible } }';
+  const none = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '#b { visibility: hidden } #c { animation: f 1s infinite }</style>' +
+      '<p id="a">x</p><div id="b"><p id="c">x</p></div>',
+  );
+  assert.strictEqual(none.clock.pending, false, 'nothing seen moves');
+  cleanup();
+  const seen = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '#a b { visibility: visible }</style><p id="a">x <b>y</b></p>',
+  );
+  assert.strictEqual(seen.clock.pending, true, 'what it holds is seen');
+  cleanup();
+  const shows = await running(
+    t,
+    `<style>${rule}#a { animation: v 1s infinite; visibility: hidden }` +
+      '</style><p id="a">x</p>',
+  );
+  assert.strictEqual(shows.clock.pending, true, 'it animates visibility');
+  cleanup();
+  const heard = await running(
+    t,
+    `<style>${rule}#a { animation: f 1s infinite; visibility: hidden }` +
+      '</style><p id="a">x</p>',
+    400,
+    (source, width) => render(source, width, { _cssEventsHeard: () => true }),
+  );
+  assert.strictEqual(heard.clock.pending, true, 'a page hears its events');
+});
+
 test('a document drawn at rest asks for no frame', async (t) => {
   const clock = holdClock(t, animationClock);
   const { node } = await render(
@@ -3613,6 +3652,90 @@ test('an element that animates inside a lifted one paints the lifted one’s lay
   );
 });
 
+test('a `::before` whose animation no layer carries, inside a lifted element, is a layer of its own in its element’s: its frames are the document’s clock’s, and paint its layer again and not its element’s', async (t) => {
+  // A deck's slide coming in grows a progress bar 6px tall across its
+  // top, a `background-size` in its `::before`, and each of the bar's
+  // frames painted the slide's whole raster again.
+  const doc = await running(
+    t,
+    '<style>@keyframes pulse { from { opacity: 1 } to { opacity: .6 } }' +
+      '@keyframes grow { from { background-size: 0 100% } }' +
+      'body { margin: 0 } #card { position: relative; width: 200px;' +
+      ' height: 80px; background: blue;' +
+      ' animation: pulse 1s infinite alternate }' +
+      '#card::before { content: ""; position: absolute; left: 10px;' +
+      ' top: 10px; width: 100px; height: 6px; background-color: grey;' +
+      ' background-image: linear-gradient(red, red);' +
+      ' background-repeat: no-repeat; background-size: 100% 100%;' +
+      ' animation: grow 1s linear }</style>' +
+      '<div id="card"></div>',
+  );
+  const sprites = doc.el.sprites()!;
+  assert.strictEqual(sprites.length, 2);
+  const [card, bar] = sprites;
+  assert.strictEqual(bar.parent, card.key, 'in the card’s layer');
+  assert.deepStrictEqual(bar.animations, [], 'none of its own');
+  doc.el.spritesLifted(new Set([card.key, bar.key]));
+  const before = () =>
+    (
+      boxOf(doc.el, 'card').children.find(
+        (box) => (box as LaidBox & { pseudo?: string }).pseudo === 'before',
+      ) as unknown as { style: ComputedStyle }
+    ).style;
+  const was = JSON.stringify(before().backgroundSize);
+  assert.strictEqual(doc.clock.pending, true, 'its frames are the clock’s');
+  await doc.at(160);
+  assert.notStrictEqual(
+    JSON.stringify(before().backgroundSize),
+    was,
+    'the bar grew',
+  );
+  const [cardAgain, barAgain] = doc.el.sprites()!;
+  assert.strictEqual(barAgain.key, bar.key);
+  assert.notStrictEqual(barAgain.version, bar.version, 'the bar painted');
+  assert.strictEqual(cardAgain.version, card.version, 'not the card');
+});
+
+test('a `::before` on a layer of its own in its element’s stays where it is in its element’s layer as the element moves on its own: each of its frames moves the element in the document, and the element’s part is made again from there', async (t) => {
+  // A deck's progress bar jumped about as its slide came in: its frames
+  // restyle the slide, which moves where the document has the slide, and
+  // the bar was placed against where the slide's part had been made.
+  const doc = await running(
+    t,
+    '<style>@keyframes move { from { transform: translateX(0) }' +
+      ' to { transform: translateX(100px) } }' +
+      '@keyframes grow { from { background-size: 0 100% } }' +
+      'body { margin: 0 } #card { position: relative; width: 200px;' +
+      ' height: 80px; background: blue; animation: move 1s linear }' +
+      '#card::before { content: ""; position: absolute; left: 10px;' +
+      ' top: 10px; width: 100px; height: 6px; background-color: grey;' +
+      ' background-image: linear-gradient(red, red);' +
+      ' background-repeat: no-repeat; background-size: 100% 100%;' +
+      ' animation: grow 1s linear }</style>' +
+      '<div id="card"></div>',
+  );
+  const [card, bar] = doc.el.sprites()! as DocumentSprite[];
+  assert.strictEqual(bar.parent, card.key);
+  doc.el.spritesLifted(new Set([card.key, bar.key]));
+  for (const ms of [160, 320]) {
+    await doc.at(ms);
+    const [cardAgain, barAgain] = doc.el.sprites()! as DocumentSprite[];
+    assert.ok(
+      near(barAgain.rect.x, bar.rect.x, 1e-6) &&
+        near(barAgain.rect.y, bar.rect.y, 1e-6),
+      `where it was in the card at ${ms} ms: ` +
+        `${barAgain.rect.x},${barAgain.rect.y} for ${bar.rect.x},${bar.rect.y}`,
+    );
+    assert.strictEqual(cardAgain.version, card.version, 'not painted again');
+    // nor at another fraction of a pixel, which a presenter paints again
+    // for, though it is made again where the document has it
+    assert.deepStrictEqual(
+      [cardAgain.rect, cardAgain.reach, barAgain.rect, barAgain.reach],
+      [card.rect, card.reach, bar.rect, bar.reach],
+    );
+  }
+});
+
 test('an element animating inside one that goes on a layer is offered inside it: in its layer, placed as though it did not move, and left out of its raster where the presenter lifts it', async (t) => {
   // a card that pulses, moved 20px across, and a spinner in it
   const doc = await running(
@@ -4181,6 +4304,24 @@ test('fields between: lengths, integers, a visibility, what cannot be', () => {
   assert.strictEqual(
     interpolateField('display', 'block', 'flex', 0.5),
     undefined,
+  );
+});
+
+test('a visibility of collapse runs to visible as hidden does, and to hidden not at all', () => {
+  const at = (q: number) =>
+    interpolateField('visibility', 'collapse', 'visible', q);
+  assert.strictEqual(at(-1), 'collapse', 'the nearer end, before it');
+  assert.strictEqual(at(0), 'collapse', 'and at it');
+  assert.strictEqual(at(0.1), 'visible', 'visible all the way between');
+  assert.strictEqual(
+    interpolateField('visibility', 'visible', 'collapse', 1),
+    'collapse',
+    'and at the other end',
+  );
+  assert.strictEqual(
+    interpolateField('visibility', 'collapse', 'hidden', 0.5),
+    undefined,
+    'neither end visible: no interpolation',
   );
 });
 

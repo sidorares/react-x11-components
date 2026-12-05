@@ -433,8 +433,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.5.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.5.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.7.2` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.7.2` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -927,6 +927,36 @@ it up. **The floor is a running one and moves often** — every move since
   feature. 2.x leaves the range with it, and `useDismissOnWindowBlur` with
   2.x: core 3 dismisses a grabbing popup when its window loses the keyboard
   (react-x11#1051).
+
+- `^3.7.0` — layer promotion in a `<Frame>` pane (react-x11#1080): a pane
+  runs core's promotion over a bridge that records its layer verbs, and the
+  host makes the layers, so `<Html>`'s parts go on layers in a tab of the
+  browser example as they do in a window. Where it had none, a slide deck's
+  resting loops were painted on the CPU at every frame: in a pane it went
+  from 60 frames a second and 116–120% of a core to none at 1%, with the
+  deck's hidden loops held off (`_drawsNothing`). No seam here changed for
+  it; the floor moves for what a tab is drawn with.
+
+- `^3.7.1` — what draws nothing covers no layer (react-x11#1082): core asked
+  whether a part was overlapped by the ink of everything painted after it,
+  and a deck's hidden slides, `visibility: hidden` all through, covered
+  every slide, so none went on a layer at a change of slide. With it, and
+  with a fade out whose `visibility` jumps once it ends offered as a sprite
+  (`liftOf`'s `jumps`) and a part a frame turns down for a moment keeping
+  its frames (`SpriteOffer.last`), both slides of a change go on layers in a
+  pane: 45–47 frames a second painted on the CPU went to 34–35, p95 from
+  38 ms to 28–30, with no stall leaving the title slide. No seam here
+  changed for it; the floor moves for what a change of slide is drawn with.
+
+- `^3.7.2` — a layer given back comes down in the Core Animation commit
+  that flips the bitmap redrawing it (react-x11#1084): it went in the
+  presenter's own commit, before the window painted, and the whole slide was
+  blank for as long as its repaint took at the end of a change, on some
+  changes and not others. And a reach with no area covers no layer
+  (react-x11#1085): `<Html>`'s key holder, a scroll box of no size at the
+  window's corner, had kept every slide off a layer with a page's scripts
+  on, which its `opacity: 0` (`stops.ts`) also answers. No seam here changed
+  for it; the floor moves for what a change of slide is drawn with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -1796,6 +1826,17 @@ the sheet's place among its tree's own** (`SheetSource.index`,
 whose `source.element` is the first tree's, and read from there the second
 tree's scope was rooted in the first's.
 
+**The document is a root as well, and only a combinator reaches it**
+(`SCOPE_DOC`): an implicit scope in a sheet the document adopted, or one
+the application hands in, has the document for its root, and a sheet an
+`@import` brought in has the parent of the element whose sheet imported
+it (`SheetSource.owner`). The climbing adapter takes the document for an
+element while it is the root, with no name and no attribute, so `:scope`
+alone matches nothing and `> html` and `:scope .a` reach through it.
+**Nothing but the scope's own matchers is handed the document**: a start,
+a limit and a pseudo-class read an element's name and attributes, and the
+root walk passes it over for all three.
+
 **A registered custom property is the root's from the start.** What an
 `@property` rule registers (CSS Properties and Values 1) is kept by the
 cascade (`_registered`), and its initial values are a set of custom
@@ -1929,6 +1970,14 @@ are load-bearing.
   out of `onOneLine`**: an aspect ratio, an overflow, a limit that is a
   percentage, a baseline it should see. `row-reverse`, `column-reverse`, `rtl`
   and anything that wraps are Yoga's, and are rare enough to stay so.
+
+**An item Yoga set at its flex box's far side ends where the box does**
+(`flushFar`). Yoga's lengths are float32s and the box's float64s, so the
+last item of a `space-between` line in a box `width: 40.1px` ended at
+40.099998474121094, a hair short of the box, which a page reads back.
+Its near side is 0 to both, so only the far side is moved, and only an
+item whose far side Yoga put there: **anything new that places an item
+from Yoga's answer goes through `placeItems`**, or it ends short.
 
 **Along such a line of a row, what Yoga is asked before the line settles
 is its widths** (`Laid.sizing`): the measure answers a height from what
@@ -2232,6 +2281,11 @@ doing. A key then comes through the root, is told at the owed element
 of no size, so taking the focus damages nothing, and in a box of no size that
 scrolls, since core scrolls what it focuses into view through the nearest
 scroll container around it and the document's would be taken to the top. The
+box that scrolls has `opacity: 0`: to core's promotion a scroll container
+paints something whatever its size, and at the window's corner one of no size
+was over every layer that reached the corner, so with a page's scripts on no
+slide of a deck went on a layer. **Anything new `<Html>` mounts beside the
+document that draws nothing says so** — no size is not enough. The
 root will not do: core rings what a script focuses, round the whole document,
 and repaints it. **Anything new that leaves core's focus nowhere while the
 page has been told something has it calls `hold`.** Text typed before a field's
@@ -3349,6 +3403,15 @@ pseudo-class reads outside the tree is told as one of those, or keeps no
 answers.** What a new fragment restyles is everything, wherever a rule
 tests `:target` (`targetSensitive`): **a rule filed outside `RuleIndex.add`
 says so itself**, as one at a shadow tree's edge does (`_noteEdge`).
+
+**A radio's or a checkbox's `checked` is told as no box's**
+(`STYLE_ONLY_ATTRIBUTE`'s company in `_scopeOf`, beside a `tabindex` that
+stays a number): a widget reads it as it renders and Tab's order through a
+group as the stops are reported again (`scope.stops`), and nothing a build
+makes. A deck of radio buttons, each `:checked` showing a slide, built and
+laid out the whole deck at every change of slide, 60 to 100 ms before the
+transition's first frame. **Anything new that reads `checked` as the boxes
+are built takes it back out of the quiet ones.**
 
 **A refresh told what changed restyles what a selector testing it
 reaches** (`refresh(changes)`, `HtmlChange`, a `MutationRecord`'s shape).
@@ -5687,6 +5750,12 @@ closes a way out a DOM binding opens by accident:
   hands out is the page's own, so a script that changes what it took from
   a frame changes the page: a frame's script that is written into it never
   runs (core-js's would empty `Object.prototype`).
+  Its `navigator` is its own all the same (`frameNavigatorOf`), the page's
+  members over the same prototype, since a beacon is its document's: sent
+  to that document's base, against that document's keepalive quota
+  (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
+  `NAVIGATOR_DOCS` whose navigator it is called on**, never
+  `this === navigator`, or a frame's navigator throws `Illegal invocation`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -6591,8 +6660,10 @@ closes a way out a DOM binding opens by accident:
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
   Fetch 3.7), by the page's origin and never the tainted one a hop asks in.
-  What `<Html>` itself loads, an `<img>` or a `<script>`, is not held to it
-  yet.
+  What `<Html>` itself loads with no CORS, an `<img>` or a `<script>`, is held
+  to it by `HtmlNetwork.load` (`_corp`), of the response it landed at, and of
+  one the memory kept for another document of the site too; a host that
+  answers `onResource` itself holds its own.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
@@ -8062,7 +8133,12 @@ still a tenth of a second (`hoverClock`), because a page whose hover
 rebuilt scrolled at 4 frames a second under a parked pointer. That is a
 hold and not a throttle on purpose, and it is the document's and not
 core's: a `:hover` on a node is a flag, and only a drawn element knows what
-answering costs it. `pointerCompounds` is where a selector is read for what
+answering costs it. What a page's script puts under a still pointer is
+hovered after the paint that draws it, once nothing has scrolled for
+`UNDER_REST_MS` (`ScriptRunner._askUnder`, `DomHost.askUnder`), whether or
+not the page listens for pointer events, as a browser's fake move follows
+a layout: a move to the point the pointer is at is no motion to the X
+server, and nothing else asks. `pointerCompounds` is where a selector is read for what
 a hover in it can reach; Tailwind 4 writes `:hover` inside `:is()` and
 `:where()` as a matter of course, so "nested" there means a function it
 cannot read a selector list in, and nothing more. A compound that leads
@@ -8914,6 +8990,27 @@ frame from now. And **only an animation in its active phase is paced**: one
 paused, in its delay or filling holds its value, and the delay's end is
 the timeline's own to wake for.
 
+**An animation in what draws nothing runs no frame** (`_drawsNothing`,
+through `_skipLifted`): one whose box and every box in it are `visibility`
+other than `visible`, and that cannot show one (`setsVisibility`: it sets
+`visibility`, or a custom property a `var()` may read). A slide deck keeps
+every slide but one hidden, and the loops on those were a restyle at every
+frame, half a core with nothing moving that anyone could see. A read
+samples it where it is now, as one on the clock is (`_styledNow`), and a
+change that shows it restyles what it holds there. Two things are
+load-bearing. **Where a page hears CSS events, nothing is skipped**
+(`cssEventsHeard`, told by the realm as a listener for one is added and as
+a page asks for its animations): the events come of the frames. So **an event
+told where nothing listened makes its animation object only as the page
+reads `animation`** (`_animationLater`, in `dispatchCssEvents`): making one
+asks the host for the element's animations, as a page that reads them does,
+and a frame updates every object made, asking again — a deck with no script
+of its own, run with scripts on, ran its hidden slides' loops at every
+frame. A handler the markup gives notes itself heard as it is compiled,
+and a listener of a legacy name counts (`CSS_EVENTS`). And **only
+a box with a rectangle is asked**: an inline box, which lines cut into
+pieces, runs its frames as it did.
+
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
 translation moved in (`retranslate`), how far it reaches and the order its
@@ -9413,10 +9510,15 @@ build lays a new tree out at the width the one before was laid out at
 **Anything new that a frame's build can change inside a box joins what
 `_carrySprites` marks stale**, or a kept surface shows it as it was.
 `_restyleInPlace` drops
-the surface of every box around one that draws something else now
-(`_restyledSprites`), and leaves a box its own where only its transform,
-opacity or `z-index` changed; the fraction of a pixel its corner falls on
-and the selection's part in its text are its key. **Anything new that
+the surface of a box that draws something else now, and leaves a box its
+own where only its transform, opacity or `z-index` changed; on the surfaces
+around it, it marks what the box drew before and draws after stale, as a
+frame's build does (`_restyledSprites`, `_staleAround`), where the box has a
+rectangle and no box between turns, and drops them where not. A deck's
+slide sliding in holds a progress bar that grows as it comes, and each of
+the bar's frames painted all of the slide again on X11. The fraction of a
+pixel its corner falls on and the selection's part in its text are a
+surface's key. **Anything new that
 changes what a box draws without a restyle, a build or a layout drops the
 surfaces around it** (`_dropSprites`), as the shapes a hover recolours in
 a drawing do. Every frame in `test/html/animations.test.ts` is held to a
@@ -9936,6 +10038,29 @@ element's, so it goes in the element's layer, where the two had gone one
 at a time and a button that pulsed with a spinner in its `::before` kept
 both on the document's clock.
 
+**A box whose animation no layer carries, inside a part, is a part of its
+own, which the document's clock repaints** (`clockedLiftOf`,
+`Lift.clocked`). A deck's slide coming in grows a progress bar across its
+top, a `background-size` in its `::before`, and each of the bar's frames
+painted the slide's whole raster again: some 1.4 s of rasters over four
+changes of slide in a pane, which is now 0.3 s. Such a part has no
+animations, is offered only inside a part already made, a few at most
+(`MAX_CLOCKED_PARTS`), and stays out of `_liftedTargets`, so its frames are
+the clock's. Two things are load-bearing. **A restyle in place repaints the
+nearest lifted part around what it restyled, and no other**
+(`_liftedAround`, `_partGens`): a part around it leaves its box out of its
+raster. `_spriteGen` stays for what can change any part — an image, a
+layout, a scroll — so **anything new that changes what a lifted box draws
+by a restyle bumps the part's generation**, and anything that can reach
+past it bumps `_spriteGen`. And **a lifted box's own fade or turn is no
+change to its raster** (`carriedChange`): a pseudo-element's frame restyles
+its element, whose transitions come to where the document has them, and
+counted, the bar's frames painted the slide again all the same. The part
+is still made again (`_partMoves`, in its stamp and not its `version`),
+since a part inside it is placed against where the document has it: kept,
+the bar was placed against where the slide's part had been made, and
+jumped about as the slide came in.
+
 **A transition is lifted as an animation is.** Its frames are sampled
 from its start to its end, a track for the opacity and one for the
 transform's fields (`liftOf`), each on a fork of its own: a fork runs a
@@ -10154,6 +10279,18 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+
+**`reinked` compares each run with what its style makes, and refuses where
+it is not**, which builds the boxes, so three runs are read for what they
+are. A layout is made again once a layout and span map (`relaid`), never a
+layout alone: the layout cache hands texts alike one layout, and the slides
+of a deck each had a "← Back" set in the same transparent one, so the slide
+shown took a hidden one's answer and its button was drawn transparent until
+a build. A `<br>`'s run is its line feed and its face alone (`collect`),
+compared by its face. And text set in the style of a box an anonymous one
+is in, a grid or a flex `::before`'s generated text, takes that box's new
+style. **Anything new that makes a run with fields its style does not give
+it says so to `reinked`**, or every restyle of what holds it is a build.
 
 **An inline box an inset moves is a layer, and its lines are painted a box
 at a time.** A positioned box paints after the flow (CSS 2.1 Appendix E, step
@@ -11081,6 +11218,16 @@ re-snap runs after the layout has said how far the document reaches
 (`_scrollPaneTo`): inside the pass the pane still has the extent from
 before, and clamped an area that the layout moved down past it to where
 the document used to end.
+
+**A scroll marker group's active link is worked out where a scroll button's
+state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
+layout, each `_scrollBox` and each move of the pane (`_followViewport`), and
+told as a change of `-rx-scroll-marker`, an attribute nothing has, which
+`:target-current`, `:target-before` and `:target-after` read. **Anything
+new that moves what a group's targets are scrolled to without one of those
+calls `_noteScrollMarkers`**, or a link stays lit for a section that has
+gone. It is gated on a rule that tests one of the three
+(`Cascade.markerSensitive`), so a page with none walks nothing.
 
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose

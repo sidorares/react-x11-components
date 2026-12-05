@@ -374,7 +374,7 @@ export class ServiceClient {
       },
       kind,
     );
-    return result?.kind === 'image'
+    return result?.kind === 'image' || result?.kind === 'stylesheet'
       ? { ...result, type: tainting(response.type) }
       : result;
   }

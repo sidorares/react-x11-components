@@ -11087,9 +11087,40 @@ that can scroll its way from where it is, by its writing mode and direction,
 and `:disabled` otherwise: the view works that out after each layout and
 each scroll, and tells a change as one of `-rx-scroll-buttons`, an attribute
 nothing has, which a rule naming the state reads. What a press on a button
-does, `:target-current` on the marker of what is scrolled to and a marker's press
+does, `:target-current` on the `::scroll-marker` of what is scrolled to and a marker's press
 scrolling to its element are later phases, as is text `content`, such as a
 `counter()` or an `attr()`.
+
+**A scroll marker group of links lights the one scrolled to** (CSS Overflow
+5, 3.1.2 and 3.1.7):
+
+- `scroll-target-group: none | auto`, which `@supports` answers
+- the links in an element with `auto` whose `href` names an element of the
+  document, each in the group nearest it, a group inside another holding its
+  own
+- `:target-current` on the link whose target is scrolled to, and
+  `:target-before` and `:target-after` on the links before and after it in
+  the group's order
+
+Which is active is the spec's example algorithm, as Chrome has it: the
+targets' nearest common scroll container, or the viewport where none holds
+them all, a target in a scroll container of its own reached through that
+container, each target's place the scroll that brings it to the scrollport's
+start, the places no scroll reaches spread through the first and last
+eighth of the scrollport, and the last at or before the scroll, or one whose
+start is in the first half of the scrollport where the one before it is
+more than half a scrollport behind.
+The view works it out after each layout and each scroll, the pane's
+included, and tells a change as one of `-rx-scroll-marker`, an attribute
+nothing has (`noteScrollMarkers`), and only a document with a rule that
+tests one of the three pays for it.
+Not here: the scroller's current scroll target, so a link pressed is active
+where its target ends up rather than at once, a smooth scroll's eventual
+place, and the axes of a vertical writing mode, which are read as the page
+has them.
+Pressing a link scrolls to its target where the page's scripts run, which
+scroll every container around it into view; where none run, that is the
+host's, and the example browser scrolls the pane alone.
 
 ## Shadow DOM
 
