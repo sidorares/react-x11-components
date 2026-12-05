@@ -33,8 +33,12 @@ import { readAnimatedWebP } from './webp.js';
 import { decodePartialPng, isPng } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
 import type { DecodeStill } from './webp.js';
-import { headerSize } from './image-header.js';
-import type { HeaderSize } from './image-header.js';
+import {
+  densityCorrected,
+  exifResolution,
+  headerSize,
+} from './image-header.js';
+import type { ExifResolution } from './image-header.js';
 import { CORS_MARK, corsOfKey } from './url.js';
 import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
@@ -296,6 +300,9 @@ interface Entry {
   /** A JPEG's EXIF Orientation, 1 to 8, which its pixels and its size are
    *  turned by: what `image` and `imageSize` take back for `stored`. */
   orientation?: number;
+  /** What a JPEG's EXIF says of the density it was made at, which its size
+   *  is corrected by (`naturalSize`). */
+  density?: ExifResolution | null;
   /** Whether the host said what the URL holds is a document. */
   document?: boolean;
   /** Whether something its size lays out asked for the image — an `<img>`,
@@ -627,6 +634,7 @@ export class ResourceStore {
     let unturned = 1;
     if (result.bytes[0] === 0xff && result.bytes[1] === 0xd8) {
       entry.orientation = exifOrientation?.(result.bytes) ?? 1;
+      entry.density = exifResolution(result.bytes);
     } else {
       unturned = pngOrientation(result.bytes);
       if (unturned > 1) entry.orientation = unturned;
@@ -636,7 +644,7 @@ export class ResourceStore {
       const take = (image: ImageLike): void => {
         const turned = turnedBy(image, unturned);
         entry.image = turned;
-        entry.size = rasterSize(turned.width, turned.height);
+        entry.size = naturalSize(entry, turned.width, turned.height);
         entry.state = 'ready';
       };
       this._decoding(url, entry, result.bytes, decoded, take, synchronous);
@@ -648,7 +656,7 @@ export class ResourceStore {
     }
     const turned = turnedBy(decoded, unturned);
     entry.image = turned;
-    entry.size = rasterSize(turned.width, turned.height);
+    entry.size = naturalSize(entry, turned.width, turned.height);
     entry.state = 'ready';
     if (!synchronous) this._arrived(url, entry);
   }
@@ -716,9 +724,10 @@ export class ResourceStore {
     take: (decoded: T) => void,
     synchronous: boolean,
   ): void {
-    const header = headerSize(bytes, exifOrientation);
+    const read = headerSize(bytes, exifOrientation);
+    const header = read && naturalSize(entry, read.width, read.height);
     if (header) {
-      entry.size = rasterSize(header.width, header.height);
+      entry.size = header;
       if (!synchronous && entry.layout !== false)
         this._arrived(key, entry, 'sized');
     }
@@ -965,10 +974,34 @@ export class ResourceStore {
 
 /** Whether a header's size is the one the pixels came to. */
 function sameSize(
-  header: HeaderSize,
+  header: IntrinsicSize,
   size: IntrinsicSize | undefined,
 ): boolean {
   return size?.width === header.width && size.height === header.height;
+}
+
+/**
+ * A raster image's natural size, from its pixels `width` by `height` as
+ * decoded: at the density its EXIF says, where that holds
+ * (`densityCorrected`), else its pixels'. The density is the file's, so it
+ * is worked out on the pixels as stored and turned as they are by the
+ * orientation (`Entry.orientation`): a quarter turn swaps the two.
+ */
+function naturalSize(
+  entry: Entry,
+  width: number,
+  height: number,
+): IntrinsicSize {
+  const side = (entry.orientation ?? 1) >= 5;
+  const stored = densityCorrected(
+    side ? height : width,
+    side ? width : height,
+    entry.density ?? null,
+  );
+  if (!stored) return rasterSize(width, height);
+  return side
+    ? rasterSize(stored.height, stored.width)
+    : rasterSize(stored.width, stored.height);
 }
 
 /** A raster image's size: both dimensions, and their ratio. */

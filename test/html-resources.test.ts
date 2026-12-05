@@ -12,7 +12,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { brotliDecompressSync, deflateSync } from 'node:zlib';
 import React from 'react';
 
-import { renderX11, cleanup, screen, act } from 'react-x11/test';
+import {
+  renderX11,
+  cleanup,
+  screen,
+  act,
+  expectPixel,
+  waitForPixel,
+} from 'react-x11/test';
 import { openFont } from 'react-x11';
 import type { DrawnNode } from 'react-x11';
 
@@ -30,7 +37,11 @@ import { GifCanvas, decodeGif, readGif } from '../src/html/gif.js';
 import { AnimatedImage, gifAnimation } from '../src/html/animated.js';
 import { WebPCanvas, readAnimatedWebP } from '../src/html/webp.js';
 import { ApngCanvas, readApng } from '../src/html/apng.js';
-import { headerSize } from '../src/html/image-header.js';
+import {
+  densityCorrected,
+  exifResolution,
+  headerSize,
+} from '../src/html/image-header.js';
 import * as ntk from 'react-x11/ntk';
 import { mulberry32 } from './mulberry32.js';
 import { WebPDecoder } from 'image-in-browser/lib/src/formats/webp-decoder.js';
@@ -1337,6 +1348,77 @@ const withOrientation = (jpeg: Uint8Array, orientation: number): Uint8Array => {
   ]);
 };
 
+/** A JPEG with an Exif segment after its SOI that says the density it was
+ *  made at, as piexif writes one (WPT's `density-size-correction`): IFD0's
+ *  XResolution, YResolution, ResolutionUnit, an Orientation where one is
+ *  given and a pointer to an Exif IFD with PixelXDimension and
+ *  PixelYDimension. A resolution is a number over 1, or a numerator and a
+ *  denominator; `big` writes the TIFF big-endian. */
+const withDensity = (
+  jpeg: Uint8Array,
+  {
+    x,
+    y,
+    unit = 2,
+    width,
+    height,
+    orientation,
+    big = false,
+  }: {
+    x: number | [number, number];
+    y: number | [number, number];
+    unit?: number;
+    width: number;
+    height: number;
+    orientation?: number;
+    big?: boolean;
+  },
+): Uint8Array => {
+  const u16 = (n: number) => (big ? [n >> 8, n & 255] : [n & 255, n >> 8]);
+  const u32 = (n: number) => {
+    const b = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    return big ? b : b.reverse();
+  };
+  const entry = (tag: number, type: number, value: number[]) => [
+    ...u16(tag),
+    ...u16(type),
+    ...u32(1),
+    ...value,
+    ...new Array(4 - value.length).fill(0),
+  ];
+  const rational = (r: number | [number, number]) =>
+    Array.isArray(r) ? [...u32(r[0]), ...u32(r[1])] : [...u32(r), ...u32(1)];
+  const ifd0Count = orientation === undefined ? 4 : 5;
+  const ifd0 = 8;
+  const exifAt = ifd0 + 2 + ifd0Count * 12 + 4;
+  const rationalsAt = exifAt + 2 + 2 * 12 + 4;
+  const tiff = [
+    ...(big ? [0x4d, 0x4d, 0x00, 0x2a] : [0x49, 0x49, 0x2a, 0x00]),
+    ...u32(ifd0),
+    ...u16(ifd0Count),
+    ...(orientation === undefined ? [] : entry(0x0112, 3, u16(orientation))),
+    ...entry(0x011a, 5, u32(rationalsAt)),
+    ...entry(0x011b, 5, u32(rationalsAt + 8)),
+    ...entry(0x0128, 3, u16(unit)),
+    ...entry(0x8769, 4, u32(exifAt)),
+    ...u32(0),
+    ...u16(2),
+    ...entry(0xa002, 4, u32(width)),
+    ...entry(0xa003, 3, u16(height)),
+    ...u32(0),
+    ...rational(x),
+    ...rational(y),
+  ];
+  const exif = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
+  const length = exif.length + 2;
+  const segment = [0xff, 0xe1, length >> 8, length & 255, ...exif];
+  return new Uint8Array([
+    ...jpeg.subarray(0, 2),
+    ...segment,
+    ...jpeg.subarray(2),
+  ]);
+};
+
 /** What core's ladder, or `gif.ts`, decodes bytes to. */
 const decodedSize = async (bytes: Uint8Array) => {
   const gif = readGif(bytes);
@@ -1459,6 +1541,150 @@ test('image-orientation: none sizes an image as stored only where the page may r
     assert.deepStrictEqual(size(id), want, id);
   }
 });
+
+test("a JPEG's EXIF says the density it was made at, and its size is corrected by it", () => {
+  // HTML's preferred density-corrected natural width and height: a file at
+  // 144 dots an inch whose PixelXDimension says half its pixels is half
+  // their size, a CSS pixel being a dot at 72 (WPT's density-size-correction)
+  const jpeg = bytesOf(HEADER_FIXTURES.jpeg);
+  for (const big of [false, true]) {
+    const at = withDensity(jpeg, { x: 36, y: 144, width: 10, height: 2, big });
+    assert.deepStrictEqual(exifResolution(at), {
+      resolutionX: 36,
+      resolutionY: 144,
+      width: 10,
+      height: 2,
+    });
+    assert.deepStrictEqual(densityCorrected(5, 3, exifResolution(at)), {
+      width: 10,
+      height: 2,
+    });
+  }
+  // a resolution is a fraction, read as one
+  const fraction = withDensity(jpeg, {
+    x: [72 * 1000000, 2 * 1000000],
+    y: [72 * 10000000, 2 * 10000000],
+    width: 10,
+    height: 6,
+  });
+  assert.deepStrictEqual(densityCorrected(5, 3, exifResolution(fraction)), {
+    width: 10,
+    height: 6,
+  });
+  // dimensions the resolution does not come to, a unit that is not inches,
+  // and no EXIF at all leave the image its pixels' size
+  const wrong = withDensity(jpeg, { x: 36, y: 36, width: 10, height: 5 });
+  assert.strictEqual(densityCorrected(5, 3, exifResolution(wrong)), null);
+  const centimetres = withDensity(jpeg, {
+    x: 36,
+    y: 36,
+    unit: 1,
+    width: 10,
+    height: 6,
+  });
+  assert.strictEqual(exifResolution(centimetres), null);
+  assert.strictEqual(exifResolution(jpeg), null);
+  assert.strictEqual(exifResolution(withOrientation(jpeg, 6)), null);
+  // cut short anywhere, it says nothing and throws nothing
+  const whole = withDensity(jpeg, { x: 36, y: 36, width: 10, height: 6 });
+  for (let end = 0; end < 120; end += 1) {
+    const cut = exifResolution(whole.subarray(0, end));
+    assert.ok(cut === null || cut.width === 10, `${end}`);
+  }
+});
+
+test('an image laid out at the density its EXIF says, before and after it is decoded, and turned by its orientation', async () => {
+  // what lays an `<img>` out, a background's tile and a marker all read
+  // the store's size, so its natural size is corrected there, for the
+  // size its header says as much as for the pixels when they land: a
+  // header size the decode disagreed with would build the boxes again
+  const jpeg = bytesOf(HEADER_FIXTURES.jpeg);
+  const files: Record<string, Uint8Array> = {
+    'hi.jpg': withDensity(jpeg, { x: 36, y: 36, width: 10, height: 6 }),
+    'side.jpg': withDensity(jpeg, {
+      x: 36,
+      y: 144,
+      width: 10,
+      height: 2,
+      orientation: 6,
+    }),
+    'wrong.jpg': withDensity(jpeg, { x: 36, y: 36, width: 11, height: 6 }),
+  };
+  const { node } = await mount(
+    '<img id="hi" src="hi.jpg"><img id="side" src="side.jpg">' +
+      '<img id="none" src="side.jpg" style="image-orientation:none">' +
+      '<img id="wrong" src="wrong.jpg">',
+    (r) =>
+      r.kind === 'image' && files[r.url]
+        ? { kind: 'image', bytes: files[r.url] }
+        : null,
+  );
+  const size = (id: string) => {
+    const box = boxOf(node, id) as unknown as {
+      intrinsic: { width: number; height: number } | null;
+    };
+    return box.intrinsic && [box.intrinsic.width, box.intrinsic.height];
+  };
+  const expected = {
+    hi: [10, 6],
+    // stored 5 by 3, at its density 10 by 2, turned a quarter
+    side: [2, 10],
+    none: [10, 2],
+    wrong: [5, 3],
+  };
+  for (const [id, want] of Object.entries(expected)) {
+    assert.deepStrictEqual(size(id), want, `${id}, from the header`);
+  }
+  await settle(node);
+  for (const [id, want] of Object.entries(expected)) {
+    assert.deepStrictEqual(size(id), want, `${id}, decoded`);
+  }
+});
+
+withFonts(
+  'a background at its EXIF density is tiled at that size, not as a pattern of its pixels',
+  async () => {
+    // a pattern draws an image at its own pixels, which is its natural size
+    // only where no density says otherwise: 16 by 16 pixels at 144 an inch
+    // are a tile 8 by 8 (WPT's density-corrected-size-bg), which a pattern
+    // drew 16 by 16. The image is red over blue, eight rows each.
+    const bands = bytesOf(
+      '/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB' +
+        'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB' +
+        'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/AABEIABAA' +
+        'EAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMF' +
+        'BQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYn' +
+        'KCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SV' +
+        'lpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz' +
+        '9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncA' +
+        'AQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3' +
+        'ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqi' +
+        'o6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/' +
+        '2gAMAwEAAhEDEQA/APxfr/Kc/wC/gKAPyHr/ANVA/wDNfCgD/9k=',
+    );
+    const bytes = withDensity(bands, { x: 144, y: 144, width: 8, height: 8 });
+    const { result, node } = await mount(
+      '<style>body{margin:0}</style><div style="width:60px;height:40px;' +
+        'background:#00ff00 url(d.jpg)"></div>',
+      (r) => (r.kind === 'image' ? { kind: 'image', bytes } : null),
+      {},
+      true,
+    );
+    await settle(node);
+    const tolerance = 48;
+    await waitForPixel(result.ctx, 10, 1, '#ff0000', { tolerance });
+    for (const [y, colour] of [
+      [5, '#0000ff'],
+      [9, '#ff0000'],
+      [14, '#0000ff'],
+    ] as const) {
+      await expectPixel(result.ctx, 30, y, colour, {
+        tolerance,
+        message: `row ${y}, of a tile 8 tall`,
+      });
+    }
+  },
+);
 
 test('a GIF handed over as bytes reaches the box as an image', async () => {
   const { node } = await mount('<img id="i" src="spacer.gif">', (r) =>
