@@ -21215,8 +21215,47 @@ export class HtmlViewNode extends Node {
     return scrollBarsOf(box, this._scale, this._barsHidden);
   }
 
+  /** `_selectionSkip`'s last answer, by the tree and its clock. */
+  private _skipKept: {
+    tree: BoxTree;
+    at: number;
+    runs: readonly number[];
+  } | null = null;
+
+  /**
+   * The runs of the document's text a selection is painted over none of:
+   * what `user-select: none` keeps out of it (`BoxTree.unselectable`), and
+   * what is inert (HTML 6.3), an `inert` subtree or what a modal dialog
+   * blocks, which no engine paints selected, as it paints none of
+   * `user-select: none`, though the selection's range runs over it (WPT's
+   * inert-node-is-not-highlighted). Worked out again only where the tree
+   * changed, which a dialog shown or closed moves (`treeGeneration`).
+   */
+  private _selectionSkip(tree: BoxTree): readonly number[] {
+    const at = treeGeneration();
+    const kept = this._skipKept;
+    if (kept && kept.tree === tree && kept.at === at) return kept.runs;
+    // every box the text came from: a text's, a break's and an image's
+    // alt text, whose `el` is the element the text is in
+    const inert = inertTest();
+    const runs: number[] = [];
+    const stack: Box[] = [tree.root];
+    while (stack.length) {
+      const box = stack.pop()!;
+      for (const child of box.children) stack.push(child);
+      if (box.textEnd <= box.textStart || !box.el || !inert(box.el)) continue;
+      runs.push(box.textStart, box.textEnd);
+    }
+    const out = runs.length
+      ? unionOfRuns(tree.unselectable, runs)
+      : tree.unselectable;
+    this._skipKept = { tree, at, runs: out };
+    return out;
+  }
+
   /** Which of a container's bars the page hides: a selector match, which
    *  `scrollBarsOf` asks last, of a bar that would show. */
+
   private _barsHidden = (box: Box): { x: boolean; y: boolean } =>
     box.el && this._cascade
       ? this._cascade.scrollbarHidden(box.el, box.style)
@@ -22894,7 +22933,7 @@ export class HtmlViewNode extends Node {
         ? {
             start: this._inDocument(this._toUnits(range.start), true),
             end: this._inDocument(this._toUnits(range.end), false),
-            skip: this._tree?.unselectable,
+            skip: this._tree ? this._selectionSkip(this._tree) : undefined,
           }
         : null,
       selectionColor: this.selectionColor,
@@ -24567,6 +24606,25 @@ function sizedAnyway(box: Box): boolean {
 /** Whether a limit is a size of the content, which `stretch` is not. */
 function contentLimit(keyword: ContentSize | null): boolean {
   return keyword !== null && keyword !== 'stretch';
+}
+
+/** Two lists of disjoint `[start, end)` runs, flat, as
+ *  one in order (`BoxTree.unselectable`). */
+function unionOfRuns(
+  a: readonly number[],
+  b: readonly number[],
+): readonly number[] {
+  const all: [number, number][] = [];
+  for (let i = 0; i < a.length; i += 2) all.push([a[i], a[i + 1]]);
+  for (let i = 0; i < b.length; i += 2) all.push([b[i], b[i + 1]]);
+  all.sort((x, y) => x[0] - y[0]);
+  const out: number[] = [];
+  for (const [start, end] of all) {
+    const last = out.length - 1;
+    if (last > 0 && start <= out[last]) out[last] = Math.max(out[last], end);
+    else out.push(start, end);
+  }
+  return out;
 }
 
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
