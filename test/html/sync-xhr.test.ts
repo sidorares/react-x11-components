@@ -476,3 +476,22 @@ test('overrideMimeType says what a synchronous response is decoded with, and a d
   );
   assert.equal(await p.until('data|'), '200|café');
 });
+
+test('a frame whose allow takes sync-xhr from it has a network error for a synchronous request, and one that says nothing of it has none', async (t) => {
+  // WPT's xhr/xmlhttprequest-sync-default-permissions-policy: `sync-xhr`'s
+  // default allowlist is `*`, so a frame of any origin has it, and `allow`
+  // with `'none'` takes it away
+  const url = await server(t);
+  const frame = (name: string, allow: string) =>
+    `<iframe ${allow} srcdoc="<script>var r; try { var x = new XMLHttpRequest(); x.open('GET', 'data:,a', false); x.send(); r = 'ok ' + x.responseText; } catch (e) { r = e.name; } parent.postMessage('${name} ' + r, '*');</script>"></iframe>`;
+  const p = await page(
+    LOG +
+      'addEventListener("message", function (e) { log("got " + e.data.split(" ")[0], e.data); });',
+    {
+      url: `${url}/page.html`,
+      body: frame('off', `allow="sync-xhr 'none'"`) + frame('on', ''),
+    },
+  );
+  assert.equal(await p.until('got off|'), 'off NetworkError');
+  assert.equal(await p.until('got on|'), 'on ok a');
+});

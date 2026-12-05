@@ -15986,8 +15986,10 @@ function paintBackgroundImage(
   } else if (
     tiles > 1 &&
     !tooLong(loaded.image) &&
-    iw === loaded.width &&
-    ih === loaded.height &&
+    // its pixels', which a pattern draws it at: not its natural size where
+    // its EXIF density makes that another (`densityCorrected`)
+    iw === (loaded.image as { width?: number }).width &&
+    ih === (loaded.image as { height?: number }).height &&
     stepX === iw &&
     stepY === ih &&
     ctx.createPattern &&

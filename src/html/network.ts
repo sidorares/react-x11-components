@@ -2940,7 +2940,13 @@ export class HtmlNetwork {
         request,
       ).then((fetched) =>
         fetched
-          ? resourceResult(fetched, kind, request.quirks ? page : null)
+          ? resourceResult(
+              fetched,
+              kind,
+              request.quirks ? page : null,
+              // only an `<object>` or an `<embed>` holds a document
+              !FRAMES_DOCUMENTS.has(request.element.name),
+            )
           : null,
       );
     };
@@ -3662,6 +3668,10 @@ const MIME_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/;
  *  no drawing: a drawing is an image as well. */
 const DOCUMENT_TYPES = /^(?:text\/html|text\/plain)$/;
 
+/** The elements an image request is made for that may hold a document
+ *  instead (HTML 4.8.7): an `<img>` or a style's image is sniffed. */
+const FRAMES_DOCUMENTS = new Set(['object', 'embed']);
+
 /**
  * A fetched subresource as `<Html>` takes it back from `onResource`: a
  * stylesheet's bytes with the charset the server named, a font's bytes, an
@@ -3677,6 +3687,10 @@ export function resourceResult(
    *  (`ResourceRequest.quirks`): one of its origin is a sheet whatever its
    *  type. */
   quirksPage: string | null = null,
+  /** Whether what is asked for is an image whatever its type says, as an
+   *  `<img>`'s and a style's are (HTML 4.8.4.3: an image is sniffed), where
+   *  only an `<object>` or an `<embed>` holds a document. */
+  sniffed = false,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
     if (!sheetTypeAllowed(fetched, quirksPage)) return null;
@@ -3711,8 +3725,9 @@ export function resourceResult(
   // `<object>` shows as a frame and not its fallback: Acid3's second object
   // holds a page, and its third a picture it must not show
   if (
-    DOCUMENT_TYPES.test(fetched.type) ||
-    (isXmlType(fetched.type) && fetched.type !== 'image/svg+xml')
+    !sniffed &&
+    (DOCUMENT_TYPES.test(fetched.type) ||
+      (isXmlType(fetched.type) && fetched.type !== 'image/svg+xml'))
   ) {
     return { kind: 'document' };
   }
