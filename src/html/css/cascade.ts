@@ -596,6 +596,34 @@ export const INHERITS_EXPLICITLY = new WeakSet<object>();
 
 const INHERIT_VALUE = /^\s*inherit\s*$/i;
 
+/** The colour the UA sheet gives a table in quirks mode, which the cascade
+ *  works out from the document's body (`Cascade._quirkColor`). */
+const QUIRK_INHERIT = '-rx-quirk-inherit';
+
+/** The body element of the document an element is in (HTML 3.1.3): the
+ *  first child of its root element that is a `<body>` or a `<frameset>`,
+ *  or null where there is none. */
+function documentBody(el: Element): Element | null {
+  let at: AnyNode = el;
+  for (;;) {
+    while (at.parent) at = at.parent;
+    if (!(at instanceof ShadowRoot)) break;
+    at = at.host;
+  }
+  if (!isDocument(at)) return null;
+  for (const root of at.children) {
+    if (!isTag(root)) continue;
+    if (tagOf(root) !== 'html') return null;
+    for (const child of root.children) {
+      if (!isTag(child)) continue;
+      const tag = tagOf(child);
+      if (tag === 'body' || tag === 'frameset') return child;
+    }
+    return null;
+  }
+  return null;
+}
+
 /** The name a rule for an element is filed under: a type selector's,
  *  lower-cased, which in an XML document leaves the matcher to tell `DIV` from
  *  `div` (`compoundKey`). */
@@ -4010,6 +4038,8 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-webkit-autofill': [],
   host: [],
   '-rx-top': [],
+  // the document's mode, which nothing changes but a document made anew
+  '-rx-quirks': [],
   'has-slotted': [],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
@@ -7684,9 +7714,20 @@ export class Cascade {
     // top, the slot a light child is assigned to
     const parent = flatParentOf(el);
     const was = parent ? kept.styles.get(parent)?.style : kept.root;
-    return (
-      was !== undefined && (was === parentStyle || sameStyle(was, parentStyle))
-    );
+    if (
+      was === undefined ||
+      (was !== parentStyle && !sameStyle(was, parentStyle))
+    ) {
+      return false;
+    }
+    // a table in quirks mode reads its body's colour as well
+    // (`_quirkColor`), so it is styled again where the body's style moved
+    if (el.name !== 'table' || !inQuirksDocument(el)) return true;
+    const body = documentBody(el);
+    if (!body) return true;
+    const before = kept.styles.get(body)?.style;
+    const now = this.stylesOf?.(body);
+    return !!before && !!now && (before === now || sameStyle(before, now));
   }
 
   /** The build is over: nothing later is answered from what it kept. */
@@ -11750,6 +11791,10 @@ export class Cascade {
       INHERITS_EXPLICITLY.add(this._styling);
     }
     if (!d.vars) {
+      if (d.value === QUIRK_INHERIT && d.prop === 'color') {
+        this._quirkColor(style, parentStyle, ctx);
+        return;
+      }
       // a bare number where the unitless length quirk takes one, asked
       // of the document only where it would change something
       const quirky =
@@ -11788,6 +11833,44 @@ export class Cascade {
     }
     if (value !== null)
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
+  }
+
+  /**
+   * The tables inherit color from body quirk (Quirks Mode 3.5): a table in a
+   * document in quirks mode that no rule but the UA sheet's gives a colour
+   * takes its document's body's, and the initial colour where it has no
+   * body, not its parent's: the body's wherever it is, before the table in
+   * the document or after it.
+   */
+  private _quirkColor(
+    style: ComputedStyle,
+    parentStyle: ComputedStyle,
+    ctx: UnitContext,
+  ): void {
+    const el = this._styling;
+    const body = el ? documentBody(el) : null;
+    if (!body) {
+      applyDeclaration(style, parentStyle, 'color', 'initial', ctx);
+      return;
+    }
+    applyDeclaration(style, this._styleAt(body), 'color', 'inherit', ctx);
+  }
+
+  /** An element's style as it has been computed, or worked out from its
+   *  ancestors' where it has not been yet (`_quirkColor`), its animations
+   *  at rest, inside the computation of another element's. */
+  private _styleAt(el: Element): ComputedStyle {
+    const known = this.stylesOf?.(el);
+    if (known) return known;
+    const parent = el.parent;
+    const parentStyle =
+      parent && isTag(parent) ? this._styleAt(parent) : this.initial;
+    const styling = this._styling;
+    const root = this._root;
+    const style = this.styleFor(el, parentStyle, false, false);
+    this._styling = styling;
+    this._root = root;
+    return style;
   }
 
   /**
@@ -13339,6 +13422,18 @@ export const NAMESPACE_PSEUDOS = {
     namespaceOf(el) === namespaceAt(Number(id)),
 };
 
+/** Whether an element is in a document in quirks mode: what its tree is
+ *  in, through the shadow trees it is in, is one. */
+function inQuirksDocument(el: Element): boolean {
+  let at: AnyNode = el;
+  for (;;) {
+    while (at.parent) at = at.parent;
+    if (!(at instanceof ShadowRoot)) break;
+    at = at.host;
+  }
+  return isDocument(at) && isQuirksDocument(at);
+}
+
 /** `:root` is the `<html>` element: the one a browser implies around a
  *  fragment, whose style the root box takes (`rootStyle`), and never a
  *  fragment's top-level elements, which css-select would take for it.
@@ -13360,6 +13455,9 @@ const PSEUDOS = {
   },
   // the top of a shadow tree, where `:host > .x`'s `.x` is (`readHost`)
   '-rx-top': (el: Element) => el.parent instanceof ShadowRoot,
+  // an element of a document in quirks mode, which the UA sheet's quirks
+  // rules ask for (HTML 15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3)
+  '-rx-quirks': (el: Element) => inQuirksDocument(el),
   ...NAMESPACE_PSEUDOS,
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {

@@ -634,6 +634,43 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
 [hidden]:not([hidden=until-found i]):not(embed) { display: none; }
 [hidden=until-found i]:not(embed) { content-visibility: hidden; }
 embed[hidden] { display: inline; height: 0; width: 0; }
+
+/* What HTML's rendering rules add in quirks mode (15.3.3, 15.3.7, 15.3.8,
+   15.3.10, 15.4.3), as a sheet after the rest, as Blink's quirks sheet is:
+   \`:-rx-quirks\` asks the element's document, and \`:where()\` keeps each
+   rule's specificity the spec's. The lists' are written a type at a time,
+   since a rule whose subject is a list of types is asked of every
+   element. */
+form:where(:-rx-quirks) { margin-block-end: 1em; }
+li:where(:-rx-quirks) { list-style-position: inside; }
+li dir:where(:-rx-quirks), li menu:where(:-rx-quirks),
+li ol:where(:-rx-quirks), li ul:where(:-rx-quirks) {
+  list-style-position: outside;
+}
+:is(dir, menu, ol, ul) dir:where(:-rx-quirks),
+:is(dir, menu, ol, ul) menu:where(:-rx-quirks),
+:is(dir, menu, ol, ul) ol:where(:-rx-quirks),
+:is(dir, menu, ol, ul) ul:where(:-rx-quirks),
+:is(dir, menu, ol, ul) li:where(:-rx-quirks) {
+  list-style-position: unset;
+}
+table:where(:-rx-quirks) {
+  font-weight: initial;
+  font-style: initial;
+  font-variant: initial;
+  font-size: initial;
+  line-height: initial;
+  white-space: initial;
+  text-align: initial;
+  /* and its colour is its document's body's (Quirks Mode 3.5), which the
+     cascade works out (\`QUIRK_INHERIT\`) */
+  color: -rx-quirk-inherit;
+}
+input:not([type=image i]):where(:-rx-quirks), textarea:where(:-rx-quirks) {
+  box-sizing: border-box;
+}
+img[align=left i]:where(:-rx-quirks) { margin-right: 3px; }
+img[align=right i]:where(:-rx-quirks) { margin-left: 3px; }
 `;
 }
 
