@@ -1296,7 +1296,9 @@ test('a nested rule is relative to its parent, and a nested @media holds for it'
 test('declarations after a nested rule come after it, and & is the scope at the top and nothing under a pseudo-element', () => {
   // CSS Nesting 1: declarations after a nested rule are a rule of their own
   // in its place (`CSSNestedDeclarations`); a `&` nested in nothing is
-  // `:scope`; `&` stands for no pseudo-element; and a `&` that puts a
+  // `:scope` with no specificity (WPT's top-level-parent-pseudo-
+  // specificity, w3c/csswg-drafts#10196); `&` stands for no pseudo-element;
+  // and a `&` that puts a
   // `:has()` in another makes no selector (WPT's nesting-basic,
   // has-nesting)
   const sheet = parseStylesheet(
@@ -1315,8 +1317,30 @@ test('declarations after a nested rule come after it, and & is the scope at the 
       ['.a', 'color:green'],
       ['.a', 'x:1'],
       ['.a', 'y:2'],
-      [':scope .b', 'color:green'],
+      [':where(:scope) .b', 'color:green'],
       ['.c::before', 'color:blue'],
+    ],
+  );
+  const top = parseStylesheet('& { color: red } :where(&) { color: green }');
+  assert.deepStrictEqual(
+    top.rules.map((r) => r.specificity),
+    [0, 0],
+  );
+});
+
+test('an @layer with no name nested in a style rule is a layer of its own, as one at the top is', () => {
+  // WPT's css-nesting/conditional-rules: it was dropped with what it held
+  const sheet = parseStylesheet(
+    '.a { color: red } .b { @layer { & { color: green !important } } }' +
+      ' .c { @layer { & { color: blue } } } @layer { .d { color: blue } }',
+  );
+  assert.deepStrictEqual(
+    sheet.rules.map((r) => [r.selector, r.layer, r.declarations[0].important]),
+    [
+      ['.a', null, false],
+      ['.b', [0], true],
+      ['.c', [1], false],
+      ['.d', [2], false],
     ],
   );
 });

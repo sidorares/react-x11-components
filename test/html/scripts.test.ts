@@ -10405,14 +10405,18 @@ test("a form-associated custom element's internals validate as a control does, a
 });
 
 test('a form tells formdata as its entry list is made, and submits nothing while it does or while its submit is told', async () => {
+  // and the event's FormData is one of its own over the list, which the
+  // FormData made copies once it is told (HTML 4.10.21.4; WPT's
+  // xhr/formdata.html): it had been the one `new FormData(form)` gave
   const doc = await hosted(
     '<form id="f"><input name="a" value="1"><input type="submit" id="s"></form><p id="out"></p><script>' +
-      'var r = [], f = document.getElementById("f"), told = 0, submits = 0;' +
+      'var r = [], f = document.getElementById("f"), told = 0, submits = 0, handed = null;' +
       'f.addEventListener("formdata", function (e) {' +
-      '  told++; e.formData.append("b", "2");' +
+      '  told++; e.formData.append("b", "2"); handed = handed || e.formData;' +
       '  try { new FormData(f); } catch (x) { r.push(x.name); } });' +
       'var d = new FormData(f);' +
       'r.push(told, d.get("b"), typeof FormDataEvent);' +
+      'r.push(handed !== d); handed.append("c", "3"); r.push(d.has("c"));' +
       'f.addEventListener("submit", function (e) { submits++; e.preventDefault();' +
       '  document.getElementById("s").click(); });' +
       'f.requestSubmit(); r.push(submits);' +
@@ -10421,7 +10425,7 @@ test('a form tells formdata as its entry list is made, and submits nothing while
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'InvalidStateError|1|2|function|1',
+    'InvalidStateError|1|2|function|true|false|1',
   );
 });
 
