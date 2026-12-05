@@ -7589,7 +7589,9 @@ style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
 The background is cut to the outer shape, or to the inner one under
-`background-clip: padding-box` or `content-box`; outer shadows are cast from
+`background-clip: padding-box` or `content-box`, or to the border's own area
+under `border-area`, the stroke's band or the area between the two shapes,
+past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, and drawn only
 outside the shape; inset shadows are cast inside the inner shape; and a box
 that clips its overflow clips it to the inner shape — a single shape's own
