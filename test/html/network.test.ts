@@ -331,7 +331,7 @@ test('a sheet of its own origin a quirks-mode document asks for is a sheet whate
   assert.equal(sheet(fetched('text/css', page, true), null), 'stylesheet');
 });
 
-test('a sheet served as anything but CSS is no sheet, and a page where an image was asked for is a document', () => {
+test("a sheet served as anything but CSS is no sheet, and a page where an <object>'s image was asked for is a document", () => {
   const fetched = (type: string) => ({
     url: 'https://x.test/a',
     status: 200,
@@ -360,6 +360,15 @@ test('a sheet served as anything but CSS is no sheet, and a page where an image 
     'image',
     'an image a server mislabels is still read as one',
   );
+  // and an `<img>`'s, or a style's, is sniffed whatever it says it is, a
+  // page and XML among them (WPT's fetch/nosniff/image)
+  for (const type of ['text/html', 'application/xml', 'application/a+xml']) {
+    assert.equal(
+      resourceResult(fetched(type), 'image', null, true)?.kind,
+      'image',
+      type,
+    );
+  }
 });
 
 test("a page's request hands its body on as it arrives where it asks to, and sends bytes as bytes", async () => {
@@ -1822,6 +1831,30 @@ test('an image asked for with no CORS says the way its redirects took it, for th
   assert.deepEqual(result && 'redirects' in result && result.redirects, [
     `${origin}/a.png`,
   ]);
+});
+
+test("an <img>'s image the server says is a page is an image, and an <object>'s a document", async (t) => {
+  // the network's `onResource` asks which element the request is for
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(Buffer.from('89504e470d0a1a0a', 'hex'));
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const answer = new HtmlNetwork({ connectTimeout: null }).resources(
+    `${origin}/`,
+  );
+  const as = async (name: string) =>
+    (
+      await answer({
+        url: `${origin}/${name}.png`,
+        kind: 'image',
+        element: new Element(name, {}),
+      })
+    )?.kind;
+  assert.equal(await as('img'), 'image');
+  assert.equal(await as('object'), 'document');
 });
 
 test("a document's no-cors load of another origin's resource is refused where its Cross-Origin-Resource-Policy names its own origin or site", async (t) => {
