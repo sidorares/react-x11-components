@@ -35940,15 +35940,26 @@ export function installDom(
     return o._stream;
   };
   /** The body read whole (Fetch 5, "consume body"): a promise of its bytes,
-   *  or of its text where `text` is asked, rejected for a body that is
-   *  unusable; one with no body is nothing. */
+   *  or of its text where `text` is asked, made into what the method gives
+   *  by `convert` in the same steps, rejected for a body that is unusable;
+   *  one with no body is nothing. Converted in a `then` after it, a body
+   *  whose stream an abort errored rejected a microtask later than every
+   *  browser has it (WPT's fetch/api/abort). */
   const consumeBody = (
     o: Any,
     method: string,
     kind: string,
     text = false,
+    convert: (value: Any) => Any = (value) => value,
   ): Promise<Any> =>
     new Promise((resolve, reject) => {
+      const finish = (value: Any): void => {
+        try {
+          resolve(convert(value));
+        } catch (error) {
+          reject(error);
+        }
+      };
       if (bodyUnusable(o)) {
         reject(
           new TypeError(
@@ -35958,7 +35969,7 @@ export function installDom(
         return;
       }
       if (!hasBody(o)) {
-        resolve(text ? '' : new Uint8Array(0));
+        finish(text ? '' : new Uint8Array(0));
         return;
       }
       if (o._stream === null) {
@@ -35966,15 +35977,15 @@ export function installDom(
         if (text && o._raw === null) {
           // UTF-8 decode, which takes a byte order mark off
           const t = str(o._text);
-          resolve(t.charCodeAt(0) === 0xfeff ? t.slice(1) : t);
+          finish(t.charCodeAt(0) === 0xfeff ? t.slice(1) : t);
         } else {
           const bytes = bodyBytes(o);
-          resolve(text ? new TextDecoder().decode(bytes) : bytes);
+          finish(text ? new TextDecoder().decode(bytes) : bytes);
         }
         return;
       }
       const done = (bytes: Uint8Array): void =>
-        resolve(text ? new TextDecoder().decode(bytes) : bytes);
+        finish(text ? new TextDecoder().decode(bytes) : bytes);
       if (streamInternals.isReadableStream(o._stream)) {
         streamInternals.readAll(o._stream, done, reject);
       } else drainStream(o._stream).then(done, reject);
@@ -35996,12 +36007,20 @@ export function installDom(
   const bodyMethods = (Interface: Any, kind: string): void => {
     const methods: Record<string, (this: Any) => Any> = {
       arrayBuffer(this: Any) {
-        return consumeBody(this, 'arrayBuffer', kind).then(
+        return consumeBody(
+          this,
+          'arrayBuffer',
+          kind,
+          false,
           (bytes: Uint8Array) => bytes.buffer,
         );
       },
       blob(this: Any) {
-        return consumeBody(this, 'blob', kind).then(
+        return consumeBody(
+          this,
+          'blob',
+          kind,
+          false,
           (bytes: Uint8Array) =>
             new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
         );
@@ -36010,12 +36029,12 @@ export function installDom(
         return consumeBody(this, 'bytes', kind);
       },
       formData(this: Any) {
-        return consumeBody(this, 'formData', kind).then((bytes: Uint8Array) =>
+        return consumeBody(this, 'formData', kind, false, (bytes: Uint8Array) =>
           formDataOf(bytes, this.headers.get('content-type')),
         );
       },
       json(this: Any) {
-        return consumeBody(this, 'json', kind, true).then((t: string) =>
+        return consumeBody(this, 'json', kind, true, (t: string) =>
           JSON.parse(t),
         );
       },

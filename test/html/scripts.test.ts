@@ -14359,6 +14359,80 @@ test('a response resolves at its headers and its body arrives as the network han
   assert.deepEqual(letGo.sort(), ['cancel', 'hang']);
 });
 
+test('a body method of a response an abort errored rejects before the next microtask, the bytes made into what it gives in the same steps', async () => {
+  // Fetch 5, "consume body"; WPT's fetch/api/abort/general and
+  // serviceworker-intercepted: arrayBuffer(), blob(), formData() and json()
+  // converted in a `then` after the read, and rejected a microtask late
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var log = [];' +
+      '(async function () {' +
+      '  for (var m of ["arrayBuffer", "blob", "bytes", "formData", "json", "text"]) {' +
+      '    var c = new AbortController();' +
+      '    var res = await fetch("hang", { signal: c.signal });' +
+      '    c.abort();' +
+      '    var order = [];' +
+      '    var p = res[m]();' +
+      '    await Promise.all([p.catch(function (e) { order.push(e.name); }),' +
+      '      Promise.resolve().then(function () { order.push("next"); })]);' +
+      '    log.push(m + " " + order.join(","));' +
+      '  }' +
+      '  var ok = await fetch("whole");' +
+      '  log.push("json " + (await ok.json()).a);' +
+      '  try { await (await fetch("whole-bad")).json(); } catch (e) { log.push("bad " + e.name); }' +
+      '  document.getElementById("out").textContent = log.join("|");' +
+      '})();' +
+      '</script>',
+    {
+      answer: (request) => {
+        const name = new URL(request.url).pathname.split('/').pop()!;
+        const bytes = new TextEncoder().encode(
+          name === 'whole' ? '{"a":1}' : name === 'whole-bad' ? '{' : 'one',
+        );
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+          chunks: {
+            [Symbol.asyncIterator]() {
+              let step = 0;
+              return {
+                async next(): Promise<IteratorResult<Uint8Array>> {
+                  step += 1;
+                  if (step === 1) return { done: false, value: bytes };
+                  // the rest of a body that hangs never comes
+                  if (name === 'hang') await new Promise(() => {});
+                  return { done: true, value: undefined };
+                },
+                async return(): Promise<IteratorResult<Uint8Array>> {
+                  return { done: true, value: undefined };
+                },
+              };
+            },
+          },
+        };
+      },
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t.includes('bad'));
+  assert.equal(
+    text,
+    [
+      'arrayBuffer AbortError,next',
+      'blob AbortError,next',
+      'bytes AbortError,next',
+      'formData AbortError,next',
+      'json AbortError,next',
+      'text AbortError,next',
+      'json 1',
+      'bad SyntaxError',
+    ].join('|'),
+  );
+});
+
 test('indexedDB keeps a page’s records for the document: stores, keys, indexes, cursors and transactions', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
