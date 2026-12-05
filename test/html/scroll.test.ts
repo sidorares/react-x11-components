@@ -285,6 +285,29 @@ metric(
   },
 );
 
+test('a document that spills past its window, scrolled across, claims its repaints with reasons core knows', async (t) => {
+  // core warns in development of a reason outside its set, at every claim:
+  // the scroll origin followed (`_followOrigin`), the reach told
+  // (`_reportReach`) and a scroll across held for it (`oweScrollReach`)
+  // each claimed with `'paint'`, which is none
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { el: node } = await renderScrolled(
+    '<html dir="rtl"><style>body{margin:0}' +
+      '#wide{width:1000px;height:10px;background:#0000ff}</style>' +
+      '<div id="wide"></div></html>',
+    300,
+  );
+  await act();
+  await act();
+  assert.equal(node.scrollOriginX(), 600, 'the origin was followed');
+  await act(() => node.scrollViewport(-300, 0));
+  await act();
+  const unknown = warn.mock.calls
+    .map((call) => String(call.arguments[0]))
+    .filter((message) => message.includes('unknown reason'));
+  assert.deepEqual(unknown, []);
+});
+
 test('a scroll container keeps where it is scrolled to through a layout at another width and a restyle', async () => {
   const { el: node, resize } = await renderScrolled(LIST, 300);
   const list = el(node, 's');

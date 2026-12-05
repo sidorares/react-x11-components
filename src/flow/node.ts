@@ -133,6 +133,12 @@ import type {
   Viewport,
   XYPosition,
 } from './types.js';
+import type { InvalidateReason } from '../internal/invalidate.js';
+
+/** What the pane claims with: core's reasons, and `'lift'`, a change of
+ *  what is lifted onto the GL surface alone, which `invalidate` counts
+ *  apart and hands core as `'content'`. */
+type FlowClaimReason = InvalidateReason | 'lift';
 
 /** Registration key, `kind` and JSX tag, one string — react-x11 rejects a
  * node whose `kind` is not the name it was registered under, because `kind`
@@ -203,7 +209,7 @@ interface LiftShot {
 /** A canvas `<Flow>` paints a panel on: a core node, asked to repaint its
  *  own box. */
 interface PanelCanvas {
-  invalidate(layout: boolean, damage: unknown, reason: string): void;
+  invalidate(layout: boolean, damage: unknown, reason: InvalidateReason): void;
   /** Where a claim of the canvas lands: its box and core's damage slop,
    *  device pixels. */
   paintBounds?(): FlowRect;
@@ -1247,7 +1253,7 @@ export class FlowGraphNode extends Node implements FlowInstance {
   /** Claim a logical rect as damage. Every partial repaint the pane asks
    * for goes through here; the full ones pass `abs`, which is device
    * already. */
-  private _claim(rect: FlowRect, reason: string): void {
+  private _claim(rect: FlowRect, reason: FlowClaimReason): void {
     this.invalidate(false, this._device(rect), reason);
   }
 
@@ -1287,7 +1293,7 @@ export class FlowGraphNode extends Node implements FlowInstance {
   /** A gesture's step, claimed in the minimap: `_miniMapMoves`. */
   private _claimMiniMapMoves(
     moves: readonly MiniMapMove[],
-    reason: string,
+    reason: FlowClaimReason,
   ): void {
     const map = this._miniMapMoves(moves);
     if (map) this._claim(map, reason);
@@ -1498,7 +1504,7 @@ export class FlowGraphNode extends Node implements FlowInstance {
 
   // --- viewport control ----------------------------------------------------
 
-  private _repaint(reason = 'content'): void {
+  private _repaint(reason: FlowClaimReason = 'content'): void {
     this.invalidate(false, this.abs, reason);
   }
 
@@ -3605,7 +3611,7 @@ export class FlowGraphNode extends Node implements FlowInstance {
   override invalidate(
     layout?: boolean,
     damage?: Parameters<Node['invalidate']>[1],
-    reason?: string,
+    reason?: FlowClaimReason,
   ): void {
     // Whatever changed the graph may have changed the minimap, which
     // `<Flow>` may be painting on a canvas of its own; a change to this

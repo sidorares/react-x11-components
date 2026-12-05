@@ -224,7 +224,7 @@ export class VtTermNode extends Node {
     if (`${family}|${size}` !== this._fontKey) {
       this._fonts = null;
       this._mirror.invalidate();
-      this.invalidateMeasure('measure');
+      this.invalidateMeasure('props');
       this._repaintAll('props');
     }
     if (

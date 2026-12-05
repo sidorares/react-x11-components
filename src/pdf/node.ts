@@ -23,6 +23,7 @@ import type { A11yTextState, Context2D } from 'react-x11/node';
 import type { Rect } from 'react-x11';
 
 import type { DelayTick } from '../internal/timers.js';
+import type { InvalidateReason } from '../internal/invalidate.js';
 import { restClock } from './clock.js';
 import type { PageLink, PdfEngine, PdfInfo } from './engine.js';
 import {
@@ -344,7 +345,7 @@ export class PdfViewNode extends Node {
     return Math.max(0, this._layout.height - this._paneHeight);
   }
 
-  private _repaint(reason = 'content'): void {
+  private _repaint(reason: InvalidateReason = 'content'): void {
     this.invalidate(false, this.abs, reason);
   }
 
