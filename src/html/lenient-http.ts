@@ -146,20 +146,22 @@ const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
  *
  * And no more leniently than that, since what the runtime's parser refused
  * comes here: null, a network error, for a NUL anywhere (RFC 9110, 5.5), a
- * CR that ends no line (RFC 9112, 2.2), a line that ends otherwise than the
- * status line does, a status line with anything but one space either side
- * of its code, white space before the first field, and a field line with no
- * colon or a name that is no token. Each was llhttp's network error before
- * this reader took over, and WPT's h1-parsing tests hold a browser to it.
+ * CR that ends no line (RFC 9112, 2.2), a CR anywhere in a head whose status
+ * line ends in a bare LF, a status line with anything but one space either
+ * side of its code, white space before the first field, and a field line
+ * with no colon or a name that is no token. Each was llhttp's network error
+ * before this reader took over, and WPT's h1-parsing tests hold a browser to
+ * it. A head whose status line ends in CRLF may end its other lines in LF:
+ * every browser reads one so, and WPT's CORS tests serve one
+ * (`cors-headers.asis`), where h1-parsing's tentative cases of an LF among
+ * CRLFs are a network error in none of them.
  */
 export function parseResponseHead(text: string): LenientHead | null {
   if (text.includes('\0')) return null;
   const first = text.indexOf('\n');
   const crlf = first > 0 && text[first - 1] === '\r';
-  if (crlf ? /\r(?!\n)|(?<!\r)\n/.test(text) : text.includes('\r')) {
-    return null;
-  }
-  const lines = text.split(crlf ? '\r\n' : '\n');
+  if (crlf ? /\r(?!\n)/.test(text) : text.includes('\r')) return null;
+  const lines = text.split(crlf ? /\r?\n/ : '\n');
   const status = /^HTTP\/\d(?:\.\d)? (\d{1,3})(?: (.*))?$/.exec(lines[0] ?? '');
   if (!status) return null;
   const fields: [string, string][] = [];
