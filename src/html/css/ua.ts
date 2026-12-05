@@ -95,6 +95,10 @@ function uaText(look: RootLook): string {
       ? `light-dark(#767676, ${look.borderColor})`
       : `light-dark(${look.borderColor}, #858585)`;
   return `
+/* HTML's sheet is in HTML's namespace (15.2): what of it an element of
+   another language must not take, a \`popover\` attribute's rules, says so
+   with this prefix */
+@namespace html url(http://www.w3.org/1999/xhtml);
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
@@ -536,8 +540,9 @@ dialog:-rx-modal-placed {
 }
 /* HTML's rendering section (15.3.3): a popover is a framed box fixed in
    the middle of the viewport while it shows, in the top layer, and not
-   drawn while it is hidden, a dialog the page opened as a dialog apart */
-[popover] {
+   drawn while it is hidden, a dialog the page opened as a dialog apart;
+   an HTML element's alone, as \`popover\` is HTML's attribute */
+html|*[popover] {
   position: fixed;
   inset: 0;
   width: fit-content;
@@ -550,7 +555,7 @@ dialog:-rx-modal-placed {
   background-color: Canvas;
 }
 dialog:popover-open { display: block; }
-[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+html|*[popover]:not(:popover-open):not(dialog[open]) { display: none; }
 :popover-open::backdrop {
   pointer-events: none !important;
   background-color: transparent;
