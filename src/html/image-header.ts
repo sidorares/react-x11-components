@@ -158,3 +158,128 @@ function gifSize(b: Uint8Array): HeaderSize | null {
   }
   return { width: u16le(b, 6), height: u16le(b, 8) };
 }
+
+/**
+ * What a JPEG's EXIF says of the density it was made at (HTML's "preferred
+ * density-corrected natural width and height"): its XResolution and
+ * YResolution, in dots an inch, and the PixelXDimension and PixelYDimension
+ * it says its pixels stand for. Null where the file has no EXIF, any of the
+ * four is missing or not above 0, or its ResolutionUnit is not 2, inches.
+ */
+export interface ExifResolution {
+  resolutionX: number;
+  resolutionY: number;
+  width: number;
+  height: number;
+}
+
+/** EXIF's tags for what `ExifResolution` holds (EXIF 2.32, 4.6.4 and
+ *  4.6.5): IFD0's, and the Exif IFD's IFD0 points to. */
+const X_RESOLUTION = 0x011a;
+const Y_RESOLUTION = 0x011b;
+const RESOLUTION_UNIT = 0x0128;
+const EXIF_IFD = 0x8769;
+const PIXEL_X_DIMENSION = 0xa002;
+const PIXEL_Y_DIMENSION = 0xa003;
+
+export function exifResolution(b: Uint8Array): ExifResolution | null {
+  const tiff = exifTiff(b);
+  if (!tiff) return null;
+  const [start, end] = tiff;
+  if (end - start < 8) return null;
+  const little = b[start] === 0x49 && b[start + 1] === 0x49;
+  if (!little && !(b[start] === 0x4d && b[start + 1] === 0x4d)) return null;
+  const u16 = (at: number): number =>
+    little ? u16le(b, start + at) : u16be(b, start + at);
+  const u32 = (at: number): number =>
+    little
+      ? (u16le(b, start + at) | (u16le(b, start + at + 2) << 16)) >>> 0
+      : u32be(b, start + at);
+  const size = end - start;
+  // each entry's value, by tag: a SHORT or a LONG in the entry, a RATIONAL
+  // at the offset the entry holds
+  const read = (ifd: number, tags: Map<number, number>): void => {
+    if (ifd + 2 > size) return;
+    const count = u16(ifd);
+    for (let i = 0; i < count; i += 1) {
+      const entry = ifd + 2 + i * 12;
+      if (entry + 12 > size) return;
+      const tag = u16(entry);
+      const type = u16(entry + 2);
+      if (type === 3) tags.set(tag, u16(entry + 8));
+      else if (type === 4) tags.set(tag, u32(entry + 8));
+      else if (type === 5) {
+        const at = u32(entry + 8);
+        if (at + 8 > size) continue;
+        const denominator = u32(at + 4);
+        if (denominator > 0) tags.set(tag, u32(at) / denominator);
+      }
+    }
+  };
+  const ifd0 = new Map<number, number>();
+  read(u32(4), ifd0);
+  const pointer = ifd0.get(EXIF_IFD);
+  if (pointer === undefined || ifd0.get(RESOLUTION_UNIT) !== 2) return null;
+  const exif = new Map<number, number>();
+  read(pointer, exif);
+  const found = {
+    resolutionX: ifd0.get(X_RESOLUTION) ?? 0,
+    resolutionY: ifd0.get(Y_RESOLUTION) ?? 0,
+    width: exif.get(PIXEL_X_DIMENSION) ?? 0,
+    height: exif.get(PIXEL_Y_DIMENSION) ?? 0,
+  };
+  return found.resolutionX > 0 &&
+    found.resolutionY > 0 &&
+    found.width > 0 &&
+    found.height > 0
+    ? found
+    : null;
+}
+
+/**
+ * The size an image `width` by `height` pixels as its file stores them is
+ * at the density its EXIF says: what PixelXDimension and PixelYDimension
+ * say, where its pixels at XResolution and YResolution come to them, a dot
+ * at 72 an inch being a CSS pixel; else null, and the image is its pixels'
+ * size. Rounded as Chrome rounds it, so a resolution that comes to a
+ * fraction of a pixel short of the dimensions still counts.
+ */
+export function densityCorrected(
+  width: number,
+  height: number,
+  exif: ExifResolution | null,
+): HeaderSize | null {
+  if (!exif) return null;
+  const across = Math.round((width * 72) / exif.resolutionX);
+  const down = Math.round((height * 72) / exif.resolutionY);
+  return across === exif.width && down === exif.height
+    ? { width: exif.width, height: exif.height }
+    : null;
+}
+
+/** Where a JPEG's EXIF TIFF structure is, after its APP1 segment's
+ *  `Exif\0\0`: from and to, or null where the segments before the first
+ *  scan hold none. */
+function exifTiff(b: Uint8Array): [number, number] | null {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let at = 2; at + 4 <= b.length;) {
+    if (b[at] !== 0xff) return null;
+    const marker = b[at + 1];
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      at += 2;
+      continue;
+    }
+    if (marker === 0xda || marker === 0xd9) return null;
+    const length = u16be(b, at + 2);
+    if (length < 2) return null;
+    if (marker === 0xe1 && ascii(b, at + 4, 'Exif\0\0')) {
+      return [at + 10, Math.min(b.length, at + 2 + length)];
+    }
+    at += 2 + length;
+  }
+  return null;
+}

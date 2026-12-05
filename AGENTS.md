@@ -3256,6 +3256,19 @@ from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
 
+**An image's natural size is not its pixels' where its EXIF says a
+density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's
+preferred density-corrected natural width and height). A JPEG whose
+XResolution and YResolution, in inches, bring its pixels to its
+PixelXDimension and PixelYDimension is that size, worked out on the pixels
+as stored and turned with them by its orientation, from its header and its
+decode alike. The store's size is the only place it is corrected, so
+`srcset`'s and `image-set()`'s densities go over it as they go over any.
+Two things are load-bearing. **Anything that reads an image's natural size
+reads `imageSize`**, never the decoded image's `width`. And **anything that
+draws an image at its own pixels checks its pixels**, as the background's
+pattern does: a pattern of a 2x photograph drew it twice its size.
+
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
 2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
 whose scripts run is not asked for as the markup is read or as its source is
