@@ -322,8 +322,8 @@ metric(
 metric(
   'inert text is in a selection and is not lit, nor a line break in it',
   async () => {
-    // HTML 6.3: every engine paints what is inert as it paints
-    // `user-select: none`, though the selection holds it and a copy has it
+    // HTML 6.3: no engine paints what is inert selected, as it paints none
+    // of `user-select: none`, though the selection's range runs over it
     // (WPT's inert-node-is-not-highlighted)
     const { node, result } = await render(
       '<style>body{margin:0;font-size:20px}p{margin:0}</style>' +
@@ -339,7 +339,7 @@ metric(
     await act(async () => {
       fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
     });
-    assert.strictEqual(node.selectedText(), el.textContent(), 'a copy');
+    assert.strictEqual(node.selectedText(), el.textContent(), 'all of it');
     assert.ok(el.textContent().includes('inert'), 'the inert text is in it');
     const text = el.textContent();
     const lit = async (at: number) => {

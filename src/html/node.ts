@@ -21210,8 +21210,8 @@ export class HtmlViewNode extends Node {
    * The runs of the document's text a selection is painted over none of:
    * what `user-select: none` keeps out of it (`BoxTree.unselectable`), and
    * what is inert (HTML 6.3), an `inert` subtree or what a modal dialog
-   * blocks, which every engine paints as it paints `user-select: none`,
-   * though the selection still holds it and a copy has it (WPT's
+   * blocks, which no engine paints selected, as it paints none of
+   * `user-select: none`, though the selection's range runs over it (WPT's
    * inert-node-is-not-highlighted). Worked out again only where the tree
    * changed, which a dialog shown or closed moves (`treeGeneration`).
    */
