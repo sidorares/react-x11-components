@@ -3373,6 +3373,85 @@ test(':heading matches the six headings, :heading() their level, which headingof
   );
 });
 
+test("an implicit @scope no element holds is the document's, and an imported sheet's is its importer's", async () => {
+  // CSS Cascade 6, 2.5: the root of an implicit scope in a sheet the
+  // document adopted is the document — no element, which :scope matches
+  // nothing of and a combinator climbs to from the root element — and an
+  // imported sheet's is the parent of the <style> that imported it. Both
+  // found no root, and every rule in them matched nothing.
+  const markup =
+    '<!DOCTYPE html><div id="outer" class="b"><div id="inner" class="a">x</div>' +
+    '<div class="limit"><div id="limited" class="a">y</div></div></div>';
+  const zOf = async (stylesheet: string, ids: string[]) => {
+    const { node } = await render(markup, 400, { stylesheet });
+    const el = view(node);
+    const out = ids.map((id) =>
+      String(
+        id === 'html'
+          ? el.computedStyle(
+              el.document.children.find(
+                (n) => (n as Element).name === 'html',
+              ) as Element,
+            )!['z-index']
+          : (boxOf(el, id) as unknown as { style: { zIndex: number | 'auto' } })
+              .style.zIndex,
+      ),
+    );
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await zOf('@scope { .a { z-index: 1 } }', ['inner']), [
+    '1',
+  ]);
+  assert.deepStrictEqual(
+    await zOf('@scope { :scope { z-index: 1 } }', ['outer', 'inner']),
+    ['auto', 'auto'],
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope { > html { z-index: 1 } > body .a { z-index: 2 } }', [
+      'html',
+      'inner',
+    ]),
+    ['1', 'auto'],
+  );
+  assert.deepStrictEqual(
+    await zOf('@scope to (.limit) { .a { z-index: 1 } }', ['inner', 'limited']),
+    ['1', 'auto'],
+  );
+  // a nearer root wins by proximity, and any root over none
+  assert.deepStrictEqual(
+    await zOf(
+      '@scope (#outer) { .a { z-index: 2 } } @scope { .a { z-index: 1 } } .a { z-index: 3 }',
+      ['inner'],
+    ),
+    ['2'],
+  );
+  const { node } = await render(
+    '<div id="scope"><style>@import "imported.css";</style>' +
+      '<b id="in" class="x">in</b></div><b id="out" class="x">out</b>',
+    400,
+    {
+      baseUrl: 'http://x/page.html',
+      onResource: (r: { url: string; kind: string }) =>
+        r.kind === 'stylesheet' && r.url === 'http://x/imported.css'
+          ? {
+              kind: 'stylesheet' as const,
+              text: '@scope { .x { z-index: 1 } }',
+            }
+          : null,
+    },
+  );
+  const z = (id: string) =>
+    String(
+      (
+        boxOf(view(node), id) as unknown as {
+          style: { zIndex: number | 'auto' };
+        }
+      ).style.zIndex,
+    );
+  assert.deepStrictEqual([z('in'), z('out')], ['1', 'auto']);
+});
+
 test("an implicit @scope moves with its sheet's element, though the sheets read as they did", async () => {
   // CSS Cascade 6, 2.5: an implicit scope's root is its <style>'s parent.
   // A <style> moved back to where it was left the sheets reading as they

@@ -290,6 +290,15 @@ export class SpriteStore {
     }
   }
 
+  /** Marks `rect` of the surface kept for `box` out of date, to be painted
+   *  again on it where it is next drawn (`takeStale`). */
+  markStale(box: object, rect: StaleRect): void {
+    const sprite = this.kept.get(box);
+    if (!sprite) return;
+    if (sprite.stale) sprite.stale.push(rect);
+    else sprite.stale = [rect];
+  }
+
   /** What the surface kept for `box` holds out of date, handed over once. */
   takeStale(box: object): StaleRect[] | null {
     const sprite = this.kept.get(box);

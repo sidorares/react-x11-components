@@ -3033,6 +3033,76 @@ test('a row that wraps centres or ends its line by its items’ height', async (
   assert.deepStrictEqual(at('i'), [-3, 13], 'the end, past the top');
 });
 
+test('an item set at the far side of its flex box ends where the box does, at any fraction of a pixel', async () => {
+  // Yoga lays out in float32, and `width: 40.1px` is 40.099998474121094
+  // to it: the last item of a `space-between` line, one an `auto` margin
+  // pushes to the end and the last of lines spaced or stretched down a box
+  // ended that much short of the box (WPT's css-flexbox `*-rounding`).
+  const eight = (item: string, last: string) => `${item.repeat(7)}${last}`;
+  const shapes = [
+    (size: string, n: number) =>
+      `<div id="f${n}" style="display:flex;width:${size};` +
+      'justify-content:space-between">' +
+      eight(
+        '<div style="width:5px;height:10px"></div>',
+        `<div id="l${n}" style="width:5px;height:10px"></div>`,
+      ) +
+      '</div>',
+    (size: string, n: number) =>
+      `<div id="f${n}" style="display:flex;width:${size};height:10px">` +
+      eight(
+        '<div style="width:5px;margin-left:auto"></div>',
+        `<div id="l${n}" style="width:5px;margin-left:auto"></div>`,
+      ) +
+      '</div>',
+    (size: string, n: number) =>
+      `<div id="f${n}" style="display:flex;flex-wrap:wrap;width:10px;` +
+      `height:${size};align-content:space-between">` +
+      eight(
+        '<div style="width:10px;height:5px"></div>',
+        `<div id="l${n}" style="width:10px;height:5px"></div>`,
+      ) +
+      '</div>',
+    (size: string, n: number) =>
+      `<div id="f${n}" style="display:flex;flex-wrap:wrap;width:10px;` +
+      `height:${size};align-content:stretch">` +
+      eight(
+        '<div style="width:10px;min-height:5px"></div>',
+        `<div id="l${n}" style="width:10px;min-height:5px"></div>`,
+      ) +
+      '</div>',
+  ];
+  const sizes = Array.from({ length: 10 }, (_, i) => `${40 + i / 10}px`);
+  const cases = shapes.flatMap((shape) => sizes.map(() => shape));
+  const { node } = await render(
+    '<style>body{margin:8px}</style>' +
+      cases.map((shape, n) => shape(sizes[n % sizes.length], n)).join(''),
+  );
+  const el = view(node);
+  cases.forEach((_, n) => {
+    const box = boxOf(el, `f${n}`);
+    const last = boxOf(el, `l${n}`);
+    const across = n < 2 * sizes.length;
+    assert.strictEqual(
+      across ? last.x + last.width : last.y + last.height,
+      across ? box.x + box.width : box.y + box.height,
+      `shape ${Math.floor(n / sizes.length)} at ${sizes[n % sizes.length]}`,
+    );
+  });
+});
+
+test('an item at the near side of its flex box stays there, whatever it fills', async () => {
+  // which is 0 to Yoga too: only the far side is moved to the box's
+  const { node } = await render(
+    '<div style="display:flex;width:40.1px;height:10.3px">' +
+      '<div id="a" style="flex:1"></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a') as LaidBox & { parent: LaidBox };
+  assert.strictEqual(a.x, a.parent.x);
+  assert.strictEqual(a.y, a.parent.y);
+});
+
 test('an item with an auto margin across a row that wraps takes the room its line has past it', async () => {
   // An `auto` margin across the line takes what the line has past the
   // item, which is not stretched (CSS Flexbox 8.1, 9.4 step 11). Yoga sets
@@ -3405,6 +3475,38 @@ metric(
   },
 );
 
+test("a least or a greatest height of stretch is what an item's margins leave of its line or its grid area, once that is sized", async () => {
+  // CSS Sizing 4, 6.1: `stretch` is of the room the item is in. Along a row
+  // that is its line, which a box with no height sizes only from its items,
+  // and a line of a box that wraps, which may be taller than the box: Yoga
+  // was told the box's height where it had one and nothing where it did
+  // not. And in a grid, an `auto` row the grid stretched to its height,
+  // which the item was laid out before (WPT's
+  // css-sizing/stretch/stretch-min-block-size-001,
+  // keyword-sizes-on-flex-item-001)
+  const item = (id: string, style: string) =>
+    `<div id="${id}" style="margin:2px 0 3px;width:20px;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;width:100px;max-height:100px">' +
+      item('least', 'height:0;min-height:stretch') +
+      item('most', 'height:500px;max-height:stretch') +
+      '</div>' +
+      '<div style="display:flex;flex-flow:row wrap;width:40px;height:50px">' +
+      item('line', 'height:0;min-height:stretch') +
+      '<div style="height:60px"></div></div>' +
+      '<div style="display:grid;width:40px;height:50px">' +
+      item('area', 'height:0;min-height:stretch') +
+      '</div>',
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(height('least'), 95, 'of the box the line came to');
+  assert.strictEqual(height('most'), 95);
+  assert.strictEqual(height('line'), 55, 'of the line, past the box');
+  assert.strictEqual(height('area'), 45, 'of the row the grid stretched');
+});
+
 test('a flex item with a ratio sizes across its line from its size along it', async () => {
   const { el } = await renderWithBytes(
     '<style>body{margin:0}</style>' +
@@ -3570,6 +3672,27 @@ test('an item a column that wraps stretches across its line is as tall as the li
   assert.deepStrictEqual(at('h'), [218, 18]);
   assert.deepStrictEqual(at('i'), [251, 18], 'on a line wider than the box');
   assert.strictEqual(boxOf(el, 'i').width, 191);
+});
+
+test("a replaced item's content is held by its least height through its ratio over its greatest", async () => {
+  // an image 100px square under `max-height: 5px; min-height: 10px` is 10
+  // tall, as the least wins (CSS 2.1 10.7), and its content size 10 wide
+  // through its ratio: held at the greatest it was 5 wide in a row 10px
+  // wide, its height 10 (WPT's flex-aspect-ratio-img-column-011)
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;width:10px}</style>' +
+      '<div class="f"><canvas id="both" width="100" height="100" ' +
+      'style="max-height:5px;min-height:10px"></canvas></div>' +
+      '<div class="f"><canvas id="most" width="100" height="100" ' +
+      'style="max-height:5px"></canvas></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => {
+    const box = boxOf(el, id);
+    return [box.width, box.height];
+  };
+  assert.deepStrictEqual(size('both'), [10, 10], 'the least winning');
+  assert.deepStrictEqual(size('most'), [5, 5], 'the greatest alone');
 });
 
 test("a replaced item across a column is its natural width, and the column's where it has none", async () => {
@@ -5036,4 +5159,68 @@ test("down a column, a least or a greatest height of the content's is the item's
   assert.strictEqual(boxOf(el, 'fit').height, 100);
   assert.strictEqual(boxOf(el, 'least').height, 100);
   assert.strictEqual(boxOf(el, 'free').height, 200);
+});
+
+test("along a row, a height of the content's is no auto to stretch, and a limit of it holds the item at its content", async () => {
+  // `min-content`, `max-content` and `fit-content` heights are the item's
+  // content's at its width (CSS Sizing 3, 5.2), and only `auto` is
+  // stretched across a line (CSS Box Alignment 3, 6.1): `height:
+  // min-content` in a row 100px tall was 100px, and a `max-height` of its
+  // content's under `height: 200px` was 200px (WPT's
+  // css-sizing/keyword-sizes-on-flex-item-001)
+  const row = (id: string, style: string) =>
+    '<div style="display:flex;width:300px;height:100px">' +
+    `<div id="${id}" style="flex:none;${style}">` +
+    '<div style="width:40px;height:30px"></div></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      row('min', 'height:min-content') +
+      row('fit', 'height:fit-content') +
+      row('max', 'height:max-content') +
+      row('most', 'height:200px;max-height:min-content') +
+      row('least', 'height:0;min-height:max-content') +
+      row('auto', '') +
+      // and what is replaced, whose content is its own height, in a row as
+      // tall as it (WPT's keyword-sizes-for-intrinsic-contributions-002)
+      '<div id="canvases" style="display:flex">' +
+      '<canvas width="50" height="50" style="height:0;min-height:max-content"></canvas>' +
+      '<canvas width="50" height="50" style="height:100px;max-height:max-content"></canvas></div>',
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(height('min'), 30, 'its content, unstretched');
+  assert.strictEqual(height('fit'), 30);
+  assert.strictEqual(height('max'), 30);
+  assert.strictEqual(height('most'), 30, 'held at its content');
+  assert.strictEqual(height('least'), 30);
+  assert.strictEqual(height('auto'), 100, 'where auto is stretched');
+  assert.strictEqual(height('canvases'), 50, 'a canvas its own height');
+});
+
+test('a flex or grid box of a height its content holds it to is laid out at what the limit leaves, its items in that', async () => {
+  // its content's height is the one it comes to with no height of its own,
+  // where laid out at its height its items filled it (CSS Sizing 3, 5.2)
+  const { node } = await render(
+    '<style>.f{border:5px solid;height:200px;width:100px}' +
+      '.f > div{border:5px solid;width:25px;height:25px}</style>' +
+      '<div id="row" class="f" style="display:flex;max-height:max-content">' +
+      '<div></div></div>' +
+      '<div id="col" class="f" style="display:flex;flex-direction:column;' +
+      'justify-content:flex-end;max-height:fit-content"><div id="end"></div>' +
+      '</div>' +
+      '<div id="grid" class="f" style="display:grid;max-height:min-content">' +
+      '<div></div></div>' +
+      '<div id="least" class="f" style="display:flex;height:0;' +
+      'min-height:max-content"><div></div></div>',
+  );
+  const el = view(node);
+  for (const id of ['row', 'col', 'grid', 'least']) {
+    assert.strictEqual(boxOf(el, id).height, 45, id);
+  }
+  // and its items placed in that height, not in its own
+  assert.strictEqual(
+    boxOf(el, 'end').y,
+    boxOf(el, 'col').y + 5,
+    'at the end of what is left',
+  );
 });

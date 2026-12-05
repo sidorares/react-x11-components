@@ -58,6 +58,7 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
+import { extractMimeType } from './mime.js';
 import type { HtmlServiceWorkers } from './service-workers.js';
 import { downloadName } from './download.js';
 import {
@@ -120,6 +121,7 @@ import { parseNoVarySearch, sameModuloSearch } from './no-vary-search.js';
 import type { SearchVariance } from './no-vary-search.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import {
+  corpBlocked,
   corsCheck,
   locationText,
   redirectTainted,
@@ -1278,17 +1280,23 @@ export class HtmlNetwork {
       next = to;
       const named = hashOf(next);
       if (named) fragment = named;
+      const asked = new URL(next);
+      const credentialed = !!(asked.username || asked.password);
       if (cors) {
         const tainted = redirectTainted([...before, at, next], cors.origin);
         // a name in a URL is sent only where the page could have sent it
-        const named = new URL(next);
-        if (
-          (named.username || named.password) &&
-          (tainted || named.origin !== cors.origin)
-        ) {
+        if (credentialed && (tainted || asked.origin !== cors.origin)) {
           throw new TypeError('Failed to fetch: a redirect to a named URL.');
         }
         headers.origin = tainted ? 'null' : cors.origin;
+      }
+      // and goes on with no name in it: a URL's credentials are for an
+      // authentication fetch (Fetch 4.5, step 13), which no transport here
+      // makes, and the runtime's `fetch` takes no URL that has them
+      if (credentialed) {
+        asked.username = '';
+        asked.password = '';
+        next = asked.href;
       }
       // a page's stream is sent once, and a redirect but a 303's sends it
       // again (Fetch 4.4, step 11)
@@ -1756,7 +1764,7 @@ export class HtmlNetwork {
             this._failed(id, 'status' in loaded ? loaded.status : 'refused');
         });
       }
-      return kept.loaded;
+      return this._corp(kept.loaded, cors, asker, page);
     }
     // a `data:` URL is its own body, read here rather than asked of a
     // network it never goes to (`readDataUrl`)
@@ -1834,7 +1842,38 @@ export class HtmlNetwork {
       },
     );
     this._cache.set(key, mine);
-    return mine.loaded;
+    return this._corp(mine.loaded, cors, asker, page);
+  }
+
+  /**
+   * What a document asked for with no CORS, held to the
+   * `Cross-Origin-Resource-Policy` its response came with (Fetch 3.7, "cross-
+   * origin resource policy check"): another origin's that names only its own
+   * origin or its own site is no answer to this document's request, as it
+   * is none to its script's `fetch` (`DomHost._hops`). Asked of what the
+   * memory keeps as well, since it keeps a response for every document of a
+   * site.
+   */
+  private _corp(
+    loaded: Promise<Loaded>,
+    cors: ResourceCors | undefined,
+    asker: ResourceAsker,
+    page: string,
+  ): Promise<Loaded> {
+    if (cors) return loaded;
+    const origin = asker.opaqueOrigin ? 'null' : originOf(asker.client ?? page);
+    return loaded.then((answer) =>
+      'fetched' in answer &&
+      answer.fetched.headers &&
+      corpBlocked(
+        origin,
+        answer.fetched.url,
+        answer.fetched.headers,
+        (host) => this._siteOf(`https://${host}/`) ?? host,
+      )
+        ? { refused: true }
+        : answer,
+    );
   }
 
   /** Put a body in the cache that arrived some other way — a document that
@@ -3648,6 +3687,8 @@ export function resourceResult(
       url: fetched.url,
       // its `Referrer-Policy`, which what its rules ask for goes under
       headers: fetched.headers,
+      // the way it came, which a page reads its rules by
+      ...(fetched.through && { redirects: fetched.through }),
     };
   }
   // what says where a font or a script came from, for what CORS lets
@@ -3951,19 +3992,16 @@ function percentDecode(input: string): Uint8Array {
   return out.subarray(0, n);
 }
 
-/** `text/html; charset=UTF-8` → `text/html` and `utf-8`. */
+/** `text/html; charset=UTF-8` → `text/html` and `utf-8`: what a
+ *  `Content-Type` of one value or several says (Fetch 3.1.7, "extract a MIME
+ *  type", `mime.ts`), and no type where none of it parses. */
 export function contentType(header: string | null): {
   type: string;
   charset: string | null;
 } {
-  if (!header) return { type: '', charset: null };
-  const [type, ...params] = header.split(';');
-  let charset: string | null = null;
-  for (const param of params) {
-    const m = /^\s*charset\s*=\s*"?([^";\s]+)"?/i.exec(param);
-    if (m) charset = m[1].toLowerCase();
-  }
-  return { type: type.trim().toLowerCase(), charset };
+  const mime = extractMimeType(header);
+  if (!mime) return { type: '', charset: null };
+  return { type: mime.essence, charset: mime.charset?.toLowerCase() ?? null };
 }
 
 /**

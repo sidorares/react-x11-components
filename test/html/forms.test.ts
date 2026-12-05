@@ -53,6 +53,7 @@ import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
   FONTS,
   boxOf,
+  bytesApart,
   edgesOf,
   fillsOf,
   findById,
@@ -61,8 +62,12 @@ import {
   linesOf,
   metric,
   pixelsIn,
+  pointIn,
+  rebuilt,
   render,
   render2x,
+  snapshot,
+  treeOf,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
@@ -5619,3 +5624,52 @@ test('a dir=auto field takes its direction from the text a script gives it', asy
     assert.strictEqual(field.style.direction, 'rtl');
   });
 });
+
+metric(
+  'a label that ticks a radio shows what its :checked shows, restyled in place and drawn as a build draws it',
+  async () => {
+    // A slide deck of radio buttons, each `:checked` showing the slide after
+    // it and every other slide `visibility: hidden` and faded out, a stacking
+    // context either way: a tick is a restyle,
+    // which no box reads, where it built and laid out the whole deck at
+    // every change of slide. The text of the slide shown was set hidden, and
+    // is drawn in its colour.
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#fff}form{position:relative;height:80px}' +
+        '.t{position:absolute;opacity:0;width:1px;height:1px}' +
+        '.s{position:absolute;top:0;left:0;width:300px;height:80px;' +
+        'visibility:hidden;opacity:0;background:#eef;color:#000;font-size:20px}' +
+        '.t:checked + .s{visibility:visible;opacity:1;z-index:1}</style>' +
+        '<form><input class="t" type="radio" name="g" id="a" checked>' +
+        '<div class="s"><label id="next" for="b">first, then next</label></div>' +
+        '<input class="t" type="radio" name="g" id="b">' +
+        '<div class="s"><label for="a">second page</label></div></form>',
+    );
+    await act();
+    const el = view(node);
+    const before = treeOf(el);
+    const server = (
+      result as unknown as {
+        server: {
+          injectPointerMove(x: number, y: number): void;
+          injectButton(button: number, down: boolean): void;
+        };
+      }
+    ).server;
+    const [x, y] = pointIn(el, 'next');
+    await act(async () => {
+      server.injectPointerMove(Math.round(x), Math.round(y));
+      server.injectButton(1, true);
+      server.injectButton(1, false);
+      await new Promise((go) => setTimeout(go, 20));
+    });
+    await act();
+    assert.ok(
+      findById(el.document, 'b')!.attribs.checked !== undefined,
+      'the label ticked the second radio',
+    );
+    assert.strictEqual(treeOf(el), before, 'not built again');
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);

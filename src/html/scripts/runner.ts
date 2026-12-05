@@ -837,11 +837,17 @@ export class ScriptRunner {
       (id === undefined ? null : this._workerClients.get(id)) ??
       this.host.serviceClient;
     if (client?.controlled && /^https?:/i.test(request.url)) {
+      // what the request is to Fetch goes with it: a worker's own script
+      // is a `worker`'s or a `sharedworker`'s, and same-origin, and an
+      // `importScripts` a `script`'s (HTML 10.2.5.1)
       const answered = await client.fetch(
         {
           ...request,
-          mode: 'cors',
-          destination: '',
+          mode:
+            request.mode === undefined || request.mode === 'websocket'
+              ? 'cors'
+              : request.mode,
+          destination: request.destination ?? '',
           referrer: request.referrer ?? '',
         },
         signal,
@@ -1473,9 +1479,10 @@ export class ScriptRunner {
   private _paintSeen: ReturnType<typeof setTimeout> | null = null;
   /** What is under a still pointer is asked once the content has been still
    *  for `UNDER_REST_MS`: every frame of a scroll moves it, and a page whose
-   *  `mouseover` does anything would be held by each. */
+   *  `mouseover` does anything would be held by each. It is asked whether or
+   *  not a page listens, since what `:hover` matches follows it too. */
   private _askUnder(): void {
-    if (!this.host.movesHeard || this._underSoon) return;
+    if (this._underSoon) return;
     const left = this._scrolledAt + UNDER_REST_MS - Date.now();
     if (left <= 0) {
       this.host.askUnder();
