@@ -563,6 +563,7 @@ import {
   holdsAbsolute,
   inClip,
   inClipPath,
+  inOverflowClip,
   intersectionClips,
   apartFromLines,
   apartOf,
@@ -25681,7 +25682,9 @@ function deepestAt(
         // under the pointer only where the page had not scrolled.
         if (!fixedShift || atViewport || !aroundFixed?.has(child)) return;
         cut = true;
-      } else if (clipsOverflow(child)) cut = true;
+      } else if (clipsOverflow(child) && !inOverflowClip(child, x, y)) {
+        cut = true;
+      }
     }
     if (cut) {
       if (!holdsAbsolute(child)) return;

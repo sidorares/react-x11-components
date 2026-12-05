@@ -7644,6 +7644,10 @@ the box's writing mode.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
+What it shows there is under the pointer, where the box's own rectangle ended
+it.
+A border shape is laid down again in the edge the margin moves it to, its
+inner shape where there are two, so a circle 20px out is 20px wider.
 A box that scrolls cuts at its padding box, or nearer where the margin names
 its content box or moves the edge in, and never past it: `border-box` and a
 length out are nothing to it.

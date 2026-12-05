@@ -9651,13 +9651,62 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   // and a border drawn as a shape cuts it to the inner shape, as its
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
   if (box.style.borderShape && edge.rect.w > 0 && edge.rect.h > 0) {
-    const sb = shapedBorder(box, options);
-    // a single shape's inside is in from its stroke's inner edge
-    edge.shape =
-      sb.inner ??
-      (sb.stroke > 0 ? insetOutline(sb.outer, sb.stroke / 2) : sb.outer);
+    const style = box.style;
+    if (
+      (style.overflowClipMargin !== 0 ||
+        style.overflowClipBox !== 'padding-box') &&
+      (style.overflowX === 'clip' ||
+        style.overflowY === 'clip' ||
+        contained(box, CONTAIN_PAINT)) &&
+      !scrolls(style)
+    ) {
+      // Where `overflow-clip-margin` moves the edge, the shape is laid
+      // down again in the box it moves it to, its inner one where there are
+      // two, as WPT's border-shape-overflow-clip-margin-hit-test has it: a
+      // circle on a padding box 20px out is 20px wider, where the stroke's
+      // inner edge would keep it where it was
+      const shaped = style.borderShape!;
+      const part = shaped.inner ?? shaped.outer;
+      const { x, y, w, h } = edge.rect;
+      const shape = shapePolygons(part.shape, w, h);
+      for (const p of shape.polys) {
+        for (let i = 0; i < p.length; i += 2) {
+          p[i] += x;
+          p[i + 1] += y;
+        }
+      }
+      edge.shape = shape;
+    } else {
+      const sb = shapedBorder(box, options);
+      // a single shape's inside is in from its stroke's inner edge
+      edge.shape =
+        sb.inner ??
+        (sb.stroke > 0 ? insetOutline(sb.outer, sb.stroke / 2) : sb.outer);
+    }
   }
   return edge;
+}
+
+/**
+ * Whether a point of the document is inside the edge a box that clips its
+ * overflow cuts what it holds at (`clipEdge`): its padding box, or the box
+ * `overflow-clip-margin` names moved out by its length, and the shape of a
+ * border drawn as one inside it. What a hit test asks before it leaves out
+ * what the box holds past its own rectangle (`deepestAt`): the margin shows
+ * it, and the pointer finds it there.
+ */
+export function inOverflowClip(box: Box, x: number, y: number): boolean {
+  const edge = clipEdge(box, DOCUMENT);
+  const { rect, shape } = edge;
+  if (
+    x < rect.x ||
+    x >= rect.x + rect.w ||
+    y < rect.y ||
+    y >= rect.y + rect.h
+  ) {
+    return false;
+  }
+  return !shape || inPolygons(shape.polys, shape.rule, x, y);
 }
 
 /**
