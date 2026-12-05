@@ -1943,8 +1943,8 @@ test('an inherited tainted custom property stays tainted, and an untainted one t
 test('background-image computes to the images as written, its urls, colours and resolutions serialized', async () => {
   // CSSOM, as Chrome answers getComputedStyle: a url as a url() of a
   // string, and so the strings image(), src() and image-set() take; a
-  // gradient's colours computed and its default direction left out; an
-  // image-set() option's resolution in dppx, 1dppx where it has none
+  // gradient's colours computed and its default direction and centre left
+  // out; an image-set() option's resolution in dppx, 1dppx where it has none
   const u = 'https://does-not-exist.test/404.png';
   const rows: [string, string, string][] = [
     ['none', 'none', 'none'],
@@ -1970,7 +1970,7 @@ test('background-image computes to the images as written, its urls, colours and 
     [
       'radial',
       'radial-gradient(circle at center, red, currentColor)',
-      'radial-gradient(circle at center, rgb(255, 0, 0), currentcolor)',
+      'radial-gradient(circle, rgb(255, 0, 0), currentcolor)',
     ],
     [
       'layers',

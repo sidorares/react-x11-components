@@ -1486,7 +1486,9 @@ function run(
     case 'fespecularlighting':
       return made(lighting(inputs[0].data, W, H, p, prim, c));
     case 'feturbulence':
-      return made(p.invalid ? new Float32Array(n) : turbulence(W, H, p, c));
+      return made(
+        p.invalid ? new Float32Array(n) : keptTurbulence(W, H, p, c, span),
+      );
     case 'feimage': {
       const pic = hooks.image?.(prim, c.region);
       const out = new Float32Array(n);
@@ -2122,105 +2124,190 @@ function initLattice(lSeed: number): Lattice {
   return { latticeSelector, gradient };
 }
 
-interface Stitch {
-  width: number;
-  height: number;
-  wrapX: number;
-  wrapY: number;
-}
+/** The turbulence planes made, newest last, by everything they are made
+ *  from. Read-only once made: each run is handed a copy, since what it
+ *  hands on is cut to its subregion in place (`clipTo`). */
+const TURBULENCE_KEPT = new Map<string, Float32Array>();
+const TURBULENCE_KEPT_BYTES = 96 << 20;
+let turbulenceKeptBytes = 0;
 
-function noise2(
-  lat: Lattice,
-  ch: number,
-  vx: number,
-  vy: number,
-  stitch: Stitch | null,
-): number {
-  const sCurve = (t: number) => t * t * (3 - 2 * t);
-  const lerp = (t: number, a: number, b: number) => a + t * (b - a);
-  let t = vx + PerlinN;
-  let bx0 = Math.trunc(t) & BM;
-  let bx1 = (bx0 + 1) & BM;
-  const rx0 = t - Math.trunc(t);
-  const rx1 = rx0 - 1;
-  t = vy + PerlinN;
-  let by0 = Math.trunc(t) & BM;
-  let by1 = (by0 + 1) & BM;
-  const ry0 = t - Math.trunc(t);
-  const ry1 = ry0 - 1;
-  if (stitch) {
-    if (bx0 >= stitch.wrapX) bx0 -= stitch.width;
-    if (bx1 >= stitch.wrapX) bx1 -= stitch.width;
-    if (by0 >= stitch.wrapY) by0 -= stitch.height;
-    if (by1 >= stitch.wrapY) by1 -= stitch.height;
-  }
-  bx0 &= BM;
-  bx1 &= BM;
-  by0 &= BM;
-  by1 &= BM;
-  const ls = lat.latticeSelector;
-  const i = ls[bx0];
-  const j = ls[bx1];
-  const b00 = ls[i + by0];
-  const b10 = ls[j + by0];
-  const b01 = ls[i + by1];
-  const b11 = ls[j + by1];
-  const sx = sCurve(rx0);
-  const sy = sCurve(ry0);
-  const g = lat.gradient[ch];
-  let q = g[b00];
-  let u = rx0 * q[0] + ry0 * q[1];
-  q = g[b10];
-  let v = rx1 * q[0] + ry0 * q[1];
-  const a = lerp(sx, u, v);
-  q = g[b01];
-  u = rx0 * q[0] + ry1 * q[1];
-  q = g[b11];
-  v = rx1 * q[0] + ry1 * q[1];
-  const b = lerp(sx, u, v);
-  return lerp(sy, a, b);
-}
+/** The lattices by seed: `initLattice` is a few thousand random draws. */
+const LATTICES = new Map<number, { sel: Int32Array; grad: Float64Array }>();
 
-function turbulence(
+/**
+ * `turbulence`, kept. Its noise is a function of its parameters and of where
+ * each pixel is in user space, and of nothing it is handed: a filter run
+ * again over another picture of the same element, at the same place, makes
+ * the same plane. A page's hand-drawn strokes are a group under
+ * `feTurbulence` whose paths a script moves at every frame of a scroll, and
+ * each frame made a plane of 2.6 megapixels again, two thirds of what the
+ * scroll cost.
+ */
+function keptTurbulence(
   W: number,
   H: number,
   p: Record<string, unknown>,
   c: CompiledFilter,
+  span: Span | null,
+): Float32Array {
+  const bytes = W * H * 16;
+  if (bytes * 2 > TURBULENCE_KEPT_BYTES) return turbulence(W, H, p, c, span);
+  const r = c.region;
+  const s = span ? `${span.x0},${span.y0},${span.x1},${span.y1}` : 'all';
+  const key =
+    `${W}x${H} ${r.x},${r.y} ${s} ${c.matrix.join(',')} ` +
+    `${p.seed} ${p.octaves} ${p.fractal} ${p.bx} ${p.by}`;
+  let plane = TURBULENCE_KEPT.get(key);
+  if (plane) {
+    TURBULENCE_KEPT.delete(key);
+  } else {
+    plane = turbulence(W, H, p, c, span);
+    turbulenceKeptBytes += bytes;
+    for (const [k, v] of TURBULENCE_KEPT) {
+      if (turbulenceKeptBytes <= TURBULENCE_KEPT_BYTES) break;
+      TURBULENCE_KEPT.delete(k);
+      turbulenceKeptBytes -= v.length * 4;
+    }
+  }
+  TURBULENCE_KEPT.set(key, plane);
+  return plane.slice();
+}
+
+/** A lattice's gradients in one array: channel `ch`'s for `b` at
+ *  `(ch * GRADIENTS + b) * 2`. */
+const GRADIENTS = BSize + BSize + 2;
+
+function flatLattice(seed: number): { sel: Int32Array; grad: Float64Array } {
+  let kept = LATTICES.get(seed);
+  if (!kept) {
+    if (LATTICES.size > 64) LATTICES.clear();
+    const lat = initLattice(seed);
+    const grad = new Float64Array(4 * GRADIENTS * 2);
+    for (let ch = 0; ch < 4; ch += 1) {
+      for (let b = 0; b < GRADIENTS; b += 1) {
+        grad[(ch * GRADIENTS + b) * 2] = lat.gradient[ch][b][0];
+        grad[(ch * GRADIENTS + b) * 2 + 1] = lat.gradient[ch][b][1];
+      }
+    }
+    kept = { sel: lat.latticeSelector, grad };
+    LATTICES.set(seed, kept);
+  }
+  return kept;
+}
+
+/**
+ * Filter Effects 1, 9.21's reference code, worked out a pixel at a time for
+ * its four channels at once: where each octave falls on the lattice and how
+ * far along it is are the same for every channel, and only the gradients
+ * differ, so the lookups and the curves are made once and not four times.
+ * Every sum is made in the reference code's order, so the plane is the same
+ * to the bit (`test/html/filter.test.ts` holds it to that code). Only its
+ * subregion is worked out (`span`): the rest is nothing.
+ */
+export function turbulence(
+  W: number,
+  H: number,
+  p: Record<string, unknown>,
+  c: CompiledFilter,
+  span: Span | null = null,
 ): Float32Array {
   const out = new Float32Array(W * H * 4);
-  const lat = initLattice(Math.round(p.seed as number));
+  const { sel, grad } = flatLattice(Math.round(p.seed as number));
   const octaves = Math.floor(p.octaves as number);
   const fractal = p.fractal as boolean;
   const bx = p.bx as number;
   const by = p.by as number;
   const inv = invert(c.matrix);
   if (!inv) return out;
-  // the tile, for stitching, is the primitive's subregion in user units
+  const [m0, m1, m2, m3, m4, m5] = inv;
   const region = c.region;
-  for (let y = 0; y < H; y += 1) {
-    for (let x = 0; x < W; x += 1) {
-      const [ux, uy] = apply(inv, region.x + x + 0.5, region.y + y + 0.5);
-      const i = (y * W + x) * 4;
-      for (let ch = 0; ch < 4; ch += 1) {
-        let sum = 0;
-        let fx = bx;
-        let fy = by;
-        let ratio = 1;
-        for (let o = 0; o < octaves; o += 1) {
-          const v = noise2(lat, ch, ux * fx, uy * fy, null);
-          sum += (fractal ? v : Math.abs(v)) / ratio;
-          fx *= 2;
-          fy *= 2;
-          ratio *= 2;
-        }
-        const value = fractal ? (sum + 1) / 2 : sum;
-        out[i + ch] = clamp(value);
+  const G1 = GRADIENTS * 2;
+  const G2 = G1 * 2;
+  const G3 = G1 * 3;
+  const ys = span ? span.y0 : 0;
+  const ye = span ? span.y1 : H;
+  const xs = span ? span.x0 : 0;
+  const xe = span ? span.x1 : W;
+  for (let y = ys; y < ye; y += 1) {
+    const py = region.y + y + 0.5;
+    for (let x = xs; x < xe; x += 1) {
+      const px = region.x + x + 0.5;
+      const ux = m0 * px + m2 * py + m4;
+      const uy = m1 * px + m3 * py + m5;
+      let s0 = 0;
+      let s1 = 0;
+      let s2 = 0;
+      let s3 = 0;
+      let fx = bx;
+      let fy = by;
+      let ratio = 1;
+      for (let o = 0; o < octaves; o += 1) {
+        let t = ux * fx + PerlinN;
+        let w = Math.trunc(t);
+        const bx0 = w & BM;
+        const bx1 = (bx0 + 1) & BM;
+        const rx0 = t - w;
+        const rx1 = rx0 - 1;
+        t = uy * fy + PerlinN;
+        w = Math.trunc(t);
+        const by0 = w & BM;
+        const by1 = (by0 + 1) & BM;
+        const ry0 = t - w;
+        const ry1 = ry0 - 1;
+        const i = sel[bx0];
+        const j = sel[bx1];
+        const q00 = sel[i + by0] * 2;
+        const q10 = sel[j + by0] * 2;
+        const q01 = sel[i + by1] * 2;
+        const q11 = sel[j + by1] * 2;
+        const sx = rx0 * rx0 * (3 - 2 * rx0);
+        const sy = ry0 * ry0 * (3 - 2 * ry0);
+        let u = rx0 * grad[q00] + ry0 * grad[q00 + 1];
+        let v = rx1 * grad[q10] + ry0 * grad[q10 + 1];
+        let a = u + sx * (v - u);
+        u = rx0 * grad[q01] + ry1 * grad[q01 + 1];
+        v = rx1 * grad[q11] + ry1 * grad[q11 + 1];
+        let b = u + sx * (v - u);
+        let n = a + sy * (b - a);
+        s0 += (fractal ? n : Math.abs(n)) / ratio;
+        u = rx0 * grad[G1 + q00] + ry0 * grad[G1 + q00 + 1];
+        v = rx1 * grad[G1 + q10] + ry0 * grad[G1 + q10 + 1];
+        a = u + sx * (v - u);
+        u = rx0 * grad[G1 + q01] + ry1 * grad[G1 + q01 + 1];
+        v = rx1 * grad[G1 + q11] + ry1 * grad[G1 + q11 + 1];
+        b = u + sx * (v - u);
+        n = a + sy * (b - a);
+        s1 += (fractal ? n : Math.abs(n)) / ratio;
+        u = rx0 * grad[G2 + q00] + ry0 * grad[G2 + q00 + 1];
+        v = rx1 * grad[G2 + q10] + ry0 * grad[G2 + q10 + 1];
+        a = u + sx * (v - u);
+        u = rx0 * grad[G2 + q01] + ry1 * grad[G2 + q01 + 1];
+        v = rx1 * grad[G2 + q11] + ry1 * grad[G2 + q11 + 1];
+        b = u + sx * (v - u);
+        n = a + sy * (b - a);
+        s2 += (fractal ? n : Math.abs(n)) / ratio;
+        u = rx0 * grad[G3 + q00] + ry0 * grad[G3 + q00 + 1];
+        v = rx1 * grad[G3 + q10] + ry0 * grad[G3 + q10 + 1];
+        a = u + sx * (v - u);
+        u = rx0 * grad[G3 + q01] + ry1 * grad[G3 + q01 + 1];
+        v = rx1 * grad[G3 + q11] + ry1 * grad[G3 + q11 + 1];
+        b = u + sx * (v - u);
+        n = a + sy * (b - a);
+        s3 += (fractal ? n : Math.abs(n)) / ratio;
+        fx *= 2;
+        fy *= 2;
+        ratio *= 2;
       }
+      const k = (y * W + x) * 4;
+      out[k] = clamp(fractal ? (s0 + 1) / 2 : s0);
+      out[k + 1] = clamp(fractal ? (s1 + 1) / 2 : s1);
+      out[k + 2] = clamp(fractal ? (s2 + 1) / 2 : s2);
+      out[k + 3] = clamp(fractal ? (s3 + 1) / 2 : s3);
       // what it makes is straight colour; a plane is premultiplied
-      const a = out[i + 3];
-      out[i] *= a;
-      out[i + 1] *= a;
-      out[i + 2] *= a;
+      const al = out[k + 3];
+      out[k] *= al;
+      out[k + 1] *= al;
+      out[k + 2] *= al;
     }
   }
   return out;
