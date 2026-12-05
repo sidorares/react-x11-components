@@ -283,9 +283,9 @@ svg:root { width: 100%; height: 100%; }
 figure { margin-block: 1em; margin-inline: 40px; }
 
 table { display: table; border-collapse: separate; border-spacing: 2px; box-sizing: border-box; text-indent: initial; }
-/* HTML's rendering rules (15.3.8): what border a table's attributes give it
-   and its cells is grey, and its rows' and groups' their table's */
-table, td, th { border-color: gray; }
+/* HTML's rendering rules (15.3.8): a table's border, and its cells', is in
+   their own colour, as any box's is, and its rows' and groups' their
+   table's; the black of a table with \`rules\` or \`frame\` is a hint */
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: center; }
 thead { display: table-header-group; }
