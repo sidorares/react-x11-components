@@ -26566,8 +26566,9 @@ export function installDom(
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
+      const inStyle = this._inStyle();
       return this._texts().filter((_, i, texts) =>
-        keptRules(texts, true).includes(i),
+        keptRules(texts, true, inStyle).includes(i),
       );
     }
     /** What it serializes before its block, or null where it serializes as
@@ -28287,11 +28288,19 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** A qualified rule's prelude that starts as a custom property's
+   *  declaration does: a dashed name, then a colon (`droppedRule`). */
+  const CUSTOM_RULE = /^--(?:[^\s:\\{;]|\\[\s\S])*\s*:/;
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
     // `@charset` is no rule (CSS Syntax 3, 8.3)
     /^@charset(?![\w-])/i.test(text) ||
+    // nor is what reads as a custom property's declaration, a name that
+    // starts with `--` and a colon: a qualified rule that does is consumed
+    // with its block and is nothing (CSS Syntax 3, "consume a qualified
+    // rule"), where nesting would read it as the declaration it looks like
+    CUSTOM_RULE.test(text) ||
     // an `@import` imports a URL (CSS Cascade 5, 6.4)
     (/^@import(?![\w-])/i.test(text) &&
       !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
@@ -28509,7 +28518,7 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const i of keptRules(texts, !!parent)) {
+    for (const i of keptRules(texts, !!parent, !!parent?._inStyle?.())) {
       const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
@@ -28556,14 +28565,33 @@ export function installDom(
    * before every rule but `@layer` statements and other imports, a
    * `@namespace` only before every rule but those and imports, and
    * neither inside another rule; besides what CSS drops anywhere
-   * (`droppedRule`).
+   * (`droppedRule`). In a block CSS Nesting reads, a run of declarations
+   * none of which a property takes is none (CSS Nesting 1, 3.2: only the
+   * declarations parsed are gathered), and in a style rule, or in a group
+   * rule in one, a style rule whose selectors do not parse relative to it
+   * is no rule (CSS Syntax 3, "consume a qualified rule").
    */
-  const keptRules = (texts: string[], nested: boolean): number[] => {
+  const keptRules = (
+    texts: string[],
+    nested: boolean,
+    inStyle = false,
+  ): number[] => {
     const out: number[] = [];
     // what may still come: imports, then namespaces, then the rest
     let past: 'start' | 'namespace' | 'other' = 'start';
     texts.forEach((text, i) => {
       if (droppedRule(text)) return;
+      if (text[0] === ';' && !String(call('blockNames', text.slice(1)) ?? '')) {
+        return;
+      }
+      if (
+        inStyle &&
+        text[0] !== '@' &&
+        text[0] !== ';' &&
+        !nestedSelectorValid(preludeOf(text))
+      ) {
+        return;
+      }
       const kind = ruleKind(text);
       if (kind === 'import') {
         if (nested || past !== 'start') return;
@@ -35940,15 +35968,26 @@ export function installDom(
     return o._stream;
   };
   /** The body read whole (Fetch 5, "consume body"): a promise of its bytes,
-   *  or of its text where `text` is asked, rejected for a body that is
-   *  unusable; one with no body is nothing. */
+   *  or of its text where `text` is asked, made into what the method gives
+   *  by `convert` in the same steps, rejected for a body that is unusable;
+   *  one with no body is nothing. Converted in a `then` after it, a body
+   *  whose stream an abort errored rejected a microtask later than every
+   *  browser has it (WPT's fetch/api/abort). */
   const consumeBody = (
     o: Any,
     method: string,
     kind: string,
     text = false,
+    convert: (value: Any) => Any = (value) => value,
   ): Promise<Any> =>
     new Promise((resolve, reject) => {
+      const finish = (value: Any): void => {
+        try {
+          resolve(convert(value));
+        } catch (error) {
+          reject(error);
+        }
+      };
       if (bodyUnusable(o)) {
         reject(
           new TypeError(
@@ -35958,7 +35997,7 @@ export function installDom(
         return;
       }
       if (!hasBody(o)) {
-        resolve(text ? '' : new Uint8Array(0));
+        finish(text ? '' : new Uint8Array(0));
         return;
       }
       if (o._stream === null) {
@@ -35966,15 +36005,15 @@ export function installDom(
         if (text && o._raw === null) {
           // UTF-8 decode, which takes a byte order mark off
           const t = str(o._text);
-          resolve(t.charCodeAt(0) === 0xfeff ? t.slice(1) : t);
+          finish(t.charCodeAt(0) === 0xfeff ? t.slice(1) : t);
         } else {
           const bytes = bodyBytes(o);
-          resolve(text ? new TextDecoder().decode(bytes) : bytes);
+          finish(text ? new TextDecoder().decode(bytes) : bytes);
         }
         return;
       }
       const done = (bytes: Uint8Array): void =>
-        resolve(text ? new TextDecoder().decode(bytes) : bytes);
+        finish(text ? new TextDecoder().decode(bytes) : bytes);
       if (streamInternals.isReadableStream(o._stream)) {
         streamInternals.readAll(o._stream, done, reject);
       } else drainStream(o._stream).then(done, reject);
@@ -35996,12 +36035,20 @@ export function installDom(
   const bodyMethods = (Interface: Any, kind: string): void => {
     const methods: Record<string, (this: Any) => Any> = {
       arrayBuffer(this: Any) {
-        return consumeBody(this, 'arrayBuffer', kind).then(
+        return consumeBody(
+          this,
+          'arrayBuffer',
+          kind,
+          false,
           (bytes: Uint8Array) => bytes.buffer,
         );
       },
       blob(this: Any) {
-        return consumeBody(this, 'blob', kind).then(
+        return consumeBody(
+          this,
+          'blob',
+          kind,
+          false,
           (bytes: Uint8Array) =>
             new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
         );
@@ -36010,12 +36057,12 @@ export function installDom(
         return consumeBody(this, 'bytes', kind);
       },
       formData(this: Any) {
-        return consumeBody(this, 'formData', kind).then((bytes: Uint8Array) =>
+        return consumeBody(this, 'formData', kind, false, (bytes: Uint8Array) =>
           formDataOf(bytes, this.headers.get('content-type')),
         );
       },
       json(this: Any) {
-        return consumeBody(this, 'json', kind, true).then((t: string) =>
+        return consumeBody(this, 'json', kind, true, (t: string) =>
           JSON.parse(t),
         );
       },

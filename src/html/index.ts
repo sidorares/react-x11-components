@@ -1823,7 +1823,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         links.onMouseUp(ev);
         forms.onMouseUp(ev);
       },
-      ...menu,
+      // the menu takes the press, which the document lets go of first
+      onContextMenu: (ev: X11MouseEvent<DrawnNode>) => {
+        if (selectable && !ev.defaultPrevented) events.menuTakes(ev);
+        menu.onContextMenu(ev);
+      },
       'data-testname': props['data-testname'],
     } as Record<string, unknown>,
     ...children,
@@ -2755,15 +2759,17 @@ function useDocumentEvents(
         return;
       }
       barPress.current = false;
-      // what the primary button goes down on is `:active` until it comes
-      // up, whatever the page does with the press — but for the press core
-      // makes of a held Space as it activates the control (its
-      // `synthesizeClick`), which leaves the key's `:active` as it is
-      if (ev.button === 1 && !keyActive.current) {
-        node?.setActive(pointedAt(ev));
-      }
-      if (!onDomEvent) return;
+      // what the press goes down on, found once: `:active` may change what
+      // is drawn there, as `#wrapper:active { display: none }` does, and
+      // the page hears the press at what it went down on all the same
       const target = pointedAt(ev);
+      // what a button goes down on is `:active` until it comes up, whatever
+      // the page does with the press and whichever button it is, as
+      // Chromium, Gecko and WebKit have it — but for the press core makes
+      // of a held Space as it activates the control (its
+      // `synthesizeClick`), which leaves the key's `:active` as it is
+      if (!keyActive.current) node?.setActive(target);
+      if (!onDomEvent) return;
       if (!target) return;
       pressed.current = target;
       pressPoint.current =
@@ -2804,7 +2810,7 @@ function useDocumentEvents(
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
       released.current = null;
-      if (ev.button === 1 && !keyActive.current) view.current?.setActive(null);
+      if (!keyActive.current) view.current?.setActive(null);
       const f = finger.current;
       if (f) {
         const speed = fingerSpeed(ev.x, ev.y);
@@ -2945,6 +2951,23 @@ function useDocumentEvents(
     /** Whether the last press was a finger's that panned, of which nothing
      *  is the page's to follow. */
     panned: () => panned.current,
+    /**
+     * The menu a secondary press opens takes the pointer, and the release
+     * with it, which then reaches neither the document nor the page: the
+     * press is over for both as it opens. `:active` goes, as Chromium's
+     * goes when a menu takes the mouse, and the page's pointer is cancelled
+     * (Pointer Events 3, 4.1.3.5), as it is where a drag takes it, or the
+     * page goes on holding a button nobody holds and takes the next press
+     * of another for a move.
+     */
+    menuTakes: (ev: X11MouseEvent<DrawnNode>): void => {
+      if (embedded.contains(ev.target as DrawnNode)) return;
+      if (!keyActive.current) view.current?.setActive(null);
+      const target = pressed.current;
+      pressed.current = null;
+      pressedBy.current.delete(ev.button);
+      if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
+    },
     clicked: (ev: X11MouseEvent<DrawnNode>): boolean => {
       const down = pressedBy.current.get(ev.button);
       const up = released.current;

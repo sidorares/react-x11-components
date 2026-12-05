@@ -101,6 +101,7 @@ import {
   heldSheet,
   preloadCors,
   preloadKind,
+  preloadsFromSet,
   relTokens,
   NON_RENDERED,
   ShadowRoot,
@@ -3225,10 +3226,11 @@ export class HtmlViewNode extends Node {
         href && rels.includes('stylesheet') && linkApplies(el, rels);
       const sheet = !!applies && applies !== 'no';
       const preload = applies ? null : preloadKind(el);
-      if (!href || (!sheet && !preload)) return;
+      if (!sheet && !preload) return;
+      if (!href && preload !== 'image') return;
       url = href;
       if (preload === 'image') {
-        url = corsKeyed(href, preloadCors(el));
+        url = this._preloadImageUrl(el);
         kind = 'image';
         destination = 'image';
       } else if (preload === 'script' || preload === 'font') {
@@ -3587,9 +3589,14 @@ export class HtmlViewNode extends Node {
     }
     for (const el of facts.resources) {
       const tag = tagOf(el);
-      const url = tag === 'link' ? attr(el, 'href') : imageUrlOf(el);
-      if (!url) continue;
       const preload = tag === 'link' ? preloadKind(el) : null;
+      const url =
+        preload === 'image'
+          ? this._preloadImageUrl(el)
+          : tag === 'link'
+            ? attr(el, 'href')
+            : imageUrlOf(el);
+      if (!url) continue;
       if (preload === 'script' || preload === 'font') {
         this._askPreload(el, url, preload);
         continue;
@@ -3599,7 +3606,7 @@ export class HtmlViewNode extends Node {
       if (tag !== 'img' || !this._waitsLazily(el, url)) {
         this._resources.request(
           {
-            url: preload === 'image' ? corsKeyed(url, preloadCors(el)) : url,
+            url,
             kind:
               tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
             element: el,
@@ -3614,6 +3621,45 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+  }
+
+  /** What each `<link rel=preload as=image imagesrcset>` chose, by what it
+   *  chose from: chosen once a laid-out viewport, and again only where
+   *  what it chooses from changes. */
+  private _preloadChoices = new WeakMap<
+    Element,
+    { key: string; url: string | null }
+  >();
+
+  /**
+   * What a `<link rel=preload as=image>` preloads, as the store keys it by
+   * its CORS mode: its `href`, or the candidate its `imagesrcset` chooses
+   * as an `<img>`'s `srcset` would (HTML 4.6.7.12), its `href` among them.
+   */
+  private _preloadImageUrl(el: Element): string | null {
+    const cors = preloadCors(el);
+    if (!preloadsFromSet(el)) {
+      const href = attr(el, 'href');
+      return href ? corsKeyed(href, cors) : null;
+    }
+    const key = [
+      attr(el, 'imagesrcset'),
+      attr(el, 'imagesizes'),
+      attr(el, 'href'),
+      cors,
+    ].join('\u0000');
+    const kept = this._preloadChoices.get(el);
+    if (kept?.key === key) return kept.url;
+    const chosen = this._images.preloadSource(
+      el,
+      this._sourceEnv(
+        this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
+        this._viewportHeight(),
+      ),
+    );
+    const url = chosen ? corsKeyed(chosen, cors) : null;
+    if (this._laidOutWidth > 0) this._preloadChoices.set(el, { key, url });
+    return url;
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -5714,15 +5760,15 @@ export class HtmlViewNode extends Node {
       const held = heldSheet(el);
       const preload = held ? null : preloadKind(el);
       if (!held && !preload) continue;
-      const href = attr(el, 'href')!;
+      const href =
+        preload === 'image' ? this._preloadImageUrl(el) : attr(el, 'href');
+      if (!href) continue;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
       const state =
         preload === 'script' || preload === 'font'
           ? this._preloadOutcome(el, href)
-          : this._resources.state(
-              preload === 'image' ? corsKeyed(href, preloadCors(el)) : href,
-            );
+          : this._resources.state(href);
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
       (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
@@ -12204,7 +12250,7 @@ export class HtmlViewNode extends Node {
 
   /**
    * What is `:active` now (Selectors 4, 9.3; HTML 4.16.3): the element a
-   * press of the primary button is activating, every element around it in
+   * press of any button is activating, every element around it in
    * the flat tree, and the labeled control of a label among them, with what
    * is around that; with `alone`, a held Space's, the element and no more;
    * nothing, given null. Restyled as a move of the hovered chain is

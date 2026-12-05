@@ -812,13 +812,24 @@ export function relTokens(value: string | undefined): string[] {
  * preload into a sheet from its `onload`.
  */
 export function preloadKind(el: Element): PreloadKind | null {
-  if (tagOf(el) !== 'link' || !attr(el, 'href')) return null;
+  if (tagOf(el) !== 'link') return null;
   const rel = relTokens(attr(el, 'rel'));
   if (!rel.includes('preload') || rel.includes('stylesheet')) return null;
   if (sheetConditions(attr(el, 'media') ?? '') === false) return null;
   const as = (attr(el, 'as') ?? '').trim().toLowerCase();
   if (!Object.hasOwn(PRELOAD_KINDS, as)) return null;
+  // an image's may be chosen from its `imagesrcset` where it has no `href`
+  // (HTML 4.6.7.12), as an `<img>`'s from its `srcset`
+  if (!attr(el, 'href') && !(as === 'image' && preloadsFromSet(el))) {
+    return null;
+  }
   return preloadTypeSupported(as, attr(el, 'type')) ? PRELOAD_KINDS[as] : null;
+}
+
+/** Whether a `<link>` names its image in an `imagesrcset`, which then
+ *  chooses what it preloads (HTML 4.6.7.12). */
+export function preloadsFromSet(el: Element): boolean {
+  return !!attr(el, 'imagesrcset')?.trim();
 }
 
 /** The MIME types a preload's `type` may name for each destination, by
