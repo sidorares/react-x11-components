@@ -11552,9 +11552,15 @@ export class HtmlViewNode extends Node {
       // `<span>` around an empty `<div>` is as wide as its lines (WPT's
       // css/CSS2/normal-flow/block-in-inline-client-rects-001)
       if (height <= 0) continue;
+      // and where the box around it puts it, as Blink's line around it is:
+      // not where the block's own stickiness moved it on from there (WPT's
+      // position-sticky-block-in-sticky-inline, where a sticky block in a
+      // sticky span had the span 10px lower than Chrome and Safari)
+      const own =
+        block.style.position === 'sticky' ? (STUCK.get(block)?.[1] ?? 0) : 0;
       bands.push({
         x: around.contentX,
-        y: top,
+        y: top - own,
         width: around.contentWidth,
         height,
       });
