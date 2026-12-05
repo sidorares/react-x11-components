@@ -2988,7 +2988,12 @@ caller. An unsafe method's answer makes its URLs stale in both
 answers in both, and is asked about behind it once a key (`revalidatesBehind`,
 `_revalidating`, RFC 5861), what that brings taking the memory's place too:
 **anything new that answers from a kept response asks `revalidatesBehind`**
-where `freshFor` says no. **A network with a jar follows redirects itself**
+where `freshFor` says no. A page's request for one range of a complete
+response kept fresh is answered from it as a 206 of those bytes
+(`byteRange`, `rangeOfKept`), as Chrome answers it; any other range goes to
+the server, and **nothing a range asks for revalidates or changes what is
+kept**, since a 304 to it would write a 206's head over the whole response.
+**A network with a jar follows redirects itself**
 (`_exchange`, `redirect: 'manual'`), because a login's session is set on
 the redirect it answers with and the runtime's `fetch` follows it out of
 sight: anything new that sends a request goes through `_exchange` with what
