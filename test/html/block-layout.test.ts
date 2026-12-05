@@ -1156,6 +1156,71 @@ test("a quirks document's root element fills the viewport and its body the root 
   assert.ok(standard[0] < 600, `a standards document: ${standard}`);
 });
 
+test("a quirks document's UA sheet gives a form a bottom margin, a list item its marker inside, a field its border box and an aligned image a margin", async () => {
+  // what HTML's rendering rules add in quirks mode (15.3.3, 15.3.7, 15.3.10,
+  // 15.4.3; WPT's form-margin-quirk and list-style-position-quirks-mode),
+  // none of which a document with a doctype takes
+  const read = async (doctype: string) => {
+    const { node } = await render(
+      `${doctype}<html><body style="font-size:20px">` +
+        '<form id="f" style="writing-mode:vertical-lr"></form>' +
+        '<li id="m">a</li><li id="o" style="list-style-position:revert">b</li>' +
+        '<ul><li id="l">c<ol id="s"><li id="n">d</li></ol></li></ul>' +
+        '<input id="i"><input id="g" type="image"><textarea id="t"></textarea>' +
+        '<img id="a" align="left"><img id="b" align="right"></body></html>',
+      400,
+      { scripting: true },
+    );
+    const el = view(node);
+    const r = (id: string, prop: string) =>
+      el.computedStyle(findById(el.document, id)!)![prop];
+    const out = [
+      r('f', 'margin-right'),
+      r('f', 'margin-bottom'),
+      r('m', 'list-style-position'),
+      r('o', 'list-style-position'),
+      r('l', 'list-style-position'),
+      r('s', 'list-style-position'),
+      r('n', 'list-style-position'),
+      r('i', 'box-sizing'),
+      r('g', 'box-sizing'),
+      r('t', 'box-sizing'),
+      r('a', 'margin-right'),
+      r('b', 'margin-left'),
+    ];
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await read(''), [
+    '20px',
+    '0px',
+    'inside',
+    'inside',
+    'outside',
+    'outside',
+    'outside',
+    'border-box',
+    'content-box',
+    'border-box',
+    '3px',
+    '3px',
+  ]);
+  assert.deepStrictEqual(await read('<!doctype html>'), [
+    '0px',
+    '0px',
+    'outside',
+    'outside',
+    'outside',
+    'outside',
+    'outside',
+    'content-box',
+    'content-box',
+    'content-box',
+    '0px',
+    '0px',
+  ]);
+});
+
 test("a quirks document's flex or grid body fills the root element, and one an aspect-ratio or a calc-size() sizes does not", async () => {
   // Quirks Mode Standard 3.7 asks only that the body be block-level, which a
   // flex or a grid container is (WPT's flexbox_quirks_body), and a height

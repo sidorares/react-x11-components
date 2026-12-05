@@ -21254,6 +21254,18 @@ export class HtmlViewNode extends Node {
 
   override defaultMouseMove(ev: X11MouseEvent): void {
     super.defaultMouseMove?.(ev);
+    this.pointerMoved(ev);
+  }
+
+  /**
+   * The pointer moved over what the document draws: `:hover` follows it
+   * before a page hears the move, as a browser updates its hover state
+   * before it dispatches `mouseover` (WPT's hover-002). `<Html>`'s capture
+   * phase asks first, and the move's default action finds it done.
+   */
+  pointerMoved(ev: X11MouseEvent): void {
+    if (this._moveSeen === ev) return;
+    this._moveSeen = ev;
     const at = this._pointerAt;
     if (at !== null && at.x === ev.x && at.y === ev.y) {
       this._holdHover();
@@ -21262,6 +21274,8 @@ export class HtmlViewNode extends Node {
     this._pointerAt = { x: ev.x, y: ev.y };
     this.setHover(ev.x, ev.y);
   }
+  /** The last move `pointerMoved` took. */
+  private _moveSeen: X11MouseEvent | null = null;
 
   /**
    * The pointer left what the document draws, which is not the document:

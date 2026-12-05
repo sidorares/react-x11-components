@@ -15921,8 +15921,10 @@ function paintBackgroundImage(
   } else if (
     tiles > 1 &&
     !tooLong(loaded.image) &&
-    iw === loaded.width &&
-    ih === loaded.height &&
+    // its pixels', which a pattern draws it at: not its natural size where
+    // its EXIF density makes that another (`densityCorrected`)
+    iw === (loaded.image as { width?: number }).width &&
+    ih === (loaded.image as { height?: number }).height &&
     stepX === iw &&
     stepY === ih &&
     ctx.createPattern &&
@@ -16603,8 +16605,21 @@ function paintBorderImage(
       ox = 0;
       oy = 0;
     }
+    // a whole tile of a piece scaled to the nearest pixel, where the
+    // context cannot be told to: a tile the part cuts is drawn smooth
+    const whole = copied ? pieceOf(image, px, py, pw, ph) : null;
     for (const [x0, x1, cx0, cx1] of runX) {
       for (const [y0, y1, cy0, cy1] of runY) {
+        if (
+          whole &&
+          cx0 === 0 &&
+          cx1 === 1 &&
+          cy0 === 0 &&
+          cy1 === 1 &&
+          drawNearest(ctx, whole, x0, y0, x1 - x0, y1 - y0)
+        ) {
+          continue;
+        }
         drawImagePart(
           ctx,
           source,
@@ -16628,6 +16643,19 @@ function paintBorderImage(
   const left0 = factor(dx[1] - dx[0], sl) || factor(dx[3] - dx[2], sr) || scale;
   const middleW = (sx[1][1] - sx[1][0]) * top0;
   const middleH = (sy[1][1] - sy[1][0]) * left0;
+  // `image-rendering: pixelated` scales each piece to the nearest pixel, a
+  // border image as much as any (CSS Images 3, 6.1): through the context's
+  // switch where it has one, else from a copy of each piece scaled here
+  // (`drawNearest`), where the image says its pixels
+  const smoothing = ctx as { imageSmoothingEnabled?: boolean };
+  const nearest = NEAREST.has(box.style.imageRendering);
+  const switched =
+    nearest && typeof smoothing.imageSmoothingEnabled === 'boolean';
+  if (switched) {
+    ctx.save();
+    smoothing.imageSmoothingEnabled = false;
+  }
+  const copied = nearest && !switched;
   part(0, 0, 0, 0);
   part(2, 0, 0, 0);
   part(0, 2, 0, 0);
@@ -16637,6 +16665,7 @@ function paintBorderImage(
   part(0, 1, 0, (sy[1][1] - sy[1][0]) * factor(dx[1] - dx[0], sl));
   part(2, 1, 0, (sy[1][1] - sy[1][0]) * factor(dx[3] - dx[2], sr));
   if (spec.fill) part(1, 1, middleW, middleH);
+  if (switched) ctx.restore();
   return true;
 }
 
@@ -19333,6 +19362,61 @@ function drawNearest(
   }
   drawImageAt(ctx, scaled, x, y);
   return true;
+}
+
+/** A piece of an image by its pixels, as an image of its own, for
+ *  `drawNearest` to scale: made once a piece. */
+const PIECES = new WeakMap<object, Map<string, unknown>>();
+
+/**
+ * The `pw` by `ph` pixels of `image` from `px`, `py`, as an image, or null
+ * where the image does not say its pixels (ntk's keeps its straight RGBA)
+ * or the piece is not inside it.
+ */
+function pieceOf(
+  image: unknown,
+  px: number,
+  py: number,
+  pw: number,
+  ph: number,
+): unknown | null {
+  const own = image as { width?: unknown; height?: unknown; data?: unknown };
+  const sw = own.width;
+  const sh = own.height;
+  const data = own.data;
+  if (
+    typeof sw !== 'number' ||
+    typeof sh !== 'number' ||
+    !(data instanceof Uint8Array || data instanceof Uint8ClampedArray) ||
+    data.length !== sw * sh * 4 ||
+    px < 0 ||
+    py < 0 ||
+    pw <= 0 ||
+    ph <= 0 ||
+    px + pw > sw ||
+    py + ph > sh
+  ) {
+    return null;
+  }
+  if (px === 0 && py === 0 && pw === sw && ph === sh) return image;
+  let pieces = PIECES.get(image as object);
+  if (!pieces) PIECES.set(image as object, (pieces = new Map()));
+  const key = `${px},${py},${pw},${ph}`;
+  let piece = pieces.get(key);
+  if (!piece) {
+    const out = new Uint8Array(pw * ph * 4);
+    for (let row = 0; row < ph; row += 1) {
+      const from = ((py + row) * sw + px) * 4;
+      out.set(data.subarray(from, from + pw * 4), row * pw * 4);
+    }
+    piece = new (ntk.Image as unknown as new (rgba: unknown) => unknown)({
+      width: pw,
+      height: ph,
+      data: out,
+    });
+    pieces.set(key, piece);
+  }
+  return piece;
 }
 
 function drawRaster(

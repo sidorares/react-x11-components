@@ -245,11 +245,31 @@ export function interpolateField(
       return 'absolute';
   }
   const value = mix(a, b, q);
-  if (typeof value !== 'number') return value;
+  if (typeof value !== 'number') return notBelowNothing(key, value);
   if (INTEGERS.has(key)) {
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
+}
+
+/**
+ * A percentage a field of `NOT_NEGATIVE` came to, at no less than nothing,
+ * as a length is: an easing that overshoots runs `0%` to `100%` to `0%` at
+ * -0.3, where it ran to `-30%` (WPT's css-flexbox flex-basis-interpolation).
+ * One with a length beside it is a `calc()`, held to nothing where it is
+ * used, as browsers keep one, and stays as it is.
+ */
+function notBelowNothing(key: string, value: unknown): unknown {
+  if (
+    NOT_NEGATIVE.has(key) &&
+    isRecord(value) &&
+    typeof value.pct === 'number' &&
+    value.pct < 0 &&
+    Object.keys(value).length === 1
+  ) {
+    return { pct: 0 };
+  }
+  return value;
 }
 
 // --- grid track lists ---------------------------------------------------------
@@ -883,6 +903,9 @@ const NOT_NEGATIVE = new Set([
   'rowGap',
   'flexGrow',
   'flexShrink',
+  // and `flex-basis`, which ran from 0px to 100px at -0.3 to -30px (CSS
+  // Flexbox 1, 7.3.3)
+  'flexBasis',
   // `contain-intrinsic-size` can be no less than nothing either (CSS
   // Sizing 4, 5.1): it ran to -15px, which WPT's contain-intrinsic-size-
   // interpolation saw once #2451 had the property compute
@@ -1723,7 +1746,7 @@ export function addField(
     return undefined;
   }
   const out = sum(under, value);
-  if (typeof out !== 'number') return out;
+  if (typeof out !== 'number') return notBelowNothing(key, out);
   if (INTEGERS.has(key)) {
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(out));
   }
