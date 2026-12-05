@@ -1228,12 +1228,13 @@ over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
 it. Its names go as `casedHeaders` writes them. **And it reads no more than
 a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
-ends no line, a line ended otherwise than the status line, white space in
-the status line but one space either side of the code, white space before
-the first field and a field line with no colon or no token for a name are
-each a network error, as they were when llhttp refused them, and WPT's
-h1-parsing tests hold a browser to them. Anything new it reads leniently is
-checked against those tests first.
+ends no line, a CR anywhere after a status line ended in a bare LF, white
+space in the status line but one space either side of the code, white space
+before the first field and a field line with no colon or no token for a name
+are each a network error, as they were when llhttp refused them, and WPT's
+h1-parsing tests hold a browser to them. A bare LF after a status line ended
+in CRLF ends a line, as in every browser: WPT's CORS tests serve one. Anything
+new it reads leniently is checked against those tests and wpt.fyi first.
 
 ## Running someone else's program
 
@@ -3254,6 +3255,19 @@ says otherwise**: a decode that comes to another size, or fails, is told as
 from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
+
+**An image's natural size is not its pixels' where its EXIF says a
+density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's
+preferred density-corrected natural width and height). A JPEG whose
+XResolution and YResolution, in inches, bring its pixels to its
+PixelXDimension and PixelYDimension is that size, worked out on the pixels
+as stored and turned with them by its orientation, from its header and its
+decode alike. The store's size is the only place it is corrected, so
+`srcset`'s and `image-set()`'s densities go over it as they go over any.
+Two things are load-bearing. **Anything that reads an image's natural size
+reads `imageSize`**, never the decoded image's `width`. And **anything that
+draws an image at its own pixels checks its pixels**, as the background's
+pattern does: a pattern of a 2x photograph drew it twice its size.
 
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
 2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
@@ -8143,7 +8157,11 @@ hovered after the paint that draws it, once nothing has scrolled for
 `UNDER_REST_MS` (`ScriptRunner._askUnder`, `DomHost.askUnder`), whether or
 not the page listens for pointer events, as a browser's fake move follows
 a layout: a move to the point the pointer is at is no motion to the X
-server, and nothing else asks. `pointerCompounds` is where a selector is read for what
+server, and nothing else asks. A move over what the document draws moves
+`:hover` in `<Html>`'s capture phase, before the page hears it
+(`pointerMoved`), and its default action finds it done: a browser's hover
+state is new by the time it dispatches `mouseover`, and a page's listener
+read the style of before. `pointerCompounds` is where a selector is read for what
 a hover in it can reach; Tailwind 4 writes `:hover` inside `:is()` and
 `:where()` as a matter of course, so "nested" there means a function it
 cannot read a selector list in, and nothing more. A compound that leads

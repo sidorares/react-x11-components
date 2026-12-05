@@ -14932,6 +14932,41 @@ metric(
 );
 
 metric(
+  "a page's mouseover reads the style of what it is over as hovered",
+  async () => {
+    // A browser updates its hover state before it dispatches the boundary
+    // events of a move (WPT's hover-002), and `:hover` moved as the move's
+    // default action, after the page had heard it.
+    const doc = await hosted(
+      `<style>.a:hover { color: #008000 }</style>
+       <div id="box" class="a" style="width:100px;height:40px">box</div><p id="out"></p>
+       <script>
+         box.addEventListener('mouseover', () => {
+           out.textContent = getComputedStyle(box).color;
+         });
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('box'))!;
+    await act(async () =>
+      fireEvent.mouseMove(node, { dx: -node.abs.width, dy: 0 }),
+    );
+    await act(async () =>
+      fireEvent.mouseMove(node, {
+        dx: rect.x + 5 - node.abs.width / 2,
+        dy: rect.y + 5 - node.abs.height / 2,
+      }),
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'rgb(0, 128, 0)',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   "what a page's script puts under a still pointer is hovered, though no listener hears the pointer",
   async () => {
     // A browser follows a layout under a still pointer with a fake move

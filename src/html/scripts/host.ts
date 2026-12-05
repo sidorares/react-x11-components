@@ -1759,6 +1759,11 @@ type HostUrlPattern = {
 };
 type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 
+/** The features whose default allowlist is `*` (Permissions Policy,
+ *  "default allowlist"): every frame has them unless its `allow` says
+ *  otherwise (`_allowLeaves`). */
+const DEFAULT_ANYWHERE = new Set(['sync-xhr']);
+
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
 
@@ -17426,10 +17431,33 @@ export class DomHost {
   private _featureAllowed(feature: string): boolean {
     const frame = this._frameOf.get(this.document);
     if (!frame) return true;
+    if (DEFAULT_ANYWHERE.has(feature)) return this._allowLeaves(frame, feature);
     if (!this.originless && originOf(this.top) === this._origin()) return true;
     return (frame.attribs.allow ?? '')
       .split(';')
       .some((entry) => entry.trim().split(/\s+/)[0] === feature);
+  }
+
+  /** Whether a frame's `allow` leaves a feature whose default allowlist is
+   *  `*` to this document (Permissions Policy, "the allow attribute"): one
+   *  that names it with an allowlist that holds none of this document's
+   *  origin, as `'none'` does, takes it away, and with none at all is
+   *  `'src'`, the frame's own. */
+  private _allowLeaves(frame: Element, feature: string): boolean {
+    for (const entry of (frame.attribs.allow ?? '').split(';')) {
+      const [name, ...list] = entry.trim().split(/\s+/);
+      if (name !== feature) continue;
+      if (!list.length) return true;
+      const origin = this.originless ? 'null' : this._origin();
+      return list.some(
+        (item) =>
+          item === '*' ||
+          item === "'src'" ||
+          (item === "'self'" && this.frameParent?.origin === origin) ||
+          (origin !== 'null' && originOf(item) === origin),
+      );
+    }
+    return true;
   }
 
   /** Whether this document's frame turns `media-playback-while-not-visible`

@@ -383,8 +383,15 @@ body's UA margin, and its `:root` is the `<html>`. So is one that starts with
 an `<html>` or a `<head>`, and so is every source where `scripts` is on,
 whatever it starts with, as a frame's document, a written one and
 `DOMParser`'s are: a page's first script finds `document.head`, and one with no
-doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`. Any
-other source with no doctype is a fragment and is left as written, with the
+doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`.
+There the UA sheet adds what HTML's rendering rules add in quirks mode
+(15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3): a form's bottom margin, a list
+item's marker inside, a field's border box, a table's initial font and an
+aligned image's 3px margin.
+And a table that no rule but the UA sheet gives a colour takes its document
+body's, wherever the body is, or the initial colour where there is none
+(Quirks Mode 3.5).
+Any other source with no doctype is a fragment and is left as written, with the
 root box standing in for the body it would have had. That is how an
 application's snippet of HTML is drawn. The initial containing block takes the root element's
 `direction` (CSS 2.1 10.1), so an `<html>` narrower than the viewport in
@@ -677,6 +684,16 @@ EXIF profile a PNG keeps as text, in a `zTXt` chunk, which is not read, so
 such a PNG is as its pixels are either way; and on a backend whose images
 hold no pixels this can read, macOS's among them, a PNG is not turned and
 `none` draws a JPEG turned.
+
+A JPEG whose EXIF gives a resolution in inches is as large as that
+resolution makes it, where its PixelXDimension and PixelYDimension say the
+same: at 144 dots an inch, a photograph is half its pixels across (HTML's
+density-corrected natural size).
+That is its `naturalWidth`, the size an `<img>`, generated content, a
+background and a poster are laid out at, and what a `srcset` or
+`image-set()` density divides.
+Not yet: a canvas's `drawImage` still reads such an image's source
+rectangle in its pixels, and a PNG's `eXIf` says no density.
 
 ### Encodings
 

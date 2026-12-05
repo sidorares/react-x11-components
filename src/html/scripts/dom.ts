@@ -37916,6 +37916,11 @@ export function installDom(
       const [url, userinfo] = withoutCredentials(str(this._url));
       let response: Any = null;
       try {
+        // a document its frame's `allow` takes `sync-xhr` from has a
+        // network error for every synchronous request (XHR, `send()`)
+        if (call('featureAllowed', 'sync-xhr') === false) {
+          throw new TypeError('sync-xhr is not allowed here.');
+        }
         const href = String(call('resolve', url));
         // what a `fetch` answers here without a network
         if (/^data:/i.test(href)) {

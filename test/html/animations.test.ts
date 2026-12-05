@@ -4150,6 +4150,26 @@ test('contain-intrinsic-size runs to no less than nothing', () => {
   assert.strictEqual(interpolateField('containIntrinsicWidth', 50, 20, 1.5), 5);
 });
 
+test('flex-basis runs to no less than nothing, a percentage as much as a length', () => {
+  // WPT's css-flexbox flex-basis-interpolation: 0px to 100px at -0.3 ran
+  // to -30px, and 0% to 100% to -30%
+  assert.strictEqual(interpolateField('flexBasis', 0, 100, -0.3), 0);
+  assert.deepStrictEqual(
+    interpolateField('flexBasis', { pct: 0 }, { pct: 100 }, -0.3),
+    { pct: 0 },
+  );
+  assert.deepStrictEqual(
+    interpolateField('width', { pct: 100 }, { pct: 0 }, 1.5),
+    { pct: 0 },
+  );
+  // a percentage and a length together are a calc(), held where it is used
+  assert.deepStrictEqual(
+    interpolateField('flexBasis', { pct: 0, px: 10 }, { pct: 100 }, -0.3),
+    { pct: -30, px: 13 },
+  );
+  assert.strictEqual(interpolateField('flexBasis', 0, 100, 0.25), 25);
+});
+
 test("overflow-clip-margin's length goes over at the half-way point, as its box does", () => {
   // WPT's css-overflow/overflow-no-interpolation, which passed while
   // getComputedStyle read the property as nothing: every engine has the
