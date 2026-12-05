@@ -254,6 +254,57 @@ test("a quirks document's percentage height finds no height through an auto bloc
   assert.deepStrictEqual(await heights('<!doctype html>'), [0, 0], 'standards');
 });
 
+test("a quirks document's table takes its body's colour and the initial font, where its own rules give it none", async () => {
+  // The tables inherit color from body quirk (Quirks Mode 3.5) and HTML
+  // 15.3.8's rule for tables in quirks mode (WPT's quirks/tables-inherit-
+  // color-from-body-quirk-001 and -002): a table in a red box in a green
+  // body is green, one written `color: inherit` red, and its text is set
+  // at the initial size and line height, from its start
+  const read = async (doctype: string) => {
+    const { node } = await render(
+      `${doctype}<html><body style="color:green;font-size:30px;` +
+        'line-height:50px;text-align:right;white-space:pre">' +
+        '<div style="color:red"><table id="t"><tr><td id="c">x</td></tr>' +
+        '</table><table id="u" style="color:inherit"><tr><td>x</td></tr>' +
+        '</table></div></body></html>',
+      400,
+      { scripting: true },
+    );
+    const el = view(node);
+    const r = (id: string, prop: string) =>
+      el.computedStyle(findById(el.document, id)!)![prop];
+    const out = [
+      r('t', 'color'),
+      r('c', 'color'),
+      r('u', 'color'),
+      r('t', 'font-size') === '30px' ? 'body' : 'initial',
+      r('t', 'line-height'),
+      r('t', 'text-align'),
+      r('t', 'white-space-collapse'),
+    ];
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await read(''), [
+    'rgb(0, 128, 0)',
+    'rgb(0, 128, 0)',
+    'rgb(255, 0, 0)',
+    'initial',
+    'normal',
+    'start',
+    'collapse',
+  ]);
+  assert.deepStrictEqual(await read('<!doctype html>'), [
+    'rgb(255, 0, 0)',
+    'rgb(255, 0, 0)',
+    'rgb(255, 0, 0)',
+    'body',
+    '50px',
+    'right',
+    'preserve',
+  ]);
+});
+
 test('a table is no shorter than its rows, whatever its greatest height says', async () => {
   // CSS Tables 3, computing the table height: a table's height is a least
   // one, and `max-height` takes it under what its rows come to no more
