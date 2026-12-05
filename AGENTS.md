@@ -9721,6 +9721,13 @@ each corner's region outside its curve, worked out as WPT's
 then only near what is drawn. **Anything new that moves a shaped edge goes
 through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
+An edge that is not moved is drawn by `shapedCorner`: one cubic where that
+stays within a quarter pixel of the superellipse at the corner's radius
+(`cubicStray`), which round and scoop do at any size and a squircle only
+below some 20px, and chords of the curve elsewhere. **A run of chords ends
+on the corner's far point itself**, never on the last one worked out: at a
+quarter turn `cos` is 6e-17, which a shape near square or near a notch
+raises to 1, and the path cut across to the next corner.
 
 **A large gradient straight down or across is a strip copied**
 (`gradientStrip`): shaded 64 pixels wide on a scratch surface, copied along
