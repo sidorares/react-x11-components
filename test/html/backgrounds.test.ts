@@ -3,7 +3,12 @@
 import { afterEach, test } from 'node:test';
 import { PNG } from 'pngjs';
 import { mulberry32 } from '../mulberry32.js';
-import { decodePartialPng } from '../../src/html/png-partial.js';
+import {
+  crc32,
+  crcsMended,
+  decodePartialPng,
+  keyMasked,
+} from '../../src/html/png-partial.js';
 import assert from 'node:assert';
 import {
   act,
@@ -3608,6 +3613,54 @@ test('an interlaced PNG cut short has the passes it reached, each pixel at its f
     ),
     null,
   );
+});
+
+test("a PNG's tRNS key is read at its bit depth, and a chunk with a wrong CRC is still read", async () => {
+  // as libpng and every browser read one (PNG 3, 11.3.2.1; WPT's
+  // png/trns-chunk and png/errors/idat-crc-error-recovery), where pngjs
+  // compared the key's two bytes whole and refused the file
+  const red = pixelsPng(4, 4, () => [255, 0, 0]);
+  const chunk = (name: string, data: number[]) => {
+    const body = new Uint8Array([
+      ...[...name].map((c) => c.charCodeAt(0)),
+      ...data,
+    ]);
+    const out = new Uint8Array(12 + data.length);
+    new DataView(out.buffer).setUint32(0, data.length);
+    out.set(body, 4);
+    new DataView(out.buffer).setUint32(8 + data.length, crc32(body));
+    return out;
+  };
+  // a key of red, `ffff 0000 0000`, in an 8-bit image of red and green
+  // halves: its high bits go, and the red half is transparent
+  const halves = pixelsPng(4, 4, (x) => (x < 2 ? [255, 0, 0] : [0, 255, 0]));
+  const keyed = Buffer.concat([
+    halves.subarray(0, 33),
+    chunk('tRNS', [0xff, 0xff, 0, 0, 0, 0]),
+    halves.subarray(33),
+  ]);
+  const masked = keyMasked(keyed);
+  assert.deepStrictEqual([...masked.subarray(41, 47)], [0, 0xff, 0, 0, 0, 0]);
+  assert.deepStrictEqual([...keyed.subarray(41, 47)], [0xff, 0xff, 0, 0, 0, 0]);
+  assert.strictEqual(crcsMended(masked), null, 'its CRC made again');
+  assert.strictEqual(keyMasked(red), red, 'nothing to mask, nothing copied');
+  // the image data's CRC wrong: the IEND after it is 12 bytes
+  const bad = new Uint8Array(red);
+  bad[bad.length - 13] ^= 0xff;
+  assert.deepStrictEqual([...crcsMended(bad)!], [...red]);
+  assert.strictEqual(crcsMended(red), null);
+  assert.notDeepStrictEqual([...bad], [...red], 'the bytes handed in kept');
+  const { result } = await renderWithBytes(
+    '<style>body{margin:0;background:#fff}img{display:block}</style>' +
+      '<img src="k.png"><img src="b.png">',
+    { 'k.png': keyed, 'b.png': bad },
+  );
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepStrictEqual(await at(3, 1), [0, 255, 0], 'keyed: drawn');
+  assert.deepStrictEqual(await at(1, 1), [255, 255, 255], 'its red keyed out');
+  assert.deepStrictEqual(await at(1, 5), [255, 0, 0], 'a wrong CRC: drawn');
 });
 
 test('a filter() of a gradient through colour functions is the gradient with its stops filtered', async () => {

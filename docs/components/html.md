@@ -201,6 +201,9 @@ still arriving: the rows, or for an interlaced image the passes, it reached,
 and the rest transparent. That is a fallback for a PNG core's decoder
 refuses that has no `IEND`, and nothing else: one that is whole and
 refused is a failed image, as in a browser.
+A PNG is read as a browser reads one where core's decoder reads it otherwise:
+a `tRNS` key below 16 bits a sample is compared at the image's bit depth, its
+high bits ignored, and a chunk whose CRC is wrong is read all the same.
 
 A resource may arrive whenever it arrives, with two things to know about
 when:

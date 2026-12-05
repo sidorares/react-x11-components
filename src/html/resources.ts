@@ -30,7 +30,12 @@ import {
 import { readApng } from './apng.js';
 import type { DecodePng } from './apng.js';
 import { readAnimatedWebP } from './webp.js';
-import { decodePartialPng, isPng } from './png-partial.js';
+import {
+  crcsMended,
+  decodePartialPng,
+  isPng,
+  keyMasked,
+} from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
 import type { DecodeStill } from './webp.js';
 import {
@@ -1164,16 +1169,19 @@ function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
     const bmp = decodeBmp(bytes);
     if (bmp) return makeImage(bmp);
     if (!isPng(bytes)) return imageDecoder.decode(bytes);
-    // a PNG the ladder refuses is drawn as far as its data goes, as a
+    // a PNG as a browser's decoder reads it (`keyMasked`); and one the
+    // ladder refuses is read again with its CRCs mended, which no browser
+    // checks (`crcsMended`), and drawn as far as its data goes, as a
     // browser draws one still arriving (`png-partial.ts`)
+    const read = keyMasked(bytes);
     let decoded: ImageLike | Promise<ImageLike>;
     try {
-      decoded = imageDecoder.decode(bytes);
+      decoded = imageDecoder.decode(read);
     } catch {
-      return partialPng(bytes);
+      return mendedPng(read);
     }
     return isPromise<ImageLike>(decoded)
-      ? decoded.catch(() => partialPng(bytes))
+      ? decoded.catch(() => mendedPng(read))
       : decoded;
   } catch {
     return null;
@@ -1207,6 +1215,20 @@ function partialInflate(): Promise<PartialInflate | null> {
     }
   })();
   return syncFlush;
+}
+
+/** A PNG the ladder refused, read again where a chunk's CRC was wrong,
+ *  and otherwise as far as its data goes (`partialPng`). */
+async function mendedPng(bytes: Uint8Array): Promise<ImageLike> {
+  const mended = crcsMended(bytes);
+  if (mended) {
+    try {
+      return await imageDecoder.decode(mended);
+    } catch {
+      return partialPng(mended);
+    }
+  }
+  return partialPng(bytes);
 }
 
 /** A PNG cut short, as far as its data goes; rejects where there is no

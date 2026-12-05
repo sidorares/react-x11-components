@@ -11,6 +11,10 @@
 // unfiltered a scanline at a time until a line is short.
 //
 // This is a fallback and nothing else: a PNG core decodes never reaches it.
+//
+// And what a browser's PNG decoder reads that core's (pngjs, under Node) does
+// not read the same way is put right in the bytes before they are decoded
+// (`keyMasked`) or after they are refused (`crcsMended`).
 
 /** An inflater that hands over as much as a stream holds, ending or not. */
 export type PartialInflate = (data: Uint8Array) => Uint8Array;
@@ -42,6 +46,100 @@ const CHANNELS: Readonly<Record<number, number>> = {
 
 const u32 = (b: Uint8Array, at: number) =>
   ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+
+let crcTable: Uint32Array | null = null;
+
+/** PNG's CRC of a chunk's name and data. */
+export function crc32(bytes: Uint8Array): number {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function put32(out: Uint8Array, at: number, n: number): void {
+  out[at] = (n >>> 24) & 0xff;
+  out[at + 1] = (n >>> 16) & 0xff;
+  out[at + 2] = (n >>> 8) & 0xff;
+  out[at + 3] = n & 0xff;
+}
+
+/**
+ * A PNG whose `tRNS` key, of a greyscale or a truecolour image below 16 bits
+ * a sample, is cut to the image's bit depth: each value is two bytes whatever
+ * the depth, and a decoder reads only the bits the depth has (PNG 3,
+ * 11.3.2.1), as libpng and every browser do. pngjs compares the whole two
+ * bytes, so a key of `ffff 0000 0000` in an 8-bit image matched nothing, and
+ * the red it keys was opaque (WPT's png/trns-chunk). The bytes as they are
+ * where no key has bits past its depth, which is every PNG but such a one:
+ * only the chunks before the image data are read. A copy where it masks,
+ * never `slice()`, which is a view of a `Buffer`'s bytes: masked in place,
+ * the bytes a store keeps would change under it.
+ */
+export function keyMasked(bytes: Uint8Array): Uint8Array {
+  if (!isPng(bytes) || bytes.length < 33) return bytes;
+  const depth = bytes[24];
+  const type = bytes[25];
+  if ((type !== 0 && type !== 2) || depth >= 16) return bytes;
+  const mask = (1 << depth) - 1;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const length = u32(bytes, at);
+    const name = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (name === 'IDAT' || name === 'IEND') return bytes;
+    const end = at + 8 + length;
+    if (end + 4 > bytes.length) return bytes;
+    if (name === 'tRNS') {
+      let out: Uint8Array | null = null;
+      for (let i = at + 8; i + 1 < end; i += 2) {
+        const v = (bytes[i] << 8) | bytes[i + 1];
+        if ((v & mask) === v) continue;
+        out ??= new Uint8Array(bytes);
+        out[i] = ((v & mask) >> 8) & 0xff;
+        out[i + 1] = v & mask & 0xff;
+      }
+      if (!out) return bytes;
+      put32(out, end, crc32(out.subarray(at + 4, end)));
+      return out;
+    }
+    at = end + 4;
+  }
+  return bytes;
+}
+
+/**
+ * A PNG with each chunk's CRC what its name and data come to, or null where
+ * every one was: a browser reads a chunk whose CRC is wrong — Chromium tells
+ * libpng to (`PNG_CRC_QUIET_USE`) — and pngjs refuses the whole file, so an
+ * image whose image data had a wrong CRC was a broken image (WPT's
+ * png/errors/idat-crc-error-recovery). Asked only of a PNG the decoder
+ * refused, since it reads every byte.
+ */
+export function crcsMended(bytes: Uint8Array): Uint8Array | null {
+  if (!isPng(bytes)) return null;
+  let out: Uint8Array | null = null;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const end = at + 8 + u32(bytes, at);
+    if (end + 4 > bytes.length) break;
+    const crc = crc32(bytes.subarray(at + 4, end));
+    if (crc !== u32(bytes, end)) {
+      out ??= new Uint8Array(bytes);
+      put32(out, end, crc);
+    }
+    at = end + 4;
+  }
+  return out;
+}
 
 /** Whether bytes start as a PNG does. */
 export function isPng(bytes: Uint8Array): boolean {
