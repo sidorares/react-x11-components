@@ -460,6 +460,67 @@ test('corner-shape and its longhands give each corner a superellipse', async () 
   assert.deepStrictEqual(shape('h'), [0, 0, 0, 0]);
 });
 
+test("getComputedStyle reads each corner's shape, which a border shape leaves as it was", async () => {
+  // what Chrome answers for the longhands, by name, and under a
+  // `border-shape`, which draws none of them and resets none (WPT's
+  // border-shape-ignore-radius-computed)
+  const { node } = await render(
+    '<style>#a{corner-shape:bevel notch round squircle}' +
+      '#b{border-shape:inset(0px) inset(0px round 20px);border-radius:999px;' +
+      'corner-shape:bevel}' +
+      '#c{direction:rtl;corner-shape:bevel notch round squircle}</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return [
+      style['corner-top-left-shape'],
+      style['corner-top-right-shape'],
+      style['corner-bottom-right-shape'],
+      style['corner-bottom-left-shape'],
+    ];
+  };
+  assert.deepStrictEqual(read('a'), [
+    'superellipse(0)',
+    'superellipse(-infinity)',
+    'superellipse(1)',
+    'superellipse(2)',
+  ]);
+  assert.deepStrictEqual(read('b'), Array(4).fill('superellipse(0)'));
+  // a side's two, one where they are the same, and a logical side's by
+  // the direction: right to left, the inline start is the right
+  const sides = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return [
+      'top',
+      'right',
+      'bottom',
+      'left',
+      'block-start',
+      'block-end',
+      'inline-start',
+      'inline-end',
+    ].map((side) => style[`corner-${side}-shape`]);
+  };
+  assert.deepStrictEqual(sides('a'), [
+    'superellipse(0) superellipse(-infinity)',
+    'superellipse(-infinity) superellipse(1)',
+    'superellipse(2) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+    'superellipse(0) superellipse(-infinity)',
+    'superellipse(2) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+    'superellipse(-infinity) superellipse(1)',
+  ]);
+  assert.deepStrictEqual(sides('c').slice(4), [
+    'superellipse(-infinity) superellipse(0)',
+    'superellipse(1) superellipse(2)',
+    'superellipse(-infinity) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+  ]);
+});
+
 test('a shaped corner draws its curve, and the border, shadow and outline follow it', async () => {
   // a corner of 40px in a box at 40,40: each shape tested at points of
   // its corner's square that one shape covers and another does not
