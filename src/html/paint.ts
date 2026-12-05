@@ -12062,7 +12062,7 @@ function shapedCorner(
     Math.hypot(bx - ox, by - oy),
   );
   const steps = Math.max(8, Math.min(48, Math.ceil(radius / 2)));
-  for (let s = 1; s <= steps; s += 1) {
+  for (let s = 1; s < steps; s += 1) {
     const turn = ((s / steps) * Math.PI) / 2;
     const sin = Math.sin(turn) ** (2 / n);
     const cos = Math.cos(turn) ** (2 / n);
@@ -12073,6 +12073,10 @@ function shapedCorner(
       oy + u * (ay - oy) + v * (by - oy),
     );
   }
+  // ending on B itself: cos(π/2) is 6e-17 and no 0, which raised to the
+  // 2/n of a curve near square or near a notch is 1, and the run ended at
+  // the corner's outer or inner point (WPT's superellipse(-100))
+  lineTo(bx, by);
 }
 
 type Pt = [number, number];

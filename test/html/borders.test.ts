@@ -530,6 +530,55 @@ test('a shaped corner draws its curve, and the border, shadow and outline follow
   assert.strictEqual(outlined(14.5, 14.5), null);
 });
 
+test('a corner near a notch or near square ends on its side, not at its inner or outer point', async () => {
+  // A curve far from a cubic is drawn as chords of the superellipse, the
+  // last at a quarter turn, where cos(π/2) is 6e-17 and no 0: raised to
+  // the 2/n of superellipse(-100) that is 1, and the run ended at the
+  // corner's inner point, so the path cut across to the next corner and
+  // took a wedge out of the box (WPT's corner-shape-superellipse-negative-
+  // 100, render-corner-shape?corner-shape=-7)
+  const red = parseColor('#ff0000');
+  const at = async (shape: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="margin:40px;width:200px;height:200px;background:#ff0000;' +
+        `border-radius:40px;corner-shape:${shape}"></div>`,
+    );
+    return inkAt(view(node), { x: 0, y: 0, width: 280, height: 280 });
+  };
+  const notched = await at('superellipse(-100)');
+  // a cross: each arm reaches its side, and each corner's square is out
+  for (const [x, y] of [
+    [140, 42],
+    [238, 140],
+    [140, 238],
+    [42, 140],
+    [82, 42],
+    [198, 238],
+  ]) {
+    assert.strictEqual(notched(x, y), red, `the cross at ${x},${y}`);
+  }
+  for (const [x, y] of [
+    [60, 60],
+    [220, 60],
+    [220, 220],
+    [60, 220],
+  ]) {
+    assert.strictEqual(notched(x, y), null, `no corner at ${x},${y}`);
+  }
+  // and near square, every corner is there
+  const square = await at('superellipse(100)');
+  for (const [x, y] of [
+    [41, 41],
+    [239, 41],
+    [239, 239],
+    [41, 239],
+    [140, 41],
+  ]) {
+    assert.strictEqual(square(x, y), red, `square at ${x},${y}`);
+  }
+});
+
 test('a shaped corner moved in is the curve moved along its normals, not one of smaller radii', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');
