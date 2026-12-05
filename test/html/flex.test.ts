@@ -2672,6 +2672,32 @@ test('what is in a stretched or flexed item takes its percentages of its height'
   assert.strictEqual(box('f').height, 50, 'shrunk to its ratio');
 });
 
+test("in a quirks document, the percentage height quirk reaches through auto blocks in a stretched item to the item's height", async () => {
+  // Quirks Mode Standard 3.5: an `auto` block hands a `height: 100%` in it
+  // the height of the first box around it that has one, which here is the
+  // item its row stretches to 50px. The blocks between were laid out before
+  // the stretch, where the item had no height yet, and kept after it, since
+  // their own percentage base was none both times: only the quirk's base
+  // they hand on moved. So the box stayed at its `min-height` (WPT's
+  // css-flexbox/percentage-size-quirks-002), and only with one block
+  // between, whose base moved with the item's, did it come out right.
+  const pct = (wrappers: number) =>
+    '<div style="height:100px"><div style="display:flex">' +
+    '<div>'.repeat(wrappers) +
+    `<div id="p${wrappers}" style="height:100%;min-height:10px;width:50px;` +
+    'display:inline-block;vertical-align:top"></div>' +
+    '<div style="height:50px;width:50px;display:inline-block;' +
+    'vertical-align:top"></div>' +
+    '</div>'.repeat(wrappers) +
+    '</div></div>';
+  const { node } = await render(
+    '<!doctype quirks><style>body{margin:0}</style>' + pct(1) + pct(3),
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'p1').height, 50, 'one block in the item');
+  assert.strictEqual(boxOf(el, 'p3').height, 50, 'three blocks in it');
+});
+
 test("an item's automatic minimum is of its content at the height its row gives it", async () => {
   // CSS Flexbox 9.8: a row of a definite height stretches an item to a
   // height that is definite before anything is measured, so a canvas

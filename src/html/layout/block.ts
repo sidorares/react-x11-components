@@ -1033,6 +1033,8 @@ interface Laid {
    *  viewport's width, which is `mayKeepLaid`'s to say. */
   width: number;
   base: number;
+  /** The quirk's base it handed on (`handedQuirk`). */
+  quirk: number;
   under: LaidUnder;
   scale: number | undefined;
   fonts: FontsLike | null;
@@ -1066,6 +1068,7 @@ interface Stand {
   /** What it was laid out from, as a kept block's (`Laid`). */
   width: number;
   base: number;
+  quirk: number;
   under: LaidUnder;
   scale: number | undefined;
   fonts: FontsLike | null;
@@ -1169,6 +1172,7 @@ function standFor(child: Box, ctx: LayoutContext, width: number): Stand | null {
   if (
     stand === undefined ||
     !Object.is(stand.base, child.percentHeightBase) ||
+    !Object.is(stand.quirk, handedQuirk(child)) ||
     !heightHolds(stand.under, ctx) ||
     stand.scale !== ctx.scale ||
     stand.fonts !== ctx.engine
@@ -1203,6 +1207,7 @@ function standAfter(
   noteStand(child, {
     width,
     base: child.percentHeightBase,
+    quirk: handedQuirk(child),
     under: ctx.under,
     scale: ctx.scale,
     fonts: ctx.engine,
@@ -1271,6 +1276,7 @@ function noteLaid(
     serial: child.layoutSerial,
     width,
     base: child.percentHeightBase,
+    quirk: handedQuirk(child),
     under: ctx.under,
     scale: ctx.scale,
     fonts: ctx.engine,
@@ -1319,6 +1325,7 @@ function reuseLaid(
     laid.width !== width ||
     (!Object.is(laid.base, child.percentHeightBase) &&
       readsPercentBase(child)) ||
+    !Object.is(laid.quirk, handedQuirk(child)) ||
     !heightHolds(laid.under, ctx) ||
     laid.scale !== ctx.scale ||
     laid.fonts !== ctx.engine ||
@@ -4413,6 +4420,7 @@ function layoutOwn(box: Box, ctx: LayoutContext, width: number): void {
     laid.width === width &&
     // NaN where no height is a base, which `===` would never find again
     Object.is(laid.base, box.percentHeightBase) &&
+    Object.is(laid.quirk, handedQuirk(box)) &&
     laid.padTop === box.padTop &&
     laid.padRight === box.padRight &&
     laid.padBottom === box.padBottom &&
@@ -4435,6 +4443,7 @@ function layoutOwn(box: Box, ctx: LayoutContext, width: number): void {
     serial: box.layoutSerial,
     width,
     base: box.percentHeightBase,
+    quirk: handedQuirk(box),
     padTop: box.padTop,
     padRight: box.padRight,
     padBottom: box.padBottom,
@@ -4543,6 +4552,7 @@ function kept(box: Box, ctx: LayoutContext, width: number): boolean {
     (laid.partial && ctx.probing !== true) ||
     laid.width !== width ||
     !Object.is(laid.base, box.percentHeightBase) ||
+    !Object.is(laid.quirk, handedQuirk(box)) ||
     laid.padTop !== box.padTop ||
     laid.padRight !== box.padRight ||
     laid.padBottom !== box.padBottom ||
@@ -4571,6 +4581,7 @@ function keep(
     serial: box.layoutSerial,
     width,
     base: box.percentHeightBase,
+    quirk: handedQuirk(box),
     padTop: box.padTop,
     padRight: box.padRight,
     padBottom: box.padBottom,
@@ -4587,6 +4598,7 @@ const LAID_OWN = new WeakMap<
     serial: number;
     width: number;
     base: number;
+    quirk: number;
     padTop: number;
     padRight: number;
     padBottom: number;
@@ -6692,6 +6704,21 @@ function quirkBase(box: Box): number {
 }
 
 /**
+ * The quirk's base a box hands what it holds (`quirkBase`), which a layout
+ * of it reads as much as its percentage base: NaN outside a quirks-mode
+ * document. A layout kept by its percentage base alone (`Laid`, `Stand`,
+ * `LAID_OWN`, a flex item's `Natural`, a grid item's `ItemLaid`) was kept
+ * across a change of this one, which comes with none of that where the
+ * box's own is NaN both times: an `auto` block in a stretched flex item
+ * was laid out before the item's height was definite and kept after, and
+ * a `height: 100%` box in it stayed at its `min-height` (WPT's css-flexbox/
+ * percentage-size-quirks-002).
+ */
+export function handedQuirk(box: Box): number {
+  return quirkHeights.any ? quirkBase(box) : NaN;
+}
+
+/**
  * The border-box height a quirks-mode document's root element and its body
  * are at least (Quirks Mode Standard 3.6 and 3.7): the root element the
  * viewport's height less its margins, and the body the root element's
@@ -8284,14 +8311,7 @@ export function contentSizedWidth(
   // the line is sized, as Chromium measures it, and measured again after,
   // a `min-width: max-content` row around such an item came to its ratio's
   // width of the line's height (the min-content fixture's c414)
-  if (hands && !given && handsPercentOn(box)) {
-    const base = percentBaseInside(box);
-    if (!Object.is(MEASURED_BASE.get(box) ?? NaN, base)) {
-      box.intrinsicMaxContent = -1;
-      box.intrinsicMinContent = -1;
-      MEASURED_BASE.set(box, base);
-    }
-  }
+  if (hands && !given) measuredAtItsBase(box);
   // A height of its own less a percentage of its padding is the room its
   // content's percentage heights are of, so that padding is of what it is
   // of while the content is measured, and what it adds across is taken
@@ -8357,6 +8377,25 @@ export function contentSizedWidth(
 /** The height a box's content took its percentages of when its intrinsic
  *  sizes were last measured (`contentSizedWidth`), NaN for none. */
 const MEASURED_BASE = new WeakMap<Box, number>();
+
+/**
+ * Forget the widths a box's content was measured to where what it holds
+ * takes a percentage of a height of its own and that height has moved since
+ * they were measured (`MEASURED_BASE`): `contentSizedWidth`'s keyword widths
+ * and the shrink-to-fit width (`PREFERRED`) alike. Kept, a float `height:
+ * 100%` around an image `height: 100%` stayed as wide as the image's ratio
+ * made it of its container's height before a script halved it (WPT's
+ * css-sizing aspect-ratio-affects-container-width-when-height-changes).
+ */
+function measuredAtItsBase(box: Box): void {
+  if (!handsPercentOn(box)) return;
+  const base = percentBaseInside(box);
+  if (Object.is(MEASURED_BASE.get(box) ?? NaN, base)) return;
+  box.intrinsicMaxContent = -1;
+  box.intrinsicMinContent = -1;
+  PREFERRED.delete(box);
+  MEASURED_BASE.set(box, base);
+}
 
 /** What a box's padding and borders are a percentage of while its content
  *  is measured, where its content's percentage heights read them: a height
@@ -8445,7 +8484,9 @@ function shrinkToFitWidth(
   // Its content's width with no limit on it is the same at every width, so
   // it is probed once in the box's life, as a cell's is. Probed every time
   // it was asked, a float in a float was probed as often as there were
-  // floats around it, and each probe laid out all of the floats inside.
+  // floats around it, and each probe laid out all of the floats inside. Not
+  // at every height, where what it holds takes a percentage of one
+  if (handsHeightOn(box) && heightGiven(box) === null) measuredAtItsBase(box);
   let content = PREFERRED.get(box);
   let probed = false;
   if (content === undefined) {
