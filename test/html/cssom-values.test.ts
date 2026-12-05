@@ -36,6 +36,10 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     ['line-height', '-0'],
     ['content', '\'say "hi"\''],
     ['background-image', 'url(http://localhost/a.png)'],
+    // the white space around a `url(`'s string is no part of it (WPT's
+    // css-syntax/url-whitespace-consumption)
+    ['background-image', 'url( "http://localhost/b.png")'],
+    ['background-image', "url('http://localhost/c.png'  )"],
     ['transform', 'translate3d(1.50px, +2px, 0)'],
     ['color', '#0f0'],
     ['grid-row', 'col-1 / 2'],
@@ -56,6 +60,8 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     '0',
     '"say \\"hi\\""',
     'url("http://localhost/a.png")',
+    'url("http://localhost/b.png")',
+    'url("http://localhost/c.png")',
     'translate3d(1.5px, 2px, 0)',
     '#0f0',
     'col-1 / 2',
