@@ -8095,9 +8095,14 @@ group took the fade. Every alpha the drawing sets is a fraction of the one
 it was lent at, and what it reads back is what it set.
 
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
-`HOVER_STATE`): what a primary press, or Space held on a button or a box, is
-activating, every element around it in the flat tree, and a label's control
-with what is around that. Its compounds are found, and reach, as `:hover`'s
+`HOVER_STATE`): what a press of any button, or Space held on a button or a
+box, is activating, every element around it in the flat tree, and a label's
+control with what is around that. **The press's target is found once**, before
+`:active` moves, since a rule may hide what it went down on
+(`#wrapper:active { display: none }`), and the page hears the press there all
+the same. The menu a secondary press opens takes the pointer and its release,
+so the press is let go as it opens (`menuTakes`): `:active` goes and the page's
+pointer is cancelled, or the page holds a button nobody holds. Its compounds are found, and reach, as `:hover`'s
 do, and its rules are in the pointer's index, so a press restyles in place
 what the chain's change reaches and a hover that presses nothing restyles
 nothing for it. **Anything that hands the cascade the pointer's state builds

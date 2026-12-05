@@ -14860,6 +14860,78 @@ metric(
 );
 
 metric(
+  'a press that hides what it goes down on through :active is still told at it',
+  async () => {
+    // WPT's active-display-none-001: `:active` moved first, and the press
+    // was looked for again where the wrapper no longer was, so the page
+    // heard no pointerdown at all
+    const doc = await hosted(
+      `<style>#wrapper{width:100px;height:40px} #wrapper:active{display:none}</style>
+       <div id="wrapper"><button id="target">press</button></div><p id="out"></p>
+       <script>
+         target.addEventListener('pointerdown', () => {
+           out.textContent = String(wrapper.matches(':active'));
+         });
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('target'))!;
+    const at = {
+      dx: rect.x + 3 - node.abs.width / 2,
+      dy: rect.y + 3 - node.abs.height / 2,
+    };
+    await act(async () => fireEvent.mouseMove(node, at));
+    await act(async () => {
+      fireEvent.mouseDown(node, at);
+      fireEvent.mouseUp(node, at);
+    });
+    assert.equal(
+      await settled(doc, 'out', (t) => t.length > 0),
+      'true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
+  'a press of any button makes what it goes down on :active, and its release lets it go',
+  async () => {
+    // WPT's active-observable: only the primary button activated anything,
+    // and the menu a secondary press opens took its release, which left
+    // `:active` on and the page's pointer holding a button: the middle
+    // press after it was told as a move
+    const doc = await hosted(
+      `<div id="box" style="width:100px;height:40px">box</div><p id="out"></p>
+       <script>
+         box.addEventListener('pointerdown', () => {
+           out.textContent += box.matches(':active') + ' ';
+         });
+       </script>`,
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('box'))!;
+    const at = {
+      dx: rect.x + 5 - node.abs.width / 2,
+      dy: rect.y + 5 - node.abs.height / 2,
+    };
+    await act(async () => fireEvent.mouseMove(node, at));
+    for (const button of [3, 2]) {
+      await act(async () => fireEvent.mouseDown(node, { ...at, button }));
+      await act(async () => fireEvent.mouseUp(node, { ...at, button }));
+    }
+    assert.equal(
+      await settled(doc, 'out', (t) => t.split(' ').length > 2),
+      'true true ',
+      doc.logs.join('\n'),
+    );
+    await act(() => doc.run('out.textContent = box.matches(":active")'));
+    assert.equal(doc.text('out'), 'false');
+  },
+);
+
+metric(
   "what a page's script puts under a still pointer is hovered, though no listener hears the pointer",
   async () => {
     // A browser follows a layout under a still pointer with a fake move

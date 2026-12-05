@@ -12204,7 +12204,7 @@ export class HtmlViewNode extends Node {
 
   /**
    * What is `:active` now (Selectors 4, 9.3; HTML 4.16.3): the element a
-   * press of the primary button is activating, every element around it in
+   * press of any button is activating, every element around it in
    * the flat tree, and the labeled control of a label among them, with what
    * is around that; with `alone`, a held Space's, the element and no more;
    * nothing, given null. Restyled as a move of the hovered chain is
