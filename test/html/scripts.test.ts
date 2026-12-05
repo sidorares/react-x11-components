@@ -4631,6 +4631,40 @@ test('navigator.permissions answers what a browser answers before it has asked, 
   ]);
 });
 
+test('Select All selects what a modal dialog holds while one is open, and the body once it closes', async () => {
+  // a modal dialog makes all else inert (HTML 6.3), and every engine selects
+  // its contents where the editing specification has the body
+  // (crbug.com/252071, WPT's inert-node-is-unselectable)
+  const doc = await hosted(
+    `<p id=out></p>
+     <p>outside</p>
+     <dialog id=d>inside</dialog>
+     <dialog id=m>other</dialog>
+     <script>
+       const r = [];
+       const at = () => {
+         const s = getSelection();
+         return s.anchorNode.id || s.anchorNode.nodeName;
+       };
+       const m = document.getElementById('m');
+       const d = document.getElementById('d');
+       m.showModal();
+       d.showModal();
+       document.execCommand('selectAll');
+       r.push(at(), getSelection().getRangeAt(0).toString());
+       d.close();
+       document.execCommand('selectAll');
+       r.push(at());
+       m.close();
+       document.execCommand('selectAll');
+       r.push(at());
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
+});
+
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
   // Monaco's setup asks `queryCommandSupported` of `cut` and `copy`, and
   // threw at the first line that did: a TS Playground with no editor
