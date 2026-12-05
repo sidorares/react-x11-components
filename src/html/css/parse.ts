@@ -483,6 +483,20 @@ const POSITION_TRY_PROPS =
  * not one is dropped whole, and so is a group with any selector in it that
  * is not one (CSS 2.1 4.1.7).
  */
+/**
+ * What CSS's tokenizer reads of a text (CSS Syntax 3, 3.3, "preprocess the
+ * input stream"): a NULL, and a surrogate that is half of no pair, are
+ * U+FFFD. One code unit for one, so every offset into the text holds.
+ */
+export function cssInput(text: string): string {
+  return /[\0\ud800-\udfff]/.test(text)
+    ? text.replace(
+        /\0|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+        '\ufffd',
+      )
+    : text;
+}
+
 export function parseStylesheet(
   text: string,
   startOrder = 0,
@@ -501,7 +515,7 @@ export function parseStylesheet(
   under: MediaCondition[][] | null = null,
 ): Stylesheet {
   const cuts: number[] = [];
-  text = withoutComments(text, false, cuts);
+  text = withoutComments(cssInput(text), false, cuts);
   const sheet: Stylesheet = {
     rules: [],
     imports: [],

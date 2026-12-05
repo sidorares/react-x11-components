@@ -526,6 +526,33 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
   ]);
 });
 
+test('a NULL and a lone surrogate are U+FFFD to CSS, in a selectorText and in a sheet', async () => {
+  // CSS Syntax 3, 3.3 (WPT's css-syntax/input-preprocessing): a NULL made
+  // the selector no selector, and a lone surrogate was kept as written
+  const out = await inPage(
+    '<style id="s">foo { }</style>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     var r = [];
+     var c = String.fromCharCode;
+     ['f' + c(0) + 'oo', c(0), 'a' + c(0xd800), c(0xdc00) + 'b'].forEach(function (s) {
+       rule.selectorText = 'original';
+       rule.selectorText = s;
+       r.push(rule.selectorText);
+     });
+     var sheet = new CSSStyleSheet();
+     sheet.replaceSync('x' + c(0) + 'y { }');
+     r.push(sheet.cssRules[0].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'f\ufffdoo',
+    '\ufffd',
+    'a\ufffd',
+    '\ufffdb',
+    'x\ufffdy',
+  ]);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands
