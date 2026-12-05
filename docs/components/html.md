@@ -192,8 +192,8 @@ its default image, as a browser shows it.
 
 An image drawn at another size than its own is smoothed, unless
 `image-rendering` says `pixelated` or `crisp-edges`: then each of its pixels
-is a block of one colour, on an `<img>`, a `<canvas>` and a background
-alike. A context with a smoothing switch (react-x11's native one) is told so,
+is a block of one colour, on an `<img>`, a `<canvas>`, a background and a
+border image's pieces alike. A context with a smoothing switch (react-x11's native one) is told so,
 and on ntk's the image is scaled to the nearest pixel here, once a size, up to
 four million pixels; a larger one is smoothed there. A
 PNG whose data ends early is drawn as far as it goes, as a browser draws one
@@ -383,8 +383,15 @@ body's UA margin, and its `:root` is the `<html>`. So is one that starts with
 an `<html>` or a `<head>`, and so is every source where `scripts` is on,
 whatever it starts with, as a frame's document, a written one and
 `DOMParser`'s are: a page's first script finds `document.head`, and one with no
-doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`. Any
-other source with no doctype is a fragment and is left as written, with the
+doctype, or an old one, is in quirks mode, where a `<table>` ends no `<p>`.
+There the UA sheet adds what HTML's rendering rules add in quirks mode
+(15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3): a form's bottom margin, a list
+item's marker inside, a field's border box, a table's initial font and an
+aligned image's 3px margin.
+And a table that no rule but the UA sheet gives a colour takes its document
+body's, wherever the body is, or the initial colour where there is none
+(Quirks Mode 3.5).
+Any other source with no doctype is a fragment and is left as written, with the
 root box standing in for the body it would have had. That is how an
 application's snippet of HTML is drawn. The initial containing block takes the root element's
 `direction` (CSS 2.1 10.1), so an `<html>` narrower than the viewport in
