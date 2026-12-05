@@ -27000,8 +27000,12 @@ export function installDom(
         }
       }
       const text = given.replace(/\s+/g, ' ');
-      const body = str(call('blockText', blockOf(this._text)) ?? '');
-      replaceRule(this, `${text} { ${body ? `${body} ` : ''}}`);
+      // the block stays as it is written: the rules nested in it are the
+      // rule's as much as its declarations, and go on to be relative to
+      // the new selector (CSS Nesting 1, 3), where a block written back
+      // from its declarations alone lost them
+      const open = blockStart(this._text);
+      replaceRule(this, `${text} ${open < 0 ? '{ }' : this._text.slice(open)}`);
     }
     _style: Any = null;
     get style(): Any {
