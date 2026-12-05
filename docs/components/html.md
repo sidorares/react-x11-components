@@ -678,6 +678,16 @@ such a PNG is as its pixels are either way; and on a backend whose images
 hold no pixels this can read, macOS's among them, a PNG is not turned and
 `none` draws a JPEG turned.
 
+A JPEG whose EXIF gives a resolution in inches is as large as that
+resolution makes it, where its PixelXDimension and PixelYDimension say the
+same: at 144 dots an inch, a photograph is half its pixels across (HTML's
+density-corrected natural size).
+That is its `naturalWidth`, the size an `<img>`, generated content, a
+background and a poster are laid out at, and what a `srcset` or
+`image-set()` density divides.
+Not yet: a canvas's `drawImage` still reads such an image's source
+rectangle in its pixels, and a PNG's `eXIf` says no density.
+
 ### Encodings
 
 `charset` says what the host decoded `source` from, and everything in a
