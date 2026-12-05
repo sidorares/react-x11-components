@@ -462,6 +462,23 @@ test('selectorText is serialized as CSSOM writes a selector: quoted attribute va
   ]);
 });
 
+test("a rule's selectorText set keeps the rules nested in it, which go on relative to the new selector", async () => {
+  // WPT's css-nesting/set-selector-text and invalidation-004: the rule was
+  // written back with its own declarations alone
+  const out = await inPage(
+    '<style id="s">.a { color: rgb(1, 1, 1); & .x { z-index: 1 }' +
+      ' @media all { & .y { z-index: 2 } } }</style>' +
+      '<div class="a"><p class="x"></p><p class="y"></p></div>' +
+      '<div class="b"><p class="x" id="bx"></p><p class="y" id="by"></p></div>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     rule.selectorText = '.b';
+     return [rule.cssRules.length, rule.style.color,
+       getComputedStyle(document.getElementById('bx')).zIndex,
+       getComputedStyle(document.getElementById('by')).zIndex];`,
+  );
+  assert.deepEqual(out, [2, 'rgb(1, 1, 1)', '1', '2']);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)
