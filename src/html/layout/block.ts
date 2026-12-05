@@ -8284,14 +8284,7 @@ export function contentSizedWidth(
   // the line is sized, as Chromium measures it, and measured again after,
   // a `min-width: max-content` row around such an item came to its ratio's
   // width of the line's height (the min-content fixture's c414)
-  if (hands && !given && handsPercentOn(box)) {
-    const base = percentBaseInside(box);
-    if (!Object.is(MEASURED_BASE.get(box) ?? NaN, base)) {
-      box.intrinsicMaxContent = -1;
-      box.intrinsicMinContent = -1;
-      MEASURED_BASE.set(box, base);
-    }
-  }
+  if (hands && !given) measuredAtItsBase(box);
   // A height of its own less a percentage of its padding is the room its
   // content's percentage heights are of, so that padding is of what it is
   // of while the content is measured, and what it adds across is taken
@@ -8357,6 +8350,25 @@ export function contentSizedWidth(
 /** The height a box's content took its percentages of when its intrinsic
  *  sizes were last measured (`contentSizedWidth`), NaN for none. */
 const MEASURED_BASE = new WeakMap<Box, number>();
+
+/**
+ * Forget the widths a box's content was measured to where what it holds
+ * takes a percentage of a height of its own and that height has moved since
+ * they were measured (`MEASURED_BASE`): `contentSizedWidth`'s keyword widths
+ * and the shrink-to-fit width (`PREFERRED`) alike. Kept, a float `height:
+ * 100%` around an image `height: 100%` stayed as wide as the image's ratio
+ * made it of its container's height before a script halved it (WPT's
+ * css-sizing aspect-ratio-affects-container-width-when-height-changes).
+ */
+function measuredAtItsBase(box: Box): void {
+  if (!handsPercentOn(box)) return;
+  const base = percentBaseInside(box);
+  if (Object.is(MEASURED_BASE.get(box) ?? NaN, base)) return;
+  box.intrinsicMaxContent = -1;
+  box.intrinsicMinContent = -1;
+  PREFERRED.delete(box);
+  MEASURED_BASE.set(box, base);
+}
 
 /** What a box's padding and borders are a percentage of while its content
  *  is measured, where its content's percentage heights read them: a height
@@ -8445,7 +8457,9 @@ function shrinkToFitWidth(
   // Its content's width with no limit on it is the same at every width, so
   // it is probed once in the box's life, as a cell's is. Probed every time
   // it was asked, a float in a float was probed as often as there were
-  // floats around it, and each probe laid out all of the floats inside.
+  // floats around it, and each probe laid out all of the floats inside. Not
+  // at every height, where what it holds takes a percentage of one
+  if (handsHeightOn(box) && heightGiven(box) === null) measuredAtItsBase(box);
   let content = PREFERRED.get(box);
   let probed = false;
   if (content === undefined) {
