@@ -16858,6 +16858,7 @@ export class HtmlViewNode extends Node {
       forgetDrawings(changes);
     }
     if (changes) this._takenOut(changes);
+    this._focusTakenOut(changes);
     this._updateBase();
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -16917,6 +16918,55 @@ export class HtmlViewNode extends Node {
         }
       }
     }
+  }
+
+  /**
+   * An element taken out of the document with the focus loses it as it goes
+   * (HTML, "focus fixup steps"), and the elements around it lose
+   * `:focus-within` with it, in the task that took it out: a page that reads
+   * a style straight after the removal found the ring and the chain until
+   * `<Html>` let the focus go at its next render. One a script took out and
+   * put back has lost it as much, as a change that is no move says (`isMove`,
+   * which keeps it). What the focus was within is let go of where it is
+   * still in the document, the rest gone with what holds it. No event is
+   * told: the fixup fires none.
+   */
+  private _focusTakenOut(changes: readonly HtmlChange[] | null): void {
+    const was = this._focus;
+    if (!was.element) return;
+    if (
+      elementConnected(was.element) &&
+      !this._removedFrom(was.element, changes)
+    ) {
+      return;
+    }
+    this._focus = {
+      ...was,
+      within: new Set([...was.within].filter((el) => elementConnected(el))),
+    };
+    this.setFocus(null);
+  }
+
+  /** Whether a change that is no move took out `el` or what holds it. */
+  private _removedFrom(
+    el: Element,
+    changes: readonly HtmlChange[] | null,
+  ): boolean {
+    if (!changes) return false;
+    let out: Set<unknown> | null = null;
+    for (const change of changes) {
+      if (change.type !== 'childList' || isMove(change)) continue;
+      if (!change.removedNodes.length) continue;
+      out ??= new Set();
+      for (const node of change.removedNodes) out.add(node);
+    }
+    if (!out) return false;
+    for (let at: unknown = el; at;) {
+      if (out.has(at)) return true;
+      at =
+        at instanceof ShadowRoot ? at.host : (at as { parent: unknown }).parent;
+    }
+    return false;
   }
 
   /** What `_takenOut` noted: an element's style as it was taken out. */

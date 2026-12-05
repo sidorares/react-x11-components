@@ -10713,6 +10713,40 @@ test('a press on what has the focus leaves it there, and one on something else t
   assert.equal(activeIn(doc), null);
 });
 
+test('a focused element a script takes out loses the focus at once, in the cascade and in what the page asks, whether or not it is put back', async () => {
+  // HTML's focus fixup steps (WPT's focus-within-009 and
+  // user-action-pseudo-classes-in-has): the element's ancestors kept
+  // `:focus-within` in their computed style until <Html> let the focus go
+  // at its next render, and one moved by appendChild kept the focus
+  const doc = await hosted(
+    `<style>body:focus-within { z-index: 3 }</style>
+     <div id="a"><input id="i"></div><div id="b"></div><p id="out"></p>
+     <script>
+       function state() {
+         return [getComputedStyle(document.body).zIndex,
+           document.querySelectorAll(':focus-within').length,
+           i.matches(':focus'), a.querySelectorAll(':focus-within').length].join();
+       }
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('i.focus()'));
+  await settle();
+  await act(() => doc.run('out.textContent = state()'));
+  assert.equal(doc.text('out'), '3,4,true,1');
+  await act(() => doc.run('b.appendChild(i); out.textContent = state()'));
+  assert.equal(doc.text('out'), 'auto,0,false,0');
+  await settle();
+  await act(() => doc.run('i.focus()'));
+  await settle();
+  await act(() =>
+    doc.run(
+      'a.remove(); b.appendChild(i); i.remove(); out.textContent = state()',
+    ),
+  );
+  assert.equal(doc.text('out'), 'auto,0,false,0');
+});
+
 test('a press on the document takes back a focus still owed to something else', async () => {
   const doc = await hosted(PRESS_PAGE);
   await settle();

@@ -2327,6 +2327,17 @@ the host nothing. `:focus-visible` is the element's alone. The cascade's
 chain (`within`), which holds them. **Anything new that answers `:focus`
 asks `matchesFocus`**, never `=== focused`.
 
+**A focused element a script takes out loses the focus in the same task**
+(HTML's focus fixup steps), put back or not, and no event is told of it. `<Html>`
+lets its widget go only at its next render, so the host notes the element as it
+goes (`_focusFixedUp`, from `_childList`), which `activeElement` and the page's
+`:focus` and `:focus-within` pass over, and the view lets the cascade's focus go
+as the change is told (`_focusTakenOut`, from `touchDocument`), where a page
+that read `getComputedStyle` straight after found the old chain still
+`:focus-within`. A move (`isMove`) keeps the focus. **Anything new that answers
+what has the focus from the page's side asks `focusedNow`** in the host, or a
+taken-out element answers as focused until the next render.
+
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
 is kept where every realm of the page reads it: set by a script's `focus()` (a

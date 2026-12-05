@@ -3670,6 +3670,12 @@ export class DomHost {
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
   private _focusing: Element | null = null;
+  /** The focused element a script took out of the document, which lost the
+   *  focus as it went (HTML, "focus fixup steps") whether or not it was put
+   *  back: `<Html>` lets it go at its next render, and until then nothing
+   *  the page asks finds it focused (`_focusedNow`). A focus moved anywhere
+   *  else takes its place. */
+  private _focusFixedUp: Element | null = null;
 
   /** What every realm's host over one page's documents shares
    *  (`DomShared`). */
@@ -10778,6 +10784,7 @@ export class DomHost {
         // back to that as it closes. Not one that can take no focus at
         // all, which a page focuses to find out whether it can.
         this._focusing = null;
+        this._focusFixedUp = null;
         if (this._handle.focus(el)) {
           // a stop the render to come mounts the box of, which core's focus
           // follows only then: the element has the focus now, as `focus()`
@@ -10864,7 +10871,8 @@ export class DomHost {
         // an element taken out of the document has lost the focus as it went
         // (HTML, "focus fixup steps"), though `<Html>` hears of it only at
         // its next render
-        return active && shadowIncludingRoot(active) !== doc
+        return active &&
+          (shadowIncludingRoot(active) !== doc || active === this._focusFixedUp)
           ? 0
           : this.idOf(active);
       }
@@ -12493,6 +12501,24 @@ export class DomHost {
     }
   }
 
+  /** Whether what a script took out held the focused element: it lost the
+   *  focus as it went (`_focusFixedUp`). */
+  private _focusRemoved(removed: readonly AnyNode[]): void {
+    const waiting = this._focusing;
+    const focused =
+      waiting ?? (this._handle.activeElement as Element | null | undefined);
+    if (!focused) return;
+    const out = new Set<AnyNode>(removed);
+    let at = focused as AnyNode | null;
+    while (at) {
+      if (out.has(at)) {
+        this._focusFixedUp = focused;
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   private _childList(
     parent: ParentNode,
     added: readonly AnyNode[],
@@ -12512,6 +12538,7 @@ export class DomHost {
     if (this._moving) markMove(change);
     this._tell(parent, change);
     if (removed.length) {
+      if (!this._moving) this._focusRemoved(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
@@ -12723,9 +12750,15 @@ export class DomHost {
     // focus-in-focus-event tests ask
     const focusedNow = (): Element | null => {
       const waiting = this._focusing;
-      return waiting?.parent
+      const el = waiting?.parent
         ? waiting
         : (handle().activeElement as Element | null);
+      // and none that a script took out of the document (`_focusFixedUp`)
+      return el &&
+        el !== this._focusFixedUp &&
+        this._isDocument(shadowIncludingRoot(el))
+        ? el
+        : null;
     };
     const focused = (el: Element): boolean => matchesFocus(el, focusedNow());
     // `:focus-visible` is the focused element's alone, not its hosts', and
