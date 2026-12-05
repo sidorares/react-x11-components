@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  determineNosniff,
   extractMimeType,
   parseMimeType,
   splitHeaderValue,
@@ -96,5 +97,49 @@ test("a script under nosniff runs by the type its Content-Type's values come to"
       );
       assert.equal(judged !== null, runs, JSON.stringify(headers));
     }
+  }
+});
+
+test('nosniff is the first of the X-Content-Type-Options values, split as Fetch splits a header value', () => {
+  // Fetch 3.5.4, "determine nosniff"; WPT's fetch/nosniff/parsing-nosniff:
+  // only a space and a tab are trimmed, so a form feed or a vertical tab
+  // after it makes another value, which a script with the wrong type runs
+  // under, where a JavaScript trim took both for white space
+  const rows: [string[], boolean][] = [
+    [['nosniff'], true],
+    [['NOSNIFF'], true],
+    [[' nosniff\t'], true],
+    [['nosniff,x'], true],
+    [['"nosniff"'], false],
+    [['nosniff\f'], false],
+    [['nosniff\v'], false],
+    [['nosniff\v,nosniff'], false],
+    [['x', 'nosniff'], false],
+    [[',nosniff'], false],
+    [['', 'nosniff'], false],
+    [[], false],
+  ];
+  for (const [values, nosniff] of rows) {
+    const headers = values.map((v): [string, string] => [
+      'X-Content-Type-Options',
+      v,
+    ]);
+    assert.equal(determineNosniff(headers), nosniff, JSON.stringify(values));
+    const judged = judgeScript(
+      {
+        text: '1',
+        url: 'https://app.test/s.js',
+        headers: [['content-type', 'text/plain'], ...headers],
+      },
+      'https://app.test/s.js',
+      'https://app.test',
+      null,
+      false,
+    );
+    assert.equal(
+      judged === null,
+      nosniff,
+      `a script, ${JSON.stringify(values)}`,
+    );
   }
 });
