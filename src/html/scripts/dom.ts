@@ -42594,17 +42594,27 @@ export function installDom(
           this.append(dirname, el.matches(':dir(rtl)') ? 'rtl' : 'ltr');
         }
       }
+      // the event is handed a FormData of its own over the list, and this
+      // one takes a copy of what the list came to (HTML 4.10.21.4,
+      // "constructing the entry list", steps 6 and 7): what a handler adds
+      // later to the one it was handed is not this one's
+      const handed = new FormData();
+      handed._entries = this._entries;
       constructingEntryList.add(form);
       try {
         const ev = new FormDataEvent('formdata', {
           bubbles: true,
-          formData: this,
+          formData: handed,
         });
         ev.isTrusted = true;
         dispatch(form, ev);
       } finally {
         constructingEntryList.delete(form);
       }
+      this._entries = handed._entries.map(([name, value]: [string, Any]) => [
+        name,
+        value,
+      ]);
     }
     /** An entry's value (XHR 5, "create an entry"): a string, or a file
      *  — a blob made one, named `blob` or `filename`, a file renamed where
