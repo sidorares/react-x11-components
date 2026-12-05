@@ -3034,10 +3034,14 @@ was loaded and the default policy, whatever a `<meta>`, a header or
 `open()` was given): no `Request` takes a URL that has them, and no network
 seam is handed one. `_hops` sends them only where a 401 asks, once, as
 Fetch's authentication fetch does, and keeps what got past it as an
-authentication entry (`AUTH_ENTRIES`, in memory alone) that a request under
-the same directory with no credentials of its own sends from the start.
-**Anything new that sends a page's request with credentials of a URL hands
-them on as `userinfo`**, and a service worker hears none of them
+authentication entry (`auth-entries.ts`, in memory alone) that a request
+under the same directory with no credentials of its own sends from the start.
+A document's subresource does the same in `HtmlNetwork._exchange`
+(`authenticate`, which `_fetchOnce` asks for): an `<img>` of
+`http://user:pass@…` is asked for with the credentials taken out, and with
+them once a 401 asks. The entries are one set for both, as a browser keeps
+them. **Anything new that sends a page's request with credentials of a URL
+hands them on as `userinfo`**, and a service worker hears none of them
 (`_forWorker`).
 
 `scripts` is the one switch that executes anything, and it keeps the same
