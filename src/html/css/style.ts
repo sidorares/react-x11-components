@@ -6213,7 +6213,7 @@ export function applyDeclaration(
     }
     case 'flex-grow':
     case 'flex-shrink': {
-      const n = flexFactorOf(value);
+      const n = flexFactorOf(value, ctx);
       if (n !== null) {
         if (name === 'flex-grow') style.flexGrow = n;
         else style.flexShrink = n;
@@ -10368,9 +10368,13 @@ const FLEX_WRAPS: ReadonlySet<string> = new Set([
 ]);
 
 /** A `flex-grow` or a `flex-shrink`: a number, nought or more, or null. A
- *  calculation below nought is nought and no error (CSS Values 4, 10.12). */
-function flexFactorOf(value: string): number | null {
-  const n = parseNumber(value, LARGEST_FLOAT);
+ *  calculation below nought is nought and no error (CSS Values 4, 10.12),
+ *  and a length in one is in the element's units: `sign(20cqw - 10px)` is
+ *  of its container's width, which no parse of the text alone can say. */
+function flexFactorOf(value: string, ctx: UnitContext): number | null {
+  const n =
+    parseNumber(value, LARGEST_FLOAT) ??
+    (isMathFunction(value) ? mathNumberIn(value, ctx) : null);
   if (n === null) return null;
   if (n >= 0) return Math.min(n, LARGEST_FLOAT);
   return isMathFunction(value) ? 0 : null;
@@ -10442,7 +10446,7 @@ function applyFlexShorthand(
   let shrink: number | null = null;
   let basis: FlexBasis | null = null;
   for (let i = 0; i < parts.length; i += 1) {
-    const factor = flexFactorOf(parts[i]);
+    const factor = flexFactorOf(parts[i], ctx);
     if (factor !== null) {
       if (grow === null) grow = factor;
       else if (shrink === null) shrink = factor;
