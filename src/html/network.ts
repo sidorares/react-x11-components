@@ -205,6 +205,57 @@ interface ResponseLike {
   } | null;
 }
 
+/**
+ * A response with its header values as HTTP parses a field (RFC 9110, 5.5):
+ * no space or tab before or after one. llhttp, under the runtime's `fetch`,
+ * strips what comes before a value and keeps what comes after, so an
+ * `Access-Control-Allow-Origin: *` with a space or a tab after it was no
+ * `*` (WPT's cors/remote-origin). The response as it is where nothing needs
+ * trimming, which is nearly every one.
+ */
+function trimmedHeaders(response: ResponseLike): ResponseLike {
+  const raw = response.headers;
+  const padded = /^[\t ]|[\t ]$/;
+  let any = false;
+  for (const [, value] of raw.entries()) {
+    if (padded.test(value)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return response;
+  // what follows a comma is the runtime's own `, ` before an empty field it
+  // joined, which getAllResponseHeaders() reads as it is (WPT's
+  // headers-double-empty)
+  const trim = (value: string) =>
+    value.replace(/^[\t ]+/, '').replace(/(?<!,)[\t ]+$/, '');
+  const entries = [...raw.entries()].map(([name, value]): [string, string] => [
+    name,
+    trim(value),
+  ]);
+  const setCookies = raw.getSetCookie?.bind(raw);
+  return {
+    url: response.url,
+    status: response.status,
+    statusText: response.statusText,
+    redirected: response.redirected,
+    headers: {
+      get(name: string): string | null {
+        const wanted = name.toLowerCase();
+        const values = entries
+          .filter(([key]) => key.toLowerCase() === wanted)
+          .map(([, value]) => value);
+        return values.length ? values.join(', ') : null;
+      },
+      entries: () => entries[Symbol.iterator](),
+      ...(setCookies && { getSetCookie: () => setCookies().map(trim) }),
+    },
+    get body() {
+      return response.body;
+    },
+  };
+}
+
 /** A transport: the runtime's `fetch`, or one that goes somewhere else — a
  *  proxy, a cache on disk, a test's answers. */
 export type HtmlTransport = (
@@ -988,10 +1039,10 @@ export class HtmlNetwork {
         dictionary,
         requestTime,
       );
-    if (!clock) return answered(await this._sendNow(url, init));
+    if (!clock) return answered(trimmedHeaders(await this._sendNow(url, init)));
     const hop: ResourceHop = { url, sent: timingNow() };
     clock.hops.push(hop);
-    const response = await this._sendNow(url, init);
+    const response = trimmedHeaders(await this._sendNow(url, init));
     hop.answered = timingNow();
     hop.status = response.status;
     hop.headers = [...response.headers.entries()];

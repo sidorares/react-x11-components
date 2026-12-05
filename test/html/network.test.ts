@@ -756,6 +756,43 @@ test("a page's request is answered from a response kept for another query where 
   assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
 });
 
+test('a header value is read with no space or tab after it, as HTTP parses a field, which the runtime keeps', async (t) => {
+  // RFC 9110, 5.5; WPT's cors/remote-origin: `Access-Control-Allow-Origin:
+  // *` with spaces and a tab after it came through as no `*`
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    socket.once('data', () => {
+      socket.end(
+        'HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin:  *  \t \r\n' +
+          'X-Inside: a \t b \r\nX-Plain: c\r\nX-Twice:\r\nX-Twice:\r\n' +
+          'Content-Length: 2\r\n\r\nok',
+      );
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const response = await network.fetcher(`${origin}/page`)(
+    {
+      url: `${origin}/r`,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+    },
+    new AbortController().signal,
+  );
+  const header = (name: string) =>
+    response.headers.find(([n]) => n === name)?.[1];
+  assert.equal(header('access-control-allow-origin'), '*');
+  assert.equal(header('x-inside'), 'a \t b', 'white space inside it kept');
+  assert.equal(header('x-plain'), 'c');
+  assert.equal(header('x-twice'), ', ', 'two empty fields joined as they are');
+  assert.equal(response.body, 'ok');
+});
+
 test("a request's Origin is its origin where CORS reads it, none for a GET outside CORS, and null where its referrer policy would send no referrer", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
