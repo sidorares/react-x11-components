@@ -281,6 +281,35 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a dedicated worker's script reaches the controller as a worker's, same-origin", async (t) => {
+  // WPT's fetch/api/request/destination/fetch-destination-worker: every
+  // request a worker made went to the controller as a fetch()'s, cors and
+  // with no destination
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+new Worker('/w.js').onmessage = function (e) {
+  document.getElementById('out').textContent = e.data;
+};
+</script>`,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/w.js') return;
+        e.respondWith(new Response(
+          'postMessage(' + JSON.stringify(e.request.mode + ' ' + e.request.destination) + ')',
+          { headers: { 'content-type': 'text/javascript' } }));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'same-origin worker');
+  assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {

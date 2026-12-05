@@ -691,6 +691,7 @@ export const GRAMMARS: Readonly<
   'hanging-punctuation': hangingPunctuation,
   'block-ellipsis': blockEllipsis,
   'scroll-marker-group': oneOf('none', 'before', 'after'),
+  'scroll-target-group': oneOf('none', 'auto'),
   'max-lines': maxLines,
   'border-shape': borderShape,
   continue: oneOf('normal', 'discard', 'collapse', '-webkit-legacy'),

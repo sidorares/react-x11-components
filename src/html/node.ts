@@ -124,6 +124,16 @@ import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
+import {
+  activeScrollMarker,
+  scrollMarkersOf,
+  scrollTargetGroups,
+  setScrollMarkerState,
+} from './scroll-target-group.js';
+import type {
+  MarkerGeometry,
+  ScrollMarkerState,
+} from './scroll-target-group.js';
 import { directionHolder } from './direction.js';
 import {
   controlValue as fieldValue,
@@ -482,6 +492,7 @@ import {
   liftOf,
   overLiftOf,
   canvasLiftOf,
+  clockedLiftOf,
   partOf,
   shadowLiftOf,
   shadowPartOf,
@@ -800,6 +811,11 @@ export interface HtmlViewProps {
    *  ends is held at its end until its `animationend` is taken
    *  (`holdsEnds`). */
   onCssEventsOwed?: () => void;
+  /** Whether a page hears what an animation or a transition tells, or
+   *  holds one of its animations: until it does, an animation that draws
+   *  nothing has no frames of its own (`_drawsNothing`). Absent where no
+   *  page runs, which hears nothing. */
+  cssEventsHeard?: () => boolean;
   /** A snap container a layout or a restyle snapped to other targets
    *  where nothing scrolled it owes a `scrollsnapchange` its page hears at
    *  its next rendering update (`takeSnapsLaidOut`). */
@@ -1060,6 +1076,7 @@ export function registerHtmlView(): void {
       'onViewportScroll',
       'onPaint',
       'onCssEventsOwed',
+      'cssEventsHeard',
       'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
@@ -1501,6 +1518,10 @@ const PLACED_FIELDS: ReadonlySet<string> = new Set([
 /** How many pictures of a canvas stay held after the newest. */
 const PICTURES_KEPT = 4;
 
+/** How many boxes `_drawsNothing` looks through under one that draws
+ *  nothing before it takes it for one that draws something. */
+const DRAWS_NOTHING_WALK = 2000;
+
 export class HtmlViewNode extends Node {
   /** What `<Html>` holds, for the handle (`DocumentInteraction`). */
   interactive: DocumentInteraction | null = null;
@@ -1722,6 +1743,13 @@ export class HtmlViewNode extends Node {
   /** Moves whenever what a lifted box draws may have changed without a
    *  build — a restyle of it, or of a box in it. */
   private _spriteGen = 0;
+  /** The same for one part: a restyle of a box whose nearest lifted box
+   *  around it is that part's moves it alone, and the parts around that
+   *  one, whose rasters leave it out, paint what they painted. */
+  private _partGens = new WeakMap<Element, Partial<Record<Pseudo, number>>>();
+  /** And one whose own fade or turn moved, which its layer runs: made
+   *  again, and its raster not painted again. */
+  private _partMoves = new WeakMap<Element, Partial<Record<Pseudo, number>>>();
   /** The animations the render server ran to their end, by element. */
   private _endedSprites = new WeakMap<Element, Set<string>>();
   /** Whether a restyle in place is only bringing lifted elements up to
@@ -1737,16 +1765,65 @@ export class HtmlViewNode extends Node {
     tree: BoxTree;
     lifted: ReadonlyMap<string, SpriteTarget>;
     boxes: ReadonlySet<Box>;
+    /** Whose each box is. */
+    targets: ReadonlyMap<Box, SpriteTarget>;
   } | null = null;
   /** The animations that are not the document's clock's to run: an
-   *  element's own, or a pseudo-element's, on a layer of its own; and those
+   *  element's own, or a pseudo-element's, on a layer of its own; those
    *  of an element in a subtree `content-visibility` skips, which go on,
-   *  held, with no frame of their own, and a read styles (`_styleOf`). */
+   *  held, with no frame of their own, and a read styles (`_styleOf`); and
+   *  those that draw nothing (`_drawsNothing`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
     (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
     (!!this._tree &&
-      !this._tree.styles.has(el as Element) &&
-      inSkipped(this._tree, el));
+      (this._tree.styles.has(el as Element)
+        ? this._drawsNothing(this._tree, el as Element, pseudo)
+        : inSkipped(this._tree, el)));
+
+  /**
+   * Whether an element's animations, or a pseudo-element's (`pseudo`, ''
+   * for the element's own), change nothing anyone sees: its box and every
+   * box it holds are `visibility` other than `visible`, and none of them
+   * can make one visible (`setsVisibility`). A slide deck keeps every
+   * slide but one `visibility: hidden`, and the loops on those had a
+   * restyle at every frame, half a core with nothing on screen moving.
+   * They go on, with no frame of their own: a read styles one where its
+   * animation has it now (`_styledNow`), and a change that shows the box —
+   * its own `visibility`, or one it inherits — styles what it holds where
+   * theirs have it then. Not where a page hears what they tell
+   * (`cssEventsHeard`): their events come of their frames. Nor for an
+   * inline box, which lines may cut into pieces no one box holds.
+   */
+  private _drawsNothing(tree: BoxTree, el: Element, pseudo: string): boolean {
+    const style = tree.styles.get(el);
+    // the common case first: an element shown, whose pseudo-elements show
+    // as it does unless a rule hides them
+    if (!style || (pseudo === '' && style.style.visibility === 'visible')) {
+      return false;
+    }
+    const box =
+      pseudo === ''
+        ? this._ownBoxOf(tree, el)
+        : pseudo === 'before' || pseudo === 'after'
+          ? this._pseudoBoxOf(tree, el, pseudo)
+          : null;
+    if (!box || box.style.visibility === 'visible') return false;
+    if (box.style.display === 'inline' || box.style.display === 'contents') {
+      return false;
+    }
+    if (this._props().cssEventsHeard?.()) return false;
+    if (this._timeline.setsVisibility(el, pseudo)) return false;
+    const stack: Box[] = [...box.children];
+    for (let seen = 0; stack.length; seen += 1) {
+      // a large subtree is asked at every frame: past this, it is taken
+      // for one that draws something
+      if (seen > DRAWS_NOTHING_WALK) return false;
+      const at = stack.pop()!;
+      if (at.style.visibility === 'visible') return false;
+      for (const child of at.children) stack.push(child);
+    }
+    return true;
+  }
   private _cascade: Cascade | null = null;
   private _tree: BoxTree | null = null;
   /** The faces `_warmFaces` has asked the font matcher for, and of which
@@ -3959,6 +4036,21 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** Where a `<link>`'s stylesheet came from, once it has come
+   *  (`ResourceStore.stylesheetResponse`): what a page may read its rules
+   *  by. Null where it is no sheet of the document's, or has not come. */
+  sheetResponse(el: Element): ImageResponse | null {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.stylesheetResponse(ref.href);
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
@@ -4777,6 +4869,7 @@ export class HtmlViewNode extends Node {
       imported.source = {
         url: base ?? url,
         element: null,
+        owner: element,
         text: fetched.text,
       };
       chain.add(key);
@@ -5171,6 +5264,11 @@ export class HtmlViewNode extends Node {
     // and an animation that runs on a scroll's timeline, which a layout
     // moves as much as a scroll
     void Promise.resolve().then(() => this._restyleScrolled());
+    // and the scroll marker active in a group whose targets the pane
+    // scrolls
+    if (this._markers.size || this._cascade?.markerSensitive) {
+      void Promise.resolve().then(() => this._noteScrollMarkers());
+    }
     this._placeAgainstPane();
   }
 
@@ -6543,6 +6641,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which scroll buttons can scroll their element now
     this._noteScrollButtons();
+    // and which scroll marker is active in each group
+    this._noteScrollMarkers();
     this._scheduleFrame();
   }
 
@@ -12908,10 +13008,21 @@ export class HtmlViewNode extends Node {
         // pseudo-element's — or of its element, where the fix-up put an
         // anonymous box around it.
         const el = box.el;
+        // or of the box an anonymous one around it is in: a `::before`
+        // that is a grid or a flex box holds its text in an anonymous item,
+        // and a quiz's lettered answers, `content: counter(opt)` in a grid,
+        // built the boxes at every restyle of what held them
+        let set: Box | null = parent;
+        while (set && set.style !== box.style && !set.el && !set.pseudo) {
+          set = set.parent;
+        }
         if (parent && box.style === parent.style) style = above;
         else if (el && box.style === tree.styles.get(el)?.style) {
           style = changed.get(el);
           ink = !quiet.has(el);
+        } else if (set && set !== parent && set.style === box.style) {
+          style = next.get(set);
+          ink = inked.has(set);
         } else if (above || (el && changed.has(el))) return false;
       } else if (box.pseudo === 'before' || box.pseudo === 'after') {
         const from = GENERATED_FROM.get(box);
@@ -13138,8 +13249,15 @@ export class HtmlViewNode extends Node {
     }
 
     // the text: each layout holding a run of a restyled box's, made again
-    // with its new ink, where it comes out the same shape
-    const relaid = new Map<TextLayoutLike, TextLayoutLike | null>();
+    // with its new ink, where it comes out the same shape. Once a layout
+    // and the boxes its runs are of: the layout cache hands texts alike one
+    // layout, and a deck's every hidden slide has a "← Back" set in the
+    // same one, so worked out by the layout alone, the slide shown took a
+    // hidden one's answer and its button was drawn transparent
+    const relaid = new Map<
+      TextLayoutLike,
+      Map<LineText['spans'], TextLayoutLike | null>
+    >();
     const texts: LineText[] = [];
     if (inked.size) for (const block of blocks) walk.push(block);
     while (walk.length) {
@@ -13149,10 +13267,12 @@ export class HtmlViewNode extends Node {
       for (const line of box.lines) {
         for (const text of line.texts) {
           texts.push(text);
-          if (relaid.has(text.layout)) continue;
+          let bySpans = relaid.get(text.layout);
+          if (bySpans?.has(text.spans)) continue;
           const again = reinked(text, layouts, next, refaded, lengths);
           if (again === false) return false;
-          relaid.set(text.layout, again);
+          if (!bySpans) relaid.set(text.layout, (bySpans = new Map()));
+          bySpans.set(text.spans, again);
         }
       }
     }
@@ -13211,13 +13331,32 @@ export class HtmlViewNode extends Node {
       }
       // what a lifted box shows is its layer's to know: offered again, and
       // painted there, in a frame asked for since its hole claims none
-      if (
-        !this._followingLifted &&
-        this._lifted.size &&
-        this._insideLifted(box)
-      ) {
-        this._spriteGen += 1;
+      // — that part's alone, the nearest around the box: the parts around
+      // it leave its box out of their rasters
+      const around =
+        !this._followingLifted && this._lifted.size
+          ? this._liftedAround(box)
+          : null;
+      // Not for a lifted box's own fade or turn, which its layer runs: a
+      // pseudo-element's frame restyles its element, whose transitions come
+      // to where the document has them, and each of a progress bar's frames
+      // painted the slide it is in again for it. Offered again all the
+      // same, since a transition turned back is a new animation for it.
+      if (around) {
         reoffer = true;
+        // made again all the same, and what is in its layer with it: it is
+        // placed by where the document has it, which a part inside it is
+        // placed against. Kept, a progress bar painted at each of its
+        // frames was placed against where its slide had been, and jumped
+        // about as the slide came in.
+        const carried =
+          (box.el ?? GENERATED_FROM.get(box)) === around.el &&
+          (box.pseudo ?? '') === around.pseudo &&
+          carriedChange(was, style);
+        const by = carried ? this._partMoves : this._partGens;
+        let gens = by.get(around.el);
+        if (!gens) by.set(around.el, (gens = {}));
+        gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
       }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
@@ -13241,7 +13380,7 @@ export class HtmlViewNode extends Node {
       box.decoration = decoration;
     }
     for (const text of texts) {
-      const again = relaid.get(text.layout);
+      const again = relaid.get(text.layout)?.get(text.spans);
       if (again) text.layout = again;
       // its runs' boxes may cast other shadows now, in another colour or
       // faded otherwise
@@ -13291,6 +13430,13 @@ export class HtmlViewNode extends Node {
       computePaintBounds(tree.root, tree.movedInline);
       if (tree.negative) hoistNegative(tree.root);
       stackLayers(tree.root);
+    }
+    // and what each box marked out of date on a surface around it draws
+    // where its ink is now
+    if (this._staleAfter.length) {
+      const after = this._staleAfter;
+      this._staleAfter = [];
+      for (const box of after) this._staleAround(box, false);
     }
     for (const [box] of moved) {
       if (heldByClip(box)) continue;
@@ -13429,6 +13575,77 @@ export class HtmlViewNode extends Node {
         });
       }
     }
+    if (changes.length)
+      void Promise.resolve().then(() => this.touchDocument(changes));
+  }
+
+  /**
+   * The active marker of each scroll marker group (`scroll-target-group:
+   * auto`, CSS Overflow 5, 3.1.2), worked out after a layout and a scroll,
+   * the pane's included (`activeScrollMarker`): each link of a group told
+   * whether it is `:target-current`, or `:target-before` or `:target-after`
+   * it, as a change of `-rx-scroll-marker`, an attribute nothing has, a
+   * microtask later, out of the pass that found it. Only a document with a
+   * rule that tests one pays for the walk; a marker that left its group
+   * keeps nothing (`_markers`).
+   */
+  private _markers = new Set<Element>();
+  private _noteScrollMarkers(): void {
+    const tree = this._tree;
+    if (!tree) return;
+    if (!this._cascade?.markerSensitive && !this._markers.size) return;
+    const groups = this._cascade?.markerSensitive
+      ? scrollTargetGroups(tree.root)
+      : [];
+    const isGroup = new Set(groups);
+    const document = this._source.document;
+    const page = (this._props().baseUrl ?? '').split('#')[0]!;
+    const base = this._urls.base ?? page;
+    const targetOf = (link: Element): Element | null => {
+      const href = (link.attribs.href ?? '').trim();
+      const hash = href.indexOf('#');
+      if (hash < 0) return null;
+      if (hash > 0) {
+        // a link to this document by its address, with a fragment
+        const to = base ? resolveUrl(href.slice(0, hash), base) : null;
+        if (!to || to.split('#')[0] !== page) return null;
+      }
+      return indicatedElement(document, href.slice(hash + 1));
+    };
+    const first = this._firstBoxesOf(tree);
+    const geometry: MarkerGeometry = {
+      boxOf: (el) => first.get(el) ?? null,
+      viewport: this._viewportInDocument(),
+      documentWidth: this._documentWidth,
+      documentHeight: this._documentHeight,
+    };
+    const states = new Map<Element, ScrollMarkerState>();
+    for (const group of groups) {
+      const markers = scrollMarkersOf(group, (el) => isGroup.has(el), targetOf);
+      const active = activeScrollMarker(markers, geometry);
+      if (!active) continue;
+      let seen = false;
+      for (const { marker } of markers) {
+        if (states.has(marker)) continue;
+        if (marker === active) {
+          seen = true;
+          states.set(marker, 'current');
+        } else states.set(marker, seen ? 'after' : 'before');
+      }
+    }
+    const changes: HtmlChange[] = [];
+    const tell = (el: Element, state: ScrollMarkerState | null): void => {
+      if (setScrollMarkerState(el, state)) {
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-scroll-marker',
+        });
+      }
+    };
+    for (const el of this._markers) if (!states.has(el)) tell(el, null);
+    for (const [el, state] of states) tell(el, state);
+    this._markers = new Set(states.keys());
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
@@ -14279,11 +14496,17 @@ export class HtmlViewNode extends Node {
   /**
    * What a restyle of `box` from `was` to `now` leaves of the surfaces kept
    * for it and around it. A box that draws something else now leaves none
-   * of them; one only turned, moved, faded or put in another place among
-   * its layers leaves its own, which holds it unturned and unfaded, and
-   * none around it. Text takes the style of the box it is set in, and
-   * neither turns nor fades on its own: what that box's transform did is
-   * the box's.
+   * of its own; one only turned, moved, faded or put in another place
+   * among its layers leaves its own, which holds it unturned and unfaded.
+   * Text takes the style of the box it is set in, and neither turns nor
+   * fades on its own: what that box's transform did is the box's.
+   *
+   * A surface around it keeps all but what the box drew before and draws
+   * after, which is painted again on it where it is next drawn
+   * (`_staleAround`, `repaintStale`): a slide moving in holds its progress
+   * bar, which grows as it comes, and one moving out the tokens that float
+   * on it, and each of their frames painted the whole slide again where
+   * the slide's surface was dropped.
    */
   private _restyledSprites(
     box: Box,
@@ -14299,14 +14522,61 @@ export class HtmlViewNode extends Node {
     }
     if (!kept) return;
     const change = spriteChange(was, now);
-    if (change === SpriteChange.Drawn) this._dropSprites(box, true);
-    else if (
+    if (change === SpriteChange.Drawn) {
+      sprites?.drop(box);
+      filtered?.stale(box.el ?? box, box.pseudo ?? '', false);
+      this._staleAround(box, true);
+    } else if (
       change === SpriteChange.Placed &&
       box.kind !== 'text' &&
       box.kind !== 'break'
     ) {
-      this._dropSprites(box, false);
+      this._staleAround(box, true);
     }
+  }
+
+  /** The boxes `_staleAround` marked the ink of as it was, whose ink as it
+   *  is after the restyle is marked once the restyle has worked it out. */
+  private _staleAfter: Box[] = [];
+
+  /**
+   * Marks what `box` draws, as its ink has it now, out of date on each
+   * surface kept around it, and the reads of a filter around it, where the
+   * ink is in the coordinates the surface holds: no box between the two
+   * turns, so what it holds is where it was laid out on that surface as
+   * well, and the box itself has a rectangle — no inline box, which lines
+   * cut into pieces, nor text. A surface the ink is in no such coordinates
+   * of is dropped. `first` is the restyle's first look, before its ink
+   * moved, after which it is looked at again (`_staleAfter`).
+   */
+  private _staleAround(box: Box, first: boolean): void {
+    const sprites = this._sprites?.size ? this._sprites : null;
+    const filtered = this._filtered?.size ? this._filtered : null;
+    if (!sprites && !filtered) return;
+    const rect =
+      box.kind === 'inline' || box.kind === 'text' || box.kind === 'break'
+        ? null
+        : {
+            x: box.boundsX,
+            y: box.boundsY,
+            width: box.boundsWidth,
+            height: box.boundsHeight,
+          };
+    let held = false;
+    let turned = false;
+    for (let at = box.parent; at; at = at.parent) {
+      if (first) filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      if (sprites?.has(at)) {
+        if (!rect || turned) {
+          sprites.drop(at);
+        } else if (rect.width > 0 && rect.height > 0) {
+          sprites.markStale(at, rect);
+          held = true;
+        }
+      }
+      if (placedMatrix(at)) turned = true;
+    }
+    if (first && held) this._staleAfter.push(box);
   }
 
   // --- animations ----------------------------------------------------------
@@ -15515,6 +15785,9 @@ export class HtmlViewNode extends Node {
     // and the boxes whose shadows are in transition with what no layer
     // carries, whose shadows alone go on one (`shadowLiftOf`)
     const shadowLifts: ShadowLift[] = [];
+    // and the boxes whose animations no layer carries, for a part of their
+    // own inside a part around them (`clockedLiftOf`)
+    const clocked: Box[] = [];
     for (const { el, targets } of live) {
       const element = el as Element;
       for (const name of targets) {
@@ -15523,11 +15796,21 @@ export class HtmlViewNode extends Node {
         // its element's box, so where both are offered it goes in the
         // element's layer, and its element's raster leaves it out
         const lift = liftOf(host, element, name);
-        if (lift) lifts.push(lift);
-        else if (name === '') {
-          const shadows = shadowLiftOf(host, element);
-          if (shadows) shadowLifts.push(shadows);
+        if (lift) {
+          lifts.push(lift);
+          continue;
         }
+        if (name === '') {
+          const shadows = shadowLiftOf(host, element);
+          if (shadows) {
+            shadowLifts.push(shadows);
+            continue;
+          }
+        }
+        const box = name
+          ? host.pseudoBox(element, name)
+          : host.boxes.get(element);
+        if (box) clocked.push(box);
       }
     }
     // and each box turned out of the plane and seen in a perspective that
@@ -15565,15 +15848,22 @@ export class HtmlViewNode extends Node {
       for (let at = lift.box.parent; at && !parent; at = at.parent) {
         parent = madeBoxes.get(at) ?? null;
       }
-      const own = `${lift.id}` + (parent ? `|${parent.key}` : '');
+      const own =
+        `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
+        (parent ? `|${parent.key}` : '');
+      const moves = this._partMoves.get(element)?.[pseudo] ?? 0;
       const stamped =
-        `${stamp}|${own}` + (parent ? `:${serialOf(parent.part)}` : '');
+        `${stamp}|${own}~${moves}` +
+        (parent ? `:${serialOf(parent.part)}` : '');
       let offers = this._spriteOffers.get(element);
       if (!offers) this._spriteOffers.set(element, (offers = {}));
       let offer = offers[pseudo];
       if (offer?.stamp !== stamped) {
         const was = offer;
-        const part = partOf(host, lift, was?.part, parent?.part ?? null);
+        // the last part made, though a frame since turned it down: its
+        // frames are what a part made again takes where they still hold
+        const last = was?.part ?? was?.last ?? null;
+        const part = partOf(host, lift, last, parent?.part ?? null);
         // the raster painted again, but where all that changed is the tree,
         // built again around it by a frame that changed nothing it holds
         const same =
@@ -15588,7 +15878,9 @@ export class HtmlViewNode extends Node {
           part,
           held: `${held}|${own}`,
           tree: serialOf(tree),
-          version: same ? was.version : `${serialOf(lift.box)}:${stamped}`,
+          // what it paints: not where it, or the part it is in, moved to
+          version: same ? was.version : `${serialOf(lift.box)}:${stamp}|${own}`,
+          last: part ? null : last,
         };
         offers[pseudo] = offer;
       }
@@ -15619,6 +15911,23 @@ export class HtmlViewNode extends Node {
       return entry;
     };
     for (const lift of lifts) make(lift);
+    // A box whose animation no layer carries, inside a part: a layer of its
+    // own in that part's, which the document's clock paints again at each
+    // of its frames, so that the part around it paints what it painted.
+    // A deck's slide coming in grows a progress bar across its top, and
+    // each of the bar's frames painted the slide's whole raster again.
+    // A few at most: each is a raster to keep.
+    let clocks = MAX_CLOCKED_PARTS;
+    for (const box of clocked) {
+      if (clocks === 0) break;
+      let around = false;
+      for (let at = box.parent; at && !around; at = at.parent) {
+        around = madeBoxes.has(at);
+      }
+      if (!around || madeBoxes.has(box)) continue;
+      const lift = clockedLiftOf(host, box);
+      if (lift && make(lift)) clocks -= 1;
+    }
     // What the document paints over a part turned out of the plane, made a
     // part of its own where it can be one, so that its layer stands over
     // the other's as it is painted over it (`overLiftOf`) — or the other
@@ -15700,7 +16009,11 @@ export class HtmlViewNode extends Node {
     const offer = (entry: Made): void => {
       const { lift, key, part, parent } = entry;
       if (parent && coveredAfter(tree, part, above)) return;
-      this._offered.set(key, { el: lift.el, pseudo: lift.pseudo });
+      this._offered.set(key, {
+        el: lift.el,
+        pseudo: lift.pseudo,
+        clocked: lift.clocked,
+      });
       const painted = (options ??= this._paintOptions(range, null));
       // from the viewport's corner, for one the document draws there
       const origin = part.atViewport && viewport ? viewport : this.abs;
@@ -15830,7 +16143,9 @@ export class HtmlViewNode extends Node {
     }
     this._lifted = next;
     this._liftedTargets = new Map();
-    for (const { el, pseudo } of next.values()) {
+    for (const { el, pseudo, clocked } of next.values()) {
+      // a clocked part's animation stays on the document's clock
+      if (clocked) continue;
       let lifted = this._liftedTargets.get(el);
       if (!lifted) this._liftedTargets.set(el, (lifted = new Set()));
       lifted.add(pseudo);
@@ -16000,12 +16315,29 @@ export class HtmlViewNode extends Node {
     }
     const first = this._firstBoxesOf(tree);
     const boxes = new Set<Box>();
-    for (const { el, pseudo } of this._lifted.values()) {
+    const targets = new Map<Box, SpriteTarget>();
+    for (const target of this._lifted.values()) {
+      const { el, pseudo } = target;
       const box = pseudo ? this._pseudoBoxOf(tree, el, pseudo) : first.get(el);
-      if (box) boxes.add(box);
+      if (!box) continue;
+      boxes.add(box);
+      targets.set(box, target);
     }
-    this._liftedBoxCache = { tree, lifted: this._lifted, boxes };
+    this._liftedBoxCache = { tree, lifted: this._lifted, boxes, targets };
     return boxes;
+  }
+
+  /** The nearest lifted box around `box`, or `box` itself, and whose it
+   *  is: what a change of its style is that part's raster to show. */
+  private _liftedAround(box: Box): SpriteTarget | null {
+    const tree = this._tree;
+    if (!tree || !this._liftedBoxes(tree)) return null;
+    const targets = this._liftedBoxCache!.targets;
+    for (let at: Box | null = box; at; at = at.parent) {
+      const target = targets.get(at);
+      if (target) return target;
+    }
+    return null;
   }
 
   /** A frame of the document's animations. */
@@ -16866,8 +17198,15 @@ export class HtmlViewNode extends Node {
       // what is in it takes: a table's `cellpadding` is its cells'.
       // A `tabindex` that stays a number says only whether Tab reaches the
       // element (`isTabbable`), which is asked of a tree's focusable areas
-      // once a tree: Apple's galleries move theirs from card to card
-      const stops = name === 'tabindex' && tabindexStays(el, change.oldValue);
+      // once a tree: Apple's galleries move theirs from card to card. And a
+      // `checked` says which radio of a group Tab stops at
+      // (`radiosPassed`) and what a widget shows as it renders, which no
+      // box reads: a slide deck of radio buttons, whose `:checked` shows a
+      // slide, built and laid out the whole deck at every change of slide,
+      // 60 to 100 ms before its transition's first frame
+      const stops =
+        (name === 'tabindex' && tabindexStays(el, change.oldValue)) ||
+        name === 'checked';
       if (stops) scope.stops = true;
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)
@@ -20648,6 +20987,8 @@ export class HtmlViewNode extends Node {
     this._evaluateTriggers();
     // and which of its scroll buttons are enabled
     this._noteScrollButtons();
+    // and which scroll marker of a group it holds targets of is active
+    this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
     this._props().onElementScroll?.(el);
@@ -23323,8 +23664,40 @@ function inlineBands(
   if (box.kind === 'inline') {
     fragmentReach(box, bands);
     fragmentBoxes(box, bands, fonts);
+    // a fragment on a line is one rect: its text's bands and its edges'
+    // are made one where they meet, on the same line and no other. Left
+    // apart, a `<span>` padded across was two client rects on its one line,
+    // its text and its border box, and a page that read the first measured
+    // it without its padding (WPT's
+    // css-position/position-absolute-in-inline-dynamic)
+    out.push(...onLineMerged(bands));
+    return;
   }
   out.push(...bands);
+}
+
+/** Bands on one line that overlap or touch, made one: the same line is
+ *  the same top and height, which `fragmentHeights` gives every band of a
+ *  box on a line. */
+function onLineMerged(bands: Rect[]): Rect[] {
+  const out = bands.slice();
+  for (let i = 0; i < out.length; i += 1) {
+    for (let j = i + 1; j < out.length; j += 1) {
+      const a = out[i];
+      const b = out[j];
+      if (
+        Math.abs(a.y - b.y) < 0.01 &&
+        Math.abs(a.height - b.height) < 0.01 &&
+        a.x <= b.x + b.width + 0.01 &&
+        b.x <= a.x + a.width + 0.01
+      ) {
+        out[i] = unionRect(a, b);
+        out.splice(j, 1);
+        j = i;
+      }
+    }
+  }
+  return out;
 }
 
 /** An inline box's bands on its lines made its fragments' border boxes:
@@ -25114,6 +25487,9 @@ function deepestAt(
     bounds: Rect | null,
   ): void => {
     const style = child.style;
+    // the flow it is in, which the inline box an inline box broke around it
+    // is painted in, wherever the block itself is layered (`BROKEN_BY`)
+    const flow = context;
     // What a `clip-path` cuts away of a box it cuts away of all the box
     // holds, whatever that is positioned from (CSS Masking 1, 5.1), and
     // nothing not drawn is under a pointer: a label a page hides for a
@@ -25196,7 +25572,12 @@ function deepestAt(
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
-    // box's, as Blink's block-in-inline and Gecko's anonymous block have them
+    // box's, as Blink's block-in-inline and Gecko's anonymous block have them.
+    // That fragment is painted in the flow the inline box is in, where the
+    // block may be painted in a layer under it: a block `z-index: -1` in a
+    // link took the link's place under the pointer with the layer's order,
+    // and the section around them was hit instead (WPT's css/CSS2/
+    // normal-flow/block-in-inline-hittest-relpos-zindex)
     const broken = clipped.length === 0 ? BROKEN_BY.get(child) : undefined;
     const around = child.parent;
     if (
@@ -25210,7 +25591,7 @@ function deepestAt(
       take(
         broken.el,
         broken.style,
-        [...context, HIT_BLOCK],
+        [...(broken.style.position === 'static' ? flow : context), HIT_BLOCK],
         false,
         null,
         broken,
@@ -25616,7 +25997,7 @@ function isSheetLink(el: Element): boolean {
  *  (`mediaSync`), nor a control's state, a custom element's or a direction
  *  a text turned (`controlsReached`). */
 const STYLE_ONLY_ATTRIBUTE =
-  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
+  /^(?:class|id|style|role|hidden|aria-(?!label$)[^]*|data-[^]*|on[a-z]+|js[a-z]+|-rx-(?:defined|modal|picker-open|scroll-marker|paused|muted|seeking|buffering|stalled|form|state|dir))$/;
 
 /** Where a box was, what it reached and in what style, before a build
  *  that is compared with it (`_buildCompared`). */
@@ -26833,6 +27214,19 @@ const SPRITE_CHANGES = new WeakMap<
   { was: ComputedStyle; change: SpriteChange }
 >();
 
+/** Whether all that differs between two styles is what a layer carries,
+ *  its opacity and its transform, or what draws nothing. */
+function carriedChange(was: ComputedStyle, now: ComputedStyle): boolean {
+  if (was === now) return true;
+  const a = was as unknown as Record<string, unknown>;
+  const b = now as unknown as Record<string, unknown>;
+  for (const key in b) {
+    if (UNDRAWN_FIELDS.has(key) || sameValue(a[key], b[key])) continue;
+    if (key !== 'opacity' && !TRANSFORM_FIELDS.has(key)) return false;
+  }
+  return true;
+}
+
 function spriteChange(was: ComputedStyle, now: ComputedStyle): SpriteChange {
   if (was === now) return SpriteChange.None;
   const known = SPRITE_CHANGES.get(now);
@@ -27313,6 +27707,9 @@ function positionedIn(tree: BoxTree, box: Box, fixed: boolean): boolean {
 interface SpriteTarget {
   el: Element;
   pseudo: Pseudo;
+  /** A part whose animation is the document's clock's all the same, which
+   *  paints its layer again at each frame (`clockedLiftOf`). */
+  clocked?: boolean;
 }
 
 /** A part offered above the document, in the order it is painted: one
@@ -27378,11 +27775,20 @@ interface SpriteOffer {
   /** What its raster is painted at, which a presenter paints again when it
    *  changes. */
   version: string;
+  /** Where `part` is null, the last part it was made as: a box a frame
+   *  turns down for a moment — a slide fading in, not yet liftable — keeps
+   *  the frames sampled for it, which a part made again takes where they
+   *  still hold (`partOf`). */
+  last: Part | null;
 }
 
 /** No more parts than this are made of what the document paints over a
  *  part (`HtmlViewNode.sprites`). */
 const MAX_OVER_PARTS = 4;
+
+/** No more parts than this are made of boxes whose animations the
+ *  document's clock runs inside a part (`clockedLiftOf`). */
+const MAX_CLOCKED_PARTS = 4;
 
 /**
  * Whether a build that changed `roots`, each laid out apart from the rest
@@ -27998,6 +28404,21 @@ function reinked(
     const length = run.text.length;
     const box = length ? spans.boxAt(offset) : null;
     const style = box ? next.get(box) : undefined;
+    // A `<br>`'s run is its line feed and its face alone (`collect`), and
+    // draws no ink: only a face it is set in otherwise lays it out again.
+    // Read as any run, it was never what its style makes, and every
+    // restyle of a heading with a break in it built the boxes.
+    if (box?.kind === 'break') {
+      if (
+        style &&
+        (!sameValue(style.fontFamily, box.style.fontFamily) ||
+          !sameValue(style.textSize, box.style.textSize))
+      ) {
+        return lengths & FONT_LENGTHS ? null : false;
+      }
+      offset += length;
+      continue;
+    }
     // the fade it was set at, and the one it is set at now
     const faded = box && (style || refaded) ? textFade(box) : 1;
     const fades = box && refaded ? textFade(box, next) : faded;

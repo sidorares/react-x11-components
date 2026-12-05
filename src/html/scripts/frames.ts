@@ -579,6 +579,9 @@ function FrameDocument({
         _onCssEventsOwed: realm
           ? scripts.cssEventsOwed
           : () => context.parent.cssEventsOwed(document),
+        // a frame's page may listen from either realm: its animations that
+        // draw nothing run their frames all the same
+        _cssEventsHeard: () => true,
         _onImage: scripts.imageSettled,
         _onMediaEvent: scripts.mediaEvent,
         ...(context.seams.clipboard && {

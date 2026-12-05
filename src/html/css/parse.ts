@@ -168,6 +168,9 @@ export interface SheetSource {
   element: Element | null;
   /** Its text as it was parsed, which a rule's offsets count in. */
   text: string;
+  /** For one an `@import` brought in, the element of the sheet that
+   *  started its import chain: where its implicit `@scope` is rooted. */
+  owner?: Element | null;
   /** A shadow tree's sheet's place among its tree's own: trees whose
    *  sheets read alike share one parse, and `element` is one tree's, so
    *  the cascade finds each tree's by this (`Cascade.bindShadows`). */
@@ -2332,6 +2335,9 @@ const PSEUDO_CLASSES = new Set([
   'stalled',
   'state',
   'target',
+  'target-after',
+  'target-before',
+  'target-current',
   'target-within',
   'user-invalid',
   'user-valid',
@@ -2431,9 +2437,10 @@ function followsElement(by: string, next: string): boolean {
 const USER_ACTIONS = /^(?:hover|active|focus|focus-visible|focus-within)$/i;
 
 /** The pseudo-elements that may follow `::part()` or `::slotted()`: the
- *  ones of an element that are in its box tree, or beside it. */
+ *  ones of an element that are in its box tree, or beside it, as a
+ *  `::backdrop` is in the top layer (CSS Position 4, 3.1). */
 const TREE_ABIDING =
-  /^(?:before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection)$/i;
+  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|first-line|first-letter|selection)$/i;
 
 /** The pseudo-classes that ask where an element is among its siblings,
  *  which no `::part()` may be followed by: a part is a part wherever it

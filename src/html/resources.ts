@@ -187,19 +187,8 @@ export interface ResourceCors {
  * the page plays on unheard.
  */
 export type ResourceResult =
-  | {
-      kind: 'stylesheet';
-      text: string;
-      url?: string;
-      headers?: [string, string][];
-    }
-  | {
-      kind: 'stylesheet';
-      bytes: Uint8Array;
-      charset?: string;
-      url?: string;
-      headers?: [string, string][];
-    }
+  | ({ kind: 'stylesheet'; text: string } & ImageOrigin)
+  | ({ kind: 'stylesheet'; bytes: Uint8Array; charset?: string } & ImageOrigin)
   | ({ kind: 'image'; bytes: Uint8Array } & ImageOrigin)
   | ({
       kind: 'image';
@@ -322,7 +311,8 @@ interface Entry {
   paints?: boolean;
   /** The CORS request an image was asked for by, where it was one. */
   cors?: ResourceCors;
-  /** Where an image's response came from, and its type where known. */
+  /** Where an image's or a stylesheet's response came from, and its type
+   *  where known. */
   response?: ImageResponse;
   /** Whether only a speculative parse has asked for it, for an element the
    *  parse has yet to make: what it comes to is told to nobody, since
@@ -569,6 +559,14 @@ export class ResourceStore {
     }
     if (result.kind === 'stylesheet') {
       entry.url = result.url || url;
+      // where it came from, which decides whether a page may read its rules
+      // (CSSOM 6.1, origin-clean): its type where a service worker said
+      // one, else the way its redirects took it
+      entry.response = {
+        url: entry.url,
+        ...(result.type && { type: result.type }),
+        ...(result.redirects?.length && { through: result.redirects }),
+      };
       entry.policy = result.headers
         ? referrerPolicyOfHeaders(result.headers)
         : '';
@@ -748,6 +746,13 @@ export class ResourceStore {
   /** A loaded stylesheet, as text, or null while it has not arrived.
    *  `fallbacks` are the encodings the referrer says, most specific first,
    *  for bytes that name none of their own. */
+  /** Where a stylesheet that came came from (`ImageResponse`), or null for
+   *  one that has not. */
+  stylesheetResponse(url: string): ImageResponse | null {
+    const entry = this._entries.get(this._key(url));
+    return entry?.state === 'ready' ? (entry.response ?? null) : null;
+  }
+
   stylesheet(
     url: string,
     fallbacks: readonly (string | undefined)[] = [],
