@@ -11768,8 +11768,8 @@ built and laid out again, as every hover's used to be. But the move reached
 the same few elements, and every other element's style is what it was, so
 the build takes those from the tree it replaces and matches selectors for
 the ones it reached alone. Matching was most of such a build: on that blog
-a frame of 550 ms came to 150, most of which is the layout. `:active` is never set
-here, so a selector testing it changes nothing as the pointer moves.
+a frame of 550 ms came to 150, most of which is the layout. `:active` does not
+move with the pointer, so a selector testing it changes nothing as the pointer moves.
 
 **A hover waits for a scroll to stop.** Core asks again what is under a
 pointer that has not moved after every frame that moved the content
