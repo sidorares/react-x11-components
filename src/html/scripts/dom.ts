@@ -54212,8 +54212,21 @@ export function installDom(
     const node = selection.anchorNode;
     const host = node ? editingHostOf(node) : null;
     selection.selectAllChildren(
-      host ?? document.body ?? document.documentElement,
+      host ?? topModalDialog() ?? document.body ?? document.documentElement,
     );
+  };
+  /** The modal dialog on top of the document's top layer, which makes all
+   *  else inert (HTML 6.3), or null: what Select All selects the contents
+   *  of, where the editing specification has the body, as every engine
+   *  selects them (crbug.com/252071, WPT's inert-node-is-unselectable). */
+  const topModalDialog = (): Any => {
+    for (let i = modalDialogs.length - 1; i >= 0; i -= 1) {
+      const el = modalDialogs[i];
+      if (el.isConnected && el.ownerDocument === document) {
+        if (isModalDialog(el)) return el;
+      }
+    }
+    return null;
   };
   /** The name a page gave a command, as it is compared (ASCII caseless). */
   const commandName = (id: Any): string => str(id).toLowerCase();
