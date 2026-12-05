@@ -759,6 +759,23 @@ test("a table's border, frame and rules give it and its cells HTML's borders", a
   assert.strictEqual(look('g'), '0 hidden 3 outset', 'lhs shows the left');
 });
 
+test("a table's border and its cells' are in their own colour, and its rows' and groups' their table's", async () => {
+  // HTML 15.3.8 gives a table no grey of its own: what the `border`
+  // attribute draws is in the table's colour and its cells', as any border
+  // is (WPT table-bordercolor-default, table-border-3q, table-border-3s)
+  const { node } = await render(
+    '<div style="color: teal"><table id="t" border="1"><thead id="h" ' +
+      'style="border-style: solid; border-width: 2px"><tr><td id="c" ' +
+      'style="color: red">x</td></tr></thead></table></div>',
+  );
+  const el = view(node);
+  const read = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)![prop];
+  assert.strictEqual(read('t', 'border-top-color'), 'rgb(0, 128, 128)');
+  assert.strictEqual(read('h', 'border-top-color'), 'rgb(0, 128, 128)');
+  assert.strictEqual(read('c', 'border-top-color'), 'rgb(255, 0, 0)');
+});
+
 test("a collapsed table's parts read the border widths they compute to, not their share of the grid's", async () => {
   // what layout gives a cell of a collapsing table is half the border its
   // grid draws, none at a hidden edge, and a row or a group none at all
