@@ -679,7 +679,11 @@ ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
 four orientations that turn it a quarter: an `<img>`, generated content, a
-background, a list marker, a border image and a mask image. Not yet: an
+background, a list marker, a border image and a mask image.
+An image of another origin that no CORS let through is the exception: it is
+drawn turned whatever `image-orientation` says, as browsers draw it, since
+how it is stored is no business of a page that may not read it.
+Not yet: an
 EXIF profile a PNG keeps as text, in a `zTXt` chunk, which is not read, so
 such a PNG is as its pixels are either way; and on a backend whose images
 hold no pixels this can read, macOS's among them, a PNG is not turned and
@@ -8874,6 +8878,9 @@ a border image.
 A `conic-gradient()`, repeating or not, is drawn the same way (CSS Images 4,
 3.3): its stops round the centre `at` puts, clockwise from the angle `from`
 gives, worked out a pixel at a time.
+Its `from` angle, a stop's angle and a linear gradient's angle may each be a
+math function, `calc(45deg * 2)`, and one that comes to infinity is the
+largest angle there is (CSS Values 4, 10.9).
 A gradient reads back as Chromium writes one, in `el.style` and in
 `getComputedStyle` alike: its colour interpolation method after its direction,
 shape or centre, and left out where it is the stops' own, `to bottom`,
@@ -11773,8 +11780,8 @@ built and laid out again, as every hover's used to be. But the move reached
 the same few elements, and every other element's style is what it was, so
 the build takes those from the tree it replaces and matches selectors for
 the ones it reached alone. Matching was most of such a build: on that blog
-a frame of 550 ms came to 150, most of which is the layout. `:active` is never set
-here, so a selector testing it changes nothing as the pointer moves.
+a frame of 550 ms came to 150, most of which is the layout. `:active` does not
+move with the pointer, so a selector testing it changes nothing as the pointer moves.
 
 **A hover waits for a scroll to stop.** Core asks again what is under a
 pointer that has not moved after every frame that moved the content

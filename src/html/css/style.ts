@@ -8800,6 +8800,13 @@ function parseLinearGradient(
       if (!(unit in turns)) return null;
       out.angle = n * turns[unit] * 2 * Math.PI;
       from = 1;
+    } else if (isMathFunction(first)) {
+      // `calc(45deg * 2)`; a colour's `rgb(calc(…))` is no math function
+      const deg = turnsOf(first, ctx);
+      if (deg !== null) {
+        out.angle = (deg * Math.PI) / 180;
+        from = 1;
+      }
     }
   }
   const stops = parseStops(args.slice(from), ctx, interpolationOf(args[0]));
@@ -9226,12 +9233,21 @@ function parseGradient(text: string, ctx: UnitContext): Gradient | null {
 }
 
 /** An angle as a share of a turn, in degrees, or null for none. */
-function turnsOf(part: string): number | null {
+function turnsOf(part: string, ctx?: UnitContext): number | null {
   const m =
     /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(
       part.trim(),
     );
-  if (!m) return null;
+  if (!m) {
+    // a math function that comes to an angle, a length in it the
+    // element's: `from calc(Infinity * 1deg)`, whose infinity is held to
+    // the largest angle there is (CSS Values 4, 10.9)
+    if (!ctx || !isMathFunction(part.trim())) return null;
+    return parseMathAngleWith(part.trim(), (token) => {
+      const len = parseLength(token, ctx);
+      return typeof len === 'number' ? len : null;
+    });
+  }
   const n = Number(m[1]);
   const unit = (m[2] ?? (n === 0 ? 'deg' : '')).toLowerCase();
   const per: Record<string, number> = {
@@ -9270,7 +9286,7 @@ function parseConicGradient(
     from = 1;
     let i = 0;
     if (words[i] === 'from') {
-      const deg = turnsOf(words[i + 1] ?? '');
+      const deg = turnsOf(words[i + 1] ?? '', ctx);
       if (deg === null) return null;
       out.from = (deg * Math.PI) / 180;
       i += 2;
@@ -9288,7 +9304,7 @@ function parseConicGradient(
     ctx,
     interpolationOf(args[0]),
     (part) => {
-      const deg = turnsOf(part);
+      const deg = turnsOf(part, ctx);
       if (deg !== null) return deg === 0 ? 0 : { pct: deg / 3.6 };
       const len = parseLength(part, ctx);
       // a percentage is of a turn; a length is no position round one

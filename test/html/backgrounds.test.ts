@@ -947,6 +947,43 @@ metric(
   },
 );
 
+test("a gradient's angle may be a math function, and one that comes to infinity is held to the largest there is", async () => {
+  // CSS Values 4, 10.9: `from calc(Infinity * 1deg)` is an angle, of the
+  // largest size a calculation comes to, and `calc(Infinity * 0deg)` one of
+  // none; both were refused, and the layer drew nothing
+  // (css-images/gradient/conic-gradient-001)
+  const { node } = await render(
+    '<div id="inf" style="background:conic-gradient(from calc(Infinity * 1deg),lime 0 100%)"></div>' +
+      '<div id="nan" style="background:conic-gradient(from calc(Infinity * 0deg),lime 0 100%)"></div>' +
+      '<div id="sum" style="background:conic-gradient(from calc(45deg + 0.25turn),lime,red)"></div>' +
+      '<div id="em" style="font-size:10px;background:conic-gradient(lime calc(1em / 1px * 1deg),red)"></div>' +
+      '<div id="linear" style="background:linear-gradient(calc(45deg * 2),lime,red)"></div>',
+  );
+  const el = view(node);
+  const gradient = (id: string) =>
+    (
+      boxOf(el, id) as unknown as {
+        style: {
+          backgroundGradient: {
+            kind: string;
+            from?: number;
+            angle?: number;
+            stops: { at: unknown }[];
+          } | null;
+        };
+      }
+    ).style.backgroundGradient;
+  const degrees = (radians: number | undefined) =>
+    Math.round(((radians ?? NaN) * 180) / Math.PI);
+  assert.strictEqual(degrees(gradient('inf')?.from), 33554428);
+  assert.strictEqual(degrees(gradient('nan')?.from), 0);
+  assert.strictEqual(degrees(gradient('sum')?.from), 135);
+  // a stop's angle is its share of a turn
+  assert.deepStrictEqual(gradient('em')?.stops[0].at, { pct: 10 / 3.6 });
+  assert.strictEqual(gradient('linear')?.kind, 'linear');
+  assert.strictEqual(degrees(gradient('linear')?.angle), 90);
+});
+
 metric(
   'a repeating conic gradient whose stops span nothing is its last colour',
   async () => {

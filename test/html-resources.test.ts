@@ -1486,6 +1486,62 @@ test("an image's header says the size it decodes to, before it is decoded", asyn
   assert.strictEqual(headerSize(new Uint8Array(0)), null);
 });
 
+test('image-orientation: none sizes an image as stored only where the page may read it: never one of another origin that no CORS let through', async () => {
+  // CSS Images 3, 5.3: how an opaque image is stored is none of a page's
+  // business, so `none` is taken for `from-image` there (WPT's
+  // image-orientation-none-cross-origin and its background and border
+  // image twins). A JPEG 5 by 3 turned a quarter by its orientation is 3 by
+  // 5; as stored, 5 by 3
+  const turned = withOrientation(bytesOf(HEADER_FIXTURES.jpeg), 6);
+  const allowed: [string, string][] = [['access-control-allow-origin', '*']];
+  const { node } = await mount(
+    '<style>img{image-orientation:none}</style>' +
+      '<img id="own" src="6.jpg">' +
+      '<img id="data" src="data:image/jpeg,x">' +
+      '<img id="other" src="https://b.test/6.jpg">' +
+      '<img id="cors" crossorigin src="https://c.test/6.jpg">' +
+      '<img id="through" src="7.jpg">' +
+      '<img id="said" src="https://d.test/6.jpg">' +
+      '<img id="turned" style="image-orientation:from-image" src="6.jpg">',
+    (r) => {
+      if (r.kind !== 'image') return null;
+      const answer = { kind: 'image' as const, bytes: turned };
+      // home again after another origin: opaque all the same
+      if (r.url.endsWith('/7.jpg')) {
+        return { ...answer, redirects: ['https://b.test/7.jpg'] };
+      }
+      if (r.url.startsWith('https://c.test/')) {
+        return { ...answer, headers: allowed };
+      }
+      // a service worker's answer of another origin's, said to be basic
+      if (r.url.startsWith('https://d.test/')) {
+        return { ...answer, type: 'basic' as const };
+      }
+      return answer;
+    },
+    { baseUrl: 'https://a.test/page.html' },
+  );
+  await settle(node);
+  const size = (id: string) => {
+    const box = boxOf(node, id) as unknown as {
+      intrinsic: { width: number; height: number } | null;
+    };
+    return box.intrinsic && [box.intrinsic.width, box.intrinsic.height];
+  };
+  const expected: Record<string, [number, number]> = {
+    own: [5, 3],
+    data: [5, 3],
+    other: [3, 5],
+    cors: [5, 3],
+    through: [3, 5],
+    said: [5, 3],
+    turned: [3, 5],
+  };
+  for (const [id, want] of Object.entries(expected)) {
+    assert.deepStrictEqual(size(id), want, id);
+  }
+});
+
 test("a JPEG's EXIF says the density it was made at, and its size is corrected by it", () => {
   // HTML's preferred density-corrected natural width and height: a file at
   // 144 dots an inch whose PixelXDimension says half its pixels is half

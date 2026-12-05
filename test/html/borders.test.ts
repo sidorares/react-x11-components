@@ -532,6 +532,102 @@ test('a shaped corner draws its curve, and the border, shadow and outline follow
   assert.strictEqual(outlined(14.5, 14.5), null);
 });
 
+test('a corner near a notch or near square ends on its side, not at its inner or outer point', async () => {
+  // A curve far from a cubic is drawn as chords of the superellipse, the
+  // last at a quarter turn, where cos(π/2) is 6e-17 and no 0: raised to
+  // the 2/n of superellipse(-100) that is 1, and the run ended at the
+  // corner's inner point, so the path cut across to the next corner and
+  // took a wedge out of the box (WPT's corner-shape-superellipse-negative-
+  // 100, render-corner-shape?corner-shape=-7)
+  const red = parseColor('#ff0000');
+  const at = async (shape: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="margin:40px;width:200px;height:200px;background:#ff0000;' +
+        `border-radius:40px;corner-shape:${shape}"></div>`,
+    );
+    return inkAt(view(node), { x: 0, y: 0, width: 280, height: 280 });
+  };
+  const notched = await at('superellipse(-100)');
+  // a cross: each arm reaches its side, and each corner's square is out
+  for (const [x, y] of [
+    [140, 42],
+    [238, 140],
+    [140, 238],
+    [42, 140],
+    [82, 42],
+    [198, 238],
+  ]) {
+    assert.strictEqual(notched(x, y), red, `the cross at ${x},${y}`);
+  }
+  for (const [x, y] of [
+    [60, 60],
+    [220, 60],
+    [220, 220],
+    [60, 220],
+  ]) {
+    assert.strictEqual(notched(x, y), null, `no corner at ${x},${y}`);
+  }
+  // and near square, every corner is there
+  const square = await at('superellipse(100)');
+  for (const [x, y] of [
+    [41, 41],
+    [239, 41],
+    [239, 239],
+    [41, 239],
+    [140, 41],
+  ]) {
+    assert.strictEqual(square(x, y), red, `square at ${x},${y}`);
+  }
+});
+
+test('a large shaped corner follows its superellipse within half a pixel, not one cubic', async () => {
+  // One cubic through a corner's ends, its tangents there and where it
+  // crosses the diagonal strays from a squircle by a hundredth of its
+  // radius, which at 200px is close to three pixels: a large corner of any
+  // shape but round and scoop is drawn by chords of the curve itself
+  // (WPT's render-corner-shape?corner-shape=-0.3)
+  const red = parseColor('#ff0000');
+  for (const [shape, k] of [
+    ['squircle', 2],
+    ['superellipse(-0.3)', -0.3],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="margin:40px;width:400px;height:400px;background:#ff0000;' +
+        `border-radius:200px;corner-shape:${shape}"></div>`,
+    );
+    const ink = await inkAt(view(node), {
+      x: 0,
+      y: 0,
+      width: 480,
+      height: 480,
+    });
+    const n = 2 ** Math.abs(k);
+    // the top left corner: O at 40,40, its radius 200 down and across, and
+    // the curve |1 − u|ⁿ + |1 − v|ⁿ = 1 convex, |u|ⁿ + |v|ⁿ = 1 concave, u
+    // down and v across
+    for (let s = 1; s < 16; s += 1) {
+      const turn = ((s / 16) * Math.PI) / 2;
+      const sin = Math.sin(turn) ** (2 / n);
+      const cos = Math.cos(turn) ** (2 / n);
+      const u = k > 0 ? 1 - sin : cos;
+      const v = k > 0 ? 1 - cos : sin;
+      // the normal into the box: away from O on a convex curve, towards the
+      // inner point on a concave one
+      const gu = k > 0 ? (1 - u) ** (n - 1) : u ** (n - 1);
+      const gv = k > 0 ? (1 - v) ** (n - 1) : v ** (n - 1);
+      const l = Math.hypot(gu, gv);
+      const x = 40 + v * 200;
+      const y = 40 + u * 200;
+      const ox = (-gv / l) * 0.5;
+      const oy = (-gu / l) * 0.5;
+      assert.strictEqual(ink(x - ox, y - oy), red, `${shape} in, at ${s}`);
+      assert.strictEqual(ink(x + ox, y + oy), null, `${shape} out, at ${s}`);
+    }
+  }
+});
+
 test('a shaped corner moved in is the curve moved along its normals, not one of smaller radii', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');

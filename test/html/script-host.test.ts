@@ -1009,6 +1009,41 @@ test("a sheet's <link rel=preload> asks for the sheet and is told a load or an e
   assert.deepStrictEqual(loads().slice(2), ['load:t', 'load:u']);
 });
 
+test("an image's <link rel=preload> with an imagesrcset asks for the candidate it chooses, its href a 1x one among them, and is told as that settles", async () => {
+  // HTML 4.6.7.12; WPT's dictionary-fetch-with-imagesrcset: one with no
+  // `href` was no preload, and one with both asked for its `href`
+  const answers = new Map<string, (r: ResourceResult | null) => void>();
+  const asked: string[] = [];
+  const onResource = (r: ResourceRequest) => {
+    const name = r.url.slice(r.url.lastIndexOf('/') + 1);
+    asked.push(`${r.kind}:${name}`);
+    return new Promise<ResourceResult | null>((ok) => answers.set(name, ok));
+  };
+  const doc = await hosted(
+    '<html><head>' +
+      '<link id="a" rel="preload" as="image" imagesrcset="a1.png 1x, a2.png 2x">' +
+      '<link id="b" rel="preload" as="image" href="b.png" imagesrcset="b1.png 1x">' +
+      '<link id="c" rel="preload" as="image" href="c.png" imagesrcset="c2.png 2x">' +
+      '<link id="d" rel="preload" as="style" imagesrcset="d.css 1x">' +
+      '</head><body><p>x</p></body></html>',
+    { onResource },
+  );
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) await act();
+  };
+  assert.deepStrictEqual(
+    asked,
+    ['image:a1.png', 'image:b1.png', 'image:c.png'],
+    "the set's, before its href, and only an image's",
+  );
+  await act(async () => {
+    answers.get('a1.png')!({ kind: 'image', image: {}, width: 1, height: 1 });
+    answers.get('b1.png')!(null);
+  });
+  await settle();
+  assert.deepStrictEqual(doc.told(['load', 'error']), ['load:a', 'error:b']);
+});
+
 test("a sheet whose media holds nowhere here is asked for and told its load, styling nothing until a page's onload gives it the media it is for", async () => {
   // `<link rel=stylesheet media=print onload="this.media='all'">` loads a
   // page's CSS late, as nature.com's does all of its article's footer:
