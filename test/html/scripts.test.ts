@@ -13205,6 +13205,63 @@ test('CSS.supports answers as an @supports does, an address assigned to location
   );
 });
 
+test("a multipart body is read as HTML's parser reads it: transport padding after a delimiter, parameters quoted or not, a file's type text/plain where it says none, a string's byte order mark kept, and refused where its close delimiter runs on", async () => {
+  // RFC 2046, 5.1.1, and HTML's multipart/form-data parser, as Chrome reads
+  // them; WPT's response-form-data and response-consume
+  const cases: [string, string][] = [
+    [
+      'padded',
+      '--b \t\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b--\r\n',
+    ],
+    [
+      'second',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b\t \r\nContent-Disposition: form-data; name="c"\r\n\r\ny\r\n--b--',
+    ],
+    [
+      'epilogue',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b-- \r\nafter',
+    ],
+    ['none', '--b--\r\n'],
+    [
+      'unquoted',
+      '--b\r\nContent-Disposition: form-data; name=a\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=f; filename=f.bin\r\n\r\nyz\r\n--b--',
+    ],
+    [
+      'bom',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n\ufeffx\r\n--b--',
+    ],
+    ['runs on', '--b--b--\r\n'],
+    ['dashes', '--b- ---b--\r\n'],
+  ];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, r = [];` +
+      '(async function () {' +
+      '  for (var c of cases) {' +
+      '    try {' +
+      '      var fd = await new Response(c[1], { headers: { "Content-Type": "multipart/form-data; boundary=b" } }).formData();' +
+      '      r.push(c[0] + " " + Array.from(fd.entries()).map(function (e) { return e[0] + "=" + (typeof e[1] === "string" ? e[1].length + ":" + e[1] : e[1].name + ":" + e[1].type + ":" + e[1].size); }).join("&"));' +
+      '    } catch (e) { r.push(c[0] + " " + e.name); }' +
+      '  }' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '})();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'padded a=1:x',
+      'second a=1:x&c=1:y',
+      'epilogue a=1:x',
+      'none ',
+      'unquoted a=1:x&f=f.bin:text/plain:2',
+      'bom a=2:\ufeffx',
+      'runs on TypeError',
+      'dashes TypeError',
+    ].join('|'),
+  );
+});
+
 test('a body is extracted as Fetch has it: bytes sent as they are, a stream read to its end, its type implied, and read back as a form', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
