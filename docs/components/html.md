@@ -7560,6 +7560,8 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+`getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
+one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.
 It is the border box's shape and not a clip, so everything drawn from the
 box's edges follows it: the background in each of its boxes, the border — its
@@ -10148,7 +10150,8 @@ Chrome lists `text-decoration` and `font-variant`, so those are items here
 too.
 
 Answered so: `margin`, `padding`, `inset`, `border-width`, `border-style`,
-`border-color`, `border-radius`, `corner-shape`, `scroll-margin` and
+`border-color`, `border-radius`, `corner-shape` and its sides' and logical
+sides' shorthands, `scroll-margin` and
 `scroll-padding`, the `-block` and `-inline` pairs of each of those that a
 flow has, `border` and its eight edges, `outline`, `overflow`, `gap`,
 `grid-gap`, `border-spacing`, `flex`, `flex-flow`, `place-content`,

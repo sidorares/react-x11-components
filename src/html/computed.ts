@@ -43,6 +43,7 @@ import {
   computedOverflowOf,
   fontVariantPartText,
   fontVariantText,
+  physicalSide,
   urlOf,
 } from './css/style.js';
 import type { CounterChange } from './css/content.js';
@@ -2156,6 +2157,32 @@ function featureSettingsText(held: string): string {
     .join(', ');
 }
 
+/** Two corners' shapes, in `border-radius`'s order of corners, as a side's
+ *  shorthand reads them: one where they are the same. */
+function cornerPair(style: ComputedStyle, a: number, b: number): string {
+  return pair(
+    cornerShapeText(style.cornerShape[a]),
+    cornerShapeText(style.cornerShape[b]),
+  );
+}
+
+/** The physical corner a logical one is, in `border-radius`'s order: named
+ *  by its side across the page and then its side down it, whichever of them
+ *  is the block axis's, as the cascade maps it (`LOGICAL`). */
+function cornerAt(
+  style: ComputedStyle,
+  block: 'start' | 'end',
+  inline: 'start' | 'end',
+): number {
+  const rtl = style.direction === 'rtl';
+  const b = physicalSide(`block-${block}`, rtl, style.writingMode);
+  const i = physicalSide(`inline-${inline}`, rtl, style.writingMode);
+  const across = b === 'top' || b === 'bottom';
+  const y = across ? b : i;
+  const x = across ? i : b;
+  return y === 'top' ? (x === 'left' ? 0 : 1) : x === 'right' ? 2 : 3;
+}
+
 function cornerShapeText(k: number): string {
   if (k === Infinity) return 'superellipse(infinity)';
   if (k === -Infinity) return 'superellipse(-infinity)';
@@ -2639,6 +2666,44 @@ const SHORTHANDS: Record<string, Composer> = {
     pair(px(style.borderSpacing, scale), px(style.borderSpacingY, scale)),
   'corner-shape': (_, style) =>
     shortest(style.cornerShape.map(cornerShapeText)),
+  // and each corner's, in `border-radius`'s order, which a `border-shape`
+  // leaves as they were, drawing none of them (CSS Borders 4, 7)
+  'corner-top-left-shape': (_, style) => cornerShapeText(style.cornerShape[0]),
+  'corner-top-right-shape': (_, style) => cornerShapeText(style.cornerShape[1]),
+  'corner-bottom-right-shape': (_, style) =>
+    cornerShapeText(style.cornerShape[2]),
+  'corner-bottom-left-shape': (_, style) =>
+    cornerShapeText(style.cornerShape[3]),
+  // and a side's two, one where they are the same (3.9.1), a logical side's
+  // by the writing mode and the direction
+  'corner-top-shape': (_, style) => cornerPair(style, 0, 1),
+  'corner-right-shape': (_, style) => cornerPair(style, 1, 2),
+  'corner-bottom-shape': (_, style) => cornerPair(style, 3, 2),
+  'corner-left-shape': (_, style) => cornerPair(style, 0, 3),
+  'corner-block-start-shape': (_, style) =>
+    cornerPair(
+      style,
+      cornerAt(style, 'start', 'start'),
+      cornerAt(style, 'start', 'end'),
+    ),
+  'corner-block-end-shape': (_, style) =>
+    cornerPair(
+      style,
+      cornerAt(style, 'end', 'start'),
+      cornerAt(style, 'end', 'end'),
+    ),
+  'corner-inline-start-shape': (_, style) =>
+    cornerPair(
+      style,
+      cornerAt(style, 'start', 'start'),
+      cornerAt(style, 'end', 'start'),
+    ),
+  'corner-inline-end-shape': (_, style) =>
+    cornerPair(
+      style,
+      cornerAt(style, 'start', 'end'),
+      cornerAt(style, 'end', 'end'),
+    ),
   outline: (all) =>
     `${all['outline-color']} ${all['outline-style']} ${all['outline-width']}`,
   'scroll-margin': (_, style, scale) => shortest(scrollMargins(style, scale)),
