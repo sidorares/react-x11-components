@@ -1839,9 +1839,10 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
   let i = 0;
   const push = (end: number): boolean => {
     const piece = prelude.slice(start, end);
-    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2), and
-    // a `:has()` holds no other (Selectors 4, 14.1)
-    const selector = replaceNesting(trimSelector(piece), ':scope');
+    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2) with
+    // no specificity (w3c/csswg-drafts#10196), and a `:has()` holds no
+    // other (Selectors 4, 14.1)
+    const selector = replaceNesting(trimSelector(piece), ':where(:scope)');
     if (
       !selector ||
       !isSelector(selector) ||
