@@ -65,6 +65,10 @@ parts.
   experimental, off by default: `<Html scripts>` 2d canvases replayed on
   CoreGraphics instead of the realm's JS rasterizer, what it keeps and
   where a canvas goes back to the realm, and what it measured on wland.
+- [SVG filters on the GPU](prd-svg-filters-gpu.md) — design: what the
+  JavaScript path still costs on FreeHand and nnnoise, a context verb that runs
+  a compiled filter graph and draws it, the graph as data, Metal, Direct2D and
+  GLES per bridge, how it is held to the JavaScript reference, and the phases.
 - [A page's canvas on the GPU](prd-native-canvas-gpu.md) — what is left
   after the native context: a canvas shown on a layer with no copy, and why
   Skia over Metal and a shared readback were measured and not built.
