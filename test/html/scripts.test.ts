@@ -165,11 +165,12 @@ async function hosted(
       | Promise<string>
       | ((type?: ValueModule) => LoadedScript | null)
     >;
-    /** What the network answers, and the signal that aborts the request. */
+    /** What the network answers, and the signal that aborts the request:
+     *  at once, or later. */
     answer?: (
       request: FetchRequest,
       signal?: { readonly aborted: boolean },
-    ) => FetchResponse | null;
+    ) => FetchResponse | null | Promise<FetchResponse | null>;
     sheets?: Record<string, string>;
     held?: HeldSheets;
     videos?: boolean;
@@ -247,7 +248,9 @@ async function hosted(
     title: () => {},
     fetch: async (request, signal) => {
       out.fetched.push(request);
-      const response = options.answer?.(request, signal);
+      // a late answer waited for, and one at once taking no more turns
+      const answered = options.answer?.(request, signal);
+      const response = answered instanceof Promise ? await answered : answered;
       if (!response) throw new Error('no answer');
       return response;
     },
@@ -3729,6 +3732,53 @@ test('a keepalive request a page makes as it goes outlives it, and one that is n
   assert.deepEqual(
     [...signals].map(([path, signal]) => `${path} ${signal?.aborted}`),
     ['/dir/plain true', '/dir/beacon false'],
+  );
+});
+
+test("a frame's initial about:blank hears unload as its page goes, and a keepalive request it sends then follows its redirects after the page is gone", async () => {
+  // HTML 7.4.2.4; WPT's fetch/api/redirect/redirect-keepalive, [new
+  // window][unload]: a frame a script made, still at its initial
+  // about:blank, was passed over as its page unloaded, so its unload
+  // handler's keepalive request was never sent
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<body><script>' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'f.contentWindow.addEventListener("unload", function () {' +
+      '  f.contentWindow.fetch("first", { keepalive: true, headers: { foo: "bar" } });' +
+      '});' +
+      '</script></body>',
+    {
+      answer: async (request) => {
+        const path = new URL(request.url).pathname;
+        asked.push(`${request.method} ${path}`);
+        if (path.endsWith('/first')) {
+          await new Promise((r) => setTimeout(r, 50));
+          return {
+            url: request.url,
+            status: 302,
+            statusText: 'Found',
+            redirected: false,
+            headers: [['location', 'second']],
+            body: '',
+          };
+        }
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [],
+          body: '',
+        };
+      },
+    },
+  );
+  await doc.result.unmount();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(
+    asked.filter((a) => !a.startsWith('OPTIONS')),
+    ['GET /dir/first', 'GET /dir/second'],
   );
 });
 
@@ -10355,14 +10405,18 @@ test("a form-associated custom element's internals validate as a control does, a
 });
 
 test('a form tells formdata as its entry list is made, and submits nothing while it does or while its submit is told', async () => {
+  // and the event's FormData is one of its own over the list, which the
+  // FormData made copies once it is told (HTML 4.10.21.4; WPT's
+  // xhr/formdata.html): it had been the one `new FormData(form)` gave
   const doc = await hosted(
     '<form id="f"><input name="a" value="1"><input type="submit" id="s"></form><p id="out"></p><script>' +
-      'var r = [], f = document.getElementById("f"), told = 0, submits = 0;' +
+      'var r = [], f = document.getElementById("f"), told = 0, submits = 0, handed = null;' +
       'f.addEventListener("formdata", function (e) {' +
-      '  told++; e.formData.append("b", "2");' +
+      '  told++; e.formData.append("b", "2"); handed = handed || e.formData;' +
       '  try { new FormData(f); } catch (x) { r.push(x.name); } });' +
       'var d = new FormData(f);' +
       'r.push(told, d.get("b"), typeof FormDataEvent);' +
+      'r.push(handed !== d); handed.append("c", "3"); r.push(d.has("c"));' +
       'f.addEventListener("submit", function (e) { submits++; e.preventDefault();' +
       '  document.getElementById("s").click(); });' +
       'f.requestSubmit(); r.push(submits);' +
@@ -10371,7 +10425,7 @@ test('a form tells formdata as its entry list is made, and submits nothing while
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'InvalidStateError|1|2|function|1',
+    'InvalidStateError|1|2|function|true|false|1',
   );
 });
 

@@ -82,6 +82,7 @@ import type { TextDirective } from './text-fragments.js';
 import { compareDocumentPosition } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
+import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
@@ -2456,7 +2457,7 @@ export class HtmlViewNode extends Node {
     // all of it is repainted: there is nothing to compare
     this._compared = null;
     if (stale >= Stale.Layout) this.invalidateMeasure('content');
-    this.invalidate(stale >= Stale.Layout, this, 'props');
+    this.invalidate(stale >= Stale.Layout, this, 'content');
   }
 
   // --- what can wait --------------------------------------------------------
@@ -2878,7 +2879,7 @@ export class HtmlViewNode extends Node {
     this._measureOwed = true;
     if (this._owedShown) {
       this._owedShown = false;
-      this.invalidate(true, this, 'props');
+      this.invalidate(true, this, 'content');
     }
     const now = owedClock.now();
     if (
@@ -2888,7 +2889,7 @@ export class HtmlViewNode extends Node {
       this._measureOwed = false;
       this._measuredAt = now;
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'props');
+      this.invalidate(true, this, 'content');
     }
     if (this._owed.size) this._armOwed(Math.max(OWED_REST_MS, took));
   }
@@ -2932,7 +2933,7 @@ export class HtmlViewNode extends Node {
     }
     if (!this._claimLaidOut(shapes, new Set(resized))) {
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'props');
+      this.invalidate(true, this, 'content');
     }
   }
 
@@ -6663,7 +6664,7 @@ export class HtmlViewNode extends Node {
       this._measureOwed = false;
       if (!this._measuring) {
         this.invalidateMeasure('content');
-        this.invalidate(true, this, 'props');
+        this.invalidate(true, this, 'content');
       }
     }
     // Read after core's layout pass — the viewport is the box around this
@@ -8640,7 +8641,7 @@ export class HtmlViewNode extends Node {
       if (this._runOfElement(element)?.phase === 'live') {
         this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
         this.invalidateMeasure('content');
-        this.invalidate(true, this, 'props');
+        this.invalidate(true, this, 'animation');
       }
       if (touched.every((pseudo) => pseudo.startsWith('view-transition'))) {
         return;
@@ -8871,7 +8872,7 @@ export class HtmlViewNode extends Node {
     if (want <= reaches + 0.5) return;
     this._heldScrollX = want / pane.scale;
     this._heldFrom = pane.scrollX;
-    this.invalidate(false, this, 'paint');
+    this.invalidate(false, this, 'scroll');
   }
 
   /**
@@ -9020,7 +9021,7 @@ export class HtmlViewNode extends Node {
     const from = pane.scrollX - was;
     this._heldScrollX = (from + origin) / (pane.scale || 1);
     this._heldFrom = pane.scrollX;
-    this.invalidate(false, this, 'paint');
+    this.invalidate(false, this, 'scroll');
   }
 
   /** `_followOrigin` down: the pane kept as far from an origin at the
@@ -9065,7 +9066,7 @@ export class HtmlViewNode extends Node {
     this._scrollReach = reach;
     // how far it draws past its box moved with it (`paintOverhang`), which
     // core reads only where the element says it changed
-    this.invalidate(false, this, 'paint');
+    this.invalidate(false, this, 'content');
     this._props().onScrollReach?.(reach);
     if (this._owedScrollX !== null && right > 0) {
       const x = this._owedScrollX;
@@ -14492,7 +14493,10 @@ export class HtmlViewNode extends Node {
    * the damage is one around them all, which is what core would make of
    * them anyway.
    */
-  private _repaintInk(inks: Rect[]): void {
+  private _repaintInk(
+    inks: Rect[],
+    reason: InvalidateReason = 'content',
+  ): void {
     if (!inks.length) return;
     const x = this.abs.x;
     const y = this.abs.y;
@@ -14505,10 +14509,10 @@ export class HtmlViewNode extends Node {
     if (inks.length > 6) {
       let all = inks[0];
       for (const r of inks) all = unionRect(all, r);
-      this.invalidate(false, place(all), 'props');
+      this.invalidate(false, place(all), reason);
       return;
     }
-    for (const r of inks) this.invalidate(false, place(r), 'props');
+    for (const r of inks) this.invalidate(false, place(r), reason);
   }
 
   /**
@@ -14854,7 +14858,7 @@ export class HtmlViewNode extends Node {
     if (!vt) return;
     this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
     this.invalidateMeasure('content');
-    this.invalidate(true, this, 'props');
+    this.invalidate(true, this, 'animation');
   }
 
   /**
@@ -16482,7 +16486,7 @@ export class HtmlViewNode extends Node {
   override invalidate(
     layout?: boolean,
     damage?: Node | Rect | null,
-    reason?: string,
+    reason?: InvalidateReason,
   ): void {
     this._claims += 1;
     // a change anywhere under a view transition's tree may be drawn in any
@@ -16526,7 +16530,13 @@ export class HtmlViewNode extends Node {
    * sparkle's turn that started or ended built and laid out the whole
    * article.
    */
-  private _rebuildFrame(reach: ReadonlySet<Element>, follow = false): void {
+  private _rebuildFrame(
+    reach: ReadonlySet<Element>,
+    follow = false,
+    /** What claims the repaint: a page's change told through `refresh` is
+     *  `'content'`, where a frame is its animations'. */
+    reason: InvalidateReason = 'animation',
+  ): void {
     this._geometry += 1;
     const before = this._tree!;
     const width = this._laidOutWidth;
@@ -16609,12 +16619,12 @@ export class HtmlViewNode extends Node {
         const ink = now && this._inkOf(now);
         if (ink) inks.push(ink);
       }
-      this._repaintInk(inks);
+      this._repaintInk(inks, reason);
       return;
     }
     this._sprites?.clear();
     this.invalidateMeasure('content');
-    this.invalidate(true, this, 'props');
+    this.invalidate(true, this, reason);
   }
 
   /** Where `_prepare` builds for a frame, the width the tree before it was
@@ -18175,7 +18185,7 @@ export class HtmlViewNode extends Node {
         return;
       }
       if (apart) {
-        this._rebuildFrame(scope.own, true);
+        this._rebuildFrame(scope.own, true, 'content');
         return;
       }
     }
@@ -18302,11 +18312,11 @@ export class HtmlViewNode extends Node {
     const whole = (): void => {
       // in the layout pass, the element is being measured already
       if (this._measuring) {
-        this.invalidate(false, this, 'props');
+        this.invalidate(false, this, 'content');
         return;
       }
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'props');
+      this.invalidate(true, this, 'content');
     };
     if (
       !after ||
@@ -21419,7 +21429,7 @@ export class HtmlViewNode extends Node {
         if (this.destroyed || !this._newElementsMoved()) return;
         this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
         this.invalidateMeasure('content');
-        this.invalidate(true, this, 'props');
+        this.invalidate(true, this, 'animation');
       });
     }
     // the animations this paint is the first to show start now, and run
@@ -21953,7 +21963,7 @@ export class HtmlViewNode extends Node {
     this._sprites?.clear();
     this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
     this.invalidateMeasure('content');
-    this.invalidate(true, this, 'props');
+    this.invalidate(true, this, 'animation');
     return '';
   }
 
@@ -21978,7 +21988,7 @@ export class HtmlViewNode extends Node {
       this._sprites?.clear();
       this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'props');
+      this.invalidate(true, this, 'animation');
     }
   }
 
@@ -22059,7 +22069,7 @@ export class HtmlViewNode extends Node {
           if (this._runOf(run.scope) !== run || this.destroyed) return;
           this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
           this.invalidateMeasure('content');
-          this.invalidate(true, this, 'props');
+          this.invalidate(true, this, 'animation');
         },
         Math.max(1, next - animationClock.now()),
       );

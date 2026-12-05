@@ -43,6 +43,7 @@ import type {} from 'react-x11/jsx-runtime';
 import { applyEdgeChanges, applyNodeChanges, resolvePalette } from './model.js';
 import { CULL_MARGIN } from './scene.js';
 import { ELEMENT, FlowGraphNode, SELF_DAMAGED_PROPS } from './node.js';
+import type { InvalidateReason } from '../internal/invalidate.js';
 import type {
   EdgeChange,
   FlowEdge,
@@ -679,7 +680,11 @@ export function Flow<N = FlowNodeData, E = unknown>(
   const [panels, setPanels] = useState<readonly FlowRect[]>([]);
   const panelCanvases = useRef<
     ({
-      invalidate(layout: boolean, damage: unknown, reason: string): void;
+      invalidate(
+        layout: boolean,
+        damage: unknown,
+        reason: InvalidateReason,
+      ): void;
     } | null)[]
   >([]);
   // Gesture-time emissions commit inline (see `flushSync` above), and so do a
@@ -982,7 +987,7 @@ export function Flow<N = FlowNodeData, E = unknown>(
                 invalidate(
                   layout: boolean,
                   damage: unknown,
-                  reason: string,
+                  reason: InvalidateReason,
                 ): void;
               } | null,
             ) => {
