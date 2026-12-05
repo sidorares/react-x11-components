@@ -4000,6 +4000,58 @@ test('a request is sent with its method in the case the page wrote it, but for t
   );
 });
 
+test('a preflight is kept for the seconds its Access-Control-Max-Age says, and 5 where it says none or is blank', async () => {
+  // Fetch 4.9, "CORS-preflight fetch"; WPT's cors/preflight-cache: a blank
+  // value was read as 0, and the next request preflighted again
+  const ages: Record<string, string | null> = {
+    '/none': null,
+    '/blank': '',
+    '/ten': '10',
+    '/zero': '0',
+    '/negative': '-1',
+  };
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var api = "https://api.example.test";' +
+      'var paths = ["/none", "/blank", "/ten", "/zero", "/negative"];' +
+      '(async function () {' +
+      '  for (var p of paths) for (var i = 0; i < 2; i += 1)' +
+      '    await fetch(api + p, { headers: { "X-K": "k" } });' +
+      "  document.getElementById('out').textContent = 'done';" +
+      '})();' +
+      '</script>',
+    {
+      answer: (request) => {
+        const path = new URL(request.url).pathname;
+        const age = ages[path];
+        return {
+          url: request.url,
+          status: request.method === 'OPTIONS' ? 204 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['access-control-allow-origin', '*'],
+            ['access-control-allow-headers', 'X-K'],
+            ...(age === null || request.method !== 'OPTIONS'
+              ? []
+              : [['access-control-max-age', age] as [string, string]]),
+          ],
+          body: '',
+        };
+      },
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'done');
+  const preflights = (path: string) =>
+    doc.fetched.filter(
+      (r) => r.method === 'OPTIONS' && new URL(r.url).pathname === path,
+    ).length;
+  assert.deepEqual(
+    Object.keys(ages).map((path) => `${path} ${preflights(path)}`),
+    ['/none 1', '/blank 1', '/ten 1', '/zero 2', '/negative 2'],
+  );
+});
+
 test('another origin answers a page where CORS lets it: simple requests, preflights, credentials and the modes', async () => {
   const answers: Record<string, (r: FetchRequest) => [string, string][]> = {
     // ekazinich.com's chat: JSON posted to the site's API, which allows it
