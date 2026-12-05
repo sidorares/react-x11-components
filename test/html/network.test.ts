@@ -1518,6 +1518,10 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
       const path = head.split(' ')[1];
       if (path === '/bare-lf') {
         socket.end('HTTP/1.0 280 HELLO\nfoo-test: 1\nfoo-test: 2\n\n');
+      } else if (path === '/mixed') {
+        socket.end(
+          'HTTP/1.1 200 OK\r\nContent-Length: 4\nX-After: lf\r\n\r\nTEST\n',
+        );
       } else if (path === '/twice') {
         socket.end(
           'HTTP/1.1 200 OK\nContent-Length: 2\ncontent-length:\t2\n\nhi',
@@ -1570,6 +1574,11 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
   assert.equal(bare.status, 280);
   assert.equal(bare.statusText, 'HELLO');
   assert.equal(header(bare, 'foo-test'), '1, 2', 'its fields combined');
+  // a field line ended in a bare LF among CRLFs, as WPT's CORS tests serve
+  // `cors-headers.asis` and every browser reads it
+  const mixed = await get('/mixed');
+  assert.equal(text(mixed), 'TEST', 'framed by the length on the LF line');
+  assert.equal(header(mixed, 'x-after'), 'lf');
 
   const twice = await get('/twice');
   assert.equal(text(twice), 'hi', 'a length said twice alike is the length');
@@ -1599,7 +1608,7 @@ test('a response the runtime cannot parse is read as a browser reads it, and a h
 
 test('a head the runtime refused is read leniently, and refused still where a browser refuses it', async (t) => {
   // What llhttp refused goes to `lenient-http.ts`, which read a NUL, a CR
-  // that ends no line, a line ended otherwise than the others and a field
+  // that ends no line, a CR after a status line ended in LF and a field
   // line with no colon, all of which were network errors before it and are
   // in a browser: WPT's h1-parsing, header-value-null-byte and lone-cr
   const { parseResponseHead } = await import('../../src/html/lenient-http.js');
@@ -1608,9 +1617,8 @@ test('a head the runtime refused is read leniently, and refused still where a br
     ['a NUL in the reason', 'HTTP/1.1 200 O\0K\r\n\r\n'],
     ['a CR that ends no line', 'HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n'],
     ['a CR at the end', 'HTTP/1.1 200 OK\nX: a\n\r'],
-    ['a bare LF among CRLFs', 'HTTP/1.1 200 OK\r\nX: a\nY: b\r\n\r\n'],
-    ['a blank line of LF after CRLFs', 'HTTP/1.1 200 OK\r\n\n'],
     ['a CRLF after an LF', 'HTTP/1.1 200 OK\nX: a\r\n\n'],
+    ['a CR alone after CRLFs', 'HTTP/1.1 200 OK\r\nX: a\n\rY: b\r\n\r\n'],
     ['a tab after the version', 'HTTP/1.1\t200 OK\r\n\r\n'],
     ['two spaces before the code', 'HTTP/1.1  200 OK\r\n\r\n'],
     ['a tab after the code', 'HTTP/1.1 200\tOK\r\n\r\n'],
@@ -1639,6 +1647,18 @@ test('a head the runtime refused is read leniently, and refused still where a br
     [['header-parsing', 'is sad']],
   ]);
   assert.deepEqual(read('HTTP/1.1 200\n'), [200, '', []]);
+  // and after a status line ended in CRLF a line may end in a bare LF, as
+  // every browser reads it, h1-parsing's tentative cases of one among
+  // CRLFs a network error in none of them
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\nX: a\nY: b\r\n\r\n'), [
+    200,
+    'OK',
+    [
+      ['x', 'a'],
+      ['y', 'b'],
+    ],
+  ]);
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\n\n'), [200, 'OK', []]);
   // a tab in the reason and around and in a value, and a control byte
   assert.deepEqual(
     read('HTTP/1.1 200 \tOK\t\r\nX:\tDE\tNY \r\nY: a\x01b\r\n\r\n'),
