@@ -7570,8 +7570,6 @@ function paintShapedBorder(
   if (!ctx.beginPath || !ctx.fill || !ctx.moveTo || !ctx.lineTo) return;
   const sb = shapedBorder(box, options);
   const { outer, inner, stroke } = sb;
-  // what is inside the border, which a single shape's own outline is
-  const within = inner ?? outer;
   const canClip = !!(ctx.clip && ctx.rect);
   const canShadow = 'shadowBlur' in ctx;
   const shadows = style.boxShadow;
@@ -7580,12 +7578,14 @@ function paintShapedBorder(
       const s = shadows[i];
       if (s.inset || (s.blur > 0 && !canShadow)) continue;
       // grown by the spread, and the stroke's outer half: a band that wide
-      // round the outline, where it is any
-      const spread = Math.max(0, s.spread);
+      // round the outline, where it is any; and a spread below nought moves
+      // it in, past the stroke's outer half, as a box's shadow shrinks (7.5.2)
+      const spread = s.spread;
       const grow = spread + stroke / 2;
-      const polys = grow > 0 ? woundClockwise(outer.polys) : outer.polys;
+      const shrunk = grow < 0 ? insetOutline(outer, -grow) : outer;
+      const polys = grow > 0 ? woundClockwise(outer.polys) : shrunk.polys;
       const bands = grow > 0 ? strokeBands(outer.polys, 2 * grow) : [];
-      const rule = grow > 0 ? 'nonzero' : outer.rule;
+      const rule = grow > 0 ? 'nonzero' : shrunk.rule;
       const b = sb.bounds;
       const bounds = {
         x: b.x + s.x - spread,
@@ -7650,9 +7650,16 @@ function paintShapedBorder(
     if (canClip) ctx.restore();
   }
   if (shadows && canClip) {
+    // an inset shadow falls inside the border: a single shape's from its
+    // stroke's inner edge, as what the box holds is cut (`clipEdge`)
+    const padded =
+      inner ?? (stroke > 0 ? insetOutline(outer, stroke / 2) : outer);
     for (let i = shadows.length - 1; i >= 0; i -= 1) {
       const s = shadows[i];
       if (!s.inset || (s.blur > 0 && !canShadow)) continue;
+      // the shape it is cast by moved in by its spread, out by one below
+      // nought (CSS Backgrounds 3, 7.1.1)
+      const hole = s.spread ? insetOutline(padded, s.spread) : padded;
       const b = sb.bounds;
       const reach = shadowReach(s.blur) + Math.abs(s.x) + Math.abs(s.y) + 1;
       const frame = {
@@ -7663,8 +7670,8 @@ function paintShapedBorder(
       };
       ctx.save();
       ctx.beginPath!();
-      traceOutline(ctx, within.polys);
-      ctx.clip!(within.rule);
+      traceOutline(ctx, padded.polys);
+      ctx.clip!(padded.rule);
       fillShadow(
         ctx,
         options,
@@ -7672,7 +7679,7 @@ function paintShapedBorder(
         inkColor(s.color, style.color),
         (mx, my) => {
           ctx.rect!(frame.x + mx, frame.y + my, frame.width, frame.height);
-          traceOutline(ctx, within.polys, s.x + mx, s.y + my);
+          traceOutline(ctx, hole.polys, s.x + mx, s.y + my);
         },
         frame,
         'evenodd',

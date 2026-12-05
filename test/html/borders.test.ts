@@ -1003,6 +1003,35 @@ test("a border shape's shadow is cast from its outer edge, and not inside it", a
   assert.strictEqual(inset(...around(30, 0)), red);
 });
 
+test("a border shape's shadow is moved in by a spread below nought, and an inset one by its spread", async () => {
+  const blue = parseColor('#0000ff');
+  const green = parseColor('#00ff00');
+  // a square on the half-border box, 45 to 135, stroked from 40 to 140: a
+  // spread of -10 takes the shadow in past the stroke's outer half, to 50
+  // to 130, and 20px down and across, to 70 to 150 (WPT's
+  // border-shape-shadow-negative-spread), where it was cast as 60 to 160
+  const ink = await shapedAt(
+    'inset(0)',
+    'box-shadow:20px 20px 0 -10px #00ff00;background:none',
+  );
+  assert.strictEqual(ink(145, 100), green);
+  assert.strictEqual(ink(100, 148), green);
+  assert.strictEqual(ink(152, 100), null, 'no further than it was moved in');
+  assert.strictEqual(ink(100, 155), null);
+  // an inset one falls inside the stroke's inner edge, 50 to 130, and is
+  // the band its spread moves the edge in by (WPT's
+  // border-shape-combined-shadow), where it fell inside the path and drew
+  // nothing
+  const inset = await shapedAt(
+    'inset(0)',
+    'box-shadow:inset 0 0 0 10px #00ff00;background:none',
+  );
+  assert.strictEqual(inset(55, 90), green);
+  assert.strictEqual(inset(90, 125), green);
+  assert.strictEqual(inset(65, 90), null, 'inside the spread');
+  assert.strictEqual(inset(45, 90), blue, 'under the stroke');
+});
+
 test('a box that clips its overflow clips it to the inner border shape', async () => {
   const blue = parseColor('#0000ff');
   const green = parseColor('#00ff00');

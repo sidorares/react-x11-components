@@ -7592,17 +7592,18 @@ Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
 The background is cut to the outer shape, or to the inner one under
 `background-clip: padding-box` or `content-box`; outer shadows are cast from
-the outer edge, grown by their spread and by half a stroke, and drawn only
-outside the shape; inset shadows are cast inside the inner shape; and a box
-that clips its overflow clips it to the inner shape — a single shape's own
-path — as its radii would have.
+the outer edge, grown by their spread and by half a stroke, or moved in by a
+spread below nought, and drawn only outside the shape; inset shadows are cast
+inside the inner shape — a single shape's stroke's inner edge — moved in by
+their spread; and a box that clips its overflow clips it to the inner shape,
+as its radii would have.
 `border-radius` and `corner-shape` draw nothing while a shape is set, and
 layout is as it was: the border still takes its widths.
 A shape that reaches past the border box is ink there.
 Curves are cut into chords within a quarter of a device pixel, and the stroke
 has round joins.
-Not done: `shape()`, which makes the value none; a negative spread, which is
-cast as none; hit testing and the outline, which are the border box's, as the
+Not done: `shape()`, which makes the value none; hit testing and the outline,
+which are the border box's, as the
 specification leaves them; a stroke's style, which is always solid; and a box
 with a shaped border is not cut by a layer's clip, so what animates inside one
 that clips is not lifted.
