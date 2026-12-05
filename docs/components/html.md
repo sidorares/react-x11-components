@@ -8885,6 +8885,18 @@ gives, worked out a pixel at a time.
 Its `from` angle, a stop's angle and a linear gradient's angle may each be a
 math function, `calc(45deg * 2)`, and one that comes to infinity is the
 largest angle there is (CSS Values 4, 10.9).
+A gradient reads back as Chromium writes one, in `el.style` and in
+`getComputedStyle` alike: its colour interpolation method after its direction,
+shape or centre, and left out where it is the stops' own, `to bottom`,
+`ellipse`, `farthest-corner` and a centre `at center` left out, a position's
+sides across then down, and a stop's colour before its positions.
+`el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
+as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
+on each axis, every length in pixels and a conic stop's angle in degrees.
+A math function a stop is positioned by is of the stop's type, a length or a
+percentage, or in a conic gradient an angle or a percentage, or the
+declaration goes, as does a gradient whose one stop is no colour,
+`linear-gradient(top)`.
 One with no width or no height is its last colour, as Chrome draws it, and one
 whose circle or centre is further off than a context carries is drawn as the
 part of it the box sees.
