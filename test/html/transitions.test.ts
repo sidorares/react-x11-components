@@ -359,8 +359,12 @@ test('a gap runs as one longhand: from normal to a length nothing runs, and unde
   // from a length, the length runs
   const c = doc.style('c');
   assert.ok(!c.rowGapNormal && !c.columnGapNormal, 'no normal');
-  assert.ok(c.rowGap > 10 && c.rowGap < 20, `${c.rowGap}`);
-  assert.ok(c.columnGap > 10 && c.columnGap < 20, `${c.columnGap}`);
+  for (const length of [c.rowGap, c.columnGap]) {
+    assert.ok(
+      typeof length === 'number' && length > 10 && length < 20,
+      `${JSON.stringify(length)}`,
+    );
+  }
   await after(64);
   assert.deepStrictEqual(gap('b'), [false, 20, false, 20], 'over');
 });
