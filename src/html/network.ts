@@ -58,7 +58,7 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
-import { extractMimeType } from './mime.js';
+import { determineNosniff, extractMimeType } from './mime.js';
 import type { HtmlServiceWorkers } from './service-workers.js';
 import { downloadName } from './download.js';
 import {
@@ -3650,8 +3650,7 @@ function sheetTypeAllowed(
 ): boolean {
   const type = MIME_TYPE.test(fetched.type) ? fetched.type : '';
   if (type === 'text/css') return true;
-  const options = headerOf(fetched.headers ?? [], 'x-content-type-options');
-  if (options && /^\s*nosniff\s*(?:,|$)/i.test(options)) return false;
+  if (determineNosniff(fetched.headers ?? [])) return false;
   if (!type) return true;
   if (!quirksPage) return false;
   const origin = originOf(quirksPage);

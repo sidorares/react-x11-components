@@ -123,6 +123,23 @@ export function splitHeaderValue(value: string): string[] {
 }
 
 /**
+ * Whether a response says not to sniff it (Fetch 3.5.4, "determine
+ * nosniff"): the first of its `X-Content-Type-Options` values, all of them
+ * combined and split as Fetch splits a header value, is `nosniff`. Only a
+ * space and a tab are trimmed, so `nosniff` followed by a form feed or a
+ * vertical tab is some other value, as WPT's `parsing-nosniff` holds it.
+ */
+export function determineNosniff(
+  headers: readonly [string, string][],
+): boolean {
+  const values = headers
+    .filter(([name]) => name.toLowerCase() === 'x-content-type-options')
+    .map(([, value]) => value);
+  if (!values.length) return false;
+  return splitHeaderValue(values.join(', '))[0].toLowerCase() === 'nosniff';
+}
+
+/**
  * The MIME type a response's `Content-Type` says, its values combined as one
  * (Fetch 3.1.7, "extract a MIME type"): the last that parses and is not
  * `*\/*`, with the charset an earlier one of the same essence gave where it

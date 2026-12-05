@@ -7,7 +7,7 @@
 // are the page's to read, so another origin's has to let it by CORS.
 //
 // Pure, and held to the origin the host says the document is of.
-import { extractMimeType } from '../mime.js';
+import { determineNosniff, extractMimeType } from '../mime.js';
 import {
   corsAllows,
   headerOf,
@@ -148,8 +148,7 @@ function blockedByType(
   if (JAVASCRIPT.test(essence)) return false;
   if (module) return true;
   if (/^(?:audio|image|video)\/|^text\/csv$/.test(essence)) return true;
-  const sniff = headerOf(headers, 'x-content-type-options') ?? '';
-  return sniff.split(',')[0].trim().toLowerCase() === 'nosniff';
+  return determineNosniff(headers);
 }
 
 /** Whether a blob a module is imported from is what it is imported as, by
