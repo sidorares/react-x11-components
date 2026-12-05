@@ -50,7 +50,11 @@ import type { PaintOp } from './harness.js';
 import { parseColor } from '../../src/html/css/values.js';
 import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
-import { compileFilter, runFilter } from '../../src/html/css/svg-filter.js';
+import {
+  compileFilter,
+  runFilter,
+  turbulence,
+} from '../../src/html/css/svg-filter.js';
 import type { FilterSpace } from '../../src/html/css/svg-filter.js';
 
 afterEach(cleanup);
@@ -2032,4 +2036,214 @@ test("a drawing's empty shape is not rendered, and nor is the result of the filt
   await expectPixel(result.ctx, 50, 50, '#ffffff', {
     message: 'no flood of an empty shape',
   });
+});
+
+test("an feTurbulence's plane is made once and kept, and a run that cuts it to its subregion leaves what is kept whole", () => {
+  // a page's hand-drawn strokes are a group under feTurbulence whose paths a
+  // script moves at every frame of a scroll: the noise is the same at every
+  // frame, and was made again at each
+  const whole = filtered(
+    '<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="913"/></filter>',
+  );
+  const cut = filtered(
+    '<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="913" x="0" y="0" width="50" height="100"/></filter>',
+  );
+  const again = filtered(
+    '<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="913"/></filter>',
+  );
+  assert.ok(whole && whole !== 'none' && cut && cut !== 'none');
+  assert.ok(again && again !== 'none');
+  // the cut run has nothing past its subregion, and the noise inside it
+  assert.deepStrictEqual(cut.at(75, 40), [0, 0, 0, 0]);
+  assert.deepStrictEqual(cut.at(25, 40), whole.at(25, 40));
+  for (let y = 0; y < 100; y += 7) {
+    for (let x = 0; x < 100; x += 7) {
+      assert.deepStrictEqual(again.at(x, y), whole.at(x, y), `${x},${y}`);
+    }
+  }
+  assert.ok(whole.at(75, 40)[3] > 0);
+});
+
+/** Filter Effects 1, 9.21's reference code, as it is written there: a
+ *  channel at a time, an octave at a time. */
+function referenceTurbulence(
+  W: number,
+  H: number,
+  p: {
+    seed: number;
+    octaves: number;
+    fractal: boolean;
+    bx: number;
+    by: number;
+  },
+  region: { x: number; y: number },
+  matrix: number[],
+): Float32Array {
+  const BSize = 0x100;
+  const BM = 0xff;
+  const PerlinN = 0x1000;
+  const M = 2147483647;
+  const random = (s: number) => {
+    s = 16807 * (s % 127773) - 2836 * Math.floor(s / 127773);
+    return s <= 0 ? s + M : s;
+  };
+  let seed = p.seed;
+  if (seed <= 0) seed = -(seed % (M - 1)) + 1;
+  if (seed > M - 1) seed = M - 1;
+  const sel = new Int32Array(BSize + BSize + 2);
+  const gradient = [0, 1, 2, 3].map(() =>
+    Array.from({ length: BSize + BSize + 2 }, () => new Float64Array(2)),
+  );
+  for (let k = 0; k < 4; k += 1) {
+    for (let i = 0; i < BSize; i += 1) {
+      sel[i] = i;
+      for (let j = 0; j < 2; j += 1) {
+        seed = random(seed);
+        gradient[k][i][j] = ((seed % (BSize + BSize)) - BSize) / BSize;
+      }
+      const g = gradient[k][i];
+      const s = Math.sqrt(g[0] * g[0] + g[1] * g[1]);
+      g[0] /= s;
+      g[1] /= s;
+    }
+  }
+  for (let i = BSize - 1; i > 0; i -= 1) {
+    const k = sel[i];
+    seed = random(seed);
+    const j = seed % BSize;
+    sel[i] = sel[j];
+    sel[j] = k;
+  }
+  for (let i = 0; i < BSize + 2; i += 1) {
+    sel[BSize + i] = sel[i];
+    for (let k = 0; k < 4; k += 1) {
+      gradient[k][BSize + i][0] = gradient[k][i][0];
+      gradient[k][BSize + i][1] = gradient[k][i][1];
+    }
+  }
+  const noise2 = (ch: number, vx: number, vy: number) => {
+    const s = (t: number) => t * t * (3 - 2 * t);
+    const lerp = (t: number, a: number, b: number) => a + t * (b - a);
+    let t = vx + PerlinN;
+    const bx0 = Math.trunc(t) & BM;
+    const bx1 = (bx0 + 1) & BM;
+    const rx0 = t - Math.trunc(t);
+    const rx1 = rx0 - 1;
+    t = vy + PerlinN;
+    const by0 = Math.trunc(t) & BM;
+    const by1 = (by0 + 1) & BM;
+    const ry0 = t - Math.trunc(t);
+    const ry1 = ry0 - 1;
+    const i = sel[bx0];
+    const j = sel[bx1];
+    const g = gradient[ch];
+    const dot = (b: number, rx: number, ry: number) =>
+      rx * g[b][0] + ry * g[b][1];
+    const a = lerp(
+      s(rx0),
+      dot(sel[i + by0], rx0, ry0),
+      dot(sel[j + by0], rx1, ry0),
+    );
+    const b = lerp(
+      s(rx0),
+      dot(sel[i + by1], rx0, ry1),
+      dot(sel[j + by1], rx1, ry1),
+    );
+    return lerp(s(ry0), a, b);
+  };
+  const det = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+  const inv = [
+    matrix[3] / det,
+    -matrix[1] / det,
+    -matrix[2] / det,
+    matrix[0] / det,
+    (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / det,
+    (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / det,
+  ];
+  const out = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const px = region.x + x + 0.5;
+      const py = region.y + y + 0.5;
+      const ux = inv[0] * px + inv[2] * py + inv[4];
+      const uy = inv[1] * px + inv[3] * py + inv[5];
+      const i = (y * W + x) * 4;
+      for (let ch = 0; ch < 4; ch += 1) {
+        let sum = 0;
+        let fx = p.bx;
+        let fy = p.by;
+        let ratio = 1;
+        for (let o = 0; o < p.octaves; o += 1) {
+          const v = noise2(ch, ux * fx, uy * fy);
+          sum += (p.fractal ? v : Math.abs(v)) / ratio;
+          fx *= 2;
+          fy *= 2;
+          ratio *= 2;
+        }
+        const value = p.fractal ? (sum + 1) / 2 : sum;
+        out[i + ch] = value < 0 ? 0 : value > 1 ? 1 : value;
+      }
+      const a = out[i + 3];
+      out[i] *= a;
+      out[i + 1] *= a;
+      out[i + 2] *= a;
+    }
+  }
+  return out;
+}
+
+test("feTurbulence's noise is the reference code's to the bit, fractal and turbulence, through any matrix, inside its subregion and nothing past it", () => {
+  const rand = mulberry32(2026);
+  for (let seed = 1; seed <= 60; seed += 1) {
+    const W = 3 + Math.floor(rand() * 40);
+    const H = 3 + Math.floor(rand() * 40);
+    const turn = rand() * Math.PI * 2;
+    const scale = 0.3 + rand() * 3;
+    const skew = rand() < 0.3 ? rand() - 0.5 : 0;
+    const matrix = [
+      Math.cos(turn) * scale,
+      Math.sin(turn) * scale,
+      -Math.sin(turn) * scale + skew,
+      Math.cos(turn) * scale,
+      (rand() - 0.5) * 2000,
+      (rand() - 0.5) * 2000,
+    ];
+    const p = {
+      seed: Math.round((rand() - 0.3) * (rand() < 0.2 ? 1e10 : 50)),
+      octaves: 1 + Math.floor(rand() * 5),
+      fractal: rand() < 0.5,
+      bx: rand() < 0.1 ? 0 : rand() * 0.3,
+      by: rand() < 0.1 ? 0 : rand() * 0.3,
+    };
+    const region = {
+      x: Math.floor((rand() - 0.5) * 600),
+      y: Math.floor((rand() - 0.5) * 600),
+      width: W,
+      height: H,
+    };
+    const made = turbulence(W, H, p, {
+      region,
+      matrix,
+    } as unknown as Parameters<typeof turbulence>[3]);
+    const want = referenceTurbulence(W, H, p, region, matrix);
+    assert.deepStrictEqual(made, want, `seed ${seed}: ${JSON.stringify(p)}`);
+    // within a span, the same inside it and nothing outside
+    const span = { x0: 1, y0: 2, x1: W - 1, y1: H - 1 };
+    const cut = turbulence(
+      W,
+      H,
+      p,
+      { region, matrix } as unknown as Parameters<typeof turbulence>[3],
+      span,
+    );
+    for (let y = 0; y < H; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const inside = x >= 1 && x < W - 1 && y >= 2 && y < H - 1;
+        for (let c = 0; c < 4; c += 1) {
+          const i = (y * W + x) * 4 + c;
+          assert.strictEqual(cut[i], inside ? want[i] : 0, `seed ${seed}`);
+        }
+      }
+    }
+  }
 });
