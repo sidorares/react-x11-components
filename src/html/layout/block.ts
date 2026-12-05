@@ -15955,6 +15955,13 @@ function setStickyRect(box: Box, fonts: FontsLike | null): void {
   };
   for (const piece of pieces ? [box, ...pieces] : [box]) {
     INLINE_OFFSETS.delete(piece);
+    // a piece that makes no line of its own, the rest of the box before or
+    // after a block it was broken around, has no fragment there, as Chrome
+    // and WebKit have it and `elementRect` takes it: counted at its face,
+    // the empty line before the block put the box's top a face's ascent
+    // above the block, and it stuck that much further down (WPT's
+    // position-sticky-block-in-sticky-inline)
+    if (pieces && phantom(piece) !== 0) continue;
     let block = piece.parent;
     while (block && block.kind === 'inline') block = block.parent;
     const face = fonts ? faceExtentOf(fonts, piece.style) : null;
