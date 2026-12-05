@@ -327,6 +327,44 @@ test('contain-intrinsic-size runs as one longhand a side: from auto and a length
   assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
 });
 
+test('a gap runs as one longhand: from normal to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+  // a gap is a length and whether it is `normal`, and its length ran from
+  // nothing while `normal` went over at once (WPT's css-align
+  // row-gap-interpolation and column-gap-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w div{display:flex;height:10px;transition:gap 160ms linear}' +
+      '#w:hover div{gap:20px}' +
+      '#b{transition-behavior:allow-discrete !important}' +
+      '#c{gap:10px}</style>' +
+      '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const gap = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.rowGapNormal,
+      style.rowGap,
+      style.columnGapNormal,
+      style.columnGap,
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  // where its `normal` goes over at once, its length does too
+  assert.deepStrictEqual(gap('a'), [false, 20, false, 20], 'at once');
+  // under allow-discrete, both halves before half way and after it
+  assert.deepStrictEqual(gap('b'), [true, 0, true, 0], 'not yet');
+  // from a length, the length runs
+  const c = doc.style('c');
+  assert.ok(!c.rowGapNormal && !c.columnGapNormal, 'no normal');
+  assert.ok(c.rowGap > 10 && c.rowGap < 20, `${c.rowGap}`);
+  assert.ok(c.columnGap > 10 && c.columnGap < 20, `${c.columnGap}`);
+  await after(64);
+  assert.deepStrictEqual(gap('b'), [false, 20, false, 20], 'over');
+});
+
 metric(
   'a panel a hover straightens out of a perspective is drawn at every frame as the document built at that frame draws it',
   async (t) => {
