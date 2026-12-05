@@ -76,6 +76,7 @@ import {
   mayKeepLaid,
   keptPartial,
   partialsMade,
+  handedQuirk,
 } from './block.js';
 import { layoutGrid } from './css-grid.js';
 import { layoutGridLanes } from './grid-lanes.js';
@@ -2627,6 +2628,7 @@ function layoutNaturally(
         width,
         containing: readsContaining(box) ? containing : NaN,
         base: box.percentHeightBase,
+        quirk: handedQuirk(box),
         edges: edgesOf(box),
         height: box.height,
         queued:
@@ -2704,7 +2706,10 @@ function keptNatural(
   if (!Number.isNaN(kept.containing) && kept.containing !== containing) {
     return null;
   }
-  if (!Object.is(kept.base, box.percentHeightBase) && readsPercentBase(box)) {
+  if (
+    (!Object.is(kept.base, box.percentHeightBase) && readsPercentBase(box)) ||
+    !Object.is(kept.quirk, handedQuirk(box))
+  ) {
     return null;
   }
   // the boxes in it that are positioned last are still waiting to be: a
@@ -2793,8 +2798,10 @@ interface Natural {
    *  boxes is laid out in rooms of many widths, and an item with no such
    *  limit is laid out the same in each. */
   containing: number;
-  /** The height its percentages were of. */
+  /** The height its percentages were of, and the quirk's base it handed
+   *  on (`handedQuirk`). */
   base: number;
+  quirk: number;
   /** Its margins, borders and padding once laid out (`edgesOf`). */
   edges: number[];
   height: number;

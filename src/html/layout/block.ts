@@ -1033,6 +1033,8 @@ interface Laid {
    *  viewport's width, which is `mayKeepLaid`'s to say. */
   width: number;
   base: number;
+  /** The quirk's base it handed on (`handedQuirk`). */
+  quirk: number;
   under: LaidUnder;
   scale: number | undefined;
   fonts: FontsLike | null;
@@ -1066,6 +1068,7 @@ interface Stand {
   /** What it was laid out from, as a kept block's (`Laid`). */
   width: number;
   base: number;
+  quirk: number;
   under: LaidUnder;
   scale: number | undefined;
   fonts: FontsLike | null;
@@ -1169,6 +1172,7 @@ function standFor(child: Box, ctx: LayoutContext, width: number): Stand | null {
   if (
     stand === undefined ||
     !Object.is(stand.base, child.percentHeightBase) ||
+    !Object.is(stand.quirk, handedQuirk(child)) ||
     !heightHolds(stand.under, ctx) ||
     stand.scale !== ctx.scale ||
     stand.fonts !== ctx.engine
@@ -1203,6 +1207,7 @@ function standAfter(
   noteStand(child, {
     width,
     base: child.percentHeightBase,
+    quirk: handedQuirk(child),
     under: ctx.under,
     scale: ctx.scale,
     fonts: ctx.engine,
@@ -1271,6 +1276,7 @@ function noteLaid(
     serial: child.layoutSerial,
     width,
     base: child.percentHeightBase,
+    quirk: handedQuirk(child),
     under: ctx.under,
     scale: ctx.scale,
     fonts: ctx.engine,
@@ -1319,6 +1325,7 @@ function reuseLaid(
     laid.width !== width ||
     (!Object.is(laid.base, child.percentHeightBase) &&
       readsPercentBase(child)) ||
+    !Object.is(laid.quirk, handedQuirk(child)) ||
     !heightHolds(laid.under, ctx) ||
     laid.scale !== ctx.scale ||
     laid.fonts !== ctx.engine ||
@@ -4413,6 +4420,7 @@ function layoutOwn(box: Box, ctx: LayoutContext, width: number): void {
     laid.width === width &&
     // NaN where no height is a base, which `===` would never find again
     Object.is(laid.base, box.percentHeightBase) &&
+    Object.is(laid.quirk, handedQuirk(box)) &&
     laid.padTop === box.padTop &&
     laid.padRight === box.padRight &&
     laid.padBottom === box.padBottom &&
@@ -4435,6 +4443,7 @@ function layoutOwn(box: Box, ctx: LayoutContext, width: number): void {
     serial: box.layoutSerial,
     width,
     base: box.percentHeightBase,
+    quirk: handedQuirk(box),
     padTop: box.padTop,
     padRight: box.padRight,
     padBottom: box.padBottom,
@@ -4543,6 +4552,7 @@ function kept(box: Box, ctx: LayoutContext, width: number): boolean {
     (laid.partial && ctx.probing !== true) ||
     laid.width !== width ||
     !Object.is(laid.base, box.percentHeightBase) ||
+    !Object.is(laid.quirk, handedQuirk(box)) ||
     laid.padTop !== box.padTop ||
     laid.padRight !== box.padRight ||
     laid.padBottom !== box.padBottom ||
@@ -4571,6 +4581,7 @@ function keep(
     serial: box.layoutSerial,
     width,
     base: box.percentHeightBase,
+    quirk: handedQuirk(box),
     padTop: box.padTop,
     padRight: box.padRight,
     padBottom: box.padBottom,
@@ -4587,6 +4598,7 @@ const LAID_OWN = new WeakMap<
     serial: number;
     width: number;
     base: number;
+    quirk: number;
     padTop: number;
     padRight: number;
     padBottom: number;
@@ -6689,6 +6701,21 @@ function quirkBase(box: Box): number {
     return NaN;
   }
   return QUIRK_BASE.get(box) ?? box.percentHeightBase;
+}
+
+/**
+ * The quirk's base a box hands what it holds (`quirkBase`), which a layout
+ * of it reads as much as its percentage base: NaN outside a quirks-mode
+ * document. A layout kept by its percentage base alone (`Laid`, `Stand`,
+ * `LAID_OWN`, a flex item's `Natural`, a grid item's `ItemLaid`) was kept
+ * across a change of this one, which comes with none of that where the
+ * box's own is NaN both times: an `auto` block in a stretched flex item
+ * was laid out before the item's height was definite and kept after, and
+ * a `height: 100%` box in it stayed at its `min-height` (WPT's css-flexbox/
+ * percentage-size-quirks-002).
+ */
+export function handedQuirk(box: Box): number {
+  return quirkHeights.any ? quirkBase(box) : NaN;
 }
 
 /**
