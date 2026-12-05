@@ -526,6 +526,26 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
   ]);
 });
 
+test('a list of rules is what CSS Syntax makes of it: no --> before a rule, no rule that reads as a custom property, no nested rule that does not parse', async () => {
+  // WPT's cdc-vs-ident-tokens, custom-property-rule-ambiguity and
+  // invalid-nested-rules: a `-->` where a rule starts was the rule's
+  // selector, a top-level `--x:hover {}` a rule, and a nested rule whose
+  // selector does not parse, or a run of declarations none of which does,
+  // an item of the rule they are in
+  const out = await inPage(
+    '<style id="s">\n-->\n--foo { color: blue; }\n.a { }\n--x:hover { }\n' +
+      '.b { }\n--y:hover { ] }\n.c { .d <:::> {} & .e {} --z:hover { ] } .f { } }' +
+      '</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var r = [];
+     for (var i = 0; i < rules.length; i += 1) r.push(rules[i].selectorText);
+     var c = rules[rules.length - 1].cssRules;
+     for (var j = 0; j < c.length; j += 1) r.push(c[j].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, ['--foo', '.a', '.b', '.c', '& .e']);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands

@@ -2951,9 +2951,15 @@ export function cssRulesOf(
   let inside = '';
   let start = 0;
   const end = (at: number, statement: boolean): void => {
-    const rule = css.slice(start, at).trim();
+    // `<!--` and `-->` where a rule would start are nothing (CSS Syntax 3,
+    // "consume a stylesheet's contents"): an ident after `-->` is the
+    // rule's, which an ident that took the `-->` in would not leave it
+    const rule = css
+      .slice(start, at)
+      .trim()
+      .replace(/^(?:(?:<!--|-->)\s*)+/, '');
     start = at;
-    if (!rule || rule === '<!--' || rule === '-->') return;
+    if (!rule) return;
     if (statement && !rule.startsWith('@')) {
       if (dropped) dropped.any = true;
       return;

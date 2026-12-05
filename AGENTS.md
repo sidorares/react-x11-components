@@ -10376,6 +10376,12 @@ is in no `cssRules`, and `insertRule` refuses to put one there, as CSSOM
 6.4.2 has it. **Anything that lists a sheet's rules, or maps a page's index
 to the host's, asks `keptRules`**, never `droppedRule` alone, or an index a
 page edits by lands on another rule.
+What CSS Syntax 3 makes no rule of is in none either: a `<!--` or a `-->` where
+a rule starts is nothing (`cssRulesOf`), a qualified rule that starts as a
+custom property's declaration, `--x:hover {}`, is consumed and dropped
+(`CUSTOM_RULE`), and in a style rule a nested rule whose selectors do not parse
+relative to it, or a run of declarations none of which a property takes, is
+not listed (`keptRules`' `inStyle`).
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
