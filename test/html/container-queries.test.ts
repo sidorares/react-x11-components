@@ -339,17 +339,32 @@ test('an @container prelude is a name, a condition, or both, and a list of them'
   assert.deepStrictEqual(parseContainerPrelude('--root style(--foo: 1)'), [
     { name: '--root', condition: 'style(--foo: 1)', axes: 0 },
   ]);
-  // `not` is no name, and a feature nothing knows is no condition
+  // `not` is no name, and a feature nothing knows, or a function, is a
+  // `<general-enclosed>`: valid, and unknown (CSS Conditional 5, 3.1)
   assert.strictEqual(parseContainerPrelude('not (width < 1px)')![0].name, null);
-  assert.strictEqual(parseContainerPrelude('(colour: red)'), null);
+  assert.deepStrictEqual(parseContainerPrelude('(colour: red)'), [
+    { name: null, condition: '(colour: red)', axes: 0, unknown: true },
+  ]);
+  assert.deepStrictEqual(parseContainerPrelude('foo(bar), (width > 0px)'), [
+    { name: null, condition: 'foo(bar)', axes: 0, unknown: true },
+    { name: null, condition: '(width > 0px)', axes: 1 },
+  ]);
   assert.strictEqual(parseContainerPrelude('none (width > 1px)'), null);
   assert.strictEqual(parseContainerPrelude('(a) and (b) or (c)'), null);
+  // a word that is no name, or one with nothing to say of it, is none
+  assert.strictEqual(parseContainerPrelude('name screen'), null);
+  assert.strictEqual(parseContainerPrelude('foo foo not (width)'), null);
+  assert.strictEqual(parseContainerPrelude('(width),'), null);
+  // and a name may be escaped
+  assert.deepStrictEqual(parseContainerPrelude('\\!-name (width > 1px)'), [
+    { name: '\\!-name', condition: '(width > 1px)', axes: 1 },
+  ]);
   // and a rule under one is the rule with its queries, nested or not
   const sheet = parseStylesheet(
     '@container card (width > 1px) { p { color: red } ' +
       '@container (height > 1px) { b { color: red } } } ' +
       '.x { @container (width > 1px) { color: red } } ' +
-      '@container (bogus: 1) { i { color: red } }',
+      '@container bogus 1 { i { color: red } }',
   );
   assert.strictEqual(sheet.containers, true);
   assert.deepStrictEqual(
@@ -361,6 +376,76 @@ test('an @container prelude is a name, a condition, or both, and a list of them'
     ],
   );
 });
+
+test('a query with a <general-enclosed> in it selects no container, and the next of a list may', async () => {
+  // CSS Conditional 5, 3.1, as Chrome has it: such a query is valid and
+  // holds nowhere, even where an `or` would make it true, and it drops no
+  // rule a query after it in the list holds for (WPT's
+  // comma-separated-skip-invalid and container-selection-unknown-features)
+  const { node } = await render(
+    '<style>#c { container: --c / inline-size; width: 300px }' +
+      '#a, #b { color: #008000 }' +
+      '@container foo(bar), not (unknown: feature), --c (width > 200px) {' +
+      ' #a { color: #0000ff } }' +
+      '@container (width > 0px) or foo(bar) { #b { color: #ff0000 } }' +
+      '</style><div id="c"><p id="a">a</p><p id="b">b</p></div>',
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.color;
+  assert.strictEqual(color('a'), 'rgb(0, 0, 255)', 'the third of the list');
+  assert.strictEqual(color('b'), 'rgb(0, 128, 0)', 'no container');
+});
+
+test(
+  "an @container's CSSOM is the cascade's reading: a prelude it refuses is no rule, and each condition is written as CSSOM has it",
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // CSS Conditional 5, 3.3 (WPT's at-container-parsing,
+    // at-container-serialization and container-rule-cssom)
+    await preloadHtmlScripts();
+    const page = await scriptedPage(
+      `<style id="s"></style>
+    <script>
+      var sheet = document.getElementById('s').sheet;
+      function rule(text) {
+        while (sheet.cssRules.length) sheet.deleteRule(0);
+        try { sheet.insertRule(text); } catch (e) { return null; }
+        return sheet.cssRules[0] || null;
+      }
+      var out = [];
+      out.push(rule('@container name screen {}') === null);
+      out.push(rule('@container (width), {}') === null);
+      var named = rule('@container Name {}');
+      out.push(named.containerName, named.containerQuery);
+      var list = rule('@container (width),(height) ,--foo ,--bar {}');
+      out.push(list.conditionText, list.containerName, list.conditions.length);
+      out.push(rule('@container NAMe   (inline-sizE  < 1300px ) {}').conditionText);
+      out.push(rule('@container (100px>WIDTH>10px) {}').conditionText);
+      var one = rule('@container card (width=100px) {}');
+      out.push(JSON.stringify(one.conditions), one.conditions === one.conditions);
+      out.push(Object.keys(Object.getPrototypeOf(one)).indexOf('containerName') >= 0);
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+    );
+    const out = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    assert.deepStrictEqual(out, [
+      true,
+      true,
+      'Name',
+      '',
+      '(width), (height), --foo, --bar',
+      '',
+      4,
+      'NAMe (inline-size < 1300px)',
+      '(100px > width > 10px)',
+      '[{"name":"card","query":"(width = 100px)"}]',
+      true,
+      true,
+    ]);
+  },
+);
 
 test('a container of no box is still one, its size features unknown; and a dashed name names one', async () => {
   // CSS Conditional 5, 3.1: `display: contents` leaves the element a

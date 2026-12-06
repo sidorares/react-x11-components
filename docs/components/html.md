@@ -10648,6 +10648,16 @@ root's font size or line height reaches wherever the element is.
 `style()` asks a container's custom properties as `if()` does (see `if()`), of
 any element, since every element is a style container.
 Where none is the container a query asks for, the query holds nowhere.
+A feature in parentheses that no query knows, `(foo: bar)`, and a function
+that is none, `foo(bar)`, are a `<general-enclosed>`: the prelude is valid,
+and a query with one in it selects no container, as Chrome has it, so it holds
+nowhere even under an `or`, and a query after it in the list may hold.
+A prelude the cascade refuses — `name screen`, a stray comma — is no rule in
+`cssRules` either.
+A `CSSContainerRule` has its `conditions`, each a name and a query, and
+`containerName` and `containerQuery` where it has one condition; it writes a
+size feature as a media feature is written, `(width = 100px)`, its name in
+lower case.
 In a container query a range's sides are any values of one type, their math,
 `var()`, `attr()` and `env()` worked out: numbers, lengths in the container's
 units — a zero with no unit is one — angles, times and resolutions, so

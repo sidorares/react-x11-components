@@ -28521,35 +28521,98 @@ export function installDom(
             .join(' ')
         : inner;
     }
+    // a size feature, its name in lower case and a range's operators
+    // with a space either side, as a media feature is
+    if (!inStyle) {
+      const feature = sizeFeatureText(text);
+      if (feature !== null) return feature;
+    }
     if (colon < 0) return text.replace(/\s+/g, ' ');
     return `${name}: ${text.slice(colon + 1).trim()}`;
   };
-  /** An `@container` rule: its container's name, if it gives one, and its
-   *  query (CSS Conditional 5, 3.3). */
+  /** The size features a container query asks (CSS Conditional 5, 3.2). */
+  const SIZE_FEATURE =
+    /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size|aspect-ratio)|orientation)$/i;
+  /** A size feature's text as CSSOM serializes it: a name alone, `name:
+   *  value` or a range. Null where it names no size feature, which is a
+   *  `<general-enclosed>` and kept as written. */
+  const sizeFeatureText = (text: string): string | null => {
+    if (SIZE_FEATURE.test(text)) return text.toLowerCase();
+    const colon = text.indexOf(':');
+    if (colon >= 0) {
+      const name = text.slice(0, colon).trim();
+      if (!SIZE_FEATURE.test(name)) return null;
+      const value = text
+        .slice(colon + 1)
+        .trim()
+        .replace(/\s+/g, ' ');
+      return `${name.toLowerCase()}: ${value}`;
+    }
+    const parts = text.split(/\s*(<=|>=|<|>|=)\s*/);
+    if (parts.length !== 3 && parts.length !== 5) return null;
+    let named = false;
+    const out = parts.map((part, i) => {
+      if (i % 2) return part;
+      const word = part.trim().replace(/\s+/g, ' ');
+      if (!SIZE_FEATURE.test(word)) return word;
+      named = true;
+      return word.toLowerCase();
+    });
+    return named ? out.join(' ') : null;
+  };
+  /** An `@container`'s conditions, from its prelude's top-level commas:
+   *  each a container's name, if it gives one, and its query, as CSSOM
+   *  serializes them (CSS Conditional 5, 3.3). */
+  const containerConditions = (
+    text: string,
+  ): { name: string; query: string }[] =>
+    commaParts(conditionOf(text)).map((part) => {
+      const condition = part.trim();
+      const first = conditionParts(condition)[0];
+      const name =
+        first?.kind === 'word' && !/^(?:and|or|not)$/i.test(first.name)
+          ? first.name
+          : '';
+      return {
+        name,
+        query: serializeCondition(condition.slice(name.length)),
+      };
+    });
+  /** An `@container` rule: its conditions, each a container's name, if it
+   *  gives one, and its query (CSS Conditional 5, 3.3). A rule of one
+   *  condition answers its name and its query apart, and one of several
+   *  neither. */
   class CSSContainerRule extends CSSConditionRule {
+    _conditions: readonly { name: string; query: string }[] | null = null;
+    _conditionsOf = '';
     override _prelude(): string {
       return `@container ${this.conditionText}`;
     }
     override get conditionText(): string {
-      const name = this.containerName;
-      return name ? `${name} ${this.containerQuery}` : this.containerQuery;
+      return this.conditions
+        .map(({ name, query }) =>
+          name && query ? `${name} ${query}` : name || query,
+        )
+        .join(', ');
     }
     get containerName(): string {
-      const first = conditionParts(conditionOf(this._text))[0];
-      return first?.kind === 'word' &&
-        !/^(?:and|or|not|none)$/i.test(first.name) &&
-        conditionParts(conditionOf(this._text)).length > 1
-        ? first.name
-        : '';
+      const all = this.conditions;
+      return all.length === 1 ? all[0].name : '';
     }
     get containerQuery(): string {
-      const condition = conditionOf(this._text).trim();
-      const name = this.containerName;
-      return serializeCondition(
-        name ? condition.slice(name.length) : condition,
-      );
+      const all = this.conditions;
+      return all.length === 1 ? all[0].query : '';
+    }
+    /** A `FrozenArray`, the same one while the rule's text is. */
+    get conditions(): readonly { name: string; query: string }[] {
+      if (!this._conditions || this._conditionsOf !== this._text) {
+        this._conditions = Object.freeze(containerConditions(this._text));
+        this._conditionsOf = this._text;
+      }
+      return this._conditions;
     }
   }
+  idlAttributes(CSSContainerRule);
   /** An `@view-transition` rule's descriptors as they parse (CSS View
    *  Transitions 2, 2.1): `navigation`, `auto` or `none`, and `types`,
    *  `none` or a list of idents, each `null` where the block has none
@@ -28739,6 +28802,10 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@container`'s prelude is a list of conditions the cascade reads
+    // (CSS Conditional 5, 3.1): one it refuses is no rule
+    (/^@container(?![\w-])/i.test(text) &&
+      call('containerPrelude', conditionOf(text)) !== true) ||
     // an `@layer` names its layers as it may (`layerPreludeValid`)
     (/^@layer(?![\w-])/i.test(text) && !layerPreludeValid(text)) ||
     // an `@scope` has a start, an end, or both, each a list of selectors
@@ -29294,7 +29361,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         ) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
