@@ -19,6 +19,7 @@ import type { Element } from 'domhandler';
 import type { Box, BoxTree } from './layout/boxes.js';
 import type { BackgroundImage } from './css/style.js';
 import { urlOf } from './css/style.js';
+import { corsOfKey } from './url.js';
 import type { Len } from './css/values.js';
 
 export interface Rect {
@@ -336,7 +337,8 @@ export function contentCandidatesOf(
           const size = seams.backgroundSize(url);
           out.push({
             el,
-            url,
+            // the address, without the modifiers a `url()` keys it by
+            url: corsOfKey(url).url,
             visibleArea: visible,
             drawnArea: border.width * border.height,
             natural: size ? size.width * size.height : undefined,

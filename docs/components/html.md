@@ -678,6 +678,27 @@ One part is not done: a gradient an `image-set()` chooses for a list
 marker draws the `list-style-type`'s marker, as a gradient
 `list-style-image` does, where a browser draws a small square of it.
 
+### Request URL modifiers
+
+A `url()` of a string takes request URL modifiers after it (CSS Values 5,
+4.5.1.3) wherever an image goes — a background layer, an `image-set()`
+option, a border image, a mask, a list marker:
+
+- **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
+  CORS, as an `<img crossorigin>`'s is, and another origin's answer that
+  does not let the document have it is no image;
+- **`integrity(<string>)`:** the image's bytes are held to the metadata as
+  a `<script integrity>`'s are (SRI), and one that is not what it says, or
+  of another origin with no CORS, is no image;
+- **`referrer-policy(<policy>)`:** the policy its `Referer` is made under,
+  over its stylesheet's, its element's and its document's.
+
+Each is said at most once, in any order, and they read back in that order.
+An unquoted `url(` takes none, and a modifier that is none of these drops
+the declaration.
+
+Not yet: an `@import` and a `@font-face` `src` read no modifiers.
+
 ### Image orientation
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it

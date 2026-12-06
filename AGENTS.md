@@ -6814,6 +6814,13 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+  **A `url()`'s request URL modifiers ride in the same key**
+  (`requestKeyed`): its CORS mode, its referrer policy and its integrity
+  metadata, each after a mark of its own, which the store asks the host by
+  and checks the bytes against (`policyOfUrl`, `sriMatches`), and a paint
+  finds the image by. So **anything new that reads a style image's url as an
+  address reads it through `corsOfKey`**, or it reads the modifiers as part
+  of the URL.
   The address is every address a redirect took it through, too
   (`ImageResponse.through`, from the result's `redirects`): a no-cors
   response is opaque once its way leaves the origin, wherever it lands, so
