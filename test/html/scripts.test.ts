@@ -11259,6 +11259,45 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   );
 });
 
+test("the language a content-language meta sets stays the document's once the meta is taken out, until another sets one", async () => {
+  // HTML 4.2.5.3: the pragma-set default language is set as the `<meta>`
+  // goes in, by the parser or a script, and nothing unsets it (WPT's
+  // http-equiv-lang-removal)
+  const doc = await hosted(
+    `<meta id="m" http-equiv="content-language" content="de-DE">
+     <p id="out"></p>
+     <script>
+       const lang = (l) => document.querySelector(':root:lang(' + l + ')') !== null;
+       const meta = (content) => {
+         const m = document.createElement('meta');
+         m.setAttribute('http-equiv', 'content-language');
+         if (content !== undefined) m.setAttribute('content', content);
+         return m;
+       };
+       const r = [];
+       document.getElementById('m').remove();
+       r.push(lang('de-DE'));
+       const fr = meta('fr');
+       document.head.append(fr);
+       fr.remove();
+       r.push(lang('fr'), lang('de-DE'));
+       // one given its content after it went in set nothing as it went in
+       const late = meta();
+       document.head.append(late);
+       late.setAttribute('content', 'es');
+       late.remove();
+       r.push(lang('es'), lang('fr'));
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true true false false true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
   // HTMLOrSVGElement: `focus` was HTMLElement's, so a page's generic
   // `el.focus()` threw on every element of a drawing, and `tabIndex` said
