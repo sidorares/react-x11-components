@@ -1257,7 +1257,19 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
           height = ratio ? width / ratio : natural.height;
         }
       }
-      if (width === null || height === null || !(width > 0) || !(height > 0)) {
+      if (name === 'foreignobject') {
+        // what it holds is laid out whatever its size, from its corner, as
+        // mermaid and d3 size one from its label, so its box stays for that
+        // (`drawnWithin`), and `getBBox` reads one of no area as none
+        // (`svgAnswer`)
+        width = width !== null && width > 0 ? width : 0;
+        height = height !== null && height > 0 ? height : 0;
+      } else if (
+        width === null ||
+        height === null ||
+        !(width > 0) ||
+        !(height > 0)
+      ) {
         return null;
       }
       return {
@@ -1481,8 +1493,16 @@ export function svgAnswer(
   const box = (b: Box | null): number[] | null =>
     b && [b.x, b.y, b.width, b.height];
   switch (question) {
-    case 'bbox':
-      return box(unrendered(el, measure) ? null : bboxOf(el, measure));
+    case 'bbox': {
+      const b = unrendered(el, measure) ? null : bboxOf(el, measure);
+      // a foreignObject of no area is rendered as nothing, whose box is
+      // nothing (svgwg#1018)
+      const none =
+        b !== null &&
+        tag(el) === 'foreignobject' &&
+        !(b.width > 0 && b.height > 0);
+      return box(none ? null : b);
+    }
     case 'drawn':
       return box(drawnBox(el, measure));
     case 'hit':
