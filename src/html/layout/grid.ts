@@ -86,6 +86,10 @@ export function tableGrid(table: Box): TableGrid {
   if (!grid) {
     const rows = rowsOf(table);
     const cells = gridOf(rows.rows, rows.groups);
+    // a column a `<col>` or a `<colgroup>` defines is one of the grid's,
+    // whether or not a cell starts in it (CSS Tables 3, dimensioning the
+    // row/column grid)
+    cells.columnCount = Math.max(cells.columnCount, definedColumns(table));
     const { column, group } = columnsOf(table, cells.columnCount);
     if (table.style.direction === 'rtl') {
       // A table right to left has its first column at the right (CSS 2.1
@@ -178,6 +182,26 @@ function rowSpanAttr(box: Box): number {
   if (!raw) return 1;
   const n = parseInt(raw, 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, 65534) : 1;
+}
+
+/** How many columns a table's column boxes and column groups define: each
+ *  `<col>`'s span, and a group's with no `<col>` in it. */
+function definedColumns(table: Box): number {
+  let count = 0;
+  for (const child of table.children) {
+    const display = child.style.display;
+    if (display === 'table-column') count += spanAttr(child, 'span');
+    else if (display === 'table-column-group') {
+      let columns = 0;
+      for (const c of child.children) {
+        if (c.style.display === 'table-column') {
+          columns += spanAttr(c, 'span');
+        }
+      }
+      count += columns || spanAttr(child, 'span');
+    }
+  }
+  return count;
 }
 
 /** Which column box and column group each column of the grid is in. */

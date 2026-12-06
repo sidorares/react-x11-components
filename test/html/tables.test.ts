@@ -20,6 +20,29 @@ import type { LaidBox, PaintOp } from './harness.js';
 
 afterEach(cleanup);
 
+test("a column a <col> defines is one of the table's whether or not a cell starts in it", async () => {
+  // CSS Tables 3, dimensioning the row/column grid (WPT's css-tables/
+  // html5-table-formatting-2): two columns of 50px over rows with no cells,
+  // and over rows of one cell, with the spacing between them all
+  const { node } = await render(
+    '<style>body{margin:0}td{padding:0}</style>' +
+      '<table id="a" style="border-spacing:0"><col style="width:50px">' +
+      '<col style="width:50px"><tr style="height:50px"></tr>' +
+      '<tr style="height:50px"></tr></table>' +
+      '<table id="b" style="border-spacing:25px"><col style="width:50px">' +
+      '<col style="width:50px"><tr style="height:50px"><td></td></tr>' +
+      '<tr style="height:50px"><td></td></tr></table>' +
+      // and a group with no <col> stands for each column it spans
+      '<table id="c" style="border-spacing:0"><colgroup span="3" ' +
+      'style="width:20px"></colgroup><tr><td></td></tr></table>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('a'), [100, 100]);
+  assert.deepStrictEqual(size('b'), [175, 175]);
+  assert.strictEqual(boxOf(el, 'c').width, 60);
+});
+
 test('an image told to be a column is drawn, as one told to be a cell is', async () => {
   // a column is not drawn, and an image that is one is an inline image
   const { node } = await render(

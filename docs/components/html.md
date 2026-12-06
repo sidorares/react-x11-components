@@ -7112,6 +7112,7 @@ is its own, or else its group's (CSS Tables 3, 3.8.3), as in Chrome, where CSS
 2.1 17.5.2.2 spread the group's width over its columns.
 A group with no `<col>` stands for each column it spans, and a fixed table
 takes the group's width for those and for no `<col>`, as Blink does.
+A column a `<col>` or a `<colgroup>` defines is one of the table's whether or not a cell starts in it (CSS Tables 3, dimensioning the grid), with the spacing beside it: two `<col style="width:50px">` over rows with no cells make a table 100px wide.
 A percentage `width`, a cell's or a column's, is of the table's width less its
 `border-spacing` in either layout — CSS Tables 3's assignable table width, the
 spacing either side of every column out — as Blink takes it, so a `width: 50%`
