@@ -549,6 +549,33 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
   ]);
 });
 
+test('a NULL and a lone surrogate are U+FFFD to CSS, in a selectorText and in a sheet', async () => {
+  // CSS Syntax 3, 3.3 (WPT's css-syntax/input-preprocessing): a NULL made
+  // the selector no selector, and a lone surrogate was kept as written
+  const out = await inPage(
+    '<style id="s">foo { }</style>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     var r = [];
+     var c = String.fromCharCode;
+     ['f' + c(0) + 'oo', c(0), 'a' + c(0xd800), c(0xdc00) + 'b'].forEach(function (s) {
+       rule.selectorText = 'original';
+       rule.selectorText = s;
+       r.push(rule.selectorText);
+     });
+     var sheet = new CSSStyleSheet();
+     sheet.replaceSync('x' + c(0) + 'y { }');
+     r.push(sheet.cssRules[0].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'f\ufffdoo',
+    '\ufffd',
+    'a\ufffd',
+    '\ufffdb',
+    'x\ufffdy',
+  ]);
+});
+
 test('a list of rules is what CSS Syntax makes of it: no --> before a rule, no rule that reads as a custom property, no nested rule that does not parse', async () => {
   // WPT's cdc-vs-ident-tokens, custom-property-rule-ambiguity and
   // invalid-nested-rules: a `-->` where a rule starts was the rule's

@@ -10376,6 +10376,16 @@ export function installDom(
 
   /** A string a node is given: what a page passes, converted here. */
   const str = (v: Any): string => String(v);
+  /** What CSS's tokenizer reads of a page's text (CSS Syntax 3, 3.3): a
+   *  NULL, and a surrogate that is half of no pair, are U+FFFD, as the
+   *  host's `cssInput` has it. */
+  const cssInputText = (text: string): string =>
+    /[\0\ud800-\udfff]/.test(text)
+      ? text.replace(
+          /\0|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+          '\ufffd',
+        )
+      : text;
 
   /**
    * HTML's "encoding-parse a URL": `input` against `base` as `new URL` has
@@ -13671,6 +13681,14 @@ export function installDom(
       return r ? wrap(r[0]) : null;
     }
     focus(options?: Any): void {
+      // a label that is no focusable area itself hands the focus to its
+      // labeled control, as every engine's does, an inert label's too
+      // (crbug.com/242848, WPT's inert-label-focus)
+      if (this instanceof HTMLLabelElement && !focusAreaKind(this)) {
+        const control = this.control;
+        if (control && control !== this) control.focus(options);
+        return;
+      }
       // a host that delegates its focus hands it to what is in its tree,
       // and keeps it where it is in it already (HTML 6.6.3, the focusing
       // steps)
@@ -17565,13 +17583,22 @@ export function installDom(
     }
     return true;
   };
+  /** An element and the elements around it, nearest first: what a click
+   *  looks for its activation in, taken before its listeners run. */
+  const elementPath = (target: Any): Any[] => {
+    const path: Any[] = [];
+    for (let at: Any = target; at instanceof Element; at = at.parentNode) {
+      path.push(at);
+    }
+    return path;
+  };
   /** A click not cancelled, at a button whose `commandfor` names an
    *  element or whose `popovertarget` names a popover, or in one: its
    *  command run, or the popover shown, hidden or toggled (HTML 4.10.6 and
    *  6.12, the popover target attribute activation behavior). A form's
    *  submit button has neither, and submits. */
-  const popoverActivation = (target: Any): void => {
-    for (let at: Any = target; at instanceof Element; at = at.parentNode) {
+  const popoverActivation = (target: Any, path: readonly Any[]): void => {
+    for (const at of path) {
       if (at instanceof HTMLButtonElement || at instanceof HTMLInputElement) {
         if (commandActivation(at)) return;
         const popover = popoverTargetOf(at);
@@ -26976,7 +27003,7 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = withoutComments(str(v)).trim();
+      const given = withoutComments(cssInputText(str(v))).trim();
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type: outside brackets, where an `An+B`'s
       // `+1` and `0n + 0` are no compound
@@ -29593,9 +29620,24 @@ export function installDom(
   const activated = (target: Any, event: Any): boolean => {
     // inline, with no frame of its own, which would stand between a page's
     // listener and the page's `click()` in an error's stack
+    //
+    // what the click activates is found before its listeners run (DOM 2.9,
+    // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
+    // the tree, a span in a button, leaves the button to be pressed
+    const path = elementPath(target);
+    const owner: Any = path.find(
+      (at) =>
+        at instanceof HTMLButtonElement ||
+        at instanceof HTMLInputElement ||
+        at instanceof HTMLLabelElement ||
+        at instanceof HTMLAnchorElement ||
+        at instanceof HTMLAreaElement ||
+        at instanceof SVGAElement ||
+        at instanceof MathMLAnchorElement,
+    );
     const held = holdSubmissions(
-      target instanceof HTMLInputElement || target instanceof HTMLButtonElement
-        ? target.form
+      owner instanceof HTMLInputElement || owner instanceof HTMLButtonElement
+        ? owner.form
         : null,
     );
     try {
@@ -29646,7 +29688,7 @@ export function installDom(
         return go;
       }
       if (!go) return false;
-      popoverActivation(target);
+      popoverActivation(target, path);
       // a file input's picker, with a user's press or key behind it (HTML
       // 6.5.5, "show the picker, if applicable"): what a page's own button
       // calls `click()` for
@@ -29660,21 +29702,21 @@ export function installDom(
       // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
       // moment ago is none `<Html>` has drawn yet
       const role =
-        target instanceof HTMLButtonElement ||
-        (target instanceof HTMLInputElement &&
-          ['submit', 'image', 'reset'].includes(target.type))
-          ? target.type
+        owner instanceof HTMLButtonElement ||
+        (owner instanceof HTMLInputElement &&
+          ['submit', 'image', 'reset'].includes(owner.type))
+          ? owner.type
           : '';
-      if (role && !isDisabled(target)) {
-        const form = target.form;
+      if (role && !isDisabled(owner)) {
+        const form = owner.form;
         if (form && role === 'reset') form.reset();
         else if (form && role !== 'button') {
-          if (form.noValidate || target.hasAttribute('formnovalidate')) {
+          if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
                 cancelable: true,
-                submitter: target,
+                submitter: owner,
               });
               ev.isTrusted = true;
               firingSubmission.add(form);
@@ -29684,15 +29726,15 @@ export function installDom(
               } finally {
                 firingSubmission.delete(form);
               }
-              if (go) submitForm(form, target, false);
+              if (go) submitForm(form, owner, false);
             }
-          } else form.requestSubmit(target);
+          } else form.requestSubmit(owner);
         }
         return true;
       }
       // the element whose activation it is: the target, or the nearest
       // element around it that has one
-      for (let at: Any = target; at instanceof Element; at = at.parentNode) {
+      for (const at of path) {
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
           if (control && control !== target && !control.contains(target)) {
@@ -37670,23 +37712,30 @@ export function installDom(
       // step 15)
       if (this._readyState !== 1) this._state(1);
     }
-    setRequestHeader(name: Any, value: Any): void {
+    setRequestHeader(rawName: Any, rawValue: Any): void {
+      // both are `ByteString`s, converted once and before any step (Web
+      // IDL 3.2.10): a code point past ISO-8859-1 is a `TypeError`, as
+      // WPT's setrequestheader-bogus-name has it for `ﾃｽﾄ`, where it was
+      // the name check's `SyntaxError`
+      const on = "Failed to execute 'setRequestHeader' on 'XMLHttpRequest'";
+      const name = byteStringOf(rawName, on);
+      const value = byteStringOf(rawValue, on);
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
-          "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.",
+          `${on}: The object's state must be OPENED.`,
           'InvalidStateError',
         );
       }
       // XMLHttpRequest's own checks, which throw its own error
-      if (!HEADER_NAME.test(str(name))) {
+      if (!HEADER_NAME.test(name)) {
         throw new DOMException(
-          `Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${str(name)}' is not a valid HTTP header field name.`,
+          `${on}: '${name}' is not a valid HTTP header field name.`,
           'SyntaxError',
         );
       }
-      if (/[\0\r\n]/.test(str(value).trim())) {
+      if (/[\0\r\n]/.test(value.trim())) {
         throw new DOMException(
-          `Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${str(value)}' is not a valid HTTP header field value.`,
+          `${on}: '${value}' is not a valid HTTP header field value.`,
           'SyntaxError',
         );
       }
@@ -54232,8 +54281,21 @@ export function installDom(
     const node = selection.anchorNode;
     const host = node ? editingHostOf(node) : null;
     selection.selectAllChildren(
-      host ?? document.body ?? document.documentElement,
+      host ?? topModalDialog() ?? document.body ?? document.documentElement,
     );
+  };
+  /** The modal dialog on top of the document's top layer, which makes all
+   *  else inert (HTML 6.3), or null: what Select All selects the contents
+   *  of, where the editing specification has the body, as every engine
+   *  selects them (crbug.com/252071, WPT's inert-node-is-unselectable). */
+  const topModalDialog = (): Any => {
+    for (let i = modalDialogs.length - 1; i >= 0; i -= 1) {
+      const el = modalDialogs[i];
+      if (el.isConnected && el.ownerDocument === document) {
+        if (isModalDialog(el)) return el;
+      }
+    }
+    return null;
   };
   /** The name a page gave a command, as it is compared (ASCII caseless). */
   const commandName = (id: Any): string => str(id).toLowerCase();
@@ -58400,6 +58462,9 @@ export function installDom(
           e.detail === 0
             ? { pointerId: -1 }
             : { ...POINTERS.fields(0), persistentDeviceId: 0 };
+        // what it activates is what was around it as it was dispatched
+        // (`activated`)
+        const path = elementPath(target);
         const go = dispatch(
           target,
           trusted(
@@ -58423,8 +58488,8 @@ export function installDom(
         // the rest of a click's default is the host's, and a popover's
         // invoker this one's, and a link's `navigate` the page's first
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
-          popoverActivation(target);
-          const anchor = target.closest?.('a[href], area[href]');
+          popoverActivation(target, path);
+          const anchor = path.find((at) => at.matches('a[href], area[href]'));
           if (anchor && !followLink(anchor, true)) return false;
         }
         return go;

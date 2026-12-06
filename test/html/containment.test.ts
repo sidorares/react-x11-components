@@ -872,6 +872,40 @@ test('overflow-clip-margin moves the edge overflow: clip cuts at', async () => {
   );
 });
 
+test('what overflow-clip-margin shows of what a box holds is under the pointer, cut to a border shape there', async () => {
+  // WPT's overflow-clip-margin-hit-testing and
+  // border-shape-overflow-clip-margin-hit-test: a box that clips left out
+  // all it holds past its own rectangle, however far out the margin let
+  // it show
+  const box = (id: string, extra: string) =>
+    `<div id="${id}" style="width:100px;height:100px;border:10px solid #000;` +
+    `overflow:clip;${extra}"><div id="${id}-in" style="width:200px;` +
+    'height:200px;position:relative;left:-50px;top:-50px"></div></div>';
+  const { node } = await render(
+    '<style>body{margin:0;padding:100px}</style>' +
+      box('a', 'overflow-clip-margin:20px') +
+      box('b', 'overflow-clip-margin:20px;border-shape:circle(50%)'),
+  );
+  const el = view(node);
+  // a border box of 120 about 160,160: the margin takes the edge from the
+  // padding box, 50 from the middle, out 20, to 70, and a circle laid down
+  // there is radius 70
+  const at = (id: string, dx: number, dy: number) => {
+    const b = boxOf(el, id);
+    return el.elementAtPoint(b.x + 60 + dx, b.y + 60 + dy)?.attribs.id;
+  };
+  assert.strictEqual(at('a', 65, 0), 'a-in', 'in the margin');
+  assert.strictEqual(at('a', 65, 65), 'a-in', 'in its corner');
+  assert.notStrictEqual(at('a', 75, 0), 'a-in', 'past it');
+  assert.strictEqual(at('b', 65, 0), 'b-in', 'inside the circle');
+  assert.notStrictEqual(at('b', 0, 75), 'b-in', 'past the circle');
+  assert.notStrictEqual(
+    at('b', 65, 65),
+    'b-in',
+    "in the margin's corner, past the circle",
+  );
+});
+
 test('what overflow: clip lets past its padding box is scrollable overflow of the scroller around it', async () => {
   // WPT's overflow-clip-margin-002 and -005: out to its overflow clip edge,
   // and no further, as paint containment's

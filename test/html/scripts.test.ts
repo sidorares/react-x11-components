@@ -4631,6 +4631,40 @@ test('navigator.permissions answers what a browser answers before it has asked, 
   ]);
 });
 
+test('Select All selects what a modal dialog holds while one is open, and the body once it closes', async () => {
+  // a modal dialog makes all else inert (HTML 6.3), and every engine selects
+  // its contents where the editing specification has the body
+  // (crbug.com/252071, WPT's inert-node-is-unselectable)
+  const doc = await hosted(
+    `<p id=out></p>
+     <p>outside</p>
+     <dialog id=d>inside</dialog>
+     <dialog id=m>other</dialog>
+     <script>
+       const r = [];
+       const at = () => {
+         const s = getSelection();
+         return s.anchorNode.id || s.anchorNode.nodeName;
+       };
+       const m = document.getElementById('m');
+       const d = document.getElementById('d');
+       m.showModal();
+       d.showModal();
+       document.execCommand('selectAll');
+       r.push(at(), getSelection().getRangeAt(0).toString());
+       d.close();
+       document.execCommand('selectAll');
+       r.push(at());
+       m.close();
+       document.execCommand('selectAll');
+       r.push(at());
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
+});
+
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
   // Monaco's setup asks `queryCommandSupported` of `cut` and `copy`, and
   // threw at the first line that did: a TS Playground with no editor
@@ -11298,6 +11332,31 @@ test("the language a content-language meta sets stays the document's once the me
   );
 });
 
+test("a label's focus() focuses its control, or itself where it is a focusable area, an inert label's too", async () => {
+  // every engine forwards it (crbug.com/242848, WPT's inert-label-focus)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <label id="l" for="i">for i</label><input id="i">
+     <label id="w"><input id="j">wrapped</label>
+     <label id="t" tabindex="0" for="i">focusable</label>
+     <label id="n">nothing</label><input id="k">
+     <div inert><label id="x" for="i">inert</label></div>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       const r = [];
+       const at = () => document.activeElement.id || document.activeElement.nodeName;
+       $('l').focus(); r.push(at());
+       $('w').focus(); r.push(at());
+       $('t').focus(); r.push(at());
+       $('k').focus(); $('n').focus(); r.push(at());
+       $('k').focus(); $('x').focus(); r.push(at());
+       $('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'i j t k i', doc.logs.join('\n'));
+});
+
 test('an element of a drawing is focused and given a tabIndex as an HTML one is', async () => {
   // HTMLOrSVGElement: `focus` was HTMLElement's, so a page's generic
   // `el.focus()` threw on every element of a drawing, and `tabIndex` said
@@ -17299,6 +17358,32 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
     'true|false|true|link|true|true|3|clipPath',
     doc.logs.join('\n'),
   );
+});
+
+test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {
+  // DOM 2.9, dispatch, steps 5.5 and 5.9: the button a span is clicked in is
+  // pressed though a listener took the span out of it (WPT's
+  // button-submit-remove-children)
+  const doc = await hosted(
+    '<form id="f" action="javascript:"><button id="b" name="go" value="1">' +
+      '<span id="outer"><span id="inner">submit</span></span></button>' +
+      '<button id="r" type="reset"><span id="rs">reset</span></button>' +
+      '<input id="t" value="kept"></form><p id="out"></p><script>' +
+      'var r = []; var form = document.getElementById("f");' +
+      'form.onsubmit = function (e) { r.push("submit:" + e.submitter.id); e.preventDefault(); };' +
+      'form.onreset = function () { r.push("reset"); };' +
+      'document.getElementById("b").addEventListener("click", function () {' +
+      '  document.getElementById("outer").remove(); });' +
+      'document.getElementById("inner").click();' +
+      'document.getElementById("r").addEventListener("click", function (e) {' +
+      '  e.target.remove(); });' +
+      'document.getElementById("t").value = "typed";' +
+      'document.getElementById("rs").click();' +
+      'r.push(document.getElementById("t").value);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'submit:b|reset|kept');
 });
 
 test('tables, forms and the rest of HTML’s DOM Acid3 reads: rows and sections, controls by name, a submit button’s click', async () => {
