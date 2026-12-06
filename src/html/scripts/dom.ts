@@ -47169,10 +47169,19 @@ export function installDom(
     }
     return out;
   };
+  /** Infra's forgiving-base64 decode: white space out, then one or two
+   *  `=` off the end only where the length is a multiple of four, and a
+   *  failure where a fourth would be one letter or a letter is none of the
+   *  alphabet, an `=` left anywhere among them. */
   const atob = (input: Any): string => {
-    const s = str(input)
-      .replace(/[\t\n\f\r ]+/g, '')
-      .replace(/=+$/, '');
+    let s = str(input).replace(/[\t\n\f\r ]+/g, '');
+    if (s.length % 4 === 0) s = s.replace(/==?$/, '');
+    if (s.length % 4 === 1) {
+      throw new DOMException(
+        'The string to be decoded is not correctly encoded.',
+        'InvalidCharacterError',
+      );
+    }
     let out = '';
     let bits = 0;
     let n = 0;
