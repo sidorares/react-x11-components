@@ -7673,6 +7673,9 @@ export type ImageOutset = Times | number;
 export type ImageRepeat = 'stretch' | 'repeat' | 'round' | 'space';
 
 const ONCE: Times = { times: 1 };
+/** No outset, which is a number, as Chrome has it: a transition from it to
+ *  a multiple runs, and `0px` is another value. */
+const NO_TIMES: Times = { times: 0 };
 const ALL: Pct = { pct: 100 };
 
 export const NO_BORDER_IMAGE: BorderImage = {
@@ -7680,7 +7683,7 @@ export const NO_BORDER_IMAGE: BorderImage = {
   slice: [ALL, ALL, ALL, ALL],
   fill: false,
   width: [ONCE, ONCE, ONCE, ONCE],
-  outset: [0, 0, 0, 0],
+  outset: [NO_TIMES, NO_TIMES, NO_TIMES, NO_TIMES],
   repeat: ['stretch', 'stretch'],
 };
 
@@ -8068,19 +8071,38 @@ function borderImageSlice(
 function imageWidthOf(part: string, ctx: UnitContext): ImageWidth | null {
   const n = parseNumber(part);
   if (n !== null) return n >= 0 ? { times: n } : null;
+  const math = isMathFunction(part);
+  // a math function may come to a multiple, and what it comes to below
+  // nought is nought (CSS Values 4, 10.12), where a value written so is none
+  if (math) {
+    const times = mathNumberIn(part, ctx);
+    if (times !== null) return { times: Math.max(0, times) };
+  }
   const len = parseLength(part, ctx);
   if (len === null) return null;
-  if (typeof len === 'number') return len >= 0 ? len : null;
-  return len === 'auto' || (len.pct >= 0 && !len.px) ? len : null;
+  if (typeof len === 'number') return len >= 0 ? len : math ? 0 : null;
+  if (len === 'auto') return len;
+  if ('of' in len) return null;
+  if (!len.px) return len.pct >= 0 ? len : math ? { pct: 0 } : null;
+  // a length beside a percentage, which only a math function is, held to
+  // nought where it is drawn
+  return math ? len : null;
 }
 
 /** How far a border image reaches out on a side: a multiple, or a
- *  length; neither negative. */
+ *  length; neither negative, but a math function's, which is held to
+ *  nought. */
 function imageOutsetOf(part: string, ctx: UnitContext): ImageOutset | null {
   const n = parseNumber(part);
   if (n !== null) return n >= 0 ? { times: n } : null;
+  const math = isMathFunction(part);
+  if (math) {
+    const times = mathNumberIn(part, ctx);
+    if (times !== null) return { times: Math.max(0, times) };
+  }
   const len = parseLength(part, ctx);
-  return typeof len === 'number' && len >= 0 ? len : null;
+  if (typeof len !== 'number') return null;
+  return len >= 0 ? len : math ? 0 : null;
 }
 
 const IMAGE_REPEATS = new Set(['stretch', 'repeat', 'round', 'space']);

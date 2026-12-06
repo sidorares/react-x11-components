@@ -17016,7 +17016,9 @@ function paintBorderImage(
     if (w === 'auto') return slices[i] * scale;
     if (typeof w === 'number') return w;
     if ('times' in w) return w.times * borders[i];
-    return resolve(w, i % 2 ? aw : ah);
+    // a math function's sum of a length and a percentage, below nought
+    // where the area is small, is nought
+    return Math.max(0, resolve(w, i % 2 ? aw : ah));
   });
   // widths that overlap across the area are scaled down together
   const f = Math.min(
