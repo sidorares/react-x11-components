@@ -1702,6 +1702,31 @@ test('an animation frame callback another callback of the same frame cancelled d
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'false');
 });
 
+test("what an animation's finished promise asks of the frame runs in the frame that finished it, before a timeout it set", async () => {
+  // Web Animations 1, 4.4.19: "update animations and send events" updates
+  // a script's animation's finished state and checkpoints before the
+  // animation frame callbacks run, so a callback a finished promise's
+  // reaction asks for is in the same rendering update (WPT's
+  // raf-from-animation-event-serviced-in-same-rendering-update)
+  const doc = await hosted(
+    '<p id="out"></p><div id="t">t</div><script>' +
+      'var events = [];' +
+      'var anim = document.getElementById("t").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 });' +
+      'anim.finished.then(function () {' +
+      '  events.push("finish");' +
+      '  setTimeout(function () { events.push("timeout"); done(); }, 0);' +
+      '  requestAnimationFrame(function () { events.push("raf"); done(); });' +
+      '});' +
+      'var left = 2;' +
+      'function done() { if (--left === 0) document.getElementById("out").textContent = events.join("|"); }' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'finish|raf|timeout',
+  );
+});
+
 test("a frame's window's timers run as it, and never once its frame is taken out", async () => {
   // WPT html/webappapis/timers/settimeout-detached-iframe; HTML 8.6: a
   // timer's task is its window's document's, which an event loop runs only
