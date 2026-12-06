@@ -6766,6 +6766,11 @@ count or by what fits, an `auto-fit` repetition that no item is in collapsing
 with the gaps beside it — and those past the template from `grid-auto-columns`
 and `grid-auto-rows`, with gaps of lengths or percentages of the grid's size
 along them.
+A `repeat()` by what fits, where the grid has no size of its own along it, is
+counted to fit its `max-width` or `max-height`, or its least size where that is
+more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
+percentage `max-width` counts for nothing at the grid's narrowest or widest,
+which is measured with no width to take it of.
 A grid with no height of its own is as tall as its rows come to with their
 percentages `auto`, and its percentage rows are then of that height, running
 past the grid or leaving room in it, which stays that tall (CSS Grid 1,

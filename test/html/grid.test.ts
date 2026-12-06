@@ -391,6 +391,54 @@ test('an auto repetition with no size to count against fills the least size, its
   assert.strictEqual(boxOf(el, 'c').width, 110, 'a gap between them');
 });
 
+test('an auto repetition with no size to count against fits its greatest size, or its least where that is more', async () => {
+  // CSS Grid 1, 7.2.3.2: a `max-width` or a `max-height` the grid's own
+  // size is indefinite under is what the repetitions may not overflow, its
+  // narrowest and its widest as much as a block's stretch; where a least
+  // size is more, that. A `max-height: 200px` of 50px rows had one row,
+  // and a `width: min-content` grid one column (WPT's
+  // grid-auto-repeat-max-size-001 and grid-auto-repeat-min-max-size-001)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;' +
+      'grid:repeat(auto-fill,50px)/repeat(auto-fill,100px)}' +
+      '.i{grid-area:-2/-2}</style>' +
+      '<div id="a" class="g" style="max-width:300px;max-height:200px">' +
+      '<div id="ai" class="i"></div></div>' +
+      '<div id="b" class="g" style="max-width:300px;max-height:200px;' +
+      'width:min-content;height:min-content"><div id="bi" class="i"></div></div>' +
+      '<div id="c" class="g" style="max-width:300px;width:max-content">' +
+      '<div id="ci" class="i"></div></div>' +
+      '<div id="d" class="g" style="float:left;max-width:100px;' +
+      'min-width:250px;max-height:50px;min-height:125px">' +
+      '<div id="di" class="i"></div></div>' +
+      '<div style="height:300px"><div id="e" class="g" ' +
+      'style="max-height:50%"><div id="ei" class="i"></div></div></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.width, b.height];
+  };
+  assert.deepStrictEqual(at('a'), [300, 200], 'three columns, four rows');
+  assert.deepStrictEqual(
+    [boxOf(el, 'ai').x, boxOf(el, 'ai').y],
+    [200, 150],
+    'the last cell',
+  );
+  assert.deepStrictEqual(at('b'), [300, 200], 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'c').width, 300, 'and at its widest');
+  assert.deepStrictEqual(at('d'), [250, 125], 'its least sizes over them');
+  assert.deepStrictEqual(
+    [
+      boxOf(el, 'di').x - boxOf(el, 'd').x,
+      boxOf(el, 'di').y - boxOf(el, 'd').y,
+    ],
+    [100, 50],
+    'two columns and two rows',
+  );
+  assert.strictEqual(boxOf(el, 'e').height, 150, 'a percentage of a height');
+});
+
 test("a grid's gaps carry its rules, down its column gaps and across its row gaps", async () => {
   // the column gaps are at 100 to 120 and 220 to 240, the row gap at 50
   // to 70; each rule on its gap's middle, the grid's length, through the

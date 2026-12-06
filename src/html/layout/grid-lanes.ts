@@ -46,6 +46,7 @@ import { AUTO } from '../css/values.js';
 import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
 import {
   FLEXED_HEIGHT,
+  MIN_CONTENT_PROBE,
   USED_HEIGHT,
   centreButton,
   clampHeight,
@@ -92,6 +93,7 @@ import {
   trackList,
   tracksOf,
   leastAlong,
+  mostAlong,
 } from './css-grid.js';
 import type { Item } from './css-grid.js';
 import { gridLines, placement, withLead } from './grid-lines.js';
@@ -282,10 +284,15 @@ export function layoutGridLanes(
       ? inherited(sub)
       : trackList(
           source,
-          gridSize,
+          // a probe of its narrowest is of no width of its own, which a
+          // `repeat()` is counted against its greatest width for
+          !rows && ctx.probing && contentWidth === MIN_CONTENT_PROBE
+            ? NaN
+            : gridSize,
           gridGap,
           repetitions,
           leastAlong(box, rows),
+          mostAlong(box, rows),
         );
     const explicit = sub
       ? sub.lines.tracks
