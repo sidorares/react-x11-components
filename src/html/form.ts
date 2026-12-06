@@ -418,14 +418,25 @@ export function optionLabel(option: Element): string {
 /** What an option shows (HTML 4.10.10, its label): its `label` attribute
  *  where it has one that is not empty, and its text otherwise. */
 export function optionShown(option: Element): string {
-  const label = attr(option, 'label');
-  if (label && !ATTRIBUTE_SPACES.get(option)?.get('label')) return label;
+  const label = htmlAttr(option, 'label');
+  if (label) return label;
   return optionLabel(option);
 }
 
 /** An option's value: its `value`, or else its text. */
 export function optionValue(option: Element): string {
-  return attr(option, 'value') ?? optionLabel(option);
+  return htmlAttr(option, 'value') ?? optionLabel(option);
+}
+
+/** An attribute in no namespace, as HTML reads its own elements' (2.6.1,
+ *  "get an attribute value"): one `setAttributeNS` gave a namespace and no
+ *  prefix is kept under the same name (`attrSpace`), and is none of it. A
+ *  namespaced `value` set nothing a form holds or sends. */
+function htmlAttr(el: Element, name: string): string | undefined {
+  const value = attr(el, name);
+  return value !== undefined && ATTRIBUTE_SPACES.get(el)?.get(name)
+    ? undefined
+    : value;
 }
 
 /**
@@ -681,7 +692,7 @@ export function controlValue(
   if (tagOf(el) === 'textarea') {
     return (typed ?? textareaDefault(el)).replace(/\r\n?/g, '\n');
   }
-  const raw = typed ?? attr(el, 'value') ?? '';
+  const raw = typed ?? htmlAttr(el, 'value') ?? '';
   switch (inputType(el)) {
     case 'text':
     case 'search':
@@ -1046,7 +1057,7 @@ function entriesOf(
     }
     if (type === 'checkbox' || type === 'radio') {
       if (attr(el, 'checked') !== undefined) {
-        add(name, attr(el, 'value') ?? 'on');
+        add(name, htmlAttr(el, 'value') ?? 'on');
       }
       continue;
     }
@@ -1064,7 +1075,7 @@ function entriesOf(
       continue;
     }
     if (tag === 'button' || type === 'submit' || type === 'reset') {
-      add(name, attr(el, 'value') ?? '');
+      add(name, htmlAttr(el, 'value') ?? '');
       continue;
     }
     add(

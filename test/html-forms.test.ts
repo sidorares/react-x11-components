@@ -20,7 +20,7 @@ import { XK_RETURN, XK_SPACE } from 'react-x11/keysyms';
 
 import { Html } from '../src/html/index.js';
 import type { FormSubmission, HtmlViewNode } from '../src/html/index.js';
-import { HtmlSource } from '../src/html/dom.js';
+import { ATTRIBUTE_SPACES, HtmlSource } from '../src/html/dom.js';
 import type { Element } from '../src/html/dom.js';
 import {
   FormState,
@@ -97,6 +97,35 @@ test("DuckDuckGo Lite's search is a POST of its one named field", () => {
   assert.deepStrictEqual(s.entries, [['q', 'react x11']]);
   assert.strictEqual(s.body, 'q=react+x11');
   assert.strictEqual(s.target, '');
+});
+
+test('a value in another namespace is none of what a control holds or sends, as a label is none of what an option shows', () => {
+  // HTML 2.6.1, "get an attribute value": an attribute `setAttributeNS`
+  // gave a namespace and no prefix is kept under the bare name, its
+  // namespace beside it (`attrSpace`), and HTML reads the one in no
+  // namespace
+  const byId = parse(
+    '<form id="f"><input id="t" name="t" value="x"><input id="c" type="checkbox" name="c" value="x" checked>' +
+      '<select id="s" name="s"><option id="o" value="x" label="x">text</option></select>' +
+      '<button id="b" name="b" value="x">go</button></form>',
+  );
+  for (const id of ['t', 'c', 'o', 'b']) {
+    const spaces = new Map([['value', 'http://www.example.com/']]);
+    if (id === 'o') spaces.set('label', 'http://www.example.com/');
+    ATTRIBUTE_SPACES.set(byId(id), spaces);
+  }
+  assert.strictEqual(controlValue(byId('t')), '');
+  const out = formSubmission(byId('f'), byId('b'), { base: BASE });
+  assert.ok(out, 'a submission');
+  assert.deepStrictEqual(out.entries, [
+    ['t', ''],
+    ['c', 'on'],
+    ['s', 'text'],
+    ['b', ''],
+  ]);
+  // and one set again in no namespace is the form's again
+  ATTRIBUTE_SPACES.get(byId('t'))!.set('value', '');
+  assert.strictEqual(controlValue(byId('t')), 'x');
 });
 
 test('a GET puts the entries in the query, in place of the one there, and keeps the fragment', () => {
