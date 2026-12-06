@@ -10601,7 +10601,12 @@ grouping rule serializes as CSSOM writes it** (`groupText`): its prelude,
 and each rule it holds on a line of its own as written, which no engine
 indents again; a style rule its own declarations on its line where it holds
 no rule. A run first in a style rule cannot be told from its own
-declarations in the text, so one inserted there reads back as them.
+declarations in the text, so one inserted there reads back as them. And a
+rule a style rule's block may not hold — a nested rule whose selectors do
+not parse, an at-rule no group rule's — is dropped as it is read and splits
+no declarations, so what follows it is the run before it still; an `@page`'s
+declarations are read past its margin rules and any other at-rule the same
+way (`pageDeclarations`).
 
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,

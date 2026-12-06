@@ -26508,15 +26508,18 @@ export function installDom(
     // dropped as it is read, and splits no declarations: `color: var(--x)
     // { }` is a bad declaration and then no rule, and the declarations
     // after it are the rule's own still (CSS Syntax 3, "consume a block's
-    // contents"; csswg-drafts#9317, WPT's var-with-blocks)
+    // contents"; csswg-drafts#9317, WPT's var-with-blocks). So is an
+    // at-rule that may not stand there, `@at {}` or `@at at;` (WPT's
+    // at-rule-in-declaration-list)
     let own = parts.own;
     const items: { declarations: boolean; text: string }[] = [];
     for (const item of parts.items) {
       if (
         inStyle &&
         !item.declarations &&
-        item.text[0] !== '@' &&
-        !nestedSelectorValid(preludeOf(item.text))
+        (item.text[0] === '@'
+          ? !NESTED_AT.test(item.text)
+          : !nestedSelectorValid(preludeOf(item.text)))
       ) {
         continue;
       }
@@ -26527,15 +26530,9 @@ export function installDom(
     }
     return {
       own,
-      items: items
-        .filter(
-          (item) =>
-            !inStyle ||
-            item.declarations ||
-            item.text[0] !== '@' ||
-            NESTED_AT.test(item.text),
-        )
-        .map((item) => (item.declarations ? `;${item.text}` : item.text)),
+      items: items.map((item) =>
+        item.declarations ? `;${item.text}` : item.text,
+      ),
     };
   };
   /** A rule's text as it is written into its parent's block: a run of
@@ -27915,7 +27912,19 @@ export function installDom(
     block: string,
   ): { name: string; value: string; important: boolean }[] => {
     const out: { name: string; value: string; important: boolean }[] = [];
-    for (const part of block.split(/;(?![^(]*\))/)) {
+    // its declarations, past the at-rules among them: its margin rules, and
+    // one it knows nothing of, `@at {}`, which is dropped as it is read
+    // (CSS Syntax 3, "consume a block's contents"; WPT's
+    // at-rule-in-declaration-list)
+    const parts = JSON.parse(String(call('blockParts', block))) as {
+      own: string;
+      items: { declarations: boolean; text: string }[];
+    };
+    const declarations = [
+      parts.own,
+      ...parts.items.filter((item) => item.declarations).map((i) => i.text),
+    ].join(';');
+    for (const part of declarations.split(/;(?![^(]*\))/)) {
       const colon = part.indexOf(':');
       if (colon < 0) continue;
       const name = part.slice(0, colon).trim().toLowerCase();
