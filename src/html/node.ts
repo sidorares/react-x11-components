@@ -3504,6 +3504,9 @@ export class HtmlViewNode extends Node {
     const target = indicatedElement(this._source.document, fragment);
     if (target !== this._target) {
       this._target = target;
+      // and Tab goes on from it: scrolling to the fragment moves the
+      // sequential focus navigation starting point there (HTML 7.4.6.4)
+      if (target) this._start = target;
       const cascade = this._cascade;
       cascade?.setTarget(target);
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);

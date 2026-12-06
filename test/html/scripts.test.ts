@@ -11504,6 +11504,29 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('Tab goes on from the element a fragment navigation scrolled to (HTML 7.4.6.4)', async () => {
+  // scrolling to the fragment moves the sequential focus navigation
+  // starting point to its target, whatever was pressed to get there: WPT's
+  // sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<a id="to" href="#frag">to it</a><button id="b1">one</button>
+     <div id="frag">here</div><button id="b2">two</button>
+     <p id="out"></p><script>var log = [];</script>`,
+  );
+  await settle();
+  const tab = async (shift: boolean) => {
+    await act(() => doc.run('location.hash = ""'));
+    await settle();
+    await pressOn(doc, 'to');
+    await userEvent.tab({ shift });
+    await settle();
+    return activeIn(doc);
+  };
+  assert.equal(await tab(false), 'b2');
+  await act(() => doc.run('document.activeElement.blur()'));
+  assert.equal(await tab(true), 'b1');
+});
+
 test('Tab goes on from where a press landed inside what has the focus, and Shift+Tab back from there, not to it (HTML 6.6.4)', async () => {
   // the starting point the user moved since the focus did: WPT's
   // sequential-focus-navigation-starting-point
