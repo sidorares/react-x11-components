@@ -1255,6 +1255,33 @@ pressing(
 );
 
 pressing(
+  "what a frame's press lets an API spend is spent in the page around the frame as well",
+  async () => {
+    // HTML 6.4.2, "consume user activation": the press activates the frame
+    // and the page around it, and a window the frame opens spends it in
+    // every window of the page's frames, the frame's realm and the page's
+    // alike (WPT's html/user-activation/consumption-sameorigin.html)
+    const s = await scene(
+      `<iframe src="${FRAME}" style="border:0;display:block;width:300px;height:100px"></iframe>${script(`
+        onmessage = (e) => console.log('spent', e.data, navigator.userActivation.isActive, navigator.userActivation.hasBeenActive);
+      `)}`,
+      {
+        [FRAME]: `<body style="margin:0;height:100px">${script(`
+          document.onmousedown = () => {
+            const before = parent.navigator.userActivation.isActive;
+            open('${APP}popup');
+            parent.postMessage(before + ' ' + navigator.userActivation.isActive, '*');
+          };
+        `)}</body>`,
+      },
+    );
+    await settle(300);
+    await s.click(40, 30);
+    assert.equal(await until(s, 'spent'), 'true false false true');
+  },
+);
+
+pressing(
   'a top-level document whose policy sandboxes it, with no scripts to run, opens a window that keeps its flags and no tab',
   async () => {
     const s = await scene(

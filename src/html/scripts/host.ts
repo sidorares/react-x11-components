@@ -6989,10 +6989,13 @@ export class DomHost {
     return told.get(this)!;
   }
 
-  /** HTML 6.4.2, "consume history-action user activation": spent in the
-   *  window of every document of the page's frames, which each realm that
-   *  runs one other than this hears (`__historyConsumed`). */
-  private _historyConsumed(): void {
+  /** HTML 6.4.2, "consume user activation" and "consume history-action
+   *  user activation": spent in the window of every document of the page's
+   *  frames, whatever its origin, which each realm that runs one other than
+   *  this hears (`__activationConsumed`, `__historyConsumed`). */
+  private _spentInPage(
+    entry: '__activationConsumed' | '__historyConsumed',
+  ): void {
     let top: Document = this.document;
     for (let at = this._frameParent(top); at; at = this._frameParent(at)) {
       top = at;
@@ -7007,7 +7010,7 @@ export class DomHost {
       if (host) hosts.add(host);
     }
     hosts.delete(this);
-    for (const host of hosts) host.entries?.call('__historyConsumed', null);
+    for (const host of hosts) host.entries?.call(entry, null);
   }
 
   /** `focus` or `blur` at the window of `doc`, in whichever realm runs it:
@@ -11989,9 +11992,14 @@ export class DomHost {
       case 'fullyActive':
         return this._fullyActive();
       // a close request cancelled spent the user's activation it stood on,
-      // in every window of the page (`_historyConsumed`)
+      // in every window of the page (`_spentInPage`)
       case 'historyConsumed':
-        this._historyConsumed();
+        this._spentInPage('__historyConsumed');
+        return null;
+      // an API that takes the user's activation spent it, in every window
+      // of the page (`_spentInPage`)
+      case 'activationConsumed':
+        this._spentInPage('__activationConsumed');
         return null;
       // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
       // whose errors are told, and what opens a key
