@@ -43,6 +43,7 @@ import type { ShapeContext } from './shapes.js';
 import { IDENTITY, multiply, parseTransform } from './transform.js';
 import type { Matrix, TransformFunction } from './transform.js';
 import { transformOriginSpecified } from './specified.js';
+import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
 import type { Len } from './values.js';
 
@@ -141,8 +142,10 @@ export class ShapeAnimations {
    *  `transform-box: fill-box`; null where it cannot be measured. */
   bbox: ((el: Element) => ShapeBox | null) | null = null;
   /** And its stroke bounding box, where it is a container: what is in it
-   *  grown by the strokes it has (`strokeBoxOf`). */
-  strokeBox: ((el: Element) => ShapeBox | null) | null = null;
+   *  grown by the strokes it has (`strokeBoxOf`), which the rules may give
+   *  it (`styles`). */
+  strokeBox: ((el: Element, styles?: ShapeStylesOf) => ShapeBox | null) | null =
+    null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
@@ -197,6 +200,9 @@ export class ShapeAnimations {
     own: Record<string, string> | null,
     keyframesOf: (name: string) => KeyframesRule | null,
     ctx: ShapeContext,
+    /** What the rules give the drawing's other elements, which a
+     *  container's stroke box reads its children's strokes from. */
+    styles?: ShapeStylesOf,
   ): MotionResult {
     const { animations } = motion;
     const running = this.running();
@@ -278,7 +284,9 @@ export class ShapeAnimations {
       (out ??= {}).transform =
         transform === null
           ? 'none'
-          : matrixText(this._placed(el, root, transform, motion, ctx, own));
+          : matrixText(
+              this._placed(el, root, transform, motion, ctx, own, styles),
+            );
     }
     return out;
   }
@@ -300,8 +308,9 @@ export class ShapeAnimations {
     motion: ShapeMotion,
     ctx: ShapeContext,
     own: Record<string, string> | null,
+    styles?: ShapeStylesOf,
   ): Matrix {
-    const box = this.referenceBox(el, root, motion.box, own);
+    const box = this.referenceBox(el, root, motion.box, own, styles);
     // lengths were read in device pixels, which a drawing's user units are
     // not: what scales them is the scale it is drawn at
     const scale = ctx.units.scale || 1;
@@ -336,13 +345,14 @@ export class ShapeAnimations {
     root: Element,
     which: string | null,
     own: Record<string, string> | null,
+    styles?: ShapeStylesOf,
   ): ShapeBox {
     // an element with no CSS layout box has its content box in its fill
     // box and its border box in its stroke box (CSS Transforms 1, 4)
     if (which === 'content-box') which = 'fill-box';
     else if (which === 'border-box') which = 'stroke-box';
     if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
-      const box = this.strokeBox?.(el) ?? null;
+      const box = this.strokeBox?.(el, styles) ?? null;
       if (box) return box;
     }
     if (which === 'fill-box' || which === 'stroke-box') {
@@ -390,6 +400,16 @@ export class ShapeAnimations {
 
 /** The elements whose stroke box is what they hold's (`strokeBoxOf`). */
 const CONTAINERS = new Set(['g', 'a', 'switch', 'svg']);
+
+/** Whether an element's transform is about its stroke box as what it holds
+ *  is stroked (`strokeBoxOf`): a container's, with `stroke-box` or
+ *  `border-box`, which its children's strokes have to be known for. */
+export function placedByWhatItHolds(el: Element, motion: ShapeMotion): boolean {
+  return (
+    (motion.box === 'stroke-box' || motion.box === 'border-box') &&
+    CONTAINERS.has(el.name.toLowerCase())
+  );
+}
 
 /** A length, or a percentage of `of`. */
 function lengthOf(len: Len, of: number): number {

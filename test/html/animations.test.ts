@@ -5334,6 +5334,31 @@ metric(
   },
 );
 
+metric(
+  'a group placed about its stroke box reads the strokes the rules give what it holds',
+  async (t) => {
+    // WPT's stroke-box-mutation-003 and -004: a `<g>`'s stroke box is its
+    // children's, and their `stroke-width` was read from their attributes
+    // alone, so a rule's 4 left the group's origin 2 too far in
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { transform-box: stroke-box; transform-origin: 0 0;' +
+        ' transform: scale(2) }' +
+        'rect { stroke: #000; stroke-width: 4 }</style>' +
+        '<svg width="100" height="80" viewBox="0 0 100 80"><g>' +
+        '<rect x="20" y="20" width="10" height="10" fill="#ff0000"/>' +
+        '</g></svg>',
+      100,
+    );
+    // the stroke box is (18, 18)–(32, 32), and doubled about its corner:
+    // the stroke from (18, 18) out, the fill it leaves (26, 26)–(38, 38)
+    assert.deepStrictEqual(await pixelAt(doc, 32, 32), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 20, 20), [0, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 16, 16), [255, 255, 255]);
+  },
+);
+
 test('a clip-path adds onto one of its kind, length by length, and replaces any other', () => {
   // CSS Shapes 1, 4.1: an inset's edges and its corners, a square corner
   // as one of nothing, where `add` replaced what was under it

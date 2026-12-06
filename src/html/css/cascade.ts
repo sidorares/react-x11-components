@@ -149,6 +149,7 @@ import type { AnimationTimeline, Sample } from './timeline.js';
 import {
   addMotion,
   isShapeMotion,
+  placedByWhatItHolds,
   presentedMotion,
   svgTransformCss,
   underAttributes,
@@ -12568,6 +12569,12 @@ export class Cascade {
       }
       if (el && !isRoot) motion = underAttributes(el, motion);
       const clock = this.shapeAnimations;
+      // a container placed about its stroke box is placed once what it
+      // holds is styled, whose strokes the rules may give
+      if (motion && el && clock && placedByWhatItHolds(el, motion)) {
+        deferred.push({ el, motion, own, at: place });
+        return own;
+      }
       if (motion && el && clock) {
         const moved = clock.sample(
           el,
@@ -12584,6 +12591,14 @@ export class Cascade {
     // an element's place in the walks is what the key names it by
     let key = '';
     let place = -1;
+    // (a list a closure fills, which a `let` of null would be narrowed
+    // past)
+    const deferred: {
+      el: Element;
+      motion: ShapeMotion;
+      own: Record<string, string> | null;
+      at: number;
+    }[] = [];
     const named = (own: Record<string, string>, at: number): string => {
       let part = `${at}{`;
       for (const prop in own) part += `${prop}:${own[prop]};`;
@@ -12657,6 +12672,25 @@ export class Cascade {
           }
         }
         walk(target, false, each);
+      }
+    }
+    // and a container placed by its stroke box, now what it holds is
+    const units = ctx as ShapeContext | null;
+    if (deferred.length && units && this.shapeAnimations) {
+      const styled = of;
+      for (const { el, motion, own, at } of deferred) {
+        const moved = this.shapeAnimations.sample(
+          el,
+          root,
+          motion,
+          own,
+          (name) => this.keyframes(name, tree.root),
+          units,
+          (kid) => styled?.get(kid),
+        );
+        if (!moved) continue;
+        (of ??= new Map()).set(el, { ...own, ...moved });
+        key += `~${named(moved, at)}`;
       }
     }
     if (!uses) return of ? { of, used: null, key } : null;
