@@ -27192,7 +27192,12 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = withoutComments(cssInputText(str(v))).trim();
+      // CSS's white space alone, which a vertical tab or a no-break space is
+      // none of: `foo\v` is no selector, and `.a\u00a0b` one class
+      const given = withoutComments(cssInputText(str(v))).replace(
+        /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g,
+        '',
+      );
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type: outside brackets, where an `An+B`'s
       // `+1` and `0n + 0` are no compound
@@ -27215,7 +27220,7 @@ export function installDom(
           return;
         }
       }
-      const text = given.replace(/\s+/g, ' ');
+      const text = given.replace(/[ \t\n\r\f]+/g, ' ');
       // the block stays as it is written: the rules nested in it are the
       // rule's as much as its declarations, and go on to be relative to
       // the new selector (CSS Nesting 1, 3), where a block written back

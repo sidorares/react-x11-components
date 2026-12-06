@@ -1654,8 +1654,10 @@ function computedPseudo(b: Primitive): ComputedPseudo {
 }
 
 /** A selector that is nothing but type names, a list of them: answered by
- *  a lookup of each element's name (`_query`). */
-const QUERY_TYPES = /^\s*[a-z][a-z0-9]*(?:\s*,\s*[a-z][a-z0-9]*)*\s*$/i;
+ *  a lookup of each element's name (`_query`). CSS's white space alone
+ *  between them, which a vertical tab is none of: `foo\v` is no selector. */
+const QUERY_TYPES =
+  /^[ \t\n\r\f]*[a-z][a-z0-9]*(?:[ \t\n\r\f]*,[ \t\n\r\f]*[a-z][a-z0-9]*)*[ \t\n\r\f]*$/i;
 
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;

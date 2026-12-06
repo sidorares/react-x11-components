@@ -1791,6 +1791,15 @@ selector; never anything inside `:not()`. Anything new that reads the
 buckets reads `byAttr` and `rootRules` too — `names`, `_matchInto`,
 `_shareable` — or a rule filed there is never asked.
 
+**CSS's white space is five characters, and JavaScript's many more.** A
+selector, `selectorText` and a page's query trim and collapse `[ \t\n\r\f]`
+alone (`trimSelector`, `QUERY_TYPES`): `trim()` and `\s` take a vertical
+tab, after which `foo` is no selector (WPT's inclusive-ranges), and a
+no-break space, which is part of a name. **Anything new that trims or splits
+CSS text for what it means says which white space it means.** A byte order
+mark a host left at a sheet's start is a space to the parser
+(`parseStylesheet`), as CSS's decode would have taken it off.
+
 **A rule says where it was written, and the parser is what keeps that
 true.** `StyleRule.at` is the offset of its selector in the text the sheet
 was parsed from, comments and all, for a developer's tools
