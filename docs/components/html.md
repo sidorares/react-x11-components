@@ -3149,7 +3149,13 @@ dimension or a percentage a `CSSUnitValue`, a name a `CSSKeywordValue`, and
 anything else a `CSSStyleValue` that reads as written. They are computed
 values where `getComputedStyle` has resolved ones, so an inset of `auto` on a
 positioned box is `auto`, a margin of `10%` is `10%`, and an inset `anchor()`
-the length its layout came to. Nothing of it can be set — and an animation's timing is
+the length its layout came to.
+A custom property's value is a `CSSUnparsedValue` where it is not
+registered, or is registered as `*`, and otherwise each item of what its
+syntax matches is reified as that component's type is, a `<length>` a
+`CSSUnitValue`, a `<custom-ident>` a keyword, an `<image>` a `CSSImageValue`,
+whether `@property` or `CSS.registerProperty` registered it.
+Nothing of it can be set — and an animation's timing is
 normalized to its attachment range, which `rangeStart` and `rangeEnd` name
 (`contain 10%`, `{ rangeName, offset }`, an absolute length). Its start
 time aligns to the range at each frame until a page sets one, and it is
