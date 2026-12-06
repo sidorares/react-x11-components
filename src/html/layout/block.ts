@@ -8498,10 +8498,15 @@ function shrinkToFitWidth(
   const preferred = content + box.horizontalExtra;
   // the room is the containing block's, less the box's margins and where
   // it starts (CSS 2.1 10.3.5, 10.3.7, 10.3.9): a float with side margins
-  // was as wide as its containing block, and stood out of it by them
+  // was as wide as its containing block, and stood out of it by them. An
+  // absolute table's is no more than its containing block's, where a
+  // negative offset or a static position before the block's start would
+  // give it more, as Chromium sizes one (WPT's css-tables/absolute-tables-008
+  // to -011, which WebKit passes but for the last)
+  const start = box.kind === 'table' ? Math.max(0, offset) : offset;
   const room = Math.max(
     0,
-    available - offset - box.marginLeft - box.marginRight,
+    available - start - box.marginLeft - box.marginRight,
   );
   let width = Math.max(preferred, 0);
   if (
