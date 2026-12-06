@@ -10145,6 +10145,10 @@ too, as in Firefox and WebKit, where Chrome tries the value on each longhand:
 with `--x: 4px`, `all: var(--x)` has margins of 4px there.
 `:root` is the `<html>` element, the one a browser implies around a fragment
 too, so a fragment's `:root { --brand: … }` reaches all of it.
+A custom property's value reads back from `el.style` and a rule's `style`
+exactly as it was written, where a property's has its numbers, strings and
+`url()`s written as CSSOM writes them: `--u: url(a.png)` is `url(a.png)`, and
+`--n: .5` is `.5`.
 `@property` registers one (CSS Properties and Values 1): where nothing sets
 it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
