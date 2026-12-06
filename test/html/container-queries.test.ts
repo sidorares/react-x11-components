@@ -752,6 +752,35 @@ metric(
   },
 );
 
+test('a chain of containers each sized by the query on the one around it answers to its bottom, past four levels', async () => {
+  // WPT's deep-nested-inline-size-containers: each a pixel narrower than
+  // the one around it, which a layout learns a level a pass; four passes
+  // left the fifth container as wide as the fourth
+  const levels = 20;
+  let rules = '';
+  let markup = '';
+  for (let width = 200; width > 200 - levels; width -= 1) {
+    rules += `@container (width = ${width}px) { .c { max-width: ${width - 1}px } }`;
+    markup += `<div class="c" id="c${200 - width}">`;
+  }
+  const { node } = await render(
+    '<style>body { margin: 0 } .c { container-type: inline-size }' +
+      `#c0 { width: 200px }${rules}</style>` +
+      markup +
+      '</div>'.repeat(levels),
+    400,
+  );
+  const el = view(node);
+  const widths = Array.from(
+    { length: levels },
+    (_, i) => el.elementRect(findById(el.document, `c${i}`)!)!.width,
+  );
+  assert.deepStrictEqual(
+    widths,
+    Array.from({ length: levels }, (_, i) => 200 - i),
+  );
+});
+
 metric(
   'two elements alike in every way take what their own containers answer, and their own units',
   async () => {

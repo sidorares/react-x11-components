@@ -1232,6 +1232,26 @@ function viewAround(node: Node): HtmlViewNode | null {
  *  container's size is a cycle size containment is there to rule out. */
 const CONTAINER_PASSES = 4;
 
+/** How many passes past `CONTAINER_PASSES` a layout may take while each
+ *  answers otherwise only inside the containers the pass before answered
+ *  for (`insideOf`): an inline-size container's size is its own whatever
+ *  its queries do inside it, so a chain of them moves down the tree a level
+ *  a pass, as fifty containers each a pixel narrower than the one around it
+ *  do, and stops at its bottom. A cycle answers for an element it answered
+ *  for before, or one around it, and gets no pass past the four. */
+const DESCENDING_PASSES = 256;
+
+/** Whether every element of `inner` is inside one of `outer`'s, in the flat
+ *  tree, and none is one of them. */
+function insideOf(inner: Set<Element>, outer: Set<Element>): boolean {
+  for (const el of inner) {
+    let at = flatParentOf(el);
+    while (at && isElement(at) && !outer.has(at)) at = flatParentOf(at);
+    if (!at || !isElement(at)) return false;
+  }
+  return true;
+}
+
 /** How many widths' sizes a document keeps (`HtmlViewNode._sizeAt`): the
  *  two a frame of a resize asks, and a little slack for a drag that turns
  *  back. */
@@ -6543,6 +6563,9 @@ export class HtmlViewNode extends Node {
     let wasLaidAt = -2;
     // what the passes below move down their floats starts from the top
     beginForward();
+    /** The elements the last pass's container queries answered otherwise
+     *  for (`DESCENDING_PASSES`). */
+    let lastQueried: Set<Element> | null = null;
     for (let pass = 0; ; pass += 1) {
       builtApart = false;
       if (this._stale >= Stale.Boxes || !this._tree) {
@@ -6889,10 +6912,21 @@ export class HtmlViewNode extends Node {
       // the document's least width, which no answer moves: a container's
       // inline size is its own, whatever is in it, and nothing outside one
       // is under its query.
-      let queried =
-        pass < CONTAINER_PASSES && !question
+      let queried: Set<Element> | null =
+        !question &&
+        (pass < CONTAINER_PASSES ||
+          (lastQueried !== null && pass < CONTAINER_PASSES + DESCENDING_PASSES))
           ? this._containersMoved(this._tree)
           : null;
+      // past the four, only where it went on down the tree
+      if (
+        queried &&
+        pass >= CONTAINER_PASSES &&
+        !(lastQueried && insideOf(queried, lastQueried))
+      ) {
+        queried = null;
+      }
+      lastQueried = queried && new Set(queried);
       // and the `content-visibility: auto` elements laid out for the first
       // time, whose relevance to the user is decided from where they came
       // to and laid out again: in the same layout, before anything reads it
