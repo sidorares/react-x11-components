@@ -10930,9 +10930,10 @@ The viewport and each scroll container scrolled away from its start choose an an
 The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
+In a vertical writing mode the block axis runs across the page: a scroll container of one is anchored across, and the viewport by the principal writing mode's, each at the anchor's block-start edge, its right one where the blocks run from the right.
 A snap container keeps what it shows by snapping again instead.
 A scroll container nested in the one anchored is looked into as any box is, and is adjusted first, so the outer one is not moved for what the inner one kept in place.
-Not yet: a document in a vertical writing mode, and the suppression an edit in a `contenteditable` or a text field asks for.
+Not yet: a scroll container inside a vertical writing mode's frame, a vertical document's anchor kept through a change of the window's width, and the suppression an edit in a `contenteditable` or a text field asks for.
 
 **A snap container comes to rest where an area lines up** (CSS Scroll
 Snap 1, `layout/snap.ts`). `scroll-snap-type` makes a scroll container, or
