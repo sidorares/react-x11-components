@@ -36,6 +36,8 @@ import {
 import { isFirstLegend, isFormAssociated } from '../form.js';
 import {
   NON_RENDERED,
+  pragmaSetCount,
+  pragmaSetLanguage,
   ShadowRoot,
   ATTRIBUTE_SPACES,
   anyXmlDocuments,
@@ -13725,9 +13727,11 @@ function noEmptyWords(selector: string): string {
  */
 function pragmaLanguage(root: { children: unknown[] }): string {
   const at = treeGeneration();
-  if (at !== pragmaLanguageAt) {
+  const sets = pragmaSetCount();
+  if (at !== pragmaLanguageAt || sets !== pragmaSetsAt) {
     PRAGMA_LANGUAGE = new WeakMap();
     pragmaLanguageAt = at;
+    pragmaSetsAt = sets;
   }
   let lang = PRAGMA_LANGUAGE.get(root);
   if (lang !== undefined) return lang;
@@ -13753,12 +13757,16 @@ function pragmaLanguage(root: { children: unknown[] }): string {
       if (isTag(child) && !NON_RENDERED.has(child.name)) stack.push(child);
     }
   }
+  // and what a `<meta>` set as it went in, which its going leaves set
+  // (HTML 4.2.5.3, WPT's http-equiv-lang-removal)
+  if (!lang) lang = pragmaSetLanguage(root) ?? '';
   PRAGMA_LANGUAGE.set(root, lang);
   return lang;
 }
 
 let PRAGMA_LANGUAGE = new WeakMap<object, string>();
 let pragmaLanguageAt = -1;
+let pragmaSetsAt = -1;
 
 /**
  * The page's supported colour schemes: the content of the first `<meta

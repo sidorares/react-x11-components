@@ -13,6 +13,8 @@
 // transparency, a gamma), and the frame's `fdAT` data as `IDAT`. That is
 // handed to the decoder the caller has, image-in-browser's.
 
+import { crc32 } from './png-partial.js';
+
 /** One frame of an animated PNG. */
 export interface ApngFrame {
   left: number;
@@ -204,27 +206,6 @@ function stillOf(
   for (const part of parts) chunk('IDAT', part);
   chunk('IEND', new Uint8Array(0));
   return out;
-}
-
-let crcTable: Uint32Array | null = null;
-
-/** PNG's CRC of a chunk's name and data. */
-function crc32(bytes: Uint8Array): number {
-  if (!crcTable) {
-    crcTable = new Uint32Array(256);
-    for (let n = 0; n < 256; n += 1) {
-      let c = n;
-      for (let k = 0; k < 8; k += 1) {
-        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      }
-      crcTable[n] = c >>> 0;
-    }
-  }
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) {
-    c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
 }
 
 function put32(out: Uint8Array, at: number, n: number): void {

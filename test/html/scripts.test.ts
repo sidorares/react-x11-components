@@ -11327,6 +11327,45 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   );
 });
 
+test("the language a content-language meta sets stays the document's once the meta is taken out, until another sets one", async () => {
+  // HTML 4.2.5.3: the pragma-set default language is set as the `<meta>`
+  // goes in, by the parser or a script, and nothing unsets it (WPT's
+  // http-equiv-lang-removal)
+  const doc = await hosted(
+    `<meta id="m" http-equiv="content-language" content="de-DE">
+     <p id="out"></p>
+     <script>
+       const lang = (l) => document.querySelector(':root:lang(' + l + ')') !== null;
+       const meta = (content) => {
+         const m = document.createElement('meta');
+         m.setAttribute('http-equiv', 'content-language');
+         if (content !== undefined) m.setAttribute('content', content);
+         return m;
+       };
+       const r = [];
+       document.getElementById('m').remove();
+       r.push(lang('de-DE'));
+       const fr = meta('fr');
+       document.head.append(fr);
+       fr.remove();
+       r.push(lang('fr'), lang('de-DE'));
+       // one given its content after it went in set nothing as it went in
+       const late = meta();
+       document.head.append(late);
+       late.setAttribute('content', 'es');
+       late.remove();
+       r.push(lang('es'), lang('fr'));
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true true false false true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a label's focus() focuses its control, or itself where it is a focusable area, an inert label's too", async () => {
   // every engine forwards it (crbug.com/242848, WPT's inert-label-focus)
   const doc = await hosted(
@@ -13857,6 +13896,33 @@ test('an attr() reads the attribute in no namespace, and none setAttributeNS put
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'fallback|none',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an attribute in a namespace is found by its local name, and a prefixed name given as a local name finds nothing', async () => {
+  // DOM 4.9: WPT's lang-pseudo-class-in-has-xhtml removes
+  // `(XML_NS, 'xml:lang')`, which names no attribute, and expects the
+  // element's xml:lang to stay. One with no prefix is still found by its name
+  const doc = await hosted(
+    '<p id="out"></p><div id="t"></div><script>' +
+      'var X = "http://www.w3.org/XML/1998/namespace";' +
+      'var t = document.getElementById("t"); var r = [];' +
+      't.setAttributeNS(X, "xml:lang", "kr");' +
+      't.setAttributeNS("http://a.test", "data-w", "a");' +
+      'r.push(t.getAttributeNS(X, "xml:lang"), t.hasAttributeNS(X, "xml:lang"),' +
+      ' t.getAttributeNodeNS(X, "xml:lang"));' +
+      't.removeAttributeNS(X, "xml:lang");' +
+      'r.push(t.getAttributeNS(X, "lang"), t.getAttribute("xml:lang"),' +
+      ' t.getAttributeNS("http://a.test", "data-w"));' +
+      't.removeAttributeNS(X, "lang");' +
+      'r.push(t.hasAttribute("xml:lang"));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|false||kr|kr|a|false',
     doc.logs.join('\n'),
   );
 });
@@ -17410,6 +17476,26 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
     'true|false|true|link|true|true|3|clipPath',
     doc.logs.join('\n'),
   );
+});
+
+test('an anchor with no href has no activation behaviour: a click on one in a summary opens its details', async () => {
+  // as every engine has it (WPT's anchor-without-link); one with an href
+  // is followed, and the details stay as they were
+  const doc = await hosted(
+    `<details id="d"><summary><a id="a">bare</a></summary>text</details>
+     <details id="e"><summary><a><i id="i">inline</i></a></summary>text</details>
+     <details id="f"><summary><a id="l" href="#x">link</a></summary>text</details>
+     <p id="out"></p>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       $('a').click();
+       $('i').click();
+       $('l').click();
+       $('out').textContent = [$('d').open, $('e').open, $('f').open, location.hash].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true false #x', doc.logs.join('\n'));
 });
 
 test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {

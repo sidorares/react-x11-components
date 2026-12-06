@@ -12269,8 +12269,11 @@ export function installDom(
         }
       }
       // the tree keeps no namespace for an attribute with no prefix, so one
-      // of the name is the one a page set with this namespace
-      return held;
+      // of the name is the one a page set with this namespace. One with a
+      // prefix is not: its local name is after the colon, and `xml:lang`
+      // asked for as a local name in the XML namespace is no attribute
+      // (DOM 4.9, WPT's lang-pseudo-class-in-has-xhtml)
+      return held !== null && held.includes(':') ? null : held;
     }
     /** The namespaces `setAttributeNS` gave what the tree keeps none for. */
     declare _attrSpaces: Map<string, string> | undefined;
@@ -17583,6 +17586,16 @@ export function installDom(
     }
     return true;
   };
+  /** An `<a>` or an `<area>`, of HTML, SVG or MathML, with an `href`: what
+   *  has a link's activation behaviour, which one with none does not have,
+   *  as every engine has it, so a click on one goes on to what is around
+   *  it, a `<summary>` (WPT's anchor-without-link). */
+  const isHyperlink = (at: Any): boolean =>
+    (at instanceof HTMLAnchorElement ||
+      at instanceof HTMLAreaElement ||
+      at instanceof SVGAElement ||
+      at instanceof MathMLAnchorElement) &&
+    at.hasAttribute('href');
   /** An element and the elements around it, nearest first: what a click
    *  looks for its activation in, taken before its listeners run. */
   const elementPath = (target: Any): Any[] => {
@@ -26877,6 +26890,11 @@ export function installDom(
       },
     );
     v = v.replace(new RegExp(`${start}\\*(?=[.#:\\u0000])`, 'g'), '$1');
+    // a pseudo-element's name in ASCII's lower case, as CSSOM writes it:
+    // `::-WeBkIt-x` is `::-webkit-x` (WPT's webkit-pseudo-element)
+    v = v.replace(/::[\w-]+/g, (name) =>
+      name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -28319,6 +28337,18 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** Whether the cascade takes a style rule's selectors (`selectorValid`),
+   *  kept by its text, since a sheet's list is read again at each edit. */
+  const selectorTaken = (prelude: string): boolean => {
+    let known = TAKEN_SELECTORS.get(prelude);
+    if (known === undefined) {
+      known = call('selectorValid', prelude) === true;
+      if (TAKEN_SELECTORS.size >= 4096) TAKEN_SELECTORS.clear();
+      TAKEN_SELECTORS.set(prelude, known);
+    }
+    return known;
+  };
+  const TAKEN_SELECTORS = new Map<string, boolean>();
   /** A qualified rule's prelude that starts as a custom property's
    *  declaration does: a dashed name, then a colon (`droppedRule`). */
   const CUSTOM_RULE = /^--(?:[^\s:\\{;]|\\[\s\S])*\s*:/;
@@ -28620,6 +28650,17 @@ export function installDom(
         text[0] !== '@' &&
         text[0] !== ';' &&
         !nestedSelectorValid(preludeOf(text))
+      ) {
+        return;
+      }
+      // and a style rule at the top of a sheet whose selectors the cascade
+      // does not take, as it parses the sheet, is none (CSS Syntax 3,
+      // "consume a qualified rule"): `p:selection {}`, `:-khtml-drag {}`
+      if (
+        !nested &&
+        text[0] !== '@' &&
+        text[0] !== ';' &&
+        !selectorTaken(withoutComments(preludeOf(text)))
       ) {
         return;
       }
@@ -29630,10 +29671,7 @@ export function installDom(
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
-        at instanceof HTMLAnchorElement ||
-        at instanceof HTMLAreaElement ||
-        at instanceof SVGAElement ||
-        at instanceof MathMLAnchorElement,
+        isHyperlink(at),
     );
     const held = holdSubmissions(
       owner instanceof HTMLInputElement || owner instanceof HTMLButtonElement
@@ -29743,21 +29781,10 @@ export function installDom(
           }
           break;
         }
-        if (
-          (at instanceof HTMLAnchorElement ||
-            at instanceof HTMLAreaElement ||
-            at instanceof SVGAElement ||
-            at instanceof MathMLAnchorElement) &&
-          !followLink(at, false)
-        ) {
-          break;
-        }
+        if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
         if (
-          at instanceof HTMLAnchorElement ||
-          at instanceof HTMLAreaElement ||
-          at instanceof SVGAElement ||
-          at instanceof MathMLAnchorElement ||
+          isHyperlink(at) ||
           at instanceof HTMLButtonElement ||
           at instanceof HTMLInputElement
         ) {

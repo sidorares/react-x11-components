@@ -189,6 +189,11 @@ rectangle left, cleared or put back once it has been shown. An APNG that
 breaks its rules — sequence numbers out of order, a frame outside the
 canvas, an `acTL` after the image data, fewer frames than it says — shows
 its default image, as a browser shows it.
+A PNG whose `cICP` chunk names Display P3, a still one or each frame of an
+animated one, is drawn in sRGB from the space it names, each sample clipped
+to sRGB; a `cICP` wins over an `iCCP`, which is not read.
+Not yet: a `cICP` with another transfer, PQ or HLG, which needs a tone
+mapping, or BT.2020's primaries, which is drawn as though it were sRGB.
 
 An image drawn at another size than its own is smoothed, unless
 `image-rendering` says `pixelated` or `crisp-edges`: then each of its pixels
@@ -201,6 +206,9 @@ still arriving: the rows, or for an interlaced image the passes, it reached,
 and the rest transparent. That is a fallback for a PNG core's decoder
 refuses that has no `IEND`, and nothing else: one that is whole and
 refused is a failed image, as in a browser.
+A PNG is read as a browser reads one where core's decoder reads it otherwise:
+a `tRNS` key below 16 bits a sample is compared at the image's bit depth, its
+high bits ignored, and a chunk whose CRC is wrong is read all the same.
 
 A resource may arrive whenever it arrives, with two things to know about
 when:
@@ -7591,7 +7599,9 @@ style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
 The background is cut to the outer shape, or to the inner one under
-`background-clip: padding-box` or `content-box`; outer shadows are cast from
+`background-clip: padding-box` or `content-box`, or to the border's own area
+under `border-area`, the stroke's band or the area between the two shapes,
+past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
 spread below nought, and drawn only outside the shape; inset shadows are cast
 inside the inner shape — a single shape's stroke's inner edge — moved in by
