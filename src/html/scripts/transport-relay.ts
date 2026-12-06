@@ -645,6 +645,17 @@ export class TransportRelay {
     let relayed: RelayedSession | null = null;
     // a seam may fail a session while it is being asked for it
     let ended = false;
+    // and tell of a stream, which is told once there is a session to
+    // adopt it into
+    const early: [WebTransportStreamLike, boolean][] = [];
+    const told = (stream: WebTransportStreamLike, bidirectional: boolean) =>
+      this._tell({
+        kind: 'wt',
+        ev: 'stream',
+        s,
+        st: this._adopt(stream, relayed!),
+        bidirectional,
+      });
     const session = connector.connect(request, {
       ready: (info) =>
         this._tell({
@@ -674,17 +685,13 @@ export class TransportRelay {
           max: relayed ? relayed.session.maxDatagramSize() : 0,
         }),
       stream: (stream, bidirectional) => {
-        if (!relayed) return;
-        this._tell({
-          kind: 'wt',
-          ev: 'stream',
-          s,
-          st: this._adopt(stream, relayed),
-          bidirectional,
-        });
+        if (relayed) told(stream, bidirectional);
+        else early.push([stream, bidirectional]);
       },
     });
     relayed = { session, groups: new Map() };
-    if (!ended) this._sessions.set(s, relayed);
+    if (ended) return;
+    this._sessions.set(s, relayed);
+    for (const [stream, bidirectional] of early) told(stream, bidirectional);
   }
 }

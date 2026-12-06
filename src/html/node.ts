@@ -471,10 +471,11 @@ import {
   invert,
   mapPoint,
   mapRect,
+  multiply,
   outOfPlane,
   transformed,
 } from './css/transform.js';
-import type { Placed } from './css/transform.js';
+import type { Matrix, Placed } from './css/transform.js';
 import { areaAt as imageAreaAt } from './image-map.js';
 import {
   ViewTransitionRun,
@@ -10837,6 +10838,7 @@ export class HtmlViewNode extends Node {
     return {
       fontSize: size,
       box: (svg) => this.elementRect(svg),
+      place: (svg) => this._svgPlace(svg),
       // a path's `d` a rule or its `style` declares, over its attribute:
       // asked of the cascade only where a rule gives a drawing anything
       // (`stylesShapes`) or the path's own `style` may, since a hit test
@@ -11794,6 +11796,65 @@ export class HtmlViewNode extends Node {
   }
 
   /** `elementRect`, in the layout there is — or its first fragment's. */
+  /**
+   * Where an outermost `<svg>`'s drawing is (`SvgMeasure.place`): its
+   * content box's size in user units, and the matrix from its corner to
+   * `elementRect`'s coordinates, through each CSS transform from the box
+   * up, its own among them, as Chromium's `getScreenCTM` composes them
+   * (`placedMatrix`). The border box around it, through no matrix, was the
+   * drawing's corner, and a transformed or padded `<svg>` read where
+   * nothing is drawn. Null where a perspective draws it.
+   */
+  private _svgPlace(
+    element: Element,
+  ): { matrix: Matrix; width: number; height: number } | null {
+    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    if (!found) return null;
+    const box = found.box;
+    const unit = this._scale * box.style.effectiveZoom;
+    let matrix: Matrix = [
+      unit,
+      0,
+      0,
+      unit,
+      box.x + box.borderLeft + box.padLeft,
+      box.y + box.borderTop + box.padTop,
+    ];
+    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+      const placed = placedMatrix(at);
+      if (!placed) continue;
+      if (placed.length !== 6) return null;
+      matrix = multiply(placed, matrix);
+    }
+    const shift = drawnAtViewport(box) ? this._pageShift() : null;
+    const s = this._scale;
+    const [a, b, c, d, e, f] = matrix;
+    return {
+      matrix: [
+        a / s,
+        b / s,
+        c / s,
+        d / s,
+        (e + (shift?.x ?? 0)) / s,
+        (f + (shift?.y ?? 0)) / s,
+      ],
+      width:
+        (box.width -
+          box.borderLeft -
+          box.padLeft -
+          box.borderRight -
+          box.padRight) /
+        unit,
+      height:
+        (box.height -
+          box.borderTop -
+          box.padTop -
+          box.borderBottom -
+          box.padBottom) /
+        unit,
+    };
+  }
+
   private _rectOf(element: Element, first = false): Rect | null {
     const found = this._tree && this._measuredBoxOf(this._tree, element);
     const rect = found ? this._drawnRect(found.tree, found.box, first) : null;
