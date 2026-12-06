@@ -435,6 +435,14 @@ function mediaText(media: readonly (readonly MediaCondition[])[]): string {
       parts.push(`(min-resolution: ${c.minResolution}dppx)`);
     if (c.maxResolution !== undefined)
       parts.push(`(max-resolution: ${c.maxResolution}dppx)`);
+    if (c.minDevice !== undefined)
+      parts.push(`(min-device-width: ${c.minDevice}px)`);
+    if (c.maxDevice !== undefined)
+      parts.push(`(max-device-width: ${c.maxDevice}px)`);
+    if (c.minDeviceHeight !== undefined)
+      parts.push(`(min-device-height: ${c.minDeviceHeight}px)`);
+    if (c.maxDeviceHeight !== undefined)
+      parts.push(`(max-device-height: ${c.maxDeviceHeight}px)`);
     if (c.scheme) parts.push(`(prefers-color-scheme: ${c.scheme})`);
     if (c.motion) parts.push(`(prefers-reduced-motion: ${c.motion})`);
     if (c.scripting) parts.push(`(scripting: ${c.scripting})`);
@@ -5590,6 +5598,10 @@ export class Cascade {
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
+  /** The screen's size in CSS pixels, which `device-width` and its kin are
+   *  answered from: the page's viewport for a frame's document, and null
+   *  for a page's, whose screen is its own viewport. */
+  screen: { width: number; height: number } | null = null;
   /** What the document's Content Security Policy says of a `style`
    *  attribute (`style-src-attr`), where its host holds one: set before a
    *  restyle, as `scripting` is. */
@@ -5924,6 +5936,7 @@ export class Cascade {
         this.scale,
         this.reducedMotion,
         this.scripting,
+        this.screen,
       );
     },
     supports: (condition) => supportsCondition(condition) !== false,
@@ -6266,6 +6279,7 @@ export class Cascade {
       this.scale,
       this.reducedMotion,
       this.scripting,
+      this.screen,
     );
   }
 
@@ -7502,6 +7516,7 @@ export class Cascade {
             this.scale,
             this.reducedMotion,
             this.scripting,
+            this.screen,
           )
         ) {
           continue;
@@ -7593,6 +7608,7 @@ export class Cascade {
         this.scale,
         this.reducedMotion,
         this.scripting,
+        this.screen,
       );
     for (const list of [this._mediaOutsideRules, this._keyframeMedia]) {
       for (const media of list) {
@@ -7749,6 +7765,7 @@ export class Cascade {
         this.scale,
         this.reducedMotion,
         this.scripting,
+        this.screen,
       )
         ? '1'
         : '0';
@@ -7818,6 +7835,7 @@ export class Cascade {
           this.scale,
           this.reducedMotion,
           this.scripting,
+          this.screen,
         )
       ) {
         continue;
@@ -7856,6 +7874,7 @@ export class Cascade {
             this.scale,
             this.reducedMotion,
             this.scripting,
+            this.screen,
           )
         ) {
           continue;
@@ -8628,6 +8647,7 @@ export class Cascade {
         this.scale,
         this.reducedMotion,
         this.scripting,
+        this.screen,
       ) &&
       (!rule.containers || this._containersHold(rule.containers, el, self))
     );
@@ -13127,6 +13147,7 @@ export class Cascade {
             this.scale,
             this.reducedMotion,
             this.scripting,
+            this.screen,
           )
         ) {
           continue;

@@ -39,3 +39,27 @@ test("a frame's sheets are under their media, read as the page sets it", async (
     'rgb(0, 0, 255) 0px / rgb(0, 0, 255) 0px / rgb(0, 128, 0) 0px',
   );
 });
+
+test("a frame's device-width and device-height are the page's screen, not the frame's", async () => {
+  const page = await scriptedPage(
+    '<iframe id="f" style="border:0;width:120px;height:60px"></iframe>' +
+      '<script>var f = document.getElementById("f");' +
+      'var doc = f.contentDocument, win = f.contentWindow;' +
+      'doc.body.innerHTML = "<style id=s>p { color: rgb(0, 128, 0) }</style>' +
+      '<p>x</p>";' +
+      'var p = doc.querySelector("p"), s = doc.getElementById("s");' +
+      'function holds(q) { s.media = q;' +
+      ' return win.getComputedStyle(p).color === "rgb(0, 128, 0)"; }' +
+      'var w = screen.width, h = screen.height;' +
+      'console.log("device " + [' +
+      ' holds("(device-width: " + w + "px)"),' +
+      ' holds("(device-height: " + h + "px)"),' +
+      ' holds("(device-width: 120px)"),' +
+      ' holds("(width: 120px)"),' +
+      ' win.matchMedia("(device-width: " + w + "px)").matches,' +
+      ' w === 120].join(" "));</script>',
+  );
+  // the screen's in a style and in `matchMedia`, the frame's own width
+  // still its viewport's, and the screen no frame's size
+  assert.equal(await page.until('device'), 'true true false true true false');
+});
