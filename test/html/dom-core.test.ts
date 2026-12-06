@@ -770,6 +770,46 @@ test('an element named for a property of Object.prototype is an element like any
   ]);
 });
 
+test('an event constructor and its legacy initializer take what their IDL says, and a report of an exception runs none of its getters', async () => {
+  // HTML 8.1.6.1, 8.1.6.3 and 9.2.1; WPT's document-synthetic-errorevent,
+  // promise-rejection-event-constructor and messageevent-constructor
+  const out = await inPage(
+    `var p = Promise.resolve();
+     var m = new MessageEvent('x', { ports: [] }), before = m.ports;
+     m.initMessageEvent('y', true, false, 'd', 'o', 'i', null, []);
+     // and reporting an exception runs none of its getters
+     var ran = false, seen;
+     addEventListener('error', function (e) { seen = e.error; }, { once: true });
+     var thrown = { get name() { ran = true; }, get message() { ran = true; },
+       get stack() { ran = true; } };
+     reportError(thrown);
+     return [new ErrorEvent('e').error === undefined, ran, seen === thrown,
+       new ErrorEvent('e', { error: null }).error === null,
+       ${name("new PromiseRejectionEvent('r', {})")},
+       new PromiseRejectionEvent('r', { promise: p }).promise === p,
+       ${name("new MessageEvent('x', { ports: null })")},
+       Object.isFrozen(before), m.ports !== before, m.ports === m.ports,
+       [m.type, m.bubbles, m.data, m.origin, m.lastEventId].join(),
+       MessageEvent.prototype.initMessageEvent.length,
+       ${name("m.initMessageEvent('z', false, false, null, '', '', null, null)")}];`,
+  );
+  assert.deepEqual(out, [
+    true,
+    false,
+    true,
+    true,
+    'TypeError',
+    true,
+    'TypeError',
+    true,
+    true,
+    true,
+    'y,true,d,o,i',
+    1,
+    'TypeError',
+  ]);
+});
+
 test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fragment', async () => {
   // HTML 8.5; WPT domparsing/outerhtml-0*, insert-adjacent-parent-errors
   const out = await inPage(
