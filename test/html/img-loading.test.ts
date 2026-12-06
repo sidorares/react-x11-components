@@ -302,6 +302,45 @@ test('an image button a script makes fetches its src and hears load or error, as
   assert.ok(page.asked.includes('a.png'));
 });
 
+test('an SVG <image> asks for what its href names and hears load or error, in a drawing and out of the document', async () => {
+  // SVG 2, 12.3 and 15.9: an <image> fetches its href, or its xlink:href,
+  // and fires load or error at itself as an <img> does. None was asked
+  // for, so WPT's image-load-error-events timed out, and every reftest
+  // that waits on an <image>'s onload drew what it had before
+  const page = await show(
+    '<svg><image id="i" href="a.png" onload="log(\'markup\')"/></svg>' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var ns = "http://www.w3.org/2000/svg";' +
+      '  var b = document.createElementNS(ns, "image");' +
+      '  b.onload = function () {' +
+      '    log("detached");' +
+      '    var c = document.createElementNS(ns, "image");' +
+      '    document.querySelector("svg").appendChild(c);' +
+      '    c.onerror = function () {' +
+      '      log("error");' +
+      '      var i = document.getElementById("i");' +
+      '      i.onload = function () { log("again"); };' +
+      '      i.setAttribute("href", "c.png");' +
+      '    };' +
+      '    c.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href",' +
+      '      "none.png");' +
+      '  };' +
+      '  b.setAttribute("href", "b.png");' +
+      '});</script>',
+    { 'a.png': RED_PNG, 'b.png': RED_PNG, 'c.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    'markup',
+    'detached',
+    'error',
+    'again',
+  ]);
+  assert.deepEqual(
+    page.asked.filter((f) => f.endsWith('.png')),
+    ['a.png', 'b.png', 'none.png', 'c.png'],
+  );
+});
+
 test("an image's crossorigin or referrerpolicy set to another value of the state it is in loads nothing again", async () => {
   // HTML 4.8.4.3.8's relevant mutations are of those two's states: once
   // `referrerPolicy` reflected its attribute, every set of it loaded the

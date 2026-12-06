@@ -12269,8 +12269,11 @@ export function installDom(
         }
       }
       // the tree keeps no namespace for an attribute with no prefix, so one
-      // of the name is the one a page set with this namespace
-      return held;
+      // of the name is the one a page set with this namespace. One with a
+      // prefix is not: its local name is after the colon, and `xml:lang`
+      // asked for as a local name in the XML namespace is no attribute
+      // (DOM 4.9, WPT's lang-pseudo-class-in-has-xhtml)
+      return held !== null && held.includes(':') ? null : held;
     }
     /** The namespaces `setAttributeNS` gave what the tree keeps none for. */
     declare _attrSpaces: Map<string, string> | undefined;
@@ -17583,6 +17586,16 @@ export function installDom(
     }
     return true;
   };
+  /** An `<a>` or an `<area>`, of HTML, SVG or MathML, with an `href`: what
+   *  has a link's activation behaviour, which one with none does not have,
+   *  as every engine has it, so a click on one goes on to what is around
+   *  it, a `<summary>` (WPT's anchor-without-link). */
+  const isHyperlink = (at: Any): boolean =>
+    (at instanceof HTMLAnchorElement ||
+      at instanceof HTMLAreaElement ||
+      at instanceof SVGAElement ||
+      at instanceof MathMLAnchorElement) &&
+    at.hasAttribute('href');
   /** An element and the elements around it, nearest first: what a click
    *  looks for its activation in, taken before its listeners run. */
   const elementPath = (target: Any): Any[] => {
@@ -26877,6 +26890,11 @@ export function installDom(
       },
     );
     v = v.replace(new RegExp(`${start}\\*(?=[.#:\\u0000])`, 'g'), '$1');
+    // a pseudo-element's name in ASCII's lower case, as CSSOM writes it:
+    // `::-WeBkIt-x` is `::-webkit-x` (WPT's webkit-pseudo-element)
+    v = v.replace(/::[\w-]+/g, (name) =>
+      name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -28319,9 +28337,44 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** Whether the cascade takes a style rule's selectors (`selectorValid`),
+   *  kept by its text, since a sheet's list is read again at each edit. */
+  const selectorTaken = (prelude: string): boolean => {
+    let known = TAKEN_SELECTORS.get(prelude);
+    if (known === undefined) {
+      known = call('selectorValid', prelude) === true;
+      if (TAKEN_SELECTORS.size >= 4096) TAKEN_SELECTORS.clear();
+      TAKEN_SELECTORS.set(prelude, known);
+    }
+    return known;
+  };
+  const TAKEN_SELECTORS = new Map<string, boolean>();
   /** A qualified rule's prelude that starts as a custom property's
    *  declaration does: a dashed name, then a colon (`droppedRule`). */
   const CUSTOM_RULE = /^--(?:[^\s:\\{;]|\\[\s\S])*\s*:/;
+  /** Whether a qualified rule's prelude holds a `}` outside a bracket, a
+   *  string and a comment, which no selector can: a `}` at the top of a
+   *  sheet that closes no block is the prelude's (`cssRulesOf`, CSS Syntax
+   *  3, "consume a qualified rule"), so `} b {}` is no rule. */
+  const strayClose = (prelude: string): boolean => {
+    if (!prelude.includes('}')) return false;
+    const text = withoutComments(prelude);
+    let depth = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (c === '\\') i += 1;
+      else if (c === '"' || c === "'") {
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        i = end;
+      } else if (c === '(' || c === '[') depth += 1;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (c === '}' && depth === 0) return true;
+    }
+    return false;
+  };
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
@@ -28332,6 +28385,7 @@ export function installDom(
     // with its block and is nothing (CSS Syntax 3, "consume a qualified
     // rule"), where nesting would read it as the declaration it looks like
     CUSTOM_RULE.test(text) ||
+    (text[0] !== '@' && text[0] !== ';' && strayClose(preludeOf(text))) ||
     // an `@import` imports a URL (CSS Cascade 5, 6.4)
     (/^@import(?![\w-])/i.test(text) &&
       !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
@@ -28623,6 +28677,17 @@ export function installDom(
       ) {
         return;
       }
+      // and a style rule at the top of a sheet whose selectors the cascade
+      // does not take, as it parses the sheet, is none (CSS Syntax 3,
+      // "consume a qualified rule"): `p:selection {}`, `:-khtml-drag {}`
+      if (
+        !nested &&
+        text[0] !== '@' &&
+        text[0] !== ';' &&
+        !selectorTaken(withoutComments(preludeOf(text)))
+      ) {
+        return;
+      }
       const kind = ruleKind(text);
       if (kind === 'import') {
         if (nested || past !== 'start') return;
@@ -28877,7 +28942,8 @@ export function installDom(
       if (
         /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
           text,
-        )
+        ) ||
+        (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
       }
@@ -29630,10 +29696,7 @@ export function installDom(
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
-        at instanceof HTMLAnchorElement ||
-        at instanceof HTMLAreaElement ||
-        at instanceof SVGAElement ||
-        at instanceof MathMLAnchorElement,
+        isHyperlink(at),
     );
     const held = holdSubmissions(
       owner instanceof HTMLInputElement || owner instanceof HTMLButtonElement
@@ -29743,21 +29806,10 @@ export function installDom(
           }
           break;
         }
-        if (
-          (at instanceof HTMLAnchorElement ||
-            at instanceof HTMLAreaElement ||
-            at instanceof SVGAElement ||
-            at instanceof MathMLAnchorElement) &&
-          !followLink(at, false)
-        ) {
-          break;
-        }
+        if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
         if (
-          at instanceof HTMLAnchorElement ||
-          at instanceof HTMLAreaElement ||
-          at instanceof SVGAElement ||
-          at instanceof MathMLAnchorElement ||
+          isHyperlink(at) ||
           at instanceof HTMLButtonElement ||
           at instanceof HTMLInputElement
         ) {
@@ -59647,6 +59699,7 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      svgLoaded();
       loadEnded(
         navigationTimingOf(document, String(call('location')), pageArrival()),
         now(),
@@ -59660,6 +59713,29 @@ export function installDom(
     }
     return true;
   });
+  /**
+   * Each outermost `<svg>` of the document hears its own `load` (SVG 2,
+   * 15.2), as Chromium dispatches it to them as the document closes, after
+   * the window's (`DispatchSVGLoadEventToOutermostSVGElements`): an `onload`
+   * on an inline `<svg>` or on an SVG document's root is the element's, and
+   * every test that waited on one waited for good. One in a
+   * `<foreignObject>` is outermost too.
+   */
+  const svgLoaded = (): void => {
+    for (const svg of wrapAll(call('query', document._id, 'svg', true))) {
+      if (!(svg instanceof SVGSVGElement)) continue;
+      const up = svg.parentElement;
+      if (
+        up instanceof SVGElement &&
+        !(up instanceof SVGForeignObjectElement)
+      ) {
+        continue;
+      }
+      const loaded = new Event('load');
+      loaded.isTrusted = true;
+      dispatch(svg, loaded);
+    }
+  };
   // a frame's document shown, once the page heard its frame's `load`
   entry('__shown', () => {
     pageShown();

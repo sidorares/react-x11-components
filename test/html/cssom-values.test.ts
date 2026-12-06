@@ -174,6 +174,32 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
   ]);
 });
 
+test('a } at the top of a sheet that closes no block is the next rule’s prelude, and no rule ends at it', async () => {
+  // CSS Syntax 3, "consume an at-rule" and "consume a qualified rule" when
+  // not nested: WPT's at-scope-parsing holds `@scope }{}` to be no rule
+  const out = await inPage(
+    '<style id="s"></style>',
+    `var st = document.getElementById('s'), r = [];
+     function list() {
+       return [].map.call(st.sheet.cssRules, function (x) {
+         return x.selectorText || x.cssText.split(' ')[0];
+       }).join(',');
+     }
+     st.textContent = '@scope }{}';
+     r.push(st.sheet.cssRules.length);
+     st.textContent = 'a {} } b { color: red } c {}';
+     r.push(list());
+     st.textContent = '@media screen { a {} } } b {} c {}';
+     r.push(list());
+     st.textContent = 'a[x="}"] {} :is(}) {}';
+     r.push(st.sheet.cssRules.length);
+     try { st.sheet.insertRule('} b {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [0, 'a,c', '@media,c', 2, 'SyntaxError']);
+});
+
 test('a sheet the document adopts styles it in the task that adopted it', async () => {
   const out = await inPage(
     '<span id="g">x</span>',
@@ -594,6 +620,40 @@ test('a list of rules is what CSS Syntax makes of it: no --> before a rule, no r
      return r;`,
   );
   assert.deepEqual(out, ['--foo', '.a', '.b', '.c', '& .e']);
+});
+
+test('a selector the cascade does not take makes no rule, and a ::-webkit- pseudo-element is one that matches nothing', async () => {
+  // WPT's invalid-pseudos, webkit-pseudo-element and css3-modsel-177a: a
+  // name with a vendor's prefix was a pseudo whatever it named, and
+  // neither cssRules nor insertRule asked whether a selector was one
+  const out = await inPage(
+    '<style id="s">p:selection { color: red } :-khtml-drag { color: red }' +
+      ' span::-WeBkIt-x, #t { color: rgb(0, 255, 0) } ::-webkitfoo, #t { color: red }' +
+      '</style><div id="t"></div>',
+    `var sheet = document.getElementById('s').sheet;
+     var r = [sheet.cssRules.length, sheet.cssRules[0].selectorText,
+       getComputedStyle(document.getElementById('t')).color];
+     ['::-apple-attachment-controls-container {}', ':-webkit-full-screen-ancestor {}',
+      '::part(p)::target-text {}', 'input::-webkit-inner-spin-button {}'].forEach(function (text) {
+       try { sheet.insertRule(text, sheet.cssRules.length); r.push('in'); }
+       catch (e) { r.push(e.name); }
+     });
+     r.push(String(document.querySelector('span::-webkit-x:hover')));
+     try { document.querySelector('span::-webkit-x::before'); r.push('found'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    1,
+    'span::-webkit-x, #t',
+    'rgb(0, 255, 0)',
+    'SyntaxError',
+    'SyntaxError',
+    'in',
+    'in',
+    'null',
+    'SyntaxError',
+  ]);
 });
 
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {

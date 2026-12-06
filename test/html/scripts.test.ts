@@ -23,6 +23,7 @@ import { ThemeProvider, createVideoFrames, useApp } from 'react-x11';
 import {
   XK_BACKSPACE,
   XK_DELETE,
+  XK_DOWN,
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
@@ -11291,6 +11292,50 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
 });
 
+test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
+  // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
+  // from react-x11 3.9.0: before, a page heard nothing of either, and its
+  // activeElement stayed where a script had put it (WPT's
+  // radio-focused-and-scrolled-into-view, radio-focus-navigation-disabled)
+  const doc = await hosted(
+    `<input type="checkbox" id="c">
+     <input type="radio" name="g" id="a" disabled checked>
+     <input type="radio" name="g" id="b">
+     <input type="radio" name="g" id="d">
+     <p id="out"></p><script>
+       const r = [];
+       for (const t of ['focus', 'blur']) {
+         document.addEventListener(t, (e) => r.push(t + ':' + e.target.id), true);
+       }
+       document.getElementById('c').focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat(document.activeElement.id).join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus:c c', doc.logs.join('\n'));
+  // Tab to the group's stop, past its checked radio, which is disabled
+  await userEvent.key(XK_TAB);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(
+    doc.text('out'),
+    'focus:c blur:c focus:b b',
+    doc.logs.join('\n'),
+  );
+  await userEvent.key(XK_DOWN);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(
+    doc.text('out'),
+    'focus:c blur:c focus:b blur:b focus:d d',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
@@ -11323,6 +11368,45 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   assert.equal(
     doc.text('out'),
     '<b>one</b>|true|two|1|true|two|three|changed',
+    doc.logs.join('\n'),
+  );
+});
+
+test("the language a content-language meta sets stays the document's once the meta is taken out, until another sets one", async () => {
+  // HTML 4.2.5.3: the pragma-set default language is set as the `<meta>`
+  // goes in, by the parser or a script, and nothing unsets it (WPT's
+  // http-equiv-lang-removal)
+  const doc = await hosted(
+    `<meta id="m" http-equiv="content-language" content="de-DE">
+     <p id="out"></p>
+     <script>
+       const lang = (l) => document.querySelector(':root:lang(' + l + ')') !== null;
+       const meta = (content) => {
+         const m = document.createElement('meta');
+         m.setAttribute('http-equiv', 'content-language');
+         if (content !== undefined) m.setAttribute('content', content);
+         return m;
+       };
+       const r = [];
+       document.getElementById('m').remove();
+       r.push(lang('de-DE'));
+       const fr = meta('fr');
+       document.head.append(fr);
+       fr.remove();
+       r.push(lang('fr'), lang('de-DE'));
+       // one given its content after it went in set nothing as it went in
+       const late = meta();
+       document.head.append(late);
+       late.setAttribute('content', 'es');
+       late.remove();
+       r.push(lang('es'), lang('fr'));
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true true false false true',
     doc.logs.join('\n'),
   );
 });
@@ -13888,6 +13972,30 @@ test('a change in a shadow tree restyles the host whose :host:has() reads it', a
   );
 });
 
+test('a sheet of 131,072 rules a script writes styles the document, where it overflowed the stack and left it blank', async () => {
+  // WPT's tons-of-declarations-crash: the rules a sheet adds were spread
+  // into one call (`addedRules`)
+  const doc = await hosted(
+    '<style id="s"></style><p id="out"></p><input id="t"><script>' +
+      'requestAnimationFrame(function () {' +
+      ' document.getElementById("s").textContent =' +
+      ' "input { color: rgb(0, 128, 0) }".repeat(2 << 16);' +
+      ' requestAnimationFrame(function () {' +
+      '  document.getElementById("out").textContent =' +
+      '  getComputedStyle(document.getElementById("t")).color; }); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+  assert.ok(
+    !doc.logs.some((line) => /call stack/.test(line)),
+    doc.logs.join('\n'),
+  );
+});
+
 test('an attr() reads the attribute in no namespace, and none setAttributeNS put in one, whatever it was set over', async () => {
   // CSS Values 5, 7.7: WPT's attr-null-namespace. One a script set in a
   // namespace and with no prefix is kept under its bare name, and an attr()
@@ -13910,6 +14018,33 @@ test('an attr() reads the attribute in no namespace, and none setAttributeNS put
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'fallback|none',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an attribute in a namespace is found by its local name, and a prefixed name given as a local name finds nothing', async () => {
+  // DOM 4.9: WPT's lang-pseudo-class-in-has-xhtml removes
+  // `(XML_NS, 'xml:lang')`, which names no attribute, and expects the
+  // element's xml:lang to stay. One with no prefix is still found by its name
+  const doc = await hosted(
+    '<p id="out"></p><div id="t"></div><script>' +
+      'var X = "http://www.w3.org/XML/1998/namespace";' +
+      'var t = document.getElementById("t"); var r = [];' +
+      't.setAttributeNS(X, "xml:lang", "kr");' +
+      't.setAttributeNS("http://a.test", "data-w", "a");' +
+      'r.push(t.getAttributeNS(X, "xml:lang"), t.hasAttributeNS(X, "xml:lang"),' +
+      ' t.getAttributeNodeNS(X, "xml:lang"));' +
+      't.removeAttributeNS(X, "xml:lang");' +
+      'r.push(t.getAttributeNS(X, "lang"), t.getAttribute("xml:lang"),' +
+      ' t.getAttributeNS("http://a.test", "data-w"));' +
+      't.removeAttributeNS(X, "lang");' +
+      'r.push(t.hasAttribute("xml:lang"));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|false||kr|kr|a|false',
     doc.logs.join('\n'),
   );
 });
@@ -17463,6 +17598,26 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
     'true|false|true|link|true|true|3|clipPath',
     doc.logs.join('\n'),
   );
+});
+
+test('an anchor with no href has no activation behaviour: a click on one in a summary opens its details', async () => {
+  // as every engine has it (WPT's anchor-without-link); one with an href
+  // is followed, and the details stay as they were
+  const doc = await hosted(
+    `<details id="d"><summary><a id="a">bare</a></summary>text</details>
+     <details id="e"><summary><a><i id="i">inline</i></a></summary>text</details>
+     <details id="f"><summary><a id="l" href="#x">link</a></summary>text</details>
+     <p id="out"></p>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       $('a').click();
+       $('i').click();
+       $('l').click();
+       $('out').textContent = [$('d').open, $('e').open, $('f').open, location.hash].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true false #x', doc.logs.join('\n'));
 });
 
 test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {

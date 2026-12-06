@@ -594,6 +594,55 @@ test('a stacking context is a group what blends in it meets, a turned one too', 
   await at(10, 50, '#7f7f80', 'at the root it meets the body’s grey');
 });
 
+test("a background's layers blend with the layers under them and its colour, and with nothing behind the box", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // CSS Compositing 1, 6: `background-blend-mode` was read and drawn as
+  // `normal`. Each layer blends with what is under it in the background,
+  // in an isolated group, so a layer over a page's red meets nothing there
+  const solid = (c: string) => `linear-gradient(${c},${c})`;
+  const box = (style: string) =>
+    `<div style="width:40px;height:20px;${style}"></div>`;
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<body style="margin:0;background:#ff0000">' +
+          box(
+            `background:${solid('#00ff00')},#0000ff;background-blend-mode:lighten`,
+          ) +
+          box(
+            `background-image:${solid('#00ff00')};background-blend-mode:multiply`,
+          ) +
+          // the top layer over the left half alone, each layer its mode
+          box(
+            `background:${solid('#ffffff')} 0 0/50% 100% no-repeat,` +
+              `${solid('#0080ff')},#ffff00;` +
+              'background-blend-mode:difference,normal',
+          ) +
+          // a layer clipped to the border's area blends there alone
+          box(
+            `border:5px solid transparent;box-sizing:border-box;` +
+              `background:${solid('#00ff00')} border-area,#0000ff;` +
+              'background-blend-mode:lighten',
+          ) +
+          '</body>',
+        partial: false,
+      }),
+    ),
+    { width: 240, height: 120, fonts: FONTS },
+  );
+  const at = (x: number, y: number, want: string, message: string) =>
+    expectPixel(result.ctx, x, y, want, { tolerance: 2, message });
+  await at(10, 10, '#00ffff', 'lime lightens blue to cyan');
+  await at(10, 30, '#00ff00', 'over nothing of its own, itself, and not red');
+  await at(10, 50, '#ff7f00', 'white and the blue under it, their difference');
+  await at(30, 50, '#0080ff', 'the blue where the white is not');
+  await at(2, 70, '#00ffff', 'in the border, over the blue');
+  await at(20, 70, '#0000ff', 'and inside it, the blue');
+});
+
 test('the root element group holds the canvas and not the ground it is drawn on', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 1, 9.1.1: what blends at the root meets the canvas's

@@ -2072,6 +2072,45 @@ metric(
 );
 
 metric(
+  "a drawing's <image> draws its picture, fitted as its preserveAspectRatio says",
+  async () => {
+    // SVG 2, 12.3: `SvgView` draws no `<image>`, and every one in a drawing
+    // drew nothing. The copy stands an object for it, which the document
+    // draws the picture into: fitted into its rectangle (12.3.2), an `auto`
+    // length the picture's own (12.3.1), cut to the rectangle by a `slice`
+    // (WPT's svg/embedded/image-*)
+    const wide = solidPng(10, 5, [0, 0, 255]);
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="120" height="20">' +
+        '<image width="20" height="20" href="wide.png"/>' +
+        '<image x="30" width="20" href="wide.png"/>' +
+        '<image x="60" width="20" height="20" preserveAspectRatio="none"' +
+        ' href="wide.png"/>' +
+        '<image x="90" width="20" height="20"' +
+        ' preserveAspectRatio="xMinYMin slice" xlink:href="wide.png"/>' +
+        '</svg>',
+      { 'wide.png': wide },
+      130,
+    );
+    await act();
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 2, '#ffffff', { message: 'met: above' });
+    await expectPixel(ctx, 10, 10, '#0000ff', { message: 'met: centred' });
+    await expectPixel(ctx, 40, 5, '#0000ff', { message: 'auto height' });
+    await expectPixel(ctx, 40, 15, '#ffffff', {
+      message: "as tall as the picture's ratio makes it",
+    });
+    await expectPixel(ctx, 70, 18, '#0000ff', { message: 'stretched' });
+    await expectPixel(ctx, 100, 18, '#0000ff', { message: 'sliced' });
+    await expectPixel(ctx, 115, 10, '#ffffff', {
+      message: 'and cut to its rectangle',
+    });
+  },
+);
+
+metric(
   "a group's stroke-box is what it holds with their strokes, through their transforms",
   async () => {
     // SVG 2, 8.10: a container's stroke bounding box is the union of what

@@ -55,7 +55,7 @@ export interface Speculated {
   /**
    * A stand-in for the element: its name and attributes as the markup has
    * them, HTML's — of what a drawing or a formula holds, only a drawing's
-   * `<script>` is asked for here, which says it is SVG's —
+   * `<script>` and `<image>` are asked for here, which say they are SVG's —
    * and, for an `<img>` in a `<picture>`, in a stand-in for the picture,
    * after the `<source>`s before it, which is what it chooses among.
    */
@@ -267,15 +267,15 @@ class SpeculativeParser extends Parser {
     }
     if (this._priming || this._halted || this._inert) return;
     if (html) this._found(name, attribs, parent, entry);
-    else if (around === IN_SVG && name === 'script') {
+    else if (around === IN_SVG && (name === 'script' || name === 'image')) {
       // a drawing's names its source in `href`, or `xlink:href`, and a
-      // `src` is none of its (`scriptUrlOf`)
+      // `src` is none of its (`scriptUrlOf`, `imageUrlOf`)
       if (attribs.href === undefined && attribs['xlink:href'] === undefined) {
         return;
       }
-      const script = new Element(name, attribs);
-      script.namespace = SVG_NS;
-      this._ask(script);
+      const made = new Element(name, attribs);
+      made.namespace = SVG_NS;
+      this._ask(made);
     }
   }
 

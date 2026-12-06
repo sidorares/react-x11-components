@@ -36,6 +36,9 @@ import {
 import { isFirstLegend, isFormAssociated } from '../form.js';
 import {
   NON_RENDERED,
+  isForeign,
+  pragmaSetCount,
+  pragmaSetLanguage,
   ShadowRoot,
   ATTRIBUTE_SPACES,
   anyXmlDocuments,
@@ -5869,6 +5872,11 @@ export class Cascade {
    *  as it takes a presentational attribute: under any rule that sets its
    *  `color-scheme`. Set by the box builder from the document. */
   pageColorScheme: string | null = null;
+  /** The scheme `pageColorScheme` came to, by what it was (`_pageScheme`). */
+  private _pageSchemeKept: {
+    of: string;
+    scheme: 'light' | 'dark' | undefined;
+  } | null = null;
   /** The element whose `width` and `height` size an `<img>`: its
    *  dimension attribute source (HTML 15.4.3), which is the `<source>` its
    *  `<picture>` chose where that has either (`ImageSources`), and the
@@ -10303,6 +10311,21 @@ export class Cascade {
     return typeof len === 'number' ? len : null;
   }
 
+  /** The scheme the page's supported colour schemes come to, which
+   *  `color-scheme: normal` uses where the page says some, or undefined
+   *  (`ApplyContext.pageScheme`). */
+  private _pageScheme(): 'light' | 'dark' | undefined {
+    const of = this.pageColorScheme;
+    if (!of) return undefined;
+    const kept = this._pageSchemeKept;
+    if (kept?.of === of) return kept.scheme;
+    const scheme =
+      usedColorScheme(of, this.look.colorScheme, this.initial.colorScheme) ??
+      undefined;
+    this._pageSchemeKept = { of, scheme };
+    return scheme;
+  }
+
   /** The x-height of a style's font: the font's own, asked once per face,
    *  or half an em. */
   private _exOf(style: FaceSource): number {
@@ -11313,6 +11336,7 @@ export class Cascade {
       ric: () => this._rootFace(this._icIn(rootStyle, rootStyle) * rootZoom),
       focusRing: this.look.focusRing,
       paletteScheme: this.look.colorScheme,
+      pageScheme: this._pageScheme(),
       systemColors: this._systemColors,
     };
     // The writing mode and the direction first, where a sheet declares a
@@ -13801,9 +13825,11 @@ function noEmptyWords(selector: string): string {
  */
 function pragmaLanguage(root: { children: unknown[] }): string {
   const at = treeGeneration();
-  if (at !== pragmaLanguageAt) {
+  const sets = pragmaSetCount();
+  if (at !== pragmaLanguageAt || sets !== pragmaSetsAt) {
     PRAGMA_LANGUAGE = new WeakMap();
     pragmaLanguageAt = at;
+    pragmaSetsAt = sets;
   }
   let lang = PRAGMA_LANGUAGE.get(root);
   if (lang !== undefined) return lang;
@@ -13829,35 +13855,43 @@ function pragmaLanguage(root: { children: unknown[] }): string {
       if (isTag(child) && !NON_RENDERED.has(child.name)) stack.push(child);
     }
   }
+  // and what a `<meta>` set as it went in, which its going leaves set
+  // (HTML 4.2.5.3, WPT's http-equiv-lang-removal)
+  if (!lang) lang = pragmaSetLanguage(root) ?? '';
   PRAGMA_LANGUAGE.set(root, lang);
   return lang;
 }
 
 let PRAGMA_LANGUAGE = new WeakMap<object, string>();
 let pragmaLanguageAt = -1;
+let pragmaSetsAt = -1;
 
 /**
  * The page's supported colour schemes: the content of the first `<meta
- * name="color-scheme">` that is a `color-scheme` value (HTML 4.2.5.4), or
- * null. Looked for where a `<meta>` is, at the top of a fragment and in
- * the `<html>` and its `<head>`, and not through the body.
+ * name="color-scheme">` in tree order that is a `color-scheme` value (HTML
+ * 4.2.5.4), or null. One in the body counts, as in every engine (WPT's
+ * meta-color-scheme-single-value-in-body), and one in a `<template>`,
+ * whose content is no part of the document, does not.
  */
 export function metaColorScheme(root: { children: unknown[] }): string | null {
-  const stack: { children: unknown[] }[] = [root];
+  const stack: unknown[] = [];
+  for (let i = root.children.length - 1; i >= 0; i -= 1) {
+    stack.push(root.children[i]);
+  }
   while (stack.length) {
-    const node = stack.pop()!;
-    for (const child of node.children) {
-      if (!isTag(child as Element)) continue;
-      const el = child as Element;
-      if (el.name === 'meta') {
-        const name = el.attribs.name?.trim().toLowerCase();
-        const content = el.attribs.content?.trim();
-        if (name === 'color-scheme' && content && usedColorScheme(content)) {
-          return content;
-        }
-      } else if (el.name === 'html' || el.name === 'head') {
-        stack.push(el);
+    const el = stack.pop() as Element;
+    if (!isTag(el) || NON_RENDERED.has(el.name)) continue;
+    if (el.name === 'meta' && !isForeign(el)) {
+      const name = el.attribs.name?.trim().toLowerCase();
+      const content = el.attribs.content?.trim();
+      if (name === 'color-scheme' && content && usedColorScheme(content)) {
+        return content;
       }
+      continue;
+    }
+    // in tree order: the first child is taken next
+    for (let i = el.children.length - 1; i >= 0; i -= 1) {
+      stack.push(el.children[i]);
     }
   }
   return null;

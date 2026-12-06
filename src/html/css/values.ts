@@ -204,6 +204,10 @@ export interface UnitContext {
    *  `color-scheme` that names it takes (`usedColorScheme`); `initial`'s,
    *  which is `normal`'s, where it is missing. */
   paletteScheme?: 'light' | 'dark';
+  /** The scheme the page's supported colour schemes come to, its `<meta
+   *  name="color-scheme">`'s (HTML 4.2.5.4), which `normal` uses where the
+   *  page has one; `initial`'s where it is missing. */
+  pageScheme?: 'light' | 'dark';
   /** Each system colour as the `light-dark()` it is, the palette's in the
    *  palette's scheme (`systemColorTable`); Chrome's where it is missing. */
   systemColors?: Map<string, string>;
