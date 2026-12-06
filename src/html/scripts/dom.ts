@@ -35925,9 +35925,23 @@ export function installDom(
     const delimiter = `--${boundary}`;
     let at = text.indexOf(delimiter);
     if (at < 0) throw fail();
+    // a delimiter's line may end in transport padding, space and tab, and
+    // the close delimiter's is followed by its line's end or by nothing
+    // (RFC 2046, 5.1.1), as Chrome reads both: WPT's response-form-data
+    const padding = (from: number): number => {
+      while (text[from] === ' ' || text[from] === '\t') from += 1;
+      return from;
+    };
     for (;;) {
       at += delimiter.length;
-      if (text.startsWith('--', at)) break;
+      if (text.startsWith('--', at)) {
+        const after = padding(at + 2);
+        if (after < text.length && !text.startsWith('\r\n', after)) {
+          throw fail();
+        }
+        break;
+      }
+      at = padding(at);
       if (!text.startsWith('\r\n', at)) throw fail();
       at += 2;
       const headEnd = text.indexOf('\r\n\r\n', at);
@@ -35943,9 +35957,13 @@ export function installDom(
         const key = line.slice(0, colon).trim().toLowerCase();
         const value = line.slice(colon + 1).trim();
         if (key === 'content-disposition') {
+          // quoted or not: `name=file` as much as `name="file"`
           const param = (p: string): string | null => {
-            const found = new RegExp(`;\\s*${p}="([^"]*)"`, 'i').exec(value);
-            return found ? found[1] : null;
+            const found = new RegExp(
+              `;\\s*${p}\\s*=\\s*(?:"([^"]*)"|([^;\\s]*))`,
+              'i',
+            ).exec(value);
+            return found ? (found[1] ?? found[2]) : null;
           };
           name = param('name');
           filename = param('filename');
@@ -35953,9 +35971,20 @@ export function installDom(
       }
       if (name === null) throw fail();
       const content = bytes.subarray(headEnd + 4, next);
+      // a file's type is `text/plain` where its part says none, and a
+      // string is UTF-8 decoded without taking a byte order mark off (HTML,
+      // "multipart/form-data parser")
       if (filename !== null) {
-        form.append(name, new File([content], filename, { type: partType }));
-      } else form.append(name, new TextDecoder().decode(content));
+        form.append(
+          name,
+          new File([content], filename, { type: partType || 'text/plain' }),
+        );
+      } else {
+        form.append(
+          name,
+          new TextDecoder('utf-8', { ignoreBOM: true }).decode(content),
+        );
+      }
       at = next + 2;
     }
     return form;
