@@ -79,6 +79,7 @@ import {
 } from './content.js';
 import type { ContentItem, CounterChange } from './content.js';
 import {
+  lengthIn,
   parseAngle,
   parseRotate,
   parseScale,
@@ -4417,7 +4418,7 @@ export function applyDeclaration(
       return;
     }
     case 'zoom': {
-      const z = parseZoom(value);
+      const z = parseZoom(value, lengthIn(ctx));
       if (z !== null) style.zoom = z;
       return;
     }
@@ -4730,7 +4731,8 @@ export function applyDeclaration(
       if (v === 'auto') style.zIndex = AUTO;
       else if (/^[+-]?\d+$/.test(v)) style.zIndex = Number(v);
       else if (/^[a-z-]+\(/.test(v)) {
-        const n = parseNumber(v);
+        // a length in it the element's: `calc(10em / 1rem)`
+        const n = mathNumberIn(v, ctx);
         if (n !== null) style.zIndex = Math.floor(n + 0.5);
       }
       return;

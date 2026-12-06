@@ -23,7 +23,8 @@ import {
   offsetComposed,
   offsetLonghands,
 } from './passive-properties.js';
-import { parseTransform, webkitLengths } from './transform.js';
+import { lengthIn, parseTransform, webkitLengths } from './transform.js';
+import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import { borderImageTakes, cascadeTakes, maskShorthandTakes } from './style.js';
 import {
@@ -813,6 +814,11 @@ export function specifiedValue(
   if (name === 'zoom') {
     const word = value.trim().toLowerCase();
     if (CSS_WIDE.test(word)) return undefined;
+    // a calculation by its type alone: a length in it is the element's, and
+    // whether it comes to less than nought is the computed value's to say
+    if (MATH_IN.test(word)) {
+      return parseMathFactor(word, lengthIn(CHECK)) === null ? null : word;
+    }
     return parseZoom(word) === null ? null : word;
   }
   // `contrast-color()` takes one colour and nothing else (CSS Color 5,

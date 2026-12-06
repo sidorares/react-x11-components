@@ -95,6 +95,7 @@ import {
   dominantLift,
   firstAlignedBaselineIn,
   firstBaselineIn,
+  lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
 } from './inline.js';
@@ -400,34 +401,46 @@ export function alignColumnBaselines(
   fonts: FontsLike | null = null,
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
+  // the grid's own dominant baseline is a vertical one's central baseline
+  // where its columns run down the page (CSS Inline 3, 4.3.1)
+  const central = /^vertical/.test(style.writingMode);
   for (const item of items) {
     const child = item.box;
     const own = child.style;
     const text =
       own.justifySelf === 'auto' ? style.justifyItemsText : own.justifySelfText;
-    if (!/(^|\s)baseline$/.test(text ?? '') || text.startsWith('last')) {
-      continue;
-    }
+    if (!/(^|\s)baseline$/.test(text ?? '')) continue;
     if (SUBGRIDS.get(child)?.cols || autoMargins(child, 'x').some(Boolean)) {
       continue;
     }
+    const last = text.startsWith('last');
     const start = rtl
       ? child.x + child.width + child.marginRight
       : child.x - child.marginLeft;
-    // one with no baseline across the columns synthesizes it from its
-    // line-under edge on the page: the left of an axis across the page and
-    // the bottom of one down it, wherever the frames the grid is laid out
-    // in turn that (9.1, as Chromium has it)
+    // one with no baseline across the columns synthesizes it: halfway
+    // between its edges where the grid's dominant baseline is the central
+    // one, and from its line-under edge on the page otherwise, the left of
+    // an axis across the page and the bottom of one down it, wherever the
+    // frames the grid is laid out in turn that (9.1, as Chromium has it)
     const turns = framed.any ? quarterTurnsOf(child) : 0;
-    let at = turns === 0 || turns === 3 ? child.x : child.x + child.width;
+    let at = central
+      ? child.x + child.width / 2
+      : turns === 0 || turns === 3
+        ? child.x
+        : child.x + child.width;
     let against = false;
     const frame = framed.any ? FRAMES.get(child) : undefined;
-    const found = frame ? firstBaselineIn(frame) : null;
+    // its last baseline is its last line's, read as its first is; a
+    // vertical line's dominant baseline is its central one, above the
+    // alphabetic one the frame lays its lines out on
+    const found = !frame
+      ? null
+      : last
+        ? lastAlignedBaselineIn(frame, fonts)
+        : firstBaselineIn(frame);
     if (frame && found !== null) {
       const turn = frameTurn(frame);
-      // its dominant baseline: a vertical line's central one, above the
-      // alphabetic one the frame lays its lines out on
-      const lift = fonts ? dominantLift(fonts, own) : 0;
+      const lift = fonts && !last ? dominantLift(fonts, own) : 0;
       at = pageRectOf(
         frame,
         { x: frame.x, y: found - lift, width: 0, height: 0 },
@@ -437,23 +450,28 @@ export function alignColumnBaselines(
       const forward = turnsUp(turn) || reflects(turn);
       against = rtl ? forward : !forward;
     }
-    // one whose lines stack the other way takes part in its column's last
+    // One whose lines stack the other way takes part in its column's last
     // baselines (CSS Box Alignment 3, 9.1): measured from its end, and with
     // none to meet, at its end, last baseline's fallback. At the start, a
     // `vertical-lr` box in a right-to-left grid stood beside a `vertical-rl`
-    // one it shares no baseline with (WPT's grid-justify-baseline-001)
+    // one it shares no baseline with (WPT's grid-justify-baseline-001).
+    // `last baseline` is the other group of the two, and one that spans
+    // columns shares the group of the column at its end where it is at the
+    // end (grid-justify-baseline-002 and -005)
+    const toEnd = against !== last;
     const end = rtl
       ? child.x - child.marginLeft
       : child.x + child.width + child.marginRight;
-    const offset = against
+    const offset = toEnd
       ? rtl
         ? at - end
         : end - at
       : rtl
         ? start - at
         : at - start;
-    item.shimXEnd = against;
-    const key = `${columnOf(item)} ${against}`;
+    item.shimXEnd = toEnd;
+    const column = columnOf(item) + (toEnd ? item.cols - 1 : 0);
+    const key = `${column} ${toEnd}`;
     const list = groups.get(key);
     if (list) list.push({ item, offset });
     else groups.set(key, [{ item, offset }]);
@@ -851,14 +869,18 @@ export function layoutGrid(
   // no height reaches is measured once: its sizes are as they were. The grid
   // stays as tall as the first rows made it, as in Chromium, what the second
   // ones add running past it.
-  if (!givenCols && items.some(takingHeight)) {
+  // — and an item of a subgrid of its columns, whose height is what the
+  // subgrid's rows gave it (`subgridTakers`)
+  const takers = givenCols ? [] : subgridTakers(items, cut);
+  if (!givenCols && (items.some(takingHeight) || takers.length)) {
     sizedRows = { heights, tops };
     const again: { item: Item; base: number; serial: number }[] = [];
-    for (const item of items) {
-      if (!takingHeight(item)) continue;
+    const heightOf = new Map<Item, number>();
+    for (const { item, tall } of takers) heightOf.set(item, tall);
+    for (const item of [...items.filter(takingHeight), ...heightOf.keys()]) {
       const child = item.box;
       const base = child.percentHeightBase;
-      child.percentHeightBase = spanBefore(item);
+      child.percentHeightBase = heightOf.get(item) ?? spanBefore(item);
       // and an orthogonal item not stretched down its area has the area's
       // height for the room its lines wrap in, which it fits its content to
       // (CSS Writing Modes 4, 7.3)
@@ -908,6 +930,8 @@ export function layoutGrid(
     if (item.row >= cut) continue;
     const child = item.box;
     const tall = extent(heights, tops, item.row, item.rows);
+    // what a parent whose columns these are sizes them again with
+    if (givenCols) AREA_HEIGHT.set(child, tall);
     if (Object.is(child.percentHeightBase, tall)) continue;
     if (!percentOwn(child) && !stretchLimited(child)) {
       // one that is moved by it is laid out no other way
@@ -1267,6 +1291,46 @@ interface Subgrid {
   rows: SubgridAxis | null;
 }
 
+/** The height of the area a subgrid of its parent's columns last laid an
+ *  item out in, its own rows' or rows it takes from its parent: what the
+ *  item's height is when the parent sizes its columns again with it
+ *  (`subgridTakers`). */
+const AREA_HEIGHT = new WeakMap<Box, number>();
+
+/**
+ * The items of a grid's subgrids of its columns, at any depth, that may be
+ * wider for the height their rows give them — an orthogonal flow, a ratio —
+ * and that height, which their subgrid's layout recorded (`AREA_HEIGHT`).
+ * A subgrid's rows that are its own are sized by its layout, which the
+ * parent's first sizing of its columns comes before, so such an item is
+ * measured there with no height and is measured again here with its row's
+ * (CSS Grid 2, 9; CSS Grid 1, 12.1, steps 3 and 4).
+ */
+function subgridTakers(
+  items: Item[],
+  until: number,
+): { item: Item; tall: number }[] {
+  const out: { item: Item; tall: number }[] = [];
+  const into = (item: Item): void => {
+    const inner = SUBGRIDS.get(item.box)?.cols?.items;
+    if (!inner) return;
+    for (const it of inner) {
+      if (SUBGRIDS.get(it.box)?.cols) {
+        into(it);
+        continue;
+      }
+      const child = it.box;
+      if (!takesHeight(child) && !orthogonalAuto(child)) continue;
+      const tall = AREA_HEIGHT.get(child);
+      if (tall !== undefined && Number.isFinite(tall)) {
+        out.push({ item: it, tall });
+      }
+    }
+  };
+  for (const item of items) if (item.row < until) into(item);
+  return out;
+}
+
 /** The subgrids among a grid's items, each with what the grid hands it
  *  (`SubgridAxis`), by box; set by the grid's layout for its items alone,
  *  and none for a box that is no subgrid. */
@@ -1416,7 +1480,7 @@ function planGrid(
   // an item placed past the explicit grid makes tracks of its own
   const widest = items.reduce(
     (n, item) => Math.max(n, item.col + item.cols),
-    Math.max(1, leadCols + explicitCols),
+    Math.max(items.length > 0 ? 1 : 0, leadCols + explicitCols),
   );
   while (cols.length < widest) {
     cols.push(autoCol(cols.length - leadCols - template.tracks.length));

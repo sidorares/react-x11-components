@@ -6808,6 +6808,8 @@ free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
 An item's grid area is its containing block, so a relatively positioned item's
 percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
+A grid with no item in its flow and no explicit track on an axis has no track
+on it, whatever its `grid-auto-columns` or `grid-auto-rows` say.
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
@@ -6930,6 +6932,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+An item of a subgrid of the columns whose width turns on its height, a
+vertical item or one with a ratio, is measured again for the parent's columns
+at the height the subgrid's rows gave it, those the subgrid sizes itself as
+much as those it takes from its parent, once the subgrid has sized them (CSS
+Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
@@ -7030,16 +7037,22 @@ their shared baseline (10.6).
 An item with no baseline has its border box's bottom for one, and one with an
 `auto` margin down the rows, or whose height is a percentage of a row its
 content sizes, takes no part and aligns to the start.
-Items a column aligns by their first baselines — `justify-self` or
-`justify-items` `baseline` — are moved along it the same way, and the column
-is sized with what that moves them.
+Items a column aligns by their baselines — `justify-self` or
+`justify-items` `baseline`, `first baseline` or `last baseline` — are moved
+along it the same way, and the column is sized with what that moves them.
 An item whose lines run down the column, in a writing mode orthogonal to the
-grid's, has its first line's baseline across it; one whose lines run along it
-has none there, and has its edge on the page's line-under side, its left
-across the page or its bottom down it.
+grid's, has its first line's baseline across it, or its last line's for
+`last baseline`; one whose lines run along it has none there, and has its
+edge on the page's line-under side, its left across the page or its bottom
+down it.
+In a vertical grid, whose dominant baseline is the central one, it has its
+middle instead.
 Those whose lines stack the way the column runs share a group with those that
 have an edge, and those whose lines stack the other way, `vertical-rl` items
 in a left-to-right grid, have a group of their own, as Chromium groups them.
+`last baseline` puts an item in the other of the two groups.
+An item that spans columns is in the group of the column it starts in where
+its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
 Grid lanes of columns align their items so across each lane, those placed in
 it, and do not grow a lane for what that moves them.
@@ -9913,6 +9926,13 @@ counts for nothing there and the length stands:
 The constants `pi`, `e`, `infinity` and `NaN` are read, and a calculation that
 comes to no finite number is what a browser makes of it: NaN is nought, and an
 infinity the largest length there is.
+A calculation has the type CSS Values 4 gives it: `2px * 3px / 1px` is a
+length, a length over a length a number, and a division by nought an infinity.
+A length in the calculation of a number, an angle or a factor is in the
+element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
+`z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+A percentage times anything but a number is no value yet, since it is a
+different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
 with every function of CSS Values 4 — the stepped value, trigonometric,
 exponential and sign-related ones with `calc()` and the comparisons — type
@@ -10145,6 +10165,10 @@ too, as in Firefox and WebKit, where Chrome tries the value on each longhand:
 with `--x: 4px`, `all: var(--x)` has margins of 4px there.
 `:root` is the `<html>` element, the one a browser implies around a fragment
 too, so a fragment's `:root { --brand: … }` reaches all of it.
+A custom property's value reads back from `el.style` and a rule's `style`
+exactly as it was written, where a property's has its numbers, strings and
+`url()`s written as CSSOM writes them: `--u: url(a.png)` is `url(a.png)`, and
+`--n: .5` is `.5`.
 `@property` registers one (CSS Properties and Values 1): where nothing sets
 it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
@@ -10644,6 +10668,16 @@ root's font size or line height reaches wherever the element is.
 `style()` asks a container's custom properties as `if()` does (see `if()`), of
 any element, since every element is a style container.
 Where none is the container a query asks for, the query holds nowhere.
+A feature in parentheses that no query knows, `(foo: bar)`, and a function
+that is none, `foo(bar)`, are a `<general-enclosed>`: the prelude is valid,
+and a query with one in it selects no container, as Chrome has it, so it holds
+nowhere even under an `or`, and a query after it in the list may hold.
+A prelude the cascade refuses — `name screen`, a stray comma — is no rule in
+`cssRules` either.
+A `CSSContainerRule` has its `conditions`, each a name and a query, and
+`containerName` and `containerQuery` where it has one condition; it writes a
+size feature as a media feature is written, `(width = 100px)`, its name in
+lower case.
 In a container query a range's sides are any values of one type, their math,
 `var()`, `attr()` and `env()` worked out: numbers, lengths in the container's
 units — a zero with no unit is one — angles, times and resolutions, so
@@ -12107,6 +12141,8 @@ is not loaded, and falls back on the keyword its list ends with, which CSS
 UI 4 requires: a `cursor` with no keyword after its images, or one no list
 names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
 before it stands.
+`getComputedStyle` writes each of its images as `background-image` writes
+one, a `url()` as a string, `url()` itself as `url("")`.
 
 **What is under the pointer is what was painted there last**, for the
 cursor and the hover. `elementAt` and `hrefAt` lay out first a document

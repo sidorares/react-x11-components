@@ -30,6 +30,11 @@ export interface ContainerQuery {
   /** Whether it asks `anchored()` (CSS Anchor Positioning 2), which only
    *  an anchored container answers. */
   anchored?: true;
+  /** Whether it holds a `<general-enclosed>` — a feature it does not know,
+   *  `(foo: bar)`, or a function, `foo(bar)` — which makes it valid and
+   *  unknown (CSS Conditional 5, 3.1): such a query selects no container,
+   *  as Chrome has it, and holds nowhere. */
+  unknown?: true;
 }
 
 /** Edges of a box, as the bits a scroll state is made of. */
@@ -93,9 +98,11 @@ export function parseContainerPrelude(
   for (const part of splitTopLevel(prelude, ',')) {
     const text = part.trim();
     if (!text) return null;
-    const m = /^((?:--|-?[_a-zA-Z\u0080-￿])[\w\u0080-￿-]*)(?![\w(-])\s*/.exec(
-      text,
-    );
+    // a name, an escape as much as any of its characters
+    const m =
+      /^((?:--|-?(?:[_a-zA-Z\u0080-￿]|\\[^\n]))(?:[\w\u0080-￿-]|\\[^\n])*)(?![\w(\\-])\s*/.exec(
+        text,
+      );
     let name: string | null = null;
     let condition = text;
     if (m && !/^(?:not|and|or)$/i.test(m[1])) {
@@ -112,11 +119,13 @@ export function parseContainerPrelude(
     let axes = 0;
     let scroll = false;
     let anchored = false;
+    let unknown = false;
     let valid = true;
     const read = evaluateCondition(condition, (fn, inner) => {
       if (fn === '') {
+        // a bracket that holds no size feature is `<general-enclosed>`
         const feature = sizeFeature(inner);
-        if (!feature) valid = false;
+        if (!feature) unknown = true;
         else axes |= feature.axes;
       } else if (fn === 'scroll-state') {
         scroll = true;
@@ -124,6 +133,9 @@ export function parseContainerPrelude(
       } else if (fn === 'anchored') {
         anchored = true;
         if (anchoredHolds(inner, null) === null) valid = false;
+      } else if (fn !== 'style') {
+        // and so is a function no query is
+        unknown = true;
       }
       return undefined;
     });
@@ -134,6 +146,7 @@ export function parseContainerPrelude(
       axes,
       ...(scroll ? { scroll: true as const } : null),
       ...(anchored ? { anchored: true as const } : null),
+      ...(unknown ? { unknown: true as const } : null),
     });
   }
   return out.length ? out : null;
