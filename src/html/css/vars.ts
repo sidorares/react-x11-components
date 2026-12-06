@@ -28,6 +28,12 @@
 import { evaluateCondition, styleQuery } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
+import {
+  earlyRandoms,
+  hasRandom,
+  representative,
+  validRandoms,
+} from './random.js';
 
 /**
  * How many times a tainted value has been read: an attribute an `attr()`
@@ -145,7 +151,9 @@ export function customProperties(
    *  of the syntax. Absent, a value is kept as written, but for a `0` that
    *  is a length: what the cascade's first look, before the element's font
    *  is known, takes. */
-  compute: ((value: string, syntax: string) => string | null) | null = null,
+  compute:
+    | ((value: string, syntax: string, name: string) => string | null)
+    | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
   const taint = (name: string): void => {
@@ -165,7 +173,7 @@ export function customProperties(
   const computed = (name: string, value: string): string | null => {
     const syntax = registered?.get(name)?.syntax;
     if (!syntax) return value;
-    return compute ? compute(value, syntax) : lengthZero(value, syntax);
+    return compute ? compute(value, syntax, name) : lengthZero(value, syntax);
   };
   /** Sets `name` as a CSS-wide keyword has it, where `value` is one and
    *  nothing else. */
@@ -578,6 +586,10 @@ export interface IfEnvironment {
    *  it is null; undefined where it has none. Absent, an `attr()` is
    *  left as it is written, for what reads it to answer (`content`'s). */
   attribute?(name: string, namespace?: string | null): string | undefined;
+  /** How many `random()`s the declaration's typed `attr()`s have brought
+   *  in, each keyed early by its place (`earlyRandoms`): one count across
+   *  the declaration. */
+  randomsEarly?: { n: number };
 }
 
 /**
@@ -916,12 +928,27 @@ function attrValueIn(
   if (parsed === null || !parsed || attrCycles!.has(key)) {
     return fallback(true);
   }
-  if (!matchesSyntax(parsed, syntax!)) return fallback(true);
+  // a `random()` is of its arguments' type, and is keyed early, for the
+  // property the declaration is of (`earlyRandoms`)
+  const random = hasRandom(parsed);
+  const like = random && validRandoms(parsed) ? representative(parsed) : null;
+  if (random && like === null) return fallback(true);
+  if (!matchesSyntax(like ?? parsed, syntax!)) return fallback(true);
+  let out = parsed;
+  if (random && env.property) {
+    const early = earlyRandoms(
+      parsed,
+      env.property,
+      (env.randomsEarly ??= { n: 0 }),
+    );
+    if (early === null) return fallback(true);
+    out = early;
+  }
   // substituted as the value it was parsed as, which serializes a
   // dimension's unit in lowercase (CSS Values 4, 4.2): `3EM` is `3em`
   return NUMERIC_SYNTAX.test(syntax!)
-    ? parsed.replace(/(\d\.?)([a-z]+)\b/gi, (_, n, u) => n + u.toLowerCase())
-    : parsed;
+    ? out.replace(/(\d\.?)([a-z]+)\b/gi, (_, n, u) => n + u.toLowerCase())
+    : out;
 }
 
 /** A syntax with a dimension in it, whose units serialize lowercase. */
