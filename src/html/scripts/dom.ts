@@ -28352,6 +28352,29 @@ export function installDom(
   /** A qualified rule's prelude that starts as a custom property's
    *  declaration does: a dashed name, then a colon (`droppedRule`). */
   const CUSTOM_RULE = /^--(?:[^\s:\\{;]|\\[\s\S])*\s*:/;
+  /** Whether a qualified rule's prelude holds a `}` outside a bracket, a
+   *  string and a comment, which no selector can: a `}` at the top of a
+   *  sheet that closes no block is the prelude's (`cssRulesOf`, CSS Syntax
+   *  3, "consume a qualified rule"), so `} b {}` is no rule. */
+  const strayClose = (prelude: string): boolean => {
+    if (!prelude.includes('}')) return false;
+    const text = withoutComments(prelude);
+    let depth = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (c === '\\') i += 1;
+      else if (c === '"' || c === "'") {
+        let end = i + 1;
+        while (end < text.length && text[end] !== c) {
+          end += text[end] === '\\' ? 2 : 1;
+        }
+        i = end;
+      } else if (c === '(' || c === '[') depth += 1;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (c === '}' && depth === 0) return true;
+    }
+    return false;
+  };
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
@@ -28362,6 +28385,7 @@ export function installDom(
     // with its block and is nothing (CSS Syntax 3, "consume a qualified
     // rule"), where nesting would read it as the declaration it looks like
     CUSTOM_RULE.test(text) ||
+    (text[0] !== '@' && text[0] !== ';' && strayClose(preludeOf(text))) ||
     // an `@import` imports a URL (CSS Cascade 5, 6.4)
     (/^@import(?![\w-])/i.test(text) &&
       !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
@@ -28918,7 +28942,8 @@ export function installDom(
       if (
         /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
           text,
-        )
+        ) ||
+        (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
       }

@@ -174,6 +174,32 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
   ]);
 });
 
+test('a } at the top of a sheet that closes no block is the next rule’s prelude, and no rule ends at it', async () => {
+  // CSS Syntax 3, "consume an at-rule" and "consume a qualified rule" when
+  // not nested: WPT's at-scope-parsing holds `@scope }{}` to be no rule
+  const out = await inPage(
+    '<style id="s"></style>',
+    `var st = document.getElementById('s'), r = [];
+     function list() {
+       return [].map.call(st.sheet.cssRules, function (x) {
+         return x.selectorText || x.cssText.split(' ')[0];
+       }).join(',');
+     }
+     st.textContent = '@scope }{}';
+     r.push(st.sheet.cssRules.length);
+     st.textContent = 'a {} } b { color: red } c {}';
+     r.push(list());
+     st.textContent = '@media screen { a {} } } b {} c {}';
+     r.push(list());
+     st.textContent = 'a[x="}"] {} :is(}) {}';
+     r.push(st.sheet.cssRules.length);
+     try { st.sheet.insertRule('} b {}'); r.push('inserted'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [0, 'a,c', '@media,c', 2, 'SyntaxError']);
+});
+
 test('a sheet the document adopts styles it in the task that adopted it', async () => {
   const out = await inPage(
     '<span id="g">x</span>',

@@ -2985,8 +2985,13 @@ export function cssRulesOf(
     } else if (ch === '{' || ch === '(' || ch === '[') {
       open.push(ch === '{' ? '}' : ch === '(' ? ')' : ']');
     } else if (ch === '}' || ch === ')' || ch === ']') {
-      // a closing bracket of another kind inside is only a token
-      if (open[open.length - 1] === ch) open.pop();
+      // a closing bracket of another kind inside is only a token, and so is
+      // a `}` that closes no block: at the top of a sheet it is the next
+      // rule's prelude (CSS Syntax 3, "consume an at-rule" and "consume a
+      // qualified rule" when not nested), so `@scope }{}` is one rule, whose
+      // prelude is none, and `} b {}` drops `b`
+      if (open[open.length - 1] !== ch) continue;
+      open.pop();
       if (!open.length && ch === '}') end(i + 1, false);
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
