@@ -13755,6 +13755,24 @@ test('the first element put in with autofocus takes the focus at a rendering ste
   );
 });
 
+test('an autofocus element in a closed dialog is passed over for the next, which takes the focus', async () => {
+  // HTML 6.6.5, "flush autofocus candidates": a candidate that is no
+  // focusable area, which one in a closed dialog is, having no box, is
+  // passed over for those after it (WPT's autofocus-dialog)
+  const doc = await hosted(
+    '<p id="out"></p><div id="c"></div><script>' +
+      'onload = function () {' +
+      '  document.getElementById("c").innerHTML =' +
+      '    \'<dialog><div id="d" tabindex="0" autofocus>d</div></dialog><input id="i" autofocus>\';' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = document.activeElement.localName + "#" + document.activeElement.id;' +
+      '  }); });' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'input#i');
+});
+
 test("what is autofocus in a frame's document of the page's origin takes the focus, but where the frame's address names an element in it", async () => {
   // HTML 6.6.5: an element put in with `autofocus` is a candidate of the
   // top-level document whatever document of its origin it went into, and
