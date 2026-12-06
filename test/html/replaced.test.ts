@@ -2530,6 +2530,50 @@ metric(
 );
 
 metric(
+  "an SVG image's spatial media fragment cuts it to the region it names, and is its natural size",
+  async () => {
+    // Media Fragments URI 1.0, 4.2.2 and SVG 2, 16.1.3:
+    // `image.svg#xywh=x,y,w,h`, in whole pixels or with `percent:`, shows
+    // that region of the image, as large as it is; the last of several
+    // wins, and a fragment with an svgView() in it is neither. A sprite's
+    // quadrant was drawn as the whole sprite
+    const squares = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20">` +
+        '<rect width="10" height="10" fill="#ff0000"/>' +
+        '<rect x="10" width="10" height="10" fill="#00aa00"/>' +
+        '<rect y="10" width="10" height="10" fill="#0000ff"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ffff00"/></svg>',
+    );
+    const urls = {
+      pixels: 'squares.svg#xywh=10,0,10,10',
+      percent: 'squares.svg#xywh=percent:50,50,50,50',
+      last: 'squares.svg#xywh=0,0,10,10&xywh=0,10,10,10',
+      clamped: 'squares.svg#xywh=10,10,30,30',
+      mixed: 'squares.svg#svgView(viewBox(0,0,10,10))&xywh=10,10,10,10',
+      fraction: 'squares.svg#xywh=10.5,10,10,10',
+    };
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0} img{display:block}</style>' +
+        `<img id="p" src="${urls.pixels}"><img src="${urls.percent}">` +
+        `<img src="${urls.last}"><img src="${urls.clamped}">` +
+        `<img id="m" src="${urls.mixed}"><img src="${urls.fraction}">`,
+      Object.fromEntries(Object.values(urls).map((v) => [v, squares])),
+    );
+    const ctx = result.ctx;
+    const p = boxOf(el, 'p');
+    assert.deepStrictEqual([p.width, p.height], [10, 10], 'its natural size');
+    await expectPixel(ctx, 5, 5, '#00aa00', { message: 'in pixels' });
+    await expectPixel(ctx, 5, 15, '#ffff00', { message: 'in percent' });
+    await expectPixel(ctx, 5, 25, '#0000ff', { message: 'the last wins' });
+    await expectPixel(ctx, 5, 35, '#ffff00', { message: 'cut to the image' });
+    const m = boxOf(el, 'm');
+    assert.deepStrictEqual([m.width, m.height], [20, 20], 'no region');
+    await expectPixel(ctx, 5, 45, '#ff0000', { message: 'with an svgView()' });
+    await expectPixel(ctx, 5, 65, '#ff0000', { message: 'nor a fraction' });
+  },
+);
+
+metric(
   "a percentage in a stroke's dashes, its offset and its width is of the viewport's diagonal, in an attribute and a rule",
   async () => {
     // SVG 2, 13.5.6: each is a <length-percentage>, a percentage of the

@@ -798,6 +798,21 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
   );
 });
 
+test('a shape in no document has a CTM and a screen CTM of its own transform, each an SVGMatrix', async () => {
+  // SVG 2, 8.10: a graphics element's CTM is of the transforms down to
+  // it, and one in no document has no viewport above it, so both are its
+  // own `transform`, an SVGMatrix as every engine answers; this answered
+  // null for both (WPT's SVGGraphicsElement.svg)
+  assert.deepEqual(
+    await run(
+      'const r = document.createElementNS(NS, "rect"); r.setAttribute("transform", "translate(3 4) scale(2)");' +
+        'const c = r.getCTM(), s = r.getScreenCTM(), b = document.createElementNS(NS, "rect").getCTM();' +
+        'return [c instanceof SVGMatrix, s instanceof SVGMatrix, c.a, c.e, c.f, s.d, s.e, s.f, b.a, b.e];',
+    ),
+    [true, true, 2, 3, 4, 2, 3, 4, 1, 0],
+  );
+});
+
 test("isPointInStroke goes by a stroke's joins, its miter limit, its caps at a dash's ends and a stroke that does not scale", async () => {
   // SVG 2, 13.5 and 13.6: a join is a miter while the limit allows it and
   // a bevel past it, a dash ends as its cap says, and a non-scaling

@@ -3758,6 +3758,8 @@ a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no
 segment. `getTotalLength` is summed in single precision, as the engines
 measure a path and as its IDL's `float` has it.
+Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
+above it to place it in.
 A path's `d` in a rule or its `style` is the outline it is measured by, over
 its attribute, `none` an empty one, as the drawing draws it.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
@@ -7173,6 +7175,7 @@ start in it, its image placed in the box those cells make, and a row's or a
 row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
+A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
@@ -8920,6 +8923,12 @@ that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
 root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
+A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
+`#xywh=percent:…`, cuts the image to that region of its natural size, or of
+its `viewBox` or 300 by 150 where it has none, and the region is its natural
+size; the last of several `&`-separated wins, one past the image's edge is
+cut to it, and a fragment with an `svgView()` in it is neither (Media
+Fragments URI 1.0, 4.2.2).
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
