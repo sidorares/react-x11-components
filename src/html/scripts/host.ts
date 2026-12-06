@@ -247,6 +247,7 @@ import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import { mediaListItems } from '../css/media-text.js';
 import {
   counterStyleDescriptorText,
   counterStyleDescriptorsWork,
@@ -9142,6 +9143,10 @@ export class DomHost {
       // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
       case 'selectorValid':
         return selectorList(text(a)) !== null;
+      // a media query list's queries as CSSOM serializes them, apart
+      // (`mediaListItems`)
+      case 'mediaItems':
+        return mediaListItems(text(a)).join('\u0001');
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
