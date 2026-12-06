@@ -2284,6 +2284,10 @@ test('a @supports selector() reads the selectors a pseudo-class takes with none 
     ':host(.a .b)',
     '::slotted(:foo)',
     '::slotted(.a > .b)',
+    // and a vendor's pseudo-class no browser has, which is no selector in a
+    // list or out of one (WPT's invalid-pseudos)
+    ':is(:-webkit-foo)',
+    ':-khtml-drag',
   ];
   const selectors = [
     ':is(.a)',
@@ -2300,8 +2304,8 @@ test('a @supports selector() reads the selectors a pseudo-class takes with none 
     ':nth-child(2n)',
     ':host(:is(.a))',
     '::slotted(.a:is(b))',
-    // a vendor's own is its own affair, in a list as out of one
-    ':is(:-webkit-foo)',
+    // a vendor's own that a browser has, in a list as out of one
+    ':is(:-webkit-autofill)',
   ];
   for (const selector of none) {
     assert.strictEqual(
