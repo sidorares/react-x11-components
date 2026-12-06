@@ -247,7 +247,7 @@ import {
   ruleRun,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
-import { tableGrid } from './layout/grid.js';
+import { columnArea, tableGrid } from './layout/grid.js';
 import type { Cell } from './layout/grid.js';
 import {
   SvgDrawing,
@@ -16251,34 +16251,9 @@ function columnBox(
   cells: Cell[],
   options: PaintOptions,
 ): Rect {
-  let first = 0;
-  let last = 0;
-  if (part && layer) {
-    first = layer.indexOf(part);
-    last = layer.lastIndexOf(part);
-  } else {
-    for (const cell of cells) {
-      last = Math.max(last, cell.column + cell.colSpan - 1);
-    }
-  }
-  let left = Infinity;
-  let right = -Infinity;
-  for (const cell of cells) {
-    if (cell.column === first) left = Math.min(left, cell.box.x);
-    if (cell.column + cell.colSpan - 1 === last) {
-      right = Math.max(right, cell.box.x + cell.box.width);
-    }
-  }
-  const top = rows.length ? rows[0].y : 0;
-  const end = rows.length ? rows[rows.length - 1] : null;
-  const bottom = end ? end.y + end.height : 0;
-  if (!(right > left)) return { x: 0, y: 0, width: 0, height: 0 };
-  return {
-    x: left + options.originX,
-    y: top + options.originY,
-    width: right - left,
-    height: bottom - top,
-  };
+  const at = columnArea(part, layer, rows, cells);
+  if (!at) return { x: 0, y: 0, width: 0, height: 0 };
+  return { ...at, x: at.x + options.originX, y: at.y + options.originY };
 }
 
 /** How many tiles a repeating background may draw one by one, where the
@@ -18790,7 +18765,16 @@ function paintColorWell(
   const edge = Math.max(1, Math.round(unit));
   ctx.fillStyle = '#777777';
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = controlValue(box.el!);
+  // a value with an alpha or in Display P3 is a `color()`, which a context
+  // is handed as the sRGB it comes to
+  const value = controlValue(box.el!);
+  const rgba = value.startsWith('#') ? null : rgbaOf(value);
+  ctx.fillStyle = rgba
+    ? `rgba(${rgba
+        .slice(0, 3)
+        .map((v) => Math.round(v * 255))
+        .join(', ')}, ${rgba[3]})`
+    : value;
   ctx.fillRect(x + edge, y + edge, w - 2 * edge, h - 2 * edge);
 }
 

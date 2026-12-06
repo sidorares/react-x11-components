@@ -16015,6 +16015,51 @@ test('a colour well reflects its alpha and its colour space', async () => {
   );
 });
 
+test("a colour well's value is any CSS colour, written as its colour space and alpha say", async () => {
+  // HTML 4.10.5.1.16, "update a color well control color" (WPT's color
+  // and color.window)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function well(v, space, alpha) { var i = document.createElement("input");' +
+      '  i.type = "color"; if (space) i.colorSpace = space; i.alpha = !!alpha;' +
+      '  if (v !== undefined) i.value = v; return i.value; }' +
+      'var r = [well(" #FFF "), well("crimson"), well("hsl(150deg 100 53.5)"),' +
+      '  well("rgb(1,1,1,0.5)"), well("currentColor"), well("inherit"),' +
+      '  well("#ffffff;"), well("color(display-p3 .5 0 0)"),' +
+      '  well("rgb(1,1,1,0.5)", "", true), well("transparent", "", true),' +
+      '  well("color(display-p3 3 none .2 / .6)", "display-p3", true),' +
+      '  well("white", "display-p3"), well("ActiveBorder") !== "#000000"];' +
+      // what the value attribute says is sanitized again as the attributes
+      // change, and what a script set from what it came to
+      'var a = document.createElement("input"); a.type = "color";' +
+      'a.setAttribute("value", "#ffffff08"); r.push(a.value);' +
+      'a.setAttribute("alpha", ""); r.push(a.value);' +
+      'var b = document.createElement("input"); b.type = "color";' +
+      'b.value = "#ffffff08"; b.setAttribute("alpha", ""); r.push(b.value);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  await settle();
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    '#ffffff',
+    '#dc143c',
+    '#12ff88',
+    '#010101',
+    '#000000',
+    '#000000',
+    '#000000',
+    '#8c0000',
+    'color(srgb 0.003922 0.003922 0.003922 / 0.501961)',
+    'color(srgb 0 0 0 / 0)',
+    'color(display-p3 3 0 0.2 / 0.6)',
+    'color(display-p3 1 1 1)',
+    true,
+    '#ffffff',
+    'color(srgb 1 1 1 / 0.031373)',
+    'color(srgb 1 1 1)',
+  ]);
+});
+
 test("an input's value goes through a change of its type as its value modes say", async () => {
   // HTML 4.10.5, "the type attribute changes state" (WPT's
   // type-change-text-to-file-to-text and type-change-state)
@@ -18194,6 +18239,30 @@ test('an option’s text is the text it holds but what a script in it holds, HTM
       'Some Text',
       'text',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option’s label and value are its attributes in no namespace, as any reflected attribute is, and one of another namespace is none', async () => {
+  // WPT's option-label and option-value: HTML 2.6.1, "get an attribute
+  // value", which asks for the attribute in no namespace
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], NS = "http://www.example.com/";' +
+      'var o = document.createElement("option");' +
+      'o.setAttributeNS(NS, "label", "label"); o.setAttributeNS(NS, "value", "value");' +
+      'r.push(o.label, o.value, o.getAttribute("label"));' +
+      'o.append(" child ", " node "); r.push(o.label, o.value);' +
+      // taken out, the name set in no namespace is reflected again
+      'o.removeAttributeNS(NS, "label"); o.setAttribute("label", "own"); r.push(o.label);' +
+      'var a = document.createElement("a"); a.setAttributeNS(NS, "title", "t");' +
+      'r.push(a.title, a.getAttributeNS(NS, "title"));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['', '', 'label', 'child node', 'child node', 'own', '', 't'],
     doc.logs.join('\n'),
   );
 });

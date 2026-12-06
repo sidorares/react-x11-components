@@ -14933,6 +14933,19 @@ export function autoDirected(
   return dir === 'auto' || (tag === 'bdi' && dir !== 'ltr' && dir !== 'rtl');
 }
 
+/** Whether `dir=auto` makes an element `unicode-bidi: plaintext`, its text
+ *  being plain text a paragraph at a time (HTML 15.3.5): a text area, a
+ *  <pre>, and a field for a search, a telephone number, a URL or an email
+ *  address. Any other element it isolates. */
+function plaintextAuto(el: Element, tag: string): boolean {
+  if (tag === 'textarea' || tag === 'pre') return true;
+  return (
+    tag === 'input' &&
+    PLAINTEXT_FIELDS.has((attr(el, 'type') ?? '').toLowerCase())
+  );
+}
+const PLAINTEXT_FIELDS = new Set(['search', 'tel', 'url', 'email']);
+
 function presentationHints(
   el: Element,
   dimensionSource: ((img: Element) => Element) | null = null,
@@ -15012,17 +15025,15 @@ function presentationHints(
   // what each element's direction turns on; a text that turns tells the
   // element (`directionHinted`, `derivedChanges`)
   else if (autoDirected(el, tag, dir)) push('direction', directionOf(el));
-  // and it isolates the element from the text around it, or with `auto`
-  // takes its first strong letter's direction (HTML's UA sheet: `[dir]`,
-  // `[dir=auto i]`, `bdo[dir]`)
-  if (dir !== undefined) {
+  // and one of the three values isolates the element from the text around
+  // it, an element whose text is plain text taking its first strong
+  // letter's direction a paragraph at a time with `auto` (HTML 15.3.5's
+  // `[dir=ltr i], [dir=rtl i], [dir=auto i]` and its `plaintext` rule); a
+  // <bdo> is isolate-override whatever the attribute says, the sheet's
+  if ((dir === 'ltr' || dir === 'rtl' || dir === 'auto') && tag !== 'bdo') {
     push(
       'unicode-bidi',
-      tag === 'bdo'
-        ? 'isolate-override'
-        : dir === 'auto'
-          ? 'plaintext'
-          : 'isolate',
+      dir === 'auto' && plaintextAuto(el, tag) ? 'plaintext' : 'isolate',
     );
   }
 
