@@ -1120,15 +1120,16 @@ export function layoutGrid(
       child.style.height === AUTO &&
       !child.style.heightKeyword &&
       (align === 'stretch' ||
-        (child.kind !== 'replaced' && !child.style.aspectRatio))
+        (!keepsOwnSize(child) && !child.style.aspectRatio))
     ) {
       // a stretched item is its area's height, within its own least and
       // greatest (10.3): taller than what it holds, or shorter where its
-      // tracks let it be, what it holds then running past it. An image, a
-      // control or a box with an `aspect-ratio` keeps its own height under
-      // `normal`, which stretches only an item with neither a natural size
-      // nor a ratio, and is stretched by `stretch`, the grid's or its own
-      // (6.2, and CSS Box Alignment 3, 6.1).
+      // tracks let it be, what it holds then running past it. An image or
+      // a box with an `aspect-ratio` keeps its own height under `normal`,
+      // which stretches only an item with neither a natural size nor a
+      // ratio, and is stretched by `stretch`, the grid's or its own (6.2,
+      // and CSS Box Alignment 3, 6.1). A checkbox, a radio button and a
+      // range stretch (`keepsOwnSize`).
       const stretched = tall - child.marginTop - child.marginBottom;
       const inArea = Math.max(stretched, child.verticalExtra);
       const sized = child.style.heightSize;
@@ -2063,6 +2064,27 @@ function subgridRowEdges(
   ];
 }
 
+/**
+ * Whether `normal` sizes a grid item as a replaced element, at its own size
+ * (CSS Grid 1, 6.2): an image, a drawing, a frame, and the form controls
+ * the browsers keep at their own width. A checkbox, a radio button and a
+ * range are none of these, and stretch across their area and down it as
+ * any box does, as in Chromium and Firefox: a checkbox in a 50px cell is
+ * 50px square, its mark in its middle (WPT's stretch-grid-item-checkbox-
+ * input, -radio-input, and grid-self-alignment-stretch-input-range's
+ * `place-self: normal`). A text field keeps its width
+ * (stretch-grid-item-text-input-overflow).
+ */
+function keepsOwnSize(box: Box): boolean {
+  return box.kind === 'replaced' && !STRETCHED_CONTROLS.has(box.replaced);
+}
+
+const STRETCHED_CONTROLS = new Set<Box['replaced']>([
+  'checkbox',
+  'radio',
+  'range',
+]);
+
 /** A subgrid's margin, border and padding at the start and at the end of
  *  its own columns: its left and its right, or its right and its left where
  *  it runs right to left. */
@@ -2574,8 +2596,7 @@ export function layoutItem(
   // as a block would be where it has no height yet (CSS Grid 1, 6.2)
   const across =
     !fit &&
-    (justify === 'stretch' ||
-      (justify === 'normal' && child.kind !== 'replaced')) &&
+    (justify === 'stretch' || (justify === 'normal' && !keepsOwnSize(child))) &&
     !autoMargins(child, 'x').some(Boolean);
   // a height it has already, through a ratio: its width, whatever its
   // content says, where `stretch` does not fill its area (CSS Sizing 4,
@@ -2643,7 +2664,9 @@ export function layoutItem(
   if (through !== null) {
     child.width = width;
     child.height = tall!;
-  } else if (fills) {
+  } else if (fills || across) {
+    // `normal` stretches a checkbox, a radio button and a range across as
+    // `stretch` does (`keepsOwnSize`)
     child.width = clampWidth(child, width, area, ctx);
     const down =
       style.height === AUTO ? heightThroughRatio(child, child.width) : null;
