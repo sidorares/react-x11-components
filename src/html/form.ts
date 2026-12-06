@@ -418,14 +418,25 @@ export function optionLabel(option: Element): string {
 /** What an option shows (HTML 4.10.10, its label): its `label` attribute
  *  where it has one that is not empty, and its text otherwise. */
 export function optionShown(option: Element): string {
-  const label = attr(option, 'label');
-  if (label && !ATTRIBUTE_SPACES.get(option)?.get('label')) return label;
+  const label = htmlAttr(option, 'label');
+  if (label) return label;
   return optionLabel(option);
 }
 
 /** An option's value: its `value`, or else its text. */
 export function optionValue(option: Element): string {
-  return attr(option, 'value') ?? optionLabel(option);
+  return htmlAttr(option, 'value') ?? optionLabel(option);
+}
+
+/** An attribute in no namespace, as HTML reads its own elements' (2.6.1,
+ *  "get an attribute value"): one `setAttributeNS` gave a namespace and no
+ *  prefix is kept under the same name (`attrSpace`), and is none of it. A
+ *  namespaced `value` set nothing a form holds or sends. */
+function htmlAttr(el: Element, name: string): string | undefined {
+  const value = attr(el, name);
+  return value !== undefined && ATTRIBUTE_SPACES.get(el)?.get(name)
+    ? undefined
+    : value;
 }
 
 /**
@@ -480,10 +491,47 @@ export function selectedOptions(select: Element): Element[] {
   const marked = options.filter((o) => attr(o, 'selected') !== undefined);
   if (isMultiple(select)) return marked;
   if (marked.length) return [marked[marked.length - 1]];
-  // a list box selects none of itself, where a drop-down box shows one
-  if (!isDropDown(select)) return [];
+  // a list box selects none of itself, where a drop-down box shows one,
+  // but for one a script left with none
+  if (!isDropDown(select) || NONE_SELECTED.has(select)) return [];
   const first = options.find((o) => !optionDisabled(o));
   return first ? [first] : [];
+}
+
+/**
+ * The `<select>`s a script left with no option selected (HTML 4.10.7): a
+ * `value` no option has, or a `selectedIndex` of -1, sets every option's
+ * selectedness to false, and a drop-down box shows nothing until an option
+ * is selected or the selectedness setting algorithm runs again — a reset,
+ * an option put in or taken out, a `size`, a `multiple` or a `disabled`
+ * changed, an option asking for one. Its first option stands for its
+ * selectedness everywhere else, so a select with none is said apart.
+ */
+const NONE_SELECTED = new WeakSet<Element>();
+let noneEver = false;
+
+/** A select left with no option selected. */
+export function selectNone(select: Element): void {
+  NONE_SELECTED.add(select);
+  noneEver = true;
+}
+
+/** Whether a select was left with no option selected. */
+export function noneSelected(select: Element): boolean {
+  return noneEver && NONE_SELECTED.has(select);
+}
+
+/** The selectedness setting algorithm run for a select (HTML 4.10.7): a
+ *  drop-down one with none selected shows its first again. Whether there
+ *  was any to forget. */
+export function selectednessSettles(select: Element): boolean {
+  return noneEver && NONE_SELECTED.delete(select);
+}
+
+/** Whether any select has been left with no option selected, which a tree
+ *  change asks before it looks for one. */
+export function anyNoneSelected(): boolean {
+  return noneEver;
 }
 
 /**
@@ -558,6 +606,7 @@ export function setSelectedness(
     keepSelectedDefault(option);
   }
   const select = selectOf(option);
+  if (on && select) selectednessSettles(select);
   if (on && select && !isMultiple(select)) {
     for (const other of optionElements(select)) {
       if (other !== option) set(other, false);
@@ -588,7 +637,10 @@ export function setSelectedAttribute(
     if (!others.length) {
       const was = attr(option, 'selected') ?? null;
       if (value === null) delete option.attribs.selected;
-      else option.attribs.selected = value;
+      else {
+        option.attribs.selected = value;
+        if (select) selectednessSettles(select);
+      }
       return was === value
         ? []
         : [
@@ -611,7 +663,7 @@ export function setSelectedAttribute(
  *  (HTML 4.10.7): each option back to its default and clean. Whether
  *  anything changed. */
 function resetSelectedness(select: Element): boolean {
-  let changed = false;
+  let changed = selectednessSettles(select);
   for (const option of optionElements(select)) {
     SELECTED_DIRTY.delete(option);
     const kept = SELECTED_DEFAULTS.get(option);
@@ -681,7 +733,7 @@ export function controlValue(
   if (tagOf(el) === 'textarea') {
     return (typed ?? textareaDefault(el)).replace(/\r\n?/g, '\n');
   }
-  const raw = typed ?? attr(el, 'value') ?? '';
+  const raw = typed ?? htmlAttr(el, 'value') ?? '';
   switch (inputType(el)) {
     case 'text':
     case 'search':
@@ -1046,7 +1098,7 @@ function entriesOf(
     }
     if (type === 'checkbox' || type === 'radio') {
       if (attr(el, 'checked') !== undefined) {
-        add(name, attr(el, 'value') ?? 'on');
+        add(name, htmlAttr(el, 'value') ?? 'on');
       }
       continue;
     }
@@ -1064,7 +1116,7 @@ function entriesOf(
       continue;
     }
     if (tag === 'button' || type === 'submit' || type === 'reset') {
-      add(name, attr(el, 'value') ?? '');
+      add(name, htmlAttr(el, 'value') ?? '');
       continue;
     }
     add(

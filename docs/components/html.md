@@ -3760,6 +3760,8 @@ segment. `getTotalLength` is summed in single precision, as the engines
 measure a path and as its IDL's `float` has it.
 Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
 above it to place it in.
+A path's `d` in a rule or its `style` is the outline it is measured by, over
+its attribute, `none` an empty one, as the drawing draws it.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
@@ -7107,6 +7109,7 @@ and a content-box cell's padding and borders go on its share, so two cells of
 Where no column is set to neither, what is left goes to the lengths, or
 failing those to the percentages.
 Only the lengths, and a `<col>`'s `min-width`, widen the table.
+Fixed layout applies to every `width` but `auto` and `max-content`: `min-content`, `fit-content`, `fit-content()` and any `calc-size()` too (CSS Tables 3, 3.9.3), and a fixed table's min-content and max-content are its columns' set widths and the spacing, which no content adds to, so each of those keywords comes to that.
 A cell spanning columns gives each it spans with no length an even share of
 its width less the spacing between them, and each with neither an even share
 of its percentage.

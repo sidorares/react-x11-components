@@ -331,12 +331,16 @@ import {
   validated,
   constraintErrors,
   copySelectedness,
+  anyNoneSelected,
   isMultiple,
+  noneSelected,
   optionElements,
   optionLabel,
   radioGroup,
+  selectNone,
   selectOf,
   selectedDefault,
+  selectednessSettles,
   setSelectedAttribute,
   setSelectedness,
   shownText,
@@ -914,6 +918,11 @@ interface PreflightEntry {
  * around it.
  */
 export interface HandleInternals {
+  /** A `<select>` left with no option selected, or showing its first
+   *  again, which no change of an option's `selected` says (`selectNone`,
+   *  `selectednessSettles`): its widget, which reads the option it shows as
+   *  it renders, is rendered again. */
+  showSelection(select: Element): void;
   /** Every element under a point of the window, the topmost first
    *  (`HtmlViewNode.elementsAtPoint`): `elementsFromPoint`. */
   elementsAt(x: number, y: number): Element[];
@@ -10747,6 +10756,12 @@ export class DomHost {
           b === true,
           c === true,
         );
+        // the option asks for a reset (HTML 4.10.10, `selected`'s setter):
+        // a drop-down box left with none shows its first again
+        const select = selectOf(this._element(a));
+        if (select && selectednessSettles(select)) {
+          this._handle.showSelection?.(select);
+        }
         this._toldSelectedness(changes);
         // the same selectedness set again shows nothing new
         if (changes.length) this._selectedChanged(this._element(a));
@@ -10759,10 +10774,17 @@ export class DomHost {
         options.forEach((o, i) => {
           if (i !== index) changes.push(...setSelectedness(o, false, false));
         });
+        const select = this._element(a);
+        const had = noneSelected(select);
         const chosen = options[index];
         if (chosen) changes.push(...setSelectedness(chosen, true, true));
+        // and with none at the index, none is selected (HTML 4.10.7), which
+        // a select showing its first as none of its options' attributes
+        // says is no change of theirs
+        else selectNone(select);
+        if (noneSelected(select) !== had) this._handle.showSelection?.(select);
         this._toldSelectedness(changes);
-        this._selectedChanged(this._element(a));
+        this._selectedChanged(select);
         return null;
       }
       // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
@@ -10771,10 +10793,13 @@ export class DomHost {
       case 'selectedness': {
         const el = this._element(a);
         if (el.name === 'option') return el.attribs.selected !== undefined;
-        return optionElements(el)
+        const ids = optionElements(el)
           .filter((o) => o.attribs.selected !== undefined)
           .map((o) => this.idOf(o))
           .join(',');
+        // and `-` for a select a script left with none, whose first option
+        // stands for nothing
+        return ids === '' && noneSelected(el) ? '-' : ids;
       }
       // what is wrong with a control, as every flag that holds, a space
       // between, then NUL and the first one's words, or '' for nothing;
@@ -12244,6 +12269,19 @@ export class DomHost {
       // that moved which option is selected, its selectedcontent elements
       // show the one that is
       if (
+        anyNoneSelected() &&
+        target instanceof Element &&
+        (((name === 'size' || name === 'multiple') &&
+          target.name === 'select') ||
+          (name === 'disabled' &&
+            (target.name === 'option' || target.name === 'optgroup')))
+      ) {
+        const select = target.name === 'select' ? target : selectOf(target);
+        if (select && selectednessSettles(select)) {
+          this._handle.showSelection?.(select);
+        }
+      }
+      if (
         anySelectedContent() &&
         target instanceof Element &&
         (((name === 'size' || name === 'multiple') &&
@@ -12513,6 +12551,32 @@ export class DomHost {
     }
   }
 
+  /** A select whose list of options gains or loses an option runs the
+   *  selectedness setting algorithm (HTML 4.10.7): one a script left with
+   *  none selected shows its first again. */
+  private _optionsListChanged(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    const option = (node: AnyNode): boolean =>
+      node instanceof Element &&
+      (node.name === 'option' ||
+        DomUtils.findOne((el) => el.name === 'option', node.children) !== null);
+    if (!added.some(option) && !removed.some(option)) return;
+    for (
+      let at: AnyNode | null = parent;
+      at instanceof Element;
+      at = at.parent
+    ) {
+      if (at.name === 'select') {
+        if (selectednessSettles(at)) this._handle.showSelection?.(at);
+        return;
+      }
+      if (at.name === 'datalist') return;
+    }
+  }
+
   /** Nodes put into `parent` before `before`, or at its end, each taken
    *  from wherever it was first: a record of each taking, and one of the
    *  putting. */
@@ -12717,6 +12781,7 @@ export class DomHost {
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length) this._optionsInserted(added);
+    if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
