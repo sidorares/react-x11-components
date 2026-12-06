@@ -237,6 +237,20 @@ export function interpolateField(
         b as GridTemplate | null,
         q,
       );
+    // a corner's radius is no less than nothing, as an easing that
+    // overshoots takes one (CSS Backgrounds 3, 5.1): a length beside a
+    // percentage is held to nothing where it is drawn
+    case 'borderRadius':
+    case 'borderRadiusY': {
+      const radii = mix(a, b, q);
+      return Array.isArray(radii)
+        ? radii.map((r) =>
+            typeof r === 'number'
+              ? Math.max(0, r)
+              : notBelowNothing('width', r),
+          )
+        : radii;
+    }
     case 'fontSizeBasis':
       // a size part of the way between two is the length it comes to,
       // which no family scales, as Blink has an animated size; and the

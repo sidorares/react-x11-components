@@ -8207,6 +8207,9 @@ visible all the way between a visible end and another, and `transform` lists,
 function by function where their functions are alike, so `rotate(0)` to
 `rotate(360deg)` turns once, and as matrices taken apart into a translation, a
 turn, a scale and a skew where they are not.
+A corner's radius past either end, as an easing that overshoots takes it, is
+no less than nothing, a length beside a percentage held to nothing where it is
+drawn.
 `translate` and `scale` go by their values, a depth with them, and `rotate` by
 its angle about the axis its two ends share, as a `rotate3d()` goes; `none` at
 either end is a move by nothing, a scale by one, or a turn of none about the
