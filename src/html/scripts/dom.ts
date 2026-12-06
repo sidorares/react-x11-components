@@ -28930,6 +28930,8 @@ export function installDom(
   class CSSStyleSheet extends StyleSheet {
     /** The `<style>` or `<link>` it is the sheet of, or none. */
     _owner: Any = null;
+    /** Where a `<link>`'s came from (`loadedFrom`), or none. */
+    _location: string | null = null;
     /** The `@import` it is the sheet of, or none: no sheet a page
      *  constructed either. */
     _ownerRule: Any = null;
@@ -29017,7 +29019,7 @@ export function installDom(
         }
       }
       return this._owner instanceof HTMLLinkElement
-        ? (this._owner as Any).href
+        ? (this._location ?? (this._owner as Any).href)
         : null;
     }
     // an empty title is none (CSSOM 6.1.1, "create a CSS style sheet":
@@ -29445,18 +29447,35 @@ export function installDom(
   }
 
   /** The sheet of a `<style>` or a `<link>`: one object for as long as the
-   *  element is. */
+   *  element is, but for a `<link>` that loads from another address, whose
+   *  next sheet is another (HTML 4.6.7.12, `linkLoaded`). */
   const ownedSheets = new WeakMap<object, Any>();
+  /** The address each `<link>`'s last `load` was told for: its sheet's
+   *  location (CSSOM 6.1), which a new `href` leaves as it was until the
+   *  sheet it names loads (WPT's
+   *  stylesheet-not-removed-until-next-stylesheet-loads). */
+  const loadedFrom = new WeakMap<object, string>();
   const sheetOf = (el: Any): Any => {
     let sheet = ownedSheets.get(el);
     if (!sheet) {
       sheet = new CSSStyleSheet();
       sheet._owner = el;
+      if (el instanceof HTMLLinkElement) {
+        sheet._location = loadedFrom.get(el) ?? str((el as Any).href);
+      }
       // the host's, a `<link>`'s from the sheet it brought in
       sheet._rules = null;
       ownedSheets.set(el, sheet);
     }
     return sheet;
+  };
+  /** A `<link>`'s sheet loaded from where its `href` is now: one made for
+   *  another address is let go of, and the next is this one's. */
+  const linkLoaded = (el: Any): void => {
+    const href = str(el.href);
+    loadedFrom.set(el, href);
+    const sheet = ownedSheets.get(el);
+    if (sheet && sheet._location !== href) ownedSheets.delete(el);
   };
 
   /** `CSS.registerProperty()`'s registrations (CSS Properties and Values
@@ -59074,6 +59093,9 @@ export function installDom(
         if (target && typeof target === 'object') {
           unblockRendering(target);
           if (frameCallbacks.size || renderingOwed) wantFrame();
+        }
+        if (e.type === 'load' && target instanceof HTMLLinkElement) {
+          linkLoaded(target);
         }
         return dispatch(target, trusted(new Event(e.type)));
       default:

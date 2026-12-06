@@ -16886,6 +16886,32 @@ test("a theme switcher's page: matchMedia reads the reader's scheme, the root's 
   );
 });
 
+test("a <link>'s sheet stays the one it was, its href with it, until the sheet a new href names loads", async () => {
+  // WPT's stylesheet-not-removed-until-next-stylesheet-loads: a sheet's
+  // location is where it came from (CSSOM 6.1), and a new `href` makes
+  // another sheet only once that loads (HTML 4.6.7.12)
+  const doc = await hosted(
+    '<html><head><link id="l" rel="stylesheet" href="a.css"></head>' +
+      '<body><p id="out"></p><script>' +
+      'var l = document.getElementById("l"), r = [];' +
+      'var which = function () { var s = document.styleSheets[0]; return s ? s.href.split("/").pop() : "none"; };' +
+      'var first = document.styleSheets[0];' +
+      'r.push(document.styleSheets.length, which());' +
+      'l.onload = function () {' +
+      '  r.push(document.styleSheets.length, which(), document.styleSheets[0] === first);' +
+      '  document.getElementById("out").textContent = r.join(" "); };' +
+      'l.href = "b.css";' +
+      'r.push(document.styleSheets.length, which(), document.styleSheets[0] === first);' +
+      '</script></body></html>',
+    { sheets: { 'a.css': 'p { color: red }', 'b.css': 'p { color: blue }' } },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '1 a.css 1 a.css true 1 b.css false',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a <link>'s sheet lists the rules it brought in, and a rule inserted into it stays", async () => {
   const doc = await hosted(
     '<html><head><link id="l" rel="stylesheet" href="a.css"></head>' +
