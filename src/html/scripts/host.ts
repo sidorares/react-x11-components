@@ -16083,9 +16083,9 @@ export class DomHost {
    * HTML 6.6.5, "flush autofocus candidates", at a rendering step of a
    * top-level document: the first candidate still in it that is a
    * focusable area, now done with, as all of them are where something has
-   * the focus already — the document's or the application's — or its
-   * address names an element. The element to focus, 0 for none yet, and -1
-   * once none ever will be.
+   * the focus already — the document's, a frame's in it, or the
+   * application's — or its address names an element. The element to focus,
+   * 0 for none yet, and -1 once none ever will be.
    */
   /**
    * The document's target element, as its address made it: one taken out
@@ -16125,6 +16125,9 @@ export class DomHost {
     if (!list.length) return 0;
     if (
       this._handle.activeElement ||
+      // the top-level document's focused area is one of its frames, where
+      // the focus is in a document of the frames in it (HTML 6.6.2)
+      this._frameToFocus(this.document) ||
       this._focusing ||
       // the application's own focus, which a page never takes — but for a
       // window a page opened, which is a window of its own, whatever else
