@@ -117,3 +117,29 @@ test('a :lang() query goes up from a shadow tree to its host', async () => {
   );
   assert.deepEqual(out, [true, true, true, true, false]);
 });
+
+test("document.head is the root's first <head> child in HTML's namespace, and getElementsByName finds HTML's elements alone", async () => {
+  // WPT dom-tree-accessors/document.head-02,
+  // document.getElementsByName-namespace
+  const out = await inPage(
+    `var HTML = 'http://www.w3.org/1999/xhtml';
+     var head = document.head, seen = [head === document.querySelector('head')];
+     var head2 = document.createElementNS(HTML, 'blah:head');
+     document.documentElement.insertBefore(head2, head);
+     seen.push(document.head === head2);
+     var head3 = document.createElementNS('https://example.com/', 'blah:head');
+     document.documentElement.insertBefore(head3, head2);
+     seen.push(document.head === head2);
+     head2.remove(); head3.remove();
+     var div = document.createElement('div');
+     div.innerHTML = '<p name="m"><math name="m"></math><svg name="m"></svg></p>';
+     document.body.append(div);
+     var named = document.getElementsByName('m');
+     seen.push(named.length, named[0] === div.firstChild);
+     div.firstChild.removeAttribute('name');
+     seen.push(named.length);
+     div.remove();
+     return seen;`,
+  );
+  assert.deepEqual(out, [true, true, true, 1, true, 0]);
+});

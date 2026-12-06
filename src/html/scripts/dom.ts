@@ -30861,7 +30861,19 @@ export function installDom(
       return NaN;
     }
     get head(): Any {
-      return this.querySelector('head');
+      // the `<html>`'s first `<head>` child in HTML's namespace, whatever
+      // its prefix, or none (HTML 3.1.3, "the head element")
+      const root = this.documentElement;
+      if (root?.localName !== 'html' || root.namespaceURI !== HTML_NS) {
+        return null;
+      }
+      for (let kid = root.firstElementChild; kid;) {
+        if (kid.localName === 'head' && kid.namespaceURI === HTML_NS) {
+          return kid;
+        }
+        kid = kid.nextElementSibling;
+      }
+      return null;
     }
     get body(): Any {
       // the `<html>`'s first `<body>` or `<frameset>` child, or none (HTML
@@ -31242,9 +31254,14 @@ export function installDom(
       return askEditing(this, 'queryCommandValue', name, '');
     }
     getElementsByName(name: Any): Any {
+      // the HTML elements alone, whatever a `<math>` or an `<svg>` names
+      // itself (HTML 3.1.4)
       const selector = `[name="${cssEscape(str(name))}"]`;
       return liveList(
-        () => wrapAll(call('query', this._id, selector, true)),
+        () =>
+          wrapAll(call('query', this._id, selector, true)).filter(
+            (el: Any) => el.namespaceURI === HTML_NS,
+          ),
         true,
       );
     }
