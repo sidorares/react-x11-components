@@ -277,14 +277,25 @@ function resultOf(kept, kind) {
   if (kind === 'stylesheet' || kind === 'script') {
     if (kind === 'stylesheet' && kept.type && kept.type !== 'text/css')
       return null;
+    // its headers, which CORS reads: a module of another origin, a CDN's,
+    // failed to fetch without them
     return {
       kind,
       bytes: kept.bytes,
       charset: kept.charset ?? undefined,
       url: kept.url,
+      headers: kept.headers,
+      ...(kept.through && { redirects: kept.through }),
     };
   }
-  if (kind === 'font') return { kind: 'font', bytes: kept.bytes };
+  if (kind === 'font')
+    return {
+      kind: 'font',
+      bytes: kept.bytes,
+      url: kept.url,
+      headers: kept.headers,
+      ...(kept.through && { redirects: kept.through }),
+    };
   if (kind === 'image') {
     return /^(?:text\/html|text\/plain|text\/xml|application\/xml|application\/xhtml\+xml)$/.test(
       kept.type ?? '',

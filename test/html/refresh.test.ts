@@ -87,7 +87,11 @@ async function stylesComputed(
 async function damageOf(el: HtmlViewNode, run: () => unknown) {
   const damage: unknown[] = [];
   const invalidate = el.invalidate.bind(el);
-  el.invalidate = ((layout?: boolean, rect?: unknown, reason?: string) => {
+  el.invalidate = ((
+    layout?: boolean,
+    rect?: unknown,
+    reason?: Parameters<typeof el.invalidate>[2],
+  ) => {
     // core's own word for a measure that claims nothing
     // (`invalidateMeasure` with `claim: false`) is no damage
     if (typeof rect !== 'symbol') damage.push(rect);

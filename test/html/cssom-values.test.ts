@@ -462,6 +462,23 @@ test('selectorText is serialized as CSSOM writes a selector: quoted attribute va
   ]);
 });
 
+test("a rule's selectorText set keeps the rules nested in it, which go on relative to the new selector", async () => {
+  // WPT's css-nesting/set-selector-text and invalidation-004: the rule was
+  // written back with its own declarations alone
+  const out = await inPage(
+    '<style id="s">.a { color: rgb(1, 1, 1); & .x { z-index: 1 }' +
+      ' @media all { & .y { z-index: 2 } } }</style>' +
+      '<div class="a"><p class="x"></p><p class="y"></p></div>' +
+      '<div class="b"><p class="x" id="bx"></p><p class="y" id="by"></p></div>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     rule.selectorText = '.b';
+     return [rule.cssRules.length, rule.style.color,
+       getComputedStyle(document.getElementById('bx')).zIndex,
+       getComputedStyle(document.getElementById('by')).zIndex];`,
+  );
+  assert.deepEqual(out, [2, 'rgb(1, 1, 1)', '1', '2']);
+});
+
 test("a nested rule's selectorText says the & it is relative to", async () => {
   // CSS Nesting 1, 3.2: a nested selector with no `&` is relative to one at
   // its start, which it serializes with (WPT's css-nesting/parsing)
@@ -529,6 +546,33 @@ test('a CSSNestedDeclarations edited or emptied is written back into the rule th
     'SyntaxError',
     'HierarchyRequestError',
     'SyntaxError',
+  ]);
+});
+
+test('a NULL and a lone surrogate are U+FFFD to CSS, in a selectorText and in a sheet', async () => {
+  // CSS Syntax 3, 3.3 (WPT's css-syntax/input-preprocessing): a NULL made
+  // the selector no selector, and a lone surrogate was kept as written
+  const out = await inPage(
+    '<style id="s">foo { }</style>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     var r = [];
+     var c = String.fromCharCode;
+     ['f' + c(0) + 'oo', c(0), 'a' + c(0xd800), c(0xdc00) + 'b'].forEach(function (s) {
+       rule.selectorText = 'original';
+       rule.selectorText = s;
+       r.push(rule.selectorText);
+     });
+     var sheet = new CSSStyleSheet();
+     sheet.replaceSync('x' + c(0) + 'y { }');
+     r.push(sheet.cssRules[0].selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'f\ufffdoo',
+    '\ufffd',
+    'a\ufffd',
+    '\ufffdb',
+    'x\ufffdy',
   ]);
 });
 

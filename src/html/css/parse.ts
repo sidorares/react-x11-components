@@ -483,6 +483,20 @@ const POSITION_TRY_PROPS =
  * not one is dropped whole, and so is a group with any selector in it that
  * is not one (CSS 2.1 4.1.7).
  */
+/**
+ * What CSS's tokenizer reads of a text (CSS Syntax 3, 3.3, "preprocess the
+ * input stream"): a NULL, and a surrogate that is half of no pair, are
+ * U+FFFD. One code unit for one, so every offset into the text holds.
+ */
+export function cssInput(text: string): string {
+  return /[\0\ud800-\udfff]/.test(text)
+    ? text.replace(
+        /\0|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+        '\ufffd',
+      )
+    : text;
+}
+
 export function parseStylesheet(
   text: string,
   startOrder = 0,
@@ -501,7 +515,7 @@ export function parseStylesheet(
   under: MediaCondition[][] | null = null,
 ): Stylesheet {
   const cuts: number[] = [];
-  text = withoutComments(text, false, cuts);
+  text = withoutComments(cssInput(text), false, cuts);
   const sheet: Stylesheet = {
     rules: [],
     imports: [],
@@ -982,8 +996,17 @@ export function parseStylesheet(
         if (supportsCondition(item.prelude) !== false) {
           deeper(selectors, item.block, media, layer, path, containers);
         }
-      } else if (name === 'layer' && LAYER_NAME.test(item.prelude.trim())) {
-        const [ranks, full] = enter(item.prelude.trim(), layer, path);
+      } else if (
+        name === 'layer' &&
+        (!item.prelude.trim() || LAYER_NAME.test(item.prelude.trim()))
+      ) {
+        // one with no name is a layer of its own, named by its rank, as at
+        // the top of a sheet: it was dropped with what it held
+        const [ranks, full] = enter(
+          item.prelude.trim() || `\u0000${layers.size}`,
+          layer,
+          path,
+        );
         deeper(selectors, item.block, media, ranks, full, containers);
       } else if (name === 'starting-style' && !item.prelude.trim()) {
         starting += 1;
@@ -1839,9 +1862,10 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
   let i = 0;
   const push = (end: number): boolean => {
     const piece = prelude.slice(start, end);
-    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2), and
-    // a `:has()` holds no other (Selectors 4, 14.1)
-    const selector = replaceNesting(trimSelector(piece), ':scope');
+    // a `&` in a rule nested in nothing is `:scope` (CSS Nesting 1, 2) with
+    // no specificity (w3c/csswg-drafts#10196), and a `:has()` holds no
+    // other (Selectors 4, 14.1)
+    const selector = replaceNesting(trimSelector(piece), ':where(:scope)');
     if (
       !selector ||
       !isSelector(selector) ||

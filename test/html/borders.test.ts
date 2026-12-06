@@ -460,6 +460,67 @@ test('corner-shape and its longhands give each corner a superellipse', async () 
   assert.deepStrictEqual(shape('h'), [0, 0, 0, 0]);
 });
 
+test("getComputedStyle reads each corner's shape, which a border shape leaves as it was", async () => {
+  // what Chrome answers for the longhands, by name, and under a
+  // `border-shape`, which draws none of them and resets none (WPT's
+  // border-shape-ignore-radius-computed)
+  const { node } = await render(
+    '<style>#a{corner-shape:bevel notch round squircle}' +
+      '#b{border-shape:inset(0px) inset(0px round 20px);border-radius:999px;' +
+      'corner-shape:bevel}' +
+      '#c{direction:rtl;corner-shape:bevel notch round squircle}</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return [
+      style['corner-top-left-shape'],
+      style['corner-top-right-shape'],
+      style['corner-bottom-right-shape'],
+      style['corner-bottom-left-shape'],
+    ];
+  };
+  assert.deepStrictEqual(read('a'), [
+    'superellipse(0)',
+    'superellipse(-infinity)',
+    'superellipse(1)',
+    'superellipse(2)',
+  ]);
+  assert.deepStrictEqual(read('b'), Array(4).fill('superellipse(0)'));
+  // a side's two, one where they are the same, and a logical side's by
+  // the direction: right to left, the inline start is the right
+  const sides = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return [
+      'top',
+      'right',
+      'bottom',
+      'left',
+      'block-start',
+      'block-end',
+      'inline-start',
+      'inline-end',
+    ].map((side) => style[`corner-${side}-shape`]);
+  };
+  assert.deepStrictEqual(sides('a'), [
+    'superellipse(0) superellipse(-infinity)',
+    'superellipse(-infinity) superellipse(1)',
+    'superellipse(2) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+    'superellipse(0) superellipse(-infinity)',
+    'superellipse(2) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+    'superellipse(-infinity) superellipse(1)',
+  ]);
+  assert.deepStrictEqual(sides('c').slice(4), [
+    'superellipse(-infinity) superellipse(0)',
+    'superellipse(1) superellipse(2)',
+    'superellipse(-infinity) superellipse(1)',
+    'superellipse(0) superellipse(2)',
+  ]);
+});
+
 test('a shaped corner draws its curve, and the border, shadow and outline follow it', async () => {
   // a corner of 40px in a box at 40,40: each shape tested at points of
   // its corner's square that one shape covers and another does not
@@ -910,6 +971,31 @@ test('a layer of background-clip: border-area is painted where a border shape is
   assert.strictEqual(two(90, 90), null);
 });
 
+test("a replaced element's picture is cut at its border shape's inner edge, as what a box holds is", async () => {
+  // a border box of 120 at 0,0: circle(50%) on the half-border box is
+  // radius 55 about 60,60, stroked from 50 to 60, and the image in the
+  // content box, 10 to 110, is cut at 50 from the middle (WPT's
+  // border-shape-overflow-replaced-self), where it was a square
+  const image = pixelsPng(4, 4, () => [0, 255, 0]);
+  const { result } = await renderWithBytes(
+    '<style>body{margin:0}img{display:block;width:100px;height:100px;' +
+      'border:10px solid #0000ff;border-shape:circle(50%);overflow:hidden}' +
+      '</style><img src="i.png">',
+    { 'i.png': image },
+  );
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepStrictEqual(await at(60, 60), [0, 255, 0], 'the middle');
+  assert.deepStrictEqual(await at(15, 60), [0, 255, 0], 'inside the edge');
+  assert.deepStrictEqual(await at(55, 6), [0, 0, 255], 'the stroke');
+  assert.notDeepStrictEqual(
+    await at(14, 14),
+    [0, 255, 0],
+    "the content box's corner, past the shape",
+  );
+});
+
 test('two border shapes fill the area between them in the border colour', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');
@@ -972,6 +1058,35 @@ test("a border shape's shadow is cast from its outer edge, and not inside it", a
   assert.strictEqual(inset(...around(43, 180)), blue);
   assert.strictEqual(inset(...around(30, 180)), green);
   assert.strictEqual(inset(...around(30, 0)), red);
+});
+
+test("a border shape's shadow is moved in by a spread below nought, and an inset one by its spread", async () => {
+  const blue = parseColor('#0000ff');
+  const green = parseColor('#00ff00');
+  // a square on the half-border box, 45 to 135, stroked from 40 to 140: a
+  // spread of -10 takes the shadow in past the stroke's outer half, to 50
+  // to 130, and 20px down and across, to 70 to 150 (WPT's
+  // border-shape-shadow-negative-spread), where it was cast as 60 to 160
+  const ink = await shapedAt(
+    'inset(0)',
+    'box-shadow:20px 20px 0 -10px #00ff00;background:none',
+  );
+  assert.strictEqual(ink(145, 100), green);
+  assert.strictEqual(ink(100, 148), green);
+  assert.strictEqual(ink(152, 100), null, 'no further than it was moved in');
+  assert.strictEqual(ink(100, 155), null);
+  // an inset one falls inside the stroke's inner edge, 50 to 130, and is
+  // the band its spread moves the edge in by (WPT's
+  // border-shape-combined-shadow), where it fell inside the path and drew
+  // nothing
+  const inset = await shapedAt(
+    'inset(0)',
+    'box-shadow:inset 0 0 0 10px #00ff00;background:none',
+  );
+  assert.strictEqual(inset(55, 90), green);
+  assert.strictEqual(inset(90, 125), green);
+  assert.strictEqual(inset(65, 90), null, 'inside the spread');
+  assert.strictEqual(inset(45, 90), blue, 'under the stroke');
 });
 
 test('a box that clips its overflow clips it to the inner border shape', async () => {

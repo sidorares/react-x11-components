@@ -319,6 +319,50 @@ metric(
   },
 );
 
+metric(
+  'inert text is in a selection and is not lit, nor a line break in it',
+  async () => {
+    // HTML 6.3: no engine paints what is inert selected, as it paints none
+    // of `user-select: none`, though the selection's range runs over it
+    // (WPT's inert-node-is-not-highlighted)
+    const { node, result } = await render(
+      '<style>body{margin:0;font-size:20px}p{margin:0}</style>' +
+        '<p>live</p><div inert><p>inert<br>text</p></div>',
+      400,
+      { selectionColor: '#00ff00' },
+    );
+    const el = view(node);
+    await act(async () => {
+      fireEvent.mouseDown(node, {});
+      fireEvent.mouseUp(node, {});
+    });
+    await act(async () => {
+      fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+    });
+    assert.strictEqual(node.selectedText(), el.textContent(), 'all of it');
+    assert.ok(el.textContent().includes('inert'), 'the inert text is in it');
+    const text = el.textContent();
+    const lit = async (at: number) => {
+      const caret = el.textCaretRect(at)!;
+      const pixel = await pixelAt(result.ctx, caret.x, caret.y + 10);
+      return isNear(pixel, '#00ff00', 40);
+    };
+    assert.ok(await lit(text.indexOf('live') + 1), 'the live text is lit');
+    assert.ok(!(await lit(text.indexOf('inert') + 1)), 'the inert is not');
+    // a line break's band is drawn at the start of the line it ends
+    const caret = el.textCaretRect(text.indexOf('inert') + 1)!;
+    const { abs } = el as unknown as DrawnNode;
+    assert.ok(
+      !isNear(
+        await pixelAt(result.ctx, abs.x, caret.y + caret.height / 2),
+        '#00ff00',
+        40,
+      ),
+      'nor the break in it',
+    );
+  },
+);
+
 metric('selected text no one can see is neither lit nor drawn', async () => {
   // Zen Garden 220 hides its headings under the `::after`s it shows: a
   // selection set each in the `::selection`'s colour over its `::after`

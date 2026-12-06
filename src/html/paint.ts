@@ -7602,8 +7602,6 @@ function paintShapedBorder(
   if (!ctx.beginPath || !ctx.fill || !ctx.moveTo || !ctx.lineTo) return;
   const sb = shapedBorder(box, options);
   const { outer, inner, stroke } = sb;
-  // what is inside the border, which a single shape's own outline is
-  const within = inner ?? outer;
   const canClip = !!(ctx.clip && ctx.rect);
   const canShadow = 'shadowBlur' in ctx;
   const shadows = style.boxShadow;
@@ -7612,12 +7610,14 @@ function paintShapedBorder(
       const s = shadows[i];
       if (s.inset || (s.blur > 0 && !canShadow)) continue;
       // grown by the spread, and the stroke's outer half: a band that wide
-      // round the outline, where it is any
-      const spread = Math.max(0, s.spread);
+      // round the outline, where it is any; and a spread below nought moves
+      // it in, past the stroke's outer half, as a box's shadow shrinks (7.5.2)
+      const spread = s.spread;
       const grow = spread + stroke / 2;
-      const polys = grow > 0 ? woundClockwise(outer.polys) : outer.polys;
+      const shrunk = grow < 0 ? insetOutline(outer, -grow) : outer;
+      const polys = grow > 0 ? woundClockwise(outer.polys) : shrunk.polys;
       const bands = grow > 0 ? strokeBands(outer.polys, 2 * grow) : [];
-      const rule = grow > 0 ? 'nonzero' : outer.rule;
+      const rule = grow > 0 ? 'nonzero' : shrunk.rule;
       const b = sb.bounds;
       const bounds = {
         x: b.x + s.x - spread,
@@ -7689,9 +7689,16 @@ function paintShapedBorder(
     if (canClip && to) ctx.restore();
   }
   if (shadows && canClip) {
+    // an inset shadow falls inside the border: a single shape's from its
+    // stroke's inner edge, as what the box holds is cut (`clipEdge`)
+    const padded =
+      inner ?? (stroke > 0 ? insetOutline(outer, stroke / 2) : outer);
     for (let i = shadows.length - 1; i >= 0; i -= 1) {
       const s = shadows[i];
       if (!s.inset || (s.blur > 0 && !canShadow)) continue;
+      // the shape it is cast by moved in by its spread, out by one below
+      // nought (CSS Backgrounds 3, 7.1.1)
+      const hole = s.spread ? insetOutline(padded, s.spread) : padded;
       const b = sb.bounds;
       const reach = shadowReach(s.blur) + Math.abs(s.x) + Math.abs(s.y) + 1;
       const frame = {
@@ -7702,8 +7709,8 @@ function paintShapedBorder(
       };
       ctx.save();
       ctx.beginPath!();
-      traceOutline(ctx, within.polys);
-      ctx.clip!(within.rule);
+      traceOutline(ctx, padded.polys);
+      ctx.clip!(padded.rule);
       fillShadow(
         ctx,
         options,
@@ -7711,7 +7718,7 @@ function paintShapedBorder(
         inkColor(s.color, style.color),
         (mx, my) => {
           ctx.rect!(frame.x + mx, frame.y + my, frame.width, frame.height);
-          traceOutline(ctx, within.polys, s.x + mx, s.y + my);
+          traceOutline(ctx, hole.polys, s.x + mx, s.y + my);
         },
         frame,
         'evenodd',
@@ -9690,13 +9697,62 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   // and a border drawn as a shape cuts it to the inner shape, as its
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
   if (box.style.borderShape && edge.rect.w > 0 && edge.rect.h > 0) {
-    const sb = shapedBorder(box, options);
-    // a single shape's inside is in from its stroke's inner edge
-    edge.shape =
-      sb.inner ??
-      (sb.stroke > 0 ? insetOutline(sb.outer, sb.stroke / 2) : sb.outer);
+    const style = box.style;
+    if (
+      (style.overflowClipMargin !== 0 ||
+        style.overflowClipBox !== 'padding-box') &&
+      (style.overflowX === 'clip' ||
+        style.overflowY === 'clip' ||
+        contained(box, CONTAIN_PAINT)) &&
+      !scrolls(style)
+    ) {
+      // Where `overflow-clip-margin` moves the edge, the shape is laid
+      // down again in the box it moves it to, its inner one where there are
+      // two, as WPT's border-shape-overflow-clip-margin-hit-test has it: a
+      // circle on a padding box 20px out is 20px wider, where the stroke's
+      // inner edge would keep it where it was
+      const shaped = style.borderShape!;
+      const part = shaped.inner ?? shaped.outer;
+      const { x, y, w, h } = edge.rect;
+      const shape = shapePolygons(part.shape, w, h);
+      for (const p of shape.polys) {
+        for (let i = 0; i < p.length; i += 2) {
+          p[i] += x;
+          p[i + 1] += y;
+        }
+      }
+      edge.shape = shape;
+    } else {
+      const sb = shapedBorder(box, options);
+      // a single shape's inside is in from its stroke's inner edge
+      edge.shape =
+        sb.inner ??
+        (sb.stroke > 0 ? insetOutline(sb.outer, sb.stroke / 2) : sb.outer);
+    }
   }
   return edge;
+}
+
+/**
+ * Whether a point of the document is inside the edge a box that clips its
+ * overflow cuts what it holds at (`clipEdge`): its padding box, or the box
+ * `overflow-clip-margin` names moved out by its length, and the shape of a
+ * border drawn as one inside it. What a hit test asks before it leaves out
+ * what the box holds past its own rectangle (`deepestAt`): the margin shows
+ * it, and the pointer finds it there.
+ */
+export function inOverflowClip(box: Box, x: number, y: number): boolean {
+  const edge = clipEdge(box, DOCUMENT);
+  const { rect, shape } = edge;
+  if (
+    x < rect.x ||
+    x >= rect.x + rect.w ||
+    y < rect.y ||
+    y >= rect.y + rect.h
+  ) {
+    return false;
+  }
+  return !shape || inPolygons(shape.polys, shape.rule, x, y);
 }
 
 /**
@@ -18490,6 +18546,12 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
       (at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h);
     const clipped =
       (!!corners || past) && pushClip(ctx, { x, y, w, h }, corners);
+    // and inside a border drawn as a shape, which cuts what the box holds
+    // at its inner edge, its picture among it (`clipEdge`)
+    const shaped =
+      !shows &&
+      !!box.style.borderShape &&
+      pushEdgeClip(ctx, clipEdge(box, options));
     if (image instanceof SvgDrawing) {
       drawSvg(
         ctx,
@@ -18526,6 +18588,7 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         NEAREST.has(box.style.imageRendering),
       );
     }
+    if (shaped) ctx.restore();
     if (clipped) ctx.restore();
     return;
   }

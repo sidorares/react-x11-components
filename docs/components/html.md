@@ -7560,6 +7560,8 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+`getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
+one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.
 It is the border box's shape and not a clip, so everything drawn from the
 box's edges follows it: the background in each of its boxes, the border — its
@@ -7592,17 +7594,20 @@ The background is cut to the outer shape, or to the inner one under
 `background-clip: padding-box` or `content-box`, or to the border's own area
 under `border-area`, the stroke's band or the area between the two shapes,
 past the border box where they reach; outer shadows are cast from
-the outer edge, grown by their spread and by half a stroke, and drawn only
-outside the shape; inset shadows are cast inside the inner shape; and a box
-that clips its overflow clips it to the inner shape — a single shape's own
-path — as its radii would have.
+the outer edge, grown by their spread and by half a stroke, or moved in by a
+spread below nought, and drawn only outside the shape; inset shadows are cast
+inside the inner shape — a single shape's stroke's inner edge — moved in by
+their spread; and a box that clips its overflow clips it to the inner shape,
+as its radii would have.
 `border-radius` and `corner-shape` draw nothing while a shape is set, and
 layout is as it was: the border still takes its widths.
+A replaced element's picture is cut there too, an `<img>` with a shaped border
+and `overflow: hidden` drawn inside its stroke.
 A shape that reaches past the border box is ink there.
 Curves are cut into chords within a quarter of a device pixel, and the stroke
 has round joins.
-Not done: `shape()`, which makes the value none; a negative spread, which is
-cast as none; hit testing and the outline, which are the border box's, as the
+Not done: `shape()`, which makes the value none; hit testing and the outline,
+which are the border box's, as the
 specification leaves them; a stroke's style, which is always solid; and a box
 with a shaped border is not cut by a layer's clip, so what animates inside one
 that clips is not lifted.
@@ -7646,6 +7651,10 @@ the box's writing mode.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
+What it shows there is under the pointer, where the box's own rectangle ended
+it.
+A border shape is laid down again in the edge the margin moves it to, its
+inner shape where there are two, so a circle 20px out is 20px wider.
 A box that scrolls cuts at its padding box, or nearer where the margin names
 its content box or moves the edge in, and never past it: `border-box` and a
 length out are nothing to it.
@@ -10162,7 +10171,8 @@ Chrome lists `text-decoration` and `font-variant`, so those are items here
 too.
 
 Answered so: `margin`, `padding`, `inset`, `border-width`, `border-style`,
-`border-color`, `border-radius`, `corner-shape`, `scroll-margin` and
+`border-color`, `border-radius`, `corner-shape` and its sides' and logical
+sides' shorthands, `scroll-margin` and
 `scroll-padding`, the `-block` and `-inline` pairs of each of those that a
 flow has, `border` and its eight edges, `outline`, `overflow`, `gap`,
 `grid-gap`, `border-spacing`, `flex`, `flex-flow`, `place-content`,
