@@ -16258,12 +16258,49 @@ export class DomHost {
       const el = list.shift()!;
       const holder = documentHolding(el);
       if (!holder) continue;
-      if (holder !== this.document && !this._autofocusIn(holder)) continue;
+      if (holder !== this.document) {
+        if (!this._autofocusIn(holder)) continue;
+        // a frame's document no view draws has nothing to take the focus,
+        // which would be lost. One whose frame has a box waits for its view,
+        // as the flush waits on what blocks a document's scripts
+        // (`frameDrawn`); one whose frame has none, or that no frames are
+        // drawn for, is no focusable area, and is passed over (HTML 6.6.5)
+        if (!this._s.drawn.get(holder)) {
+          if (this._frameShown(holder) === false) continue;
+          list.unshift(el);
+          return 0;
+        }
+      }
       if (!focusableElement(el) || isInert(el)) continue;
       done();
       return this.idOf(el);
     }
     return 0;
+  }
+
+  /** Whether the frame `doc` is shown in has a box, which a view comes to
+   *  draw `doc` in: false where it has none, or no frames are drawn; null
+   *  while the document around it is yet to be drawn or laid out. */
+  private _frameShown(doc: Document): boolean | null {
+    const frame = this._frameOf.get(doc);
+    if (!frame || !this._seams.drawsFrames) return false;
+    const view = this._drawing(frame);
+    if (!view) return null;
+    this.flush();
+    if (view.elementRect(frame)) return true;
+    const around = treeRootOf(frame) as Document;
+    const root = around.children.find((n): n is Element => n.type === 'tag');
+    return root && view.elementRect(root) ? false : null;
+  }
+
+  /** A view came to draw `doc`, a frame's document with no realm of its
+   *  own: a candidate of the top-level document's that waited for one may
+   *  take the focus now (`_autofocusFlush`). */
+  frameDrawn(doc: Document): void {
+    const top = this._realmOf(this._topOf(doc));
+    if (top && !top._autofocused && top._autofocus?.length) {
+      top._wakeForAutofocus();
+    }
   }
 
   /**
