@@ -13383,6 +13383,11 @@ function areaSpan(
   // has not is then `auto`, its padding edge (9.1): `foo / 1` with no line
   // called `foo` runs from line 1 to the grid's end
   if (from !== null && to !== null && to < from) [from, to] = [to, from];
+  // and an end line that is its start is dropped, as in a grid item's
+  // placement (8.3.1), the area one track along: `grid-area: 1 / 1 / 1 / 1`
+  // is the first cell, as Chromium has it, where it was the grid's padding
+  // box (WPT's grid-items-percentage-paddings-015)
+  else if (from !== null && to === from) to = from + 1;
   if (!has(from)) from = null;
   if (!has(to)) to = null;
   const startOf = (t: number) => (rtl ? tracks[t][1] : tracks[t][0]);
@@ -13394,7 +13399,7 @@ function areaSpan(
         : edge
       : origin + (from < count ? startOf(from) : endOf(from - 1));
   const b =
-    to === null || to === from
+    to === null
       ? rtl
         ? edge
         : edge + size
