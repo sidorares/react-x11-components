@@ -1747,6 +1747,26 @@ export function typedText(el: Element): string | undefined {
   return TYPED.get(el);
 }
 
+/**
+ * What a text field's widget shows, which its selection is offsets into:
+ * what it holds, but for an email, a URL or a number field, which show what
+ * was typed as it was typed, the white space their value sanitization takes
+ * off its ends and a number's bad input with it (HTML 4.10.5.1.5, "the user
+ * agent should not allow the user to insert" says nothing of what is shown).
+ */
+export function shownText(el: Element): string {
+  const typed = TYPED.get(el);
+  if (
+    typed !== undefined &&
+    tagOf(el) === 'input' &&
+    SHOWN_AS_TYPED.has(inputType(el))
+  ) {
+    return typed.replace(/[\r\n]/g, '');
+  }
+  return controlValue(el, typedText);
+}
+const SHOWN_AS_TYPED = new Set(['email', 'url', 'number']);
+
 /** A script's reason a control is wrong, '' for none: whether it changed. */
 export function setCustomError(el: Element, message: string): boolean {
   if ((CUSTOM_ERRORS.get(el) ?? '') === message) return false;

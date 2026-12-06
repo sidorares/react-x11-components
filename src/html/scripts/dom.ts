@@ -271,6 +271,7 @@ export function installDom(
       op !== 'frameDocument' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
+      op !== 'fieldText' &&
       op !== 'optionText' &&
       op !== 'fontFaces' &&
       op !== 'fontMatch' &&
@@ -473,6 +474,7 @@ export function installDom(
     'validity',
     'willValidate',
     'selection',
+    'fieldText',
     'optionText',
     'active',
     'hasFocus',
@@ -15866,8 +15868,8 @@ export function installDom(
     end: Any,
     dir: Any,
     was: FieldSelection = fieldSelectionOf(el),
+    length: number = el.value.length,
   ): void => {
-    const length = el.value.length;
     const to = Math.min(Number(end) >>> 0, length);
     let from = Math.min(Number(start) >>> 0, length);
     if (from > to) from = to;
@@ -16716,7 +16718,13 @@ export function installDom(
       call('setFiles', this._id, JSON.stringify(given));
     }
     select(): void {
-      if (selectsAll(this)) selectField(this, 0, this.value.length, 'none');
+      if (!selectsAll(this)) return;
+      // all of what it shows, which for an email or a number field is what
+      // was typed, its white space and a bad input with it
+      const length = selects(this)
+        ? this.value.length
+        : str(call('fieldText', this._id) ?? '').length;
+      selectField(this, 0, length, 'none', undefined, length);
     }
     setSelectionRange(start: Any, end: Any, direction?: Any): void {
       if (!selects(this)) throw notSelectable(this, 'setSelectionRange');
@@ -27195,7 +27203,12 @@ export function installDom(
      *  — a namespace that is any, or none, of a document with no default
      *  one left off — and one that does not leaves it as it was. */
     set selectorText(v: Any) {
-      const given = withoutComments(cssInputText(str(v))).trim();
+      // CSS's white space alone, which a vertical tab or a no-break space is
+      // none of: `foo\v` is no selector, and `.a\u00a0b` one class
+      const given = withoutComments(cssInputText(str(v))).replace(
+        /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g,
+        '',
+      );
       // and a compound that starts with a digit, which no selector does and
       // css-select reads as a type: outside brackets, where an `An+B`'s
       // `+1` and `0n + 0` are no compound
@@ -27218,7 +27231,7 @@ export function installDom(
           return;
         }
       }
-      const text = given.replace(/\s+/g, ' ');
+      const text = given.replace(/[ \t\n\r\f]+/g, ' ');
       // the block stays as it is written: the rules nested in it are the
       // rule's as much as its declarations, and go on to be relative to
       // the new selector (CSS Nesting 1, 3), where a block written back
@@ -53863,9 +53876,27 @@ export function installDom(
       else this.collapse(node, to);
     }
     toString(): string {
+      // a text field with the focus: what it shows selected, as all three
+      // engines answer, though no range of the document's is in it — but a
+      // password's, which none hands out
+      if (this._doc === document) {
+        const field = focusedIn(document);
+        if (field && showsSelectedText(field)) {
+          const text = str(call('fieldText', field._id) ?? '');
+          const { start, end } = fieldSelectionOf(field);
+          return text.slice(start, end);
+        }
+      }
       return this._range ? this._range.toString() : '';
     }
   }
+  /** A text control whose selected text `getSelection().toString()` is
+   *  while it has the focus. */
+  const showsSelectedText = (el: Any): boolean =>
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement &&
+      selectsAll(el) &&
+      el.type !== 'password');
   // Selection API 4, as WebIDL has an interface: not made by a page, its
   // tag `Selection`, and each member checking what it is called on, its
   // operations enumerable and counting their arguments

@@ -338,6 +338,7 @@ import {
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
+  shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -1655,8 +1656,10 @@ function computedPseudo(b: Primitive): ComputedPseudo {
 }
 
 /** A selector that is nothing but type names, a list of them: answered by
- *  a lookup of each element's name (`_query`). */
-const QUERY_TYPES = /^\s*[a-z][a-z0-9]*(?:\s*,\s*[a-z][a-z0-9]*)*\s*$/i;
+ *  a lookup of each element's name (`_query`). CSS's white space alone
+ *  between them, which a vertical tab is none of: `foo\v` is no selector. */
+const QUERY_TYPES =
+  /^[ \t\n\r\f]*[a-z][a-z0-9]*(?:[ \t\n\r\f]*,[ \t\n\r\f]*[a-z][a-z0-9]*)*[ \t\n\r\f]*$/i;
 
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;
@@ -2358,6 +2361,7 @@ const NODE_READS = new Set([
   'scrollMoves',
   'scrollState',
   'selection',
+  'fieldText',
   'setSelection',
   'setValue',
   'showPicker',
@@ -10828,6 +10832,10 @@ export class DomHost {
         const s = this._handle.controlSelection(this._element(a));
         return s ? `${s.start} ${s.end} ${s.direction}` : '';
       }
+      // what a text field's widget shows, which its selection is offsets
+      // into: an email's white space at its ends, which `value` takes off
+      case 'fieldText':
+        return shownText(this._element(a));
       case 'setSelection':
         return this._handle.setControlSelection(
           this._element(a),

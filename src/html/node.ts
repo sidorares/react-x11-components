@@ -27954,6 +27954,19 @@ function lengthsThatDiffer(was: ComputedStyle, now: ComputedStyle): number {
  * gallery draws a slide's `::after` `width` in `vw`, turned by a `translate`
  * in `vw`, and each step of a drag built the boxes for the two together.
  */
+/** Whether a style's corners shape what goes round its box: a float whose
+ *  `shape-outside` is a box alone, which is rounded and shaped as the box's
+ *  corners are. */
+function shapedByCorners(style: ComputedStyle): boolean {
+  const shape = style.shapeOutside;
+  return (
+    style.float !== 'none' &&
+    shape !== null &&
+    typeof shape === 'object' &&
+    shape.shape === null
+  );
+}
+
 function hoverChange(
   was: ComputedStyle,
   now: ComputedStyle,
@@ -28004,6 +28017,9 @@ function hoverChange(
       continue;
     }
     change.ink = true;
+    // but a float's area, which a box its `shape-outside` names takes its
+    // corners' shape into (CSS Shapes 1, 3.2), lays out what goes round it
+    if (key === 'cornerShape' && shapedByCorners(now)) return false;
     if (PAINT_ONLY.has(key)) continue;
     if (key === 'opacity') {
       // a group to fade before and after, or none either time: the order

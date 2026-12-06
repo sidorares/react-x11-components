@@ -616,6 +616,11 @@ export function parseStylesheet(
   outer: ImportLayer | null = null,
 ): Stylesheet {
   const cuts: number[] = [];
+  // a byte order mark a host left on the text is no part of it, as CSS's
+  // decode takes it off (CSS Syntax 3, 3.2): `fs.readFileSync(…, 'utf8')`
+  // keeps it, and the first rule's selector was no selector. A space, so
+  // that every rule is where it was written (`StyleRule.at`)
+  if (text.charCodeAt(0) === 0xfeff) text = ` ${text.slice(1)}`;
   text = withoutComments(cssInput(text), false, cuts);
   const sheet: Stylesheet = {
     rules: [],
@@ -1932,12 +1937,15 @@ export function splitSelectors(prelude: string): string[] {
  * A selector with the white space round it taken off, but for a space an
  * escape makes part of an identifier: `#\ ` is an id that is one space
  * (CSS Syntax 3, 4.3.7), which Acid3 hides a `FAIL` with, and trimmed it
- * was `#\`, no selector, and the rule was dropped.
+ * was `#\`, no selector, and the rule was dropped. CSS's white space
+ * alone: a vertical tab after `foo` is no white space, and makes it no
+ * selector (WPT's inclusive-ranges), and a no-break space is part of a
+ * name.
  */
 export function trimSelector(text: string): string {
-  const start = text.length - text.trimStart().length;
+  const start = /^[ \t\n\r\f]*/.exec(text)![0].length;
   let end = text.length;
-  while (end > start && /\s/.test(text[end - 1])) {
+  while (end > start && /[ \t\n\r\f]/.test(text[end - 1])) {
     let slashes = 0;
     while (text[end - 2 - slashes] === '\\') slashes += 1;
     if (slashes % 2 === 1) break;
@@ -1980,7 +1988,7 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
       return false;
     }
     out.push(selector);
-    starts?.push(start + piece.length - piece.trimStart().length);
+    starts?.push(start + /^[ \t\n\r\f]*/.exec(piece)![0].length);
     return true;
   };
   while (i < prelude.length) {
