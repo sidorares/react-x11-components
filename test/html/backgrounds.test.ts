@@ -319,6 +319,42 @@ test('a background-size calculation out of the range is held to it', async () =>
   );
 });
 
+metric(
+  "a background tile's far edge is snapped where its box's is, at a fraction of a pixel",
+  async () => {
+    // at 80% zoom a box 504px wide is 403.2 device pixels from x 6.4, its
+    // background's edges snapped to 6 and 410; a cover image that size was
+    // snapped from the rounded 6 to 409, a column short, and the red under
+    // it showed (WPT's background-image-cover-zoomed-1)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:8px;zoom:80%;background:#fff}' +
+        '#p{background:#f00;width:504px;height:252px}' +
+        '#c{width:504px;height:252px;background:url(g.png) no-repeat;' +
+        'background-size:cover}</style><div id="p"><div id="c"></div></div>',
+      { 'g.png': pixelsPng(40, 20, () => [0, 128, 0]) },
+      600,
+    );
+    const column = await pixelsIn(result.ctx, {
+      x: 409,
+      y: 10,
+      width: 1,
+      height: 190,
+    });
+    let red = 0;
+    for (let i = 0; i < column.length; i += 4) {
+      if (column[i] === 255 && column[i + 1] === 0) red += 1;
+    }
+    assert.strictEqual(red, 0, 'no red at its last column');
+    const [r, g] = await pixelsIn(result.ctx, {
+      x: 409,
+      y: 100,
+      width: 1,
+      height: 1,
+    });
+    assert.deepStrictEqual([r, g], [0, 128], 'the image reaches it');
+  },
+);
+
 test('background-size is in CSS pixels at 2x', async () => {
   // a length and a percentage are device pixels by the time they are
   // stored, and an image's own size is CSS pixels until it is drawn
