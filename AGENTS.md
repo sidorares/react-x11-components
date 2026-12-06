@@ -9433,12 +9433,11 @@ scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
 the start of a layout the viewport and each scroll container scrolled away
 from its start select an anchor node from where the last layout placed the
 boxes (2.2): the first in tree order wholly in the scrollport less its
-`scroll-padding`, looked in where it is partly there, a scroll container's
-own content left to it, passing over `overflow-anchor: none`, fixed and
-sticky boxes, an absolute box placed against something outside the
+`scroll-padding`, looked in where it is partly there, a scroll container
+nested in it as much as any box, passing over `overflow-anchor: none`, fixed
+and sticky boxes, an absolute box placed against something outside the
 scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
-as Blink's "occupies space"), and looking in a box that clips but in none a
-user scrolls. An empty block's edge moves with everything above it, so kept,
+as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
 leave alone. Only the block axis is anchored, and not at its start. Where
 the anchor is is kept from the scrollport's own corner, not from what its
@@ -9448,7 +9447,10 @@ moves it nowhere, and kept from the padded corner, a change of
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
-change. Five things are load-bearing. **The anchors are taken as a change
+change. Six things are load-bearing. **The innermost scroller is adjusted
+first, and the viewport last** (`_keepAnchors`' sort): an outer one's anchor
+may be in an inner one, whose own adjustment puts it back, and adjusted
+first the outer one took the same move as well. **The anchors are taken as a change
 is told** (`touchDocument`), before a restyle in place puts the new styles
 on the boxes and before a build, whose boxes have no place yet, and taken
 again at the layout where anything scrolled since (`_anchorsAt`): a text
