@@ -331,7 +331,20 @@ export function svgPaint(value: string): string | null {
     return keyword;
   }
   const url = /^url\(\s*(['"]?)(#[^'")\s]+)\1\s*\)/i.exec(v);
-  if (url) return `url(${url[2]})`;
+  if (url) {
+    // and the colour it falls back to where it names no paint server
+    // (SVG 2, 13.2), which makes the value an error where it is none
+    const rest = v.slice(url[0].length).trim();
+    if (!rest) return `url(${url[2]})`;
+    const word = rest.toLowerCase();
+    const fallback =
+      word === 'none'
+        ? 'none'
+        : word === 'currentcolor'
+          ? 'currentColor'
+          : parseColor(rest);
+    return fallback === null ? null : `url(${url[2]}) ${fallback}`;
+  }
   return parseColor(v);
 }
 
@@ -396,9 +409,17 @@ export function shapeValue(
     case 'stroke': {
       const paint = svgPaint(value);
       // `currentColor` is the shape's own `color`, which the drawing knows
-      return paint === null || paint === 'currentColor'
-        ? paint
-        : inkColor(paint, ctx.color);
+      if (paint === null || paint === 'currentColor') return paint;
+      // a fallback is a colour, and a `url()` none
+      if (paint.startsWith('url(')) {
+        const space = paint.indexOf(' ');
+        if (space < 0) return paint;
+        const fallback = paint.slice(space + 1);
+        return fallback === 'none' || fallback === 'currentColor'
+          ? paint
+          : `${paint.slice(0, space)} ${inkColor(fallback, ctx.color)}`;
+      }
+      return inkColor(paint, ctx.color);
     }
     case 'color':
     case 'stop-color': {

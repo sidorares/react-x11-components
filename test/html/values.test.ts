@@ -5044,6 +5044,24 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-clip', '', 'border-box'],
   ['background-clip', 'background-clip: content-box', 'content-box'],
   ['background-clip', 'background-clip: text', 'text'],
+  // as WPT's `background-computed` has them
+  ['background-clip', 'background-clip: border-area text', 'border-area text'],
+  [
+    'background-clip',
+    'background-clip: text border-area, content-box',
+    'border-area text, content-box',
+  ],
+  [
+    'background-clip',
+    'background-clip: text, padding-box',
+    'text, padding-box',
+  ],
+  // and through the shorthand, where `text` is a clip and the one box beside
+  // it the origin alone
+  ['background-clip', 'background: border-area text', 'border-area text'],
+  ['background-clip', 'background: text border-area', 'border-area text'],
+  ['background-clip', 'background: content-box text', 'text'],
+  ['background-origin', 'background: content-box text', 'content-box'],
   ['background-origin', '', 'padding-box'],
   ['background-origin', 'background-origin: border-box', 'border-box'],
   ['background-repeat', '', 'repeat'],
@@ -5066,11 +5084,48 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-position', 'background-position: 20px 50%', '20px 50%'],
   ['background-position-x', 'background-position: 20px 50%', '20px'],
   ['background-position-y', 'background-position: 20px 50%', '50%'],
+  // each axis as long as it was written, whatever the other was given, as
+  // WPT's `background-computed` has them
+  [
+    'background-position-x',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '7px',
+  ],
+  [
+    'background-position-y',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '2px, 4px, 6px',
+  ],
+  [
+    'background-position-x',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '4px, 5px',
+  ],
+  [
+    'background-position-y',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '1px, 2px, 3px',
+  ],
   ['border-image-source', '', 'none'],
   [
     'border-image-source',
     'border-image-source: url(https://example.test/a.png)',
     'url("https://example.test/a.png")',
+  ],
+  [
+    'border-image-source',
+    'border-image-source: linear-gradient(45deg, red calc(10% + 5px), blue 90%)',
+    'linear-gradient(45deg, rgb(255, 0, 0) calc(10% + 5px), rgb(0, 0, 255) 90%)',
+  ],
+  [
+    'border-image-source',
+    'border-image-source: radial-gradient(circle at calc(50% * 2 / 4) 40%, red, blue)',
+    'radial-gradient(circle at 25% 40%, rgb(255, 0, 0), rgb(0, 0, 255))',
+  ],
+  [
+    'border-image-source',
+    'border-image: conic-gradient(from 90deg at 80% 90%, lime, black) 30 round',
+    'conic-gradient(from 90deg at 80% 90%, rgb(0, 255, 0), rgb(0, 0, 0))',
   ],
   ['border-image-slice', '', '100%'],
   ['border-image-slice', 'border-image-slice: 10 20% fill', '10 20% fill'],

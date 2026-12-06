@@ -3799,7 +3799,18 @@ the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for ever
 element, and `el.style` keeps each in its canonical form. The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are
-declarations of them on any SVG element (`presentationHints`). What an SVG
+declarations of them on any SVG element (`presentationHints`).
+So are `filter`, `mask`, `overflow`, `transform-origin`, `white-space`,
+`text-overflow`, `font-size-adjust` and `baseline-shift`.
+`transform` is one on every SVG element but a `<foreignObject>`, whose the
+drawing turns its HTML by, spelled `gradientTransform` on a gradient and
+`patternTransform` on a pattern, where the other spellings are nothing.
+`width` and `height` are ones on a rectangle, an image, a `<foreignObject>`
+and the outermost `<svg>` alone (svgwg#1057), and an animation element's
+`fill` is SMIL's and no paint.
+An inline `<svg>`'s `overflow="visible"` so shows what it draws past its
+box, over the UA sheet's `hidden`.
+What an SVG
 property's value is while a CSS animation or transition runs on it is not
 worked out: it reads the value at rest.
 
@@ -7602,6 +7613,10 @@ out and `auto auto` as `auto`, neither below nought; `background-position`
 across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
+The layers keep a position a pair, as long as the longer axis, and
+`getComputedStyle` reads each axis as long as it was written, so
+`background-position-x: 7px` after three positions reads `7px`
+(`positionCountsOf`).
 `background-image` and the `background` shorthand are kept as written.
 `box-shadow` is kept a shadow at a time in the order Chromium writes one, its
 colour, its offsets, its blur and spread where said, then `inset`, `0` as
@@ -8841,6 +8856,9 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
+`url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
+fragment is percent-decoded before the element it names is looked up.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
@@ -8965,6 +8983,10 @@ itself, drawn once.
 A background with an image among its layers fills it as a picture of all of
 them, colour, images and gradients painted on a surface as the box's own
 background would be, its blending included.
+The `background` shorthand takes `text` as a clip too, beside `border-area`
+or not, and the one box beside it is the origin alone; `getComputedStyle`
+reads the first layer's as `text` or `border-area text`, and the rest of the
+list after it.
 Not yet: a layer whose own `background-clip` is `text` when another's is not,
 which is painted through the text with the rest: only the first layer's
 `text` is kept.
@@ -9103,6 +9125,10 @@ No outset is the number `0`, so a transition from it to a multiple runs and
 Where the image is not there yet, the border is drawn as its style says.
 A piece is scaled from a copy of its own, so no colour of the image next to it
 bleeds into its edge.
+`getComputedStyle` reads `border-image-source` as `background-image` reads an
+image, a gradient's colours as computed colours, from its text as written
+beside the image (`BorderImage.sourceText`), which goes with the image when
+it goes over in a transition.
 
 **Masks:**
 
@@ -11153,6 +11179,7 @@ row with negative side margins in a padded container, Bootstrap's, scrolls
 nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
+An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.

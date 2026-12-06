@@ -665,6 +665,54 @@ test("a path's d in a rule or its style is the outline its length and points are
   );
 });
 
+test("an SVG element's presentation attributes are the properties SVG 2 names, on the elements it names them on", async () => {
+  // SVG 2, 6.6: `filter`, `mask`, `overflow`, `transform-origin`,
+  // `white-space` and the rest are presentation attributes on every SVG
+  // element; `transform` is spelled `gradientTransform` on a gradient and
+  // `patternTransform` on a pattern; `width` and `height` are on a
+  // rectangle, an image and a foreignObject, and an `<svg>` only where it is
+  // the outermost one (svgwg#1057); and an animation element's `fill` is
+  // SMIL's. Each read the computed value of before, and WPT's
+  // presentation-attributes tests found which
+  assert.deepEqual(
+    await run(
+      'const g = (el, p) => getComputedStyle(el).getPropertyValue(p);' +
+        'const a = make("g", { filter: "url(#f)", mask: "url(#m)", transform: "scale(2)", "transform-origin": "1 2", overflow: "scroll", "white-space": "pre" });' +
+        'const t = make("text", { "baseline-shift": "3", "text-overflow": "ellipsis", "font-size-adjust": "0.5", "glyph-orientation-vertical": "90" });' +
+        'const lg = make("linearGradient", { gradientTransform: "scale(2)" }); const wrong = make("linearGradient", { transform: "scale(2)" });' +
+        'const pt = make("pattern", { patternTransform: "translate(3 4)" });' +
+        'const r = make("rect", { width: "7", height: "50%" }); const i = make("svg", { width: "7", height: "8" });' +
+        'const an = make("animate", { fill: "freeze" }); const gf = make("g", { fill: "blue" });' +
+        'return [g(a, "filter"), g(a, "mask"), g(a, "transform"), g(a, "transform-origin"), g(a, "overflow"), g(a, "white-space"),' +
+        ' g(t, "baseline-shift"), g(t, "text-overflow"), g(t, "font-size-adjust"), g(t, "glyph-orientation-vertical"),' +
+        ' g(lg, "transform"), g(wrong, "transform"), g(pt, "transform"), g(r, "width"), g(r, "height"), g(i, "width"), g(i, "height"),' +
+        ' g(an, "fill"), g(gf, "fill"), g(svg, "width")];',
+    ),
+    [
+      'url("#f")',
+      'url("#m")',
+      'scale(2, 2)',
+      '1px 2px',
+      'scroll',
+      'pre',
+      '3px',
+      'ellipsis',
+      '0.5',
+      '90deg',
+      'scale(2, 2)',
+      'none',
+      'translate(3px, 4px)',
+      '7px',
+      '50%',
+      'auto',
+      'auto',
+      'rgb(0, 0, 0)',
+      'rgb(0, 0, 255)',
+      '200px',
+    ],
+  );
+});
+
 test("el.style keeps an SVG property's value canonical, and none it does not take", async () => {
   assert.deepEqual(
     await run(
