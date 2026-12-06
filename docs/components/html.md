@@ -5799,7 +5799,11 @@ had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
-navigation starting point (6.6.4). The element focused is scrolled into
+navigation starting point (6.6.4).
+So does Tab once a script takes the focus away, by `blur()`, by taking out
+what had it, or what held that, or by disabling it: from where it stood, as
+a live range keeps a place when what was at it goes.
+The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
 document was not a press, as Chrome, Firefox and WebKit decide it: a menu a
