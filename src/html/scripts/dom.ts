@@ -7771,6 +7771,16 @@ export function installDom(
     // — asked at every frame, since a document says it owes them from
     // inside the pass that made them, and the frame that comes first takes
     // them (`__cssOwed` only brings a frame where none is coming)
+    // and the animations a script made that came to their end since the
+    // last frame, their finished state updated here, so that what a
+    // finished promise's reaction asks of the frame runs in it
+    let finishedNow = false;
+    for (const a of [...dueAnimations]) {
+      dueAnimations.delete(a);
+      a._updateFinished(false, false);
+      a._changed();
+      if (a.playState === 'finished') finishedNow = true;
+    }
     removeReplaced();
     cssOwed = false;
     try {
@@ -7798,14 +7808,21 @@ export function installDom(
       }
       map.clear();
     };
-    take(frameCallbacks);
-    // and each frame's after the page's, in tree order (HTML 8.1.7.3:
-    // "for each doc of docs, run the animation frame callbacks")
-    for (const v of shown) {
-      if (v === ownViewport || !v.callbacks.size) continue;
-      take(v.callbacks);
-    }
-    if (callbacks.length || videoDue.length) {
+    const takeAll = (): void => {
+      take(frameCallbacks);
+      // and each frame's after the page's, in tree order (HTML 8.1.7.3:
+      // "for each doc of docs, run the animation frame callbacks")
+      for (const v of shown) {
+        if (v === ownViewport || !v.callbacks.size) continue;
+        take(v.callbacks);
+      }
+    };
+    // where an animation finished here, the callbacks are taken in the task
+    // after this one's microtasks, which hold its finished promise's
+    // reactions: what they ask of the frame is in it, as a checkpoint
+    // before the callbacks has it
+    if (!finishedNow) takeAll();
+    if (finishedNow || callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
       // update queued, so the events they tell come first
       frameTimer = -1;
@@ -7825,13 +7842,7 @@ export function installDom(
             }
             // what they asked of the animation frame runs in this update,
             // since its callbacks are taken after theirs run
-            if (videoDue.length) {
-              take(frameCallbacks);
-              for (const v of shown) {
-                if (v === ownViewport || !v.callbacks.size) continue;
-                take(v.callbacks);
-              }
-            }
+            if (finishedNow || videoDue.length) takeAll();
             for (const [taken, id] of callbacks) {
               const fn = taken.get(id);
               if (!fn) continue;
@@ -7910,6 +7921,9 @@ export function installDom(
    *  `getAnimations` lists, those that are relevant (Web Animations 1,
    *  5.4.4). */
   const liveAnimations = new Set<Any>();
+  /** The animations a script made that came to their end since the last
+   *  frame, whose finished state the frame updates (`runFrame`). */
+  const dueAnimations = new Set<Any>();
   /**
    * Web Animations 1, 5.5, "remove replaced animations": each finished,
    * filling animation of an element whose every property a later one of
@@ -8776,8 +8790,9 @@ export function installDom(
       this._changed();
     }
     /** On the document's timeline, a timer at the moment it reaches its
-     *  end — or its start, played backwards — to update its finished
-     *  state there. */
+     *  end — or its start, played backwards — after which the next frame
+     *  updates its finished state, where "update animations and send
+     *  events" does (Web Animations 1, 4.4.19; `dueAnimations`). */
     _reschedule(): void {
       clearTimer(this._timer);
       this._timer = 0;
@@ -8795,8 +8810,8 @@ export function installDom(
       this._timer = setTimer(
         () => {
           this._timer = 0;
-          this._updateFinished(false, false);
-          this._changed();
+          dueAnimations.add(this);
+          wantFrame();
         },
         left,
         [],
