@@ -472,8 +472,10 @@ export interface RelativeBound {
 }
 
 /** A length in a viewport unit, which a media query measures as it is
- *  matched (`RelativeBound`). */
-const VIEWPORT_LENGTH = /(?:\d|\.)[sld]?v(?:w|h|i|b|min|max)(?![\w-])/i;
+ *  matched (`RelativeBound`), and one in a container unit, which a media
+ *  query has no container for and reads as the small viewport's (CSS
+ *  Conditional 5, 3.4). */
+const VIEWPORT_LENGTH = /(?:\d|\.)(?:[sld]?v|cq)(?:w|h|i|b|min|max)(?![\w-])/i;
 
 const IMPORTANT_RE = /!\s*important\s*$/i;
 

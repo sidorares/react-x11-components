@@ -10787,6 +10787,9 @@ A size in a viewport unit, `(width: calc(200vh + 5em))`, is measured as the
 query is matched, the viewport it is matched at its `vw` and `vh` and the
 initial font its `em`, and a size in the boolean context holds where it is
 not nought, so `(height)` fails in a frame of no height.
+A size in a container unit is measured the same way, as the small viewport's,
+since a media query has no container (CSS Conditional 5, 3.4): `100cqw` is
+`100vw` there, and `100cqh` `100vh`.
 A media query list a page reads — `matchMedia(q).media`, a `MediaList`, a
 `@media` rule's `conditionText` — is as CSSOM serializes it (`media-text.ts`):
 a feature `(name: value)`, a ratio `1 / 3`, a range with a space either side
