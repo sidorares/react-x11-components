@@ -9984,6 +9984,17 @@ function variationSettingsOf(
   return settings;
 }
 
+/** `font-variation-settings` as `getComputedStyle` reads it: from the
+ *  settings the text is set with, which an animation runs, where the text
+ *  kept beside them is the declared value's alone (`fontUnsaidText`). */
+export function variationSettingsText(style: ComputedStyle): string {
+  const settings = style.fontVariationSettings;
+  if (!settings) return 'normal';
+  return Object.keys(settings)
+    .map((tag) => `${JSON.stringify(tag)} ${numberText(settings[tag])}`)
+    .join(', ');
+}
+
 /** `font-variation-settings`: `"wght" 500, "wdth" 90`. */
 function isVariationSettings(value: string): boolean {
   return splitCommas(value).every((part) => {
