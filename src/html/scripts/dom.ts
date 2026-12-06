@@ -46322,12 +46322,53 @@ export function installDom(
     'column',
     'cue',
   ]);
+  /** The `-webkit-` names a computed style reads a property under as its
+   *  own, which Chromium has as aliases (`alias_for` in its
+   *  `css_properties.json5`) and reads as the property: WPT's widgets
+   *  default-styles reads `-webkit-appearance` first, and read `''`. The
+   *  cascade's `PREFIXED_ALIASES` but for `-webkit-backdrop-filter`, which
+   *  Chromium reads as nothing. */
+  const COMPUTED_ALIASES: Record<string, string> = Object.assign(
+    Object.create(null),
+    {
+      '-webkit-appearance': 'appearance',
+      '-webkit-columns': 'columns',
+      '-webkit-column-count': 'column-count',
+      '-webkit-column-width': 'column-width',
+      '-webkit-column-gap': 'column-gap',
+      '-webkit-column-break-inside': 'break-inside',
+      '-webkit-animation': 'animation',
+      '-webkit-animation-name': 'animation-name',
+      '-webkit-animation-duration': 'animation-duration',
+      '-webkit-animation-timing-function': 'animation-timing-function',
+      '-webkit-animation-delay': 'animation-delay',
+      '-webkit-animation-iteration-count': 'animation-iteration-count',
+      '-webkit-animation-direction': 'animation-direction',
+      '-webkit-animation-fill-mode': 'animation-fill-mode',
+      '-webkit-animation-play-state': 'animation-play-state',
+      '-webkit-transition': 'transition',
+      '-webkit-transition-property': 'transition-property',
+      '-webkit-transition-duration': 'transition-duration',
+      '-webkit-transition-timing-function': 'transition-timing-function',
+      '-webkit-transition-delay': 'transition-delay',
+      '-webkit-user-select': 'user-select',
+      '-webkit-filter': 'filter',
+      '-webkit-writing-mode': 'writing-mode',
+      '-webkit-text-orientation': 'text-orientation',
+      '-webkit-text-emphasis': 'text-emphasis',
+      '-webkit-text-emphasis-style': 'text-emphasis-style',
+      '-webkit-text-emphasis-color': 'text-emphasis-color',
+      '-webkit-text-emphasis-position': 'text-emphasis-position',
+    },
+  );
   /** The name a computed style holds what `key` reads under, kept as
-   *  `camel` keeps what it works out. */
+   *  `camel` keeps what it works out: a property's own, for one of its
+   *  `-webkit-` aliases (`COMPUTED_ALIASES`). */
   const computedName = (key: string): string => {
     let out = computedNames.get(key);
     if (out === undefined) {
       out = key === 'cssFloat' ? 'float' : kebab(key);
+      out = COMPUTED_ALIASES[out] ?? out;
       computedNames.set(key, out);
     }
     return out;
@@ -46642,7 +46683,8 @@ export function installDom(
     };
     read();
     const block = computedBlock(
-      (n) => {
+      (written) => {
+        const n = COMPUTED_ALIASES[written] ?? written;
         readProperty(n);
         if (!n.startsWith('--')) {
           return animated(n, values[n] ?? shorthand(n) ?? '');
@@ -46659,14 +46701,16 @@ export function installDom(
       block,
       (key) => {
         if (/^\d+$/.test(key)) return items()[Number(key)];
-        readProperty(key);
         const name = computedName(key);
+        // read under the property's own name where `key` is an alias of it
+        const own = COMPUTED_ALIASES[kebab(key)] ? name : key;
+        readProperty(own);
         // a property a style has reads '' where nothing answers for it, as
         // it does of an element in no document, and never undefined
         return animated(
           name,
           values[name] ??
-            shorthand(key) ??
+            shorthand(own) ??
             (isStyleProperty(key) ? '' : undefined),
         );
       },

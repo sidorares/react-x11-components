@@ -1472,7 +1472,10 @@ export interface ComputedStyle {
    *  with its own background, borders and padding (`ControlFace`). */
   appearance: 'auto' | 'none';
   /** The keyword `appearance` was given, for a page to read: every one but
-   *  `none` is `auto` to what draws it. */
+   *  `none` is `auto` to what draws it. Its initial value is `none`, which
+   *  the UA sheet makes `auto` on a control, where `appearance` stays
+   *  `auto` for what draws a control's parts (`::-webkit-slider-thumb`)
+   *  whatever sheet gives them none. */
   appearanceText: string;
   /** Whether the page styled a form control's box: set a background or a
    *  border property on it, whatever to, or `appearance: none`. Its look
@@ -2479,7 +2482,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     shapeMargin: 0,
     shapeImageThreshold: 0,
     appearance: 'auto',
-    appearanceText: 'auto',
+    appearanceText: 'none',
     styledControl: false,
     itemsThrough: false,
     overlay: 'none',
