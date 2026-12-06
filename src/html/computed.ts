@@ -1445,14 +1445,24 @@ export function cssomStyle(
   box: UsedBox | null,
   keepsAuto = false,
   unrendered = false,
+  reference: Size | null = null,
 ): Record<string, string> {
+  const at = scale * style.effectiveZoom;
   return cssomAt(
     style,
-    scale * style.effectiveZoom,
+    at,
     box,
     keepsAuto,
     unrendered,
+    reference && { width: reference.width * at, height: reference.height * at },
   );
+}
+
+/** A reference box's size: a drawing's element's, in CSS pixels to
+ *  `cssomStyle` and device ones past it. */
+interface Size {
+  width: number;
+  height: number;
 }
 
 function cssomAt(
@@ -1461,6 +1471,7 @@ function cssomAt(
   given: UsedBox | null,
   keepsAuto: boolean,
   unrendered = false,
+  reference: Size | null = null,
 ): Record<string, string> {
   const box = given?.edgesOnly ? null : given;
   const color = style.color;
@@ -1782,6 +1793,8 @@ function cssomAt(
   // a transform resolves to the matrix its list comes to for the box
   // (CSSOM 9, "resolved value"), with none to be had is `none`, and with
   // none handed in is the list it computes to
+  // A drawing's element has no box, and resolves against the reference box
+  // `transform-box` names, its fill box or its viewport (`reference`)
   out.transform =
     !style.transform || unrendered
       ? 'none'
@@ -1791,13 +1804,15 @@ function cssomAt(
             referenceBoxOf(box, style.passive['transform-box']),
             scale,
           )
-        : cssomTransform(style.transform, scale);
+        : reference
+          ? transformMatrixText(style.transform, reference, scale)
+          : cssomTransform(style.transform, scale);
   // and the transforms of their own, as they compute (CSS Transforms 2,
   // 5): what is left at its initial value at the end left out
   // an origin resolves against the box where there is one, as Chrome
   // answers it in pixels, and is its lengths as computed where not
   out['transform-origin'] =
-    originText(style.transformOrigin, box, scale) +
+    originText(style.transformOrigin, box ?? reference, scale) +
     (style.transformOriginZ ? ` ${px(style.transformOriginZ, scale)}` : '');
   out['perspective-origin'] = originText(style.perspectiveOrigin, box, scale);
   out.translate = translateText(style.translate, scale);
@@ -2137,7 +2152,7 @@ function ruleText(rule: GapRule, style: ComputedStyle, scale: number): string {
  *  box's border box where it has one. */
 function originText(
   [x, y]: readonly [Len, Len],
-  box: UsedBox | null,
+  box: Size | null,
   scale: number,
 ): string {
   if (!box) return `${len(x, scale)} ${len(y, scale)}`;
