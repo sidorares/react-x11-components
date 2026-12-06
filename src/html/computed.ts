@@ -46,6 +46,7 @@ import {
   physicalSide,
   positionCountsOf,
   urlOf,
+  variationSettingsText,
 } from './css/style.js';
 import type { CounterChange } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
@@ -3147,8 +3148,7 @@ const SHORTHANDS: Record<string, Composer> = {
       typeof adjust.value === 'number' ? num(adjust.value) : 'from-font';
     return adjust.metric === 'ex-height' ? said : `${adjust.metric} ${said}`;
   },
-  'font-variation-settings': (_, style) =>
-    style.fontUnsaidText['font-variation-settings'] ?? 'normal',
+  'font-variation-settings': (_, style) => variationSettingsText(style),
   'font-optical-sizing': (_, style) =>
     style.fontUnsaidText['font-optical-sizing'] ?? 'auto',
   'font-language-override': (_, style) =>

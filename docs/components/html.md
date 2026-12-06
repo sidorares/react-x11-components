@@ -9397,6 +9397,7 @@ has its header row at the left with the rows under it.
   setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
 - `line-height`
+- `font-variation-settings`, read back as an animation or a transition runs it
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
