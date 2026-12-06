@@ -295,7 +295,11 @@ import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
-import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
+import {
+  RELATIVE_LENGTH,
+  propertyRuleText,
+  readPropertyRule,
+} from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -19935,12 +19939,6 @@ function urlJson(href: string, base: string): string {
     return '';
   }
 }
-
-/** A length in a unit that reads an element — its font, its line, the
- *  viewport, its container — which no initial value may hold, since it is
- *  every element's alike (CSS Properties and Values 1, 2.5). */
-const RELATIVE_LENGTH =
-  /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
 
 /** A frame's document a script opened, and the parser that reads what is
  *  written to it (`DomHost._frameWrite`). */

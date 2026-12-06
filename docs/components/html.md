@@ -10280,8 +10280,11 @@ A transition of one is not run yet.
 A page's `CSS.registerProperty` registers one as a rule does, ahead of any
 rule's, and at once: it throws a `SyntaxError` for a name that is no custom
 property's, a syntax that is none, or an initial value that is missing, not of
-the syntax, or not computationally independent (an `em`, a `vw`, a `var()`),
+the syntax, or not computationally independent (an `em`, a `cqw`, a `var()`),
 and an `InvalidModificationError` for a name it registered already.
+A viewport unit is computationally independent, being every element's alike,
+in `registerProperty` and `@property` both, and a `<number>` takes a math
+function of a length, `sign(100vh - 10px)`.
 
 **`attr()`** (CSS Values 5, 7.7) is replaced as a `var()` is, in any property,
 a custom property's included, by the element's attribute.

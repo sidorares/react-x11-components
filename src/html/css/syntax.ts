@@ -19,6 +19,7 @@ import {
 } from './values.js';
 import type { UnitContext } from './values.js';
 import { LIGHT_DARK, lightDark } from './color.js';
+import { parseMathNumberWith } from './calc.js';
 
 /** One component of a syntax: a type or an ident, and its multiplier. */
 export interface Component {
@@ -182,6 +183,21 @@ const PERCENTAGE = new RegExp(`^${NUMBER}%$`);
 const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const FUNCTION = /^(?:[\w-]|[^\x00-\x7f])+\(/;
 
+/** A number, or a math function that comes to one, where a length in it
+ *  is measured as `CHECK` measures one: `sign(100vh - 10px)` is a number,
+ *  whatever the viewport it is read against. */
+function numberOf(value: string): number | null {
+  return (
+    parseNumber(value) ??
+    (FUNCTION.test(value)
+      ? parseMathNumberWith(value, (token) => {
+          const len = parseLength(token, CHECK);
+          return typeof len === 'number' ? len : null;
+        })
+      : null)
+  );
+}
+
 function matchesComponent(value: string, c: Component): boolean {
   if (!c.type) return value === c.name;
   switch (c.name) {
@@ -204,11 +220,11 @@ function matchesComponent(value: string, c: Component): boolean {
       return len !== null && len !== 'auto';
     }
     case 'number':
-      return parseNumber(value) !== null;
+      return numberOf(value) !== null;
     case 'integer': {
       if (INTEGER.test(value)) return true;
       // a math function's integer is rounded from whatever it comes to
-      return MATH.test(value) && parseNumber(value) !== null;
+      return MATH.test(value) && numberOf(value) !== null;
     }
     case 'angle':
       return (
