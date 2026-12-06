@@ -2768,6 +2768,7 @@ test("border-image's shorthand and longhands are read", async () => {
       .borderImage;
   assert.deepStrictEqual(image('a'), {
     source: 'a.png',
+    sourceText: 'url(a.png)',
     slice: [27, 27, 27, 27],
     fill: true,
     width: [10, { times: 2 }, 10, { times: 2 }],

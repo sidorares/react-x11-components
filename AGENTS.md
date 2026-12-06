@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.9.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.9.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.10.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.10.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -971,6 +971,15 @@ it up. **The floor is a running one and moves often** — every move since
   moved core's focus onto one (WPT's radio-focused-and-scrolled-into-view
   and radio-focus-navigation-disabled). A core before it keeps the props to
   itself, so the floor moves with the fix.
+
+- `^3.10.0` — `drawFilterGraph` and `filterGraph` on the native context
+  (react-x11#1108), over @windowkit/appkit 0.35.0's `ctxDrawFilterGraph`
+  (windowkit/appkit#143), which core's range admits only from 3.10.0: an SVG
+  `<filter>` run by Metal compute kernels and drawn into a surface, with
+  nothing read back. `<Html>` hands a drawing's element whose list is one
+  `url()` to it (`drawGraphed`, `docs/prd-svg-filters-gpu.md`). It is read at
+  run time, so an older core still reads the element back and runs the filter
+  in JavaScript; the floor moves for what a Mac draws FreeHand's strokes with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -10633,7 +10642,12 @@ grouping rule serializes as CSSOM writes it** (`groupText`): its prelude,
 and each rule it holds on a line of its own as written, which no engine
 indents again; a style rule its own declarations on its line where it holds
 no rule. A run first in a style rule cannot be told from its own
-declarations in the text, so one inserted there reads back as them.
+declarations in the text, so one inserted there reads back as them. And a
+rule a style rule's block may not hold — a nested rule whose selectors do
+not parse, an at-rule no group rule's — is dropped as it is read and splits
+no declarations, so what follows it is the run before it still; an `@page`'s
+declarations are read past its margin rules and any other at-rule the same
+way (`pageDeclarations`).
 
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,

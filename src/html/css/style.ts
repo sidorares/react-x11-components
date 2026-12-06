@@ -5214,7 +5214,9 @@ export function applyDeclaration(
     case 'border-image-source': {
       const source = backgroundImageOf(value, ctx);
       if (source === undefined) return;
-      style.borderImage = { ...style.borderImage, source };
+      const sourceText =
+        source === null ? null : absoluteImageText(value.trim(), ctx);
+      style.borderImage = { ...style.borderImage, source, sourceText };
       return;
     }
     case 'border-image-slice': {
@@ -7654,6 +7656,9 @@ function fromEdge(at: number, offset: Len | null, keepPct = false): Len | null {
  */
 export interface BorderImage {
   source: BackgroundImage;
+  /** The image as written, its relative lengths as they compute, for a
+   *  page to read back (`absoluteImageText`); null for none. */
+  sourceText: string | null;
   slice: readonly [Slice, Slice, Slice, Slice];
   fill: boolean;
   width: readonly [ImageWidth, ImageWidth, ImageWidth, ImageWidth];
@@ -7686,6 +7691,7 @@ const ALL: Pct = { pct: 100 };
 
 export const NO_BORDER_IMAGE: BorderImage = {
   source: null,
+  sourceText: null,
   slice: [ALL, ALL, ALL, ALL],
   fill: false,
   width: [ONCE, ONCE, ONCE, ONCE],
@@ -8154,6 +8160,7 @@ function readBorderImage(value: string, ctx: UnitContext): BorderImage | null {
       const source = backgroundImageOf(part, ctx);
       if (source === undefined || !once(1)) return null;
       image.source = source;
+      image.sourceText = source === null ? null : absoluteImageText(part, ctx);
       i += 1;
     } else if (IMAGE_REPEATS.has(v)) {
       let end = i + 1;
@@ -12880,7 +12887,7 @@ const FIELD_PARTS = new Map<string, FieldPart>([
       },
     ],
   ),
-  ['border-image-source', partOf('borderImage', 'source')],
+  ['border-image-source', partOf('borderImage', 'source', 'sourceText')],
   ['border-image-slice', partOf('borderImage', 'slice', 'fill')],
   ['border-image-width', partOf('borderImage', 'width')],
   ['border-image-outset', partOf('borderImage', 'outset')],
