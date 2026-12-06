@@ -52249,13 +52249,16 @@ export function installDom(
    *  `TRANSIENT_ACTIVATION_MS` after, Chrome's and Firefox's five seconds,
    *  until an API that takes it spends it (`consumeActivation`) — a
    *  `showPicker()` from a click's handler, which a second call in the
-   *  same handler is refused for. */
+   *  same handler is refused for. It is spent in every window of the
+   *  page's frames (HTML 6.4.2, "consume user activation"), which the host
+   *  tells the other realms of (`activationConsumed`). */
   let lastActivation = -Infinity;
   const TRANSIENT_ACTIVATION_MS = 5000;
   const hasTransientActivation = (): boolean =>
     now() - lastActivation < TRANSIENT_ACTIVATION_MS;
   const consumeActivation = (): void => {
     lastActivation = -Infinity;
+    call('activationConsumed');
   };
 
   /** A document and the documents its frames hold in this realm, each with
@@ -60723,6 +60726,11 @@ export function installDom(
   // 6.4.2, "consume history-action user activation")
   entry('__historyConsumed', () => {
     historyActionActivation = false;
+  });
+  // an API in another window of the page took the user's activation, which
+  // spends it in every one of them (HTML 6.4.2, "consume user activation")
+  entry('__activationConsumed', () => {
+    lastActivation = -Infinity;
   });
   entry('__windowFocus', () => {
     const [id, focused, elementId] = input();
