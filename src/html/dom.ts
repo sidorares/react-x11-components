@@ -3132,6 +3132,11 @@ export function heldSheet(el: Element): boolean {
   );
 }
 
+/** Whether a script disabled an element's sheet. */
+export function sheetDisabled(el: Element): boolean {
+  return DISABLED_SHEETS.has(el);
+}
+
 /** Disable an element's sheet, or let it be: whether that changed it. */
 export function setSheetDisabled(el: Element, disabled: boolean): boolean {
   if (DISABLED_SHEETS.has(el) === disabled) return false;
