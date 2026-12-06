@@ -544,13 +544,23 @@ test('a kept document runs nothing: its timers stop where they are, and an inter
 });
 
 test('a timeout a kept document armed waits what it had left once it is shown, and not what it had when it was armed', async () => {
+  // what it had left is what the page's own clock says: a loaded machine
+  // spends some of it before the document is kept, which no fixed wait
+  // after it is shown can allow for
   const doc = await tab(
     {
       'a.html': page(
         'a',
-        'addEventListener("load", function () {' +
-          '  setTimeout(function () { say("fired"); }, 400);' +
-          '});',
+        'window.leave = function () {' +
+          '  window.t = { armed: performance.now() };' +
+          '  setTimeout(function () { t.fired = performance.now(); say("fired"); }, 400);' +
+          '  location.href = "b.html";' +
+          '};' +
+          'addEventListener("pagehide", function () { if (window.t) t.hidden = performance.now(); });' +
+          'addEventListener("pageshow", function (e) { if (e.persisted) t.shown = performance.now(); });' +
+          'window.times = function () {' +
+          '  say("times " + [t.armed, t.hidden, t.shown, t.fired].map(Math.round).join(" "));' +
+          '};',
       ),
       'b.html': page('b'),
     },
@@ -558,17 +568,28 @@ test('a timeout a kept document armed waits what it had left once it is shown, a
     3,
   );
   await until(doc, 'a pageshow false 1');
-  doc.run('location.href = "b.html";');
+  doc.run('leave();');
   await until(doc, 'b pageshow false 1');
   // kept for longer than the timeout
   await settle(600);
-  assert.ok(!doc.logs.includes('a fired'), doc.logs.join('\n'));
   doc.run('history.back();');
   await until(doc, 'a pageshow true 1');
-  await settle(40);
-  // it has most of its 400 milliseconds to wait yet
-  assert.ok(!doc.logs.includes('a fired'), doc.logs.join('\n'));
   await until(doc, 'a fired');
+  doc.run('times();');
+  const logs = await until(doc, 'a pageshow true 1');
+  const line = logs.find((l) => l.startsWith('a times '));
+  assert.ok(line, logs.join('\n'));
+  const [armed, hidden, shown, fired] = line.split(' ').slice(2).map(Number);
+  const before = hidden - armed;
+  if (fired < hidden) {
+    // it ran out while the document was still shown, as it may where
+    // leaving took longer than it had
+    assert.ok(before >= 400 - 25, line);
+  } else {
+    // it waited nothing while kept, and what it had left once shown
+    assert.ok(fired > shown, line);
+    assert.ok(fired - shown >= 400 - before - 25, line);
+  }
 });
 
 test('a document with a WebTransport session open is kept, the session ended as it goes, and hears that it failed once it is shown again', async () => {
