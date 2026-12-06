@@ -5681,6 +5681,9 @@ runs its CSS animations on a timeline of its own as `getComputedStyle`
 reads it, each from where it is first styled, since no paint shows it.
 Not yet: one a view draws is read with its animations at rest, a forwards
 fill at its end, where the view's timeline has them.
+Its container queries and container units read its containers as the view
+that draws it laid them out, and one on an axis no container has is the
+frame's viewport's.
 
 ## A page's canvas on the native context
 

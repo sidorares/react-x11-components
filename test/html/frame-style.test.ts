@@ -87,3 +87,26 @@ test("a frame's linked sheet styles it as the view that drew the frame loaded it
   // the sheet styles it, and one under `print` does not
   assert.equal(await page.until('linked'), 'rgb(0, 128, 0) 0px');
 });
+
+test("a frame's container units and queries read its containers as its view laid them out", async () => {
+  // WPT's container-units-small-viewport-fallback and
+  // container-units-in-at-container-fallback: with no container to read,
+  // a `cqw` was the frame's viewport's and a size query never held
+  const css =
+    '#c { container-type: inline-size; width: 70px; height: 30px }' +
+    ' #t { left: 10cqw; top: 10cqh; margin-left: 10cqmax; color: rgb(255, 0, 0) }' +
+    ' @container (width = 70px) { #t { color: rgb(0, 128, 0) } }';
+  const page = await scriptedPage(
+    `<iframe id="f" style="border:0;width:200px;height:40px" srcdoc="<style>${css}</style>` +
+      '<div id=c><div id=t></div></div>"></iframe>' +
+      '<script>addEventListener("load", function () {' +
+      ' var f = document.getElementById("f");' +
+      ' var c = f.contentWindow.getComputedStyle(' +
+      '  f.contentDocument.getElementById("t"));' +
+      ' console.log("units " + [c.left, c.top, c.marginLeft, c.color].join(" "));' +
+      '});</script>',
+  );
+  // a `cqh` has no container on the block axis, and is the frame's
+  // viewport's
+  assert.equal(await page.until('units'), '7px 4px 7px rgb(0, 128, 0)');
+});

@@ -14480,6 +14480,18 @@ export class HtmlViewNode extends Node {
     return containerSizer(tree, this._containerBoxesOf(tree))(el);
   };
 
+  /** A size container's content box as the last layout left it, in CSS
+   *  pixels, laid out first: what the cascade a frame's document is styled
+   *  by on the page's side reads a container by (`DomHost._frameComputed`),
+   *  since it has no boxes of its own. */
+  containerSizeOf(element: Element): ContainerSize | null | undefined {
+    this._settle();
+    const size = this._laidOutSize(element);
+    if (!size) return size;
+    const s = this._scale;
+    return { ...size, width: size.width / s, height: size.height / s };
+  }
+
   /** …and a scroll-state container's scroll states, for the same reason
    *  (`Cascade.laidOutScroll`). */
   private _laidOutScroll = (el: Element): ScrollStates | undefined => {
