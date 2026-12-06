@@ -2895,9 +2895,8 @@ const SHORTHANDS: Record<string, Composer> = {
     ),
   'border-image-outset': (_, style, scale) =>
     shortest(
-      // nothing, which the initial value is, as a number, as Chrome has it
       style.borderImage.outset.map((o) =>
-        typeof o !== 'number' ? num(o.times) : o === 0 ? '0' : px(o, scale),
+        typeof o !== 'number' ? num(o.times) : px(o, scale),
       ),
     ),
   'border-image-repeat': (_, style) => pair(...style.borderImage.repeat),

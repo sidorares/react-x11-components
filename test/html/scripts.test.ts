@@ -10861,6 +10861,40 @@ async function pressOn(doc: Hosted, id: string): Promise<string> {
 /** Whom `activeElement` names, by id. */
 const activeIn = (doc: Hosted) => doc.handle.activeElement?.attribs.id ?? null;
 
+test('a link being edited is followed by no click, a user’s or a script’s', async () => {
+  // WPT's anchor-contenteditable-navigate: Blink's `IsLiveLink`, which every
+  // engine has, where the link ran its `javascript:` URL
+  const doc = await hosted(
+    '<p><a id="e" href="javascript:window.ran = (window.ran || 0) + 1">edited</a></p>' +
+      '<p><a id="l" href="next.html">plain</a></p><p id="out"></p><script>' +
+      'document.getElementById("e").contentEditable = true;' +
+      '</script>',
+  );
+  await settle();
+  const press = async (id: string) => {
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId(id))!;
+    const dx = rect.x + 4 - node.abs.width / 2;
+    const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    await settle();
+  };
+  await press('e');
+  await act(() => doc.run('document.getElementById("e").click()'));
+  await settle();
+  await act(() =>
+    doc.run('document.getElementById("out").textContent = String(window.ran)'),
+  );
+  assert.equal(doc.text('out'), 'undefined', 'its javascript: URL never ran');
+  assert.deepStrictEqual(doc.links, []);
+  // and the plain link beside it is followed
+  await press('l');
+  assert.deepStrictEqual(doc.links, ['https://example.test/dir/next.html']);
+});
+
 test('a press a page cancels leaves the focus where it was, which is where it still was as the page heard it, and keys go on landing there', async () => {
   const doc = await hosted(PRESS_PAGE);
   await settle();

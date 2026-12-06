@@ -8836,6 +8836,9 @@ An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
 rule's.
+A shape's `pathLength` scales its `stroke-dasharray` and
+`stroke-dashoffset`, in an attribute or a rule, by its outline's length over
+it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
@@ -9089,6 +9092,12 @@ drawing or a gradient: the image cut into nine by its slices and drawn over
 the border, and past it by the outset, in place of the border's style — the
 corners scaled into theirs, the edges along their sides stretched, repeated
 from the middle, rounded to whole tiles or spaced, and the middle for `fill`.
+A width or an outset may be a math function, a multiple or a length, and what
+it comes to below nought is nought, where a value written below nought is
+none; a width may be a length beside a percentage, held to nought where it is
+drawn.
+No outset is the number `0`, so a transition from it to a multiple runs and
+`0px` reads as itself.
 Where the image is not there yet, the border is drawn as its style says.
 A piece is scaled from a copy of its own, so no colour of the image next to it
 bleeds into its edge.
