@@ -18076,6 +18076,26 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test('a datalist’s options are the options it holds however deep, one live collection', async () => {
+  // WPT's datalistoptions: HTML 4.10.9's `options`, which was missing
+  const doc = await hosted(
+    '<datalist id="d"><label>n <select><option label="zero" value="0"><option label="one" value="1"><option label="two">2' +
+      '<option>3</select></label></datalist><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), o = d.options, r = [o.length, o instanceof HTMLCollection, o === d.options];' +
+      'r.push(Array.from(o, function (e) { return e.label + "=" + e.value; }).join(","), o[0] === o.item(0));' +
+      'd.appendChild(new Option("four", "4")); r.push(o.length, "options" in HTMLDataListElement.prototype);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['4', 'true', 'true', 'zero=0,one=1,two=2,3=3', 'true', '5', 'true'].join(
+      '|',
+    ),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a form is its controls by index and a select its options, which it takes at an index too', async () => {
   // WPT form-indexed-element, form-indexed-property-names,
   // common-HTMLOptionsCollection(-add)
